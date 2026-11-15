@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { axisTicks, busiestDay, dayLabel, dayTotals, longDay, niceMax, perMillion, small, usd } from "../public/app/usage.js";
+import { axisTicks, axisUsd, busiestDay, dayLabel, dayTotals, longDay, niceMax, perMillion, small, usd } from "../public/app/usage.js";
 
 it("rounds a chart's top up to a tidy number", () => {
 	expect([niceMax(0), niceMax(0.0031), niceMax(1), niceMax(1.2), niceMax(2.3), niceMax(4.1), niceMax(7), niceMax(130)]).toEqual([1, 0.005, 1, 2, 2.5, 5, 10, 200]);
@@ -60,4 +60,12 @@ it("puts the chart's gridlines on figures the axis prints exactly", () => {
 	expect(round(axisTicks(2.5))).toEqual([0, 0.5, 1, 1.5, 2, 2.5]);
 	expect(round(axisTicks(1))).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
 	expect(round(axisTicks(200))).toEqual([0, 50, 100, 150, 200]);
+});
+
+it("labels each dollar gridline apart, with the places its step needs", () => {
+	const labels = (max: number) => axisTicks(max).map((value: number) => axisUsd(value, axisTicks(max)[1]));
+	expect(labels(0.01)).toEqual(["$0", "$0.002", "$0.004", "$0.006", "$0.008", "$0.010"]);
+	expect(labels(0.5)).toEqual(["$0", "$0.10", "$0.20", "$0.30", "$0.40", "$0.50"]);
+	expect(labels(20)).toEqual(["$0", "$5.00", "$10.00", "$15.00", "$20.00"]);
+	expect(new Set(labels(0.025)).size).toBe(labels(0.025).length);
 });

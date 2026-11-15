@@ -9341,6 +9341,14 @@ body:has(#mention-menu) .starters {
 	border-radius: var(--radius);
 	overflow: hidden;
 }
+/* Artifacts' kinds carry counts and can outgrow a narrow phone: the row scrolls sideways rather than cutting one off. */
+.artifact-filter {
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.artifact-filter > * {
+	flex: none;
+}
 .theme-option,
 .segmented > button,
 .artifact-filter > button {

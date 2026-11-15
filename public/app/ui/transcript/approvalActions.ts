@@ -58,7 +58,9 @@ export function proposalActions(approval: Approval): CardAction[] {
  */
 export function askerName(approval: Approval, summaries: readonly Summary[]): string {
 	const a = approval as Card & { agent?: { name?: unknown }; conversationTitle?: string };
-	if (typeof a.agent?.name === "string" && a.kind !== "agent" && a.agent.name) return a.agent.name;
+	// A proposed agent, or a proposed change to one, is always Main's ask; its card carries no chat id.
+	if (a.kind === "agent") return "Main";
+	if (typeof a.agent?.name === "string" && a.agent.name) return a.agent.name;
 	const id = String(a.conversationId ?? "");
 	if (id === String(MAIN_CONVERSATION)) return "Main";
 	const row = summaries.find((each) => String(each.id) === id);
@@ -72,7 +74,8 @@ export function askerName(approval: Approval, summaries: readonly Summary[]): st
  */
 export function askedByMain(approval: Approval): boolean {
 	const a = approval as Card & { agent?: { name?: unknown } };
-	if (typeof a.agent?.name === "string" && a.kind !== "agent" && a.agent.name) return false;
+	if (a.kind === "agent") return true;
+	if (typeof a.agent?.name === "string" && a.agent.name) return false;
 	return String(a.conversationId ?? "") === String(MAIN_CONVERSATION);
 }
 

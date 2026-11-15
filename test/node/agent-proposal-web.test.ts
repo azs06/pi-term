@@ -106,9 +106,9 @@ describe("a proposed edit's card", () => {
 		expect(agentEditRows({ before: { ...added.before, runsPerDay: 24 }, after: { ...added.after, runsPerDay: 48 } }).map((row: { label: string }) => row.label)).toEqual(["Runs a day", "Runs"]);
 	});
 
-	it("marks the agent's row as waiting on an approval", () => {
+	it("leaves the agent's row saying what it is doing: Main's proposal holds nobody's task", () => {
 		const row = { id: 7, kind: "agent", title: "Reddit scout", updatedAt: 1, pinned: false, busy: false, agent: { id: "a1", name: "Reddit scout", avatar: "", paused: false } };
-		expect(agentState(row, [{ id: "agent:abc", kind: "agent", edit: { agentId: "a1" } }])).toBe("approval");
+		expect(agentState(row, [{ id: "agent:abc", kind: "agent", edit: { agentId: "a1" } }])).toBeUndefined();
 		expect(agentState(row, [{ id: "agent:def", kind: "agent", agent: proposed }])).toBeUndefined();
 	});
 });

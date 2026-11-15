@@ -141,13 +141,14 @@ it("doesn't count another chat's card, a parked one, or one already answered", (
 	expect(waitingOnYou([card({ conversationId: "1", decision: "approved" })], 1)).toBe(false);
 });
 
-it("counts a card asked for by the agent shown, or Main's change to it, only in that agent's chat", () => {
+it("counts a card asked for by the agent shown only in that agent's chat, and never what Main proposes", () => {
 	expect(waitingOnYou([card({ conversationId: "31", agent: { id: "a1", name: "Scout" } })], 9, "a1")).toBe(true);
-	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", edit: { agentId: "a1" } })], 9, "a1")).toBe(true);
+	// Main's proposed change to the agent holds no task: the tool that proposed it has returned, and the agent runs on.
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", edit: { agentId: "a1" } })], 9, "a1")).toBe(false);
 	expect(waitingOnYou([card({ conversationId: "31", agent: { id: "a1", name: "Scout" } })], 9, "a2")).toBe(false);
-	// A proposed new agent has no id yet: it holds only Main's chat, which asked.
+	// A proposed new agent holds no chat either, Main's included.
 	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 9)).toBe(false);
-	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 1)).toBe(true);
+	expect(waitingOnYou([card({ conversationId: "1", kind: "agent", agent: { name: "Scout" } })], 1)).toBe(false);
 });
 
 it("ends a call's line in the block cursor only while a shell command runs", () => {
@@ -189,6 +190,12 @@ describe("a chat's run, said once in the chat and once on its sidebar row", () =
 	it("puts every state in words beside its dot", () => {
 		expect(RUN_WORDS).toEqual({ waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" });
 	});
+});
+
+it("doesn't hold an agent's running task on Main's proposal to change it", () => {
+	const proposal = { id: "agent:abc", kind: "agent", edit: { agentId: "a1" } };
+	expect(holdsChat(proposal, { id: 9, agentId: "a1" })).toBe(false);
+	expect(waitingOnYou([proposal as never], 9, "a1")).toBe(false);
 });
 
 it("reads one rule for the chat and its sidebar row: a parked or answered card holds neither", () => {

@@ -148,4 +148,7 @@ it("names who asked, for a card's header in another chat, and says Main only for
 	expect(askerName(card({ conversationId: "77" }), [])).toBe("Another chat");
 	// A proposed agent is Main's to ask, not the agent's that doesn't exist yet.
 	expect(askerName(card({ kind: "agent", conversationId: "1", agent: { name: "Scout" } }), [])).toBe("Main");
+	// The server's proposal cards carry no chat id: they are Main's all the same, never "Another chat".
+	expect(askerName({ id: "agent:abc", kind: "agent", agent: { name: "Scout" } } as never, [])).toBe("Main");
+	expect(askerName({ id: "agent:def", kind: "agent", edit: { agentId: "a1" } } as never, [scout])).toBe("Main");
 });

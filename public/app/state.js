@@ -1817,18 +1817,20 @@ export function askedBy(approval, chat) {
  * Whether a chat's turn waits on the user: an approval it asked for (askedBy) that is still unanswered and not parked (a
  * parked one is one the agent stopped waiting on). The one rule the chat's live line, its tool rows and its sidebar row
  * read, so a turn that waits on the user is never also drawn as working.
- * @param {{ conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }} approval
+ * @param {{ kind?: unknown, conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }} approval
  * @param {{ id: number, agentId?: string }} chat
  */
 export function holdsChat(approval, chat) {
-	return approval.decision === undefined && !approval.parkedAt && askedBy(approval, chat);
+	// What Main proposes for an agent (kind "agent") holds nobody's task: propose_edit has already returned, and the agent
+	// it is about goes on running, so its chat and row keep saying what it is doing.
+	return approval.kind !== "agent" && approval.decision === undefined && !approval.parkedAt && askedBy(approval, chat);
 }
 
 /**
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
  * can act on), paused, or over today's limit. None for an agent running as usual.
  * @param {Summary} row
- * @param {{ conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }[]} approvals the `approvals` frame's cards (holdsChat)
+ * @param {{ kind?: unknown, conversationId?: unknown, decision?: unknown, parkedAt?: unknown, agent?: { id?: unknown, conversationId?: unknown }, edit?: { agentId?: unknown } }[]} approvals the `approvals` frame's cards (holdsChat)
  * @returns {"approval" | "paused" | "over" | undefined}
  */
 export function agentState(row, approvals = []) {

@@ -41,6 +41,16 @@ export function axisTicks(max) {
 	return Array.from({ length: steps + 1 }, (_, i) => (max / steps) * i);
 }
 
+/**
+ * A dollar gridline's label, with as many places as the step between gridlines needs, so no two lines read the same
+ * ($0.002, $0.004 … under a top of $0.01, where usd() would print three of them as "$0.01"). Never fewer than cents.
+ */
+export function axisUsd(value, step) {
+	if (!value) return "$0";
+	const places = Math.max(2, Math.min(6, Math.ceil(-Math.log10(step) - 1e-9)));
+	return `$${value.toFixed(places)}`;
+}
+
 /** Each day's total of the `metric` ("cost" or "tokens"), every model's together, in the report's order. */
 export function dayTotals(report, metric) {
 	return report.daily.map((day) => ({ day: day.day, total: Object.values(day.byModel).reduce((sum, figures) => sum + figures[metric], 0) }));
@@ -122,14 +132,15 @@ export function drawChart(report, metric, picked, onPick, width = 640) {
 	const plotH = height - top - bottom;
 	const max = niceMax(Math.max(0, ...data.map((d) => d.total)));
 	const ticks = axisTicks(max);
+	const label = metric === "cost" ? (value) => axisUsd(value, ticks[1]) : format(metric);
 	// Room for the longest figure on the left (about 7px a character in the axis's mono).
-	const left = Math.ceil(Math.max(...ticks.map((value) => format(metric)(value).length)) * 7) + 12;
+	const left = Math.ceil(Math.max(...ticks.map((value) => label(value).length)) * 7) + 12;
 	const plotW = width - left - 8;
 	const y = (value) => top + plotH - (value / max) * plotH;
 	const chart = svg("svg", { viewBox: `0 0 ${width} ${height}`, class: "usage-chart", role: "img", "aria-label": `${metric === "cost" ? "Spend" : "Tokens"} per day` });
 	for (const value of ticks) {
 		chart.append(svg("line", { x1: left, x2: width - 8, y1: y(value), y2: y(value), class: value === 0 ? "usage-base" : "usage-grid" }));
-		chart.append(svg("text", { x: left - 8, y: y(value) + 4, class: "usage-axis", "text-anchor": "end" }, format(metric)(value)));
+		chart.append(svg("text", { x: left - 8, y: y(value) + 4, class: "usage-axis", "text-anchor": "end" }, label(value)));
 	}
 	const slot = plotW / data.length;
 	const barW = Math.max(2, Math.min(28, slot * 0.72));
