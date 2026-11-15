@@ -66,3 +66,13 @@ it("says what a message does while the task waits on the user's answer: it is re
 	expect(composerPlaceholder({ ...idle, temporary: true })).toBe("Message Main (temporary)");
 	expect(composerPlaceholder({ ...idle, main: false })).toBe("Ask anything");
 });
+
+it("counts a card the task waits on, not a proposed schedule, whose tool has already answered", async () => {
+	const { taskWaitsOnYou } = await import("../../public/app/ui/transcript/live.ts");
+	const email = { id: "e1", what: "Send an email", conversationId: "1", at: 1 } as never;
+	const schedule = { id: "schedule:abc", kind: "schedule", code: "abc", conversationId: "1", at: 1 } as never;
+	expect(taskWaitsOnYou([email], 1)).toBe(true);
+	expect(taskWaitsOnYou([schedule], 1)).toBe(false);
+	// Another chat's card: not this task's.
+	expect(taskWaitsOnYou([email], 2)).toBe(false);
+});

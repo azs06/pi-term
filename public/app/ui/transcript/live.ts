@@ -16,6 +16,19 @@ export function waitingOnYou(approvals: readonly Approval[], focusId: number, ag
 }
 
 /**
+ * Whether the chat's running task is held up on the user's answer: waitingOnYou, less a proposed schedule, whose tool
+ * has answered already (src/jobs/extension.ts), so the task runs on while its card waits. What the composer says a
+ * message does reads this.
+ */
+export function taskWaitsOnYou(approvals: readonly Approval[], focusId: number, agentId?: string): boolean {
+	return waitingOnYou(
+		approvals.filter((approval) => approval.kind !== "schedule"),
+		focusId,
+		agentId,
+	);
+}
+
+/**
  * A chat's run, said once in the chat (its live line, or the approval card's header) and once on its sidebar row, each
  * time with the status dot beside its words. Waiting on the user wins over working, so a turn held for an answer is
  * never also drawn as working: nothing green anywhere while it waits. Paused, over today's limit and a scheduled run
