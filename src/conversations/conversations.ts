@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { type AgentChange, AgentDoc, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Harness, LiveDoc, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type AgentFace, faceInput, storedFace } from "../agents/agents.ts";
 import { MENTION_ANSWER_KIND, type MentionAnswerData } from "../agents/mentions.ts";
 import { parseMessage } from "../agents/messages.ts";
 
@@ -71,6 +72,11 @@ export type ConversationSummary = {
 	 * to `seen` once, though it had read further. Gone once any device shows the conversation past it.
 	 */
 	readonly unreadMark?: UnreadMark;
+	/**
+	 * Main's row only: the face Main wears instead of its "M" tile (KV `main-face`, set by `PATCH /main`), one of
+	 * AGENT_FACES; none for the letter. Not under `agent`: the app reads a row with `agent` as a dedicated agent's.
+	 */
+	readonly face?: string;
 	/** An agent's row (kind "agent", docs/threads.md §18.8): who it is, and whether the user or a limit paused it. */
 	readonly agent?: {
 		readonly id: string;
@@ -144,6 +150,11 @@ export const SEEN_PREFIX = "seen:";
 export type UnreadMark = { readonly at: number; readonly seen: number };
 export const unreadMarkKey = (id: number) => `unread-mark:${id}`;
 export const seenKey = (id: number) => `${SEEN_PREFIX}${id}`;
+/**
+ * The face Main wears (ConversationSummary.face on Main's row): one owner-level value, kept beside the seen markers and
+ * read on every device from the `summaries` frame. Main has no `pt_agents` row to keep it in.
+ */
+export const MAIN_FACE_KEY = "main-face";
 /** Set once the markers kept before `markSeen` checked them were brought into range (`repairSeen`). */
 export const SEEN_CHECKED_KEY = "seen-checked";
 
@@ -592,10 +603,12 @@ export class Conversations {
 		const id = ROOT_CONVERSATION_ID;
 		const [agent, live, last] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context), this.last(id)]);
 		const seen = this.seen(id as unknown as number);
+		const face = this.mainFace();
 		return {
 			id: id as unknown as number,
 			kind: "main",
 			title: "",
+			...(face === undefined ? {} : { face }),
 			...(agent?.model === undefined ? {} : { model: { provider: agent.model.provider, modelId: agent.model.modelId } }),
 			...(agent?.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
 			updatedAt: last?.at ?? 0,
@@ -604,6 +617,22 @@ export class Conversations {
 			...(last === undefined ? {} : { last }),
 			...(seen === undefined ? {} : { seen }),
 		};
+	}
+
+	/** The face Main wears, if any: one a later build no longer draws reads as none (the letter). */
+	mainFace(): AgentFace | undefined {
+		return storedFace(this.deps.storage.kv.get(MAIN_FACE_KEY));
+	}
+
+	/**
+	 * Main's face from `PATCH /main`'s `face`: left out, the one worn stays; null or "" is the letter again; else one of
+	 * AGENT_FACES (anything else throws AgentInputError, a 400). The face worn after it.
+	 */
+	setMainFace(value: unknown): AgentFace | undefined {
+		const face = faceInput(value, this.mainFace());
+		if (face === undefined) this.deps.storage.kv.delete(MAIN_FACE_KEY);
+		else this.deps.storage.kv.put(MAIN_FACE_KEY, face);
+		return face;
 	}
 
 	/**

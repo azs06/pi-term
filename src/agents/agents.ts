@@ -82,6 +82,11 @@ export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "te
 export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof"] as const;
 export type AgentFace = (typeof AGENT_FACES)[number];
 
+/** A face as it was stored: one a later build no longer draws (or anything else) reads as none, the letter tile. */
+export function storedFace(value: unknown): AgentFace | undefined {
+	return typeof value === "string" && (AGENT_FACES as readonly string[]).includes(value) ? (value as AgentFace) : undefined;
+}
+
 /**
  * A new agent's tile colour, as the New agent form picks it (public/app/state.js `nextAgentColor`): the first no other
  * agent has, then round again by how many there are.
@@ -257,6 +262,17 @@ const fail = (message: string): never => {
 	throw new AgentInputError(message);
 };
 
+/**
+ * The face an edit leaves worn (an agent's, or Main's: src/conversations/conversations.ts `setMainFace`): the one worn
+ * when the input leaves it out, none (the letter) for null or "", else one of AGENT_FACES; anything else is refused.
+ */
+export function faceInput(value: unknown, current: AgentFace | undefined): AgentFace | undefined {
+	if (value === null || value === "") return undefined;
+	if (value === undefined) return current;
+	if (!(AGENT_FACES as readonly unknown[]).includes(value)) fail(`face must be one of ${AGENT_FACES.join(", ")}, or null for the letter`);
+	return value as AgentFace;
+}
+
 const list = (value: unknown, what: string): string[] => {
 	if (!Array.isArray(value) || value.some((each) => typeof each !== "string")) fail(`${what} must be a list of names`);
 	return [...new Set(value as string[])];
@@ -292,12 +308,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	if (current === undefined && input.paused !== undefined) fail("a new agent can't be paused");
 	const given = <K extends keyof AgentInput>(key: K) => input[key] !== undefined;
 
-	let face = current?.face;
-	if (input.face === null || input.face === "") face = undefined;
-	else if (given("face")) {
-		if (!(AGENT_FACES as readonly unknown[]).includes(input.face)) fail(`face must be one of ${AGENT_FACES.join(", ")}, or null for the letter`);
-		face = input.face as AgentFace;
-	}
+	const face = faceInput(input.face, current?.face);
 
 	let name = current?.name;
 	if (given("name") || current === undefined) {

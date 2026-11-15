@@ -1983,6 +1983,23 @@ export class AgentDO extends DurableObject<Env> {
 				if (conversation.id !== ROOT_CONVERSATION_ID) this.clients.broadcastConversations();
 				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
 			}
+			// Main's own settings (it has no agent record): `PATCH /main {face?}`, the face it wears (null or "" for its letter).
+			if (url.pathname === "/main") {
+				if (request.method !== "PATCH") return Response.json({ error: "not found" }, { status: 404 });
+				const body = (await request.json().catch(() => undefined)) as { face?: unknown } | undefined;
+				if (body === null || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "expected an object" }, { status: 400 });
+				const unknown = Object.keys(body).filter((key) => key !== "face");
+				if (unknown.length > 0) return Response.json({ error: `Main has no setting ${unknown.join(", ")}` }, { status: 400 });
+				try {
+					this.conversations.setMainFace(body.face);
+				} catch (error) {
+					if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: 400 });
+					throw error;
+				}
+				// Every device's Main row, chat header and empty chat follow it.
+				this.clients.broadcastSummaries();
+				return Response.json(await this.conversations.mainSummary());
+			}
 			if (url.pathname === "/conversations" || url.pathname.startsWith("/conversations/")) return await this.conversationsRoute(request, url);
 			if (url.pathname === "/agents" || url.pathname.startsWith("/agents/")) return await this.agentsRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/wait") {
