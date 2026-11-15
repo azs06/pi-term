@@ -1,10 +1,10 @@
 import { memo, type MouseEvent, useMemo } from "react";
 import { agentPreview, agentRows } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
-import { patch } from "../../store/app.ts";
 import { goToChat } from "../../store/chat.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
+import { useRoute } from "../../store/route.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
 import { Avatar, type DotTone, Icon } from "../common/Icon.tsx";
@@ -13,6 +13,7 @@ import { pointRect } from "../common/Menu.tsx";
 import { AgentMeta } from "../sidebar/MainRow.tsx";
 import { type AgentRowState, MORE_ICON } from "./agents.ts";
 import { openAgentMenu } from "./AgentMenu.tsx";
+import { openNewAgent } from "./sheet.ts";
 
 /** #new-agent: New agent, the + beside the Agents heading (as Slack's "Bots +"). */
 export function NewAgentButton() {
@@ -25,7 +26,7 @@ export function NewAgentButton() {
 			title="New agent"
 			onClick={() => {
 				closeDrawer();
-				patch("ui", { agentSheet: { mode: "new" } });
+				openNewAgent();
 			}}
 		>
 			<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
@@ -35,12 +36,15 @@ export function NewAgentButton() {
 
 /** #agent-rows: the user's agents under Main, pinned first, then the most recently active. */
 export function AgentRows() {
-	const { summaries, approvals, shown } = useApp(useShallow((s) => ({ summaries: s.conv.summaries, approvals: s.conv.approvals, shown: s.ui.tab === "agent" ? s.conv.focusId : undefined })));
+	const { summaries, approvals, shown, page } = useApp(useShallow((s) => ({ summaries: s.conv.summaries, approvals: s.conv.approvals, shown: s.ui.tab === "agent" ? s.conv.focusId : undefined, page: s.ui.tab === "agent-page" })));
 	const rows = useMemo(() => agentRows(summaries, approvals), [summaries, approvals]);
+	// On an agent's page, its row is the one marked, as a view's row is on its view.
+	const { chat } = useRoute();
+	const pageAgent = page && chat.kind === "agent-page" ? chat.id : undefined;
 	return (
 		<div id="agent-rows" className="agent-rows">
 			{rows.map((row) => (
-				<AgentRow key={row.id} row={row} rowState={row.state} current={row.id === shown} />
+				<AgentRow key={row.id} row={row} rowState={row.state} current={row.id === shown || (pageAgent !== undefined && row.agent?.id === pageAgent)} />
 			))}
 		</div>
 	);

@@ -4,7 +4,7 @@ import { commit, flush, receive } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import { dropRecord, markAgentUnread, putRecord } from "../../public/app/ui/agents/agents.ts";
 import { heldUnread } from "../../public/app/store/unread.ts";
-import { answerDelete, change, closeSheet, confirmAgentDelete, openAgentSheet, pauseAgent, sheetStore, submitSheet } from "../../public/app/ui/agents/sheet.ts";
+import { answerDelete, change, closeSheet, confirmAgentDelete, discardSheetEdits, openAgentSheet, pauseAgent, sheetStore, sheetUnsaved, startAgentEdit, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
 type Call = { path: string; method: string; body?: unknown };
 let calls: Call[] = [];
@@ -108,6 +108,55 @@ it("pauses from a menu into the sheet open on that agent, and deletes once confi
 	expect(sheetStore.getState().deleting).toBeUndefined();
 	expect(queryClient.getQueryData(agentsQuery.queryKey)?.agents).toEqual([]);
 	expect(app.getState().ui.toast?.text).toBe("Deleted X.");
+});
+
+it("knows what leaving its page would lose, and drops it when the person leaves anyway", async () => {
+	queryClient.setQueryData(agentsQuery.queryKey, list([record("x")]) as never);
+	answers["GET /agents/x"] = () => ({ body: record("x") });
+	answers["GET /agents/x/grants"] = () => ({ body: { grants: [] } });
+	await openAgentSheet({ mode: "settings", agentId: "x" });
+	const { key } = sheetStore.getState().sheet!;
+	// Its settings, shown: nothing typed.
+	expect(sheetUnsaved()).toBeUndefined();
+	// Its notes being rewritten count.
+	change(key, { notesEditing: { text: "mine", before: "" } });
+	expect(sheetUnsaved()).toBe("its notes");
+	discardSheetEdits();
+	expect(sheetUnsaved()).toBeUndefined();
+	// Edited: the fields against those the edit started from.
+	startAgentEdit(key);
+	expect(sheetUnsaved()).toBeUndefined();
+	change(key, (s) => ({ fields: { ...s.fields, name: "Renamed", extensions: ["web", "github"] } }));
+	expect(sheetUnsaved()).toBe("its name and its tools");
+	discardSheetEdits();
+	expect(sheetUnsaved()).toBeUndefined();
+	expect(sheetStore.getState().sheet?.fields.name).toBe("X");
+});
+
+it("says an agent is gone when its record is (its page gives way), and only then", async () => {
+	queryClient.setQueryData(agentsQuery.queryKey, list([]) as never);
+	await openAgentSheet({ mode: "settings", agentId: "gone" });
+	expect(sheetStore.getState().sheet).toMatchObject({ gone: true, busy: false });
+	expect(sheetStore.getState().sheet?.errors.form).toBeUndefined();
+	answers["GET /agents/x"] = () => ({ status: 500, body: { error: "down" } });
+	answers["GET /agents/x/grants"] = () => ({ body: { grants: [] } });
+	await openAgentSheet({ mode: "settings", agentId: "x" });
+	expect(sheetStore.getState().sheet?.gone).toBeUndefined();
+	expect(sheetStore.getState().sheet?.errors.form).toContain("Couldn't load the agent");
+});
+
+it("hands a new agent's chat to its page once made, the form closed", async () => {
+	queryClient.setQueryData(agentsQuery.queryKey, list([]) as never);
+	await openAgentSheet({ mode: "new" });
+	const { key } = sheetStore.getState().sheet!;
+	expect(sheetUnsaved()).toBeUndefined();
+	change(key, (s) => ({ fields: { ...s.fields, name: "Scout", purpose: "watch", model: "a/b" } }));
+	expect(sheetUnsaved()).toBe("its name, what it's for and its model");
+	answers["POST /agents"] = () => ({ body: record("s", { name: "Scout", conversationId: 31 }) });
+	await submitSheet();
+	expect(sheetStore.getState().sheet).toBeUndefined();
+	expect(sheetStore.getState().created).toEqual({ conversationId: 31 });
+	expect(sheetUnsaved()).toBeUndefined();
 });
 
 it("marks a chat unread once the server took it, held while it is shown", async () => {

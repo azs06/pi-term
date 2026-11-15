@@ -1,9 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { MAIN_CONVERSATION, newChatInBar, threadHeader } from "../../state.js";
+import { useStore } from "zustand";
+import { agentPageHash, chatHash, MAIN_CONVERSATION, newChatInBar, settingsHash, threadHeader } from "../../state.js";
+import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import { app } from "../../store/app.ts";
-import { backToMain, showTab } from "../../store/route.ts";
+import { backToMain, type ChatRoute, goBack, showTab, useRoute } from "../../store/route.ts";
+import { sheetStore } from "../agents/sheet.ts";
+import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
@@ -189,16 +193,79 @@ const VIEW_TITLES: Partial<Record<string, string>> = { files: "Files", today: "T
 
 /**
  * #view-title: the view's name in the model picker's place (style.css keys it on body[data-tab]); on a project's page,
- * the project's name once it is listed.
+ * the project's name once it is listed; on Settings, "Settings" (a phone's section: its own name); on an agent's page,
+ * its name. Settings and an agent's page put focus on it as they open.
  */
 export function ViewTitle() {
 	const tab = useTab();
 	const shown = useApp((s) => (s.ui.tab === "project" ? s.ui.projectShown : undefined));
 	const { data: project } = useQuery({ ...projectsQuery, select: (projects) => projects.list.find((p) => p.id === shown)?.name });
 	return (
-		<h1 id="view-title" className="view-title">
-			{tab === "project" ? (project ?? "") : (VIEW_TITLES[tab] ?? "")}
+		<h1 id="view-title" className="view-title" tabIndex={-1}>
+			{tab === "project" ? (project ?? "") : tab === "settings" ? <SettingsTitle /> : tab === "agent-page" ? <AgentTitle /> : (VIEW_TITLES[tab] ?? "")}
 		</h1>
+	);
+}
+
+/** Settings' title: "Settings", the section after it in the summary; on a phone a section's own name, beside its Back. */
+function SettingsTitle() {
+	const { section, plugin } = useSettingsAt();
+	const label = usePluginLabel(section === "integration" ? plugin : undefined);
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	if (twoPanes || section === "general") return "Settings";
+	return section === "integration" ? (label ?? SECTION_NAMES.connectors) : SECTION_NAMES[section];
+}
+
+/** The agent whose page is shown: its name (as saved, while it is edited), or New agent. */
+function useAgentPage(): { name: string; conversationId?: number; route?: Extract<ChatRoute, { kind: "agent-page" }> } {
+	const { chat } = useRoute();
+	const id = chat.kind === "agent-page" ? chat.id : undefined;
+	const record = useStore(sheetStore, (s) => (id !== undefined && s.sheet?.id === id ? s.sheet.record : undefined));
+	const row = useConv((c) => (id === undefined ? undefined : c.summaries.find((r) => r.agent?.id === id)));
+	if (chat.kind !== "agent-page") return { name: "" };
+	if (chat.new) return { name: chat.from ? "New agent from Main" : "New agent", route: chat };
+	return { name: record?.name ?? row?.agent?.name ?? "Agent", conversationId: record?.conversationId ?? row?.id, route: chat };
+}
+
+function AgentTitle() {
+	return useAgentPage().name;
+}
+
+/**
+ * #page-back: a page's Back, a step up from where it is: a built-in connector's page to Connectors (on every screen), a
+ * phone's Settings section to General, and on a phone an agent's edit to its settings, and its settings or the New
+ * agent form back where they were opened from (a computer has the sidebar beside them).
+ */
+export function PageBack() {
+	const tab = useTab();
+	const { chat } = useRoute();
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	const wide = useMediaQuery(MEDIA.wide);
+	const agent = useAgentPage();
+	let label: string | undefined;
+	let back = () => {};
+	if (tab === "settings" && chat.kind === "settings") {
+		if (chat.section === "integration") {
+			label = "Back to Connectors";
+			back = () => goBack(settingsHash("connectors"));
+		} else if (!twoPanes && chat.section !== "general") {
+			label = "Back to Settings";
+			back = () => goBack(settingsHash("general"));
+		}
+	} else if (tab === "agent-page" && chat.kind === "agent-page" && !wide) {
+		if (chat.edit) {
+			label = `Back to ${agent.name}`;
+			back = () => goBack(agentPageHash({ id: chat.id }));
+		} else {
+			label = "Back";
+			back = () => goBack(agent.conversationId !== undefined ? chatHash(agent.conversationId) : "", () => true);
+		}
+	}
+	if (!label) return null;
+	return (
+		<button type="button" id="page-back" className="icon-button page-back" aria-label={label} title={label} onClick={back}>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
+		</button>
 	);
 }
 

@@ -79,9 +79,9 @@ export function IntegrationsGroup() {
 	}, [failures]);
 	return (
 		<section id="integrations-group" className="integrations" data-page="connectors" aria-labelledby="integrations-title" hidden={!view.group}>
-			<h3 id="integrations-title" className="settings-head">
+			<h2 id="integrations-title" className="settings-head">
 				Built in
-			</h3>
+			</h2>
 			<p id="integrations-intro" className="sheet-note" hidden={!view.intro}>
 				Ask Main things like “any new X mentions?”. Main uses what you add itself, or hands it to a scout if you choose one. What it reads makes the rest of that turn ask before anything goes out, and every post asks you first.
 			</p>
@@ -354,7 +354,7 @@ function Step({ number, title, done, children }: { number: number; title: string
 				{done ? <Icon path={TICK} size={14} /> : String(number)}
 			</span>
 			<div className="setup-body">
-				<h4>{title}</h4>
+				<h3>{title}</h3>
 				{children}
 			</div>
 		</li>

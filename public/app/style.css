@@ -271,12 +271,16 @@ body[data-tab="artifacts"] .model,
 body[data-tab="memory"] .model,
 body[data-tab="usage"] .model,
 body[data-tab="project"] .model,
+body[data-tab="settings"] .model,
+body[data-tab="agent-page"] .model,
 body[data-tab="files"] .project-chip,
 body[data-tab="today"] .project-chip,
 body[data-tab="artifacts"] .project-chip,
 body[data-tab="memory"] .project-chip,
 body[data-tab="usage"] .project-chip,
 body[data-tab="project"] .project-chip,
+body[data-tab="settings"] .project-chip,
+body[data-tab="agent-page"] .project-chip,
 .bar .bar-project-more {
 	display: none;
 }
@@ -294,7 +298,9 @@ body[data-tab="today"] .bar,
 body[data-tab="artifacts"] .bar,
 body[data-tab="memory"] .bar,
 body[data-tab="usage"] .bar,
-body[data-tab="project"] .bar {
+body[data-tab="project"] .bar,
+body[data-tab="settings"] .bar,
+body[data-tab="agent-page"] .bar {
 	border-bottom: 1px solid var(--rule);
 }
 /* Beside the docked sidebar the picker sits at the chat's left edge (ChatGPT on a computer). */
@@ -364,7 +370,9 @@ body[data-tab="today"],
 body[data-tab="artifacts"],
 body[data-tab="memory"],
 body[data-tab="usage"],
-body[data-tab="project"] {
+body[data-tab="project"],
+body[data-tab="settings"],
+body[data-tab="agent-page"] {
 	padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -913,7 +921,6 @@ a.side-row.session-link[aria-current="page"] {
 }
 .project-grid {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 20px;
 	align-items: start;
 }
@@ -988,24 +995,6 @@ a.side-row.session-link[aria-current="page"] {
 	font: var(--type-label);
 	font-weight: 600;
 	margin: 0;
-}
-/*
- * A wide page: the work in the main column (sessions, instructions, files, on cards), the agent's notes beside it as a
- * quieter reading column behind a hairline, not a card of their own.
- */
-@media (min-width: 720px) {
-	.project-grid {
-		grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
-		gap: 20px 36px;
-	}
-	#project-notes.project-card {
-		background: none;
-		border: 0;
-		border-left: 1px solid var(--rule);
-		border-radius: 0;
-		box-shadow: none;
-		padding: 0 0 0 28px;
-	}
 }
 /* Add instructions: a + as small as the text buttons, on the card's edge as they are. */
 .project-card-head > .project-card-add {
@@ -4518,8 +4507,8 @@ button:disabled {
 	color: var(--muted);
 }
 /*
- * A modal: Settings, an agent's sheet, Add project and Recently deleted. The whole screen on a phone (.page's, or Add
- * project's own); a dialog in the middle of a wide screen, in Settings' look: on the surface colour, its title bar
+ * A modal: Add project and Recently deleted. The whole screen on a phone (.page's, or Add
+ * project's own); a dialog in the middle of a wide screen: on the surface colour, its title bar
  * fixed and only its body scrolling. Each sets its size in --modal-width and --modal-height.
  */
 @media (min-width: 720px) {
@@ -5024,7 +5013,7 @@ button.primary.danger {
 /*
  * Today (Today.dc.html): a job running at this moment on the machine's graphite, then Next up (when, in words, at the
  * page's largest size, then what), then the rest by day as ruled rows, the time in a column of its own in the machine's
- * mono, and paused jobs. The notes waiting for Main in the rail.
+ * mono, paused jobs, and last the notes waiting for Main.
  */
 #today {
 	container: today / inline-size;
@@ -5219,29 +5208,38 @@ button.primary.danger {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
-/* The rail: each note ruled above, its words then when it was saved, in the mono. */
+/* The notes waiting for Main, the column's last section: each note ruled above, its words, and when it was saved in the
+   mono at the far edge (TodayWide.dc.html), then Write a note. */
 .today-side {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
-	gap: 14px;
+	gap: 8px;
 }
 .today-side > h2 {
 	margin: 0;
+}
+.today-side > button {
+	margin-top: 6px;
 }
 .today-notes {
 	align-self: stretch;
 }
 .today-notes > li {
 	display: flex;
-	flex-direction: column;
-	gap: 2px;
+	align-items: baseline;
+	gap: 4px 16px;
 	padding: 11px 0;
 	border-top: 1px solid var(--rule);
 	font: 400 15px/1.45 var(--body);
 	overflow-wrap: anywhere;
 }
+.today-notes > li > span {
+	flex: 1 1 auto;
+	min-width: 0;
+}
 .today-notes small {
+	flex: none;
 	font: semi-condensed 400 12.5px/1.4 var(--mono);
 	color: var(--muted);
 }
@@ -6137,13 +6135,12 @@ a.side-row > * {
 	border-color: color-mix(in srgb, var(--danger) 40%, var(--rule));
 }
 /*
- * Settings: one page at a time, its rows grouped on cards (iOS's and ChatGPT's settings). On a phone the first page's
- * Agent card opens the others, with Back in the bar; on a wide screen, a dialog in the middle with the pages listed on its left.
+ * Settings: a page in the chat's place, one section at a time in one column. On a phone General's Agent rows open the
+ * others, with Back in the bar; a wider screen picks them in the page header.
  */
 .settings-body {
 	display: grid;
-	gap: 28px;
-	padding: 12px 0 8px;
+	gap: 30px;
 }
 .settings-body > section {
 	min-width: 0;
@@ -6161,11 +6158,7 @@ a.side-row > * {
 .settings-head + .sheet-note {
 	margin-top: -4px;
 }
-/* On a phone, the page's 16px gutter (the sheet's own padding is 8px, for its title bar's buttons). */
 @media (max-width: 719px) {
-	.settings-body {
-		padding-inline: 8px;
-	}
 	/* The bar names the page already: Approvals' one heading would say it twice. */
 	.settings[data-page="approvals"] #grants-title {
 		position: absolute;
@@ -6195,17 +6188,14 @@ a.side-row > * {
 }
 .settings-card > .sheet-note {
 	padding: 12px 14px;
-}.settings-nav {
-	display: none;
 }
-/* One page at a time (app.js sets it): the token sits on General, or on a phone on its own page from the Agent card. */
+/* One section at a time (the URL names it, SettingsPage sets it): the token sits on General, or on a phone on its own
+   page from the Agent rows. Each stays drawn while hidden, so what was typed in one is kept on coming back to it. */
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
 .settings[data-page="integration"] .settings-body > :not([data-page="integration"]),
-.settings[data-page="token"] .settings-body > :not([data-page~="token"]),
-.settings[data-page="general"] #setting-token,
-.settings[data-page="general"] .settings-back {
+.settings[data-page="token"] .settings-body > :not([data-page~="token"]) {
 	display: none;
 }
 /* A row that opens a page: its name, what it holds, and a chevron. */
@@ -6354,67 +6344,6 @@ label.setting {
 	cursor: pointer;
 }
 @media (min-width: 720px) {
-	/* Most of the screen's height, so a page shows most of itself; what is still below fades out at the foot until
-	   scrolled to (scrollEdges.ts), so the dialog never reads as ending where it is cut off. */
-	.settings {
-		--modal-width: 760px;
-		--modal-height: min(calc(100dvh - 80px), 800px);
-	}
-	/* A control tabbed to near the foot scrolls clear of the fade. */
-	.settings-body {
-		scroll-padding-bottom: 80px;
-	}
-	.settings-body[data-more-below] {
-		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent calc(100% - 4px));
-		mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent calc(100% - 4px));
-	}
-	.sheet.settings > .settings-layout {
-		flex: 1;
-		min-height: 0;
-		max-width: none;
-		margin: 0;
-		display: grid;
-		grid-template-columns: 190px minmax(0, 1fr);
-	}
-	.settings-nav {
-		display: grid;
-		align-content: start;
-		gap: 2px;
-		padding: 10px 8px;
-		border-right: 1px solid var(--rule);
-	}
-	/* Hovered or picked, a row keeps its type: only its color and fill change (no shift as the pointer passes). */
-	.settings-nav .nav-row,
-	.settings-nav .nav-row:hover,
-	.settings-nav .nav-row[aria-current="page"] {
-		font: var(--type-label);
-		gap: 10px;
-		min-height: var(--control-h);
-		margin: 0;
-		color: var(--muted);
-	}
-	.settings-nav .nav-row:hover,
-	.settings-nav .nav-row[aria-current="page"] {
-		color: var(--text);
-	}
-	.settings-body {
-		align-content: start;
-		overflow-y: auto;
-		overscroll-behavior: contain;
-		padding: 14px 18px 24px;
-	}
-	/* The list on the left stands in for the Agent card and Back; the token is back on General. */
-	.settings-agent,
-	.settings-back {
-		display: none;
-	}
-	.settings[data-page="general"] #setting-token:not([hidden]) {
-		display: block;
-	}
-	/* An integration's page is a step below Connectors: Back returns there. */
-	.settings[data-page="integration"] .settings-back {
-		display: inline-flex;
-	}
 	/* Theme: the name on the left, the three choices on a tray at the far edge. */
 	.theme-setting {
 		flex-direction: row;
@@ -6819,11 +6748,11 @@ a.integration-out:hover {
 	min-width: 0;
 	flex: 1;
 }
-.setup-body > h4 {
+.setup-body > h3 {
 	font: var(--type-label);
 	margin: 2px 0 0;
 }
-.setup-step.done .setup-body > h4 {
+.setup-step.done .setup-body > h3 {
 	color: var(--muted);
 }
 .setup-body > p {
@@ -7186,9 +7115,14 @@ a.integration-out:hover {
 
 /*
  * Usage (Usage.dc.html): the figures, a bar a day in ink (the day picked in full ink, ringed) with that day under it,
- * then a table per model; the sources and the footnote in the rail. The page's palette only: ink, muted, and nothing
- * else on the chart.
+ * then a table per model, then the sources and the footnote, all in the one column. The page's palette only: ink,
+ * muted, and nothing else on the chart.
  */
+.usage-column {
+	display: flex;
+	flex-direction: column;
+	gap: 28px;
+}
 #usage-body {
 	display: flex;
 	flex-direction: column;
@@ -8180,28 +8114,18 @@ body:not([data-tab="agent"]) .agent-next {
 }
 
 /*
- * The agent sheet, the New agent form and an agent's settings: a modal as Settings is (the whole screen on a phone, a
- * dialog in the middle of a wide one). Fields in the Connectors form's look.
+ * An agent's page (AgentPage.tsx, Agent.dc.html and AgentView.dc.html), in the chat's place as Settings is: its settings
+ * as the page's sections, or the New agent form and its edit as fields, one column. Fields in the Connectors form's look.
  */
-.agent-sheet {
-	--modal-width: 600px;
-}
-.agent-sheet .panel-head {
-	justify-content: flex-start;
-}
-.agent-sheet .panel-head h2 {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
 .agent-form {
 	display: grid;
-	/* One column as wide as the sheet: no field or code block widens it. */
+	/* One column as wide as the page's: no field or code block widens it. */
 	grid-template-columns: minmax(0, 1fr);
-	gap: 14px;
-	padding: 4px 8px 8px;
+	gap: 20px;
+}
+/* Its settings: the page's sections, spaced as Settings' are. */
+.agent-page[data-mode="settings"] .agent-form:has(> .agent-summary-purpose) {
+	gap: 30px;
 }
 /* The tile beside the name's field, level with its input (under the label), whatever error shows below. */
 .agent-head {
@@ -8450,9 +8374,10 @@ body:not([data-tab="agent"]) .agent-next {
 	display: grid;
 	gap: 6px;
 }
-/* The summary's parts (What it's for, Brief from Main, Its notes) are sections: the one section heading of the pages. */
+/* The summary's parts (What it's for, Brief from Main, Its notes…) are sections: the one section heading of the pages. */
 .agent-summary-purpose .agent-section {
-	font: var(--type-section);
+	font: 600 14px/1.4 var(--body);
+	color: var(--text);
 }
 .agent-summary-purpose p {
 	margin: 0;
@@ -8481,11 +8406,7 @@ body:not([data-tab="agent"]) .agent-next {
 	margin: 0;
 	color: var(--muted);
 }
-/* The brief and notes (Settings.dc.html): a heading with its action on the right, then the text. */
-.agent-memory {
-	padding-top: 14px;
-	border-top: 1px solid var(--rule);
-}
+/* The brief and notes (AgentView.dc.html): a heading with its action on the right, then the text. */
 .agent-memory-head {
 	display: flex;
 	align-items: baseline;
@@ -8521,9 +8442,15 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-text-more {
 	justify-self: start;
 }
-/* The summary's tile: a tap edits its colour and letter (the pencil beside the close button edits the rest). */
-.agent-sheet[data-mode="settings"] #agent-sheet-avatar {
-	cursor: pointer;
+/* Delete this agent, last: what goes with it, and the red button at the far edge, on a rule as Settings' rows are. */
+.agent-delete-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
 }
 .agent-notes-theirs {
 	white-space: pre-wrap;
@@ -8551,27 +8478,20 @@ body:not([data-tab="agent"]) .agent-next {
 	min-height: var(--control-h);
 	padding: 0 14px;
 }
-.agent-sheet .agent-actions button.primary {
+.agent-actions button.primary {
 	background: var(--text);
 	border-color: var(--text);
 	color: var(--bg);
 }
-.agent-actions .agent-delete-button {
-	color: var(--danger);
-	border-color: var(--danger);
-}
-/* In the dialog on a wide screen too, the form's buttons stay in view at its foot while the fields scroll (as on a phone). */
-@media (min-width: 720px) {
-	.agent-form > .agent-actions {
-		position: sticky;
-		bottom: -20px;
-		z-index: 1;
-		margin-inline: -20px;
-		padding: 12px 20px 20px;
-		margin-bottom: -20px;
-		background: var(--surface);
-		--foot-bg: var(--surface);
-	}
+/* Narrower than a computer (the header's actions sit at the page's top there), the form's Cancel and Save stay in view
+   at the page's foot while the fields scroll, over the page's own bottom padding. */
+.agent-form > .agent-actions {
+	position: sticky;
+	bottom: -40px;
+	z-index: 1;
+	margin-bottom: -40px;
+	padding: 12px 0 calc(16px + env(safe-area-inset-bottom));
+	background: var(--bg);
 }
 /* What scrolls under the held foot fades out at its edge rather than being sliced (a label cut in half). */
 .agent-form > .agent-actions::before {
@@ -8589,12 +8509,6 @@ body:not([data-tab="agent"]) .agent-next {
 	}
 	.agent-limit-grid > :last-child {
 		grid-column: 1 / -1;
-	}
-	.agent-actions {
-		position: sticky;
-		bottom: calc(-20px - env(safe-area-inset-bottom));
-		padding-bottom: 12px;
-		background: var(--bg);
 	}
 }
 @media (pointer: coarse) {
@@ -8682,7 +8596,7 @@ body:not([data-tab="agent"]) .agent-next {
 	min-height: calc(var(--control-h) - 6px);
 	white-space: nowrap;
 }
-.segmented > button[aria-pressed="true"] {
+.segmented > button:is([aria-pressed="true"], [aria-current="page"]) {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 9%, transparent);
 }
@@ -9305,7 +9219,7 @@ body:has(#mention-menu) .starters {
 		border-radius: 14px;
 		box-shadow: var(--shadow-xl);
 	}
-	.modal :is(.settings-card, .setup-step, .integration-notice, .trash-cards > .project-file) {
+	.modal :is(.settings-card, .trash-cards > .project-file) {
 		background: transparent;
 		box-shadow: none;
 	}
@@ -9368,13 +9282,13 @@ body:has(#mention-menu) .starters {
 	box-shadow: none;
 }
 .theme-option:hover:not(:has(:checked)),
-.segmented > button:hover:not([aria-pressed="true"]),
+.segmented > button:hover:not([aria-pressed="true"], [aria-current="page"]),
 .artifact-filter > button:hover:not([aria-pressed="true"]) {
 	background: var(--surface-2);
 	color: var(--text);
 }
 .theme-option:has(:checked),
-.segmented > button[aria-pressed="true"],
+.segmented > button:is([aria-pressed="true"], [aria-current="page"]),
 .artifact-filter > button[aria-pressed="true"] {
 	background: var(--sel-bg);
 	color: var(--sel-ink);
@@ -9401,7 +9315,7 @@ body:has(#mention-menu) .starters {
 	outline-offset: -4px;
 }
 .theme-option:has(:checked:focus-visible),
-.segmented > button[aria-pressed="true"]:focus-visible,
+.segmented > button:is([aria-pressed="true"], [aria-current="page"]):focus-visible,
 .artifact-filter > button[aria-pressed="true"]:focus-visible {
 	outline-color: var(--bg);
 }
@@ -9860,17 +9774,17 @@ body:has(#mention-menu) .starters {
  * Pages: Today, Files, Artifacts, Memory, Usage, a project's page, and Settings (Today.dc.html … Settings.dc.html).
  * One header and one grid for all of them. The header is the bar itself: the page's name as its title, a short muted
  * summary after it when a value backs one, the page's actions at its far end (pages/PageHead.tsx); narrower, where the
- * bar is the phone's, the summary and actions sit on a line at the top of the page. The grid: a lead column (760px at
- * most) and an optional rail (260 to 340px) beside it, wrapping under it when there is no room, in one box as wide as
- * both, the same gutters and section spacing on every page.
+ * bar is the phone's, the summary and actions sit on a line at the top of the page. One column on every page: the lead
+ * (760px at most), its sections in order, nothing off to the side; Files' tree and file are a split view, not a rail.
+ * The column starts at the left edge of a box 1156px wide (the lead and the rail pages once had), so it stays where it
+ * was on a very wide screen, with the same gutters and section spacing on every page.
  * ===================================================================================================================== */
 :root {
 	--page-x: 16px;
 	--page-top: 20px;
 	--page-lead: 760px;
-	--page-rail: 340px;
 	--page-gap: 56px;
-	--page-max: calc(var(--page-lead) + var(--page-gap) + var(--page-rail));
+	--page-max: 1156px;
 }
 @media (min-width: 720px) {
 	:root {
@@ -9896,8 +9810,50 @@ body:has(#mention-menu) .starters {
 	text-overflow: ellipsis;
 }
 .page-summary:empty,
-.page-actions:empty {
+.page-actions:empty,
+.page-lead-slot:empty {
 	display: none;
+}
+/* The title takes focus as Settings and an agent's page open, for a screen reader to start there: no ring on a heading. */
+.view-title:focus {
+	outline: none;
+}
+/* An agent's face before its name in the header (AgentView.dc.html), at the chat header's size; a tap edits it. */
+.page-lead-slot {
+	display: flex;
+	align-items: center;
+	margin-right: 10px;
+}
+.page-face-button {
+	display: grid;
+	place-items: center;
+	min-width: 0;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	cursor: pointer;
+}
+.page-face-button:disabled {
+	cursor: default;
+}
+.agent-avatar.page-face {
+	width: 26px;
+	height: 26px;
+	font-size: 13px;
+}
+/* After "Agent settings", its state in words beside its dot, as its sidebar row says it. */
+.page-summary-text:has(> .page-state) {
+	display: inline-flex;
+	align-items: center;
+	gap: 14px;
+}
+.page-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	color: var(--text);
 }
 .page-summary-text.mono {
 	font: semi-condensed 400 12.5px/1.3 var(--mono);
@@ -9909,7 +9865,7 @@ body:has(#mention-menu) .starters {
 }
 @media (min-width: 960px) {
 	/* The chat's header height exactly: its rule drawn under it, not added to it. */
-	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"]) .bar {
+	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
 		position: relative;
 		z-index: 2;
 		border-bottom: 0;
@@ -9962,6 +9918,14 @@ body:has(#mention-menu) .starters {
 }
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost:hover:not(:disabled) {
 	background: var(--surface-2);
+}
+/* The header's one primary (an agent's Edit, Save, Create agent): the same control, in ink. */
+.page-actions button.primary {
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 14px;
+	border: 1px solid var(--primary);
+	border-radius: var(--radius);
+	font: 500 14px/1 var(--body);
 }
 /* A destructive one keeps its red words and edge. */
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger {
@@ -10016,34 +9980,12 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* The grid: a lead column and a rail beside it, the rail under it once there is no room for both. */
-.page-grid {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: flex-start;
-	gap: 36px var(--page-gap);
-}
+/* The column: the lead's width, its sections one under another (Today's and Usage's in a box of their own). */
 .page-lead {
-	flex: 999 1 460px;
 	max-width: var(--page-lead);
 	min-width: 0;
 }
-/* The rail gives way first (from 240px), so the lead keeps its full width wherever both fit, and a page with a rail
-   lines up with one without (Today and Usage end where Memory does). */
-.page-rail {
-	flex: 1 1 240px;
-	max-width: var(--page-rail);
-	min-width: 0;
-}
-@media (max-width: 719px) {
-	.page-grid {
-		gap: 28px;
-	}
-	.page-rail {
-		max-width: none;
-	}
-}
-/* A page with no rail: its lead alone, at the lead's width. */
+/* A page whose sections are its own children: each at the lead's width. */
 .page-solo > * {
 	max-width: var(--page-lead);
 }
@@ -10083,24 +10025,34 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* A project's page: its work in the lead, the agent's notes in the rail. */
+/* A project's page: one column. Its coding sessions and instructions, then the agent's notes (what it knows of where the
+   work stands, short), then the files (which can run long); a phone keeps its own order, files then notes, on one card. */
 @media (min-width: 720px) {
 	.project-grid {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: 36px var(--page-gap);
-	}
-	.project-grid > .project-col {
-		flex: 999 1 460px;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 30px;
 		max-width: var(--page-lead);
 	}
-	/* The rail as every page's (.page-rail): it gives way first, from 240px, so the lead ends and the rail starts where
-	   they do on Today and Usage. */
+	.project-grid > .project-col {
+		display: contents;
+	}
+	#project-sessions {
+		order: 1;
+	}
+	#project-instructions {
+		order: 2;
+	}
 	.project-grid > #project-notes {
-		flex: 1 1 240px;
-		max-width: var(--page-rail);
+		order: 3;
 		min-width: 0;
+	}
+	#project-files {
+		order: 4;
+	}
+	.project-grid > .project-trash-row {
+		order: 5;
 	}
 }
 
@@ -10331,17 +10283,12 @@ body:has(#mention-menu) .starters {
 		border-radius: 0;
 		box-shadow: none;
 	}
-	.project-page .project-col {
-		display: flex;
-		flex-direction: column;
-		gap: 30px;
-	}
 	.project-page .project-card-head {
 		min-height: 0;
 		margin: 0 0 8px;
 	}
 	/* What sits at a section name's far end (Edit, +, when the notes changed) doesn't make its row taller than the name,
-	   so every section's name starts at the page's top line, the lead's and the rail's alike. */
+	   so every section's name sits the same distance under the one before it. */
 	.project-page .project-card-head > :not(h2) {
 		margin-block: -8px;
 	}
@@ -10354,66 +10301,6 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* Settings: a dialog over the chat (its route opens and closes it), drawn as a page: the header's title and the page
-   shown, the pages listed on the left as the grid's rail, the rows in the lead. */
-@media (min-width: 720px) {
-	.settings {
-		--modal-width: 1080px;
-		--modal-height: min(calc(100dvh - 64px), 860px);
-	}
-	.sheet.settings[open] {
-		background: var(--bg);
-	}
-	.sheet.settings > .panel-head {
-		justify-content: flex-start;
-		gap: 0;
-		min-height: 54px;
-		padding: 8px 8px 6px 24px;
-		background: var(--bg);
-		border-bottom: 1px solid var(--rule);
-	}
-	.sheet.settings > .panel-head h2 {
-		flex: none;
-		font: 600 16px/1.2 var(--body);
-	}
-	.sheet.settings > .panel-head .settings-summary {
-		flex: 1 1 auto;
-	}
-	.sheet.settings > .settings-layout {
-		grid-template-columns: minmax(180px, 220px) minmax(0, var(--page-lead));
-		column-gap: 48px;
-		padding: 0 24px 0 24px;
-	}
-	.settings-nav {
-		padding: 28px 0;
-		border-right: 0;
-	}
-	.settings-nav .nav-row .icon {
-		display: none;
-	}
-	.settings-nav .nav-row,
-	.settings-nav .nav-row:hover,
-	.settings-nav .nav-row[aria-current="page"] {
-		font: 400 15px/1.3 var(--body);
-		min-height: 36px;
-		padding: 8px 10px;
-		border-radius: 6px;
-		color: var(--text);
-	}
-	.settings-nav .nav-row:hover {
-		background: var(--surface-2);
-	}
-	.settings-nav .nav-row[aria-current="page"] {
-		background: var(--sel-bg);
-		color: var(--sel-ink);
-		box-shadow: inset 0 0 0 1px var(--sel-edge);
-		font-weight: 500;
-	}
-	.settings-body {
-		gap: 30px;
-		padding: 28px 0 40px;
-	}
-}
 /* Settings' other rows (a built-in connector, Connect a server) in line with the rows above them. */
 .settings :is(.integration-row, .connector-add > summary) {
 	padding-left: 0;
@@ -10466,13 +10353,6 @@ body:has(#mention-menu) .starters {
 }
 .settings button.danger {
 	border-color: var(--danger);
-}
-@media (min-width: 720px) {
-	/* The header's rule drawn under it, not added to it: the chat header's 54px exactly. */
-	.sheet.settings > .panel-head {
-		border-bottom: 0;
-		box-shadow: 0 1px 0 var(--rule);
-	}
 }
 /* A row that is itself a button (a phone's Connectors, Approvals): its rule a line drawn on it, not a control's edge. */
 .settings .settings-card > button.setting:not([hidden]) {
@@ -10651,7 +10531,7 @@ body:has(#mention-menu) .starters {
 	 * The top bar is graphite in both themes (PhoneApproval.dc.html): the menu, the title, and the chat's or page's own
 	 * action at the right end. Its own tokens, as the sidebar has, so each piece in it (icons, the model's line, focus
 	 * rings, the chips, the Mac's dot) reads on graphite without a rule of its own. A full-screen page over the chat
-	 * (Settings, a file, the recently deleted files, an agent's settings) carries the same bar.
+	 * (a file, the recently deleted files) carries the same bar.
 	 */
 	.bar,
 	.sheet.page > .panel-head {

@@ -38,9 +38,9 @@ export function FacePicker({
 	const picks = useRef<HTMLDivElement>(null);
 	return (
 		<section className={`face-section ${className}`.trim()} aria-labelledby={headingId} {...rest}>
-			<h3 id={headingId} className={headingClassName}>
+			<h2 id={headingId} className={headingClassName}>
 				{heading}
-			</h3>
+			</h2>
 			<p className="face-note">
 				{face ? `${Name} wears ${FACES[face].name} in the sidebar, in its chat and on approval cards.` : `Pick a face for ${name} to wear in the sidebar, in its chat and on approval cards. Without one, it keeps its letter.`}
 			</p>

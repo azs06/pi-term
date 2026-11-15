@@ -16,9 +16,9 @@ const PLUS_ICON = "M10 4.5v11M4.5 10h11";
 export function ApprovalsSection({ open }: { open: boolean }) {
 	return (
 		<section data-page="approvals" aria-labelledby="grants-title">
-			<h3 id="grants-title" className="settings-head">
+			<h2 id="grants-title" className="settings-head">
 				Approvals
-			</h3>
+			</h2>
 			<p className="sheet-note">Pushes to GitHub and pull requests don't ask: the agent pushes any branch that isn't protected, and opens pull requests for you to merge.</p>
 			<Grants open={open} />
 			<BranchRulesCards open={open} />

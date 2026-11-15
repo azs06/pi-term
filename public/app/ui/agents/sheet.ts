@@ -1,15 +1,14 @@
 /*
- * The agent sheet: the New agent form ("new"), or an agent's settings ("settings", its record from GET /agents/<id>).
- * The fields are kept as typed (state.js agentFormFields), checked as the server will before sending (agentPayload), and
- * a refusal from the server shows by the field it is about (agentErrorField).
- * New agent opens the form (NewAgent.dc.html); Settings opens the same fields in a side sheet (Settings.dc.html). On a
- * phone both are bottom sheets. The form asks Main for a brief; settings shows it with "Ask Main to refresh", and the
- * notes the agent keeps (editable). Both have "When it runs": only when messaged, every so many hours or minutes, or
- * daily at a time on chosen days, optionally only when a page or a GitHub path changed (PR 12).
+ * An agent's page (AgentPage.tsx, its route #a/…): the New agent form ("new"), or an agent's settings ("settings", its
+ * record from GET /agents/<id>), shown and then edited. The fields are kept as typed (state.js agentFormFields),
+ * checked as the server will before sending (agentPayload), and a refusal from the server shows by the field it is
+ * about (agentErrorField). The form asks Main for a brief; settings shows it with "Ask Main to refresh", and the notes
+ * the agent keeps (editable). Both have "When it runs": only when messaged, every so many hours or minutes, or daily at
+ * a time on chosen days, optionally only when a page or a GitHub path changed (PR 12).
  *
- * What is open is this file's store, not a component's state: a pause or a delete from an agent's menu reaches the
- * sheet open on that agent, and every async answer checks the sheet it was asked for is still the one open (`key`),
- * as app.js compared `agentSheet` with the sheet it started from.
+ * What is open is this file's store, not a component's state (it is still called the sheet, from when it was one): a
+ * pause or a delete from an agent's menu reaches the page open on that agent, and every async answer checks the sheet
+ * it was asked for is still the one open (`key`), as app.js compared `agentSheet` with the sheet it started from.
  */
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
@@ -19,16 +18,19 @@ import {
 	agentErrorText,
 	agentFormFields,
 	agentGrantsPath,
+	agentPageHash,
 	agentPayload,
 	MAIN_CONVERSATION,
 	modelOptions,
 	pickerChoices,
+	unsavedWords,
 } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
-import { app, type AgentSheetTarget, patch } from "../../store/app.ts";
+import type { AgentSheetTarget } from "../../store/app.ts";
 import { goToChat, pickerModel } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
 import { agentsQuery, api, type ApiError, queryClient } from "../../store/queries.ts";
+import { goTo } from "../../store/route.ts";
 import type { Approval, State } from "../../store/types.ts";
 import { type Agent, agentsChanged, dropRecord, grantsKey, putRecord, recordOf, words } from "./agents.ts";
 
@@ -43,6 +45,7 @@ export type Grant = { kind: string; label?: string; at?: number };
  * `editing`: settings shows the agent as a summary first (Settings.dc.html), its fields once Edit is tapped.
  * `reloading`: the record is read again for a new brief.
  * `proposal`: the New agent form opened from Main's card (its Edit), whose Create answers that card.
+ * `pristine`: the fields as the form or the edit started, so leaving with others typed asks first (state.js unsavedWords).
  * `top` is bumped to put the sheet back at its top after the next paint; `focus` names what to focus then.
  */
 export type Sheet = {
@@ -52,6 +55,7 @@ export type Sheet = {
 	record?: Agent;
 	proposal?: Proposal;
 	fields: Fields;
+	pristine?: Fields;
 	errors: Record<string, string>;
 	requestId?: string;
 	busy: boolean;
@@ -60,14 +64,16 @@ export type Sheet = {
 	editing?: boolean;
 	notesEditing?: NotesEdit;
 	reloading?: boolean;
+	/** Its record is gone (GET /agents/<id> said 404): deleted, or never there. */
+	gone?: boolean;
 	briefOpen?: boolean;
 	notesOpen?: boolean;
 	top: number;
 	focus?: { selector: string; seq: number };
 };
 
-/** The sheet open, and the agent #agent-delete asks about. */
-type SheetUi = { sheet?: Sheet; deleting?: { id: string; name: string } };
+/** The sheet open, the agent #agent-delete asks about, and the agent just made (its page shows its chat in its place). */
+type SheetUi = { sheet?: Sheet; deleting?: { id: string; name: string }; created?: { conversationId?: number } };
 export const sheetStore = createStore<SheetUi>(() => ({}));
 
 let keys = 0;
@@ -113,7 +119,7 @@ export function agentModels(choices: State["choices"], picked: string, record: A
 	return list;
 }
 
-/** Open the sheet on `target` (ui.agentSheet), drawn at once and filled in as its reads come back. */
+/** Open the sheet on `target` (its page, AgentPage), drawn at once and filled in as its reads come back. */
 export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 	const listed = queryClient.getQueryState(agentsQuery.queryKey);
 	// What this deployment offers an agent isn't known yet, or changed since (Settings' integrations): asked first.
@@ -125,7 +131,8 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 	if (target.mode === "proposal") {
 		// Main's proposal, prefilled (agentFormFields reads it as a record); Create agent answers its card.
 		const proposal = target.approval as Proposal;
-		sheet = { key, mode: "new", proposal, fields: agentFormFields(proposal.agent), errors: {}, busy: unknown, picking: false, limits: true, top };
+		const fields = agentFormFields(proposal.agent);
+		sheet = { key, mode: "new", proposal, fields, pristine: fields, errors: {}, busy: unknown, picking: false, limits: true, top };
 	} else if (target.mode === "settings") {
 		const record = recordOf(target.agentId);
 		sheet = { key, mode: "settings", id: target.agentId, record, fields: agentFormFields(record), errors: {}, busy: true, picking: false, limits: true, editing: false, top };
@@ -142,7 +149,7 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		// app picks for them.
 		// A new agent's form is the user's approval (docs/threads.md §18.2); one requestId per form, so a double tap or a
 		// retry after a dropped reply makes one agent.
-		sheet = { key, mode: "new", fields, errors: {}, requestId: crypto.randomUUID(), busy: unknown, picking: false, limits: false, top };
+		sheet = { key, mode: "new", fields, pristine: fields, errors: {}, requestId: crypto.randomUUID(), busy: unknown, picking: false, limits: false, top };
 	}
 	// Its grants are read afresh each opening, before anything draws the last opening's; a failed read says so in its
 	// section, not "Nothing yet." (which would hide a grant still in force).
@@ -160,20 +167,37 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 			if (!change(key, { record, fields: agentFormFields(record) })) return;
 		} else if (unknown) await queryClient.fetchQuery(agentsQuery);
 	} catch (error) {
-		change(key, { errors: { form: `Couldn't load the agent: ${words(error)}` } });
+		// Deleted (a link to it, or Back to its page after a delete): its page gives way (AgentPage).
+		if ((error as ApiError).status === 404 && sheet.mode === "settings") change(key, { gone: true });
+		else change(key, { errors: { form: `Couldn't load the agent: ${words(error)}` } });
 	}
 	change(key, { busy: false });
 }
 
-/** Closed (its ×, Escape, the backdrop, a create done): nothing of it is kept. */
+/** Closed (the page left, a delete, a create done): nothing of it is kept. */
 export function closeSheet(): void {
 	if (shown()) sheetStore.setState({ sheet: undefined });
-	if (app.getState().ui.agentSheet) patch("ui", { agentSheet: undefined });
 }
 
 /** Settings' Edit: the fields, from the record as it is now; `picking` opens the colour and letter picker too. */
 export function startAgentEdit(key: number, picking = false): void {
-	change(key, (sheet) => ({ editing: true, fields: agentFormFields(sheet.record), errors: {}, picking, top: sheet.top + 1, ...focusOn("input[type='text']") }));
+	change(key, (sheet) => {
+		const fields = agentFormFields(sheet.record);
+		return { editing: true, fields, pristine: fields, errors: {}, picking, top: sheet.top + 1, ...focusOn("input[type='text']") };
+	});
+}
+
+/** What leaving the page would lose, in words (state.js unsavedWords), or undefined: the form as typed, its notes being rewritten. */
+export function sheetUnsaved(sheet: Sheet | undefined = shown()): string | undefined {
+	if (!sheet) return undefined;
+	const typing = sheet.mode === "new" || sheet.editing;
+	return unsavedWords(typing ? sheet.fields : undefined, typing ? sheet.pristine : undefined, sheet.mode === "settings" && !sheet.editing ? sheet.notesEditing : undefined);
+}
+
+/** Leaving the page anyway: what was typed goes, the fields as they started and the notes as they were. */
+export function discardSheetEdits(): void {
+	const sheet = shown();
+	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, notesEditing: undefined, errors: {} });
 }
 
 /** Back from the fields to the summary (Cancel, or a save done). */
@@ -323,8 +347,8 @@ export async function submitSheet(): Promise<void> {
 			showAgentSummary(key);
 			toast("info", "Saved.");
 		} else {
-			closeSheet();
-			if (record.conversationId !== undefined) goToChat(record.conversationId);
+			// Its chat, in the form's place: the page does it (AgentPage), as only it knows where the form was opened from.
+			sheetStore.setState({ sheet: undefined, created: { conversationId: record.conversationId } });
 		}
 	} catch (error) {
 		if (!isOpen(key)) return toast("error", `Couldn't save the agent: ${words(error)}`);
@@ -342,4 +366,14 @@ export async function submitSheet(): Promise<void> {
 			...(field === "avatar" || field === "face" ? { picking: true } : {}),
 		});
 	}
+}
+
+/** An agent's page, its settings (pushed, so Back returns): an agent's menu's Edit profile. */
+export function openAgentPage(id: string): void {
+	goTo(agentPageHash({ id }));
+}
+
+/** The New agent form, on its page (pushed): the + beside Agents, or Main's proposal card's Edit (`from`: that card). */
+export function openNewAgent(from?: Approval): void {
+	goTo(agentPageHash({ from: from?.id }));
 }

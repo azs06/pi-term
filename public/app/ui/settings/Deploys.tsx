@@ -44,9 +44,9 @@ export function DeploySection({ open }: { open: boolean }) {
 	const pending = newest !== undefined && newest.sha !== live?.sha && newest.state !== "success" ? newest : undefined;
 	return (
 		<section id="setting-deploys" data-page="general" aria-labelledby="deploys-title">
-			<h3 id="deploys-title" className="settings-head">
+			<h2 id="deploys-title" className="settings-head">
 				Deployment
-			</h3>
+			</h2>
 			<div className="settings-card">
 				<div className="setting">
 					<span className="setting-text">

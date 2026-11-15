@@ -18,13 +18,15 @@ import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { type Agent, words } from "./agents.ts";
-import { askBrief, change, confirmAgentDelete, focusOn, grantsQuery, pauseAgent, revokeGrant, saveAgentField, type Sheet, startAgentEdit } from "./sheet.ts";
+import { askBrief, change, confirmAgentDelete, focusOn, grantsQuery, revokeGrant, saveAgentField, type Sheet } from "./sheet.ts";
 
-/** Settings as the mockup has them (Settings.dc.html): what the agent is, Pause or Resume, Edit, and Delete. */
+/**
+ * An agent's settings as its page shows them (AgentView.dc.html): what it is for, its brief and notes, what it may do
+ * unasked, its details, and Delete last. Open chat, Pause or Resume and Edit are in the page's header.
+ */
 export function AgentSummary({ sheet }: { sheet: Sheet }) {
-	const { record, key } = sheet;
+	const { record } = sheet;
 	const id = sheet.id ?? "";
-	const paused = record?.status === "paused";
 	return (
 		<>
 			{!record ? <p className="agent-summary-note">{sheet.busy ? "Loading…" : ""}</p> : <Summary sheet={sheet} record={record} />}
@@ -33,18 +35,17 @@ export function AgentSummary({ sheet }: { sheet: Sheet }) {
 					{sheet.errors.form}
 				</p>
 			)}
-			<div className="agent-actions">
-				<button type="button" className="ghost" disabled={sheet.busy || !record} onClick={() => void pauseAgent(id, !paused)}>
-					{paused ? "Resume" : "Pause"}
-				</button>
-				<button type="button" className="ghost" disabled={sheet.busy || !record} onClick={() => startAgentEdit(key)}>
-					Edit
-				</button>
-				<span className="actions-gap"></span>
-				<button type="button" className="ghost agent-delete-button" disabled={!record} onClick={() => record && confirmAgentDelete(id, record.name)}>
-					Delete agent
-				</button>
-			</div>
+			{record && (
+				<section className="agent-summary-purpose agent-delete">
+					<h2 className="agent-section">Delete this agent</h2>
+					<div className="agent-delete-row">
+						<p className="agent-summary-note">Its chat, notes and schedule go with it.</p>
+						<button type="button" className="ghost danger agent-delete-button" onClick={() => confirmAgentDelete(id, record.name)}>
+							Delete agent
+						</button>
+					</div>
+				</section>
+			)}
 		</>
 	);
 }
@@ -76,39 +77,42 @@ function Summary({ sheet, record }: { sheet: Sheet; record: Agent }) {
 	return (
 		<>
 			<section className="agent-summary-purpose">
-				<h3 className="agent-section">What it's for</h3>
+				<h2 className="agent-section">What it's for</h2>
 				<p>{record.purpose}</p>
 			</section>
 			<BriefSection sheet={sheet} record={record} />
 			<NotesSection sheet={sheet} record={record} />
-			<dl className="agent-summary">
-				{rows.map(([term, value]) => (
-					<Row key={term} term={term}>
-						{typeof value === "string" ? <dd>{value}</dd> : value}
-					</Row>
-				))}
-				{/* Preferences: a switch that saves at once (PATCH {shareUserMd}); off, the agent's prompt has no USER.md. */}
-				<Row term="Preferences">
-					<dd>
-						<label className="agent-switch">
-							<span>{record.shareUserMd ? "Shares your USER.md" : "Doesn't see your USER.md"}</span>
-							<input
-								type="checkbox"
-								className="switch"
-								role="switch"
-								aria-label="Share my preferences (USER.md)"
-								checked={Boolean(record.shareUserMd)}
-								disabled={sheet.busy}
-								onChange={(event) => {
-									const on = event.target.checked;
-									void saveAgentField(sheet.key, sheet.id ?? "", { shareUserMd: on }, on ? "It sees your USER.md from its next message." : "It no longer sees your USER.md.");
-								}}
-							/>
-						</label>
-					</dd>
-				</Row>
-			</dl>
 			<GrantsSection sheet={sheet} />
+			<section className="agent-summary-purpose agent-details" aria-labelledby="agent-details-title">
+				<h2 id="agent-details-title" className="agent-section">Details</h2>
+				<dl className="agent-summary">
+					{rows.map(([term, value]) => (
+						<Row key={term} term={term}>
+							{typeof value === "string" ? <dd>{value}</dd> : value}
+						</Row>
+					))}
+					{/* Preferences: a switch that saves at once (PATCH {shareUserMd}); off, the agent's prompt has no USER.md. */}
+					<Row term="Preferences">
+						<dd>
+							<label className="agent-switch">
+								<span>{record.shareUserMd ? "Shares your USER.md" : "Doesn't see your USER.md"}</span>
+								<input
+									type="checkbox"
+									className="switch"
+									role="switch"
+									aria-label="Share my preferences (USER.md)"
+									checked={Boolean(record.shareUserMd)}
+									disabled={sheet.busy}
+									onChange={(event) => {
+										const on = event.target.checked;
+										void saveAgentField(sheet.key, sheet.id ?? "", { shareUserMd: on }, on ? "It sees your USER.md from its next message." : "It no longer sees your USER.md.");
+									}}
+								/>
+							</label>
+						</dd>
+					</Row>
+				</dl>
+			</section>
 		</>
 	);
 }
@@ -150,7 +154,7 @@ function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 		return (
 			<section className="agent-summary-purpose agent-memory">
 				<div className="agent-memory-head">
-					<h3 className="agent-section">Brief from pi-term</h3>
+					<h2 className="agent-section">Brief from pi-term</h2>
 				</div>
 				<SheetMarkdown text={record.fixedBrief} open={sheet.briefOpen} toggle={toggle} />
 			</section>
@@ -168,7 +172,7 @@ function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 	return (
 		<section className="agent-summary-purpose agent-memory">
 			<div className="agent-memory-head">
-				<h3 className="agent-section">{head.title}</h3>
+				<h2 className="agent-section">{head.title}</h2>
 				<button type="button" className="link-button" disabled={sheet.busy || head.asked || asking} onClick={() => void ask()}>
 					{head.asked ? "Asked Main…" : record.brief ? "Ask Main to refresh" : "Ask Main for one"}
 				</button>
@@ -187,7 +191,7 @@ function NotesSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 		return (
 			<section className="agent-summary-purpose agent-memory">
 				<div className="agent-memory-head">
-					<h3 className="agent-section">Its notes</h3>
+					<h2 className="agent-section">Its notes</h2>
 					<button
 						type="button"
 						className="link-button"
@@ -220,7 +224,7 @@ function NotesSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 	return (
 		<section className="agent-summary-purpose agent-memory">
 			<div className="agent-memory-head">
-				<h3 className="agent-section">Its notes</h3>
+				<h2 className="agent-section">Its notes</h2>
 			</div>
 			{editing.theirs !== undefined && <p className="agent-summary-note agent-notes-theirs">{editing.theirs || "(It cleared them.)"}</p>}
 			<textarea className="agent-notes-input" value={editing.text} rows={6} maxLength={8000} aria-label="Its notes" onChange={(event) => edit(() => ({ text: event.target.value }))} />
@@ -255,7 +259,7 @@ function GrantsSection({ sheet }: { sheet: Sheet }) {
 	return (
 		// Sized as the brief's and notes' sections are.
 		<section className="agent-summary-purpose agent-memory agent-grants">
-			<h3 className="agent-section">Always allowed for this agent</h3>
+			<h2 className="agent-section">Always allowed for this agent</h2>
 			{note && <p className={failed ? "agent-error" : "agent-summary-note"}>{note}</p>}
 			{agentGrantRows(data).map((grant) => (
 				<GrantRow key={grant.kind} id={id} kind={grant.kind} label={grant.label} />

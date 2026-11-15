@@ -112,4 +112,4 @@ export type Draft = { key: number; text: string; photos: Photo[]; attachments: A
 /** The temporary chat (store/chat.ts): its `open`'s requestId, its id once made, the chat it was started from. */
 export type Temp = { request?: string; id?: number; from: number };
 
-export type Tab = "agent" | "files" | "today" | "artifacts" | "memory" | "usage" | "project";
+export type Tab = "agent" | "files" | "today" | "artifacts" | "memory" | "usage" | "project" | "settings" | "agent-page";

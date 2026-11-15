@@ -24,7 +24,7 @@ export function Dialog({ open, onClose, closeOnBackdrop = false, onClick, ref, c
 		if (open && !el.open) {
 			el.returnValue = "";
 			el.showModal();
-			// The token is asked over everything: a page shown after it (#settings at load, its chunk come in) goes under
+			// The token is asked over everything: a page shown after it (a diff at load, its chunk come in) goes under
 			// it, not over it. Shown again, it is the top modal; its close event finds it open, so it stays asked.
 			const token = document.getElementById("token-dialog");
 			if (token instanceof HTMLDialogElement && token !== el && token.open) {

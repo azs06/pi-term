@@ -20,13 +20,13 @@ import { ModelPicker } from "./composer/ModelPicker.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
 import { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
 import { MemoryPage } from "./pages/MemoryPage.tsx";
-import { PageActionsSlot, PageSummarySlot } from "./pages/PageHead.tsx";
+import { PageActionsSlot, PageLeadSlot, PageSummarySlot } from "./pages/PageHead.tsx";
 import { TodayPage } from "./pages/TodayPage.tsx";
 import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
-import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, SidebarToggle, useBareHeader, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
+import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
@@ -61,9 +61,10 @@ const subscribeParts = (told: () => void) => {
 };
 
 /**
- * A part from later.ts, in its place once the chunk is in, and from then on: a page over the chat (Settings, a diff, a
- * file), a sheet, Files and a project's page. They are dialogs and views that show and hide themselves, so each stays
- * mounted once drawn (a dialog closes as it should, a view keeps its state).
+ * A part from later.ts, in its place once the chunk is in, and from then on: a page over the chat (a diff, a file), a
+ * sheet, and the pages in its place that load rarely first (Files, a project's, Settings, an agent's). They are dialogs
+ * and views that show and hide themselves, so each stays mounted once drawn (a dialog closes as it should, a view keeps
+ * its state).
  */
 function later(name: keyof Parts): ComponentType {
 	return function Later() {
@@ -79,7 +80,7 @@ function later(name: keyof Parts): ComponentType {
 
 /** How a part's error line names it (common/Guard.tsx). */
 const PART_NAMES: Record<keyof Parts, string> = {
-	AgentSheet: "the agent's settings",
+	AgentPage: "the agent's page",
 	ChangesPage: "the changes",
 	ChangesPanel: "the changes",
 	DiffDialog: "the diff",
@@ -88,10 +89,10 @@ const PART_NAMES: Record<keyof Parts, string> = {
 	ProjectSheet: "the new project form",
 	ProjectTrashDialog: "the recently deleted files",
 	Viewer: "the file",
-	SettingsDialog: "Settings",
+	SettingsPage: "Settings",
 };
 
-const AgentSheet = later("AgentSheet");
+const AgentPage = later("AgentPage");
 const FilesPanel = later("FilesPanel");
 const DiffDialog = later("DiffDialog");
 const ChangesPanel = later("ChangesPanel");
@@ -100,24 +101,23 @@ const ProjectPage = later("ProjectPage");
 const ProjectSheet = later("ProjectSheet");
 const ProjectTrashDialog = later("ProjectTrashDialog");
 const Viewer = later("Viewer");
-const SettingsDialog = later("SettingsDialog");
+const SettingsPage = later("SettingsPage");
 
 /**
- * Asks for later.ts's chunk: at once when what is shown needs a part of it (the URL names Settings, a diff, Files or a
- * project; a sheet or the viewer is asked for), else when the browser is next idle after the chat's first snapshot is
- * drawn, so a first tap on one doesn't wait for it.
+ * Asks for later.ts's chunk: at once when what is shown needs a part of it (the URL names Settings, an agent's page, a
+ * diff, Files or a project; a sheet or the viewer is asked for), else when the browser is next idle after the chat's
+ * first snapshot is drawn, so a first tap on one doesn't wait for it.
  */
 function LoadParts() {
-	const tab = useApp((s) => s.ui.tab === "files" || s.ui.tab === "project");
-	const sheet = useApp((s) => s.ui.agentSheet !== undefined || s.ui.projectSheet);
+	const tab = useApp((s) => s.ui.tab === "files" || s.ui.tab === "project" || s.ui.tab === "settings" || s.ui.tab === "agent-page");
+	const sheet = useApp((s) => s.ui.projectSheet);
 	const viewer = useLocal((s) => s.viewer !== undefined);
-	const settings = usePageOpen("settings");
 	const diff = usePageOpen("diff");
 	const changes = usePageOpen("changes");
 	// A coding session's Changes panel, kept open from before on this device.
 	const panel = useApp((s) => s.prefs.changesOpen && s.conv.focus.kind === "session");
 	const drawn = useApp((s) => s.session.loadedFocus !== undefined);
-	const needed = tab || sheet || viewer || settings || diff || changes || panel;
+	const needed = tab || sheet || viewer || diff || changes || panel;
 	useEffect(() => {
 		if (needed) loadParts();
 		else if (drawn && "requestIdleCallback" in window) requestIdleCallback(loadParts, { timeout: 2000 });
@@ -138,6 +138,8 @@ export function App() {
 						<SidebarToggle />
 						{/* On Files and Today: back to the chat. */}
 						<ViewBack />
+						{/* On a step below a page (a built-in connector's page, a phone's Settings section, an agent's page on a phone): back up. */}
+						<PageBack />
 						{/* On a thread, a coding session or an agent's chat, on a phone: back to the main chat. */}
 						<ChatBack />
 					</div>
@@ -149,6 +151,8 @@ export function App() {
 						<ChatTitle />
 						{/* A coding session's line: its branch and PR, which says so once merged or closed (in the model's place). */}
 						<ChatStatus />
+						{/* A page's tile before its title (an agent's face, on its page). */}
+						<PageLeadSlot />
 						<ViewTitle />
 						{/* A page's summary after its title, and its actions at the far end (pages/PageHead.tsx): the one page header. */}
 						<PageSummarySlot />
@@ -205,6 +209,8 @@ export function App() {
 					<UsagePage />
 				</Guard>
 				<ProjectPage />
+				<SettingsPage />
+				<AgentPage />
 			</main>
 
 			<Guard name="the approvals">
@@ -225,11 +231,9 @@ export function App() {
 				<ChatDeleteDialog />
 				<TempEndDialog />
 			</Guard>
-			<AgentSheet />
 			<Guard name="a dialog">
 				<AgentDeleteDialog />
 			</Guard>
-			<SettingsDialog />
 			<Viewer />
 			<ProjectTrashDialog />
 			<ProjectSheet />
