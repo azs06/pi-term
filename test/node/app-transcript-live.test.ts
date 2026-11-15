@@ -180,7 +180,8 @@ describe("a chat's run, said once in the chat and once on its sidebar row", () =
 		expect(runState({ waiting: false, busy: false, paused: true, over: true, failed: true })).toBe("paused");
 		expect(runState({ waiting: false, busy: false, over: true, failed: true })).toBe("over");
 		expect(runState({ waiting: false, busy: false, failed: true })).toBe("failed");
-		expect([RUN_TONE.paused, RUN_TONE.over, RUN_TONE.failed]).toEqual(["idle", "idle", "failed"]);
+		// Paused is the hollow ring; over today's limit the half-filled one (stopped), told apart by shape.
+		expect([RUN_TONE.paused, RUN_TONE.over, RUN_TONE.failed]).toEqual(["idle", "stopped", "failed"]);
 	});
 
 	it("has nothing to say for an idle chat", () => {
@@ -265,8 +266,8 @@ describe("an agent's face follows its state, as its dot and words do", () => {
 		// A failed run says so in red, with its words: the face doesn't act it out.
 		expect(faceExpression(runState({ waiting: false, busy: false, failed: true }))).toBe("ready");
 		expect(faceExpression(undefined)).toBe("ready");
-		// Every state has one, and the hollow ring's states are the asleep ones.
-		for (const state of Object.keys(RUN_WORDS) as (keyof typeof RUN_WORDS)[]) expect(RUN_FACE[state] === "asleep").toBe(RUN_TONE[state] === "idle");
+		// Every state has one, and the two rings' states (paused, stopped) are the asleep ones.
+		for (const state of Object.keys(RUN_WORDS) as (keyof typeof RUN_WORDS)[]) expect(RUN_FACE[state] === "asleep").toBe(RUN_TONE[state] === "idle" || RUN_TONE[state] === "stopped");
 	});
 
 	it("reads an agent's state as its sidebar row does, waiting on you first", () => {

@@ -108,7 +108,7 @@ function WaitBar({ approval, more, onReview }: { approval: Approval; more: numbe
 	const line = waitLine(approval, summaries, more);
 	return (
 		<div className="waitbar">
-			<StatusDot tone={line.turn ? "turn" : "idle"} />
+			<StatusDot tone={line.turn ? "turn" : "stopped"} />
 			{faceOf(tile) && <Avatar agent={tile} expression={line.turn ? "turn" : "ready"} className="agent-avatar waitbar-face" />}
 			<p className="waitbar-words">
 				{line.turn && <b>Your turn: </b>}

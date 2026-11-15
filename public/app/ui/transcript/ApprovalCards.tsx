@@ -260,7 +260,7 @@ export function TurnHead({ approval, who, tile, place }: { approval: Approval; w
 	const words = approval.parkedAt ? `${name ?? "The agent"} stopped waiting` : name ? `Your turn: ${name} is waiting for your approval` : "Your turn: waiting for your approval";
 	return (
 		<header className="turn-head">
-			<StatusDot tone={approval.parkedAt ? "idle" : "turn"} />
+			<StatusDot tone={approval.parkedAt ? "stopped" : "turn"} />
 			{/* The asking agent's face (Main's too), when it wears one: looking up at you while it waits, at you once it stopped. */}
 			{faceOf(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
 			<span className="turn-words">{words}</span>

@@ -8749,6 +8749,13 @@ a.setup-chip:hover {
 	border: 1.5px solid var(--dot-idle, var(--muted));
 	box-shadow: none;
 }
+/* Stopped (over today's limit, or a card its agent stopped waiting on): the same ring, its left half filled, so it is
+   told from Paused by its shape, in the same neutral ink. */
+.status-dot[data-tone="stopped"] {
+	border: 1.5px solid var(--dot-idle, var(--muted));
+	background: linear-gradient(to right, var(--dot-idle, var(--muted)) 50%, transparent 50%);
+	box-shadow: none;
+}
 /*
  * Graphite (the sidebar, an approval card's header, the docked approval bar, Today's running block, the face picker's
  * states, a phone's top bar): one set of dot colours for all of it, as the sidebar's own: the bright green, the light
