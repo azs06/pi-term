@@ -7597,7 +7597,7 @@ body[data-thread] .bar-center:has(.model:not([hidden])) .chat-status::before {
 .chat-delete .danger-button {
 	background: var(--danger);
 	border-color: var(--danger);
-	color: var(--bg);
+	color: var(--on-danger);
 }
 
 /*
@@ -10881,12 +10881,12 @@ body:has(#mention-menu) .starters {
 	}
 
 	/*
-	 * A destructive confirm (common/ConfirmDialog.tsx) as a bottom sheet (PhoneConfirm.dc.html), as a phone's action sheet
-	 * is: flat to the screen's foot and clear of the home indicator, the question, what is lost, then the red action over
+	 * Every destructive confirm (common/ConfirmDialog.tsx, an agent's or a chat's delete, ending a temporary chat: the
+	 * dialogs that share .chat-delete) as one bottom sheet (PhoneConfirm.dc.html), as a phone's action sheet is: flat to the screen's foot and clear of the home indicator, the question, what is lost, then the red action over
 	 * the way out, each the sheet's full width. Escape, the way out, or a tap on the scrim above it cancels; focus stays in
 	 * it (a modal dialog). No grab handle: the sheet has no drag.
 	 */
-	dialog.confirm-dialog {
+	dialog.chat-delete {
 		inset: auto 0 0;
 		width: 100%;
 		max-width: none;
@@ -10898,35 +10898,35 @@ body:has(#mention-menu) .starters {
 		border-radius: 16px 16px 0 0;
 		background: var(--bg);
 	}
-	.confirm-dialog .token-title {
+	.chat-delete .token-title {
 		font: 600 18px/1.3 var(--body);
 		font-variation-settings: normal;
 		margin: 0 0 6px;
 	}
-	.confirm-dialog p:not(.token-title) {
+	.chat-delete p:not(.token-title) {
 		font: 400 15px/1.5 var(--body);
 	}
-	.confirm-dialog .chat-delete-actions {
+	.chat-delete .chat-delete-actions {
 		flex-direction: column-reverse;
 		align-items: stretch;
 		gap: 10px;
 		margin-top: 20px;
 	}
-	.confirm-dialog .chat-delete-actions button {
+	.chat-delete .chat-delete-actions button {
 		min-height: 48px;
 		font: 500 16px/1 var(--body);
 	}
-	.confirm-dialog .chat-delete-actions .ghost {
+	.chat-delete .chat-delete-actions .ghost {
 		background: var(--bg);
 		border: 1px solid var(--edge);
 		color: var(--text);
 	}
 	/* One rule for a destructive act: the dialog that confirms it carries the one filled red button, as on a computer;
 	   the entry point that opened it (a page's Delete, Revoke, Forget) is outlined in red. */
-	.confirm-dialog .danger-button {
+	.chat-delete .danger-button {
 		background: var(--danger);
 		border: 1px solid var(--danger);
-		color: var(--bg);
+		color: var(--on-danger);
 		font-weight: 600;
 	}
 }
@@ -10936,27 +10936,27 @@ body:has(#mention-menu) .starters {
  * the phone's confirming sheet) takes a surface a step lighter than the page, a visible edge, and a deep shadow.
  */
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) :is(.message-menu, .mention-menu, .token:not(.confirm-dialog)) {
+	:root:not([data-theme="light"]) :is(.message-menu, .mention-menu, .token:not(.chat-delete)) {
 		background: var(--pop);
 		border-color: var(--modal-edge);
 		box-shadow: var(--pop-shadow);
 	}
 }
-:root[data-theme="dark"] :is(.message-menu, .mention-menu, .token:not(.confirm-dialog)) {
+:root[data-theme="dark"] :is(.message-menu, .mention-menu, .token:not(.chat-delete)) {
 	background: var(--pop);
 	border-color: var(--modal-edge);
 	box-shadow: var(--pop-shadow);
 }
 @media (min-width: 720px) {
 	@media (prefers-color-scheme: dark) {
-		:root:not([data-theme="light"]) :is(.sheet.modal[open], dialog.confirm-dialog) {
+		:root:not([data-theme="light"]) :is(.sheet.modal[open], dialog.chat-delete) {
 			--surface: var(--pop);
 			background: var(--pop);
 			border-color: var(--modal-edge);
 			box-shadow: var(--pop-shadow);
 		}
 	}
-	:root[data-theme="dark"] :is(.sheet.modal[open], dialog.confirm-dialog) {
+	:root[data-theme="dark"] :is(.sheet.modal[open], dialog.chat-delete) {
 		--surface: var(--pop);
 		background: var(--pop);
 		border-color: var(--modal-edge);
@@ -10966,13 +10966,13 @@ body:has(#mention-menu) .starters {
 /* The phone's confirming sheet: the raised surface (its buttons drawn on it), an edge along its top, a shadow upward. */
 @media (max-width: 640px) {
 	@media (prefers-color-scheme: dark) {
-		:root:not([data-theme="light"]) dialog.confirm-dialog {
+		:root:not([data-theme="light"]) dialog.chat-delete {
 			--bg: var(--pop);
 			background: var(--pop);
 			box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
 		}
 	}
-	:root[data-theme="dark"] dialog.confirm-dialog {
+	:root[data-theme="dark"] dialog.chat-delete {
 		--bg: var(--pop);
 		background: var(--pop);
 		box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
