@@ -346,7 +346,7 @@ function agentsDescription(integrations: boolean): string {
 		"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
 		`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit).${integrations ? " message {integration, text}: the same, to pi-term's agent for that integration." : ""} pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
 		`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
-		"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or rejects it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
+		"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or denies it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
 		"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
 		"Only the user can delete an agent.",
 	].join("\n");
@@ -389,7 +389,7 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					const draft = deps.propose(inputOf(args), brief, requestId);
 					if (draft.decided !== undefined) return out(`You proposed the agent ${args.name} already, and ${decidedText(draft.decided)}. Nothing more was proposed.`);
 					return out(
-						`Proposed the agent ${args.name}. Nothing is made yet: the user approves, edits or rejects it on the card the app shows (for a day). Tell them in a sentence or two what it would do and why it fits an agent; don't repeat the card's details. ${scheduled.schedule ? "Once approved, it checks on its own on the schedule the card shows, and answers in its own chat." : "It has no schedule: it works when they or you message it, so don't say it will check or run on its own."} Outside the app (Telegram, say), tell them to open the app to answer it.`,
+						`Proposed the agent ${args.name}. Nothing is made yet: the user approves, edits or denies it on the card the app shows (for a day). Tell them in a sentence or two what it would do and why it fits an agent; don't repeat the card's details. ${scheduled.schedule ? "Once approved, it checks on its own on the schedule the card shows, and answers in its own chat." : "It has no schedule: it works when they or you message it, so don't say it will check or run on its own."} Outside the app (Telegram, say), tell them to open the app to answer it.`,
 					);
 				}
 				// By integration: the host finds the agent it is assigned to, or makes it (src/agents/scouts.ts).
@@ -437,7 +437,7 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 						if ("applied" in done) return out(`Done: ${Object.keys(changes).join(", ")} changed for ${agent.name}. Only narrowing, so it needed no approval.`);
 						if (done.draft.decided !== undefined) return out(`You proposed these settings for ${agent.name} already, and ${decidedText(done.draft.decided)}. Nothing more was proposed.`);
 						return out(
-							`Proposed new settings for ${agent.name} (${Object.keys(done.draft.kind === "edit" ? done.draft.changes : changes).join(", ")}). Nothing changed yet: the user approves or rejects them on the card the app shows. Say in a sentence why; don't repeat the card.`,
+							`Proposed new settings for ${agent.name} (${Object.keys(done.draft.kind === "edit" ? done.draft.changes : changes).join(", ")}). Nothing changed yet: the user approves or denies them on the card the app shows. Say in a sentence why; don't repeat the card.`,
 						);
 					}
 				}

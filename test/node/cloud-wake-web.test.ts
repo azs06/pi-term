@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { approvalView, cloudWakeAnswerError, cloudWakeView } from "../../public/app/state.js";
 
 // The card the agent raises to wake the cloud machine after a failed start (src/agent-do.ts `askWake`): when and why
-// it failed, where tools run meanwhile, what a start costs, and Wake it / Not now.
+// it failed, where tools run meanwhile, what a start costs, and Approve (wake it) / Deny (not now).
 
 const at = Date.UTC(2026, 9, 21, 14, 5);
 const card = (more: Record<string, unknown> = {}) => ({ id: "cloud-wake:9", kind: "cloud-wake", what: "Wake the cloud machine again?", detail: "", conversationId: "0", at, wake: { at, reason: "container failed to start" }, ...more });
@@ -21,10 +21,10 @@ describe("the cloud wake card", () => {
 		expect(cloudWakeView(card(), true, time).lines[1]).toBe("Tasks run on your Mac meanwhile.");
 	});
 
-	it("offers Wake it and Not now, nothing that lasts", () => {
+	it("offers Approve and Deny, nothing that lasts", () => {
 		expect(cloudWakeView(card(), true, time).buttons).toEqual([
-			{ action: "once", label: "Wake it" },
-			{ action: "deny", label: "Not now" },
+			{ action: "once", label: "Approve" },
+			{ action: "deny", label: "Deny" },
 		]);
 	});
 

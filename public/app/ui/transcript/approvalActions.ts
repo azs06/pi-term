@@ -3,7 +3,8 @@
  * end (under the thumb on a phone). The cards (ApprovalCards.tsx) draw their buttons from these lists and act on each
  * by its `action`, so a card's choices and what they do are pinned here, one list per kind of card
  * (test/node/app-approval-actions.test.ts). The one look unified the cards' header and layout, never their choices:
- * "Allow once" and "Always allow" stay apart, and each keeps its own words.
+ * One pair for one act on every card: Deny refuses, Approve lets this one request through; a standing permission ("Always
+ * allow …", "Always", CI's "Allow pushes", which grants the repository from then on) keeps its own name, and "Edit" stays.
  */
 import { approvalLead, approvalView, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
 import type { Approval, Summary } from "../../store/types.ts";
@@ -31,24 +32,24 @@ export function approvalActions(approval: Approval, summaries: readonly Summary[
 	const label = (action: string, fallback: string) => view?.buttons.find((button: { action: string }) => button.action === action)?.label ?? fallback;
 	const titled = (action: string) => view?.buttons.find((button: { action: string; title?: string }) => button.action === action)?.title;
 	const offered = view?.buttons.find((button: { action: string }) => button.action === "always");
-	const actions: CardAction[] = [{ action: "deny", label: label("deny", push ? "No" : "Deny"), primary: false }];
+	const actions: CardAction[] = [{ action: "deny", label: label("deny", "Deny"), primary: false }];
 	if (lead?.change) actions.push({ action: "change", label: label("change", "Change it"), title: titled("change") ?? "Deny this, and say what to change", primary: false });
 	if (push || offered) actions.push({ action: "always", label: offered?.label ?? "Always", title: offered?.title ?? "Allow plain pushes from now on, without asking (revoke in Settings)", primary: false });
-	actions.push({ action: "once", label: label("once", ci ? "Allow pushes" : push ? "Allow" : "Approve"), primary: true });
+	actions.push({ action: "once", label: label("once", ci ? "Allow pushes" : "Approve"), primary: true });
 	return actions;
 }
 
-/** The cloud machine's wake (CloudWakeCard): Not now, then Wake it. */
+/** The cloud machine's wake (CloudWakeCard): Deny (not now), then Approve (wake it). */
 export function cloudWakeActions(approval: Approval, macOnline: boolean): CardAction[] {
 	const view = cloudWakeView(approval as Approval & { wake?: { at?: number; reason?: string } }, macOnline);
 	const button = (action: "once" | "deny"): CardAction => ({ action, label: view.buttons.find((each: { action: string }) => each.action === action)?.label ?? "", primary: action === "once" });
 	return [button("deny"), button("once")];
 }
 
-/** Main's proposed agent, or its proposed change to one (AgentProposalCard): Reject, Edit (a new agent only), Approve. */
+/** Main's proposed agent, or its proposed change to one (AgentProposalCard): Deny (drops it), Edit (a new agent only), Approve. */
 export function proposalActions(approval: Approval): CardAction[] {
 	const edit = (approval as Card).edit !== undefined;
-	return [{ action: "reject", label: "Reject", primary: false }, ...(edit ? [] : [{ action: "edit" as const, label: "Edit", primary: false }]), { action: "approve", label: "Approve", primary: true }];
+	return [{ action: "reject", label: "Deny", primary: false }, ...(edit ? [] : [{ action: "edit" as const, label: "Edit", primary: false }]), { action: "approve", label: "Approve", primary: true }];
 }
 
 /**

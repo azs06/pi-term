@@ -400,7 +400,7 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 					))}
 				</div>
 			)}
-			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Wake it picks the task up again.</p> : null}
+			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
 			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
@@ -523,7 +523,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 			<div className="approval-body approval-room agent-proposal-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
 				{grid}
 			</div>
-			{/* The approval cards' one row (approvalActions.ts): Reject, Edit for a new agent, Approve at the right end. */}
+			{/* The approval cards' one row (approvalActions.ts): Deny, Edit for a new agent, Approve at the right end. */}
 			<CardFoot room={room}>
 				{proposalActions(approval).map((choice) => (
 					<ChoiceButton

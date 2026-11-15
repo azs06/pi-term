@@ -18,30 +18,30 @@ describe("each card keeps its own choices", () => {
 		]);
 	});
 
-	it("a plain push: No, Always (every plain push from now on), then Allow (this once)", () => {
+	it("a plain push: Deny, Always (every plain push from now on), then Approve (this once)", () => {
 		const actions = approvalActions(card({ kind: "push", what: "Push code", detail: "git push" }), []);
 		expect(shape(actions)).toEqual([
-			["deny", "No", false],
+			["deny", "Deny", false],
 			["always", "Always", false],
-			["once", "Allow", true],
+			["once", "Approve", true],
 		]);
 		expect(actions.find((each) => each.action === "always")?.title).toBe("Allow plain pushes from now on, without asking (revoke in Settings)");
 	});
 
-	it("an agent's request with a grant: Deny, Always allow for it, then Allow once, two choices never merged", () => {
+	it("an agent's request with a grant: Deny, Always allow for it, then Approve, two choices never merged", () => {
 		const actions = approvalActions(card({ conversationId: "9", what: "Comment on GitHub", agent: { id: "a1", name: "Scout", conversationId: 9 }, grant: { label: "Comments on GitHub" } }), [scout]);
 		expect(shape(actions)).toEqual([
 			["deny", "Deny", false],
 			["always", "Always allow for Scout", false],
-			["once", "Allow once", true],
+			["once", "Approve", true],
 		]);
 		expect(actions.find((each) => each.action === "always")?.title).toBe("Comments on GitHub: from now on without asking, for Scout only (revoke in its settings)");
 	});
 
-	it("an agent's request with no grant offered: Deny, then Allow once", () => {
+	it("an agent's request with no grant offered: Deny, then Approve", () => {
 		expect(shape(approvalActions(card({ conversationId: "9", agent: { id: "a1", name: "Scout", conversationId: 9 } }), [scout]))).toEqual([
 			["deny", "Deny", false],
-			["once", "Allow once", true],
+			["once", "Approve", true],
 		]);
 	});
 
@@ -62,7 +62,7 @@ describe("each card keeps its own choices", () => {
 		expect(shape(actions)).toEqual([
 			["deny", "Deny", false],
 			["change", "Change it", false],
-			["once", "Allow once", true],
+			["once", "Approve", true],
 		]);
 		expect(actions.find((each) => each.action === "change")?.title).toBe("Deny this, and say what to change in Scout's chat");
 	});
@@ -81,26 +81,26 @@ describe("each card keeps its own choices", () => {
 		]);
 	});
 
-	it("waking the cloud machine: Not now, then Wake it", () => {
+	it("waking the cloud machine: Deny (not now), then Approve (wake it)", () => {
 		const wake = card({ kind: "cloud-wake", wake: { at: 1, reason: "no container" } });
 		expect(shape(cloudWakeActions(wake, false))).toEqual([
-			["deny", "Not now", false],
-			["once", "Wake it", true],
+			["deny", "Deny", false],
+			["once", "Approve", true],
 		]);
 		expect(shape(cloudWakeActions(wake, true))).toEqual(shape(cloudWakeActions(wake, false)));
 	});
 
-	it("Main's proposed agent: Reject, Edit (the form, whose Create approves), then Approve", () => {
+	it("Main's proposed agent: Deny, Edit (the form, whose Create approves), then Approve", () => {
 		expect(shape(proposalActions(card({ kind: "agent", code: "x", agent: { name: "Scout" } })))).toEqual([
-			["reject", "Reject", false],
+			["reject", "Deny", false],
 			["edit", "Edit", false],
 			["approve", "Approve", true],
 		]);
 	});
 
-	it("Main's proposed change to an agent: Reject, then Approve (no form to edit)", () => {
+	it("Main's proposed change to an agent: Deny, then Approve (no form to edit)", () => {
 		expect(shape(proposalActions(card({ kind: "agent", code: "y", edit: { agentId: "a1", before: {}, after: {} } })))).toEqual([
-			["reject", "Reject", false],
+			["reject", "Deny", false],
 			["approve", "Approve", true],
 		]);
 	});

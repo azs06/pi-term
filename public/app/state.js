@@ -2647,7 +2647,7 @@ export function approvalView(approval, summaries = []) {
 	// "Push code" reads "wants to push code"; a word in capitals ("GitHub", "HTML") keeps them.
 	const lower = what && !/^[A-Z]{2}/.test(what) ? what[0].toLowerCase() + what.slice(1) : what;
 	const wants = approval.ci ? `push to ${approval.ci.repo}` : lower;
-	const buttons = [{ action: "once", label: approval.ci ? "Allow pushes" : "Allow once" }];
+	const buttons = [{ action: "once", label: approval.ci ? "Allow pushes" : "Approve" }];
 	if (approval.grant && !approval.ci) buttons.push({ action: "always", label: `Always allow for ${agent.name}`, title: `${approval.grant.label}: from now on without asking, for ${agent.name} only (revoke in its settings)` });
 	if (approvalLead(approval)?.change) buttons.push({ action: "change", label: "Change it", title: `Deny this, and say what to change in ${agent.name}'s chat` });
 	buttons.push({ action: "deny", label: "Deny" });
@@ -2702,8 +2702,8 @@ export function cloudWakeView(approval, macOnline, time = (at) => new Date(at).t
 			"A start bills about a minute of machine time.",
 		],
 		buttons: [
-			{ action: "once", label: "Wake it" },
-			{ action: "deny", label: "Not now" },
+			{ action: "once", label: "Approve" },
+			{ action: "deny", label: "Deny" },
 		],
 	};
 }

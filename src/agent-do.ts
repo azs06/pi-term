@@ -468,7 +468,7 @@ function machineExtension(
 			? undefined
 			: defineTool({
 					name: "cloud_machine",
-					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). pi-term tries one start a run by itself; once a start has failed, pi-term stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they say "Not now", unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
+					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). pi-term tries one start a run by itself; once a start has failed, pi-term stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
 					parameters: Type.Object({ action: Type.Union([Type.Literal("status"), Type.Literal("start")], { description: "status: report only; start: wake it (after a failed start, ask the user to) and wait" }) }),
 					replay: "safe",
 					async execute(args, api, context) {
@@ -4551,9 +4551,9 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * cloud_machine start once a start has failed: the machine is started again only when the user approves, on a
 	 * "cloud-wake" card (the user's decision: the agent asks rather than tries again). One card at a time, whichever
-	 * chat asks: a second request waits on the card already there. Wake it: one start; once ready, the mark is cleared
+	 * chat asks: a second request waits on the card already there. Approve (wake it): one start; once ready, the mark is cleared
 	 * (readyCloud) and this run goes back to the machine if it needs it. A start that fails renews the mark with its
-	 * reason, and nothing tries again until the agent asks again (a new card). Not now: nothing starts. A scheduled job
+	 * reason, and nothing tries again until the agent asks again (a new card). Deny: nothing starts. A scheduled job
 	 * can't ask; an unanswered card parks as other approvals do, and approving it later has the agent ask again, which
 	 * goes through once (Approvals' resume).
 	 */
@@ -4589,7 +4589,7 @@ export class AgentDO extends DurableObject<Env> {
 			{ kind: "cloud-wake", digest, wake: { at: mark.at, reason: mark.reason } },
 		);
 		if (answer === "denied") {
-			return { text: `The user chose not to wake the cloud machine now ("Not now"): nothing was started, and pi-term still does not use it.${where} Carry on without it, and don't ask again unless the user asks.`, isError: true };
+			return { text: `The user denied waking the cloud machine now ("Deny"): nothing was started, and pi-term still does not use it.${where} Carry on without it, and don't ask again unless the user asks.`, isError: true };
 		}
 		if (answer === "timed-out") {
 			const minutes = Math.round(approvalTiming.waitMs / 60_000);
@@ -4597,7 +4597,7 @@ export class AgentDO extends DurableObject<Env> {
 				? { text: `No answer from the user within ${minutes} min, so the cloud machine was not started. The request still waits in the app: if they approve it later, you'll be told to call cloud_machine with action "start" again. Tell the user, then stop; don't ask again.`, isError: true }
 				: { text: `No answer from the user within ${minutes} min, so the cloud machine was not started. Tell them it's waiting for their OK.`, isError: true };
 		}
-		// Wake it: one start (shared with any other chat that waited on the card). An approval whose start was made already
+		// Approve (wake it): one start (shared with any other chat that waited on the card). An approval whose start was made already
 		// (a rerun of this call, or a chat that waited on the card and came to it late) joins that start, or hears how it went.
 		// A late approval's rerun is the parked card's decision, so both calls spend the parked card's one start: the rerun's
 		// record names it (id and `at`), and its spend is kept while either record is, the parked card's pruned first or not (listed
