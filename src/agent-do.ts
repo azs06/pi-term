@@ -2269,8 +2269,9 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
 	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
-	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, requestId?}` makes one, `PATCH /agents/<id>` edits one (any of
-	 * those fields but `briefFromMain`, `notes`, and `paused`; a limit of null is none), `POST /agents/<id>/brief
+	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, brief?, requestId?}` makes one, `PATCH /agents/<id>` edits one
+	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
+	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
 	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), `GET /agents/<id>/grants` lists its standing
 	 * grants and `DELETE /agents/<id>/grants?kind=<kind>` revokes one, and `DELETE /agents/<id>` deletes one with all it set.
 	 */
@@ -2630,7 +2631,7 @@ export class AgentDO extends DurableObject<Env> {
 				? ["", "It has integrations: it reads what other people wrote, and what it searches for is sent out. Leave out of the brief anything private it doesn't need for what it's for."]
 				: []),
 			...(record.shareUserMd && !this.agentScout(record) ? [] : ["", "The user doesn't share their standing instructions (USER.md) with this agent: leave out of the brief their general preferences and anything else you know only from USER.md."]),
-			...(again ? ["", `Its brief now, from ${localDay(record.briefAt ?? record.updatedAt, this.reminders.timeZone)}, to replace:`, tag("agent_brief", record.brief)] : []),
+			...(again ? ["", `Its brief now, ${record.briefBy === "user" ? "which the user wrote, " : ""}from ${localDay(record.briefAt ?? record.updatedAt, this.reminders.timeZone)}, to replace:`, tag("agent_brief", record.brief)] : []),
 			...(notes === ""
 				? []
 				: [
@@ -2665,11 +2666,11 @@ export class AgentDO extends DurableObject<Env> {
 		await this.submitted(this.root.id);
 	}
 
-	/** Main's `set_brief`: stored, dated, and the request it answers done. */
-	private setBrief(agentId: string, brief: string): void {
+	/** Main's `set_brief` (or, `by` the user, their edit's brief): stored, dated, and the request it answers done. */
+	private setBrief(agentId: string, brief: string, by: "main" | "user" = "main"): void {
 		// One of pi-term's scouts has pi-term's brief: Main writes none for it (src/agents/scouts.ts).
 		if (this.hostScoutOf(agentId) !== undefined) throw new AgentInputError(`${this.agents.live(agentId)?.name ?? agentId}'s brief is pi-term's, from the integrations it has: put what it needs for a request in your message instead.`);
-		this.agents.setBrief(agentId, brief);
+		this.agents.setBrief(agentId, brief, by);
 		this.ctx.storage.kv.delete(briefAskedKey(agentId));
 		this.clients.broadcastSummaries();
 	}
@@ -3302,8 +3303,11 @@ export class AgentDO extends DurableObject<Env> {
 				if (this.scout(record.extensions)) this.ctx.storage.kv.put(agentScoutKey(record.conversationId), true);
 				// Its schedule, confirmed as it is made: the form, or the card the user approved, is the approval (§18.2).
 				due = this.storeSchedule(id, record.name, fields.schedule);
-				// Main's proposal came with its brief: dated as it is made, as a set_brief would be.
-				if (from.brief !== undefined && from.brief.trim() !== "") this.agents.setBrief(id, from.brief.trim());
+				// Its brief, dated as it is made, as a set_brief would be: the user's from the form, or Main's proposal's. The
+				// proposal's form shows Main's to edit: sent back unchanged it stays Main's, and emptied there is none.
+				const proposed = from.brief?.trim() ?? "";
+				const brief = fields.brief ?? proposed;
+				if (brief !== "") this.agents.setBrief(id, brief, fields.brief === undefined || fields.brief === proposed ? "main" : "user");
 				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
 				// pi-term's scout, kept as it is made: a restart never leaves one that isn't known as pi-term's.
 				from.stored?.(record);
@@ -3337,10 +3341,15 @@ export class AgentDO extends DurableObject<Env> {
 		const current = this.agents.live(id);
 		if (current === undefined) throw new AgentInputError("unknown agent");
 		const fields = checkAgent(input, this.agentChoices(id), current);
+		// Its brief, only when it changed (a save of the same text doesn't date it again); never one of pi-term's scouts'.
+		const brief = fields.brief !== undefined && fields.brief !== current.brief.trim() ? fields.brief : undefined;
+		if (brief !== undefined && this.hostScoutOf(id) !== undefined) throw new AgentInputError(`${current.name}'s brief is pi-term's: it follows the integrations it has`);
 		await this.scoutTurnCheck(current, fields.extensions);
 		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
 		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
 		const record = this.agents.update(id, fields);
+		// The user's brief with it, stored as Main's set_brief stores one (dated now, its request to Main done).
+		if (brief !== undefined) this.setBrief(id, brief, "user");
 		// Its schedule in the same step: replaced or removed (§18.6), its title following a rename.
 		const due = this.storeSchedule(id, record.name, fields.schedule);
 		if (record.name !== current.name) this.jobs.retitleAgent(id, record.name);

@@ -12,8 +12,8 @@ import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedu
  * again any agent whose edit was cut short (`AgentDO.reapplyAgents`). Deleting sets `deleted_at` and queues the
  * conversation for the purge, which removes this row with it (src/conversations/purge.ts).
  *
- * `daily_usd`, `runs_per_day` and `when_mac_sleeps` are `AgentCaps`' (src/agents/caps.ts). `brief`/`brief_at` (Main's,
- * by `set_brief`), `notes` (the agent's own, by `agent_notes`, or the user's edit) and `share_user_md` are the agent's
+ * `daily_usd`, `runs_per_day` and `when_mac_sleeps` are `AgentCaps`' (src/agents/caps.ts). `brief`/`brief_at`/`brief_by`
+ * (Main's, by `set_brief`, or the user's edit), `notes` (the agent's own, by `agent_notes`, or the user's edit) and `share_user_md` are the agent's
  * memory (src/agents/profile.ts, docs/threads.md §18.4); none of them bumps `rev` when the server or the agent writes
  * it, since the prompt section reads them live. `connectors` is the agent's allowlist of MCP servers, read live on each
  * use (`AgentDO.mcpServersFor`): an agent reaches no connector it isn't given, even with the Connectors tools chosen.
@@ -101,6 +101,8 @@ export const AGENT_BRIEF_CHARS = 4_000;
 export const AGENT_NOTES_CHARS = 8_000;
 /** A notes edit refused because the agent wrote new ones since it started (`notesBefore`): the app shows those. */
 export const NOTES_CHANGED = "its notes changed since you opened them";
+/** A brief edit refused because Main wrote a new one since it started (`briefBefore`): the app shows that one. */
+export const BRIEF_CHANGED = "its brief changed since you opened it";
 /** When Main was last asked for an agent's brief (KV), until it sets one: settings shows it is on it. */
 export const briefAskedKey = (agentId: string) => `agent-brief-asked:${agentId}`;
 /**
@@ -129,6 +131,11 @@ export type AgentRecord = {
 	readonly purpose: string;
 	readonly brief: string;
 	readonly briefAt?: number;
+	/**
+	 * Who wrote the brief: Main (`set_brief`, or its proposal's), or the user in its settings. None before a brief is set;
+	 * a brief stored before the user could write one is Main's, the only writer then.
+	 */
+	readonly briefBy?: "main" | "user";
 	readonly notes: string;
 	readonly model: ModelRef;
 	readonly thinkingLevel?: string;
@@ -169,6 +176,13 @@ export type AgentInput = {
 	readonly connectors?: unknown;
 	readonly dailyUsd?: unknown;
 	readonly runsPerDay?: unknown;
+	/**
+	 * The brief, as the user writes it in settings (Main writes its own with `set_brief`), stored dated as Main's is.
+	 * None for one of pi-term's scouts, whose brief is pi-term's.
+	 */
+	readonly brief?: unknown;
+	/** With `brief`: the brief the edit started from. If Main has written another since, the edit is refused (`BRIEF_CHANGED`). */
+	readonly briefBefore?: unknown;
 	/** The agent's notes, as the user edits them in settings (the agent writes its own with `agent_notes`). */
 	readonly notes?: unknown;
 	/**
@@ -201,6 +215,8 @@ export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpo
 	readonly face: AgentFace | undefined;
 	/** Given only when the input sets them: the agent writes its own at any time, and an edit mustn't put back older ones. */
 	readonly notes?: string;
+	/** Given only when the input sets it: the user's brief, which the store keeps as `set_brief` does (not in `update`). */
+	readonly brief?: string;
 	/** Given only when the input sets it: the job to keep for the agent, or null for none (only when messaged). */
 	readonly schedule?: AgentSchedule | null;
 };
@@ -406,6 +422,18 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		notes = text;
 	}
 
+	let brief: string | undefined;
+	if (given("brief")) {
+		if (typeof input.brief !== "string") fail("brief must be text");
+		const text = (input.brief as string).trim();
+		if (text.length > AGENT_BRIEF_CHARS) fail(`a brief can be at most ${AGENT_BRIEF_CHARS} characters`);
+		// A new agent's brief is the user's, or Main's once asked: not both, or Main's would replace it unseen.
+		if (current === undefined && text !== "" && input.briefFromMain === true) fail("give it a brief or ask Main for one, not both");
+		if (input.briefBefore !== undefined && typeof input.briefBefore !== "string") fail("briefBefore must be text");
+		if (current !== undefined && typeof input.briefBefore === "string" && input.briefBefore.trim() !== current.brief.trim()) fail(BRIEF_CHANGED);
+		brief = text;
+	}
+
 	let whenMacSleeps = current?.whenMacSleeps ?? "fallback";
 	if (given("whenMacSleeps")) {
 		if (input.whenMacSleeps !== "fallback" && input.whenMacSleeps !== "wait") fail("whenMacSleeps must be fallback or wait");
@@ -449,6 +477,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		face,
 		purpose: purpose!,
 		...(notes === undefined ? {} : { notes }),
+		...(brief === undefined ? {} : { brief }),
 		model: model!,
 		thinkingLevel,
 		whenMacSleeps,
@@ -540,6 +569,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	purpose TEXT NOT NULL,
 	brief TEXT NOT NULL DEFAULT '',
 	brief_at INTEGER,
+	brief_by TEXT,
 	notes TEXT NOT NULL DEFAULT '',
 	model TEXT NOT NULL,
 	thinking_level TEXT,
@@ -561,7 +591,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 );
 `;
 const COLUMNS =
-	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
@@ -590,6 +620,7 @@ type Row = {
 	purpose: string;
 	brief: string;
 	brief_at: number | null;
+	brief_by: string | null;
 	notes: string;
 	model: string;
 	thinking_level: string | null;
@@ -620,7 +651,7 @@ const fromRow = (row: Row): AgentRecord => ({
 	...(row.face !== null && (AGENT_FACES as readonly string[]).includes(row.face) ? { face: row.face as AgentFace } : {}),
 	purpose: row.purpose,
 	brief: row.brief,
-	...(row.brief_at === null ? {} : { briefAt: row.brief_at }),
+	...(row.brief_at === null ? {} : { briefAt: row.brief_at, briefBy: row.brief_by === "user" ? ("user" as const) : ("main" as const) }),
 	notes: row.notes,
 	model: modelOf(row.model),
 	...(row.thinking_level === null ? {} : { thinkingLevel: row.thinking_level }),
@@ -658,6 +689,8 @@ export class Agents {
 		if (!columns.some((column) => column.name === "color")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN color TEXT NOT NULL DEFAULT ''");
 		// So did its face: none (the letter tile) for every agent made before.
 		if (!columns.some((column) => column.name === "face")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN face TEXT");
+		// And who wrote its brief: none (Main's, the only writer then) for every brief set before.
+		if (!columns.some((column) => column.name === "brief_by")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN brief_by TEXT");
 		allowNoLimit(storage);
 	}
 
@@ -795,9 +828,13 @@ export class Agents {
 		return this.live(id);
 	}
 
-	/** Main's brief (`set_brief`), dated now: no rev, since the prompt section reads it live. */
-	setBrief(id: string, brief: string): AgentRecord | undefined {
-		this.sql("UPDATE pt_agents SET brief = ?, brief_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", brief, this.now(), this.now(), id);
+	/**
+	 * A brief, Main's (`set_brief`) or the user's (`by`), dated now: no rev, since the prompt section reads it live. An
+	 * empty one (the user cleared it) is none: no date, no author.
+	 */
+	setBrief(id: string, brief: string, by: "main" | "user" = "main"): AgentRecord | undefined {
+		const none = brief === "";
+		this.sql("UPDATE pt_agents SET brief = ?, brief_at = ?, brief_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", brief, none ? null : this.now(), none ? null : by, this.now(), id);
 		return this.live(id);
 	}
 

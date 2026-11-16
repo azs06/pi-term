@@ -263,7 +263,7 @@ function agentLine(agent: ListedAgent, integrations: readonly Integration[] = []
 	});
 	return [
 		`- ${agent.name} (id ${agent.id}): ${purpose.length > 160 ? `${purpose.slice(0, 159)}…` : purpose}`,
-		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "pi-term's agent for its integrations, with pi-term's brief" : agent.brief.trim() === "" ? (main ? "no brief from you" : "no brief from Main") : main ? "has your brief" : "has Main's brief"}`,
+		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "pi-term's agent for its integrations, with pi-term's brief" : agent.brief.trim() === "" ? (main ? "no brief from you" : "no brief from Main") : agent.briefBy === "user" ? "has the user's brief" : main ? "has your brief" : "has Main's brief"}`,
 	].join("\n");
 }
 

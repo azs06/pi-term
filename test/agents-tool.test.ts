@@ -296,6 +296,18 @@ describe("propose_agent", () => {
 		expect(await cards(stub)).toEqual([]);
 	});
 
+	it("takes a brief the user changed in the form as theirs, and one emptied there as none", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-propose-brief"));
+		const proposal = { name: "Trip helper", avatar: "T", purpose: "Plan trips", model: { provider: "faux", modelId: "chat" }, extensions: ["web"] };
+		const changed = await inside(stub, (instance) => instance.proposeAgent(proposal, "Lisbon in May.", "main:call-1"));
+		const made = await call(stub, `/agents/drafts/${changed.code}`, "POST", { decision: "approve", agent: { ...proposal, brief: "Lisbon, 10-16 May." } });
+		expect(made.body.agent).toMatchObject({ brief: "Lisbon, 10-16 May.", briefBy: "user", createdBy: "main" });
+		const emptied = await inside(stub, (instance) => instance.proposeAgent({ ...proposal, name: "Other" }, "Nothing yet.", "main:call-2"));
+		const none = await call(stub, `/agents/drafts/${emptied.code}`, "POST", { decision: "approve", agent: { ...proposal, name: "Other", brief: "" } });
+		expect(none.body.agent.brief).toBe("");
+		expect(none.body.agent.briefAt).toBeUndefined();
+	});
+
 	it("takes the form's fields from Edit in place of Main's, and Reject drops the card", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-propose-edit"));
 		const results: string[] = [];
@@ -311,7 +323,8 @@ describe("propose_agent", () => {
 		const [trip, other] = await cards(stub);
 		const edited = await call(stub, `/agents/drafts/${trip.code}`, "POST", { decision: "approve", agent: { ...trip.agent, name: "Lisbon planner", briefFromMain: true } });
 		expect(edited.status).toBe(200);
-		expect(edited.body.agent).toMatchObject({ name: "Lisbon planner", brief: "Lisbon in May.", createdBy: "main" });
+		// Main's brief sent back as it was stays Main's.
+		expect(edited.body.agent).toMatchObject({ name: "Lisbon planner", brief: "Lisbon in May.", briefBy: "main", createdBy: "main" });
 		// The brief came with the proposal: Main isn't asked again.
 		expect(edited.body.agent.briefAskedAt).toBeUndefined();
 		expect((await call(stub, `/agents/drafts/${other.code}`, "POST", { decision: "reject" })).body).toEqual({ rejected: true });
