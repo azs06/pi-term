@@ -8149,18 +8149,60 @@ body:not([data-tab="agent"]) .agent-next {
 }
 
 /*
- * An agent's page (AgentPage.tsx, Agent.dc.html and AgentView.dc.html), in the chat's place as Settings is: its settings
- * as the page's sections, or the New agent form and its edit as fields, one column. Fields in the Connectors form's look.
+ * An agent's page (AgentPage.tsx, AgentTabProfile.dc.html and AgentTabCustomize.dc.html), in the chat's place as
+ * Settings is: its fields on two tabs (Main's and the New agent form on one page), in sections, one column. Fields in
+ * the Connectors form's look.
  */
 .agent-form {
 	display: grid;
 	/* One column as wide as the page's: no field or code block widens it. */
 	grid-template-columns: minmax(0, 1fr);
-	gap: 20px;
-}
-/* Its settings: the page's sections, spaced as Settings' are. */
-.agent-page[data-mode="settings"] .agent-form:has(> .agent-summary-purpose) {
+	/* The page's sections, spaced as Settings' are. */
 	gap: 30px;
+}
+/* A section: its name, then its fields. */
+.agent-sec {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 16px;
+	min-width: 0;
+}
+.agent-sec > .agent-section {
+	margin: 0;
+}
+/* A field's label with what goes on its line: who set the brief, and Ask Main at the far end. */
+.agent-field-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 12px;
+}
+.agent-field-head small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.agent-field-action {
+	margin-left: auto;
+}
+/* Its tabs on a phone: under the bar, as wide as the page. */
+.agent-form > nav.segmented.agent-tabs {
+	display: flex;
+	width: 100%;
+	box-sizing: border-box;
+}
+.agent-form > nav.segmented.agent-tabs > button {
+	flex: 1;
+}
+/* Delete, last, on a rule as Settings' rows are. */
+.agent-delete {
+	padding-top: 12px;
+	border-top: 1px solid var(--rule);
+}
+.agent-delete .setting {
+	padding-inline: 0;
+}
+.agent-share {
+	padding-inline: 0;
 }
 /* Name over the tile and its field, at the form's one left edge as every other label is; the tile beside the input,
    level with it, whatever error shows under the input. */
@@ -8202,35 +8244,10 @@ body:not([data-tab="agent"]) .agent-next {
 	min-width: 0;
 }
 .agent-field-label,
-.agent-section,
-.agent-limits > summary {
+.agent-section {
 	font: var(--type-label);
 	font-weight: 600;
 	margin: 0;
-}
-.agent-limits > summary {
-	cursor: pointer;
-	min-height: 32px;
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	list-style: none;
-}
-.agent-limits > summary::-webkit-details-marker {
-	display: none;
-}
-/* Its chevron: a flex summary has no marker of its own. */
-.agent-limits > summary::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border: solid var(--muted);
-	border-width: 0 1.5px 1.5px 0;
-	transform: rotate(-45deg);
-	transition: transform 0.15s ease;
-}
-.agent-limits[open] > summary::before {
-	transform: rotate(45deg);
 }
 .agent-field small,
 .agent-limits-note {
@@ -8405,39 +8422,27 @@ body:not([data-tab="agent"]) .agent-next {
 	font: var(--type-hint);
 	color: var(--muted);
 }
-.agent-limits {
-	display: grid;
-	gap: 10px;
-	padding-top: 10px;
-	border-top: 1px solid var(--rule);
+/* Its daily limits: the dollars and the runs side by side, each with its "No limit". */
+.agent-daily {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	gap: 8px;
+}
+.agent-daily > legend {
+	padding: 0;
+	margin-bottom: 5px;
 }
 .agent-limit-grid {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 12px;
 }
 .agent-nolimit {
 	min-height: 28px;
 	font: var(--type-hint);
 }
-.agent-today {
-	margin: 0;
-	font: var(--type-text);
-}
-/* Settings' summary (Settings.dc.html): what it's for, then a two-column list of the rest. */
-.agent-summary-purpose {
-	display: grid;
-	gap: 6px;
-}
-/* The summary's parts (What it's for, Brief from Main, Its notes…) are sections: the one section heading of the pages
-   (its size is the page scale's, with the others'). */
-.agent-summary-purpose p {
-	margin: 0;
-	font: var(--type-text);
-	line-height: 1.5;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-}
+/* Profile's Today: a two-column list of its day so far. */
 .agent-summary {
 	display: grid;
 	grid-template-columns: max-content minmax(0, 1fr);
@@ -8468,28 +8473,16 @@ body:not([data-tab="agent"]) .agent-next {
 	margin: 0;
 	color: var(--muted);
 }
-/* The brief and notes (AgentView.dc.html): a heading with its action on the right, then the text. */
-.agent-memory-head {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 12px;
-}
 /* A text button (.text-button's look, with the projects' rules) that is off: faded, as every off button is. */
 .link-button:disabled {
 	cursor: default;
 }
-/* As wide as the sheet, whatever a code block's longest line: that scrolls in its own box. */
-.agent-summary-purpose {
-	grid-template-columns: minmax(0, 1fr);
-}
+/* A scout's brief, read-only: as wide as the page, whatever a code block's longest line (that scrolls in its own box). */
 .agent-markdown {
 	min-width: 0;
 }
-/* Markdown's own paragraphs and lists, not the summary's pre-wrapped lines. */
-.agent-summary-purpose .agent-markdown p {
+.agent-field .agent-markdown p {
 	margin: 6px 0;
-	white-space: normal;
 }
 .agent-markdown :is(ul, ol) {
 	margin: 6px 0;
@@ -8500,16 +8493,6 @@ body:not([data-tab="agent"]) .agent-next {
 }
 .agent-text-more {
 	justify-self: start;
-}
-/* Delete this agent, last: what goes with it, and the red button at the far edge, on a rule as Settings' rows are. */
-.agent-delete-row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px 16px;
-	padding-top: 12px;
-	border-top: 1px solid var(--rule);
 }
 /* A brief or notes written on the server while they were being edited, shown over the field (sheet.ts rebaseTexts). */
 .agent-notes-theirs {
@@ -8557,13 +8540,96 @@ body:not([data-tab="agent"]) .agent-next {
 	background: linear-gradient(to top, var(--foot-bg, var(--bg)), transparent);
 	pointer-events: none;
 }
+/*
+ * The Save pill (common/SavePill.tsx, SaveFloat.dc.html): on a page with unsaved changes, what changed, Discard and
+ * Save, graphite as the sidebar is, at the foot of the page's column at its right edge. Sticky, as the form's last
+ * child: it floats while the page scrolls and settles after the last section at the end, its room kept in the flow, so
+ * it never covers a field; the page's scroll padding keeps a field focused under it in view. A phone has it as a
+ * full-width bar at the foot. The waiting-approval bar is below the page's column, so the pill is always above it.
+ */
+.save-dock {
+	position: sticky;
+	bottom: 20px;
+	z-index: 2;
+	display: flex;
+	justify-content: flex-end;
+	pointer-events: none;
+}
+.page-view:has(.save-dock) {
+	scroll-padding-bottom: 96px;
+}
+.save-pill {
+	pointer-events: auto;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	max-width: 100%;
+	padding: 6px 6px 6px 18px;
+	border-radius: 999px;
+	background: var(--side);
+	color: var(--side-ink);
+	font: var(--type-control);
+	box-shadow: 0 6px 20px rgb(0 0 0 / 0.22);
+}
+.save-pill-words {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.save-pill > button {
+	flex: none;
+	min-height: 34px;
+	padding: 0 14px;
+	border-radius: 999px;
+	font: var(--type-control);
+}
+.save-pill > .save-pill-discard {
+	background: transparent;
+	color: var(--side-ink);
+	border: 1px solid var(--side-muted);
+}
+.save-pill > .save-pill-save {
+	background: var(--side-ink);
+	color: var(--side);
+	border: 1px solid var(--side-ink);
+}
+.save-pill > button:disabled {
+	opacity: 0.6;
+}
+.save-pill > button:focus-visible {
+	outline: 2px solid var(--side-ink);
+	outline-offset: 2px;
+}
+@media (max-width: 640px) {
+	.save-dock {
+		bottom: -40px;
+		margin-bottom: -40px;
+	}
+	.page-view:has(.save-dock) {
+		scroll-padding-bottom: 120px;
+	}
+	.save-pill {
+		flex: 1;
+		max-width: none;
+		border-radius: 0;
+		margin-inline: -16px;
+		padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+		box-shadow: none;
+		border-top: 1px solid var(--side-muted);
+	}
+	.save-pill-words {
+		flex: 1;
+	}
+	.save-pill > button {
+		min-height: 44px;
+	}
+}
+
 @media (max-width: 719px) {
 	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
 	.agent-limit-grid {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-	.agent-limit-grid > :last-child {
-		grid-column: 1 / -1;
 	}
 }
 @media (pointer: coarse) {
@@ -8579,7 +8645,6 @@ body:not([data-tab="agent"]) .agent-next {
 		min-width: 44px;
 	}
 	.agent-check,
-	.agent-limits > summary,
 	.link-button {
 		min-height: 44px;
 	}
@@ -9995,32 +10060,18 @@ body[data-tab="files"] .waitbar {
 .view-title:focus {
 	outline: none;
 }
-/* An agent's face before its name in the header (AgentView.dc.html), at the chat header's size; a tap edits it. */
+/* An agent's face before its name in the header, at the chat header's size. */
 .page-lead-slot {
 	display: flex;
 	align-items: center;
 	margin-right: 10px;
-}
-.page-face-button {
-	display: grid;
-	place-items: center;
-	min-width: 0;
-	min-height: 0;
-	padding: 0;
-	border: 0;
-	border-radius: 7px;
-	background: none;
-	cursor: pointer;
-}
-.page-face-button:disabled {
-	cursor: default;
 }
 .agent-avatar.page-face {
 	width: 26px;
 	height: 26px;
 	font-size: 13px;
 }
-/* After "Agent settings", its state in words beside its dot, as its sidebar row says it. */
+/* An agent's state in words beside its dot, after its name, as its sidebar row says it. */
 .page-summary-text:has(> .page-state) {
 	display: inline-flex;
 	align-items: center;
@@ -10185,7 +10236,7 @@ body[data-tab="files"] .waitbar {
  */
 :is(.page-view, .settings) :is(.settings-head, .page-sec-head),
 .project-page .project-card-head h2,
-.agent-summary-purpose .agent-section {
+.agent-sec > .agent-section {
 	font: var(--type-section);
 	color: var(--text);
 }

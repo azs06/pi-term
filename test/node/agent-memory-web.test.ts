@@ -3,7 +3,7 @@ import {
 	agentTextFolds,
 	agentBriefHead,
 	agentTextConflict,
-	agentTodayLine,
+	agentToday,
 	askBody,
 	briefRequestTitle,
 	dollars,
@@ -116,7 +116,7 @@ describe("settings' Brief and Notes", () => {
 		expect(dollars(0.0025)).toBe("<$0.01");
 		expect(dollars(0)).toBe("$0.00");
 		expect(dollars(0.012)).toBe("$0.01");
-		expect(agentTodayLine({ ...record, today: { usd: 0.0025, runs: 0 } })).toBe("<$0.01 of $0.50 · 0 of 24 runs");
+		expect(agentToday({ ...record, today: { usd: 0.0025, runs: 0 } })).toEqual({ spent: "<$0.01 of $0.50", runs: "0 of 24" });
 	});
 });
 

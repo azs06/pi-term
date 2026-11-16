@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentPageHash, mainFormFields, mainLabel, mainName, mainPayload, mainTile, parseRoute, reduce } from "../../public/app/state.js";
 import { receive } from "../../public/app/store/conversation.ts";
-import { MainSummary } from "../../public/app/ui/agents/AgentSummary.tsx";
-import { MAIN_ID, openAgentSheet, sheetStore, sheetUnsaved, startAgentEdit, submitSheet, change } from "../../public/app/ui/agents/sheet.ts";
+import { MainForm, SaveBar } from "../../public/app/ui/agents/AgentFields.tsx";
+import { change, discardSheetEdits, MAIN_ID, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 import { emptyTitle } from "../../public/app/ui/transcript/live.ts";
 
 // Main's own page (#a/main): its route, its name (the one the user gave it, else "Main") everywhere a label says it,
@@ -14,10 +14,12 @@ const mainRow = (extra: object = {}): any => ({ id: 1, kind: "main", title: "", 
 
 describe("Main's route", () => {
 	it("is #a/main and #a/main/edit, reserved as #a/new is (an agent's id is never main)", () => {
-		expect(parseRoute("#a/main")).toEqual({ kind: "agent-page", id: "main", main: true, edit: false });
-		expect(parseRoute("#a/main/edit")).toEqual({ kind: "agent-page", id: "main", main: true, edit: true });
-		expect(parseRoute(agentPageHash({ id: "main", edit: true }))).toMatchObject({ main: true, edit: true });
-		expect(parseRoute("#a/a92ce")).toEqual({ kind: "agent-page", id: "a92ce", edit: false });
+		expect(parseRoute("#a/main")).toEqual({ kind: "agent-page", id: "main", main: true, tab: "profile" });
+		// One page, no tabs: its old edit link and a Configure link are it (the app puts #a/main in their place).
+		expect(parseRoute("#a/main/edit")).toEqual({ kind: "agent-page", id: "main", main: true, tab: "profile", legacy: true });
+		expect(parseRoute("#a/main/configure")).toEqual({ kind: "agent-page", id: "main", main: true, tab: "profile", legacy: true });
+		expect(agentPageHash({ id: "main" })).toBe("#a/main");
+		expect(parseRoute("#a/a92ce")).toEqual({ kind: "agent-page", id: "a92ce", tab: "profile" });
 	});
 });
 
@@ -73,20 +75,29 @@ describe("Main's page", () => {
 		const sheet = sheetStore.getState().sheet!;
 		expect(sheet).toMatchObject({ id: "main", busy: false, record: { name: "Jarvis", face: "fox" } });
 		expect(calls).toEqual([]);
-		startAgentEdit(sheet.key);
 		expect(Object.keys(sheetStore.getState().sheet!.fields).sort()).toEqual(["avatar", "color", "face", "model", "name"]);
 		change(sheet.key, (s) => ({ fields: { ...s.fields, name: "Ada" } }));
 		expect(sheetUnsaved()).toBe("its name");
 		await submitSheet();
 		expect(calls).toEqual([{ path: "/main", method: "PATCH", body: { name: "Ada" } }]);
-		expect(sheetStore.getState().sheet).toMatchObject({ editing: false, record: { name: "Ada" } });
+		// Saved: what was saved is what the page starts from now, so nothing is unsaved.
+		expect(sheetStore.getState().sheet).toMatchObject({ record: { name: "Ada" }, fields: { name: "Ada" }, pristine: { name: "Ada" } });
+		expect(sheetUnsaved()).toBeUndefined();
+		// Discard puts back what was saved.
+		change(sheet.key, (s) => ({ fields: { ...s.fields, name: "Other" } }));
+		discardSheetEdits();
+		expect(sheetStore.getState().sheet?.fields.name).toBe("Ada");
 	});
 
 	it("offers no Delete and no Pause: Main is never deleted or paused", async () => {
 		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
-		const html = renderToStaticMarkup(createElement(MainSummary, { sheet: sheetStore.getState().sheet! }));
-		// (Rendered on the server, the store's rows are its first ones: the name is checked live in the browser checks.)
-		expect(html).toContain("is your agent");
-		expect(html).not.toMatch(/Delete|Pause|<button/);
+		const sheet = sheetStore.getState().sheet!;
+		const html = renderToStaticMarkup(createElement(MainForm, { sheet }));
+		expect(html).toContain("never paused or deleted");
+		expect(html).not.toMatch(/>Delete agent<|>Delete<|>Pause<|>Resume</);
+		// With a change, its Save pill; without, none.
+		expect(renderToStaticMarkup(createElement(SaveBar, { sheet }))).not.toContain("save-pill");
+		const typed = { ...sheet, fields: { ...sheet.fields, name: "Ada" } };
+		expect(renderToStaticMarkup(createElement(SaveBar, { sheet: typed }))).toContain("Name changed");
 	});
 });

@@ -22,6 +22,7 @@ import {
 	agentPageHash,
 	agentPayload,
 	agentTextConflict,
+	rebaseFields,
 	mainFormFields,
 	mainLabel,
 	mainName,
@@ -46,12 +47,15 @@ export type Proposal = Approval & { code: string; agent?: Partial<Agent> & { bri
 export type Grant = { kind: string; label?: string; at?: number };
 
 /**
- * `editing`: settings shows the agent as a summary first (Settings.dc.html), its fields once Edit is tapped.
+ * An agent's page is its fields, always editable, on two tabs (Profile, Configure: the URL says which); Main's is one
+ * page; the New agent form one page too. A Save bar shows while anything differs from `pristine`.
  * `reloading`: the record is read again for a new brief.
  * `proposal`: the New agent form opened from Main's card (its Edit), whose Create answers that card.
- * `pristine`: the fields as the form or the edit started, so leaving with others typed asks first (state.js unsavedWords);
- * the brief and notes are sent only when they differ from it, with it as what they replace (state.js agentChanges).
- * `theirs`: a brief or notes written on the server while the edit was open, which a save found (shown by the field).
+ * `pristine`: the fields as the page was opened or last saved, so leaving with others typed asks first (state.js
+ * unsavedWords) and the Save bar says what changed (changedLine); the brief and notes are sent only when they differ
+ * from it, with it as what they replace (state.js agentChanges). A record read again moves the fields left untouched
+ * (state.js rebaseFields).
+ * `theirs`: a brief or notes written on the server while they were being typed over, which a save found (shown by the field).
  * `top` is bumped to put the sheet back at its top after the next paint; `focus` names what to focus then.
  */
 export type Sheet = {
@@ -66,14 +70,11 @@ export type Sheet = {
 	requestId?: string;
 	busy: boolean;
 	picking: boolean;
-	limits: boolean;
-	editing?: boolean;
 	theirs?: { brief?: string; notes?: string };
 	reloading?: boolean;
 	/** Its record is gone (GET /agents/<id> said 404): deleted, or never there. */
 	gone?: boolean;
 	briefOpen?: boolean;
-	notesOpen?: boolean;
 	top: number;
 	focus?: { selector: string; seq: number };
 };
@@ -134,15 +135,30 @@ export function mainRecord(): Agent {
 	return { id: MAIN_ID, name: mainName(current().summaries), extensions: [], ...(row?.face ? { face: row.face } : {}), ...(row?.model ? { model: row.model } : {}) } as Agent;
 }
 
-/** Main's page follows its row as the rows come (another device's rename, or the first rows after a cold link), but not while edited. */
-export function followMainRow(): void {
-	const sheet = shown();
-	if (sheet?.id !== MAIN_ID || sheet.editing || !current().summaries.some((r) => r.kind === "main")) return;
-	change(sheet.key, { record: mainRecord(), busy: false });
+/** The fields a record gives: Main's few, or an agent's. */
+const fieldsOf = (sheet: Pick<Sheet, "id" | "record">): Fields => (sheet.id === MAIN_ID ? (mainFormFields(sheet.record) as unknown as Fields) : agentFormFields(sheet.record));
+
+/**
+ * The page's record read again (another device's save, a new brief, Main's row): shown, and the fields left untouched
+ * follow it (state.js rebaseFields); what is typed stays, with what it started from, so a save says what it replaces.
+ */
+function takeRecord(sheet: Sheet, record: Agent): Partial<Sheet> {
+	const fresh = fieldsOf({ id: sheet.id, record });
+	return { record, ...rebaseFields(sheet.fields, sheet.pristine ?? sheet.fields, fresh) };
 }
 
-/** The fields an edit starts from: Main's few, or an agent's. */
-const fieldsOf = (sheet: Pick<Sheet, "id" | "record">): Fields => (sheet.id === MAIN_ID ? (mainFormFields(sheet.record) as unknown as Fields) : agentFormFields(sheet.record));
+/** Main's page follows its row as the rows come (another device's rename, or the first rows after a cold link). */
+export function followMainRow(): void {
+	const sheet = shown();
+	if (sheet?.id !== MAIN_ID || !current().summaries.some((r) => r.kind === "main")) return;
+	const record = mainRecord();
+	// The first rows after a cold link: what the page was opened with was a guess ("Main"), so they replace it whole.
+	if (sheet.busy) {
+		const fields = fieldsOf({ id: MAIN_ID, record });
+		return void change(sheet.key, { record, fields, pristine: fields, busy: false });
+	}
+	change(sheet.key, takeRecord(sheet, record));
+}
 
 /** Open the sheet on `target` (its page, AgentPage), drawn at once and filled in as its reads come back. */
 export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
@@ -157,17 +173,19 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		// Main's proposal, prefilled (agentFormFields reads it as a record); Create agent answers its card.
 		const proposal = target.approval as Proposal;
 		const fields = agentFormFields(proposal.agent);
-		sheet = { key, mode: "new", proposal, fields, pristine: fields, errors: {}, busy: unknown, picking: false, limits: true, top };
+		sheet = { key, mode: "new", proposal, fields, pristine: fields, errors: {}, busy: unknown, picking: false, top };
 	} else if (target.mode === "settings" && target.agentId === MAIN_ID) {
 		// Main's page: what it has is on its row, so nothing is read; until the rows come (a link opened cold), it waits for
 		// them (followMainRow), so an edit never starts from "Main" while it has another name.
 		const record = mainRecord();
 		const waiting = !current().summaries.some((r) => r.kind === "main");
-		sheetStore.setState({ sheet: { key, mode: "settings", id: MAIN_ID, record, fields: fieldsOf({ id: MAIN_ID, record }), errors: {}, busy: waiting, picking: false, limits: false, editing: false, top } });
+		const fields = fieldsOf({ id: MAIN_ID, record });
+		sheetStore.setState({ sheet: { key, mode: "settings", id: MAIN_ID, record, fields, pristine: fields, errors: {}, busy: waiting, picking: false, top } });
 		return;
 	} else if (target.mode === "settings") {
 		const record = recordOf(target.agentId);
-		sheet = { key, mode: "settings", id: target.agentId, record, fields: agentFormFields(record), errors: {}, busy: true, picking: false, limits: true, editing: false, top };
+		const fields = agentFormFields(record);
+		sheet = { key, mode: "settings", id: target.agentId, record, fields, pristine: fields, errors: {}, busy: true, picking: false, top };
 	} else {
 		const choices = current().choices;
 		const fields = agentFormFields(undefined);
@@ -181,7 +199,7 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		// app picks for them.
 		// A new agent's form is the user's approval (docs/threads.md §18.2); one requestId per form, so a double tap or a
 		// retry after a dropped reply makes one agent.
-		sheet = { key, mode: "new", fields, pristine: fields, errors: {}, requestId: crypto.randomUUID(), busy: unknown, picking: false, limits: false, top };
+		sheet = { key, mode: "new", fields, pristine: fields, errors: {}, requestId: crypto.randomUUID(), busy: unknown, picking: false, top };
 	}
 	// Its grants are read afresh each opening, before anything draws the last opening's; a failed read says so in its
 	// section, not "Nothing yet." (which would hide a grant still in force).
@@ -196,7 +214,8 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 				unknown ? queryClient.fetchQuery(agentsQuery) : undefined,
 			]);
 			putRecord(record);
-			if (!change(key, { record, fields: agentFormFields(record) })) return;
+			// Its fields as read now; anything typed while it was read (from the list's copy) stays.
+			if (!change(key, (now) => takeRecord(now, record))) return;
 		} else if (unknown) await queryClient.fetchQuery(agentsQuery);
 	} catch (error) {
 		// Deleted (a link to it, or Back to its page after a delete): its page gives way (AgentPage).
@@ -211,21 +230,10 @@ export function closeSheet(): void {
 	if (shown()) sheetStore.setState({ sheet: undefined });
 }
 
-/** Settings' Edit: the fields, from the record as it is now; `picking` opens the colour and letter picker too. */
-export function startAgentEdit(key: number, picking = false): void {
-	change(key, (sheet) => {
-		// Main's from its row as it is now (another device may have renamed it since the page opened).
-		const record = sheet.id === MAIN_ID ? mainRecord() : sheet.record;
-		const fields = fieldsOf({ id: sheet.id, record });
-		return { editing: true, record, fields, pristine: fields, errors: {}, theirs: undefined, picking, top: sheet.top + 1, ...focusOn("input[type='text']") };
-	});
-}
-
-/** What leaving the page would lose, in words (state.js unsavedWords), or undefined: the form or the edit as typed. */
+/** What leaving the page would lose, in words (state.js unsavedWords), or undefined: its fields as typed. */
 export function sheetUnsaved(sheet: Sheet | undefined = shown()): string | undefined {
 	if (!sheet) return undefined;
-	const typing = sheet.mode === "new" || sheet.editing;
-	return typing ? unsavedWords(sheet.fields, sheet.pristine) : undefined;
+	return unsavedWords(sheet.fields, sheet.pristine);
 }
 
 /** Leaving the page anyway: what was typed goes, the fields as they started. */
@@ -234,10 +242,6 @@ export function discardSheetEdits(): void {
 	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, theirs: undefined, errors: {} });
 }
 
-/** Back from the fields to the summary (Cancel, or a save done). */
-export function showAgentSummary(key: number): void {
-	change(key, (sheet) => ({ editing: false, picking: false, errors: {}, theirs: undefined, top: sheet.top + 1 }));
-}
 
 /** Pause or resume (PATCH {paused}): the row and the bar follow from the server's next rows. */
 export async function pauseAgent(id: string, paused: boolean): Promise<void> {
@@ -294,7 +298,7 @@ export function refreshBriefShown(): void {
 	api<Agent>(`/agents/${encodeURIComponent(id)}`)
 		.then((record) => {
 			putRecord(record);
-			change(key, { record });
+			change(key, (now) => takeRecord(now, record));
 		})
 		.catch(() => {})
 		.finally(() => {
@@ -310,13 +314,26 @@ export async function askBrief(key: number, id: string): Promise<void> {
 	putRecord(updated);
 	agentsChanged();
 	toast("info", `Asked ${mainLabel()}. The brief updates here once it writes it.`);
-	change(key, { record: updated });
+	change(key, (now) => takeRecord(now, updated));
 }
 
 /** Revoke one of an agent's standing grants, then read them again (a failure of either is the caller's to show). */
 export async function revokeGrant(id: string, kind: string): Promise<void> {
 	await api(agentGrantsPath(id, kind), { method: "DELETE" });
 	await queryClient.fetchQuery({ ...grantsQuery(id), staleTime: 0 });
+}
+
+/**
+ * Saved: the record the server gave back is the page's, and what was saved is what the fields start from now; a field
+ * typed into again while the save was out keeps that.
+ */
+function saved(key: number, sent: Fields, record: Agent): void {
+	change(key, (now) => {
+		const fresh = fieldsOf({ id: now.id, record });
+		const fields = { ...fresh };
+		for (const field of Object.keys(now.fields) as (keyof Fields)[]) if (JSON.stringify(now.fields[field]) !== JSON.stringify(sent[field])) (fields as Record<string, unknown>)[field] = now.fields[field];
+		return { busy: false, record, fields, pristine: fresh, theirs: undefined, errors: {} };
+	});
 }
 
 /**
@@ -332,8 +349,8 @@ async function submitMain(sheet: Sheet): Promise<void> {
 		if (Object.keys(body).length > 0) await api("/main", { method: "PATCH", body: JSON.stringify(body) });
 		if (model) await api("/configure", { method: "POST", body: JSON.stringify({ model }) });
 		if (!isOpen(key)) return;
-		change(key, { busy: false, record: { ...mainRecord(), ...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}), ...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}), ...(model ? { model } : {}) } });
-		showAgentSummary(key);
+		const record = { ...mainRecord(), ...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}), ...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}), ...(model ? { model } : {}) } as Agent;
+		saved(key, sheet.fields, record);
 		if (Object.keys(body).length > 0 || model) toast("info", "Saved.");
 	} catch (error) {
 		const message = (error as Error)?.message ?? String(error);
@@ -350,7 +367,7 @@ export async function submitSheet(): Promise<void> {
 	if (sheet.id === MAIN_ID) return await submitMain(sheet);
 	const { errors, body } = agentPayload(sheet.fields);
 	if (!body) {
-		change(key, { errors, ...(errors.dailyUsd || errors.runsPerDay ? { limits: true } : {}), ...(errors.avatar || errors.face ? { picking: true } : {}), ...focusOn("[aria-invalid='true']") });
+		change(key, { errors, ...(errors.avatar || errors.face ? { picking: true } : {}), ...focusOn("[aria-invalid='true']") });
 		return;
 	}
 	change(key, { errors, busy: true });
@@ -358,10 +375,7 @@ export async function submitSheet(): Promise<void> {
 	try {
 		// Settings sends only what was changed here (state.js agentChanges): the rest stays as the server has it now.
 		const changes = settings ? agentChanges(sheet.record, body, sheet.pristine) : undefined;
-		if (changes && Object.keys(changes).length === 0) {
-			change(key, { busy: false });
-			return showAgentSummary(key);
-		}
+		if (changes && Object.keys(changes).length === 0) return void saved(key, sheet.fields, sheet.record as Agent);
 		// Main's proposal is answered by its card's route, which makes the agent with Main's brief (docs/threads.md §18.2).
 		const record = settings
 			? await api<Agent>(`/agents/${encodeURIComponent(sheet.id ?? "")}`, { method: "PATCH", body: JSON.stringify(changes) })
@@ -372,8 +386,7 @@ export async function submitSheet(): Promise<void> {
 		agentsChanged();
 		if (!isOpen(key)) return;
 		if (settings) {
-			change(key, { busy: false, record });
-			showAgentSummary(key);
+			saved(key, sheet.fields, record);
 			toast("info", "Saved.");
 		} else {
 			// Its chat, in the form's place: the page does it (AgentPage), as only it knows where the form was opened from.
@@ -394,8 +407,8 @@ export async function submitSheet(): Promise<void> {
 		change(key, {
 			busy: false,
 			errors: { [field]: agentErrorText(message ?? String(error)) },
-			...(field === "dailyUsd" || field === "runsPerDay" || field === "whenMacSleeps" ? { limits: true } : {}),
 			...(field === "avatar" || field === "face" ? { picking: true } : {}),
+			...focusOn("[aria-invalid='true']"),
 		});
 	}
 }

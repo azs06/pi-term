@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useStore } from "zustand";
-import { agentPageHash, chatHash, MAIN_CONVERSATION, newChatInBar, settingsHash, threadHeader } from "../../state.js";
+import { chatHash, MAIN_CONVERSATION, newChatInBar, settingsHash, threadHeader } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
@@ -239,8 +239,8 @@ function AgentTitle() {
 
 /**
  * #page-back: a page's Back, a step up from where it is: a built-in connector's page to Connectors (on every screen), a
- * phone's Settings section to General, and on a phone an agent's edit to its settings, and its settings or the New
- * agent form back where they were opened from (a computer has the sidebar beside them).
+ * phone's Settings section to General, and on a phone an agent's page or the New agent form back where they were opened
+ * from (a computer has the sidebar beside them).
  */
 export function PageBack() {
 	const tab = useTab();
@@ -259,13 +259,8 @@ export function PageBack() {
 			back = () => goBack(settingsHash("general"));
 		}
 	} else if (tab === "agent-page" && chat.kind === "agent-page" && !wide) {
-		if (chat.edit) {
-			label = `Back to ${agent.name}`;
-			back = () => goBack(agentPageHash({ id: chat.id }));
-		} else {
-			label = "Back";
-			back = () => goBack(agent.conversationId !== undefined ? chatHash(agent.conversationId) : "", () => true);
-		}
+		label = "Back";
+		back = () => goBack(agent.conversationId !== undefined ? chatHash(agent.conversationId) : "", () => true);
 	}
 	if (!label) return null;
 	return (

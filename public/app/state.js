@@ -1091,17 +1091,18 @@ export function parseRoute(hash, known = {}) {
 	// Settings, a page in the chat's place: its section, or a built-in connector's own page (settingsRoute).
 	const settings = settingsRoute(name);
 	if (settings) return { kind: "settings", ...settings };
-	// An agent's page: its settings (#a/<id>), the same being edited (#a/<id>/edit), or the New agent form (#a/new),
-	// opened from Main's proposal card with the card's id (#a/new?from=<approval id>).
-	const agent = /^a\/(new|[a-z0-9]{1,32})(\/edit)?$/.exec(name);
+	// An agent's page: its Profile tab (#a/<id>) or its Configure tab (#a/<id>/configure), or the New agent form
+	// (#a/new), opened from Main's proposal card with the card's id (#a/new?from=<approval id>). #a/<id>/edit, from when
+	// it had an edit of its own (old links, Back entries), is its Profile (`legacy`: the app puts #a/<id> in its place).
+	const agent = /^a\/(new|[a-z0-9]{1,32})(\/edit|\/configure)?$/.exec(name);
 	if (agent && agent[1] === "new" && !agent[2]) {
 		const from = new URLSearchParams(query).get("from");
 		return { kind: "agent-page", new: true, ...(from ? { from } : {}) };
 	}
-	// Main's own page (#a/main, #a/main/edit): "main" is reserved, as "new" is; an agent's id is "a" and four letters or
-	// digits (src/agents/agents.ts newId), never either.
-	if (agent && agent[1] === "main") return { kind: "agent-page", id: "main", main: true, edit: Boolean(agent[2]) };
-	if (agent && agent[1] !== "new") return { kind: "agent-page", id: agent[1], edit: Boolean(agent[2]) };
+	// Main's own page (#a/main): "main" is reserved, as "new" is; an agent's id is "a" and four letters or digits
+	// (src/agents/agents.ts newId), never either. It has one page, no tabs: #a/main/edit and #a/main/configure are it.
+	if (agent && agent[1] === "main") return { kind: "agent-page", id: "main", main: true, tab: "profile", ...(agent[2] ? { legacy: true } : {}) };
+	if (agent && agent[1] !== "new") return { kind: "agent-page", id: agent[1], tab: agent[2] === "/configure" ? "configure" : "profile", ...(agent[2] === "/edit" ? { legacy: true } : {}) };
 	if ((known.views ?? []).includes(name)) return { kind: "view", name };
 	if ((known.pages ?? []).includes(name)) return { kind: "page", name, params: new URLSearchParams(query) };
 	return { kind: "unknown", name };
@@ -1140,13 +1141,13 @@ export function settingsHash(section, plugin) {
 }
 
 /**
- * The hash that shows an agent's page: its settings, or the same being edited; with no id, the New agent form (from
- * Main's proposal card `from`, when there is one).
- * @param {{ id?: string, edit?: boolean, from?: string }} target
+ * The hash that shows an agent's page: its Profile, or its Configure tab; Main's one page; with no id, the New agent
+ * form (from Main's proposal card `from`, when there is one).
+ * @param {{ id?: string, tab?: "profile" | "configure", from?: string }} target
  */
-export function agentPageHash({ id, edit = false, from } = {}) {
+export function agentPageHash({ id, tab = "profile", from } = {}) {
 	if (id === undefined) return from ? `#a/new?from=${encodeURIComponent(from)}` : "#a/new";
-	return `#a/${id}${edit ? "/edit" : ""}`;
+	return `#a/${id}${tab === "configure" && id !== "main" ? "/configure" : ""}`;
 }
 
 /**
@@ -1173,7 +1174,9 @@ export function pageIdentity(hash) {
 		const from = new URLSearchParams(query).get("from");
 		return from ? `a/new?from=${from}` : "a/new";
 	}
-	return name;
+	// An agent's two tabs are one page: switching between them keeps what is typed.
+	const agent = /^(a\/[a-z0-9]{1,32})\/(configure|edit)$/.exec(name);
+	return agent ? agent[1] : name;
 }
 
 /** What each of the agent form's fields is, in the words "You changed …" says it with (unsavedWords). */
@@ -1206,12 +1209,66 @@ const FIELD_WORDS = {
 
 /**
  * What an agent's page would lose on leaving it, in words ("its name, its brief and its tools"), or undefined when
- * nothing: the fields as typed against those the edit started from (`pristine`).
+ * nothing: the fields as typed against those the page was opened (or last saved) with (`pristine`).
  * @param {Record<string, unknown> | undefined} fields
  * @param {Record<string, unknown> | undefined} pristine
  * @returns {string | undefined}
  */
 export function unsavedWords(fields, pristine) {
+	const words = unsavedList(fields, pristine);
+	if (words.length === 0) return undefined;
+	return words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/**
+ * What the Save pill says changed, in the guard's own words (unsavedWords) without their "its": "Brief changed", "Name
+ * and brief changed", or past two of them just how many ("3 changes"); undefined when nothing changed.
+ * @param {Record<string, unknown> | undefined} fields
+ * @param {Record<string, unknown> | undefined} pristine
+ */
+export function changedLine(fields, pristine) {
+	return changedWords(unsavedList(fields, pristine).map((word) => word.replace(/^its /, "")));
+}
+
+/**
+ * The Save pill's few words for what changed (any page's: changedLine is an agent page's): "Brief changed", "Name and
+ * brief changed", "3 changes"; undefined for none.
+ * @param {readonly string[]} words what changed, each as a person says it ("brief", "what it's for")
+ */
+export function changedWords(words) {
+	if (words.length === 0) return undefined;
+	if (words.length > 2) return `${words.length} changes`;
+	const list = words.join(" and ");
+	return `${list[0].toUpperCase()}${list.slice(1)} changed`;
+}
+
+/**
+ * The fields an agent's page shows once its record is read again (a new brief, the agent's notes, another device's
+ * save): each field left as it was opened takes the record's value, in both the fields and what they started from; one
+ * typed over keeps what was typed and what it started from, so a save still says what it replaces (agentChanges).
+ * @template {Record<string, unknown>} F
+ * @param {F} fields
+ * @param {F} pristine
+ * @param {F} fresh the fields the record read again gives
+ * @returns {{ fields: F, pristine: F }}
+ */
+export function rebaseFields(fields, pristine, fresh) {
+	const next = { ...fields };
+	const was = { ...pristine };
+	for (const key of Object.keys(fresh)) {
+		if (JSON.stringify(fields[key]) !== JSON.stringify(pristine[key])) continue;
+		next[/** @type {keyof F} */ (key)] = fresh[key];
+		was[/** @type {keyof F} */ (key)] = fresh[key];
+	}
+	return { fields: next, pristine: was };
+}
+
+/**
+ * @param {Record<string, unknown> | undefined} fields
+ * @param {Record<string, unknown> | undefined} pristine
+ * @returns {string[]}
+ */
+function unsavedList(fields, pristine) {
 	/** @type {string[]} */
 	const words = [];
 	if (fields && pristine) {
@@ -1221,8 +1278,7 @@ export function unsavedWords(fields, pristine) {
 			if (!words.includes(word)) words.push(word);
 		}
 	}
-	if (words.length === 0) return undefined;
-	return words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+	return words;
 }
 
 /** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
@@ -2033,13 +2089,16 @@ export function agentNextLine(agent, now = Date.now()) {
 	return Number.isFinite(agent.nextAt) ? `Next check ${nearTime(agent.nextAt, now)}` : "";
 }
 
-/** Settings' Today row: spend and runs against the limits ("$0.12 of $0.50 · 4 of 24 runs", "no limit" for none). */
-export function agentTodayLine(agent) {
+/**
+ * An agent's Profile's Today: spend and runs against its limits ("$0.12 of $0.50", "4 of 24"; "no limit" for none).
+ * @returns {{ spent: string, runs: string }}
+ */
+export function agentToday(agent) {
 	const usd = agent?.today?.usd ?? 0;
 	const runs = agent?.today?.runs ?? 0;
-	const spend = agent?.dailyUsd === null || agent?.dailyUsd === undefined ? `${dollars(usd)} · no limit` : `${dollars(usd)} of ${dollars(agent.dailyUsd)}`;
-	const ran = agent?.runsPerDay === null || agent?.runsPerDay === undefined ? `${runs} run${runs === 1 ? "" : "s"} · no limit` : `${runs} of ${agent.runsPerDay} runs`;
-	return `${spend} · ${ran}`;
+	const spent = agent?.dailyUsd === null || agent?.dailyUsd === undefined ? `${dollars(usd)}, no limit` : `${dollars(usd)} of ${dollars(agent.dailyUsd)}`;
+	const ran = agent?.runsPerDay === null || agent?.runsPerDay === undefined ? `${runs} run${runs === 1 ? "" : "s"}, no limit` : `${runs} of ${agent.runsPerDay}`;
+	return { spent, runs: ran };
 }
 
 /**

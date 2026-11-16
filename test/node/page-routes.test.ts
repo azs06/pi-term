@@ -42,19 +42,23 @@ describe("Settings' URL", () => {
 });
 
 describe("an agent's page", () => {
-	it("names its settings, its edit, and the New agent form, from Main's card or not", () => {
-		expect(parseRoute("#a/a92ce", known)).toEqual({ kind: "agent-page", id: "a92ce", edit: false });
-		expect(parseRoute("#a/a92ce/edit", known)).toEqual({ kind: "agent-page", id: "a92ce", edit: true });
+	it("names its two tabs, its old edit link (put right by the app), and the New agent form, from Main's card or not", () => {
+		expect(parseRoute("#a/a92ce", known)).toEqual({ kind: "agent-page", id: "a92ce", tab: "profile" });
+		expect(parseRoute("#a/a92ce/configure", known)).toEqual({ kind: "agent-page", id: "a92ce", tab: "configure" });
+		expect(parseRoute("#a/a92ce/edit", known)).toEqual({ kind: "agent-page", id: "a92ce", tab: "profile", legacy: true });
 		expect(parseRoute("#a/new", known)).toEqual({ kind: "agent-page", new: true });
 		expect(parseRoute("#a/new?from=k1", known)).toEqual({ kind: "agent-page", new: true, from: "k1" });
 		// #agent stays the main chat; nothing else under #a/ is a page.
 		expect(parseRoute("#agent", known)).toEqual({ kind: "main" });
-		for (const hash of ["#a/", "#a/new/edit", "#a/A92CE", "#a/x/y", "#a/x/edit/z"]) expect(parseRoute(hash, known).kind).toBe("unknown");
+		for (const hash of ["#a/", "#a/new/edit", "#a/new/configure", "#a/A92CE", "#a/x/y", "#a/x/edit/z"]) expect(parseRoute(hash, known).kind).toBe("unknown");
 	});
 
 	it("builds each URL as it reads it back", () => {
 		expect(agentPageHash({ id: "a92ce" })).toBe("#a/a92ce");
-		expect(agentPageHash({ id: "a92ce", edit: true })).toBe("#a/a92ce/edit");
+		expect(agentPageHash({ id: "a92ce", tab: "configure" })).toBe("#a/a92ce/configure");
+		expect(parseRoute(agentPageHash({ id: "a92ce", tab: "configure" }), known)).toMatchObject({ tab: "configure" });
+		// Main has one page: no tab in its URL.
+		expect(agentPageHash({ id: "main", tab: "configure" })).toBe("#a/main");
 		expect(agentPageHash({})).toBe("#a/new");
 		expect(agentPageHash({ from: "k 1" })).toBe("#a/new?from=k%201");
 		expect(parseRoute(agentPageHash({ from: "k 1" }), known)).toEqual({ kind: "agent-page", new: true, from: "k 1" });
@@ -62,11 +66,14 @@ describe("an agent's page", () => {
 });
 
 describe("leaving a page with unsaved edits", () => {
-	it("is any other route, its own edit or settings included; a page drawn over it is not", () => {
-		const editing = pageIdentity("#a/a92ce/edit");
-		expect(leavesPage(editing, "#a/a92ce/edit", known.pages)).toBe(false);
-		expect(leavesPage(editing, "#a/a92ce", known.pages)).toBe(true);
-		expect(leavesPage(editing, "#a/b0000/edit", known.pages)).toBe(true);
+	it("is any other route; an agent's other tab and a page drawn over it are not", () => {
+		const editing = pageIdentity("#a/a92ce");
+		expect(pageIdentity("#a/a92ce/configure")).toBe(editing);
+		expect(pageIdentity("#a/a92ce/edit")).toBe(editing);
+		expect(leavesPage(editing, "#a/a92ce/configure", known.pages)).toBe(false);
+		expect(leavesPage(editing, "#a/a92ce", known.pages)).toBe(false);
+		expect(leavesPage(editing, "#a/b0000", known.pages)).toBe(true);
+		expect(leavesPage(editing, "#a/b0000/configure", known.pages)).toBe(true);
 		expect(leavesPage(editing, "", known.pages)).toBe(true);
 		expect(leavesPage(editing, "#today", known.pages)).toBe(true);
 		expect(leavesPage(editing, "#settings", known.pages)).toBe(true);

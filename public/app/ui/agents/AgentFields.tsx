@@ -1,15 +1,36 @@
 import { useQuery } from "@tanstack/react-query";
-import { type InputHTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
-import { AGENT_COLOR_NAMES, AGENT_COLORS, AGENT_LIMITS, agentPageHash, agentShellNote, agentTodayLine, agentToolToggle, avatarText, DAY_LETTERS, extensionLabel, textCount } from "../../state.js";
+import { type InputHTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useRef, useState } from "react";
+import {
+	AGENT_COLOR_NAMES,
+	AGENT_COLORS,
+	AGENT_LIMITS,
+	agentBriefHead,
+	agentGrantRows,
+	agentGrantsNote,
+	agentRunsLine,
+	agentToday,
+	agentShellNote,
+	agentTextFolds,
+	agentToolToggle,
+	avatarText,
+	changedLine,
+	DAY_LETTERS,
+	extensionLabel,
+	type SummaryAgent,
+	textCount,
+} from "../../state.js";
+import { notesMarkdown } from "../../lib/markdown.ts";
+import { useNow } from "../../lib/time.ts";
+import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
-import { goBack } from "../../store/route.ts";
-import type { SummaryAgent } from "../../state.js";
 import { faceOf } from "../common/faces.ts";
 import { Avatar } from "../common/Icon.tsx";
+import { SavePill } from "../common/SavePill.tsx";
+import { type Agent, words } from "./agents.ts";
 import { FacePicker } from "./FacePicker.tsx";
 import { useMainName } from "./main.ts";
-import { agentModels, change, type Fields, setField, type Sheet } from "./sheet.ts";
+import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, type Sheet } from "./sheet.ts";
 
 /** The fields that are typed as text. */
 type TextField = "name" | "avatar" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
@@ -90,7 +111,7 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 /** Face, in the sheet: the one picked kept with the rest of the fields (state.js agentPayload: `face`, or null for the letter). */
 function SheetFacePicker({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
-	return <FacePicker face={faceOf(fields)} name={fields.name.trim() || "this agent"} letter={avatarText(fields)} error={errors.face} headingId="face-heading" headingClassName="agent-section" onPick={(face) => setField(key, "face", face)} />;
+	return <FacePicker face={faceOf(fields)} name={fields.name.trim() || "this agent"} letter={avatarText(fields)} error={errors.face} headingId="face-heading" headingClassName="agent-field-label" onPick={(face) => setField(key, "face", face)} />;
 }
 
 /** The colour swatches (each showing the letter in its colours) and the letter, under the tile (Pick a colour and letter). */
@@ -137,27 +158,27 @@ function Picker({ sheet }: { sheet: Sheet }) {
 
 /**
  * A long text field (what it's for, the brief, its notes): it grows with what is typed up to a cap, then scrolls. Its
- * count shows only near its limit or over it (state.js textCount); `before`: what shows between the label and the box.
+ * count shows only near its limit or over it (state.js textCount). `meta` and `action` sit on its label's line (who set
+ * the brief, Ask Main), `before` between that line and the box (text written meanwhile on the server).
  */
-function LongText({ sheet, field, label, limit, rows, placeholder, hint, before }: { sheet: Sheet; field: "purpose" | "brief" | "notes"; label: string; limit: number; rows: number; placeholder?: string; hint?: ReactNode; before?: ReactNode }) {
+function LongText({ sheet, field, label, limit, rows, placeholder, hint, meta, action, before }: { sheet: Sheet; field: "purpose" | "brief" | "notes"; label: string; limit: number; rows: number; placeholder?: string; hint?: ReactNode; meta?: ReactNode; action?: ReactNode; before?: ReactNode }) {
 	const value = String(sheet.fields[field] ?? "");
 	const error = sheet.errors[field];
 	const count = textCount(value, limit);
+	const id = `agent-${field}`;
 	return (
-		<Field
-			label={label}
-			error={error}
-			hint={hint}
-			after={
-				count && !error ? (
-					<small className={count.over ? "agent-error" : undefined} aria-live="polite">
-						{count.text}
-					</small>
-				) : undefined
-			}
-		>
+		<div className="agent-field">
+			<div className="agent-field-head">
+				<label className="agent-field-label" htmlFor={id}>
+					{label}
+				</label>
+				{meta && <small>{meta}</small>}
+				{action}
+			</div>
+			{hint && <small>{hint}</small>}
 			{before}
 			<textarea
+				id={id}
 				className="agent-long"
 				data-field={field}
 				rows={rows}
@@ -166,7 +187,17 @@ function LongText({ sheet, field, label, limit, rows, placeholder, hint, before 
 				aria-invalid={error ? "true" : undefined}
 				onChange={(event) => setField(sheet.key, field, event.target.value)}
 			/>
-		</Field>
+			{error && (
+				<small className="agent-error" role="alert">
+					{error}
+				</small>
+			)}
+			{count && !error && (
+				<small className={count.over ? "agent-error" : undefined} aria-live="polite">
+					{count.text}
+				</small>
+			)}
+		</div>
 	);
 }
 
@@ -243,87 +274,22 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/**
- * The brief, in the form (markdown, what the agent gets in its prompt): an agent's to rewrite, Main's proposal's to edit
- * before it is made, or on the New agent form one to write or leave to Main ("Main writes it a short brief", offered
- * while none is typed). One of pi-term's scouts has pi-term's, which isn't the user's to write: said so, with no field.
- */
-function BriefField({ sheet }: { sheet: Sheet }) {
-	const { fields, key } = sheet;
-	const main = useMainName();
-	if (fields.brief === undefined)
-		return (
-			<div className="agent-field">
-				<span className="agent-field-label">Brief</span>
-				<small>pi-term writes this one, from the integrations it has.</small>
-			</div>
-		);
-	const fresh = fields.briefFromMain !== undefined;
-	const hint = sheet.proposal ? `${main}'s, from its proposal: what it will know. Change it if you like.` : fresh ? undefined : "What it needs to know for its work, in markdown. It sees it at its next turn.";
+
+/** A section of an agent's page: its name (the page scale's section heading), then its fields. */
+function Section({ title, className, children }: { title: string; className?: string; children: ReactNode }) {
 	return (
-		<>
-			<LongText
-				sheet={sheet}
-				field="brief"
-				label="Brief"
-				limit={AGENT_LIMITS.brief}
-				rows={fresh ? 3 : 5}
-				placeholder={fresh ? `What it needs to know for its work, in markdown. Or leave it to ${main}.` : undefined}
-				hint={hint}
-				before={sheet.theirs?.brief !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.brief || "(It was cleared.)"}</span>}
-			/>
-			{/* The New agent form: Main is asked for a brief once the agent is made (docs/threads.md §18.4), unless one is typed. */}
-			{fresh && fields.brief.trim() === "" && (
-				<label className="agent-check">
-					<input type="checkbox" checked={fields.briefFromMain !== false} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
-					<span>{`${main} writes it a short brief of what it already knows about this`}</span>
-				</label>
-			)}
-		</>
+		<section className={className ? `agent-sec ${className}` : "agent-sec"}>
+			<h2 className="agent-section">{title}</h2>
+			{children}
+		</section>
 	);
 }
 
-/** The fields, as typed: New agent's form, and an agent's settings once Edit is tapped; `foot`: Cancel and Save under them. */
-export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
+/** The tile (its face, or its colour and letter, picked under it) and the name beside it, then its face. */
+function NameFaceSection({ sheet }: { sheet: Sheet }) {
 	const { key, fields, errors } = sheet;
-	const settings = sheet.mode === "settings";
-	// The open sheet's models follow the Mac's sign-ins as they change (a runners update), as the top bar's picker does.
-	const choices = useConv((c) => c.choices);
-	const live = useConv((c) => (settings ? c.summaries.find((r) => r.agent?.id === sheet.id)?.agent : undefined));
-	const { data } = useQuery(agentsQuery);
-	const set = <K extends keyof Fields>(field: K, value: Fields[K]) => setField(key, field, value);
-
-	// Tools: a chip per extension this deployment offers (GET /agents' `offered`).
-	const offered = [...new Set([...((data?.offered as string[] | undefined) ?? []), ...fields.extensions])];
-	// Which connectors it may use, once Connectors is on (§18.3): none unless ticked here.
-	const servers = [...new Set([...((data?.connectors as string[] | undefined) ?? []), ...(fields.connectors ?? [])])];
-	const shellNote = agentShellNote(fields.extensions);
-	const limitsOpen = sheet.limits || Boolean(errors.dailyUsd || errors.runsPerDay || errors.whenMacSleeps);
-	const limits = (
-		<>
-			<div className="agent-limit-grid">
-				<LimitField sheet={sheet} label="A day, at most" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
-				<LimitField sheet={sheet} label="Runs a day" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
-				<Field label="When the Mac sleeps" error={errors.whenMacSleeps}>
-					<Select
-						sheet={sheet}
-						field="whenMacSleeps"
-						invalid={Boolean(errors.whenMacSleeps)}
-						options={[
-							["fallback", "Use the paid model"],
-							["wait", "Wait for the Mac"],
-						]}
-					/>
-				</Field>
-			</div>
-			<small className="agent-limits-note">Runs are the ones it starts on its own; your messages never count, and always get an answer.</small>
-			{settings && sheet.record && <p className="agent-today">Today: {agentTodayLine((live ?? sheet.record) as SummaryAgent)}</p>}
-		</>
-	);
-
 	return (
-		<>
-			{/* The tile (its face, or its colour and letter, picked under it), then the name beside it. */}
+		<Section title="Name and face">
 			<div className="agent-head">
 				{faceOf(fields) ? (
 					<Avatar agent={fields} className="agent-avatar agent-tile" />
@@ -338,7 +304,150 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 			</div>
 			{!faceOf(fields) && (sheet.picking || errors.avatar) && <Picker sheet={sheet} />}
 			<SheetFacePicker sheet={sheet} />
-			<LongText sheet={sheet} field="purpose" label="What it's for" limit={AGENT_LIMITS.purpose} rows={3} placeholder="Watch r/SaaS and r/startups for problems people would pay to solve, and send me the best three each day." />
+		</Section>
+	);
+}
+
+function PurposeSection({ sheet }: { sheet: Sheet }) {
+	return (
+		<Section title="What it's for">
+			<LongText sheet={sheet} field="purpose" label="In your words" limit={AGENT_LIMITS.purpose} rows={3} placeholder="Watch r/SaaS and r/startups for problems people would pay to solve, and send me the best three each day." />
+		</Section>
+	);
+}
+
+/** Its day so far, read-only, from its live row: spend and runs against its limits, and when it runs (next and last). */
+function TodaySection({ sheet }: { sheet: Sheet }) {
+	const live = useConv((c) => c.summaries.find((r) => r.agent?.id === sheet.id)?.agent);
+	// "next: today 14:00" and "last: 7:58" as the clock moves.
+	useNow();
+	if (!sheet.record) return null;
+	const agent = { ...sheet.record, ...live } as SummaryAgent & Agent;
+	const today = agentToday(agent);
+	const runs = agentRunsLine(agent);
+	return (
+		<Section title="Today">
+			<dl className="agent-summary">
+				<dt>Spent</dt>
+				<dd>{today.spent}</dd>
+				<dt>Runs</dt>
+				<dd>{today.runs}</dd>
+				<dt>When it runs</dt>
+				<dd className="agent-runs-summary">
+					<span>{runs.text}</span>
+					{runs.next && <small>{runs.next}</small>}
+					{runs.last && <small>{runs.last}</small>}
+				</dd>
+			</dl>
+		</Section>
+	);
+}
+
+/** Delete, last: what goes with it, and the red button at the far edge (confirmed first: #agent-delete). */
+function DeleteSection({ sheet }: { sheet: Sheet }) {
+	const name = sheet.record?.name ?? "this agent";
+	return (
+		<section className="agent-sec agent-delete">
+			<div className="setting">
+				<span className="setting-text">
+					<span>{`Delete ${name}`}</span>
+					<small>Its chat, notes and schedule go with it.</small>
+				</span>
+				<button type="button" className="ghost danger agent-delete-button" disabled={!sheet.record} onClick={() => confirmAgentDelete(sheet.id ?? "", name)}>
+					Delete agent
+				</button>
+			</div>
+		</section>
+	);
+}
+
+/**
+ * The brief or a scout's fixed brief, read as a reply is (markdown), folded when long until Show all. `toggle` flips the
+ * sheet's open flag.
+ */
+function SheetMarkdown({ text, open, toggle }: { text: string; open: boolean | undefined; toggle: () => void }) {
+	const folds = agentTextFolds(text);
+	return (
+		<>
+			<div className={folds && !open ? "body agent-markdown clamped" : "body agent-markdown"} dangerouslySetInnerHTML={{ __html: notesMarkdown(text) }} />
+			{folds && (
+				<button type="button" className="link-button agent-text-more" aria-expanded={Boolean(open)} onClick={toggle}>
+					{open ? "Show less" : "Show all"}
+				</button>
+			)}
+		</>
+	);
+}
+
+/**
+ * The brief (markdown, what the agent gets in its prompt): an agent's to rewrite, with who set it and when, and asking
+ * Main to write it (an action: it acts at once); Main's proposal's to edit before it is made; or on the New agent form
+ * one to write or leave to Main ("Main writes it a short brief", offered while none is typed). One of pi-term's scouts
+ * has pi-term's, read-only.
+ */
+function BriefField({ sheet }: { sheet: Sheet }) {
+	const { fields, key, record } = sheet;
+	const main = useMainName();
+	const [asking, setAsking] = useState(false);
+	if (record?.fixedBrief)
+		return (
+			<div className="agent-field">
+				<span className="agent-field-label">Brief</span>
+				<small>From pi-term, for the integrations it has. It isn't yours to write.</small>
+				<SheetMarkdown text={record.fixedBrief} open={sheet.briefOpen} toggle={() => change(key, (s) => ({ briefOpen: !s.briefOpen }))} />
+			</div>
+		);
+	if (fields.brief === undefined) return null;
+	const fresh = fields.briefFromMain !== undefined;
+	const settings = sheet.mode === "settings";
+	const head = settings && record ? agentBriefHead(record) : undefined;
+	const ask = async () => {
+		setAsking(true);
+		try {
+			await askBrief(key, sheet.id ?? "");
+		} catch (error) {
+			toast("error", `Couldn't ask ${main}: ${words(error)}`);
+		} finally {
+			setAsking(false);
+		}
+	};
+	const hint = sheet.proposal ? `${main}'s, from its proposal: what it will know. Change it if you like.` : fresh ? undefined : `What it is told at every turn, in markdown. Write it yourself, or ask ${main}.`;
+	return (
+		<>
+			<LongText
+				sheet={sheet}
+				field="brief"
+				label="Brief"
+				limit={AGENT_LIMITS.brief}
+				rows={fresh ? 3 : 5}
+				placeholder={fresh ? `What it needs to know for its work, in markdown. Or leave it to ${main}.` : head?.asked ? `${main} is writing it.` : undefined}
+				hint={hint}
+				meta={head?.line}
+				action={
+					head && (
+						<button type="button" className="link-button agent-field-action" disabled={sheet.busy || head.asked || asking} onClick={() => void ask()}>
+							{head.asked ? `Asked ${main}…` : record?.brief ? `Ask ${main} to rewrite` : `Ask ${main} for one`}
+						</button>
+					)
+				}
+				before={sheet.theirs?.brief !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.brief || "(It was cleared.)"}</span>}
+			/>
+			{/* The New agent form: Main is asked for a brief once the agent is made (docs/threads.md §18.4), unless one is typed. */}
+			{fresh && fields.brief.trim() === "" && (
+				<label className="agent-check">
+					<input type="checkbox" checked={fields.briefFromMain !== false} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
+					<span>{`${main} writes it a short brief of what it already knows about this`}</span>
+				</label>
+			)}
+		</>
+	);
+}
+
+/** What it knows: its brief, its notes (an agent's own, to correct), and whether it gets your USER.md. */
+function KnowsSection({ sheet }: { sheet: Sheet }) {
+	const { fields, key } = sheet;
+	return (
+		<Section title="What it knows">
 			<BriefField sheet={sheet} />
 			{fields.notes !== undefined && (
 				<LongText
@@ -347,14 +456,78 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 					label="Its notes"
 					limit={AGENT_LIMITS.notes}
 					rows={4}
-					hint="It keeps these as it works: what it learned, decided and already did."
+					hint="It writes these as it works: what it learned, decided and already did. Correct anything it got wrong."
+					placeholder="None yet."
 					before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
 				/>
 			)}
-			<Field label="Preferred model" error={errors.model} hint={settings ? "Its chat's model pill changes it too." : undefined}>
+			<label className="setting agent-share">
+				<span className="setting-text">
+					<span>Share your USER.md</span>
+					<small>It gets your standing instructions along with its brief.</small>
+				</span>
+				<input type="checkbox" className="switch" role="switch" checked={Boolean(fields.shareUserMd)} onChange={(event) => setField(key, "shareUserMd", event.target.checked)} />
+			</label>
+		</Section>
+	);
+}
+
+/** How it runs: its model, when it runs, its day's limits, and what it does when the Mac sleeps. */
+function RunsSection({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	const settings = sheet.mode === "settings";
+	// The open page's models follow the Mac's sign-ins as they change (a runners update), as the top bar's picker does.
+	const choices = useConv((c) => c.choices);
+	return (
+		<Section title="How it runs">
+			<Field label="Model" error={errors.model} hint={settings ? "Its chat's model pill changes it too." : undefined}>
 				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 			</Field>
+			<RunsField sheet={sheet} />
+			<fieldset className="agent-field agent-daily">
+				<legend className="agent-field-label">Daily limit</legend>
+				<div className="agent-limit-grid">
+					<LimitField sheet={sheet} label="Spend, in dollars" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
+					<LimitField sheet={sheet} label="Runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
+				</div>
+				<small className="agent-limits-note">Runs are the ones it starts on its own; your messages never count, and always get an answer.</small>
+			</fieldset>
+			<fieldset className="agent-field agent-runs">
+				<legend className="agent-field-label">When the Mac sleeps</legend>
+				{(
+					[
+						["fallback", "Use the paid model"],
+						["wait", "Wait for the Mac"],
+					] as const
+				).map(([value, label]) => (
+					<div key={value} className="agent-runs-choice">
+						<input type="radio" name="agent-sleeps" value={value} id={`agent-sleeps-${value}`} checked={fields.whenMacSleeps === value} onChange={() => setField(key, "whenMacSleeps", value)} />
+						<label htmlFor={`agent-sleeps-${value}`}>{label}</label>
+					</div>
+				))}
+				{errors.whenMacSleeps && (
+					<small className="agent-error" role="alert">
+						{errors.whenMacSleeps}
+					</small>
+				)}
+			</fieldset>
+		</Section>
+	);
+}
 
+/** What it may do: its tools (and the connectors it may use), then what its cards' "Always allow" gave it. */
+function MayDoSection({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	const settings = sheet.mode === "settings";
+	const { data } = useQuery(agentsQuery);
+	const set = <K extends keyof Fields>(field: K, value: Fields[K]) => setField(key, field, value);
+	// Tools: a chip per extension this deployment offers (GET /agents' `offered`).
+	const offered = [...new Set([...((data?.offered as string[] | undefined) ?? []), ...fields.extensions])];
+	// Which connectors it may use, once Connectors is on (§18.3): none unless ticked here.
+	const servers = [...new Set([...((data?.connectors as string[] | undefined) ?? []), ...(fields.connectors ?? [])])];
+	const shellNote = agentShellNote(fields.extensions);
+	return (
+		<Section title="What it may do">
 			<div className="agent-field">
 				<span className="agent-field-label">Tools</span>
 				<div className="agent-chips" role="group" aria-label="Tools">
@@ -390,34 +563,97 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 					</small>
 				)}
 			</div>
-			<RunsField sheet={sheet} />
+			{settings && sheet.id && <Grants id={sheet.id} />}
+		</Section>
+	);
+}
 
-			{/* Limits: behind a disclosure on the form (its defaults are fine to start); in settings, with the day so far. */}
-			{settings ? (
-				<section className="agent-limits">
-					<h2 className="agent-section">Limits</h2>
-					{limits}
-				</section>
-			) : (
-				<details className="agent-limits" open={limitsOpen} onToggle={(event) => change(key, { limits: event.currentTarget.open })}>
-					<summary>Limits</summary>
-					{limits}
-				</details>
-			)}
-			<section className="agent-limits agent-preferences">
-				<h2 className="agent-section">Preferences</h2>
-				<label className="agent-check">
-					<input type="checkbox" checked={Boolean(fields.shareUserMd)} onChange={(event) => set("shareUserMd", event.target.checked)} />
-					<span>Share my preferences (USER.md)</span>
-				</label>
-			</section>
+/**
+ * "Always allowed" (docs/threads.md §18.7): what its cards' "Always allow" gave it, each with Revoke, which acts at
+ * once. Its own only: Main's grants and other agents' never reach it.
+ */
+function Grants({ id }: { id: string }) {
+	const { data, isError } = useQuery(grantsQuery(id));
+	// A read that failed with none shown says so; one failing again after a revoke keeps the list it had.
+	const failed = isError && data === undefined;
+	const note = agentGrantsNote(data, failed);
+	return (
+		<div className="agent-field agent-grants">
+			<span className="agent-field-label">Always allowed</span>
+			<small>Anything else asks you first.</small>
+			{note && <p className={failed ? "agent-error" : "agent-summary-note"}>{note}</p>}
+			{agentGrantRows(data).map((grant) => (
+				<GrantRow key={grant.kind} id={id} kind={grant.kind} label={grant.label} />
+			))}
+		</div>
+	);
+}
 
-			{errors.form && (
-				<p className="agent-error agent-form-error" role="alert">
-					{errors.form}
-				</p>
-			)}
-			{/* On a phone, Cancel and Save at the form's foot, after what they save (a computer has them in the page's header). */}
+function GrantRow({ id, kind, label }: { id: string; kind: string; label: string }) {
+	const [revoking, setRevoking] = useState(false);
+	return (
+		<div className="agent-grant">
+			<span>{label}</span>
+			<button
+				type="button"
+				className="ghost"
+				aria-label={`Revoke: ${label}`}
+				disabled={revoking}
+				onClick={async () => {
+					setRevoking(true);
+					try {
+						await revokeGrant(id, kind);
+					} catch (error) {
+						toast("error", `Couldn't revoke it: ${words(error)}`);
+					} finally {
+						setRevoking(false);
+					}
+				}}
+			>
+				Revoke
+			</button>
+		</div>
+	);
+}
+
+/** An agent's Profile tab (#a/<id>): its name and face, what it's for, its day so far, and Delete last. */
+export function ProfileTab({ sheet }: { sheet: Sheet }) {
+	return (
+		<>
+			<NameFaceSection sheet={sheet} />
+			<PurposeSection sheet={sheet} />
+			<TodaySection sheet={sheet} />
+			<FormError sheet={sheet} />
+			<DeleteSection sheet={sheet} />
+		</>
+	);
+}
+
+/** An agent's Configure tab (#a/<id>/configure): what it knows, how it runs, and what it may do. */
+export function ConfigureTab({ sheet }: { sheet: Sheet }) {
+	return (
+		<>
+			<KnowsSection sheet={sheet} />
+			<RunsSection sheet={sheet} />
+			<MayDoSection sheet={sheet} />
+			<FormError sheet={sheet} />
+		</>
+	);
+}
+
+/**
+ * The New agent form (and Main's proposal's), one page: the Profile tab's fields, then Configure's, in their order;
+ * `foot`: Cancel and Create agent under them (a computer has them in the page's header).
+ */
+export function NewAgentForm({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
+	return (
+		<>
+			<NameFaceSection sheet={sheet} />
+			<PurposeSection sheet={sheet} />
+			<KnowsSection sheet={sheet} />
+			<RunsSection sheet={sheet} />
+			<MayDoSection sheet={sheet} />
+			<FormError sheet={sheet} />
 			{foot && (
 				<div className="agent-actions">
 					<span className="actions-gap"></span>
@@ -429,55 +665,58 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 }
 
 /**
- * Main's edit (#a/main/edit), in an agent's form's order with only what Main has: its name (empty is "Main") and face,
- * then its model (its chat's, as the model pill sets it). It has no purpose, brief, tools, schedule or limits to set.
+ * Main's page (#a/main), one page with only what Main has: its name (empty is "Main") and face, then its model (its
+ * chat's, as the model pill sets it). It has no purpose, brief, tools, schedule or limits to set, and no Delete.
  */
-export function MainFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
+export function MainForm({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
 	const choices = useConv((c) => c.choices);
 	const tile = { name: fields.name.trim() || "Main", ...(fields.face ? { face: fields.face } : {}) };
 	return (
 		<>
-			<div className="agent-head">
-				<Avatar agent={tile} className="agent-avatar agent-tile" />
-				<Field label="Name" error={errors.name}>
-					<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Main" autoComplete="off" />
-				</Field>
-			</div>
-			<small className="agent-limits-note">What the app calls it everywhere. Leave it empty for Main.</small>
-			<FacePicker face={faceOf(fields)} name={tile.name} letter={avatarText(tile)} error={errors.face} headingId="face-heading" headingClassName="agent-section" onPick={(face) => setField(sheet.key, "face", face)} />
-			<Field label="Preferred model" error={errors.model} hint="Its chat's model pill changes it too.">
-				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
-			</Field>
-			{errors.form && (
-				<p className="agent-error agent-form-error" role="alert">
-					{errors.form}
-				</p>
-			)}
-			{foot && (
-				<div className="agent-actions">
-					<span className="actions-gap"></span>
-					<AgentFormActions sheet={sheet} onCancel={onCancel} />
+			<Section title="Name and face">
+				<div className="agent-head">
+					<Avatar agent={tile} className="agent-avatar agent-tile" />
+					<Field label="Name" error={errors.name}>
+						<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Main" autoComplete="off" />
+					</Field>
 				</div>
-			)}
+				<small className="agent-limits-note">What the app calls it everywhere. Leave it empty for Main. It keeps your memory across all your conversations, and is never paused or deleted.</small>
+				<FacePicker face={faceOf(fields)} name={tile.name} letter={avatarText(tile)} error={errors.face} headingId="face-heading" headingClassName="agent-field-label" onPick={(face) => setField(sheet.key, "face", face)} />
+			</Section>
+			<Section title="How it runs">
+				<Field label="Model" error={errors.model} hint="Its chat's model pill changes it too.">
+					<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
+				</Field>
+			</Section>
+			<FormError sheet={sheet} />
 		</>
 	);
 }
 
-/**
- * Cancel and Save (Create agent on the form): settings' Cancel goes back to its summary (the URL off its edit, so with
- * anything typed the leave guard asks first, and Discard drops it); the form's leaves the page (`onCancel`). Save
- * submits #agent-form from wherever it is drawn (the header's is outside it).
- */
+function FormError({ sheet }: { sheet: Sheet }) {
+	if (!sheet.errors.form) return null;
+	return (
+		<p className="agent-error agent-form-error" role="alert">
+			{sheet.errors.form}
+		</p>
+	);
+}
+
+/** The Save pill (common/SavePill.tsx) on an agent's page and Main's: what changed on either tab, Discard, and the one Save. */
+export function SaveBar({ sheet }: { sheet: Sheet }) {
+	return <SavePill words={changedLine(sheet.fields, sheet.pristine)} busy={sheet.busy} onDiscard={() => discardSheetEdits()} form="agent-form" />;
+}
+
+/** The New agent form's Cancel (leaves the page, `onCancel`) and Create agent, which submits #agent-form from wherever it is drawn. */
 export function AgentFormActions({ sheet, onCancel }: { sheet: Sheet; onCancel: () => void }) {
-	const settings = sheet.mode === "settings";
 	return (
 		<>
-			<button type="button" className="ghost" onClick={() => (settings ? goBack(agentPageHash({ id: sheet.id ?? "" })) : onCancel())}>
+			<button type="button" className="ghost" onClick={() => onCancel()}>
 				Cancel
 			</button>
 			<button type="submit" form="agent-form" className="primary" disabled={sheet.busy}>
-				{settings ? "Save" : "Create agent"}
+				Create agent
 			</button>
 		</>
 	);
