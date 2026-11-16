@@ -49,6 +49,8 @@ export type Agent = AgentRecord & {
 	gate?: unknown;
 	brief?: string;
 	briefAt?: number;
+	/** Who wrote the brief: Main, or the user in its edit. */
+	briefBy?: "main" | "user";
 	briefAskedAt?: number;
 	/** One of pi-term's scouts (src/agents/scouts.ts): its brief is pi-term's, not Main's. */
 	fixedBrief?: string;

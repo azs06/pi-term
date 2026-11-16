@@ -2,9 +2,10 @@
  * An agent's page (AgentPage.tsx, its route #a/…): the New agent form ("new"), or an agent's settings ("settings", its
  * record from GET /agents/<id>), shown and then edited. The fields are kept as typed (state.js agentFormFields),
  * checked as the server will before sending (agentPayload), and a refusal from the server shows by the field it is
- * about (agentErrorField). The form asks Main for a brief; settings shows it with "Ask Main to refresh", and the notes
- * the agent keeps (editable). Both have "When it runs": only when messaged, every so many hours or minutes, or daily at
- * a time on chosen days, optionally only when a page or a GitHub path changed (PR 12).
+ * about (agentErrorField). Settings is read-only but for its actions (Open chat, Pause, Edit, "Ask Main to refresh" the
+ * brief, revoking a grant, Delete): its one Edit edits everything, the brief and the agent's notes too, saved by one
+ * Save. The form takes a brief or asks Main for one. Both have "When it runs": only when messaged, every so many hours
+ * or minutes, or daily at a time on chosen days, optionally only when a page or a GitHub path changed (PR 12).
  *
  * What is open is this file's store, not a component's state (it is still called the sheet, from when it was one): a
  * pause or a delete from an agent's menu reaches the page open on that agent, and every async answer checks the sheet
@@ -20,6 +21,7 @@ import {
 	agentGrantsPath,
 	agentPageHash,
 	agentPayload,
+	agentTextConflict,
 	MAIN_CONVERSATION,
 	modelOptions,
 	pickerChoices,
@@ -37,15 +39,15 @@ import { type Agent, agentsChanged, dropRecord, grantsKey, putRecord, recordOf, 
 export type Fields = ReturnType<typeof agentFormFields>;
 /** Main's proposal (an `agent` approval card): what it proposes, and the code its card is answered by. */
 export type Proposal = Approval & { code: string; agent?: Partial<Agent> & { brief?: string; connectors?: string[] } };
-/** The summary's notes, as typed in place (their own Save), with the notes the edit started from (`before`) and, once a save found the agent had written new ones, those (`theirs`). */
-export type NotesEdit = { text: string; before: string; theirs?: string; error?: string };
 export type Grant = { kind: string; label?: string; at?: number };
 
 /**
  * `editing`: settings shows the agent as a summary first (Settings.dc.html), its fields once Edit is tapped.
  * `reloading`: the record is read again for a new brief.
  * `proposal`: the New agent form opened from Main's card (its Edit), whose Create answers that card.
- * `pristine`: the fields as the form or the edit started, so leaving with others typed asks first (state.js unsavedWords).
+ * `pristine`: the fields as the form or the edit started, so leaving with others typed asks first (state.js unsavedWords);
+ * the brief and notes are sent only when they differ from it, with it as what they replace (state.js agentChanges).
+ * `theirs`: a brief or notes written on the server while the edit was open, which a save found (shown by the field).
  * `top` is bumped to put the sheet back at its top after the next paint; `focus` names what to focus then.
  */
 export type Sheet = {
@@ -62,7 +64,7 @@ export type Sheet = {
 	picking: boolean;
 	limits: boolean;
 	editing?: boolean;
-	notesEditing?: NotesEdit;
+	theirs?: { brief?: string; notes?: string };
 	reloading?: boolean;
 	/** Its record is gone (GET /agents/<id> said 404): deleted, or never there. */
 	gone?: boolean;
@@ -183,26 +185,26 @@ export function closeSheet(): void {
 export function startAgentEdit(key: number, picking = false): void {
 	change(key, (sheet) => {
 		const fields = agentFormFields(sheet.record);
-		return { editing: true, fields, pristine: fields, errors: {}, picking, top: sheet.top + 1, ...focusOn("input[type='text']") };
+		return { editing: true, fields, pristine: fields, errors: {}, theirs: undefined, picking, top: sheet.top + 1, ...focusOn("input[type='text']") };
 	});
 }
 
-/** What leaving the page would lose, in words (state.js unsavedWords), or undefined: the form as typed, its notes being rewritten. */
+/** What leaving the page would lose, in words (state.js unsavedWords), or undefined: the form or the edit as typed. */
 export function sheetUnsaved(sheet: Sheet | undefined = shown()): string | undefined {
 	if (!sheet) return undefined;
 	const typing = sheet.mode === "new" || sheet.editing;
-	return unsavedWords(typing ? sheet.fields : undefined, typing ? sheet.pristine : undefined, sheet.mode === "settings" && !sheet.editing ? sheet.notesEditing : undefined);
+	return typing ? unsavedWords(sheet.fields, sheet.pristine) : undefined;
 }
 
-/** Leaving the page anyway: what was typed goes, the fields as they started and the notes as they were. */
+/** Leaving the page anyway: what was typed goes, the fields as they started. */
 export function discardSheetEdits(): void {
 	const sheet = shown();
-	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, notesEditing: undefined, errors: {} });
+	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, theirs: undefined, errors: {} });
 }
 
 /** Back from the fields to the summary (Cancel, or a save done). */
 export function showAgentSummary(key: number): void {
-	change(key, (sheet) => ({ editing: false, picking: false, errors: {}, top: sheet.top + 1 }));
+	change(key, (sheet) => ({ editing: false, picking: false, errors: {}, theirs: undefined, top: sheet.top + 1 }));
 }
 
 /** Pause or resume (PATCH {paused}): the row and the bar follow from the server's next rows. */
@@ -241,35 +243,6 @@ export async function answerDelete(answer: string): Promise<void> {
 	} catch (error) {
 		if ((error as ApiError).status === 404) return dropRecord(id);
 		toast("error", `Could not delete ${name}: ${words(error)}`);
-	}
-}
-
-/**
- * Save one setting from the summary (PATCH /agents/<id>), then show the record the server gave back. `refused`: a
- * refusal the caller shows itself (given the error, with the record read again), returning true when it did.
- */
-export async function saveAgentField(key: number, id: string, changes: Record<string, unknown>, done: string, refused?: (failure: ApiError & { record?: Agent }) => boolean): Promise<boolean> {
-	change(key, { busy: true });
-	try {
-		const record = await api<Agent>(`/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(changes) });
-		putRecord(record);
-		agentsChanged();
-		if (!change(key, { record })) return true;
-		toast("info", done);
-		return true;
-	} catch (error) {
-		if (refused && (error as ApiError).status === 400) {
-			const record = await api<Agent>(`/agents/${encodeURIComponent(id)}`).catch(() => undefined);
-			if (record) {
-				putRecord(record);
-				change(key, { record });
-			}
-			if (refused(Object.assign(error as ApiError, { record }))) return false;
-		}
-		toast("error", `Couldn't save: ${words(error)}`);
-		return false;
-	} finally {
-		change(key, { busy: false });
 	}
 }
 
@@ -328,7 +301,7 @@ export async function submitSheet(): Promise<void> {
 	const settings = sheet.mode === "settings";
 	try {
 		// Settings sends only what was changed here (state.js agentChanges): the rest stays as the server has it now.
-		const changes = settings ? agentChanges(sheet.record, body) : undefined;
+		const changes = settings ? agentChanges(sheet.record, body, sheet.pristine) : undefined;
 		if (changes && Object.keys(changes).length === 0) {
 			change(key, { busy: false });
 			return showAgentSummary(key);
@@ -354,9 +327,12 @@ export async function submitSheet(): Promise<void> {
 		if (!isOpen(key)) return toast("error", `Couldn't save the agent: ${words(error)}`);
 		// Main's proposal expired or was answered elsewhere: the form stays, and Create makes it as the user's own.
 		if (sheet.proposal && (error as ApiError).status === 404) {
-			change(key, { busy: false, proposal: undefined, requestId: crypto.randomUUID(), errors: { form: "Main's proposal expired or was answered elsewhere. Create agent makes this one as yours, without Main's brief." } });
+			change(key, { busy: false, proposal: undefined, requestId: crypto.randomUUID(), errors: { form: "Main's proposal expired or was answered elsewhere. Create agent makes this one as yours, with the brief as it is here." } });
 			return;
 		}
+		// Main wrote a brief, or the agent its notes, since the edit began: shown by their fields, the edit kept, and a
+		// second Save replaces them with what was typed.
+		if (settings && agentTextConflict(error)) return void (await rebaseTexts(key, sheet.id ?? ""));
 		const message = (error as Error)?.message;
 		const field = agentErrorField(message);
 		change(key, {
@@ -366,6 +342,34 @@ export async function submitSheet(): Promise<void> {
 			...(field === "avatar" || field === "face" ? { picking: true } : {}),
 		});
 	}
+}
+
+/**
+ * After a save refused for a brief or notes written meanwhile: the record read again, and each of the two that changed
+ * on the server becomes what the edit replaces. One left untouched here simply takes the new text; one typed over keeps
+ * what was typed, with the new text shown by it and a word that Save replaces it.
+ */
+async function rebaseTexts(key: number, id: string): Promise<void> {
+	const record = await api<Agent>(`/agents/${encodeURIComponent(id)}`).catch(() => undefined);
+	if (!record) return void change(key, { busy: false, errors: { form: "Couldn't save: it changed meanwhile, and reading it again failed. Try again." } });
+	putRecord(record);
+	change(key, (sheet) => {
+		const fields = { ...sheet.fields };
+		const pristine = { ...(sheet.pristine ?? sheet.fields) };
+		const theirs = { ...sheet.theirs };
+		const errors: Record<string, string> = {};
+		for (const field of ["brief", "notes"] as const) {
+			const now = String(record[field] ?? "");
+			if (fields[field] === undefined || now.trim() === String(pristine[field] ?? "").trim()) continue;
+			if (fields[field] === pristine[field]) fields[field] = now;
+			else {
+				theirs[field] = now;
+				errors[field] = field === "brief" ? "The brief changed since you opened this (now shown above). Save again to replace it with yours." : "It wrote new notes since you opened these (shown above). Save again to replace them with yours.";
+			}
+			pristine[field] = now;
+		}
+		return { busy: false, record, fields, pristine, theirs, errors, ...focusOn("[aria-invalid='true']") };
+	});
 }
 
 /** An agent's page, its settings (pushed, so Back returns): an agent's menu's Edit profile. */

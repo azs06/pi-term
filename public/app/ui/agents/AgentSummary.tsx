@@ -4,8 +4,6 @@ import {
 	agentBriefHead,
 	agentGrantRows,
 	agentGrantsNote,
-	agentNotesConflict,
-	agentNotesPayload,
 	agentRunsLine,
 	agentTextFolds,
 	agentTodayLine,
@@ -18,11 +16,12 @@ import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { type Agent, words } from "./agents.ts";
-import { askBrief, change, confirmAgentDelete, focusOn, grantsQuery, revokeGrant, saveAgentField, type Sheet } from "./sheet.ts";
+import { askBrief, change, confirmAgentDelete, grantsQuery, revokeGrant, type Sheet } from "./sheet.ts";
 
 /**
- * An agent's settings as its page shows them (AgentView.dc.html): what it is for, its brief and notes, what it may do
- * unasked, its details, and Delete last. Open chat, Pause or Resume and Edit are in the page's header.
+ * An agent's settings as its page shows them (AgentView.dc.html), read-only: what it is for, its brief and notes, what
+ * it may do unasked, its details, and Delete last. Open chat, Pause or Resume and Edit are in the page's header; Edit is
+ * the one way to change any of it. The actions here are asking Main for a brief, revoking a grant, and Delete.
  */
 export function AgentSummary({ sheet }: { sheet: Sheet }) {
 	const { record } = sheet;
@@ -73,6 +72,7 @@ function Summary({ sheet, record }: { sheet: Sheet; record: Agent }) {
 		...(record.extensions.includes("connectors") ? [["Connectors", record.connectors?.length ? record.connectors.join(", ") : "None given"] as [string, string]] : []),
 		["Today", agentTodayLine((live ?? record) as SummaryAgent)],
 		["When the Mac sleeps", record.whenMacSleeps === "wait" ? "Waits for the Mac" : "Uses the paid model"],
+		["Shares your USER.md", record.shareUserMd ? "Yes" : "No"],
 	];
 	return (
 		<>
@@ -91,26 +91,6 @@ function Summary({ sheet, record }: { sheet: Sheet; record: Agent }) {
 							{typeof value === "string" ? <dd>{value}</dd> : value}
 						</Row>
 					))}
-					{/* Preferences: a switch that saves at once (PATCH {shareUserMd}); off, the agent's prompt has no USER.md. */}
-					<Row term="Preferences">
-						<dd>
-							<label className="agent-switch">
-								<span>{record.shareUserMd ? "Shares your USER.md" : "Doesn't see your USER.md"}</span>
-								<input
-									type="checkbox"
-									className="switch"
-									role="switch"
-									aria-label="Share my preferences (USER.md)"
-									checked={Boolean(record.shareUserMd)}
-									disabled={sheet.busy}
-									onChange={(event) => {
-										const on = event.target.checked;
-										void saveAgentField(sheet.key, sheet.id ?? "", { shareUserMd: on }, on ? "It sees your USER.md from its next message." : "It no longer sees your USER.md.");
-									}}
-								/>
-							</label>
-						</dd>
-					</Row>
 				</dl>
 			</section>
 		</>
@@ -144,7 +124,10 @@ function SheetMarkdown({ text, open, toggle }: { text: string; open: boolean | u
 	);
 }
 
-/** Settings' Brief (Settings.dc.html): Main's, read-only, with its date, and "Ask Main to refresh". */
+/**
+ * Settings' Brief (Settings.dc.html): read-only, with who set it and when (Main, or the user in Edit), and "Ask Main to
+ * refresh", an action: Main writes it. Edit is where the user writes it.
+ */
 function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 	const [asking, setAsking] = useState(false);
 	const head = agentBriefHead(record);
@@ -154,8 +137,9 @@ function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 		return (
 			<section className="agent-summary-purpose agent-memory">
 				<div className="agent-memory-head">
-					<h2 className="agent-section">Brief from pi-term</h2>
+					<h2 className="agent-section">Brief</h2>
 				</div>
+				<p className="agent-summary-note">From pi-term, for the integrations it has</p>
 				<SheetMarkdown text={record.fixedBrief} open={sheet.briefOpen} toggle={toggle} />
 			</section>
 		);
@@ -172,76 +156,29 @@ function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 	return (
 		<section className="agent-summary-purpose agent-memory">
 			<div className="agent-memory-head">
-				<h2 className="agent-section">{head.title}</h2>
+				<h2 className="agent-section">Brief</h2>
 				<button type="button" className="link-button" disabled={sheet.busy || head.asked || asking} onClick={() => void ask()}>
 					{head.asked ? "Asked Main…" : record.brief ? "Ask Main to refresh" : "Ask Main for one"}
 				</button>
 			</div>
+			{head.line && <p className="agent-summary-note">{head.line}</p>}
 			{record.brief ? <SheetMarkdown text={record.brief} open={sheet.briefOpen} toggle={toggle} /> : <p className="agent-summary-note">{head.asked ? "Main is writing it." : "None yet."}</p>}
 		</section>
 	);
 }
 
-/** Settings' Notes: the agent's own, which the user can read and rewrite (PATCH {notes}). */
+/** Settings' Notes: the agent's own, read-only here (Edit rewrites them). */
 function NotesSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
-	const { key, notesEditing: editing } = sheet;
-	const edit = (next: (was: NonNullable<Sheet["notesEditing"]>) => Partial<NonNullable<Sheet["notesEditing"]>>) =>
-		change(key, (s) => ({ notesEditing: s.notesEditing && { ...s.notesEditing, ...next(s.notesEditing) } }));
-	if (!editing)
-		return (
-			<section className="agent-summary-purpose agent-memory">
-				<div className="agent-memory-head">
-					<h2 className="agent-section">Its notes</h2>
-					<button
-						type="button"
-						className="link-button"
-						disabled={sheet.busy}
-						onClick={() => change(key, { notesEditing: { text: record.notes ?? "", before: record.notes ?? "" }, ...focusOn(".agent-notes-input") })}
-					>
-						Edit
-					</button>
-				</div>
-				{record.notes ? (
-					<SheetMarkdown text={record.notes} open={sheet.notesOpen} toggle={() => change(key, (s) => ({ notesOpen: !s.notesOpen }))} />
-				) : (
-					<p className="agent-summary-note">None yet. It writes them as it works.</p>
-				)}
-			</section>
-		);
-	const save = async () => {
-		const { error, body } = agentNotesPayload(editing.text, editing.before);
-		edit(() => ({ error }));
-		if (error || !body) return;
-		const saved = await saveAgentField(key, sheet.id ?? "", body, "Saved its notes.", (failure) => {
-			if (!agentNotesConflict(failure)) return false;
-			// The agent wrote new notes since the edit began: show them, keep the edit, and a second Save replaces them.
-			const theirs = failure.record?.notes ?? "";
-			edit(() => ({ theirs, before: theirs, error: "It wrote new notes since you opened these (shown above). Save again to replace them with yours." }));
-			return true;
-		});
-		if (saved) change(key, { notesEditing: undefined });
-	};
 	return (
 		<section className="agent-summary-purpose agent-memory">
 			<div className="agent-memory-head">
 				<h2 className="agent-section">Its notes</h2>
 			</div>
-			{editing.theirs !== undefined && <p className="agent-summary-note agent-notes-theirs">{editing.theirs || "(It cleared them.)"}</p>}
-			<textarea className="agent-notes-input" value={editing.text} rows={6} maxLength={8000} aria-label="Its notes" onChange={(event) => edit(() => ({ text: event.target.value }))} />
-			{editing.error && (
-				<small className="agent-error" role="alert">
-					{editing.error}
-				</small>
+			{record.notes ? (
+				<SheetMarkdown text={record.notes} open={sheet.notesOpen} toggle={() => change(sheet.key, (s) => ({ notesOpen: !s.notesOpen }))} />
+			) : (
+				<p className="agent-summary-note">None yet. It writes them as it works.</p>
 			)}
-			<div className="agent-actions">
-				<span className="actions-gap"></span>
-				<button type="button" className="ghost" onClick={() => change(key, { notesEditing: undefined })}>
-					Cancel
-				</button>
-				<button type="button" className="primary" disabled={sheet.busy} onClick={() => void save()}>
-					Save notes
-				</button>
-			</div>
 		</section>
 	);
 }

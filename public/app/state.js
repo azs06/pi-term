@@ -723,15 +723,29 @@ export function askState(item) {
 }
 
 /**
- * Settings' Brief heading: "Brief from Main · Oct 18", or that there is none; and whether Main is writing one now (asked
- * since the last one: `briefAskedAt`, src/agent-do.ts).
- * @param {{ brief?: string, briefAt?: number, briefAskedAt?: number }} record
- * @returns {{ title: string, asked: boolean }}
+ * Who set an agent's brief and when, under its Brief heading ("From Main · Oct 18", "Edited by you · Oct 18"), or none
+ * without one; and whether Main is writing one now (asked since the last one: `briefAskedAt`, src/agent-do.ts). A brief
+ * from before the user could write one has no `briefBy` from an old server: only its date is said then.
+ * @param {{ brief?: string, briefAt?: number, briefBy?: string, briefAskedAt?: number }} record
+ * @returns {{ line?: string, asked: boolean }}
  */
 export function agentBriefHead(record) {
 	const day = (at) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
 	const has = Boolean(record?.brief) && Number.isFinite(record?.briefAt);
-	return { title: has ? `Brief from Main · ${day(record.briefAt)}` : "Brief from Main", asked: Number.isFinite(record?.briefAskedAt) };
+	const by = record?.briefBy === "user" ? "Edited by you · " : record?.briefBy === "main" ? "From Main · " : "";
+	return { ...(has ? { line: `${by}${day(record.briefAt)}` } : {}), asked: Number.isFinite(record?.briefAskedAt) };
+}
+
+/**
+ * A long text field's count ("3,712 of 4,000 characters"), shown only near its limit (the last tenth) or over it.
+ * @param {string | undefined} text
+ * @param {number} limit
+ * @returns {{ text: string, over: boolean } | undefined}
+ */
+export function textCount(text, limit) {
+	const length = String(text ?? "").trim().length;
+	if (length < limit * 0.9) return undefined;
+	return { text: `${length.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} characters`, over: length > limit };
 }
 
 /**
@@ -1164,6 +1178,8 @@ const FIELD_WORDS = {
 	color: "its letter and colour",
 	face: "its face",
 	purpose: "what it's for",
+	brief: "its brief",
+	notes: "its notes",
 	model: "its model",
 	extensions: "its tools",
 	connectors: "its tools",
@@ -1184,15 +1200,13 @@ const FIELD_WORDS = {
 };
 
 /**
- * What an agent's page would lose on leaving it, in words ("its name and its tools"), or undefined when nothing: the
- * fields as typed against those the edit started from (`pristine`), and its notes being rewritten (`notes`: the text
- * typed, and what it was).
+ * What an agent's page would lose on leaving it, in words ("its name, its brief and its tools"), or undefined when
+ * nothing: the fields as typed against those the edit started from (`pristine`).
  * @param {Record<string, unknown> | undefined} fields
  * @param {Record<string, unknown> | undefined} pristine
- * @param {{ text: string, before: string } | undefined} [notes]
  * @returns {string | undefined}
  */
-export function unsavedWords(fields, pristine, notes) {
+export function unsavedWords(fields, pristine) {
 	/** @type {string[]} */
 	const words = [];
 	if (fields && pristine) {
@@ -1202,7 +1216,6 @@ export function unsavedWords(fields, pristine, notes) {
 			if (!words.includes(word)) words.push(word);
 		}
 	}
-	if (notes && notes.text !== notes.before) words.push("its notes");
 	if (words.length === 0) return undefined;
 	return words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
@@ -2435,28 +2448,16 @@ function scheduleFields(schedule, gate) {
 }
 
 /** The server's limits on what the form takes (src/agents/agents.ts), checked here first so a mistake shows by its field. */
-export const AGENT_LIMITS = { name: 60, purpose: 2000, notes: 8000, maxDailyUsd: 5, maxRuns: 200, dailyUsd: 0.5, runsPerDay: 24 };
+export const AGENT_LIMITS = { name: 60, purpose: 2000, brief: 4000, notes: 8000, maxDailyUsd: 5, maxRuns: 200, dailyUsd: 0.5, runsPerDay: 24 };
 
 /**
- * The notes as edited in settings: checked as the server will, and PATCH /agents/<id>'s body. `before` is the notes the
- * edit started from: the server refuses the save if the agent has written others since (agentNotesConflict).
- * @param {string} text
- * @param {string} before
- * @returns {{ error?: string, body?: { notes: string, notesBefore: string } }}
- */
-export function agentNotesPayload(text, before) {
-	const notes = String(text ?? "").trim();
-	if (notes.length > AGENT_LIMITS.notes) return { error: `At most ${AGENT_LIMITS.notes.toLocaleString("en-US")} characters (these are ${notes.length.toLocaleString("en-US")}).` };
-	return { body: { notes, notesBefore: String(before ?? "") } };
-}
-
-/**
- * Whether a refused notes save was refused because the agent wrote new notes meanwhile (src/agents/agents.ts
- * NOTES_CHANGED), so settings shows them rather than replacing them unseen.
+ * Whether a refused save was refused because the brief or the notes changed on the server since the edit began
+ * (src/agents/agents.ts BRIEF_CHANGED, NOTES_CHANGED: Main wrote a brief, the agent its notes), so the edit shows
+ * those rather than replacing them unseen.
  * @param {unknown} error
  */
-export function agentNotesConflict(error) {
-	return /its notes changed since you opened them/.test(String(error?.message ?? error ?? ""));
+export function agentTextConflict(error) {
+	return /its (notes|brief) changed since you opened/.test(String(error?.message ?? error ?? ""));
 }
 
 /**
@@ -2467,7 +2468,8 @@ export function agentNotesConflict(error) {
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
  *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
- * never sends it.
+ * never sends it. `brief` (none for one of pi-term's scouts) and `notes` (an agent's edit only) are sent as typed,
+ * trimmed; on the New agent form a brief only once one is typed, which Main then isn't asked for.
  * @returns {{ errors: Record<string, string>, body?: Record<string, unknown> }}
  */
 export function agentPayload(form) {
@@ -2500,8 +2502,13 @@ export function agentPayload(form) {
 	}
 	if (!AGENT_COLORS.includes(form.color ?? "")) errors.avatar = "Pick one of the colours.";
 	if (form.face && !AGENT_FACES.includes(form.face)) errors.face = "Pick one of the faces.";
+	const brief = String(form.brief ?? "").trim();
+	if (brief.length > AGENT_LIMITS.brief) errors.brief = `At most ${AGENT_LIMITS.brief.toLocaleString("en-US")} characters.`;
+	const notes = String(form.notes ?? "").trim();
+	if (notes.length > AGENT_LIMITS.notes) errors.notes = `At most ${AGENT_LIMITS.notes.toLocaleString("en-US")} characters.`;
 	const { schedule, gate } = schedulePayload(form, errors);
 	if (Object.keys(errors).length > 0) return { errors };
+	const fresh = form.briefFromMain !== undefined;
 	return {
 		errors,
 		body: {
@@ -2521,7 +2528,9 @@ export function agentPayload(form) {
 			runsPerDay,
 			schedule,
 			gate,
-			...(form.briefFromMain === undefined ? {} : { briefFromMain: Boolean(form.briefFromMain) }),
+			...(form.brief === undefined || (fresh && brief === "") ? {} : { brief }),
+			...(form.notes === undefined ? {} : { notes }),
+			...(fresh ? { briefFromMain: Boolean(form.briefFromMain) && brief === "" } : {}),
 		},
 	};
 }
@@ -2535,6 +2544,8 @@ export function agentErrorField(message) {
 	const text = String(message ?? "");
 	// The schedule's first: "GitHub access is not set up, so gate.github …" isn't about the tools.
 	if (/\bgate\.(url|github)\b|^gate must/.test(text)) return "gate";
+	if (/\bbrief\b/.test(text)) return "brief";
+	if (/^notes\b|\bits notes\b/.test(text)) return "notes";
 	if (/^schedule\b|^days\b|a gate needs a schedule/.test(text)) return "schedule";
 	if (/\bname\b|Main is taken|already an agent/i.test(text)) return "name";
 	if (/purpose|what the agent is for/i.test(text)) return "purpose";
@@ -2559,6 +2570,9 @@ export function agentFormFields(record) {
 		color: record?.color ?? "",
 		face: record?.face ?? "",
 		purpose: record?.purpose ?? "",
+		// Its brief to write, unless it is pi-term's (one of its scouts: read-only); its notes, an agent's own only.
+		...(record?.fixedBrief ? {} : { brief: record?.brief ?? "" }),
+		...(record?.id === undefined ? {} : { notes: record.notes ?? "" }),
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		extensions: [...(record?.extensions ?? [])],
 		// The connectors it may use (docs/threads.md §18.3): none unless given.
@@ -2588,11 +2602,16 @@ function usdField(usd) {
  * left out keeps the server's). Changing the tools also clears a stored `tools` allowlist (set outside the form, by
  * tool name): the chips are whole extensions, and an allowlist naming a removed one's tools would be refused. The
  * schedule and gate are sent only when they changed, so a save of anything else leaves its next check where it is.
+ * The brief and the notes are compared with what the edit started from (`started`, the sheet's pristine fields), not
+ * the record, which a new brief read meanwhile replaces: one left as it was is never sent (it would put back the old
+ * text), and one changed goes with the text it started from (`briefBefore`, `notesBefore`), which the server refuses
+ * if Main or the agent has written another since.
  * @param {any} record the agent as GET /agents/<id> gave it
  * @param {Record<string, unknown>} body agentPayload's body
+ * @param {Record<string, unknown>} [started] the fields as the edit started
  * @returns {Record<string, unknown>}
  */
-export function agentChanges(record, body) {
+export function agentChanges(record, body, started) {
 	/** @type {Record<string, unknown>} */
 	const changes = {};
 	const same = {
@@ -2605,6 +2624,11 @@ export function agentChanges(record, body) {
 		gate: (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null),
 	};
 	for (const [key, value] of Object.entries(body)) {
+		if (key === "brief" || key === "notes") {
+			const before = String((started ?? record)?.[key] ?? "");
+			if (value !== before.trim()) Object.assign(changes, { [key]: value, [`${key}Before`]: before });
+			continue;
+		}
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
 		// No face is none on the record and null in the body: the letter tile either way.
 		const was = key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];

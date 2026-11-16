@@ -1,19 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { type InputHTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
-import { AGENT_COLOR_NAMES, AGENT_COLORS, agentShellNote, agentTodayLine, agentToolToggle, avatarText, DAY_LETTERS, extensionLabel } from "../../state.js";
+import { AGENT_COLOR_NAMES, AGENT_COLORS, AGENT_LIMITS, agentPageHash, agentShellNote, agentTodayLine, agentToolToggle, avatarText, DAY_LETTERS, extensionLabel, textCount } from "../../state.js";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
+import { goBack } from "../../store/route.ts";
 import type { SummaryAgent } from "../../state.js";
 import { faceOf } from "../common/faces.ts";
 import { Avatar } from "../common/Icon.tsx";
 import { FacePicker } from "./FacePicker.tsx";
-import { agentModels, change, type Fields, setField, type Sheet, showAgentSummary } from "./sheet.ts";
+import { agentModels, change, type Fields, setField, type Sheet } from "./sheet.ts";
 
 /** The fields that are typed as text. */
 type TextField = "name" | "avatar" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
 /** A labelled field: its control, a hint under it, and the field's error when there is one (`after`: what follows it). */
-function Field({ label, error, hint, after, children }: { label: string; error?: string; hint?: string; after?: ReactNode; children: ReactNode }) {
+function Field({ label, error, hint, after, children }: { label: string; error?: string; hint?: ReactNode; after?: ReactNode; children: ReactNode }) {
 	return (
 		<label className="agent-field">
 			<span className="agent-field-label">{label}</span>
@@ -133,6 +134,41 @@ function Picker({ sheet }: { sheet: Sheet }) {
 	);
 }
 
+/**
+ * A long text field (what it's for, the brief, its notes): it grows with what is typed up to a cap, then scrolls. Its
+ * count shows only near its limit or over it (state.js textCount); `before`: what shows between the label and the box.
+ */
+function LongText({ sheet, field, label, limit, rows, placeholder, hint, before }: { sheet: Sheet; field: "purpose" | "brief" | "notes"; label: string; limit: number; rows: number; placeholder?: string; hint?: ReactNode; before?: ReactNode }) {
+	const value = String(sheet.fields[field] ?? "");
+	const error = sheet.errors[field];
+	const count = textCount(value, limit);
+	return (
+		<Field
+			label={label}
+			error={error}
+			hint={hint}
+			after={
+				count && !error ? (
+					<small className={count.over ? "agent-error" : undefined} aria-live="polite">
+						{count.text}
+					</small>
+				) : undefined
+			}
+		>
+			{before}
+			<textarea
+				className="agent-long"
+				data-field={field}
+				rows={rows}
+				placeholder={placeholder}
+				value={value}
+				aria-invalid={error ? "true" : undefined}
+				onChange={(event) => setField(sheet.key, field, event.target.value)}
+			/>
+		</Field>
+	);
+}
+
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /**
@@ -206,6 +242,45 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 	);
 }
 
+/**
+ * The brief, in the form (markdown, what the agent gets in its prompt): an agent's to rewrite, Main's proposal's to edit
+ * before it is made, or on the New agent form one to write or leave to Main ("Main writes it a short brief", offered
+ * while none is typed). One of pi-term's scouts has pi-term's, which isn't the user's to write: said so, with no field.
+ */
+function BriefField({ sheet }: { sheet: Sheet }) {
+	const { fields, key } = sheet;
+	if (fields.brief === undefined)
+		return (
+			<div className="agent-field">
+				<span className="agent-field-label">Brief</span>
+				<small>pi-term writes this one, from the integrations it has.</small>
+			</div>
+		);
+	const fresh = fields.briefFromMain !== undefined;
+	const hint = sheet.proposal ? "Main's, from its proposal: what it will know. Change it if you like." : fresh ? undefined : "What it needs to know for its work, in markdown. It sees it at its next turn.";
+	return (
+		<>
+			<LongText
+				sheet={sheet}
+				field="brief"
+				label="Brief"
+				limit={AGENT_LIMITS.brief}
+				rows={fresh ? 3 : 5}
+				placeholder={fresh ? "What it needs to know for its work, in markdown. Or leave it to Main." : undefined}
+				hint={hint}
+				before={sheet.theirs?.brief !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.brief || "(It was cleared.)"}</span>}
+			/>
+			{/* The New agent form: Main is asked for a brief once the agent is made (docs/threads.md §18.4), unless one is typed. */}
+			{fresh && fields.brief.trim() === "" && (
+				<label className="agent-check">
+					<input type="checkbox" checked={fields.briefFromMain !== false} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
+					<span>Main writes it a short brief of what it already knows about this</span>
+				</label>
+			)}
+		</>
+	);
+}
+
 /** The fields, as typed: New agent's form, and an agent's settings once Edit is tapped; `foot`: Cancel and Save under them. */
 export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
 	const { key, fields, errors } = sheet;
@@ -261,16 +336,19 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 			</div>
 			{!faceOf(fields) && (sheet.picking || errors.avatar) && <Picker sheet={sheet} />}
 			<SheetFacePicker sheet={sheet} />
-			<Field label="What it's for" error={errors.purpose}>
-				<textarea
-					rows={3}
-					maxLength={2000}
-					placeholder="Watch r/SaaS and r/startups for problems people would pay to solve, and send me the best three each day."
-					value={fields.purpose}
-					aria-invalid={errors.purpose ? "true" : undefined}
-					onChange={(event) => set("purpose", event.target.value)}
+			<LongText sheet={sheet} field="purpose" label="What it's for" limit={AGENT_LIMITS.purpose} rows={3} placeholder="Watch r/SaaS and r/startups for problems people would pay to solve, and send me the best three each day." />
+			<BriefField sheet={sheet} />
+			{fields.notes !== undefined && (
+				<LongText
+					sheet={sheet}
+					field="notes"
+					label="Its notes"
+					limit={AGENT_LIMITS.notes}
+					rows={4}
+					hint="It keeps these as it works: what it learned, decided and already did."
+					before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
 				/>
-			</Field>
+			)}
 			<Field label="Preferred model" error={errors.model} hint={settings ? "Its chat's model pill changes it too." : undefined}>
 				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 			</Field>
@@ -312,26 +390,6 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 			</div>
 			<RunsField sheet={sheet} />
 
-			{/* Main's proposal comes with its brief, which the agent gets as it is made. */}
-			{sheet.proposal ? (
-				<details className="agent-proposal-brief">
-					<summary>Brief from Main (what it will know)</summary>
-					<p>{sheet.proposal.agent?.brief ?? ""}</p>
-				</details>
-			) : (
-				// The New agent form only: Main is asked for a brief once the agent is made (docs/threads.md §18.4).
-				!settings && (
-					<label className="agent-check">
-						<input type="checkbox" checked={fields.briefFromMain !== false} onChange={(event) => set("briefFromMain", event.target.checked)} />
-						<span>Main writes it a short brief of what it already knows about this</span>
-					</label>
-				)
-			)}
-			<label className="agent-check">
-				<input type="checkbox" checked={Boolean(fields.shareUserMd)} onChange={(event) => set("shareUserMd", event.target.checked)} />
-				<span>Share my preferences (USER.md)</span>
-			</label>
-
 			{/* Limits: behind a disclosure on the form (its defaults are fine to start); in settings, with the day so far. */}
 			{settings ? (
 				<section className="agent-limits">
@@ -344,6 +402,13 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 					{limits}
 				</details>
 			)}
+			<section className="agent-limits agent-preferences">
+				<h2 className="agent-section">Preferences</h2>
+				<label className="agent-check">
+					<input type="checkbox" checked={Boolean(fields.shareUserMd)} onChange={(event) => set("shareUserMd", event.target.checked)} />
+					<span>Share my preferences (USER.md)</span>
+				</label>
+			</section>
 
 			{errors.form && (
 				<p className="agent-error agent-form-error" role="alert">
@@ -362,14 +427,15 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 }
 
 /**
- * Cancel and Save (Create agent on the form): settings' Cancel goes back to its summary, what was typed dropped; the
- * form's leaves the page (`onCancel`). Save submits #agent-form from wherever it is drawn (the header's is outside it).
+ * Cancel and Save (Create agent on the form): settings' Cancel goes back to its summary (the URL off its edit, so with
+ * anything typed the leave guard asks first, and Discard drops it); the form's leaves the page (`onCancel`). Save
+ * submits #agent-form from wherever it is drawn (the header's is outside it).
  */
 export function AgentFormActions({ sheet, onCancel }: { sheet: Sheet; onCancel: () => void }) {
 	const settings = sheet.mode === "settings";
 	return (
 		<>
-			<button type="button" className="ghost" onClick={() => (settings ? showAgentSummary(sheet.key) : onCancel())}>
+			<button type="button" className="ghost" onClick={() => (settings ? goBack(agentPageHash({ id: sheet.id ?? "" })) : onCancel())}>
 				Cancel
 			</button>
 			<button type="submit" form="agent-form" className="primary" disabled={sheet.busy}>

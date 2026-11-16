@@ -8259,6 +8259,15 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-form textarea {
 	max-height: none;
 }
+/* What it's for, the brief and its notes grow with what is typed (no grip in the corner), as a project's instructions
+   do; past their cap they scroll. */
+.agent-form textarea.agent-long {
+	resize: none;
+	field-sizing: content;
+	min-height: calc(3lh + 14px);
+	max-height: 50vh;
+	line-height: 1.5;
+}
 .agent-form input:disabled {
 	opacity: 0.45;
 }
@@ -8466,9 +8475,6 @@ body:not([data-tab="agent"]) .agent-next {
 	justify-content: space-between;
 	gap: 12px;
 }
-.agent-memory .agent-actions {
-	padding-top: 4px;
-}
 /* A text button (.text-button's look, with the projects' rules) that is off: faded, as every off button is. */
 .link-button:disabled {
 	cursor: default;
@@ -8505,19 +8511,15 @@ body:not([data-tab="agent"]) .agent-next {
 	padding-top: 12px;
 	border-top: 1px solid var(--rule);
 }
+/* A brief or notes written on the server while they were being edited, shown over the field (sheet.ts rebaseTexts). */
 .agent-notes-theirs {
+	display: block;
+	max-height: 30vh;
+	overflow: auto;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	border-left: 2px solid var(--rule);
 	padding-left: 10px;
-}
-/* Preferences in the summary: what it is, and the switch that changes it at once. */
-.agent-switch {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	cursor: pointer;
 }
 .agent-actions {
 	display: flex;

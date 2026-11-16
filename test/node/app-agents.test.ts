@@ -118,16 +118,11 @@ it("knows what leaving its page would lose, and drops it when the person leaves 
 	const { key } = sheetStore.getState().sheet!;
 	// Its settings, shown: nothing typed.
 	expect(sheetUnsaved()).toBeUndefined();
-	// Its notes being rewritten count.
-	change(key, { notesEditing: { text: "mine", before: "" } });
-	expect(sheetUnsaved()).toBe("its notes");
-	discardSheetEdits();
-	expect(sheetUnsaved()).toBeUndefined();
-	// Edited: the fields against those the edit started from.
+	// Edited: the fields against those the edit started from, its brief and notes among them.
 	startAgentEdit(key);
 	expect(sheetUnsaved()).toBeUndefined();
-	change(key, (s) => ({ fields: { ...s.fields, name: "Renamed", extensions: ["web", "github"] } }));
-	expect(sheetUnsaved()).toBe("its name and its tools");
+	change(key, (s) => ({ fields: { ...s.fields, name: "Renamed", brief: "Mine.", notes: "Also mine.", extensions: ["web", "github"] } }));
+	expect(sheetUnsaved()).toBe("its name, its brief, its notes and its tools");
 	discardSheetEdits();
 	expect(sheetUnsaved()).toBeUndefined();
 	expect(sheetStore.getState().sheet?.fields.name).toBe("X");
