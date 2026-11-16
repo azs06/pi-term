@@ -5,7 +5,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
+import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION, mainLabel } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { openNewAgent } from "../agents/sheet.ts";
 import { composeIn } from "../../store/chat.ts";
@@ -457,7 +457,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 			if ((error as ApiError).status === 404) setGone(true);
 			else {
 				setBusy(false);
-				toast("error", `Couldn't answer Main's proposal: ${(error as Error).message ?? error}`);
+				toast("error", `Couldn't answer ${mainLabel()}'s proposal: ${(error as Error).message ?? error}`);
 			}
 		}
 	};
@@ -503,7 +503,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 					))}
 				</div>
 				<details className="agent-proposal-brief">
-					<summary>Brief from Main (what it will know)</summary>
+					<summary>{`Brief from ${mainLabel()} (what it will know)`}</summary>
 					<p>{shown.brief ?? ""}</p>
 				</details>
 			</>

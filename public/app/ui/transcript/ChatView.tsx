@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MAIN_CONVERSATION, type SummaryAgent } from "../../state.js";
+import { MAIN_CONVERSATION, mainLabel, type SummaryAgent } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
 import { setDraftText } from "../../store/chat.ts";
@@ -235,8 +235,8 @@ function Empty() {
 					{
 						main: "Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.",
 						thread: "A new chat starts fresh: it has your instructions and skills, not the main chat's memory.",
-						temp: "Nothing said here goes into Main's memory, your chats or search. Once it ends, it's deleted from storage within about a day.",
-						agent: "Its own ongoing chat: it has your instructions and skills, not Main's memory, and runs on its own model and tools.",
+						temp: `Nothing said here goes into ${mainLabel()}'s memory, your chats or search. Once it ends, it's deleted from storage within about a day.`,
+						agent: `Its own ongoing chat: it has your instructions and skills, not ${mainLabel()}'s memory, and runs on its own model and tools.`,
 					}[kind]
 				}
 			</p>

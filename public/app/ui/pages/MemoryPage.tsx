@@ -8,7 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
-import { parseMemoryView } from "../../state.js";
+import { mainLabel, parseMemoryView } from "../../state.js";
 import { app } from "../../store/app.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -83,7 +83,7 @@ export function MemoryPage() {
 			<label className="visually-hidden" htmlFor="memory-filter">Filter memory</label>
 			<input id="memory-filter" className="sheet-filter" hidden={empty} type="search" placeholder="Filter what the agent remembers" value={filter} onChange={(event) => setFilter(event.target.value)} />
 			{empty ? (
-				<p className="page-empty">Nothing remembered yet. What you tell Main, and what it does for you, is kept here: word for word at first, then folded into short summaries as it grows.</p>
+				<p className="page-empty">Nothing remembered yet. What you tell {mainLabel()}, and what it does for you, is kept here: word for word at first, then folded into short summaries as it grows.</p>
 			) : data ? (
 				<>
 					<section className="memory-section" aria-labelledby="memory-summaries-title">

@@ -6,7 +6,7 @@
  * One pair for one act on every card: Deny refuses, Approve lets this one request through; a standing permission ("Always
  * allow …", "Always", CI's "Allow pushes", which grants the repository from then on) keeps its own name, and "Edit" stays.
  */
-import { approvalLead, approvalView, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
+import { approvalLead, approvalView, cloudWakeView, MAIN_CONVERSATION, mainName } from "../../state.js";
 import type { Approval, Summary } from "../../store/types.ts";
 
 /**
@@ -60,12 +60,12 @@ export function proposalActions(approval: Approval): CardAction[] {
 export function askerName(approval: Approval, summaries: readonly Summary[]): string {
 	const a = approval as Card & { agent?: { name?: unknown }; conversationTitle?: string };
 	// A proposed agent, or a proposed change to one, is always Main's ask; its card carries no chat id.
-	if (a.kind === "agent") return "Main";
+	if (a.kind === "agent") return mainName(summaries);
 	if (typeof a.agent?.name === "string" && a.agent.name) return a.agent.name;
 	const id = String(a.conversationId ?? "");
-	if (id === String(MAIN_CONVERSATION)) return "Main";
+	if (id === String(MAIN_CONVERSATION)) return mainName(summaries);
 	const row = summaries.find((each) => String(each.id) === id);
-	if (row?.kind === "main") return "Main";
+	if (row?.kind === "main") return mainName(summaries);
 	return row?.agent?.name || row?.title || a.conversationTitle || "Another chat";
 }
 

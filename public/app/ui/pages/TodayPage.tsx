@@ -1,3 +1,4 @@
+import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useNow } from "../../lib/time.ts";
@@ -266,7 +267,7 @@ export function TodayPage() {
 						) : (
 							<div className="today-next-empty">
 								<p className="today-next-when">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
-								<p>{failed.length === 2 ? "They'll show here once the server answers." : "Reminders Main sets for you, and jobs it runs on a schedule, show here, soonest first."}</p>
+								<p>{failed.length === 2 ? "They'll show here once the server answers." : `Reminders ${mainLabel()} sets for you, and jobs it runs on a schedule, show here, soonest first.`}</p>
 								{failed.length < 2 && (
 									<div className="today-next-actions">
 										<AskButton label="Set a reminder" ask="Remind me at 5pm to " />
@@ -306,7 +307,7 @@ export function TodayPage() {
 					{/* The notes waiting for Main: the column's last section, as every page is one column. */}
 					<section className="today-side" aria-labelledby="today-inbox-title">
 						<h2 id="today-inbox-title" className="page-sec-head">
-							Notes waiting for Main
+							Notes waiting for {mainLabel()}
 						</h2>
 						{!data.inbox ? (
 							<p className="today-side-note">Couldn't load the notes.</p>
@@ -324,7 +325,7 @@ export function TodayPage() {
 							</>
 						) : (
 							<div className="today-side-note">
-								<p>Notes you save from the chat (+, then Save as note, or a voice note) wait here for Main.</p>
+								<p>Notes you save from the chat (+, then Save as note, or a voice note) wait here for {mainLabel()}.</p>
 								<AskButton label="Write a note" ask="" />
 							</div>
 						)}

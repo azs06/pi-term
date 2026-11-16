@@ -14,6 +14,7 @@ import { taskWaitsOnYou } from "../transcript/live.ts";
 import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
 import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
 import { addButton, addFiles, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
+import { useMainName } from "../agents/main.ts";
 
 /**
  * #composer: the tray, the file pickers, the hint, the input, and under it a row of + and the context meter at one end,
@@ -205,6 +206,8 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	}, [text]);
 	// The task waiting on an approval card for this chat (live.ts taskWaitsOnYou: not a proposed schedule's).
 	const waiting = useConv((c) => taskWaitsOnYou(c.approvals, c.focusId, c.focus.agentId));
+	// Main's name, as the placeholder says it ("Message Main"), drawn again when it is renamed.
+	useMainName();
 	const placeholder = composerPlaceholder({ busy, waiting, temporary, agentTitle: agent?.title, main });
 	const track = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
 	const pick = (candidate: Candidate) => {

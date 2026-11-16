@@ -11,7 +11,7 @@ import { notesMarkdown } from "../../lib/markdown.ts";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
-import { ago, projectHash, projectWhere, sessionHash, sizeLabel } from "../../state.js";
+import { ago, mainLabel, projectHash, projectWhere, sessionHash, sizeLabel } from "../../state.js";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
@@ -138,7 +138,7 @@ function OpenButton({ project }: { project: Project | undefined }) {
 			<span id="project-open" className="project-open-state" hidden={hidden}>
 				<span className="project-open-words">
 					<Icon path={CHECK} />
-					Open in Main's chat
+					Open in {mainLabel()}'s chat
 				</span>
 				<ProjectButton className="ghost project-close-button" title={`The chat stops working in ${project.name}`} aria-label={`Close ${project.name} in the chat`} run={run}>
 					Close
