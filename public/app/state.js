@@ -2747,9 +2747,10 @@ function usdField(usd) {
 }
 
 /**
- * What a save of the settings sheet changes (PATCH /agents/<id>'s body): only the fields that differ from the record the
- * sheet was opened on, so a save of a rename doesn't put back a model or limit changed since on another device (a field
- * left out keeps the server's). Changing the tools also clears a stored `tools` allowlist (set outside the form, by
+ * What a save of an agent's page changes (PATCH /agents/<id>'s body): only the fields typed differently from what the
+ * owner last saw (`started`, the page's pristine fields, turned into a body as these are; without it, the record), so
+ * a save of a rename never puts back a model or limit changed since on another device, even once that newer record is
+ * on the page (a field left out keeps the server's). Changing the tools also clears a stored `tools` allowlist (set outside the form, by
  * tool name): the chips are whole extensions, and an allowlist naming a removed one's tools would be refused. The
  * schedule and gate are sent only when they changed, so a save of anything else leaves its next check where it is.
  * The brief and the notes are compared with what the edit started from (`started`, the sheet's pristine fields), not
@@ -2773,6 +2774,9 @@ export function agentChanges(record, body, started) {
 		schedule: (a, b) => JSON.stringify(normalSchedule(a)) === JSON.stringify(normalSchedule(b)),
 		gate: (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null),
 	};
+	// What the owner last saw, as a body too: a field is sent only when what is typed differs from it, never because the
+	// record moved under the page (another device's save: that is the record's, and saving must not put back the old).
+	const seen = started ? agentPayload(started).body : undefined;
 	for (const [key, value] of Object.entries(body)) {
 		if (key === "brief" || key === "notes") {
 			const before = String((started ?? record)?.[key] ?? "");
@@ -2781,7 +2785,7 @@ export function agentChanges(record, body, started) {
 		}
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
 		// No face is none on the record and null in the body: the letter tile either way.
-		const was = key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
+		const was = seen ? seen[key] : key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
 	}
 	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;

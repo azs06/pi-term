@@ -64,6 +64,11 @@ export type Sheet = {
 	id?: string;
 	record?: Agent;
 	proposal?: Proposal;
+	/**
+	 * The brief Main's proposal came with, kept after its card goes (expired, answered elsewhere): sent back as it was,
+	 * it is said to be Main's (`briefBy: "main"`), never stored as the user's words.
+	 */
+	proposalBrief?: string;
 	fields: Fields;
 	pristine?: Fields;
 	errors: Record<string, string>;
@@ -173,7 +178,7 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		// Main's proposal, prefilled (agentFormFields reads it as a record); Create agent answers its card.
 		const proposal = target.approval as Proposal;
 		const fields = agentFormFields(proposal.agent);
-		sheet = { key, mode: "new", proposal, fields, pristine: fields, errors: {}, busy: unknown, picking: false, top };
+		sheet = { key, mode: "new", proposal, ...(proposal.agent?.brief ? { proposalBrief: proposal.agent.brief } : {}), fields, pristine: fields, errors: {}, busy: unknown, picking: false, top };
 	} else if (target.mode === "settings" && target.agentId === MAIN_ID) {
 		// Main's page: what it has is on its row, so nothing is read; until the rows come (a link opened cold), it waits for
 		// them (followMainRow), so an edit never starts from "Main" while it has another name.
@@ -372,6 +377,8 @@ export async function submitSheet(): Promise<void> {
 	}
 	change(key, { errors, busy: true });
 	const settings = sheet.mode === "settings";
+	// Main's proposal's brief, sent back as Main wrote it: Main's (its card answered or gone, the form a plain create now).
+	if (!settings && sheet.proposalBrief !== undefined && typeof body.brief === "string" && body.brief !== "" && body.brief === sheet.proposalBrief.trim()) body.briefBy = "main";
 	try {
 		// Settings sends only what was changed here (state.js agentChanges): the rest stays as the server has it now.
 		const changes = settings ? agentChanges(sheet.record, body, sheet.pristine) : undefined;
@@ -414,27 +421,26 @@ export async function submitSheet(): Promise<void> {
 }
 
 /**
- * After a save refused for a brief or notes written meanwhile: the record read again, and each of the two that changed
- * on the server becomes what the edit replaces. One left untouched here simply takes the new text; one typed over keeps
- * what was typed, with the new text shown by it and a word that Save replaces it.
+ * After a save refused for a brief or notes written meanwhile: the record read again and taken as any newer record is
+ * (takeRecord: every field left untouched, on either tab, takes its value, so the next save can't put back an old limit
+ * or model). A brief or notes typed over keeps what was typed, the newer text shown by it, and becomes what the next
+ * Save replaces (its `before`), with a word that Save does so.
  */
-async function rebaseTexts(key: number, id: string): Promise<void> {
+export async function rebaseTexts(key: number, id: string): Promise<void> {
 	const record = await api<Agent>(`/agents/${encodeURIComponent(id)}`).catch(() => undefined);
 	if (!record) return void change(key, { busy: false, errors: { form: "Couldn't save: it changed meanwhile, and reading it again failed. Try again." } });
 	putRecord(record);
 	change(key, (sheet) => {
-		const fields = { ...sheet.fields };
-		const pristine = { ...(sheet.pristine ?? sheet.fields) };
+		const taken = takeRecord(sheet, record);
+		const fields = taken.fields as Fields;
+		const pristine = { ...(taken.pristine as Fields) };
 		const theirs = { ...sheet.theirs };
 		const errors: Record<string, string> = {};
 		for (const field of ["brief", "notes"] as const) {
 			const now = String(record[field] ?? "");
 			if (fields[field] === undefined || now.trim() === String(pristine[field] ?? "").trim()) continue;
-			if (fields[field] === pristine[field]) fields[field] = now;
-			else {
-				theirs[field] = now;
-				errors[field] = field === "brief" ? "The brief changed since you opened this (now shown above). Save again to replace it with yours." : "It wrote new notes since you opened these (shown above). Save again to replace them with yours.";
-			}
+			theirs[field] = now;
+			errors[field] = field === "brief" ? "The brief changed since you opened this (now shown above). Save again to replace it with yours." : "It wrote new notes since you opened these (shown above). Save again to replace them with yours.";
 			pristine[field] = now;
 		}
 		return { busy: false, record, fields, pristine, theirs, errors, ...focusOn("[aria-invalid='true']") };
