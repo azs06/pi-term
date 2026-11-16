@@ -843,7 +843,7 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await call(stub, "/main", "PATCH", { face: "dragon" })).body.error).toMatch(/face must be one of pip, fox/);
 		expect((await call(stub, "/main", "PATCH", { face: "Fox" })).status).toBe(400);
 		expect((await call(stub, "/main", "PATCH", { face: 3 })).status).toBe(400);
-		expect((await call(stub, "/main", "PATCH", { face: "boo", name: "Bob" })).status).toBe(400);
+		expect((await call(stub, "/main", "PATCH", { face: "boo", color: "orange" })).status).toBe(400);
 		expect((await call(stub, "/main", "PATCH", ["boo"])).status).toBe(400);
 		expect((await call(stub, "/main", "GET")).status).toBe(404);
 		expect((await mainRow()).face).toBe("fox");
@@ -857,6 +857,37 @@ describe("what the web app's form needs (PR 7)", () => {
 		// One a later build no longer draws reads as none.
 		await inside(stub, (_instance, state) => state.storage.kv.put("main-face", "dragon"));
 		expect(await mainRow()).not.toHaveProperty("face");
+		client.socket.close();
+	});
+
+	it("keeps the name the user gives Main for every device, checked as an agent's name is; reset, it is Main again", async () => {
+		const stub = agent("main-name");
+		const mainRow = async () => (await inside(stub, (instance) => instance.summaries()))[0];
+		expect(await mainRow()).not.toHaveProperty("name");
+		await call(stub, "/agents", "POST", scout);
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "summaries");
+		// Trimmed to one line, with its face in the same save; every open app is sent the rows again with it.
+		const set = await call(stub, "/main", "PATCH", { name: "  Jarvis   the  first ", face: "fox" });
+		expect(set).toMatchObject({ status: 200, body: { kind: "main", name: "Jarvis the first", face: "fox" } });
+		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.name === "Jarvis the first")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(frame.list[0]).toMatchObject({ kind: "main", name: "Jarvis the first", face: "fox" });
+		// Refused as an agent's would be: too long, another agent's (any case), not text; a refused face stores no name.
+		expect((await call(stub, "/main", "PATCH", { name: "x".repeat(61) })).body.error).toBe("a name can be at most 60 characters");
+		expect((await call(stub, "/main", "PATCH", { name: "reddit SCOUT" })).body.error).toBe("there is already an agent named reddit SCOUT");
+		expect((await call(stub, "/main", "PATCH", { name: 3 })).status).toBe(400);
+		expect((await call(stub, "/main", "PATCH", { name: "Other", face: "dragon" })).status).toBe(400);
+		expect(await mainRow()).toMatchObject({ name: "Jarvis the first", face: "fox" });
+		// Left out, it stays; an agent can't take it now.
+		expect((await call(stub, "/main", "PATCH", { face: null })).body.name).toBe("Jarvis the first");
+		expect((await call(stub, "/agents", "POST", { ...scout, name: "jarvis THE first" })).body.error).toBe("there is already an agent named jarvis THE first");
+		// Null, "" or "Main" is Main again.
+		expect((await call(stub, "/main", "PATCH", { name: "main" })).body).not.toHaveProperty("name");
+		expect((await call(stub, "/main", "PATCH", { name: "Ada" })).body.name).toBe("Ada");
+		expect((await call(stub, "/main", "PATCH", { name: "" })).body).not.toHaveProperty("name");
+		expect((await call(stub, "/main", "PATCH", { name: "Ada" })).body.name).toBe("Ada");
+		expect((await call(stub, "/main", "PATCH", { name: null })).body).not.toHaveProperty("name");
+		expect(await mainRow()).not.toHaveProperty("name");
 		client.socket.close();
 	});
 

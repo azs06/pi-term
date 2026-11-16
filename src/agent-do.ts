@@ -34,7 +34,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
@@ -1983,14 +1983,18 @@ export class AgentDO extends DurableObject<Env> {
 				if (conversation.id !== ROOT_CONVERSATION_ID) this.clients.broadcastConversations();
 				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
 			}
-			// Main's own settings (it has no agent record): `PATCH /main {face?}`, the face it wears (null or "" for its letter).
+			// Main's own settings (it has no agent record): `PATCH /main {name?, face?}`, the name the app calls it by (null,
+			// "" or "Main" for Main; not another agent's) and the face it wears (null or "" for its letter). Both or neither.
 			if (url.pathname === "/main") {
 				if (request.method !== "PATCH") return Response.json({ error: "not found" }, { status: 404 });
-				const body = (await request.json().catch(() => undefined)) as { face?: unknown } | undefined;
+				const body = (await request.json().catch(() => undefined)) as { name?: unknown; face?: unknown } | undefined;
 				if (body === null || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "expected an object" }, { status: 400 });
-				const unknown = Object.keys(body).filter((key) => key !== "face");
+				const unknown = Object.keys(body).filter((key) => key !== "face" && key !== "name");
 				if (unknown.length > 0) return Response.json({ error: `Main has no setting ${unknown.join(", ")}` }, { status: 400 });
 				try {
+					// The face checked before the name is stored: a refused face leaves the name as it was.
+					faceInput(body.face, undefined);
+					this.conversations.setMainName(body.name, (name) => this.agents.nameTaken(name));
 					this.conversations.setMainFace(body.face);
 				} catch (error) {
 					if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: 400 });
@@ -2967,7 +2971,7 @@ export class AgentDO extends DurableObject<Env> {
 			const plugins = own !== undefined ? [own] : (this.plugins?.addedIds() ?? []).filter((id) => this.integrationUse(id) === "shared" && this.plugins!.ready(id));
 			const label = this.plugins!.plugin(pluginId)!.displayName;
 			const input: AgentInput = {
-				name: freeName(own === undefined ? SCOUT_NAME : ownScoutName(label), (name) => this.agents.nameTaken(name)),
+				name: freeName(own === undefined ? SCOUT_NAME : ownScoutName(label), (name) => this.agents.nameTaken(name) || this.conversations.mainName()?.toLowerCase() === name.toLowerCase()),
 				avatar: own === undefined ? SCOUT_AVATAR : scoutAvatar(label),
 				color: nextAgentColor(this.agents.list().map((agent) => agent.color)),
 				purpose: scoutPurpose(plugins.map((id) => this.plugins!.plugin(id)!.displayName)),
@@ -3246,7 +3250,8 @@ export class AgentDO extends DurableObject<Env> {
 			held: except !== undefined && this.agentScout(this.agents.get(except)),
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
-			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()),
+			// Main's name too, once the user has given it one: an agent can't take it.
+			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()) || this.conversations.mainName()?.toLowerCase() === name.toLowerCase(),
 			gateProblem: (gate: Gate, extensions: readonly string[], schedule: Schedule) => gateProblem(gate, this.github, { plugins: this.plugins, schedule, agent: extensions }),
 			scheduleOf: (agentId: string) => this.scheduleOf(agentId),
 		};
