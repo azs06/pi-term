@@ -183,6 +183,12 @@ export type AgentInput = {
 	readonly brief?: unknown;
 	/** With `brief`: the brief the edit started from. If Main has written another since, the edit is refused (`BRIEF_CHANGED`). */
 	readonly briefBefore?: unknown;
+	/**
+	 * With `brief`: "main" says it is text Main wrote that the user didn't change (a proposal's brief, still as Main wrote
+	 * it after its card went), stored as Main's. Only ever "main": a brief is the user's unless it is Main's, and a client
+	 * can say text is Main's, never that Main's text is the user's.
+	 */
+	readonly briefBy?: unknown;
 	/** The agent's notes, as the user edits them in settings (the agent writes its own with `agent_notes`). */
 	readonly notes?: unknown;
 	/**
@@ -217,6 +223,8 @@ export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpo
 	readonly notes?: string;
 	/** Given only when the input sets it: the user's brief, which the store keeps as `set_brief` does (not in `update`). */
 	readonly brief?: string;
+	/** With `brief`: the client says it is Main's text, unchanged (`AgentInput.briefBy`). */
+	readonly briefByMain?: true;
 	/** Given only when the input sets it: the job to keep for the agent, or null for none (only when messaged). */
 	readonly schedule?: AgentSchedule | null;
 };
@@ -433,6 +441,8 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		if (current !== undefined && typeof input.briefBefore === "string" && input.briefBefore.trim() !== current.brief.trim()) fail(BRIEF_CHANGED);
 		brief = text;
 	}
+	if (input.briefBy !== undefined && input.briefBy !== "main") fail('briefBy can only be "main": a brief sent without it is yours');
+	if (input.briefBy !== undefined && brief === undefined) fail("briefBy goes with a brief");
 
 	let whenMacSleeps = current?.whenMacSleeps ?? "fallback";
 	if (given("whenMacSleeps")) {
@@ -478,6 +488,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		purpose: purpose!,
 		...(notes === undefined ? {} : { notes }),
 		...(brief === undefined ? {} : { brief }),
+		...(brief !== undefined && input.briefBy === "main" ? { briefByMain: true as const } : {}),
 		model: model!,
 		thinkingLevel,
 		whenMacSleeps,

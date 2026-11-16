@@ -3315,11 +3315,14 @@ export class AgentDO extends DurableObject<Env> {
 				if (this.scout(record.extensions)) this.ctx.storage.kv.put(agentScoutKey(record.conversationId), true);
 				// Its schedule, confirmed as it is made: the form, or the card the user approved, is the approval (§18.2).
 				due = this.storeSchedule(id, record.name, fields.schedule);
-				// Its brief, dated as it is made, as a set_brief would be: the user's from the form, or Main's proposal's. The
-				// proposal's form shows Main's to edit: sent back unchanged it stays Main's, and emptied there is none.
+				// Its brief, dated as it is made, as a set_brief would be: Main's proposal's, or one from the form. Main's text
+				// stays Main's however it arrives: the proposal's own, sent back unchanged (its card answered, or gone and the
+				// form sent as a plain create), said to be Main's by the client (`briefByMain`), or matching a brief Main
+				// wrote for a proposal still kept. Only text the user changed or wrote is the user's. Emptied, there is none.
 				const proposed = from.brief?.trim() ?? "";
 				const brief = fields.brief ?? proposed;
-				if (brief !== "") this.agents.setBrief(id, brief, fields.brief === undefined || fields.brief === proposed ? "main" : "user");
+				const mains = fields.brief === undefined || fields.brief === proposed || fields.briefByMain === true || this.drafts.mainWrote(brief);
+				if (brief !== "") this.agents.setBrief(id, brief, mains ? "main" : "user");
 				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
 				// pi-term's scout, kept as it is made: a restart never leaves one that isn't known as pi-term's.
 				from.stored?.(record);
@@ -3360,8 +3363,9 @@ export class AgentDO extends DurableObject<Env> {
 		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
 		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
 		const record = this.agents.update(id, fields);
-		// The user's brief with it, stored as Main's set_brief stores one (dated now, its request to Main done).
-		if (brief !== undefined) this.setBrief(id, brief, "user");
+		// The user's brief with it, stored as Main's set_brief stores one (dated now, its request to Main done); text the
+		// client says is Main's, or that Main wrote for a proposal still kept, stays Main's.
+		if (brief !== undefined) this.setBrief(id, brief, fields.briefByMain === true || this.drafts.mainWrote(brief) ? "main" : "user");
 		// Its schedule in the same step: replaced or removed (§18.6), its title following a rename.
 		const due = this.storeSchedule(id, record.name, fields.schedule);
 		if (record.name !== current.name) this.jobs.retitleAgent(id, record.name);
