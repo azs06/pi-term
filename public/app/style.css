@@ -8781,7 +8781,7 @@ a.setup-chip:hover {
 
 /*
  * The status dot: amber is your turn (an agent waits on your answer; a chat merely ready has none), green an agent
- * working, red failed, a hollow ring paused, over its limit or asleep. It always sits beside its state in words, and amber only on graphite (the
+ * working, red failed, two upright bars paused, a half-filled ring over its limit or stopped waiting. It always sits beside its state in words, and amber only on graphite (the
  * sidebar, the approval card's header), where it keeps 3:1.
  */
 .status-dot {
@@ -8800,9 +8800,12 @@ a.setup-chip:hover {
 .status-dot[data-tone="failed"] {
 	background: var(--danger);
 }
+/* Paused: the pause mark of a player, two upright bars in the same neutral ink, so it is told from every dot by its
+   shape. */
 .status-dot[data-tone="idle"] {
-	background: transparent;
-	border: 1.5px solid var(--dot-idle, var(--muted));
+	height: 9px;
+	border-radius: 0;
+	background: linear-gradient(to right, var(--dot-idle, var(--muted)) 3px, transparent 3px, transparent 5px, var(--dot-idle, var(--muted)) 5px);
 	box-shadow: none;
 }
 /* Stopped (over today's limit, or a card its agent stopped waiting on): the same ring, its left half filled, so it is

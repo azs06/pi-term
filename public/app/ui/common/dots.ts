@@ -2,11 +2,11 @@
  * What each state is called and what it means, in one place: Settings' legend of the status dot and the face picker's
  * strip say the same words. Amber is only "an agent is waiting on you" (an approval, or a question it asked); a chat
  * that is merely ready, with nothing running and nothing asked, has no dot at all. Each mark means one thing, told
- * apart by its shape as well as its colour: the hollow ring is Paused (you, or Main, paused it: nothing needed); the
+ * apart by its shape as well as its colour: the two pause bars are Paused (you, or Main, paused it: nothing needed); the
  * half-filled ring is Stopped (it stopped on its own and waits for something to change: over today's limit, or a card
  * its agent stopped waiting on). Both are neutral ink, never amber or red, and always sit beside their words.
  */
-/** A status dot's mark: amber, green, red, the hollow ring (paused) or the half-filled ring (stopped) (Icon.tsx StatusDot). */
+/** A status dot's mark: amber, green, red, the pause bars (paused) or the half-filled ring (stopped) (Icon.tsx StatusDot). */
 export type DotTone = "turn" | "working" | "failed" | "idle" | "stopped";
 
 /** What Paused means, with Main called by its name (the legend and the face strip pass the one it has: useMainName). */

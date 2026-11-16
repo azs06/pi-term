@@ -86,12 +86,12 @@ export function runWords(run: RunState | undefined, pausedReason?: string): stri
 /** Each state in words, beside its dot. */
 export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
 
-/** Each state's dot: amber for your turn, green for working, red for failed, the hollow ring for paused, the half-filled ring for an agent over today's limit. */
+/** Each state's dot: amber for your turn, green for working, red for failed, the pause bars for paused, the half-filled ring for an agent over today's limit. */
 export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "stopped" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "stopped", failed: "failed" };
 
 /**
  * Each state's face (common/faces.ts), for an agent that wears one: working looks at its work, waiting on you looks up,
- * paused or over today's limit (the hollow ring: it can't run now) has its eyes closed. A failed run, or no state at all,
+ * paused or over today's limit (the pause bars or the half-filled ring: it can't run now) has its eyes closed. A failed run, or no state at all,
  * looks at you: the red dot and its words say it failed.
  */
 export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "ready" };

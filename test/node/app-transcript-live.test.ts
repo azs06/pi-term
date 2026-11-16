@@ -180,7 +180,7 @@ describe("a chat's run, said once in the chat and once on its sidebar row", () =
 		expect(runState({ waiting: false, busy: false, paused: true, over: true, failed: true })).toBe("paused");
 		expect(runState({ waiting: false, busy: false, over: true, failed: true })).toBe("over");
 		expect(runState({ waiting: false, busy: false, failed: true })).toBe("failed");
-		// Paused is the hollow ring; over today's limit the half-filled one (stopped), told apart by shape.
+		// Paused is the pause bars; over today's limit the half-filled one (stopped), told apart by shape.
 		expect([RUN_TONE.paused, RUN_TONE.over, RUN_TONE.failed]).toEqual(["idle", "stopped", "failed"]);
 	});
 

@@ -41,7 +41,7 @@ describe("agent faces", () => {
 		expect(STATE_WORDS.turn.means).toBe("An agent is waiting for your answer");
 		expect(STATE_TONE.ready).toBeUndefined();
 		expect(STATE_TONE.turn).toBe("turn");
-		// One mark, one meaning: the hollow ring is Paused (you or Main paused it); the half-filled ring is Stopped (over
+		// One mark, one meaning: the pause bars are Paused (you or Main paused it); the half-filled ring is Stopped (over
 		// today's limit, or a card its agent stopped waiting on), told apart by shape.
 		expect(STATE_WORDS.paused).toEqual({ name: "Paused", means: "You or Main paused it" });
 		expect(STATE_WORDS.stopped).toEqual({ name: "Stopped", means: "Over today's limit, or stopped waiting for you" });

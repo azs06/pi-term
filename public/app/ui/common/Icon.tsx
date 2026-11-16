@@ -35,8 +35,8 @@ export function BrandMark({ className = "brand-mark" }: { className?: string }) 
 }
 
 /**
- * The status dot (style.css .status-dot): amber for your turn, green while an agent works, red for failed, a hollow ring
- * for paused or asleep. Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign.
+ * The status dot (style.css .status-dot): amber for your turn, green while an agent works, red for failed, two upright bars
+ * for paused, a half-filled ring for stopped. Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign.
  */
 export type { DotTone };
 export function StatusDot({ tone, className = "status-dot" }: { tone: DotTone; className?: string }) {
