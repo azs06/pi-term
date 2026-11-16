@@ -8212,18 +8212,14 @@ body:not([data-tab="agent"]) .agent-next {
 	align-items: center;
 	gap: 5px 12px;
 }
-.agent-head .agent-field {
+.agent-head > .agent-field {
 	display: contents;
 }
-.agent-head .agent-field-label {
+.agent-head > .agent-field > .agent-field-label {
 	grid-column: 1 / -1;
 	grid-row: 1;
 }
-.agent-head .agent-tile {
-	grid-column: 1;
-	grid-row: 2;
-}
-.agent-head .agent-field > :not(.agent-field-label) {
+.agent-head > .agent-field > :not(.agent-field-label) {
 	grid-column: 2;
 }
 /* As tall as the name's field beside it. */
@@ -8300,13 +8296,6 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-form-error {
 	font: var(--type-text);
 	margin: 0;
-}
-.agent-picker {
-	display: grid;
-	gap: 10px;
-	padding: 10px;
-	border: 1px solid var(--rule);
-	border-radius: var(--radius-lg);
 }
 .agent-swatches {
 	display: flex;
@@ -8824,12 +8813,12 @@ a.setup-chip:hover {
 	box-shadow: none;
 }
 /*
- * Graphite (the sidebar, an approval card's header, the docked approval bar, Today's running block, the face picker's
- * states, a phone's top bar): one set of dot colours for all of it, as the sidebar's own: the bright green, the light
+ * Graphite (the sidebar, an approval card's header, the docked approval bar, Today's running block, a phone's top bar):
+ * one set of dot colours for all of it, as the sidebar's own: the bright green, the light
  * red, the ring in graphite's muted ink, and no ink edge. The page has its own set (the tokens above), so "failed" is
  * one red on graphite and one on the page, each 3:1 or more on its surface.
  */
-:is(.sidebar, .turn-head, .waitbar, .today-now, .face-state) {
+:is(.sidebar, .turn-head, .waitbar, .today-now) {
 	--live-mark: #3ddc84;
 	--danger: #ff8a7f;
 	--dot-edge: transparent;
@@ -10635,6 +10624,46 @@ body[data-tab="files"] .waitbar {
 	width: 100%;
 	height: 100%;
 }
+/*
+ * An emoji on its tile: drawn in the system's emoji font, about six tenths of the tile at every size (the sidebar's
+ * 30px, the header's 26px, the form's, the empty chat's large one), on a quiet tile when it has no colour of its own.
+ */
+.agent-avatar[data-emoji] {
+	font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+	font-weight: 400;
+	font-size: 20px;
+	line-height: 1;
+}
+.agent-avatar[data-emoji]:not([data-color]) {
+	background: var(--surface-2);
+	box-shadow: inset 0 0 0 1px var(--rule);
+}
+.sidebar .agent-avatar[data-emoji] {
+	font-size: 18px;
+}
+:is(.sidebar, .turn-head, .waitbar) .agent-avatar[data-emoji]:not([data-color]) {
+	background: var(--side-sel);
+	box-shadow: none;
+}
+:is(.bar-agent, .page-lead-slot) .agent-avatar[data-emoji],
+.agent-avatar.turn-face[data-emoji],
+.agent-avatar.waitbar-face[data-emoji],
+.agent-avatar.approval-tile[data-emoji] {
+	font-size: 15px;
+}
+.agent-form .agent-tile[data-emoji] {
+	font-size: 24px;
+}
+.agent-avatar.empty-face[data-emoji] {
+	font-size: 38px;
+}
+/* An emoji shows where a face shows in a wide screen's chat header (a letter tile doesn't). */
+@media (min-width: 641px) {
+	.bar-agent .agent-avatar[data-emoji] {
+		display: grid;
+		flex: none;
+	}
+}
 /* Where a face shows beyond the sidebar rows (which size it already): a wide screen's chat header shows a face where it
    shows no letter tile, an agent's or Main's (a phone's bar keeps to the name, as the ChatGPT and Claude apps do: its
    drawer and the chat's empty screen show the face); the empty screen of an agent's chat puts it over its question, and
@@ -10657,12 +10686,96 @@ body[data-tab="files"] .waitbar {
 	width: 26px;
 	height: 26px;
 }
-/* Face, in an agent's settings (AgentFields FacePicker, Agent.dc.html): the eight as buttons, the one worn with an ink
-   ring (never amber: selection is ink), then how it looks in each state on graphite, as the sidebar shows it. */
-.face-section {
+/*
+ * The avatar picker (agents/AvatarPicker.tsx): the tile beside the name is a button; it opens a popover anchored to it
+ * (a bottom sheet on a phone, as the confirm sheet is) with three tabs, Faces, Letter and Emoji. The faces are the
+ * eight as buttons, the one worn with an ink ring (never amber: selection is ink), then how it looks in each state on
+ * the page's own surface (its dots the page's, 3:1 on it).
+ */
+.avatar-anchor {
+	position: relative;
+	align-self: center;
+}
+.agent-head .avatar-anchor {
+	grid-column: 1;
+	grid-row: 2;
+}
+.avatar-button {
 	display: grid;
-	gap: 10px;
+	place-items: center;
+	padding: 0;
+	border: 0;
+	border-radius: 10px;
+	background: none;
+	cursor: pointer;
+}
+.avatar-button:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+}
+.avatar-button[data-invalid] .agent-tile {
+	outline: 2px solid var(--danger);
+	outline-offset: 2px;
+}
+.avatar-pop {
+	position: absolute;
+	top: calc(100% + 8px);
+	left: 0;
+	z-index: 5;
+	display: grid;
+	gap: 14px;
+	width: min(560px, calc(100vw - 48px));
+	max-height: min(70vh, 640px);
+	overflow-y: auto;
+	padding: 14px;
+	border: 1px solid var(--modal-edge);
+	border-radius: var(--radius-lg);
+	background: var(--bg);
+	box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+}
+.avatar-scrim {
+	display: none;
+}
+.avatar-pop-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.avatar-done {
+	min-height: 32px;
+	padding: 0 14px;
+}
+.avatar-tab {
+	display: grid;
+	gap: 12px;
 	min-width: 0;
+}
+.avatar-letters {
+	max-width: 8em;
+}
+.avatar-emoji {
+	display: grid;
+	grid-template-columns: repeat(8, minmax(0, 1fr));
+	gap: 6px;
+}
+.avatar-emoji-pick {
+	display: grid;
+	place-items: center;
+	aspect-ratio: 1;
+	min-height: 0;
+	padding: 0;
+	border: 1px solid var(--rule);
+	border-radius: 10px;
+	background: var(--bg);
+	font: 22px/1 var(--emoji, system-ui), sans-serif;
+	cursor: pointer;
+}
+.avatar-emoji-pick:hover {
+	border-color: var(--text);
+}
+.avatar-emoji-pick[aria-pressed="true"] {
+	border: 2px solid var(--text);
 }
 .face-note,
 .face-quiet {
@@ -10671,16 +10784,15 @@ body[data-tab="files"] .waitbar {
 	font: 400 14px/1.45 var(--body);
 }
 .face-picks {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 10px;
+	display: grid;
+	grid-template-columns: repeat(8, minmax(0, 1fr));
+	gap: 8px;
 }
-/* All eight in one row on a wide sheet; four to a row on a phone, each well past 44px. */
 .face-pick {
 	display: grid;
 	place-items: center;
-	width: 56px;
-	height: 56px;
+	aspect-ratio: 1;
+	min-height: 0;
 	padding: 5px;
 	border: 1px solid var(--edge);
 	border-radius: 13px;
@@ -10700,27 +10812,29 @@ body[data-tab="files"] .waitbar {
 	width: 100%;
 	height: 100%;
 }
-.face-letter {
-	justify-self: start;
-}
 .face-preview {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 8px;
 }
+.face-preview[data-count="3"] {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* Each state on the page's surface, in light and in dark, its words in the page's ink. */
 .face-state {
 	display: grid;
 	align-content: start;
 	gap: 6px;
 	min-width: 0;
 	padding: 10px;
+	border: 1px solid var(--rule);
 	border-radius: 10px;
-	background: var(--side);
-	color: var(--side-ink);
+	background: var(--surface-2);
+	color: var(--text);
 }
 .face-state-art {
-	width: 48px;
-	height: 48px;
+	width: 44px;
+	height: 44px;
 }
 .face-state-word {
 	display: flex;
@@ -10729,27 +10843,57 @@ body[data-tab="files"] .waitbar {
 	font: 500 14px/1.3 var(--body);
 }
 .face-state small {
-	color: var(--side-muted);
+	color: var(--muted);
 	font: 400 12.5px/1.35 var(--body);
 }
 @media (max-width: 640px) {
-	/* Four to a row, two even rows of the eight, whatever the phone's width leaves after four. */
+	/* The picker as a bottom sheet over a scrim, flat to the screen's foot, as the confirm sheet is. */
+	.avatar-scrim {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		background: rgb(0 0 0 / 0.4);
+	}
+	.avatar-pop {
+		position: fixed;
+		inset: auto 0 0;
+		z-index: 41;
+		width: 100%;
+		max-height: calc(100dvh - 48px);
+		padding: 22px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+		border: 0;
+		border-radius: 16px 16px 0 0;
+		box-shadow: none;
+		box-sizing: border-box;
+	}
+	.avatar-button {
+		min-width: 44px;
+		min-height: 44px;
+	}
+	.avatar-done {
+		min-height: 44px;
+	}
+	.avatar-kinds > button {
+		min-height: 44px;
+	}
+	/* Four to a row, two even rows of the eight. */
 	.face-picks {
-		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 10px;
 	}
 	.face-pick {
-		width: auto;
-		height: auto;
-		aspect-ratio: 1;
 		padding: 8px;
 	}
 	.face-pick[aria-pressed="true"] {
 		padding: 7px;
 	}
-	.face-preview {
+	.face-preview,
+	.face-preview[data-count="3"] {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.avatar-emoji {
+		grid-template-columns: repeat(6, minmax(0, 1fr));
 	}
 }
 

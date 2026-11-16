@@ -29,7 +29,7 @@ export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar
  * M: state.js mainTile) and its state as its sidebar row says it (live.ts mainRun), the dot, word and face together.
  */
 export function mainCandidate(tile: Tile, run: RunState | undefined): Candidate {
-	return agentCandidate({ id: MAIN_TAG, name: mainLabel(), avatar: "", color: "", face: tile.face, paused: false, pausedReason: undefined }, run);
+	return agentCandidate({ id: MAIN_TAG, name: mainLabel(), avatar: tile.avatar ?? "", color: "", face: tile.face, paused: false, pausedReason: undefined }, run);
 }
 
 /** A "@" being typed: where it starts in the text, and what follows it up to the caret. */

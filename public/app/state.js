@@ -27,7 +27,7 @@
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, agent?: SummaryAgent }} Summary
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, agent?: SummaryAgent }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -1182,8 +1182,9 @@ export function pageIdentity(hash) {
 /** What each of the agent form's fields is, in the words "You changed …" says it with (unsavedWords). */
 const FIELD_WORDS = {
 	name: "its name",
-	avatar: "its letter and colour",
-	color: "its letter and colour",
+	// Its tile, however it is made (a face, a letter and colour, an emoji): one change, said "its face".
+	avatar: "its face",
+	color: "its face",
 	face: "its face",
 	purpose: "what it's for",
 	brief: "its brief",
@@ -2141,11 +2142,38 @@ export function avatarText(agent) {
  * Main's tile, wherever Main shows (its sidebar row, its chat, its approval cards, the "@" list): the face it wears when
  * its row names one (`face` on the main row of the `summaries` frame, kept on the server for every device), else its M.
  * @param {Summary[]} summaries
- * @returns {{ name: string, face?: string }}
+ * @returns {{ name: string, avatar?: string, face?: string }}
  */
 export function mainTile(summaries) {
-	const face = summaries.find((row) => row.kind === "main")?.face;
-	return { name: mainName(summaries), ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
+	const row = summaries.find((each) => each.kind === "main");
+	const face = row?.face;
+	const avatar = row?.avatar;
+	return { name: mainName(summaries), ...(typeof avatar === "string" && avatar !== "" && { avatar }), ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
+}
+
+/**
+ * The text typed or picked as an emoji avatar, when it is exactly one emoji (a grapheme with an emoji picture, a flag
+ * included), trimmed; else undefined. The server takes any one emoji or two letters (src/agents/agents.ts avatarOf).
+ * @param {unknown} text
+ * @returns {string | undefined}
+ */
+export function emojiAvatar(text) {
+	const value = String(text ?? "").trim();
+	if (!value) return undefined;
+	const graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)];
+	if (graphemes.length !== 1) return undefined;
+	return /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(value) ? value : undefined;
+}
+
+/**
+ * Which kind a tile is made of, the tab its picker opens on: a face it wears, an emoji, or its letters (none chosen:
+ * its name's first letter).
+ * @param {{ face?: string, avatar?: string } | undefined} tile
+ * @returns {"faces" | "letter" | "emoji"}
+ */
+export function avatarKind(tile) {
+	if (tile?.face && AGENT_FACES.includes(tile.face)) return "faces";
+	return emojiAvatar(tile?.avatar) ? "emoji" : "letter";
 }
 
 /**
@@ -2168,11 +2196,11 @@ export function mainLabel() {
 	return mainLabelNow;
 }
 
-/** Main's settings as its edit's fields: its name (empty for "Main"), its face, and its model (its chat's). */
+/** Main's settings as its page's fields: its name (empty for "Main"), its tile (face, or letters or emoji), and its model (its chat's). */
 export function mainFormFields(main) {
 	return {
 		name: main?.name && main.name !== "Main" ? main.name : "",
-		avatar: "",
+		avatar: main?.avatar ?? "",
 		color: "",
 		face: main?.face ?? "",
 		model: main?.model ? `${main.model.provider}/${main.model.modelId}` : "",
@@ -2190,6 +2218,8 @@ export function mainPayload(form, started) {
 	const name = String(form.name ?? "").replace(/\s+/g, " ").trim();
 	if (name.length > AGENT_LIMITS.name) errors.name = `At most ${AGENT_LIMITS.name} characters.`;
 	if (form.face && !AGENT_FACES.includes(form.face)) errors.face = "Pick one of the faces.";
+	const avatar = String(form.avatar ?? "").trim();
+	if ([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(avatar)].length > 2 || avatar.length > 16) errors.avatar = "One emoji or two letters.";
 	const at = String(form.model ?? "").indexOf("/");
 	if (form.model && (at <= 0 || at === form.model.length - 1)) errors.model = "Pick a model.";
 	if (Object.keys(errors).length > 0) return { errors };
@@ -2198,6 +2228,7 @@ export function mainPayload(form, started) {
 	const was = (key) => String(started?.[key] ?? "");
 	if (name !== was("name").replace(/\s+/g, " ").trim()) body.name = name === "" || name.toLowerCase() === "main" ? null : name;
 	if ((form.face || "") !== was("face")) body.face = form.face || null;
+	if (avatar !== was("avatar").trim()) body.avatar = avatar || null;
 	const model = form.model && form.model !== was("model") ? { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) } : undefined;
 	return { errors, body, ...(model ? { model } : {}) };
 }

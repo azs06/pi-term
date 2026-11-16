@@ -8,8 +8,7 @@ import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { useChatFace } from "../agents/BarAgent.tsx";
 import { useMainRun, useMainTile } from "../agents/main.ts";
-import { faceOf } from "../common/faces.ts";
-import { Avatar, BrandMark, StatusDot } from "../common/Icon.tsx";
+import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
@@ -221,8 +220,8 @@ function Empty() {
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
 			{/* Main's empty chat carries PiTerm's mark (the first thing a new install shows), or the face Main wears instead:
 			    one figure over the words, never both. */}
-			{kind === "main" && (faceOf(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
-			{kind === "agent" && faceOf(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
+			{kind === "main" && (pictureTile(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
+			{kind === "agent" && pictureTile(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
 			{/* Who a message here goes to, plainly (live.ts emptyTitle). "Your turn" means only that an agent waits on your
 			    answer (dots.ts), and a chat that is merely ready has no dot. */}
 			<p id="empty-title" className="empty-title">

@@ -15,8 +15,7 @@ import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval, Tile } from "../../store/types.ts";
 import { useMainTile } from "../agents/main.ts";
-import { faceOf } from "../common/faces.ts";
-import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
+import { Avatar, Icon, IconButton, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
 import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
@@ -212,7 +211,7 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 							{view ? (
 								<>
 									{/* A face is in the header already, beside who is asking: once is enough. */}
-									{!faceOf(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
+									{!pictureTile(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
 									<b>{view.agent.name}</b>
 									{` wants to ${view.wants}`}
 								</>
@@ -262,7 +261,7 @@ export function TurnHead({ approval, who, tile, place }: { approval: Approval; w
 		<header className="turn-head">
 			<StatusDot tone={approval.parkedAt ? "stopped" : "turn"} />
 			{/* The asking agent's face (Main's too), when it wears one: looking up at you while it waits, at you once it stopped. */}
-			{faceOf(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
+			{pictureTile(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
 			<span className="turn-words">{words}</span>
 			{place && <span className="turn-place">{place}</span>}
 		</header>

@@ -1,8 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type InputHTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useRef, useState } from "react";
 import {
-	AGENT_COLOR_NAMES,
-	AGENT_COLORS,
 	AGENT_LIMITS,
 	agentBriefHead,
 	agentGrantRows,
@@ -12,7 +10,6 @@ import {
 	agentShellNote,
 	agentTextFolds,
 	agentToolToggle,
-	avatarText,
 	changedLine,
 	DAY_LETTERS,
 	extensionLabel,
@@ -24,16 +21,14 @@ import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
-import { faceOf } from "../common/faces.ts";
-import { Avatar } from "../common/Icon.tsx";
 import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
-import { FacePicker } from "./FacePicker.tsx";
+import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { useMainName } from "./main.ts";
 import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, type Sheet } from "./sheet.ts";
 
 /** The fields that are typed as text. */
-type TextField = "name" | "avatar" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
+type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
 /** A labelled field: its control, a hint under it, and the field's error when there is one (`after`: what follows it). */
 function Field({ label, error, hint, after, children }: { label: string; error?: string; hint?: ReactNode; after?: ReactNode; children: ReactNode }) {
@@ -105,54 +100,6 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 		<Field label={label} error={sheet.errors[field]} after={box}>
 			<TextInput sheet={sheet} field={field} invalid={Boolean(sheet.errors[field])} inputMode={inputMode} placeholder={placeholder} disabled={none} ref={input} />
 		</Field>
-	);
-}
-
-/** Face, in the sheet: the one picked kept with the rest of the fields (state.js agentPayload: `face`, or null for the letter). */
-function SheetFacePicker({ sheet }: { sheet: Sheet }) {
-	const { fields, errors, key } = sheet;
-	return <FacePicker face={faceOf(fields)} name={fields.name.trim() || "this agent"} letter={avatarText(fields)} error={errors.face} headingId="face-heading" headingClassName="agent-field-label" onPick={(face) => setField(key, "face", face)} />;
-}
-
-/** The colour swatches (each showing the letter in its colours) and the letter, under the tile (Pick a colour and letter). */
-function Picker({ sheet }: { sheet: Sheet }) {
-	const { fields, errors, key } = sheet;
-	const color = fields.color ?? "";
-	// A colour not in the list (set elsewhere) leaves none checked: the first takes the tab stop.
-	const known = AGENT_COLORS.includes(color);
-	// A radio group: one tab stop (the colour picked), arrows move and pick, and focus stays on the swatch.
-	const pick = (to: string) => setField(key, "color", to);
-	return (
-		<div className="agent-picker">
-			<div className="agent-swatches" role="radiogroup" aria-label="Colour">
-				{AGENT_COLORS.map((each, index) => (
-					<button
-						key={each || "plain"}
-						type="button"
-						className="agent-avatar agent-swatch"
-						role="radio"
-						aria-checked={color === each}
-						aria-label={AGENT_COLOR_NAMES[each as keyof typeof AGENT_COLOR_NAMES]}
-						tabIndex={color === each || (!known && index === 0) ? 0 : -1}
-						data-color={each || undefined}
-						onClick={() => pick(each)}
-						onKeyDown={(event) => {
-							const step = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>)[event.key];
-							const to = step ? (index + step + AGENT_COLORS.length) % AGENT_COLORS.length : event.key === "Home" ? 0 : event.key === "End" ? AGENT_COLORS.length - 1 : undefined;
-							if (to === undefined) return;
-							event.preventDefault();
-							pick(AGENT_COLORS[to]);
-							(event.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
-						}}
-					>
-						{avatarText(fields)}
-					</button>
-				))}
-			</div>
-			<Field label="Letter or emoji" error={errors.avatar}>
-				<TextInput sheet={sheet} field="avatar" invalid={Boolean(errors.avatar)} maxLength={16} placeholder={avatarText({ name: fields.name })} autoComplete="off" />
-			</Field>
-		</div>
 	);
 }
 
@@ -285,25 +232,20 @@ function Section({ title, className, children }: { title: string; className?: st
 	);
 }
 
-/** The tile (its face, or its colour and letter, picked under it) and the name beside it, then its face. */
+/** A pick in the avatar picker, kept with the page's fields (a form field: the Save pill says "Face changed"). */
+const pickTile = (key: number) => (pick: TilePick) => change(key, (s) => ({ fields: { ...s.fields, ...pick } }));
+
+/** The tile, a button that opens the avatar picker (faces, letters, emoji), and the name beside it. */
 function NameFaceSection({ sheet }: { sheet: Sheet }) {
 	const { key, fields, errors } = sheet;
 	return (
 		<Section title="Name and face">
 			<div className="agent-head">
-				{faceOf(fields) ? (
-					<Avatar agent={fields} className="agent-avatar agent-tile" />
-				) : (
-					<button type="button" className="agent-avatar agent-tile" aria-label="Pick a colour and letter" aria-expanded={sheet.picking} data-color={fields.color || undefined} onClick={() => change(key, (s) => ({ picking: !s.picking }))}>
-						{avatarText(fields)}
-					</button>
-				)}
+				<AvatarPicker tile={fields} colors open={sheet.picking} error={errors.avatar ?? errors.face} onOpen={(open) => change(key, { picking: open })} onPick={pickTile(key)} />
 				<Field label="Name" error={errors.name}>
 					<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Reddit scout" autoComplete="off" />
 				</Field>
 			</div>
-			{!faceOf(fields) && (sheet.picking || errors.avatar) && <Picker sheet={sheet} />}
-			<SheetFacePicker sheet={sheet} />
 		</Section>
 	);
 }
@@ -671,18 +613,17 @@ export function NewAgentForm({ sheet, foot, onCancel }: { sheet: Sheet; foot: bo
 export function MainForm({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
 	const choices = useConv((c) => c.choices);
-	const tile = { name: fields.name.trim() || "Main", ...(fields.face ? { face: fields.face } : {}) };
+	const tile = { name: fields.name.trim() || "Main", ...(fields.avatar ? { avatar: fields.avatar } : {}), ...(fields.face ? { face: fields.face } : {}) };
 	return (
 		<>
 			<Section title="Name and face">
 				<div className="agent-head">
-					<Avatar agent={tile} className="agent-avatar agent-tile" />
+					<AvatarPicker tile={tile} colors={false} main open={sheet.picking} error={errors.avatar ?? errors.face} onOpen={(open) => change(sheet.key, { picking: open })} onPick={pickTile(sheet.key)} />
 					<Field label="Name" error={errors.name}>
 						<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Main" autoComplete="off" />
 					</Field>
 				</div>
 				<small className="agent-limits-note">What the app calls it everywhere. Leave it empty for Main. It keeps your memory across all your conversations, and is never paused or deleted.</small>
-				<FacePicker face={faceOf(fields)} name={tile.name} letter={avatarText(tile)} error={errors.face} headingId="face-heading" headingClassName="agent-field-label" onPick={(face) => setField(sheet.key, "face", face)} />
 			</Section>
 			<Section title="How it runs">
 				<Field label="Model" error={errors.model} hint="Its chat's model pill changes it too.">

@@ -131,8 +131,8 @@ export const MAIN_ID = "main";
 
 /** Main as its page reads it, from its row in the summaries (it has no agent record): its name, face and chat's model. */
 export function mainRecord(): Agent {
-	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; model?: { provider: string; modelId: string } } | undefined;
-	return { id: MAIN_ID, name: mainName(current().summaries), extensions: [], ...(row?.face ? { face: row.face } : {}), ...(row?.model ? { model: row.model } : {}) } as Agent;
+	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; avatar?: string; model?: { provider: string; modelId: string } } | undefined;
+	return { id: MAIN_ID, name: mainName(current().summaries), extensions: [], ...(row?.face ? { face: row.face } : {}), ...(row?.avatar ? { avatar: row.avatar } : {}), ...(row?.model ? { model: row.model } : {}) } as Agent;
 }
 
 /** The fields a record gives: Main's few, or an agent's. */
@@ -343,13 +343,13 @@ function saved(key: number, sent: Fields, record: Agent): void {
 async function submitMain(sheet: Sheet): Promise<void> {
 	const { key } = sheet;
 	const { errors, body, model } = mainPayload(sheet.fields, sheet.pristine);
-	if (!body) return void change(key, { errors, ...(errors.face ? { picking: true } : {}), ...focusOn("[aria-invalid='true']") });
+	if (!body) return void change(key, { errors, ...focusOn("[aria-invalid='true']") });
 	change(key, { errors, busy: true });
 	try {
 		if (Object.keys(body).length > 0) await api("/main", { method: "PATCH", body: JSON.stringify(body) });
 		if (model) await api("/configure", { method: "POST", body: JSON.stringify({ model }) });
 		if (!isOpen(key)) return;
-		const record = { ...mainRecord(), ...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}), ...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}), ...(model ? { model } : {}) } as Agent;
+		const record = { ...mainRecord(), ...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}), ...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}), ...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}), ...(model ? { model } : {}) } as Agent;
 		saved(key, sheet.fields, record);
 		if (Object.keys(body).length > 0 || model) toast("info", "Saved.");
 	} catch (error) {

@@ -5,8 +5,7 @@ import { useConv, useTab } from "../../store/hooks.ts";
 import { useRoute } from "../../store/route.ts";
 import type { Approval } from "../../store/types.ts";
 import { useMainTile } from "../agents/main.ts";
-import { faceOf } from "../common/faces.ts";
-import { Avatar, Icon, StatusDot } from "../common/Icon.tsx";
+import { Avatar, Icon, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { AgentProposalCard, ApprovalCard, CloudWakeCard } from "./ApprovalCards.tsx";
 import { askedByMain, cardChat, docksCards, shownCards, waitLine } from "./approvalActions.ts";
 import { openCard } from "./live.ts";
@@ -109,7 +108,7 @@ function WaitBar({ approval, more, onReview }: { approval: Approval; more: numbe
 	return (
 		<div className="waitbar">
 			<StatusDot tone={line.turn ? "turn" : "stopped"} />
-			{faceOf(tile) && <Avatar agent={tile} expression={line.turn ? "turn" : "ready"} className="agent-avatar waitbar-face" />}
+			{pictureTile(tile) && <Avatar agent={tile} expression={line.turn ? "turn" : "ready"} className="agent-avatar waitbar-face" />}
 			<p className="waitbar-words">
 				{line.turn && <b>Your turn: </b>}
 				{line.words}

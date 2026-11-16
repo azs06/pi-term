@@ -15,11 +15,12 @@ export function useMainName(): string {
 	return useConv((c) => mainName(c.summaries));
 }
 
-/** Main's tile: its face, kept on the server for every device, else its name's letter. */
+/** Main's tile: its face, kept on the server for every device, else its letters or emoji, else its name's letter. */
 export function useMainTile(): Tile {
 	const face = useConv((c) => mainTile(c.summaries).face);
+	const avatar = useConv((c) => mainTile(c.summaries).avatar);
 	const name = useMainName();
-	return face ? { name, face } : { name };
+	return { name, ...(avatar ? { avatar } : {}), ...(face ? { face } : {}) };
 }
 
 /** Main's run (live.ts mainRun), its chat's own busy while that is the chat shown, as its sidebar row reads it. */
