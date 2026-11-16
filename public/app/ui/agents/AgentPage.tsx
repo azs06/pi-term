@@ -77,12 +77,13 @@ export function AgentPage() {
 	}, [shown]);
 
 	// Guarded while it shows: each way off it asks first while something typed is not saved. Its two tabs are one page
-	// (state.js pageIdentity), so switching between them never asks.
+	// (state.js pageIdentity), so switching between them never asks; the guard is set again on each, so a way off that is
+	// taken back returns to the tab that was showing.
 	const identity = at ? pageIdentity(agentPageHash(at.new ? { from: at.from } : { id: at.id })) : undefined;
 	useEffect(() => {
 		if (!identity || chat.kind !== "agent-page") return;
 		setLeaveGuard({ at: identity, unsaved: () => sheetUnsaved(), discard: discardSheetEdits });
-	}, [identity, chat.kind === "agent-page"]);
+	}, [identity, chat.kind === "agent-page", tab]);
 
 	/** The header's tabs: one in the place of the other, replaced as Settings' sections are (Back doesn't walk through them). */
 	const pick = (to: Tab) => {
