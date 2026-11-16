@@ -34,7 +34,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
@@ -1983,18 +1983,21 @@ export class AgentDO extends DurableObject<Env> {
 				if (conversation.id !== ROOT_CONVERSATION_ID) this.clients.broadcastConversations();
 				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
 			}
-			// Main's own settings (it has no agent record): `PATCH /main {name?, face?}`, the name the app calls it by (null,
-			// "" or "Main" for Main; not another agent's) and the face it wears (null or "" for its letter). Both or neither.
+			// Main's own settings (it has no agent record): `PATCH /main {name?, face?, avatar?}`, the name the app calls it by
+			// (null, "" or "Main" for Main; not another agent's), the face it wears (null or "" for its tile), and the letters
+			// or emoji on its tile (as an agent's avatar; null or "" for its name's letter). All or none.
 			if (url.pathname === "/main") {
 				if (request.method !== "PATCH") return Response.json({ error: "not found" }, { status: 404 });
-				const body = (await request.json().catch(() => undefined)) as { name?: unknown; face?: unknown } | undefined;
+				const body = (await request.json().catch(() => undefined)) as { name?: unknown; face?: unknown; avatar?: unknown } | undefined;
 				if (body === null || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "expected an object" }, { status: 400 });
-				const unknown = Object.keys(body).filter((key) => key !== "face" && key !== "name");
+				const unknown = Object.keys(body).filter((key) => key !== "face" && key !== "name" && key !== "avatar");
 				if (unknown.length > 0) return Response.json({ error: `Main has no setting ${unknown.join(", ")}` }, { status: 400 });
 				try {
-					// The face checked before the name is stored: a refused face leaves the name as it was.
+					// The face and tile checked before anything is stored: a refused one leaves the rest as it was.
 					faceInput(body.face, undefined);
+					if (body.avatar !== undefined && body.avatar !== null) avatarOf(body.avatar);
 					this.conversations.setMainName(body.name, (name) => this.agents.nameTaken(name));
+					this.conversations.setMainAvatar(body.avatar);
 					this.conversations.setMainFace(body.face);
 				} catch (error) {
 					if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: 400 });

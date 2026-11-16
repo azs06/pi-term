@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { type AgentChange, AgentDoc, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Harness, LiveDoc, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { AGENT_NAME_CHARS, type AgentFace, AgentInputError, faceInput, storedFace } from "../agents/agents.ts";
+import { AGENT_NAME_CHARS, type AgentFace, AgentInputError, avatarOf, faceInput, storedFace } from "../agents/agents.ts";
 import { MENTION_ANSWER_KIND, type MentionAnswerData } from "../agents/mentions.ts";
 import { parseMessage } from "../agents/messages.ts";
 
@@ -79,6 +79,11 @@ export type ConversationSummary = {
 	readonly face?: string;
 	/** Main's row only: the name the user gave Main (KV `main-name`, set by `PATCH /main`); none for "Main". */
 	readonly name?: string;
+	/**
+	 * Main's row only: the letters or emoji on its tile when it wears no face (KV `main-avatar`, set by `PATCH /main`,
+	 * checked as an agent's `avatar` is); none for its name's first letter.
+	 */
+	readonly avatar?: string;
 	/** An agent's row (kind "agent", docs/threads.md §18.8): who it is, and whether the user or a limit paused it. */
 	readonly agent?: {
 		readonly id: string;
@@ -159,6 +164,8 @@ export const seenKey = (id: number) => `${SEEN_PREFIX}${id}`;
 export const MAIN_FACE_KEY = "main-face";
 /** The name the user gave Main, beside its face; none for "Main". */
 export const MAIN_NAME_KEY = "main-name";
+/** The letters or emoji on Main's tile, as an agent's `avatar`; none for its name's first letter. */
+export const MAIN_AVATAR_KEY = "main-avatar";
 /** Set once the markers kept before `markSeen` checked them were brought into range (`repairSeen`). */
 export const SEEN_CHECKED_KEY = "seen-checked";
 
@@ -609,12 +616,14 @@ export class Conversations {
 		const seen = this.seen(id as unknown as number);
 		const face = this.mainFace();
 		const name = this.mainName();
+		const avatar = this.mainAvatar();
 		return {
 			id: id as unknown as number,
 			kind: "main",
 			title: "",
 			...(face === undefined ? {} : { face }),
 			...(name === undefined ? {} : { name }),
+			...(avatar === undefined ? {} : { avatar }),
 			...(agent?.model === undefined ? {} : { model: { provider: agent.model.provider, modelId: agent.model.modelId } }),
 			...(agent?.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
 			updatedAt: last?.at ?? 0,
@@ -639,6 +648,24 @@ export class Conversations {
 		if (face === undefined) this.deps.storage.kv.delete(MAIN_FACE_KEY);
 		else this.deps.storage.kv.put(MAIN_FACE_KEY, face);
 		return face;
+	}
+
+	/** The letters or emoji on Main's tile, if any (its name's first letter without). */
+	mainAvatar(): string | undefined {
+		const avatar = this.deps.storage.kv.get(MAIN_AVATAR_KEY);
+		return typeof avatar === "string" && avatar !== "" ? avatar : undefined;
+	}
+
+	/**
+	 * Main's tile text from `PATCH /main`'s `avatar`, checked as an agent's is (one emoji or two letters: avatarOf): left
+	 * out, the one it has stays; null or "" is its name's first letter again. The one after it.
+	 */
+	setMainAvatar(value: unknown): string | undefined {
+		if (value === undefined) return this.mainAvatar();
+		const avatar = value === null ? "" : avatarOf(value);
+		if (avatar === "") this.deps.storage.kv.delete(MAIN_AVATAR_KEY);
+		else this.deps.storage.kv.put(MAIN_AVATAR_KEY, avatar);
+		return avatar || undefined;
 	}
 
 	/** The name the user gave Main, if any (the app says "Main" without one). */

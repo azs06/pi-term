@@ -895,6 +895,32 @@ describe("what the web app's form needs (PR 7)", () => {
 		client.socket.close();
 	});
 
+	it("keeps the letters or emoji on Main's tile for every device, checked as an agent's avatar is", async () => {
+		const stub = agent("main-avatar");
+		const mainRow = async () => (await inside(stub, (instance) => instance.summaries()))[0];
+		expect(await mainRow()).not.toHaveProperty("avatar");
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "summaries");
+		// An emoji, with the face taken off in the same save (the tile shows it).
+		const set = await call(stub, "/main", "PATCH", { avatar: " 🦊 ", face: null });
+		expect(set).toMatchObject({ status: 200, body: { kind: "main", avatar: "🦊" } });
+		expect(set.body).not.toHaveProperty("face");
+		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.avatar === "🦊")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(frame.list[0]).toMatchObject({ kind: "main", avatar: "🦊" });
+		// Two letters, as an agent's; three is refused, and nothing of that save is stored.
+		expect((await call(stub, "/main", "PATCH", { avatar: "JA" })).body.avatar).toBe("JA");
+		expect((await call(stub, "/main", "PATCH", { avatar: "JAR", name: "Jarvis" })).body.error).toBe("avatar must be one emoji or two letters");
+		expect(await mainRow()).toMatchObject({ avatar: "JA" });
+		expect(await mainRow()).not.toHaveProperty("name");
+		expect((await call(stub, "/main", "PATCH", { avatar: 3 })).status).toBe(400);
+		// Left out, it stays; null or "" is its name's letter again.
+		expect((await call(stub, "/main", "PATCH", { face: "fox" })).body).toMatchObject({ avatar: "JA", face: "fox" });
+		expect((await call(stub, "/main", "PATCH", { avatar: null })).body).not.toHaveProperty("avatar");
+		expect((await call(stub, "/main", "PATCH", { avatar: "🐙" })).body.avatar).toBe("🐙");
+		expect((await call(stub, "/main", "PATCH", { avatar: "" })).body).not.toHaveProperty("avatar");
+		client.socket.close();
+	});
+
 	it("adds the face to a table made before it, every agent on its letter", async () => {
 		const stub = agent("agents-face-migration");
 		const made = (await call(stub, "/agents", "POST", scout)).body;

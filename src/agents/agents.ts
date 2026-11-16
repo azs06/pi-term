@@ -301,8 +301,8 @@ export function modelOf(key: string): ModelRef {
 	return { provider: key.slice(0, at), modelId: key.slice(at + 1) };
 }
 
-/** One emoji or up to two letters: at most two characters as a person sees them. */
-function avatarOf(value: unknown): string {
+/** One emoji or up to two letters: at most two characters as a person sees them (an agent's, and Main's: PATCH /main). */
+export function avatarOf(value: unknown): string {
 	if (typeof value !== "string") return fail("avatar must be text");
 	const avatar = value.trim();
 	const shown = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(avatar)].length;
