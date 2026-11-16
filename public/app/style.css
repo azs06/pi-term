@@ -8987,13 +8987,15 @@ a.setup-chip:hover {
 	margin: 0;
 	background: var(--side-sel);
 }
-.sidebar .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
-	visibility: hidden;
-}
+/* The row on screen keeps its time or state too, until the pointer or the focus is on it (the :not keeps this rule
+   from outranking the one after it, which would leave that row's ⋯ unreachable). */
 .sidebar .agent-item:is(:hover, :focus-within) .agent-row-more {
 	visibility: visible;
 }
 @media (pointer: fine) {
+	.sidebar .agent-item:has(.agent-row[aria-current="page"]):not(:hover, :focus-within) .agent-row-more {
+		visibility: hidden;
+	}
 	.sidebar .agent-item:not(:hover, :focus-within) .agent-new-thread {
 		visibility: hidden;
 	}
