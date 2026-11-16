@@ -104,7 +104,7 @@ export function MainRow() {
 			>
 				<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
 			</button>
-			{/* Its menu, as an agent's row has: only what applies to Main (Edit profile). */}
+			{/* Its menu, as an agent's row has: only what applies to Main (Edit). */}
 			<button
 				type="button"
 				className="icon-button agent-row-more"

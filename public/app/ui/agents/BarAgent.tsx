@@ -12,7 +12,7 @@ import { useMainName, useMainRun, useMainTile } from "./main.ts";
 /**
  * #bar-agent: the bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50"), which open its menu (its
  * sidebar row's ⋯ is the other way in); Main's otherwise. On an agent's chat and Main's own its name is a button that
- * opens its menu (Main's: Edit profile); on another chat (a thread, a temporary chat) Main's is a plain name.
+ * opens its menu (Main's: Edit, its Profile); on another chat (a thread, a temporary chat) Main's is a plain name.
  */
 export function BarAgent() {
 	const tab = useTab();

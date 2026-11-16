@@ -441,7 +441,7 @@ async function rebaseTexts(key: number, id: string): Promise<void> {
 	});
 }
 
-/** An agent's page, its settings (pushed, so Back returns): an agent's menu's Edit profile. */
+/** An agent's page, its settings (pushed, so Back returns): an agent's menu's Edit. */
 export function openAgentPage(id: string): void {
 	goTo(agentPageHash({ id }));
 }
