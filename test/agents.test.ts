@@ -895,6 +895,34 @@ describe("what the web app's form needs (PR 7)", () => {
 		client.socket.close();
 	});
 
+	it("never lets Main and an agent end up with one name, however a create, an agent's rename and Main's rename interleave", async () => {
+		const stub = agent("main-name-race");
+		// Making a conversation can wait on more than storage (as it does in production): another request runs meanwhile.
+		await inside(stub, (instance) => {
+			const make = instance.harness.createConversation.bind(instance.harness);
+			instance.harness.createConversation = async (...args: unknown[]) => {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				return make(...args);
+			};
+		});
+		const won = (results: { status: number }[]) => results.filter((r) => r.status === 200 || r.status === 201).length;
+		// A create first (it waits on making its conversation), Main's rename while it does; then the other way round.
+		const first = await Promise.all([call(stub, "/agents", "POST", { ...scout, name: "Jarvis" }), call(stub, "/main", "PATCH", { name: "Jarvis" })]);
+		expect(won(first)).toBe(1);
+		const second = await Promise.all([call(stub, "/main", "PATCH", { name: "Ada" }), call(stub, "/agents", "POST", { ...scout, name: "Ada" })]);
+		expect(won(second)).toBe(1);
+		// An agent renamed to the name Main is being given, at once, both ways.
+		const other = (await call(stub, "/agents", "POST", { ...scout, name: "Other" })).body;
+		const third = await Promise.all([call(stub, `/agents/${other.id}`, "PATCH", { name: "Bea" }), call(stub, "/main", "PATCH", { name: "Bea" })]);
+		expect(won(third)).toBe(1);
+		const fourth = await Promise.all([call(stub, "/main", "PATCH", { name: "Cy" }), call(stub, `/agents/${other.id}`, "PATCH", { name: "Cy" })]);
+		expect(won(fourth)).toBe(1);
+		// Whatever won, no agent shares Main's name.
+		const main = (await call(stub, "/main", "PATCH", {})).body.name?.toLowerCase();
+		const names = (await call(stub, "/agents")).body.agents.map((a: { name: string }) => a.name.toLowerCase());
+		expect(names).not.toContain(main);
+	});
+
 	it("keeps the letters or emoji on Main's tile for every device, checked as an agent's avatar is", async () => {
 		const stub = agent("main-avatar");
 		const mainRow = async () => (await inside(stub, (instance) => instance.summaries()))[0];

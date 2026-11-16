@@ -1993,12 +1993,16 @@ export class AgentDO extends DurableObject<Env> {
 				const unknown = Object.keys(body).filter((key) => key !== "face" && key !== "name" && key !== "avatar");
 				if (unknown.length > 0) return Response.json({ error: `Main has no setting ${unknown.join(", ")}` }, { status: 400 });
 				try {
-					// The face and tile checked before anything is stored: a refused one leaves the rest as it was.
-					faceInput(body.face, undefined);
-					if (body.avatar !== undefined && body.avatar !== null) avatarOf(body.avatar);
-					this.conversations.setMainName(body.name, (name) => this.agents.nameTaken(name));
-					this.conversations.setMainAvatar(body.avatar);
-					this.conversations.setMainFace(body.face);
+					// In turn with agents' creates and edits (`oneAgentWrite`): an agent being made with this name is stored
+					// before the name is checked here, and one made after sees it, so Main and an agent never share a name.
+					await this.oneAgentWrite(async () => {
+						// The face and tile checked before anything is stored: a refused one leaves the rest as it was.
+						faceInput(body.face, undefined);
+						if (body.avatar !== undefined && body.avatar !== null) avatarOf(body.avatar);
+						this.conversations.setMainName(body.name, (name) => this.agents.nameTaken(name));
+						this.conversations.setMainAvatar(body.avatar);
+						this.conversations.setMainFace(body.face);
+					});
 				} catch (error) {
 					if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: 400 });
 					throw error;
@@ -3375,9 +3379,9 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Run a create, edit or agent chat's `configure` after those before it: making a conversation can wait on more than
-	 * storage, and two creates with one name would otherwise both pass the check before either is stored. One refused
-	 * doesn't stop the next.
+	 * Run a create, edit, agent chat's `configure` or Main's rename (PATCH /main) after those before it: making a
+	 * conversation can wait on more than storage, and two creates with one name (or a create and Main's new name) would
+	 * otherwise both pass the check before either is stored. One refused doesn't stop the next.
 	 */
 	private oneAgentWrite<T>(write: () => Promise<T>): Promise<T> {
 		const done = this.agentWrites.then(write);
