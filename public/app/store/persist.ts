@@ -26,16 +26,12 @@ export const THEMES: readonly Theme[] = ["system", "light", "dark"];
 /** The page's colour in dark and light (style.css :root --bg), for the browser's own bar; index.html says the same. */
 export const PAGE_COLORS = { dark: "#121315", light: "#ffffff" } as const;
 /**
- * On a phone the top bar is graphite (style.css --side), so the browser's bar above it is too, not a white strip over it.
- * index.html's first two theme-color metas say so for a phone's width (PHONE_BAR_MEDIA), before the page's own.
+ * A theme-color meta's colour: the page's (a phone's top bar is the page's header too, so the browser's bar above it
+ * matches); the theme chosen, else the system's.
  */
-export const BAR_COLORS = { dark: "#0b0c0d", light: "#17181a" } as const;
-export const PHONE_BAR_MEDIA = "(max-width: 640px)";
-
-/** A theme-color meta's colour: graphite on a phone's width, else the page's; the theme chosen, else the system's. */
 export function themeColor(theme: Theme, media: string): string {
 	const scheme = theme === "system" ? (media.includes("dark") ? "dark" : "light") : theme;
-	return (media.includes(PHONE_BAR_MEDIA) ? BAR_COLORS : PAGE_COLORS)[scheme];
+	return PAGE_COLORS[scheme];
 }
 
 /** The theme a device stored: light or dark, else System. */

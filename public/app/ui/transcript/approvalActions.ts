@@ -3,9 +3,10 @@
  * end (under the thumb on a phone). The cards (ApprovalCards.tsx) draw their buttons from these lists and act on each
  * by its `action`, so a card's choices and what they do are pinned here, one list per kind of card
  * (test/node/app-approval-actions.test.ts). The one look unified the cards' header and layout, never their choices:
- * "Allow once" and "Always allow" stay apart, and each keeps its own words.
+ * One pair for one act on every card: Deny refuses, Approve lets this one request through; a standing permission ("Always
+ * allow …", "Always", CI's "Allow pushes", which grants the repository from then on) keeps its own name, and "Edit" stays.
  */
-import { approvalLead, approvalView, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
+import { approvalLead, approvalView, cloudWakeView, MAIN_CONVERSATION, mainName } from "../../state.js";
 import type { Approval, Summary } from "../../store/types.ts";
 
 /**
@@ -31,24 +32,24 @@ export function approvalActions(approval: Approval, summaries: readonly Summary[
 	const label = (action: string, fallback: string) => view?.buttons.find((button: { action: string }) => button.action === action)?.label ?? fallback;
 	const titled = (action: string) => view?.buttons.find((button: { action: string; title?: string }) => button.action === action)?.title;
 	const offered = view?.buttons.find((button: { action: string }) => button.action === "always");
-	const actions: CardAction[] = [{ action: "deny", label: label("deny", push ? "No" : "Deny"), primary: false }];
+	const actions: CardAction[] = [{ action: "deny", label: label("deny", "Deny"), primary: false }];
 	if (lead?.change) actions.push({ action: "change", label: label("change", "Change it"), title: titled("change") ?? "Deny this, and say what to change", primary: false });
 	if (push || offered) actions.push({ action: "always", label: offered?.label ?? "Always", title: offered?.title ?? "Allow plain pushes from now on, without asking (revoke in Settings)", primary: false });
-	actions.push({ action: "once", label: label("once", ci ? "Allow pushes" : push ? "Allow" : "Approve"), primary: true });
+	actions.push({ action: "once", label: label("once", ci ? "Allow pushes" : "Approve"), primary: true });
 	return actions;
 }
 
-/** The cloud machine's wake (CloudWakeCard): Not now, then Wake it. */
+/** The cloud machine's wake (CloudWakeCard): Deny (not now), then Approve (wake it). */
 export function cloudWakeActions(approval: Approval, macOnline: boolean): CardAction[] {
 	const view = cloudWakeView(approval as Approval & { wake?: { at?: number; reason?: string } }, macOnline);
 	const button = (action: "once" | "deny"): CardAction => ({ action, label: view.buttons.find((each: { action: string }) => each.action === action)?.label ?? "", primary: action === "once" });
 	return [button("deny"), button("once")];
 }
 
-/** Main's proposed agent, or its proposed change to one (AgentProposalCard): Reject, Edit (a new agent only), Approve. */
+/** Main's proposed agent, or its proposed change to one (AgentProposalCard): Deny (drops it), Edit (a new agent only), Approve. */
 export function proposalActions(approval: Approval): CardAction[] {
 	const edit = (approval as Card).edit !== undefined;
-	return [{ action: "reject", label: "Reject", primary: false }, ...(edit ? [] : [{ action: "edit" as const, label: "Edit", primary: false }]), { action: "approve", label: "Approve", primary: true }];
+	return [{ action: "reject", label: "Deny", primary: false }, ...(edit ? [] : [{ action: "edit" as const, label: "Edit", primary: false }]), { action: "approve", label: "Approve", primary: true }];
 }
 
 /**
@@ -59,12 +60,12 @@ export function proposalActions(approval: Approval): CardAction[] {
 export function askerName(approval: Approval, summaries: readonly Summary[]): string {
 	const a = approval as Card & { agent?: { name?: unknown }; conversationTitle?: string };
 	// A proposed agent, or a proposed change to one, is always Main's ask; its card carries no chat id.
-	if (a.kind === "agent") return "Main";
+	if (a.kind === "agent") return mainName(summaries);
 	if (typeof a.agent?.name === "string" && a.agent.name) return a.agent.name;
 	const id = String(a.conversationId ?? "");
-	if (id === String(MAIN_CONVERSATION)) return "Main";
+	if (id === String(MAIN_CONVERSATION)) return mainName(summaries);
 	const row = summaries.find((each) => String(each.id) === id);
-	if (row?.kind === "main") return "Main";
+	if (row?.kind === "main") return mainName(summaries);
 	return row?.agent?.name || row?.title || a.conversationTitle || "Another chat";
 }
 
@@ -77,6 +78,62 @@ export function askedByMain(approval: Approval): boolean {
 	if (a.kind === "agent") return true;
 	if (typeof a.agent?.name === "string" && a.agent.name) return false;
 	return String(a.conversationId ?? "") === String(MAIN_CONVERSATION);
+}
+
+/**
+ * Where the waiting cards show (Approvals.tsx): whole in a chat, above the composer; on any page that is not a chat
+ * (Settings, an agent's page, Today, Usage, Memory, a project's, Files, Artifacts) docked as one slim bar at the page's
+ * foot, whose Review takes the person to the chat that holds the card. `tab` is the view shown (store ui.tab; "agent" is
+ * the chat).
+ */
+export function docksCards(tab: string): boolean {
+	return tab !== "agent";
+}
+
+/**
+ * The cards a view shows: all of them, except on the New agent form opened from Main's proposal (#a/new?from=<card>),
+ * where that proposal is the form's own decision (its Create answers it) and is not shown again as a card or a bar.
+ * Other cards still show there.
+ */
+export function shownCards<T extends { id: string }>(cards: readonly T[], route: { kind: string; new?: boolean; from?: string }): T[] {
+	const form = route.kind === "agent-page" && route.new ? route.from : undefined;
+	return form === undefined ? [...cards] : cards.filter((card) => card.id !== form);
+}
+
+/** The chat that holds a card, where Review on the docked bar goes: the asking agent's, else the card's own, else Main's. */
+export function cardChat(approval: Approval): number {
+	const a = approval as Card & { agent?: { conversationId?: unknown } };
+	// A proposal's `agent` is the agent proposed, not who asks: Main's chat holds it.
+	if (a.kind !== "agent" && typeof a.agent?.conversationId === "number") return a.agent.conversationId;
+	const id = Number(a.conversationId);
+	return Number.isInteger(id) && id > 0 ? id : MAIN_CONVERSATION;
+}
+
+/**
+ * The docked bar's line for a card, in its header's words (ApprovalCards.tsx TurnHead) and what it waits for:
+ * "Your turn:" then "Inbox is waiting for your approval to send an email". A card the agent stopped waiting on holds no
+ * turn: no "Your turn", "Inbox stopped waiting". `more`: how many others wait besides it.
+ */
+export function waitLine(approval: Approval, summaries: readonly Summary[], more = 0): { turn: boolean; words: string } {
+	const a = approval as Card & { agent?: { name?: string }; edit?: { name?: string } };
+	const name = askerName(approval, summaries);
+	const also = more > 0 ? `, and ${more} more` : "";
+	if (approval.parkedAt) return { turn: false, words: `${name} stopped waiting${also}` };
+	const view = approvalView(a, summaries as Summary[]);
+	const lower = (what: string) => (what && !/^[A-Z]{2}/.test(what) ? what[0].toLowerCase() + what.slice(1) : what);
+	const what =
+		a.kind === "agent"
+			? a.edit
+				? `change ${a.edit.name ?? "an agent"}'s settings`
+				: `make a new agent${a.agent?.name ? `, ${a.agent.name}` : ""}`
+			: a.kind === "cloud-wake"
+				? "wake the cloud machine again"
+				: view
+					? view.wants
+					: a.ci
+						? `push to ${a.ci.repo}`
+						: lower(String(a.what ?? "").trim());
+	return { turn: true, words: `${name} is waiting for your approval${what ? ` to ${what}` : ""}${also}` };
 }
 
 /** Every card's choices, by its kind (Approvals.tsx Card picks the card the same way). */

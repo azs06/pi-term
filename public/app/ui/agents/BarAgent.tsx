@@ -6,12 +6,13 @@ import { agentsQuery } from "../../store/queries.ts";
 import type { FaceExpression } from "../common/faces.ts";
 import { Avatar } from "../common/Icon.tsx";
 import { agentRunState, faceExpression, waitingOnYou } from "../transcript/live.ts";
-import { openAgentMenu } from "./AgentMenu.tsx";
-import { useMainRun, useMainTile } from "./main.ts";
+import { openAgentMenu, openMainMenu } from "./AgentMenu.tsx";
+import { useMainName, useMainRun, useMainTile } from "./main.ts";
 
 /**
  * #bar-agent: the bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50"), which open its menu (its
- * sidebar row's ⋯ is the other way in); Main's otherwise. On an agent's chat its name is a button; Main's is a plain name.
+ * sidebar row's ⋯ is the other way in); Main's otherwise. On an agent's chat and Main's own its name is a button that
+ * opens its menu (Main's: Edit, its Profile); on another chat (a thread, a temporary chat) Main's is a plain name.
  */
 export function BarAgent() {
 	const tab = useTab();
@@ -25,13 +26,18 @@ export function BarAgent() {
 	const mainShown = useConv((c) => c.focusId === MAIN_CONVERSATION);
 	const mainTile = useMainTile();
 	const mainRun = useMainRun();
+	const mainName = useMainName();
+	// Main's own chat (not a thread with it): its name opens Main's menu, as an agent's does.
+	const mainMenu = tab === "agent" && !agent && mainShown;
+	const button = Boolean(agent) || mainMenu;
 	// The agent's name in the bar opens its menu, as its sidebar row's ⋯ does.
 	const open = (bar: HTMLElement) => {
 		if (shown?.agent) openAgentMenu({ id: shown.id, pinned: (shown as { pinned?: boolean }).pinned, agent: shown.agent as SummaryAgent }, bar.getBoundingClientRect());
+		else if (mainMenu) openMainMenu(bar.getBoundingClientRect());
 	};
 	const keys = (event: KeyboardEvent<HTMLSpanElement>) => {
 		if (event.key !== "Enter" && event.key !== " ") return;
-		if (!shown?.agent) return;
+		if (!button) return;
 		event.preventDefault();
 		open(event.currentTarget);
 	};
@@ -40,16 +46,16 @@ export function BarAgent() {
 			id="bar-agent"
 			className="bar-agent"
 			data-agent={agent ? "" : undefined}
-			role={agent ? "button" : undefined}
-			tabIndex={agent ? 0 : undefined}
-			aria-haspopup={agent ? "menu" : undefined}
-			title={agent ? "Settings, pause, delete" : undefined}
+			role={button ? "button" : undefined}
+			tabIndex={button ? 0 : undefined}
+			aria-haspopup={button ? "menu" : undefined}
+			title={agent ? "Settings, pause, delete" : mainMenu ? "Settings" : undefined}
 			onClick={(event) => open(event.currentTarget)}
 			onKeyDown={keys}
 		>
-			{agent ? <Avatar agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <Avatar agent={mainShown ? mainTile : { name: "Main" }} expression={faceExpression(mainRun)} id="bar-agent-avatar" />}
+			{agent ? <Avatar agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <Avatar agent={mainShown ? mainTile : { name: mainName }} expression={faceExpression(mainRun)} id="bar-agent-avatar" />}
 			<span className="bar-agent-text">
-				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : "Main"}</span>
+				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : mainName}</span>
 				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>
 					{line}
 				</span>

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, type MouseEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { groupChats, holdsChat, MAIN_CONVERSATION, previewText, relativeTime } from "../../state.js";
+import { groupChats, holdsChat, MAIN_CONVERSATION, mainLabel, previewText, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { goToChat } from "../../store/chat.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
@@ -184,7 +184,7 @@ const MainChatRow = memo(function MainChatRow({ current }: { current: boolean })
 				className="chat-link"
 				href="#agent"
 				aria-current={current ? "page" : undefined}
-				title="Main's own chat: it remembers across conversations"
+				title={`${mainLabel()}'s own chat: it remembers across conversations`}
 				onClick={(event) => {
 					event.preventDefault();
 					closeDrawer();

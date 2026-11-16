@@ -3,7 +3,7 @@
  * a page of its own: the setup checklist until it is signed in, then who uses it and how.
  */
 import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
-import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine } from "../../state.js";
+import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine, mainLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
 import { askToConfirm } from "../common/confirm.ts";
@@ -83,7 +83,7 @@ export function IntegrationsGroup() {
 				Built in
 			</h2>
 			<p id="integrations-intro" className="sheet-note" hidden={!view.intro}>
-				Ask Main things like “any new X mentions?”. Main uses what you add itself, or hands it to a scout if you choose one. What it reads makes the rest of that turn ask before anything goes out, and every post asks you first.
+				Ask {mainLabel()} things like “any new X mentions?”. {mainLabel()} uses what you add itself, or hands it to a scout if you choose one. What it reads makes the rest of that turn ask before anything goes out, and every post asks you first.
 			</p>
 			<p id="integrations-note" className="sheet-note connectors-warn" hidden={note === undefined}>
 				{note ?? ""}
@@ -289,8 +289,8 @@ function RemoveButton({ plugin }: { plugin: Plugin }) {
 /** What removing it does, and what stays. */
 function removeWords(plugin: Plugin): string {
 	return plugin.auth === "none" || !plugin.connected
-		? "Main and every agent stop using it. Its settings stay, for when you add it again."
-		: `pi-term signs out of ${plugin.label}, and Main and every agent stop using it. Its keys and settings stay, for when you add it again.`;
+		? `${mainLabel()} and every agent stop using it. Its settings stay, for when you add it again.`
+		: `pi-term signs out of ${plugin.label}, and ${mainLabel()} and every agent stop using it. Its keys and settings stay, for when you add it again.`;
 }
 
 /** Not added yet: what it would give an agent, and Add. Nothing of it reaches an agent until then. */
@@ -301,7 +301,7 @@ function Intro({ plugin }: { plugin: Plugin }) {
 			<div className="setting">
 				<span className="setting-text">
 					<span>Not added yet</span>
-					<small>{`It gives Main ${plugin.summary}. Nothing uses it until you add it; then Main uses it itself or hands it to a scout.${posts ? " Every post asks you first." : ""}`}</small>
+					<small>{`It gives ${mainLabel()} ${plugin.summary}. Nothing uses it until you add it; then ${mainLabel()} uses it itself or hands it to a scout.${posts ? " Every post asks you first." : ""}`}</small>
 				</span>
 				<AddButton plugin={plugin} />
 			</div>
@@ -589,7 +589,7 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 							className="danger"
 							confirm={{
 								title: plugin.auth === "oauth2" ? `Sign out of ${plugin.label}?` : `Disconnect ${plugin.label}?`,
-								body: `pi-term forgets ${as === "this account" ? "the account" : as}, and Main can't use ${plugin.label} until you ${plugin.auth === "oauth2" ? "sign in" : "connect"} again. Its keys and settings stay.`,
+								body: `pi-term forgets ${as === "this account" ? "the account" : as}, and ${mainLabel()} can't use ${plugin.label} until you ${plugin.auth === "oauth2" ? "sign in" : "connect"} again. Its keys and settings stay.`,
 								action: plugin.auth === "oauth2" ? "Sign out" : "Disconnect",
 							}}
 							run={() => api(`${path}/sign-out`, { method: "POST" })}
@@ -673,7 +673,7 @@ function UsedBy({ plugin, usedBy }: { plugin: Plugin; usedBy: NonNullable<Plugin
 							setBusy(false);
 						}}
 					>
-						{label}
+						{value === "main" ? mainLabel() : label}
 					</button>
 				))}
 			</div>

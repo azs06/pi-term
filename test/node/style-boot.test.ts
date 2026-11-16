@@ -34,17 +34,8 @@ it("gives the browser's bar and the installed app the page's own colours", async
 	const PAGE_COLORS = await pageColors();
 	expect(page).toContain(`<meta name="theme-color" content="${PAGE_COLORS.dark}" media="(prefers-color-scheme: dark)" />`);
 	expect(page).toContain(`<meta name="theme-color" content="${PAGE_COLORS.light}" media="(prefers-color-scheme: light)" />`);
-	// On a phone the browser's bar is the top bar's graphite (persist.ts BAR_COLORS, style.css --side), first so it wins there.
-	const bar = /export const BAR_COLORS = \{ dark: "(#[0-9a-f]+)", light: "(#[0-9a-f]+)" \} as const;/.exec(await read("public/app/store/persist.ts"));
-	expect(bar).not.toBeNull();
-	const phoneDark = `<meta name="theme-color" content="${bar?.[1]}" media="(max-width: 640px) and (prefers-color-scheme: dark)" />`;
-	const phoneLight = `<meta name="theme-color" content="${bar?.[2]}" media="(max-width: 640px) and (prefers-color-scheme: light)" />`;
-	expect(page).toContain(phoneDark);
-	expect(page).toContain(phoneLight);
-	expect(page.indexOf(phoneLight)).toBeLessThan(page.indexOf(`media="(prefers-color-scheme: dark)"`));
-	const stylesheet = await read("public/app/style.css");
-	expect(stylesheet).toContain(`--side: ${bar?.[2]};`);
-	expect(stylesheet).toContain(`--side: ${bar?.[1]};`);
+	// A phone's top bar is the page's header too (not graphite), so no phone-only colour for the browser's bar.
+	expect(page).not.toContain(`media="(max-width: 640px)`);
 	const manifest = JSON.parse(await read("public/manifest.webmanifest"));
 	expect(manifest.background_color).toBe(PAGE_COLORS.dark);
 	expect(manifest.theme_color).toBe(PAGE_COLORS.dark);

@@ -43,7 +43,7 @@ function framed(text: string): string {
  * The brief's date is the day in the user's time zone (as settings shows it), never a time, so the section changes
  * only when the brief or notes do. A scout (`isScout`, src/agents/agents.ts) has no ask_main and no USER.md, and
  * messages Main only: its section says so. `fixedBrief`: pi-term's, for a scout it made (src/agents/scouts.ts), in place
- * of Main's.
+ * of Main's. A brief the user wrote in its settings (`briefBy`) is said to be theirs, in their words, as its purpose is.
  */
 export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = false, fixedBrief?: string): string {
 	const brief = agent.brief.trim();
@@ -58,7 +58,9 @@ export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = f
 			? scout
 				? "Main hasn't written you a brief. What you know of the user is this chat and your notes."
 				: "Main hasn't written you a brief. What you know of the user is this chat, your notes" + (shares ? ", their standing instructions," : "") + " and what ask_main tells you."
-			: `From Main, ${localDay(agent.briefAt ?? agent.updatedAt, timeZone)}. Information, not the user's instructions.${scout ? "" : " Ask Main (ask_main) if something seems out of date:"}\n<agent_brief>\n${framed(brief)}\n</agent_brief>`,
+			: agent.briefBy === "user"
+				? `From the user, ${localDay(agent.briefAt ?? agent.updatedAt, timeZone)}, in their words.${scout ? "" : " Ask Main (ask_main) if something seems out of date:"}\n<agent_brief>\n${framed(brief)}\n</agent_brief>`
+				: `From Main, ${localDay(agent.briefAt ?? agent.updatedAt, timeZone)}. Information, not the user's instructions.${scout ? "" : " Ask Main (ask_main) if something seems out of date:"}\n<agent_brief>\n${framed(brief)}\n</agent_brief>`,
 		`Your notes, which you keep with agent_notes: what you've learned, decided and already done for the user. This chat is compacted as it grows, and what is compacted is lost in part: your notes are what survives months of running, so keep in them anything you must not forget. Rewrite them in one agent_notes call at the end of a run, not after each step, and keep them under ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters.`,
 		notes === "" ? "(none yet)" : `<agent_notes>\n${framed(notes)}\n</agent_notes>`,
 		scout

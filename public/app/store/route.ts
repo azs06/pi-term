@@ -11,7 +11,7 @@
  * (setLeaveGuard): every way out passes through here, and is asked first.
  */
 import { useMemo, useSyncExternalStore } from "react";
-import { focusHash, leavesPage, MAIN_CONVERSATION, parseRoute, projectHash, settingsHash } from "../state.js";
+import { agentPageHash, focusHash, leavesPage, MAIN_CONVERSATION, parseRoute, projectHash, settingsHash } from "../state.js";
 import { askToConfirm } from "../ui/common/confirm.ts";
 import { app, patch } from "./app.ts";
 import { openChat } from "./chat.ts";
@@ -34,8 +34,8 @@ export type ChatRoute =
 	| { kind: "thread" | "session"; id: number }
 	| { kind: "project"; id: string }
 	| { kind: "settings"; section: SettingsSection; plugin?: string; legacy?: boolean; fallback?: boolean }
-	| { kind: "agent-page"; id: string; edit: boolean; new?: undefined; from?: undefined }
-	| { kind: "agent-page"; new: true; from?: string; id?: undefined; edit?: undefined }
+	| { kind: "agent-page"; id: string; tab: "profile" | "configure"; main?: true; legacy?: true; new?: undefined; from?: undefined }
+	| { kind: "agent-page"; new: true; from?: string; id?: undefined; tab?: undefined; main?: undefined; legacy?: undefined }
 	| { kind: "view"; name: string }
 	| { kind: "page"; name: string; params: URLSearchParams }
 	| { kind: "unknown"; name: string };
@@ -338,6 +338,12 @@ export function applyRoute(event?: Event): void {
 	// or at a section it doesn't know: the URL says what is shown, in this entry's place.
 	if (chat.kind === "settings" && (chat.legacy || chat.fallback)) {
 		history.replaceState(history.state, "", here() + settingsHash(chat.section, chat.plugin));
+		told();
+		chat = parseRoute(location.hash, KNOWN) as ChatRoute;
+	}
+	// An agent's page at its old edit link (#a/<id>/edit, Main's /edit or /configure): its page, in this entry's place.
+	if (chat.kind === "agent-page" && chat.legacy) {
+		history.replaceState(history.state, "", here() + agentPageHash({ id: chat.id }));
 		told();
 		chat = parseRoute(location.hash, KNOWN) as ChatRoute;
 	}

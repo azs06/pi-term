@@ -17,18 +17,18 @@ import {
 } from "../../public/app/state.js";
 
 // An agent's approvals in the web app (docs/threads.md §18.7, PR 10; Main.dc.html, Phone.dc.html, Settings.dc.html):
-// the card that names the agent with Allow once / Always allow for it / Deny, settings' "Always allowed for this
+// the card that names the agent with Approve / Always allow for it / Deny, settings' "Always allowed for this
 // agent", the row's glyph, and the connectors it may use.
 
 const scoutRow = { id: 7, kind: "agent", title: "Reddit scout", agent: { id: "a1", name: "Reddit scout", avatar: "R", color: "orange" } };
 const card = (more: Record<string, unknown> = {}) => ({ id: "t1", what: "Use slack: post_message", detail: '{"channel":"#ideas"}', conversationId: "7", at: 1, agent: { id: "a1", name: "Reddit scout", conversationId: 7 }, ...more });
 
 describe("an agent's approval card", () => {
-	it("names the agent and offers Allow once, Always allow for it, and Deny, in the mockups' order", () => {
+	it("names the agent and offers Approve, Always allow for it, and Deny, in the mockups' order", () => {
 		const view = approvalView(card({ grant: { key: "mcp:slack:post_message", label: "Use slack: post_message" } }), [scoutRow]);
 		expect(view.agent).toMatchObject({ id: "a1", name: "Reddit scout", color: "orange" });
 		expect(view.wants).toBe("use slack: post_message");
-		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Allow once", "Always allow for Reddit scout", "Deny"]);
+		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Approve", "Always allow for Reddit scout", "Deny"]);
 		expect(view.buttons[1]).toMatchObject({ action: "always", title: expect.stringContaining("for Reddit scout only") });
 	});
 
@@ -69,10 +69,10 @@ describe("an integration's post card", () => {
 	};
 	const post = (more: Record<string, unknown> = {}) => card({ what: "Reply on X as @soikat", detail: "text: Thanks!\nreply_to: 11", plugin: "x", lead, ...more });
 
-	it("says what the agent wants as the post, and offers Allow once, Change it and Deny, never Always", () => {
+	it("says what the agent wants as the post, and offers Approve, Change it and Deny, never Always", () => {
 		const view = approvalView(post(), [scoutRow]);
 		expect(view.wants).toBe("reply on X as @soikat");
-		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Allow once", "Change it", "Deny"]);
+		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Approve", "Change it", "Deny"]);
 		expect(view.buttons[1]).toMatchObject({ action: "change", title: "Deny this, and say what to change in Reddit scout's chat" });
 	});
 

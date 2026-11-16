@@ -37,14 +37,16 @@ describe("agent faces", () => {
 		for (const [expression, key] of [["ready", "ready"], ["working", "working"], ["turn", "turn"], ["asleep", "paused"]] as const) {
 			expect(EXPRESSION_WORDS[expression]).toEqual({ state: STATE_WORDS[key].name, means: STATE_WORDS[key].means });
 		}
-		// Amber is only an agent waiting on you; ready has no dot, and the hollow ring covers every agent that can't run now.
+		// Amber is only an agent waiting on you; ready has no dot.
 		expect(STATE_WORDS.turn.means).toBe("An agent is waiting for your answer");
 		expect(STATE_TONE.ready).toBeUndefined();
 		expect(STATE_TONE.turn).toBe("turn");
-		// The hollow ring is called what the rows that wear it say: Paused (and Over today's limit, and a card the agent
-		// stopped waiting on), never a word no row uses.
-		expect(STATE_WORDS.paused).toEqual({ name: "Paused", means: "Paused, over today's limit, or stopped waiting" });
-		expect(LEGEND.map((key) => STATE_TONE[key])).toEqual(["turn", "working", "failed", "idle", undefined]);
+		// One mark, one meaning: the pause bars are Paused (you or Main paused it); the half-filled ring is Stopped (over
+		// today's limit, or a card its agent stopped waiting on), told apart by shape.
+		expect(STATE_WORDS.paused).toEqual({ name: "Paused", means: "You or Main paused it" });
+		expect(STATE_WORDS.stopped).toEqual({ name: "Stopped", means: "Over today's limit, or stopped waiting for you" });
+		expect(LEGEND.map((key) => STATE_TONE[key])).toEqual(["turn", "working", "failed", "idle", "stopped", undefined]);
+		expect(new Set(LEGEND.map((key) => STATE_TONE[key])).size).toBe(LEGEND.length);
 	});
 
 	it("wears a face only when it names one PiTerm draws, else the letter tile", () => {

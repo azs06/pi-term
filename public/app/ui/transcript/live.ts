@@ -1,7 +1,7 @@
 /*
  * What the chat's tail says while it is busy (ChatView's Working row).
  */
-import { holdsChat, MAIN_CONVERSATION } from "../../state.js";
+import { holdsChat, MAIN_CONVERSATION, mainLabel } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
 import type { FaceExpression } from "../common/faces.ts";
 
@@ -13,6 +13,23 @@ import type { FaceExpression } from "../common/faces.ts";
  */
 export function waitingOnYou(approvals: readonly Approval[], focusId: number, agentId?: string): boolean {
 	return approvals.some((approval) => holdsChat(approval, { id: focusId, agentId }));
+}
+
+/**
+ * Whether Main waits on you, as Main's row, its chat's header and its chat's live line say it: a card that holds its
+ * chat (waitingOnYou), or Main's proposal of an agent or of an agent's new settings (`kind: "agent"`), undecided and not
+ * parked. Display only: the proposal holds no task (state.js holdsChat leaves it out, so sending and the composer are
+ * unchanged), but it is a question Main waits on you for, and waiting on you outranks working.
+ */
+export function mainWaiting(approvals: readonly Approval[]): boolean {
+	return waitingOnYou(approvals, MAIN_CONVERSATION) || approvals.some((approval) => approval.kind === "agent" && approval.decision === undefined && !approval.parkedAt);
+}
+
+/** An empty chat's heading: who a message there goes to ("Message Main", "Message Reader"); a temporary chat says it isn't saved. */
+export function emptyTitle(kind: "main" | "temp" | "agent" | "thread", name: string | undefined): string {
+	if (kind === "agent") return `Message ${name || "this agent"}`;
+	if (kind === "temp") return `Message ${mainLabel()}, not saved`;
+	return `Message ${mainLabel()}`;
 }
 
 /**
@@ -54,27 +71,27 @@ export function rowRun(row: { busy?: boolean; state?: string; agent?: { lastRun?
 
 /**
  * Main's run, the one rule every place Main shows reads (its sidebar row, its chat's header and empty screen, the "@"
- * list): waiting on you while a card holds its chat, else working while it runs. `busy`: its chat's own, while it is the
+ * list): waiting on you while a card holds its chat or its proposal waits (mainWaiting), else working while it runs. `busy`: its chat's own, while it is the
  * chat shown (its events are ahead of the rows); else its row's in the `summaries` frame.
  */
 export function mainRun(summaries: readonly { id: number; busy?: boolean }[], approvals: readonly Approval[], busy?: boolean): RunState | undefined {
-	return runState({ waiting: waitingOnYou(approvals, MAIN_CONVERSATION), busy: busy ?? summaries.find((row) => row.id === MAIN_CONVERSATION)?.busy === true });
+	return runState({ waiting: mainWaiting(approvals), busy: busy ?? summaries.find((row) => row.id === MAIN_CONVERSATION)?.busy === true });
 }
 
 /** A run's words on an agent's row: RUN_WORDS, and "Paused by Main" for one Main paused. */
 export function runWords(run: RunState | undefined, pausedReason?: string): string | undefined {
-	return run === "paused" && pausedReason === "main" ? "Paused by Main" : run && RUN_WORDS[run];
+	return run === "paused" && pausedReason === "main" ? `Paused by ${mainLabel()}` : run && RUN_WORDS[run];
 }
 
 /** Each state in words, beside its dot. */
 export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
 
-/** Each state's dot: amber for your turn, green for working, red for failed, a hollow ring for an agent that can't run now. */
-export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "idle", failed: "failed" };
+/** Each state's dot: amber for your turn, green for working, red for failed, the pause bars for paused, the half-filled ring for an agent over today's limit. */
+export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "stopped" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "stopped", failed: "failed" };
 
 /**
  * Each state's face (common/faces.ts), for an agent that wears one: working looks at its work, waiting on you looks up,
- * paused or over today's limit (the hollow ring: it can't run now) has its eyes closed. A failed run, or no state at all,
+ * paused or over today's limit (the pause bars or the half-filled ring: it can't run now) has its eyes closed. A failed run, or no state at all,
  * looks at you: the red dot and its words say it failed.
  */
 export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "ready" };

@@ -6,9 +6,10 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { AGENT_BRIEF_CHARS, AGENT_NOTES_CHARS, BRIEF_ASK_MS, NOTES_CHANGED } from "../src/agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_NOTES_CHARS, BRIEF_ASK_MS, BRIEF_CHANGED, NOTES_CHANGED } from "../src/agents/agents.ts";
 import { agentsExtension } from "../src/agents/extension.ts";
 import { agentProfileText, askMainDeadlineKey, askMainLimits, memoryReaderExtension } from "../src/agents/profile.ts";
+import { scoutKey } from "../src/agents/scouts.ts";
 import { localDay } from "../src/jobs/schedule.ts";
 import { FORGOTTEN, forgetShown, needle } from "../src/memory/erase.ts";
 import { memoryExtension, mergeSystemMessages } from "../src/memory/extension.ts";
@@ -280,6 +281,67 @@ describe("the brief from Main", () => {
 		expect((await call(stub, `/agents/nobody/brief`, "POST", {})).status).toBe(404);
 		// Asked for on a create only.
 		expect((await call(stub, `/agents/${agentId}`, "PATCH", { briefFromMain: true })).status).toBe(400);
+	});
+
+	it("is written by the user in its settings (PATCH brief): stored dated as Main's is, said to be theirs, checked as Main's is", async () => {
+		const stub = agent("memory-brief-user");
+		const made = await make(stub);
+		await inside(stub, (instance) => instance.agents.setBrief(made.id, "From Main."));
+		expect(await record(stub, made.id)).toMatchObject({ brief: "From Main.", briefBy: "main" });
+
+		// Over the limit, refused in the server's words, and the brief stays; at it, fine.
+		const long = await call(stub, `/agents/${made.id}`, "PATCH", { brief: "x".repeat(AGENT_BRIEF_CHARS + 1) });
+		expect(long).toMatchObject({ status: 400, body: { error: `a brief can be at most ${AGENT_BRIEF_CHARS} characters` } });
+		expect((await record(stub, made.id)).brief).toBe("From Main.");
+		// Started from a brief Main has replaced since: refused, Main's stays.
+		const stale = await call(stub, `/agents/${made.id}`, "PATCH", { brief: "Mine.", briefBefore: "Older." });
+		expect(stale).toMatchObject({ status: 400, body: { error: BRIEF_CHANGED } });
+
+		// With the name in the same save: both stored, the brief the user's, dated now.
+		const before = Date.now();
+		const saved = await call(stub, `/agents/${made.id}`, "PATCH", { name: "Idea scout", brief: "  Mine: skip crypto.  ", briefBefore: "From Main." });
+		expect(saved.status).toBe(200);
+		expect(saved.body).toMatchObject({ name: "Idea scout", brief: "Mine: skip crypto.", briefBy: "user" });
+		expect(saved.body.briefAt).toBeGreaterThanOrEqual(before - 1);
+		// The same text again doesn't date it again; a save without it leaves it.
+		const again = await call(stub, `/agents/${made.id}`, "PATCH", { brief: "Mine: skip crypto." });
+		expect(again.body.briefAt).toBe(saved.body.briefAt);
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { purpose: "Find SaaS ideas" })).body).toMatchObject({ brief: "Mine: skip crypto.", briefBy: "user" });
+
+		// What the agent receives: the user's brief, said to be theirs, dated by their day.
+		let profile = "";
+		faux.setResponses([
+			async (context) => {
+				profile = seen(context).sections.agent_profile;
+				return fauxAssistantMessage("Hi.");
+			},
+		]);
+		await ask(stub, made.conversationId, "hello");
+		const day = localDay(saved.body.briefAt, "Asia/Dhaka");
+		expect(profile).toContain(`From the user, ${day}, in their words. Ask Main (ask_main) if something seems out of date:\n<agent_brief>\nMine: skip crypto.\n</agent_brief>`);
+		expect(profile).not.toContain("From Main");
+
+		// Cleared, it is none: no date, no author.
+		const cleared = (await call(stub, `/agents/${made.id}`, "PATCH", { brief: "" })).body;
+		expect(cleared.brief).toBe("");
+		expect(cleared.briefAt).toBeUndefined();
+		expect(cleared.briefBy).toBeUndefined();
+		// Main's set_brief later is Main's again.
+		await inside(stub, (instance) => instance.setBrief(made.id, "Main's newer."));
+		expect(await record(stub, made.id)).toMatchObject({ brief: "Main's newer.", briefBy: "main" });
+
+		// A new agent: a brief typed is the user's, and Main isn't asked as well.
+		expect((await call(stub, "/agents", "POST", { ...scout, name: "Both", brief: "Mine.", briefFromMain: true })).status).toBe(400);
+		const typed = await make(stub, { name: "Typed", brief: " Lisbon in May. " });
+		expect(await record(stub, typed.id)).toMatchObject({ brief: "Lisbon in May.", briefBy: "user" });
+
+		// One of pi-term's scouts has pi-term's brief: the user's is refused, and nothing of that save is stored.
+		await inside(stub, (_instance, state) => state.storage.kv.put(scoutKey(), typed.id));
+		const refused = await call(stub, `/agents/${typed.id}`, "PATCH", { name: "Renamed scout", brief: "Mine." });
+		expect(refused).toMatchObject({ status: 400, body: { error: "Typed's brief is pi-term's: it follows the integrations it has" } });
+		expect((await record(stub, typed.id)).name).toBe("Typed");
+		// Its other settings still save.
+		expect((await call(stub, `/agents/${typed.id}`, "PATCH", { name: "Renamed scout" })).status).toBe(200);
 	});
 
 	it("dates the brief by the user's day, not UTC's", () => {

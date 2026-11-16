@@ -43,7 +43,7 @@ it("puts the newer form of an old integrations link, or General for a section it
 });
 
 it("shows an agent's page in the chat's place, and leaves it for a view", () => {
-	replaceUrl("#a/a92ce/edit");
+	replaceUrl("#a/a92ce/configure");
 	applyRoute();
 	expect(app.getState().ui.tab).toBe("agent-page");
 	showTab("today");
@@ -66,14 +66,14 @@ it("goes Back to the page behind when it is the one asked for, else replaces thi
 });
 
 it("asks before a way off a page with unsaved edits, puts the page back, and goes on once discarded", () => {
-	replaceUrl("#a/a92ce/edit");
+	replaceUrl("#a/a92ce/configure");
 	applyRoute();
 	let dirty = true;
 	let discarded = 0;
-	setLeaveGuard({ at: "a/a92ce/edit", unsaved: () => (dirty ? "its name" : undefined), discard: () => ((dirty = false), discarded++) });
+	setLeaveGuard({ at: "a/a92ce", unsaved: () => (dirty ? "its name" : undefined), discard: () => ((dirty = false), discarded++) });
 	// A sidebar row (a view, replaced in this entry's place).
 	showTab("today");
-	expect(location.hash).toBe("#a/a92ce/edit");
+	expect(location.hash).toBe("#a/a92ce/configure");
 	expect(app.getState().ui.tab).toBe("agent-page");
 	const ask = confirming.getState().ask;
 	expect(ask?.title).toBe("Discard your changes?");
@@ -82,7 +82,7 @@ it("asks before a way off a page with unsaved edits, puts the page back, and goe
 	expect(ask?.keep).toBe("Keep editing");
 	// Keep editing: nothing moves.
 	dismissConfirm();
-	expect(location.hash).toBe("#a/a92ce/edit");
+	expect(location.hash).toBe("#a/a92ce/configure");
 	// Again, then Discard: where it was going.
 	showTab("today");
 	void confirmNow();
@@ -94,41 +94,48 @@ it("asks before a way off a page with unsaved edits, puts the page back, and goe
 it("keeps the entry behind when the browser's Back is refused, and goes there once discarded", async () => {
 	replaceUrl("#today");
 	applyRoute();
-	goTo("#a/a92ce");
-	await settle();
-	goTo("#a/a92ce/edit");
+	goTo("#a/a92ce/configure");
 	await settle();
 	let dirty = true;
-	setLeaveGuard({ at: "a/a92ce/edit", unsaved: () => (dirty ? "its name" : undefined), discard: () => (dirty = false) });
-	// The browser's Back, then Keep editing: the edit is back on its own entry, and the summary's is still behind it.
+	setLeaveGuard({ at: "a/a92ce", unsaved: () => (dirty ? "its name" : undefined), discard: () => (dirty = false) });
+	// Its other tab is the same page: no asking.
+	replaceUrl("#a/a92ce");
+	expect(confirming.getState().ask).toBeUndefined();
+	replaceUrl("#a/a92ce/configure");
+	// The browser's Back, then Keep editing: the page is back on its own entry, and Today is still behind it.
 	history.back();
 	await settle();
-	expect(location.hash).toBe("#a/a92ce/edit");
+	expect(location.hash).toBe("#a/a92ce/configure");
 	expect(confirming.getState().ask?.title).toBe("Discard your changes?");
 	dismissConfirm();
-	expect(entryBehind()).toBe("#a/a92ce");
-	// Back again, then Discard: the summary, with Today still behind it.
-	history.back();
-	await settle();
-	expect(location.hash).toBe("#a/a92ce/edit");
-	void confirmNow();
-	await settle();
-	expect(location.hash).toBe("#a/a92ce");
 	expect(entryBehind()).toBe("#today");
+	// Back again, then Discard: Today.
 	history.back();
+	await settle();
+	expect(location.hash).toBe("#a/a92ce/configure");
+	void confirmNow();
 	await settle();
 	expect(location.hash).toBe("#today");
 });
 
-it("lets a page drawn over it, and a way off with nothing typed, through without asking", () => {
+it("puts an agent's page in the place of its old edit link (Main's too), with no entry of its own", () => {
 	replaceUrl("#a/a92ce/edit");
 	applyRoute();
-	setLeaveGuard({ at: "a/a92ce/edit", unsaved: () => "its name", discard: () => {} });
+	expect(location.hash).toBe("#a/a92ce");
+	replaceUrl("#a/main/configure");
+	applyRoute();
+	expect(location.hash).toBe("#a/main");
+});
+
+it("lets a page drawn over it, and a way off with nothing typed, through without asking", () => {
+	replaceUrl("#a/a92ce/configure");
+	applyRoute();
+	setLeaveGuard({ at: "a/a92ce", unsaved: () => "its name", discard: () => {} });
 	replaceUrl("#diff?repo=a&path=b");
 	expect(location.hash).toBe("#diff?repo=a&path=b");
 	expect(confirming.getState().ask).toBeUndefined();
-	replaceUrl("#a/a92ce/edit");
-	setLeaveGuard({ at: "a/a92ce/edit", unsaved: () => undefined, discard: () => {} });
+	replaceUrl("#a/a92ce/configure");
+	setLeaveGuard({ at: "a/a92ce", unsaved: () => undefined, discard: () => {} });
 	showTab("today");
 	expect(location.hash).toBe("#today");
 	expect(confirming.getState().ask).toBeUndefined();
@@ -147,8 +154,8 @@ it("closes a page opened from its link over Settings back onto Settings' section
 // Last: installRouter's listeners stay.
 it("asks the browser before a reload or close with unsaved edits, and not without", () => {
 	installRouter();
-	replaceUrl("#a/a92ce/edit");
-	setLeaveGuard({ at: "a/a92ce/edit", unsaved: () => "its tools", discard: () => {} });
+	replaceUrl("#a/a92ce/configure");
+	setLeaveGuard({ at: "a/a92ce", unsaved: () => "its tools", discard: () => {} });
 	const asked = new Event("beforeunload", { cancelable: true });
 	dispatchEvent(asked);
 	expect(asked.defaultPrevented).toBe(true);

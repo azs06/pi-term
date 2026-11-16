@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { AGENT_DRAFT_TTL_MS, AgentDrafts, narrows } from "../src/agents/drafts.ts";
 import { readChat } from "../src/agents/extension.ts";
+import { agentProfileText } from "../src/agents/profile.ts";
 import { BACKGROUND_REPORT_PREFIX } from "../src/helpers/background.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import { entryToMessages } from "../src/memory/log.ts";
@@ -296,6 +297,63 @@ describe("propose_agent", () => {
 		expect(await cards(stub)).toEqual([]);
 	});
 
+	it("takes a brief the user changed in the form as theirs, and one emptied there as none", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-propose-brief"));
+		const proposal = { name: "Trip helper", avatar: "T", purpose: "Plan trips", model: { provider: "faux", modelId: "chat" }, extensions: ["web"] };
+		const changed = await inside(stub, (instance) => instance.proposeAgent(proposal, "Lisbon in May.", "main:call-1"));
+		const made = await call(stub, `/agents/drafts/${changed.code}`, "POST", { decision: "approve", agent: { ...proposal, brief: "Lisbon, 10-16 May." } });
+		expect(made.body.agent).toMatchObject({ brief: "Lisbon, 10-16 May.", briefBy: "user", createdBy: "main" });
+		const emptied = await inside(stub, (instance) => instance.proposeAgent({ ...proposal, name: "Other" }, "Nothing yet.", "main:call-2"));
+		const none = await call(stub, `/agents/drafts/${emptied.code}`, "POST", { decision: "approve", agent: { ...proposal, name: "Other", brief: "" } });
+		expect(none.body.agent.brief).toBe("");
+		expect(none.body.agent.briefAt).toBeUndefined();
+	});
+
+	it("keeps Main's brief Main's when its card went before Create: sent back unchanged it is never the user's", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-propose-gone"));
+		const proposal = { name: "Trip helper", avatar: "T", purpose: "Plan trips", model: { provider: "faux", modelId: "chat" }, extensions: ["web"] };
+		const draft = await inside(stub, (instance) => instance.proposeAgent(proposal, "Lisbon in May.", "main:call-1"));
+		// The card answered elsewhere (here: rejected), then the form's Create as a plain create, brief untouched.
+		expect((await call(stub, `/agents/drafts/${draft.code}`, "POST", { decision: "reject" })).status).toBe(200);
+		// A client that says so: Main's.
+		const said = await call(stub, "/agents", "POST", { ...proposal, name: "Trip helper", brief: "Lisbon in May.", briefBy: "main" });
+		expect(said.body).toMatchObject({ brief: "Lisbon in May.", briefBy: "main" });
+		// A client that doesn't (an older one): the server knows Main wrote it, for a proposal it still keeps.
+		const stale = await call(stub, "/agents", "POST", { ...proposal, name: "Trip helper two", brief: " Lisbon in May. " });
+		expect(stale.body).toMatchObject({ brief: "Lisbon in May.", briefBy: "main" });
+		// Changed by the user: theirs.
+		const changed = await call(stub, "/agents", "POST", { ...proposal, name: "Trip helper three", brief: "Lisbon, 10-16 May." });
+		expect(changed.body).toMatchObject({ brief: "Lisbon, 10-16 May.", briefBy: "user" });
+		// A client can say text is Main's, never the user's; and only with a brief.
+		expect((await call(stub, "/agents", "POST", { ...proposal, name: "Nope", brief: "x", briefBy: "user" })).body.error).toBe('briefBy can only be "main": a brief sent without it is yours');
+		expect((await call(stub, "/agents", "POST", { ...proposal, name: "Nope", briefBy: "main" })).body.error).toBe("briefBy goes with a brief");
+		// What the agent is told: Main's framing, not the user's words.
+		const told = await inside(stub, (instance) => agentProfileText(instance.agents.get(stale.body.id), "UTC"));
+		expect(told).toContain("From Main,");
+		expect(told).not.toContain("in their words");
+	});
+
+	it("never carries a brief in a proposed edit, and an edit's same brief or one Main wrote stays Main's", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-edit-brief"));
+		const made = await make(stub);
+		const results: string[] = [];
+		mainCalls([{ action: "propose_edit", agentId: made.id, purpose: "Find fares", brief: "Sneaked in." }], results);
+		await ask(stub, undefined, "change its purpose");
+		const [card] = await cards(stub);
+		expect(card.edit?.after).not.toHaveProperty("brief");
+		const draft = await inside(stub, (instance) => instance.drafts.find(card.code));
+		expect(draft.changes).not.toHaveProperty("brief");
+		// Main's brief, PATCHed back unchanged (a stale form): not dated again, still Main's.
+		await inside(stub, (instance) => instance.agents.setBrief(made.id, "Main's words."));
+		const before = await record(stub, made.id);
+		const same = await call(stub, `/agents/${made.id}`, "PATCH", { brief: "Main's words." });
+		expect(same.body).toMatchObject({ brief: "Main's words.", briefBy: "main", briefAt: before.briefAt });
+		// Said to be Main's (the safe direction): Main's.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { brief: "Other words of Main's.", briefBy: "main" })).body.briefBy).toBe("main");
+		// Typed by the user: theirs.
+		expect((await call(stub, `/agents/${made.id}`, "PATCH", { brief: "Mine." })).body.briefBy).toBe("user");
+	});
+
 	it("takes the form's fields from Edit in place of Main's, and Reject drops the card", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-propose-edit"));
 		const results: string[] = [];
@@ -311,7 +369,8 @@ describe("propose_agent", () => {
 		const [trip, other] = await cards(stub);
 		const edited = await call(stub, `/agents/drafts/${trip.code}`, "POST", { decision: "approve", agent: { ...trip.agent, name: "Lisbon planner", briefFromMain: true } });
 		expect(edited.status).toBe(200);
-		expect(edited.body.agent).toMatchObject({ name: "Lisbon planner", brief: "Lisbon in May.", createdBy: "main" });
+		// Main's brief sent back as it was stays Main's.
+		expect(edited.body.agent).toMatchObject({ name: "Lisbon planner", brief: "Lisbon in May.", briefBy: "main", createdBy: "main" });
 		// The brief came with the proposal: Main isn't asked again.
 		expect(edited.body.agent.briefAskedAt).toBeUndefined();
 		expect((await call(stub, `/agents/drafts/${other.code}`, "POST", { decision: "reject" })).body).toEqual({ rejected: true });

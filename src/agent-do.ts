@@ -34,7 +34,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
-import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
@@ -468,7 +468,7 @@ function machineExtension(
 			? undefined
 			: defineTool({
 					name: "cloud_machine",
-					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). pi-term tries one start a run by itself; once a start has failed, pi-term stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they say "Not now", unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
+					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). pi-term tries one start a run by itself; once a start has failed, pi-term stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
 					parameters: Type.Object({ action: Type.Union([Type.Literal("status"), Type.Literal("start")], { description: "status: report only; start: wake it (after a failed start, ask the user to) and wait" }) }),
 					replay: "safe",
 					async execute(args, api, context) {
@@ -1983,15 +1983,26 @@ export class AgentDO extends DurableObject<Env> {
 				if (conversation.id !== ROOT_CONVERSATION_ID) this.clients.broadcastConversations();
 				return Response.json({ model: agent.model, thinkingLevel: agent.thinkingLevel });
 			}
-			// Main's own settings (it has no agent record): `PATCH /main {face?}`, the face it wears (null or "" for its letter).
+			// Main's own settings (it has no agent record): `PATCH /main {name?, face?, avatar?}`, the name the app calls it by
+			// (null, "" or "Main" for Main; not another agent's), the face it wears (null or "" for its tile), and the letters
+			// or emoji on its tile (as an agent's avatar; null or "" for its name's letter). All or none.
 			if (url.pathname === "/main") {
 				if (request.method !== "PATCH") return Response.json({ error: "not found" }, { status: 404 });
-				const body = (await request.json().catch(() => undefined)) as { face?: unknown } | undefined;
+				const body = (await request.json().catch(() => undefined)) as { name?: unknown; face?: unknown; avatar?: unknown } | undefined;
 				if (body === null || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "expected an object" }, { status: 400 });
-				const unknown = Object.keys(body).filter((key) => key !== "face");
+				const unknown = Object.keys(body).filter((key) => key !== "face" && key !== "name" && key !== "avatar");
 				if (unknown.length > 0) return Response.json({ error: `Main has no setting ${unknown.join(", ")}` }, { status: 400 });
 				try {
-					this.conversations.setMainFace(body.face);
+					// In turn with agents' creates and edits (`oneAgentWrite`): an agent being made with this name is stored
+					// before the name is checked here, and one made after sees it, so Main and an agent never share a name.
+					await this.oneAgentWrite(async () => {
+						// The face and tile checked before anything is stored: a refused one leaves the rest as it was.
+						faceInput(body.face, undefined);
+						if (body.avatar !== undefined && body.avatar !== null) avatarOf(body.avatar);
+						this.conversations.setMainName(body.name, (name) => this.agents.nameTaken(name));
+						this.conversations.setMainAvatar(body.avatar);
+						this.conversations.setMainFace(body.face);
+					});
 				} catch (error) {
 					if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: 400 });
 					throw error;
@@ -2269,8 +2280,9 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
 	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
-	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, requestId?}` makes one, `PATCH /agents/<id>` edits one (any of
-	 * those fields but `briefFromMain`, `notes`, and `paused`; a limit of null is none), `POST /agents/<id>/brief
+	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, brief?, requestId?}` makes one, `PATCH /agents/<id>` edits one
+	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
+	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
 	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), `GET /agents/<id>/grants` lists its standing
 	 * grants and `DELETE /agents/<id>/grants?kind=<kind>` revokes one, and `DELETE /agents/<id>` deletes one with all it set.
 	 */
@@ -2630,7 +2642,7 @@ export class AgentDO extends DurableObject<Env> {
 				? ["", "It has integrations: it reads what other people wrote, and what it searches for is sent out. Leave out of the brief anything private it doesn't need for what it's for."]
 				: []),
 			...(record.shareUserMd && !this.agentScout(record) ? [] : ["", "The user doesn't share their standing instructions (USER.md) with this agent: leave out of the brief their general preferences and anything else you know only from USER.md."]),
-			...(again ? ["", `Its brief now, from ${localDay(record.briefAt ?? record.updatedAt, this.reminders.timeZone)}, to replace:`, tag("agent_brief", record.brief)] : []),
+			...(again ? ["", `Its brief now, ${record.briefBy === "user" ? "which the user wrote, " : ""}from ${localDay(record.briefAt ?? record.updatedAt, this.reminders.timeZone)}, to replace:`, tag("agent_brief", record.brief)] : []),
 			...(notes === ""
 				? []
 				: [
@@ -2665,11 +2677,11 @@ export class AgentDO extends DurableObject<Env> {
 		await this.submitted(this.root.id);
 	}
 
-	/** Main's `set_brief`: stored, dated, and the request it answers done. */
-	private setBrief(agentId: string, brief: string): void {
+	/** Main's `set_brief` (or, `by` the user, their edit's brief): stored, dated, and the request it answers done. */
+	private setBrief(agentId: string, brief: string, by: "main" | "user" = "main"): void {
 		// One of pi-term's scouts has pi-term's brief: Main writes none for it (src/agents/scouts.ts).
 		if (this.hostScoutOf(agentId) !== undefined) throw new AgentInputError(`${this.agents.live(agentId)?.name ?? agentId}'s brief is pi-term's, from the integrations it has: put what it needs for a request in your message instead.`);
-		this.agents.setBrief(agentId, brief);
+		this.agents.setBrief(agentId, brief, by);
 		this.ctx.storage.kv.delete(briefAskedKey(agentId));
 		this.clients.broadcastSummaries();
 	}
@@ -2966,7 +2978,7 @@ export class AgentDO extends DurableObject<Env> {
 			const plugins = own !== undefined ? [own] : (this.plugins?.addedIds() ?? []).filter((id) => this.integrationUse(id) === "shared" && this.plugins!.ready(id));
 			const label = this.plugins!.plugin(pluginId)!.displayName;
 			const input: AgentInput = {
-				name: freeName(own === undefined ? SCOUT_NAME : ownScoutName(label), (name) => this.agents.nameTaken(name)),
+				name: freeName(own === undefined ? SCOUT_NAME : ownScoutName(label), (name) => this.agents.nameTaken(name) || this.conversations.mainName()?.toLowerCase() === name.toLowerCase()),
 				avatar: own === undefined ? SCOUT_AVATAR : scoutAvatar(label),
 				color: nextAgentColor(this.agents.list().map((agent) => agent.color)),
 				purpose: scoutPurpose(plugins.map((id) => this.plugins!.plugin(id)!.displayName)),
@@ -3245,7 +3257,8 @@ export class AgentDO extends DurableObject<Env> {
 			held: except !== undefined && this.agentScout(this.agents.get(except)),
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
-			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()),
+			// Main's name too, once the user has given it one: an agent can't take it.
+			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()) || this.conversations.mainName()?.toLowerCase() === name.toLowerCase(),
 			gateProblem: (gate: Gate, extensions: readonly string[], schedule: Schedule) => gateProblem(gate, this.github, { plugins: this.plugins, schedule, agent: extensions }),
 			scheduleOf: (agentId: string) => this.scheduleOf(agentId),
 		};
@@ -3302,8 +3315,14 @@ export class AgentDO extends DurableObject<Env> {
 				if (this.scout(record.extensions)) this.ctx.storage.kv.put(agentScoutKey(record.conversationId), true);
 				// Its schedule, confirmed as it is made: the form, or the card the user approved, is the approval (§18.2).
 				due = this.storeSchedule(id, record.name, fields.schedule);
-				// Main's proposal came with its brief: dated as it is made, as a set_brief would be.
-				if (from.brief !== undefined && from.brief.trim() !== "") this.agents.setBrief(id, from.brief.trim());
+				// Its brief, dated as it is made, as a set_brief would be: Main's proposal's, or one from the form. Main's text
+				// stays Main's however it arrives: the proposal's own, sent back unchanged (its card answered, or gone and the
+				// form sent as a plain create), said to be Main's by the client (`briefByMain`), or matching a brief Main
+				// wrote for a proposal still kept. Only text the user changed or wrote is the user's. Emptied, there is none.
+				const proposed = from.brief?.trim() ?? "";
+				const brief = fields.brief ?? proposed;
+				const mains = fields.brief === undefined || fields.brief === proposed || fields.briefByMain === true || this.drafts.mainWrote(brief);
+				if (brief !== "") this.agents.setBrief(id, brief, mains ? "main" : "user");
 				if (requestId !== undefined) this.agents.rememberRequest(requestId, id);
 				// pi-term's scout, kept as it is made: a restart never leaves one that isn't known as pi-term's.
 				from.stored?.(record);
@@ -3337,10 +3356,16 @@ export class AgentDO extends DurableObject<Env> {
 		const current = this.agents.live(id);
 		if (current === undefined) throw new AgentInputError("unknown agent");
 		const fields = checkAgent(input, this.agentChoices(id), current);
+		// Its brief, only when it changed (a save of the same text doesn't date it again); never one of pi-term's scouts'.
+		const brief = fields.brief !== undefined && fields.brief !== current.brief.trim() ? fields.brief : undefined;
+		if (brief !== undefined && this.hostScoutOf(id) !== undefined) throw new AgentInputError(`${current.name}'s brief is pi-term's: it follows the integrations it has`);
 		await this.scoutTurnCheck(current, fields.extensions);
 		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
 		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
 		const record = this.agents.update(id, fields);
+		// The user's brief with it, stored as Main's set_brief stores one (dated now, its request to Main done); text the
+		// client says is Main's, or that Main wrote for a proposal still kept, stays Main's.
+		if (brief !== undefined) this.setBrief(id, brief, fields.briefByMain === true || this.drafts.mainWrote(brief) ? "main" : "user");
 		// Its schedule in the same step: replaced or removed (§18.6), its title following a rename.
 		const due = this.storeSchedule(id, record.name, fields.schedule);
 		if (record.name !== current.name) this.jobs.retitleAgent(id, record.name);
@@ -3358,9 +3383,9 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Run a create, edit or agent chat's `configure` after those before it: making a conversation can wait on more than
-	 * storage, and two creates with one name would otherwise both pass the check before either is stored. One refused
-	 * doesn't stop the next.
+	 * Run a create, edit, agent chat's `configure` or Main's rename (PATCH /main) after those before it: making a
+	 * conversation can wait on more than storage, and two creates with one name (or a create and Main's new name) would
+	 * otherwise both pass the check before either is stored. One refused doesn't stop the next.
 	 */
 	private oneAgentWrite<T>(write: () => Promise<T>): Promise<T> {
 		const done = this.agentWrites.then(write);
@@ -3486,7 +3511,12 @@ export class AgentDO extends DurableObject<Env> {
 	private async configureChat(conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string }): Promise<void> {
 		const configure = () => conversation.configure({ model: change.model, thinkingLevel: change.thinkingLevel as never }, context);
 		const agentId = this.conversations.agentOf(conversation.id);
-		if (agentId === undefined) return await configure();
+		if (agentId === undefined) {
+			await configure();
+			// Main's row carries its model (its page shows it): every open app is sent the rows again.
+			if (conversation.id === ROOT_CONVERSATION_ID) this.clients.broadcastSummaries();
+			return;
+		}
 		await this.oneAgentWrite(async () => {
 			const record = this.agents.live(agentId);
 			if (record !== undefined) checkAgent({ model: change.model, thinkingLevel: change.thinkingLevel }, this.agentChoices(record.id), record);
@@ -4551,9 +4581,9 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * cloud_machine start once a start has failed: the machine is started again only when the user approves, on a
 	 * "cloud-wake" card (the user's decision: the agent asks rather than tries again). One card at a time, whichever
-	 * chat asks: a second request waits on the card already there. Wake it: one start; once ready, the mark is cleared
+	 * chat asks: a second request waits on the card already there. Approve (wake it): one start; once ready, the mark is cleared
 	 * (readyCloud) and this run goes back to the machine if it needs it. A start that fails renews the mark with its
-	 * reason, and nothing tries again until the agent asks again (a new card). Not now: nothing starts. A scheduled job
+	 * reason, and nothing tries again until the agent asks again (a new card). Deny: nothing starts. A scheduled job
 	 * can't ask; an unanswered card parks as other approvals do, and approving it later has the agent ask again, which
 	 * goes through once (Approvals' resume).
 	 */
@@ -4589,7 +4619,7 @@ export class AgentDO extends DurableObject<Env> {
 			{ kind: "cloud-wake", digest, wake: { at: mark.at, reason: mark.reason } },
 		);
 		if (answer === "denied") {
-			return { text: `The user chose not to wake the cloud machine now ("Not now"): nothing was started, and pi-term still does not use it.${where} Carry on without it, and don't ask again unless the user asks.`, isError: true };
+			return { text: `The user denied waking the cloud machine now ("Deny"): nothing was started, and pi-term still does not use it.${where} Carry on without it, and don't ask again unless the user asks.`, isError: true };
 		}
 		if (answer === "timed-out") {
 			const minutes = Math.round(approvalTiming.waitMs / 60_000);
@@ -4597,7 +4627,7 @@ export class AgentDO extends DurableObject<Env> {
 				? { text: `No answer from the user within ${minutes} min, so the cloud machine was not started. The request still waits in the app: if they approve it later, you'll be told to call cloud_machine with action "start" again. Tell the user, then stop; don't ask again.`, isError: true }
 				: { text: `No answer from the user within ${minutes} min, so the cloud machine was not started. Tell them it's waiting for their OK.`, isError: true };
 		}
-		// Wake it: one start (shared with any other chat that waited on the card). An approval whose start was made already
+		// Approve (wake it): one start (shared with any other chat that waited on the card). An approval whose start was made already
 		// (a rerun of this call, or a chat that waited on the card and came to it late) joins that start, or hears how it went.
 		// A late approval's rerun is the parked card's decision, so both calls spend the parked card's one start: the rerun's
 		// record names it (id and `at`), and its spend is kept while either record is, the parked card's pruned first or not (listed

@@ -12,6 +12,7 @@ export function ChatDeleteDialog() {
 			className="token chat-delete"
 			aria-labelledby="chat-delete-title"
 			open={open}
+			closeOnBackdrop
 			onClose={(answer) => {
 				// The chat the dialog was opened for; its words stay in it as it goes.
 				const asked = deleting.getState().chat;

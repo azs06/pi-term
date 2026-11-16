@@ -4,7 +4,7 @@
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useApp, useConv, useTranscriptItem } from "../../store/hooks.ts";
 import type {
@@ -459,7 +459,7 @@ function Ask({ item }: { item: AskItem }) {
 			<details className="ask-card">
 				<summary>
 					<Icon path={CHEVRON_RIGHT} size={14} />
-					<span className="ask-question">{`Asked Main: ${item.question}`}</span>
+					<span className="ask-question">{`Asked ${mainLabel()}: ${item.question}`}</span>
 					<span className="ask-state">{`· ${askState(item)}`}</span>
 				</summary>
 				{/* The reader answers in Markdown, as any reply does: rendered (and sanitized) like one. */}

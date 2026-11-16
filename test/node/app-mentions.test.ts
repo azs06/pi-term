@@ -22,7 +22,7 @@ describe("an agent's row in the picker", () => {
 		const owl = { id: "owl", name: "Night owl", avatar: "", face: "moggy", paused: true };
 		expect(agentCandidate(owl, "paused")).toMatchObject({ label: "Night owl", detail: "Paused", tone: "idle", expression: "asleep", tile: { name: "Night owl", face: "moggy" }, mention: { kind: "agent", id: "owl", label: "Night owl" } });
 		expect(agentCandidate({ ...owl, pausedReason: "main" }, "paused").detail).toBe("Paused by Main");
-		expect(agentCandidate({ id: "trip", name: "Trip planner", avatar: "", color: "orange", paused: false }, "over")).toMatchObject({ detail: "Over today's limit", tone: "idle", expression: "asleep" });
+		expect(agentCandidate({ id: "trip", name: "Trip planner", avatar: "", color: "orange", paused: false }, "over")).toMatchObject({ detail: "Over today's limit", tone: "stopped", expression: "asleep" });
 		expect(agentCandidate({ id: "scout", name: "Scout", avatar: "", face: "fox", paused: false }, "working")).toMatchObject({ detail: "Working", tone: "working", expression: "working" });
 		expect(agentCandidate({ id: "inbox", name: "Inbox", avatar: "", face: "boo", paused: false }, "waiting")).toMatchObject({ detail: "Waiting for your approval", tone: "turn", expression: "turn" });
 		expect(agentCandidate({ id: "price", name: "Price watch", avatar: "", color: "teal", paused: false }, "failed")).toMatchObject({ detail: "Last run failed", tone: "failed" });

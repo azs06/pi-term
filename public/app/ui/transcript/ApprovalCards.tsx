@@ -5,7 +5,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION } from "../../state.js";
+import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION, mainLabel } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { openNewAgent } from "../agents/sheet.ts";
 import { composeIn } from "../../store/chat.ts";
@@ -15,8 +15,7 @@ import { useConv } from "../../store/hooks.ts";
 import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import type { Approval, Tile } from "../../store/types.ts";
 import { useMainTile } from "../agents/main.ts";
-import { faceOf } from "../common/faces.ts";
-import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
+import { Avatar, Icon, IconButton, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
 import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
@@ -212,7 +211,7 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 							{view ? (
 								<>
 									{/* A face is in the header already, beside who is asking: once is enough. */}
-									{!faceOf(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
+									{!pictureTile(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
 									<b>{view.agent.name}</b>
 									{` wants to ${view.wants}`}
 								</>
@@ -260,9 +259,9 @@ export function TurnHead({ approval, who, tile, place }: { approval: Approval; w
 	const words = approval.parkedAt ? `${name ?? "The agent"} stopped waiting` : name ? `Your turn: ${name} is waiting for your approval` : "Your turn: waiting for your approval";
 	return (
 		<header className="turn-head">
-			<StatusDot tone={approval.parkedAt ? "idle" : "turn"} />
+			<StatusDot tone={approval.parkedAt ? "stopped" : "turn"} />
 			{/* The asking agent's face (Main's too), when it wears one: looking up at you while it waits, at you once it stopped. */}
-			{faceOf(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
+			{pictureTile(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
 			<span className="turn-words">{words}</span>
 			{place && <span className="turn-place">{place}</span>}
 		</header>
@@ -400,7 +399,7 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 					))}
 				</div>
 			)}
-			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Wake it picks the task up again.</p> : null}
+			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
 			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
@@ -457,7 +456,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 			if ((error as ApiError).status === 404) setGone(true);
 			else {
 				setBusy(false);
-				toast("error", `Couldn't answer Main's proposal: ${(error as Error).message ?? error}`);
+				toast("error", `Couldn't answer ${mainLabel()}'s proposal: ${(error as Error).message ?? error}`);
 			}
 		}
 	};
@@ -503,7 +502,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 					))}
 				</div>
 				<details className="agent-proposal-brief">
-					<summary>Brief from Main (what it will know)</summary>
+					<summary>{`Brief from ${mainLabel()} (what it will know)`}</summary>
 					<p>{shown.brief ?? ""}</p>
 				</details>
 			</>
@@ -523,7 +522,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 			<div className="approval-body approval-room agent-proposal-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
 				{grid}
 			</div>
-			{/* The approval cards' one row (approvalActions.ts): Reject, Edit for a new agent, Approve at the right end. */}
+			{/* The approval cards' one row (approvalActions.ts): Deny, Edit for a new agent, Approve at the right end. */}
 			<CardFoot room={room}>
 				{proposalActions(approval).map((choice) => (
 					<ChoiceButton

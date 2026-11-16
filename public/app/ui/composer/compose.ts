@@ -3,7 +3,7 @@
  * draft from the store when it runs (a file uploading lands in the draft it was added to, by key), and the + button
  * and the file pickers through refs the components set.
  */
-import { sizeLabel, tagLine } from "../../state.js";
+import { mainLabel, sizeLabel, tagLine } from "../../state.js";
 import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { focusComposer } from "../../lib/focus.ts";
 import { toast } from "../../lib/toast.ts";
@@ -23,9 +23,9 @@ import { keptMentions } from "./mentions.ts";
 export function composerPlaceholder({ busy, waiting, temporary, agentTitle, main }: { busy: boolean; waiting: boolean; temporary: boolean; agentTitle?: string; main: boolean }): string {
 	if (busy && waiting) return "Steer or queue for after your answer";
 	if (busy) return "Steer this task or queue a follow-up";
-	if (temporary) return "Message Main (temporary)";
+	if (temporary) return `Message ${mainLabel()} (temporary)`;
 	if (agentTitle) return `Message ${agentTitle}`;
-	return main ? "Message Main" : "Ask anything";
+	return main ? `Message ${mainLabel()}` : "Ask anything";
 }
 
 /* Photos to send with the next message, shrunk in the browser so a phone photo is a few hundred KB, not several MB. */

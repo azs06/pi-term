@@ -17,7 +17,8 @@ import { qk, queryClient } from "../../store/queries.ts";
 import { applyRoute, goBack, goTo, replaceUrl, type SettingsSection, takeOpener } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
-import { LEGEND, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
+import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
+import { useMainName } from "../agents/main.ts";
 import { StatusDot } from "../common/Icon.tsx";
 import { AlertsSection } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
@@ -27,7 +28,6 @@ import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
 import { DeploySection } from "./Deploys.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
-import { MainFaceSection } from "./MainFace.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
 import { SECTION_NAMES, useSettingsAt } from "./where.ts";
 
@@ -55,6 +55,7 @@ const heading = () => document.getElementById("view-title");
 export function SettingsPage() {
 	const shown = useTab() === "settings";
 	const { section, plugin: shownPlugin } = useSettingsAt();
+	const main = useMainName();
 	const theme = useApp((s) => s.prefs.theme);
 	/** A wider screen picks a section in the header (the token sits on General); a phone, from the Agent rows. */
 	const twoPanes = useMediaQuery(MEDIA.twoPanes);
@@ -230,8 +231,6 @@ export function SettingsPage() {
 							</div>
 						</section>
 					)}
-					{/* Main has no agent page of its own: its face is picked here, with the same section an agent's has. */}
-					<MainFaceSection />
 					<ExperimentalSection />
 					{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
 					<section data-page="general" aria-labelledby="dots-title">
@@ -247,7 +246,7 @@ export function SettingsPage() {
 									<li key={key}>
 										{tone ? <StatusDot tone={tone} /> : <span className="dot-legend-none" aria-hidden="true"></span>}
 										<span className="dot-legend-name">{STATE_WORDS[key].name}</span>
-										<small>{STATE_WORDS[key].means}</small>
+										<small>{key === "paused" ? pausedMeans(main) : STATE_WORDS[key].means}</small>
 									</li>
 								);
 							})}

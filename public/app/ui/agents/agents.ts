@@ -2,7 +2,7 @@
  * ---------- Dedicated agents (docs/threads.md §18.8) ----------
  * Each agent is a row under Main, as a messenger lists its conversations: its tile, name, the last thing said and when,
  * a count of replies not yet seen, and a small glyph while it waits on an approval, is paused or is over today's limit.
- * Its chat has its tile, name and day in the bar, which open its menu (Pin, Mark as unread, Edit profile, Pause or
+ * Its chat has its tile, name and day in the bar, which open its menu (Pin, Mark as unread, Edit, Pause or
  * Resume, Delete), and the model pill.
  * This file holds what the rows, the bar, the menu and the sheet share: the records as GET /agents has them (TanStack
  * Query's cache, store/queries.ts agentsQuery), and marking a chat unread. The sheet and what changes an agent are sheet.ts's.
@@ -49,6 +49,8 @@ export type Agent = AgentRecord & {
 	gate?: unknown;
 	brief?: string;
 	briefAt?: number;
+	/** Who wrote the brief: Main, or the user in its edit. */
+	briefBy?: "main" | "user";
 	briefAskedAt?: number;
 	/** One of pi-term's scouts (src/agents/scouts.ts): its brief is pi-term's, not Main's. */
 	fixedBrief?: string;

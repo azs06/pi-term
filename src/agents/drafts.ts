@@ -118,6 +118,15 @@ export class AgentDrafts {
 		return drafts.sort((a, b) => a.at - b.at);
 	}
 
+	/**
+	 * Whether `brief` (trimmed) is the brief Main wrote for one of its proposed agents still kept, answered or not (an
+	 * expired or answered one is kept a day more): text Main wrote, never the user's own words.
+	 */
+	mainWrote(brief: string): boolean {
+		const text = brief.trim();
+		return text !== "" && this.all().some((draft) => draft.kind === "create" && draft.brief.trim() === text);
+	}
+
 	/** The drafts still waiting, oldest first. */
 	list(): AgentDraft[] {
 		return this.all().filter((draft) => draft.decided === undefined);

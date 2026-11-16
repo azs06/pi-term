@@ -1,5 +1,5 @@
 import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
-import { avatarText } from "../../state.js";
+import { avatarText, emojiAvatar } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
 import type { DotTone } from "./dots.ts";
 import { type FaceExpression, type FaceId, faceInner, faceOf } from "./faces.ts";
@@ -35,8 +35,8 @@ export function BrandMark({ className = "brand-mark" }: { className?: string }) 
 }
 
 /**
- * The status dot (style.css .status-dot): amber for your turn, green while an agent works, red for failed, a hollow ring
- * for paused or asleep. Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign.
+ * The status dot (style.css .status-dot): amber for your turn, green while an agent works, red for failed, two upright bars
+ * for paused, a half-filled ring for stopped. Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign.
  */
 export type { DotTone };
 export function StatusDot({ tone, className = "status-dot" }: { tone: DotTone; className?: string }) {
@@ -57,6 +57,14 @@ export function IconButton({ label, path, className = "", ref, ...rest }: { labe
  * its avatar (or its name's first letter) on its colour (app.js paintAvatar). Decorative either way: its name and its
  * state in words beside the dot say who and how it is, and a face never moves.
  */
+/**
+ * Whether a tile is a picture (the face it wears, or an emoji on its tile) rather than letters: a picture shows where a
+ * face does beyond its own row (a wide screen's chat header, the empty chat, an approval card's header), letters don't.
+ */
+export function pictureTile(tile: { face?: unknown; avatar?: unknown } | undefined): boolean {
+	return faceOf(tile) !== undefined || emojiAvatar(tile?.avatar) !== undefined;
+}
+
 export function Avatar({ agent, expression = "ready", className = "agent-avatar", ...rest }: { agent: Tile | undefined; expression?: FaceExpression; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
 	const face = faceOf(agent);
 	if (face) {
@@ -67,7 +75,7 @@ export function Avatar({ agent, expression = "ready", className = "agent-avatar"
 		);
 	}
 	return (
-		<span className={className} aria-hidden="true" data-color={agent?.color || undefined} {...rest}>
+		<span className={className} aria-hidden="true" data-color={agent?.color || undefined} data-emoji={emojiAvatar(agent?.avatar) ? "" : undefined} {...rest}>
 			{avatarText(agent)}
 		</span>
 	);

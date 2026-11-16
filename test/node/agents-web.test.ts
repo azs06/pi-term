@@ -12,7 +12,7 @@ import {
 	agentRunsLine,
 	agentState,
 	agentStatusLine,
-	agentTodayLine,
+	agentToday,
 	avatarText,
 	emptyState,
 	inSightOf,
@@ -115,8 +115,8 @@ describe("an agent's bar and composer", () => {
 	});
 
 	it("puts runs beside spend in settings, each with or without a limit", () => {
-		expect(agentTodayLine(agent("a", { today: day(0.12, 4) }))).toBe("$0.12 of $0.50 · 4 of 24 runs");
-		expect(agentTodayLine(agent("a", { dailyUsd: null, runsPerDay: null, today: day(1.2, 1) }))).toBe("$1.20 · no limit · 1 run · no limit");
+		expect(agentToday(agent("a", { today: day(0.12, 4) }))).toEqual({ spent: "$0.12 of $0.50", runs: "4 of 24" });
+		expect(agentToday(agent("a", { dailyUsd: null, runsPerDay: null, today: day(1.2, 1) }))).toEqual({ spent: "$1.20, no limit", runs: "1 run, no limit" });
 	});
 
 	it("tells the user an agent over its limit, or paused, runs only when they send", () => {

@@ -332,8 +332,10 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	if (total.calls > 0 && report.sources.length > 1) {
 		// Tokens only where every source has them (older ledgers count calls and cost only): one column, one measure.
 		const sourceTokens = byTokens && report.sources.every((s) => s.input !== undefined);
-		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : usd(s.cost)]);
-		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "Spent", true]], rows)));
+		// The models' table's columns (style.css .page-table), so Calls, Tokens and Spent stand where they stand there; a
+		// source has no price a call or share of its own, and its one measure goes under its own head.
+		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : "", "", sourceTokens ? "" : usd(s.cost), ""]);
+		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "", true], ["", true, true], [sourceTokens ? "" : "Spent", true], ["", true, true]], rows)));
 	}
 	if (report.since !== null) {
 		const when = new Date(report.since);

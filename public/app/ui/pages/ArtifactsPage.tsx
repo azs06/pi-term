@@ -1,4 +1,5 @@
 /* Artifacts: the apps the agent built and the files it shared (src/gallery.ts), counted in the sidebar, all on a page. */
+import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
 import { memo, type ReactNode, useEffect, useState } from "react";
 import { delimiterFor, parseCsv } from "../../lib/csv.ts";
@@ -69,7 +70,7 @@ export function ArtifactsPage() {
 					))}
 			</div>
 			<div id="artifacts-empty" className="page-empty" hidden={artifacts.length > 0}>
-				<p>Pages and small apps Main builds for you, and files it shares, are kept here, each with a link to open or share.</p>
+				<p>Pages and small apps {mainLabel()} builds for you, and files it shares, are kept here, each with a link to open or share.</p>
 				<button type="button" className="ghost" onClick={() => askMain("Make me a page that ")}>
 					Ask for a page
 				</button>

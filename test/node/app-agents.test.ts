@@ -4,7 +4,7 @@ import { commit, flush, receive } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import { dropRecord, markAgentUnread, putRecord } from "../../public/app/ui/agents/agents.ts";
 import { heldUnread } from "../../public/app/store/unread.ts";
-import { answerDelete, change, closeSheet, confirmAgentDelete, discardSheetEdits, openAgentSheet, pauseAgent, sheetStore, sheetUnsaved, startAgentEdit, submitSheet } from "../../public/app/ui/agents/sheet.ts";
+import { answerDelete, change, closeSheet, confirmAgentDelete, discardSheetEdits, openAgentSheet, pauseAgent, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
 type Call = { path: string; method: string; body?: unknown };
 let calls: Call[] = [];
@@ -45,7 +45,7 @@ it("keeps a record the server gave in the list, and none before the list loaded"
 it("opens New agent with its defaults, loading what is offered first, and checks before sending", async () => {
 	answers["GET /agents"] = () => ({ body: list([]) });
 	const opening = openAgentSheet({ mode: "new" });
-	expect(sheetStore.getState().sheet).toMatchObject({ mode: "new", busy: true, limits: false });
+	expect(sheetStore.getState().sheet).toMatchObject({ mode: "new", busy: true });
 	expect(sheetStore.getState().sheet?.fields.extensions).toEqual(["web"]);
 	// Its tile starts plain (ink, as Main's): a colour is the person's to pick.
 	expect(sheetStore.getState().sheet?.fields.color).toBe("");
@@ -58,7 +58,7 @@ it("opens New agent with its defaults, loading what is offered first, and checks
 	expect(calls.filter((c) => c.method === "POST")).toEqual([]);
 });
 
-it("shows a refusal by its field, and opens the limits for one about them", async () => {
+it("shows a refusal by its field, and asks to focus it", async () => {
 	queryClient.setQueryData(agentsQuery.queryKey, list([]) as never);
 	await openAgentSheet({ mode: "new" });
 	const { key } = sheetStore.getState().sheet!;
@@ -67,7 +67,7 @@ it("shows a refusal by its field, and opens the limits for one about them", asyn
 	await submitSheet();
 	const sheet = sheetStore.getState().sheet!;
 	expect(sheet.busy).toBe(false);
-	expect(sheet.limits).toBe(true);
+	expect(sheet.focus?.selector).toBe("[aria-invalid='true']");
 	expect(sheet.errors).toEqual({ dailyUsd: "DailyUsd must be at most 5." });
 	expect(calls.at(-1)?.body).toMatchObject({ name: "Scout", requestId: sheet.requestId });
 });
@@ -79,7 +79,7 @@ it("opens settings on the cached record, and a late answer leaves a newer sheet 
 	answers["GET /agents/x"] = () => ({ body: record("x", { name: "Fresh" }) });
 	answers["GET /agents/x/grants"] = () => ({ body: { grants: [] } });
 	const first = openAgentSheet({ mode: "settings", agentId: "x" });
-	expect(sheetStore.getState().sheet).toMatchObject({ mode: "settings", busy: true, editing: false });
+	expect(sheetStore.getState().sheet).toMatchObject({ mode: "settings", busy: true });
 	expect(sheetStore.getState().sheet?.record?.name).toBe("X");
 	closeSheet();
 	await openAgentSheet({ mode: "new" });
@@ -116,18 +116,11 @@ it("knows what leaving its page would lose, and drops it when the person leaves 
 	answers["GET /agents/x/grants"] = () => ({ body: { grants: [] } });
 	await openAgentSheet({ mode: "settings", agentId: "x" });
 	const { key } = sheetStore.getState().sheet!;
-	// Its settings, shown: nothing typed.
+	// Its page, opened: nothing typed.
 	expect(sheetUnsaved()).toBeUndefined();
-	// Its notes being rewritten count.
-	change(key, { notesEditing: { text: "mine", before: "" } });
-	expect(sheetUnsaved()).toBe("its notes");
-	discardSheetEdits();
-	expect(sheetUnsaved()).toBeUndefined();
-	// Edited: the fields against those the edit started from.
-	startAgentEdit(key);
-	expect(sheetUnsaved()).toBeUndefined();
-	change(key, (s) => ({ fields: { ...s.fields, name: "Renamed", extensions: ["web", "github"] } }));
-	expect(sheetUnsaved()).toBe("its name and its tools");
+	// Typed: the fields against those it was opened with, on both tabs (its name on Profile, its brief on Configure).
+	change(key, (s) => ({ fields: { ...s.fields, name: "Renamed", brief: "Mine.", notes: "Also mine.", extensions: ["web", "github"] } }));
+	expect(sheetUnsaved()).toBe("its name, its brief, its notes and its tools");
 	discardSheetEdits();
 	expect(sheetUnsaved()).toBeUndefined();
 	expect(sheetStore.getState().sheet?.fields.name).toBe("X");

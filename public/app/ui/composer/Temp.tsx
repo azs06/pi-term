@@ -4,7 +4,7 @@
  * dashed pill and composer, listed nowhere, kept out of memory. What it does is store/chat.ts's (startTemp, leaveTemp, keepTemp…); these
  * draw it: the toggle, the banner under the bar, and the dialog leaving one with messages asks.
  */
-import { keepReady } from "../../state.js";
+import { keepReady, mainLabel } from "../../state.js";
 import { answerTempLeave, toggleTemp } from "../../store/chat.ts";
 import { useApp, useConnected, useConv } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
@@ -38,7 +38,7 @@ export function TempBanner() {
 	const on = useConv((c) => c.focus.kind === "temp");
 	return (
 		<div id="temp-banner" className="temp-banner" hidden={!on}>
-			<span className="temp-pill"><svg className="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d={TEMP_ICON} /></svg>Temporary chat with Main</span>
+			<span className="temp-pill"><svg className="icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d={TEMP_ICON} /></svg>Temporary chat with {mainLabel()}</span>
 			<span className="temp-note">Not saved and not remembered. Ends when you leave.</span>
 		</div>
 	);
@@ -55,10 +55,10 @@ export function TempEndDialog() {
 	// Keep it as a chat, while offered: pressed only with the server there to answer (state.js keepReady), else why not.
 	const ready = keepReady({ keep: offered, connected });
 	return (
-		<Dialog id="temp-end" className="token chat-delete temp-end" aria-labelledby="temp-end-title" open={asked !== undefined} onClose={answerTempLeave}>
+		<Dialog id="temp-end" className="token chat-delete temp-end" aria-labelledby="temp-end-title" open={asked !== undefined} onClose={answerTempLeave} closeOnBackdrop>
 			<form method="dialog">
 				<p id="temp-end-title" className="token-title">End this temporary chat?</p>
-				<p>It will be deleted. Nothing from it is saved to your chats or added to Main's memory.</p>
+				<p>It will be deleted. Nothing from it is saved to your chats or added to {mainLabel()}'s memory.</p>
 				<div className="chat-delete-actions">
 					<button type="submit" value="cancel" className="ghost">Cancel</button>
 					<button type="submit" value="keep" id="temp-end-keep" className="ghost" hidden={!offered} disabled={offered && !ready.enabled}>Keep it as a chat</button>

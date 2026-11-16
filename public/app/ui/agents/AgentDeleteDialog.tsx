@@ -6,7 +6,7 @@ import { answerDelete, sheetStore } from "./sheet.ts";
 export function AgentDeleteDialog() {
 	const deleting = useStore(sheetStore, (s) => s.deleting);
 	return (
-		<Dialog id="agent-delete" className="token chat-delete" aria-labelledby="agent-delete-title" open={deleting !== undefined} onClose={(answer) => void answerDelete(answer)}>
+		<Dialog id="agent-delete" className="token chat-delete" aria-labelledby="agent-delete-title" open={deleting !== undefined} onClose={(answer) => void answerDelete(answer)} closeOnBackdrop>
 			<form method="dialog">
 				<p id="agent-delete-title" className="token-title">
 					{deleting ? `Delete ${deleting.name}?` : ""}

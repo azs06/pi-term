@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MAIN_CONVERSATION, type SummaryAgent } from "../../state.js";
+import { MAIN_CONVERSATION, mainLabel, type SummaryAgent } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
 import { setDraftText } from "../../store/chat.ts";
@@ -8,11 +8,10 @@ import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { useChatFace } from "../agents/BarAgent.tsx";
 import { useMainRun, useMainTile } from "../agents/main.ts";
-import { faceOf } from "../common/faces.ts";
-import { Avatar, BrandMark, StatusDot } from "../common/Icon.tsx";
+import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
-import { faceExpression, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
+import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -80,9 +79,12 @@ function Working() {
 	);
 }
 
-/** The chat shown's run (live.ts runState): waiting on you, working, or nothing while idle. */
+/**
+ * The chat shown's run (live.ts runState): waiting on you, working, or nothing while idle. Main's chat also waits on
+ * you while its proposal card does (live.ts mainWaiting), so nothing says "Working" beside it.
+ */
 function useRun(): RunState | undefined {
-	return useConv((c) => runState({ waiting: waitingOnYou(c.approvals, c.focusId, c.focus.agentId), busy: c.busy }));
+	return useConv((c) => runState({ waiting: c.focusId === MAIN_CONVERSATION ? mainWaiting(c.approvals) : waitingOnYou(c.approvals, c.focusId, c.focus.agentId), busy: c.busy }));
 }
 
 /**
@@ -218,12 +220,12 @@ function Empty() {
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
 			{/* Main's empty chat carries PiTerm's mark (the first thing a new install shows), or the face Main wears instead:
 			    one figure over the words, never both. */}
-			{kind === "main" && (faceOf(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
-			{kind === "agent" && faceOf(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
-			{/* Nothing is running and nothing is asked: the user's turn, in words alone. Amber means an agent waits on an
-			    answer (dots.ts), so a chat that is merely ready has no dot. */}
+			{kind === "main" && (pictureTile(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
+			{kind === "agent" && pictureTile(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
+			{/* Who a message here goes to, plainly (live.ts emptyTitle). "Your turn" means only that an agent waits on your
+			    answer (dots.ts), and a chat that is merely ready has no dot. */}
 			<p id="empty-title" className="empty-title">
-				Your turn
+				{emptyTitle(kind, agent?.name ?? title)}
 			</p>
 			{/* What "temporary" honestly means (docs/threads.md §7): kept out of memory, the chat list and search; its words are
 			    in storage until the next sweep, about a day at most. */}
@@ -232,8 +234,8 @@ function Empty() {
 					{
 						main: "Ask anything. Your agent keeps working after you close this tab, and its tools run on your Mac while it's awake.",
 						thread: "A new chat starts fresh: it has your instructions and skills, not the main chat's memory.",
-						temp: "Nothing said here goes into Main's memory, your chats or search. Once it ends, it's deleted from storage within about a day.",
-						agent: "Its own ongoing chat: it has your instructions and skills, not Main's memory, and runs on its own model and tools.",
+						temp: `Nothing said here goes into ${mainLabel()}'s memory, your chats or search. Once it ends, it's deleted from storage within about a day.`,
+						agent: `Its own ongoing chat: it has your instructions and skills, not ${mainLabel()}'s memory, and runs on its own model and tools.`,
 					}[kind]
 				}
 			</p>

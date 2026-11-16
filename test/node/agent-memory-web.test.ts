@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
 	agentTextFolds,
 	agentBriefHead,
-	agentNotesConflict,
-	agentTodayLine,
+	agentTextConflict,
+	agentToday,
 	askBody,
 	briefRequestTitle,
 	dollars,
@@ -13,7 +13,7 @@ import {
 	previewText,
 	agentChanges,
 	agentFormFields,
-	agentNotesPayload,
+	textCount,
 	agentPayload,
 	askState,
 	briefRequestFor,
@@ -42,26 +42,67 @@ describe("the brief from Main on the form", () => {
 		expect(body).not.toHaveProperty("briefFromMain");
 		expect(agentChanges(record, body)).toEqual({ name: "Scout 2" });
 	});
+
+	it("sends a brief typed on the New agent form, and then doesn't ask Main for one", () => {
+		const fields = { ...agentFormFields(undefined), name: "Scout", purpose: "p", model: "faux/chat", extensions: ["web"] };
+		expect(fields.brief).toBe("");
+		expect(fields).not.toHaveProperty("notes");
+		expect(agentPayload(fields).body).not.toHaveProperty("brief");
+		expect(agentPayload({ ...fields, brief: "  Lisbon in May.  " }).body).toMatchObject({ brief: "Lisbon in May.", briefFromMain: false });
+	});
+
+	it("has Main's proposal's brief to edit, sent as it is (emptied, none)", () => {
+		const fields = { ...agentFormFields({ name: "Scout", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], dailyUsd: 0.5, runsPerDay: 24, brief: "From Main." }) };
+		expect(fields.brief).toBe("From Main.");
+		expect(fields).not.toHaveProperty("notes");
+		expect(fields).not.toHaveProperty("briefFromMain");
+		expect(agentPayload(fields).body.brief).toBe("From Main.");
+		expect(agentPayload({ ...fields, brief: "" }).body.brief).toBe("");
+	});
 });
 
 describe("settings' Brief and Notes", () => {
-	it("dates the brief, says when Main is asked, and says there is none", () => {
+	it("says who set the brief and when (only the date from a server that doesn't say who), and when Main is asked", () => {
 		const at = Date.UTC(2026, 9, 18, 12);
-		expect(agentBriefHead({ ...record, brief: "Ruled out crypto.", briefAt: at })).toEqual({ title: `Brief from Main · ${new Date(at).toLocaleDateString([], { month: "short", day: "numeric" })}`, asked: false });
-		expect(agentBriefHead({ ...record, brief: "", briefAskedAt: at })).toEqual({ title: "Brief from Main", asked: true });
-		expect(agentBriefHead(record)).toEqual({ title: "Brief from Main", asked: false });
+		const day = new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
+		expect(agentBriefHead({ ...record, brief: "Ruled out crypto.", briefAt: at, briefBy: "main" })).toEqual({ line: `From Main · ${day}`, asked: false });
+		expect(agentBriefHead({ ...record, brief: "Ruled out crypto.", briefAt: at, briefBy: "user" })).toEqual({ line: `Edited by you · ${day}`, asked: false });
+		expect(agentBriefHead({ ...record, brief: "Ruled out crypto.", briefAt: at })).toEqual({ line: day, asked: false });
+		expect(agentBriefHead({ ...record, brief: "", briefAskedAt: at })).toEqual({ asked: true });
+		expect(agentBriefHead(record)).toEqual({ asked: false });
 	});
 
-	it("checks the notes as the server does: trimmed, at most 8,000 characters, with the notes the edit started from", () => {
-		expect(agentNotesPayload("  Skip crypto.  ", "Old.")).toEqual({ body: { notes: "Skip crypto.", notesBefore: "Old." } });
-		expect(agentNotesPayload("x".repeat(8000), "")).toEqual({ body: { notes: "x".repeat(8000), notesBefore: "" } });
-		expect(agentNotesPayload("x".repeat(8001), "").error).toMatch(/At most 8,000 characters/);
-		expect(agentNotesPayload("", "Old.")).toEqual({ body: { notes: "", notesBefore: "Old." } });
+	it("edits the brief and notes in the one form: checked as the server does, trimmed, sent only when changed from where the edit started", () => {
+		const stored = { ...record, brief: "Old brief.", notes: "Old notes.\n" };
+		const fields = agentFormFields(stored);
+		expect(fields).toMatchObject({ brief: "Old brief.", notes: "Old notes.\n" });
+		// Untouched (the stored notes untrimmed): nothing sent.
+		expect(agentChanges(stored, agentPayload(fields).body, fields)).toEqual({});
+		const typed = { ...fields, brief: " New brief. ", notes: "New notes." };
+		expect(agentChanges(stored, agentPayload(typed).body, fields)).toEqual({ brief: "New brief.", briefBefore: "Old brief.", notes: "New notes.", notesBefore: "Old notes.\n" });
+		// Main set a new brief while the edit was open (the record read again): an untouched brief isn't sent back over it.
+		expect(agentChanges({ ...stored, brief: "Main's newer." }, agentPayload(fields).body, fields)).toEqual({});
+		expect(agentPayload({ ...fields, brief: "x".repeat(4001) }).errors.brief).toBe("At most 4,000 characters.");
+		expect(agentPayload({ ...fields, notes: "x".repeat(8001) }).errors.notes).toBe("At most 8,000 characters.");
+		expect(agentPayload({ ...fields, brief: "x".repeat(4000) }).body.brief).toHaveLength(4000);
 	});
 
-	it("knows a save refused because the agent wrote new notes meanwhile (src/agents/agents.ts NOTES_CHANGED)", () => {
-		expect(agentNotesConflict(new Error("its notes changed since you opened them"))).toBe(true);
-		expect(agentNotesConflict(new Error("notes can be at most 8000 characters"))).toBe(false);
+	it("has no brief to write for one of pi-term's scouts", () => {
+		const fields = agentFormFields({ ...record, brief: "", fixedBrief: "pi-term's." });
+		expect(fields).not.toHaveProperty("brief");
+		expect(agentPayload(fields).body).not.toHaveProperty("brief");
+	});
+
+	it("counts a long text only near its limit or over it", () => {
+		expect(textCount("x".repeat(3599), 4000)).toBeUndefined();
+		expect(textCount("x".repeat(3600), 4000)).toEqual({ text: "3,600 of 4,000 characters", over: false });
+		expect(textCount("x".repeat(4001), 4000)).toEqual({ text: "4,001 of 4,000 characters", over: true });
+	});
+
+	it("knows a save refused because the brief or notes changed meanwhile (src/agents/agents.ts BRIEF_CHANGED, NOTES_CHANGED)", () => {
+		expect(agentTextConflict(new Error("its notes changed since you opened them"))).toBe(true);
+		expect(agentTextConflict(new Error("its brief changed since you opened it"))).toBe(true);
+		expect(agentTextConflict(new Error("notes can be at most 8000 characters"))).toBe(false);
 	});
 
 	it("folds a long brief, not a short one", () => {
@@ -75,7 +116,7 @@ describe("settings' Brief and Notes", () => {
 		expect(dollars(0.0025)).toBe("<$0.01");
 		expect(dollars(0)).toBe("$0.00");
 		expect(dollars(0.012)).toBe("$0.01");
-		expect(agentTodayLine({ ...record, today: { usd: 0.0025, runs: 0 } })).toBe("<$0.01 of $0.50 · 0 of 24 runs");
+		expect(agentToday({ ...record, today: { usd: 0.0025, runs: 0 } })).toEqual({ spent: "<$0.01 of $0.50", runs: "0 of 24" });
 	});
 });
 

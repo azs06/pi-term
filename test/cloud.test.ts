@@ -815,7 +815,7 @@ it("after a failed start, the task pinned to the cloud moves to the Mac at once,
 	expect(mac.calls).toHaveLength(2);
 });
 
-it("after a failed start, cloud_machine start asks the user; Wake it starts once, clears the mark, and the run goes on there", async () => {
+it("after a failed start, cloud_machine start asks the user; Approve starts once, clears the mark, and the run goes on there", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-approved"));
 	cloudTiming.startMs = 200;
 	startError = "no capacity";
@@ -853,7 +853,7 @@ it("after a failed start, cloud_machine start asks the user; Wake it starts once
 	expect(await cards(stub)).toEqual([]);
 });
 
-it("Wake it whose start fails keeps the mark with the new reason, and nothing tries again, not even the alarm", async () => {
+it("Approve whose start fails keeps the mark with the new reason, and nothing tries again, not even the alarm", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-fails"));
 	cloudTiming.startMs = 100;
 	await mark(stub, 60_000, "no capacity");
@@ -885,7 +885,7 @@ it("Wake it whose start fails keeps the mark with the new reason, and nothing tr
 	expect(starts).toHaveLength(1);
 });
 
-it("Not now starts nothing; the mark stays and the agent hears the user declined", async () => {
+it("Deny starts nothing; the mark stays and the agent hears the user declined", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-declined"));
 	await mark(stub, 60_000, "no capacity");
 	const results = script([cloudMachine("start")]);
@@ -894,14 +894,14 @@ it("Not now starts nothing; the mark stays and the agent hears the user declined
 	expect((await answer(stub, asked.id, false)).status).toBe(200);
 	expect((await wait(stub, await submitted)).status).toBe("done");
 	expect(results[0].isError).toBe(true);
-	expect(text(results[0])).toContain('The user chose not to wake the cloud machine now (\\"Not now\\"): nothing was started');
+	expect(text(results[0])).toContain('The user denied waking the cloud machine now (\\"Deny\\"): nothing was started');
 	expect(text(results[0])).toContain("don't ask again unless the user asks");
 	expect(starts).toEqual([]);
 	expect((await markOf(stub))?.reason).toBe("no capacity");
 	expect(await cards(stub)).toEqual([]);
 });
 
-it("one card at a time: a second chat's request waits on the first's, and Wake it starts the machine once for both", async () => {
+it("one card at a time: a second chat's request waits on the first's, and Approve starts the machine once for both", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-shared"));
 	await mark(stub, 60_000, "no capacity");
 	const response = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Builder", avatar: "B", purpose: "test", model: { provider: "faux", modelId: "tools" }, extensions: ["coding-tools"] }) });
@@ -931,7 +931,7 @@ it("one card at a time: a second chat's request waits on the first's, and Wake i
 	expect(await markOf(stub)).toBeUndefined();
 });
 
-it("two chats asking at the same moment share one card: Not now on it answers both", async () => {
+it("two chats asking at the same moment share one card: Deny on it answers both", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-race"));
 	await mark(stub, 60_000, "no capacity");
 	const response = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Builder", avatar: "B", purpose: "test", model: { provider: "faux", modelId: "tools" }, extensions: ["coding-tools"] }) });
@@ -945,7 +945,7 @@ it("two chats asking at the same moment share one card: Not now on it answers bo
 	expect(await cards(stub)).toHaveLength(1);
 	await answer(stub, asked.id, false);
 	const answers = await run(stub, (instance) => instance.raced as Promise<{ text: string }[]>);
-	expect(answers.map((a) => a.text.includes("Not now"))).toEqual([true, true]);
+	expect(answers.map((a) => a.text.includes("Deny"))).toEqual([true, true]);
 	expect(starts).toEqual([]);
 });
 

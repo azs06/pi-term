@@ -555,7 +555,7 @@ export function approvalNotice(added: Pick<Approval, "what" | "detail" | "kind" 
 	const told = added.lead?.text ?? added.detail;
 	const shown = told.length > 500 ? `${told.slice(0, 500)}… (the app shows all of it)` : told;
 	const title = wake ? `☁ ${added.what}` : agentName === undefined ? `Approve? ${added.what}` : added.lead !== undefined ? `${agentName} wants to ${added.lead.short}` : `${agentName} wants to: ${added.what}`;
-	return { title, body: `${shown}\n\n${wake ? "Wake it, or not now, in the app." : "Approve or deny it in the app."}` };
+	return { title, body: `${shown}\n\n${wake ? "Approve or deny it in the app." : "Approve or deny it in the app."}` };
 }
 
 /** A card's lead with `erase` applied to every word of it: the post, what it quotes (other people's words), its lines. */

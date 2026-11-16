@@ -843,7 +843,7 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await call(stub, "/main", "PATCH", { face: "dragon" })).body.error).toMatch(/face must be one of pip, fox/);
 		expect((await call(stub, "/main", "PATCH", { face: "Fox" })).status).toBe(400);
 		expect((await call(stub, "/main", "PATCH", { face: 3 })).status).toBe(400);
-		expect((await call(stub, "/main", "PATCH", { face: "boo", name: "Bob" })).status).toBe(400);
+		expect((await call(stub, "/main", "PATCH", { face: "boo", color: "orange" })).status).toBe(400);
 		expect((await call(stub, "/main", "PATCH", ["boo"])).status).toBe(400);
 		expect((await call(stub, "/main", "GET")).status).toBe(404);
 		expect((await mainRow()).face).toBe("fox");
@@ -857,6 +857,95 @@ describe("what the web app's form needs (PR 7)", () => {
 		// One a later build no longer draws reads as none.
 		await inside(stub, (_instance, state) => state.storage.kv.put("main-face", "dragon"));
 		expect(await mainRow()).not.toHaveProperty("face");
+		client.socket.close();
+	});
+
+	it("keeps the name the user gives Main for every device, checked as an agent's name is; reset, it is Main again", async () => {
+		const stub = agent("main-name");
+		const mainRow = async () => (await inside(stub, (instance) => instance.summaries()))[0];
+		expect(await mainRow()).not.toHaveProperty("name");
+		await call(stub, "/agents", "POST", scout);
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "summaries");
+		// Trimmed to one line, with its face in the same save; every open app is sent the rows again with it.
+		const set = await call(stub, "/main", "PATCH", { name: "  Jarvis   the  first ", face: "fox" });
+		expect(set).toMatchObject({ status: 200, body: { kind: "main", name: "Jarvis the first", face: "fox" } });
+		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.name === "Jarvis the first")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(frame.list[0]).toMatchObject({ kind: "main", name: "Jarvis the first", face: "fox" });
+		// Refused as an agent's would be: too long, another agent's (any case), not text; a refused face stores no name.
+		expect((await call(stub, "/main", "PATCH", { name: "x".repeat(61) })).body.error).toBe("a name can be at most 60 characters");
+		expect((await call(stub, "/main", "PATCH", { name: "reddit SCOUT" })).body.error).toBe("there is already an agent named reddit SCOUT");
+		expect((await call(stub, "/main", "PATCH", { name: 3 })).status).toBe(400);
+		expect((await call(stub, "/main", "PATCH", { name: "Other", face: "dragon" })).status).toBe(400);
+		expect(await mainRow()).toMatchObject({ name: "Jarvis the first", face: "fox" });
+		// Left out, it stays; an agent can't take it now.
+		expect((await call(stub, "/main", "PATCH", { face: null })).body.name).toBe("Jarvis the first");
+		expect((await call(stub, "/agents", "POST", { ...scout, name: "jarvis THE first" })).body.error).toBe("there is already an agent named jarvis THE first");
+		// Null, "" or "Main" is Main again.
+		expect((await call(stub, "/main", "PATCH", { name: "main" })).body).not.toHaveProperty("name");
+		expect((await call(stub, "/main", "PATCH", { name: "Ada" })).body.name).toBe("Ada");
+		expect((await call(stub, "/main", "PATCH", { name: "" })).body).not.toHaveProperty("name");
+		expect((await call(stub, "/main", "PATCH", { name: "Ada" })).body.name).toBe("Ada");
+		expect((await call(stub, "/main", "PATCH", { name: null })).body).not.toHaveProperty("name");
+		expect(await mainRow()).not.toHaveProperty("name");
+		// Its model, set from its page as the model pill sets it: every open app is sent its row again, with the model.
+		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "chat" } })).status).toBe(200);
+		const configured = (await client.next((m) => m.type === "summaries" && m.list[0]?.model?.modelId === "chat")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(configured.list[0]).toMatchObject({ kind: "main", model: { provider: "faux", modelId: "chat" } });
+		client.socket.close();
+	});
+
+	it("never lets Main and an agent end up with one name, however a create, an agent's rename and Main's rename interleave", async () => {
+		const stub = agent("main-name-race");
+		// Making a conversation can wait on more than storage (as it does in production): another request runs meanwhile.
+		await inside(stub, (instance) => {
+			const make = instance.harness.createConversation.bind(instance.harness);
+			instance.harness.createConversation = async (...args: unknown[]) => {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				return make(...args);
+			};
+		});
+		const won = (results: { status: number }[]) => results.filter((r) => r.status === 200 || r.status === 201).length;
+		// A create first (it waits on making its conversation), Main's rename while it does; then the other way round.
+		const first = await Promise.all([call(stub, "/agents", "POST", { ...scout, name: "Jarvis" }), call(stub, "/main", "PATCH", { name: "Jarvis" })]);
+		expect(won(first)).toBe(1);
+		const second = await Promise.all([call(stub, "/main", "PATCH", { name: "Ada" }), call(stub, "/agents", "POST", { ...scout, name: "Ada" })]);
+		expect(won(second)).toBe(1);
+		// An agent renamed to the name Main is being given, at once, both ways.
+		const other = (await call(stub, "/agents", "POST", { ...scout, name: "Other" })).body;
+		const third = await Promise.all([call(stub, `/agents/${other.id}`, "PATCH", { name: "Bea" }), call(stub, "/main", "PATCH", { name: "Bea" })]);
+		expect(won(third)).toBe(1);
+		const fourth = await Promise.all([call(stub, "/main", "PATCH", { name: "Cy" }), call(stub, `/agents/${other.id}`, "PATCH", { name: "Cy" })]);
+		expect(won(fourth)).toBe(1);
+		// Whatever won, no agent shares Main's name.
+		const main = (await call(stub, "/main", "PATCH", {})).body.name?.toLowerCase();
+		const names = (await call(stub, "/agents")).body.agents.map((a: { name: string }) => a.name.toLowerCase());
+		expect(names).not.toContain(main);
+	});
+
+	it("keeps the letters or emoji on Main's tile for every device, checked as an agent's avatar is", async () => {
+		const stub = agent("main-avatar");
+		const mainRow = async () => (await inside(stub, (instance) => instance.summaries()))[0];
+		expect(await mainRow()).not.toHaveProperty("avatar");
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "summaries");
+		// An emoji, with the face taken off in the same save (the tile shows it).
+		const set = await call(stub, "/main", "PATCH", { avatar: " 🦊 ", face: null });
+		expect(set).toMatchObject({ status: 200, body: { kind: "main", avatar: "🦊" } });
+		expect(set.body).not.toHaveProperty("face");
+		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.avatar === "🦊")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(frame.list[0]).toMatchObject({ kind: "main", avatar: "🦊" });
+		// Two letters, as an agent's; three is refused, and nothing of that save is stored.
+		expect((await call(stub, "/main", "PATCH", { avatar: "JA" })).body.avatar).toBe("JA");
+		expect((await call(stub, "/main", "PATCH", { avatar: "JAR", name: "Jarvis" })).body.error).toBe("avatar must be one emoji or two letters");
+		expect(await mainRow()).toMatchObject({ avatar: "JA" });
+		expect(await mainRow()).not.toHaveProperty("name");
+		expect((await call(stub, "/main", "PATCH", { avatar: 3 })).status).toBe(400);
+		// Left out, it stays; null or "" is its name's letter again.
+		expect((await call(stub, "/main", "PATCH", { face: "fox" })).body).toMatchObject({ avatar: "JA", face: "fox" });
+		expect((await call(stub, "/main", "PATCH", { avatar: null })).body).not.toHaveProperty("avatar");
+		expect((await call(stub, "/main", "PATCH", { avatar: "🐙" })).body.avatar).toBe("🐙");
+		expect((await call(stub, "/main", "PATCH", { avatar: "" })).body).not.toHaveProperty("avatar");
 		client.socket.close();
 	});
 

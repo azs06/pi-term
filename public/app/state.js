@@ -27,7 +27,7 @@
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, agent?: SummaryAgent }} Summary
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, agent?: SummaryAgent }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -176,6 +176,8 @@ export function reduce(state, message) {
 	// while another is shown, since the socket streams only the one on screen.
 	if (message.type === "summaries") {
 		state.summaries = message.list ?? [];
+		// Main's name as every label says it (mainLabel), from the row that carries it, as its face is.
+		mainLabelNow = mainName(state.summaries);
 		// An agent renamed (here or elsewhere): its chat's name follows, as a thread's does from `conversations`.
 		const shown = state.focus?.kind === "agent" ? state.summaries.find((r) => r.id === state.focusId && r.agent) : undefined;
 		if (shown) state.focus = { ...state.focus, title: shown.agent.name };
@@ -673,7 +675,7 @@ export function briefRequestTitle(text) {
 export function askBody(item) {
 	const output = item.result ?? item.output ?? "";
 	if (output) return { markdown: output };
-	return { text: item.status === "done" ? "(no answer)" : "Main's memory is looking…" };
+	return { text: item.status === "done" ? "(no answer)" : `${mainLabel()}'s memory is looking…` };
 }
 
 /**
@@ -723,15 +725,29 @@ export function askState(item) {
 }
 
 /**
- * Settings' Brief heading: "Brief from Main · Oct 18", or that there is none; and whether Main is writing one now (asked
- * since the last one: `briefAskedAt`, src/agent-do.ts).
- * @param {{ brief?: string, briefAt?: number, briefAskedAt?: number }} record
- * @returns {{ title: string, asked: boolean }}
+ * Who set an agent's brief and when, under its Brief heading ("From Main · Oct 18", "Edited by you · Oct 18"), or none
+ * without one; and whether Main is writing one now (asked since the last one: `briefAskedAt`, src/agent-do.ts). A brief
+ * from before the user could write one has no `briefBy` from an old server: only its date is said then.
+ * @param {{ brief?: string, briefAt?: number, briefBy?: string, briefAskedAt?: number }} record
+ * @returns {{ line?: string, asked: boolean }}
  */
 export function agentBriefHead(record) {
 	const day = (at) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
 	const has = Boolean(record?.brief) && Number.isFinite(record?.briefAt);
-	return { title: has ? `Brief from Main · ${day(record.briefAt)}` : "Brief from Main", asked: Number.isFinite(record?.briefAskedAt) };
+	const by = record?.briefBy === "user" ? "Edited by you · " : record?.briefBy === "main" ? `From ${mainLabel()} · ` : "";
+	return { ...(has ? { line: `${by}${day(record.briefAt)}` } : {}), asked: Number.isFinite(record?.briefAskedAt) };
+}
+
+/**
+ * A long text field's count ("3,712 of 4,000 characters"), shown only near its limit (the last tenth) or over it.
+ * @param {string | undefined} text
+ * @param {number} limit
+ * @returns {{ text: string, over: boolean } | undefined}
+ */
+export function textCount(text, limit) {
+	const length = String(text ?? "").trim().length;
+	if (length < limit * 0.9) return undefined;
+	return { text: `${length.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} characters`, over: length > limit };
 }
 
 /**
@@ -933,7 +949,7 @@ export function toolSummary(name, args, names) {
 	if (!args || typeof args !== "object") return name;
 	if (name === "bash" && typeof args.command === "string") return args.command;
 	if (name === "message_agent" && typeof args.to === "string") {
-		const to = args.to.trim().toLowerCase() === "main" ? "Main" : (names?.get(args.to.trim()) ?? args.to);
+		const to = args.to.trim().toLowerCase() === "main" ? mainLabel() : (names?.get(args.to.trim()) ?? args.to);
 		return typeof args.text === "string" ? `to ${to}: ${args.text}` : `to ${to}`;
 	}
 	if (name === "zoom" && Number.isInteger(args.id)) return `${args.id}+${args.n}`;
@@ -955,7 +971,7 @@ const TOOL_PHRASES = [
 	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`, (n) => `${n} web search${n === 1 ? "" : "es"}`],
 	[["web_fetch"], (n) => `read ${n} web page${plural(n)}`, (n) => `reading ${n} web page${plural(n)}`],
 	[["helper"], (n) => `${n} helper${plural(n)}`, (n) => `${n} helper${plural(n)}`],
-	[["ask_main"], (n) => `asked Main ${howOften(n)}`, (n) => `asking Main ${howOften(n)}`],
+	[["ask_main"], (n) => `asked ${mainLabel()} ${howOften(n)}`, (n) => `asking ${mainLabel()} ${howOften(n)}`],
 ];
 
 /** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style; "Running 3 commands…" while it goes on. */
@@ -1075,14 +1091,18 @@ export function parseRoute(hash, known = {}) {
 	// Settings, a page in the chat's place: its section, or a built-in connector's own page (settingsRoute).
 	const settings = settingsRoute(name);
 	if (settings) return { kind: "settings", ...settings };
-	// An agent's page: its settings (#a/<id>), the same being edited (#a/<id>/edit), or the New agent form (#a/new),
-	// opened from Main's proposal card with the card's id (#a/new?from=<approval id>).
-	const agent = /^a\/(new|[a-z0-9]{1,32})(\/edit)?$/.exec(name);
+	// An agent's page: its Profile tab (#a/<id>) or its Configure tab (#a/<id>/configure), or the New agent form
+	// (#a/new), opened from Main's proposal card with the card's id (#a/new?from=<approval id>). #a/<id>/edit, from when
+	// it had an edit of its own (old links, Back entries), is its Profile (`legacy`: the app puts #a/<id> in its place).
+	const agent = /^a\/(new|[a-z0-9]{1,32})(\/edit|\/configure)?$/.exec(name);
 	if (agent && agent[1] === "new" && !agent[2]) {
 		const from = new URLSearchParams(query).get("from");
 		return { kind: "agent-page", new: true, ...(from ? { from } : {}) };
 	}
-	if (agent && agent[1] !== "new") return { kind: "agent-page", id: agent[1], edit: Boolean(agent[2]) };
+	// Main's own page (#a/main): "main" is reserved, as "new" is; an agent's id is "a" and four letters or digits
+	// (src/agents/agents.ts newId), never either. It has one page, no tabs: #a/main/edit and #a/main/configure are it.
+	if (agent && agent[1] === "main") return { kind: "agent-page", id: "main", main: true, tab: "profile", ...(agent[2] ? { legacy: true } : {}) };
+	if (agent && agent[1] !== "new") return { kind: "agent-page", id: agent[1], tab: agent[2] === "/configure" ? "configure" : "profile", ...(agent[2] === "/edit" ? { legacy: true } : {}) };
 	if ((known.views ?? []).includes(name)) return { kind: "view", name };
 	if ((known.pages ?? []).includes(name)) return { kind: "page", name, params: new URLSearchParams(query) };
 	return { kind: "unknown", name };
@@ -1121,13 +1141,13 @@ export function settingsHash(section, plugin) {
 }
 
 /**
- * The hash that shows an agent's page: its settings, or the same being edited; with no id, the New agent form (from
- * Main's proposal card `from`, when there is one).
- * @param {{ id?: string, edit?: boolean, from?: string }} target
+ * The hash that shows an agent's page: its Profile, or its Configure tab; Main's one page; with no id, the New agent
+ * form (from Main's proposal card `from`, when there is one).
+ * @param {{ id?: string, tab?: "profile" | "configure", from?: string }} target
  */
-export function agentPageHash({ id, edit = false, from } = {}) {
+export function agentPageHash({ id, tab = "profile", from } = {}) {
 	if (id === undefined) return from ? `#a/new?from=${encodeURIComponent(from)}` : "#a/new";
-	return `#a/${id}${edit ? "/edit" : ""}`;
+	return `#a/${id}${tab === "configure" && id !== "main" ? "/configure" : ""}`;
 }
 
 /**
@@ -1154,16 +1174,21 @@ export function pageIdentity(hash) {
 		const from = new URLSearchParams(query).get("from");
 		return from ? `a/new?from=${from}` : "a/new";
 	}
-	return name;
+	// An agent's two tabs are one page: switching between them keeps what is typed.
+	const agent = /^(a\/[a-z0-9]{1,32})\/(configure|edit)$/.exec(name);
+	return agent ? agent[1] : name;
 }
 
 /** What each of the agent form's fields is, in the words "You changed …" says it with (unsavedWords). */
 const FIELD_WORDS = {
 	name: "its name",
-	avatar: "its letter and colour",
-	color: "its letter and colour",
+	// Its tile, however it is made (a face, a letter and colour, an emoji): one change, said "its face".
+	avatar: "its face",
+	color: "its face",
 	face: "its face",
 	purpose: "what it's for",
+	brief: "its brief",
+	notes: "its notes",
 	model: "its model",
 	extensions: "its tools",
 	connectors: "its tools",
@@ -1184,27 +1209,77 @@ const FIELD_WORDS = {
 };
 
 /**
- * What an agent's page would lose on leaving it, in words ("its name and its tools"), or undefined when nothing: the
- * fields as typed against those the edit started from (`pristine`), and its notes being rewritten (`notes`: the text
- * typed, and what it was).
+ * What an agent's page would lose on leaving it, in words ("its name, its brief and its tools"), or undefined when
+ * nothing: the fields as typed against those the page was opened (or last saved) with (`pristine`).
  * @param {Record<string, unknown> | undefined} fields
  * @param {Record<string, unknown> | undefined} pristine
- * @param {{ text: string, before: string } | undefined} [notes]
  * @returns {string | undefined}
  */
-export function unsavedWords(fields, pristine, notes) {
+export function unsavedWords(fields, pristine) {
+	const words = unsavedList(fields, pristine);
+	if (words.length === 0) return undefined;
+	return words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/**
+ * What the Save pill says changed, in the guard's own words (unsavedWords) without their "its": "Brief changed", "Name
+ * and brief changed", or past two of them just how many ("3 changes"); undefined when nothing changed.
+ * @param {Record<string, unknown> | undefined} fields
+ * @param {Record<string, unknown> | undefined} pristine
+ */
+export function changedLine(fields, pristine) {
+	return changedWords(unsavedList(fields, pristine).map((word) => word.replace(/^its /, "")));
+}
+
+/**
+ * The Save pill's few words for what changed (any page's: changedLine is an agent page's): "Brief changed", "Name and
+ * brief changed", "3 changes"; undefined for none.
+ * @param {readonly string[]} words what changed, each as a person says it ("brief", "what it's for")
+ */
+export function changedWords(words) {
+	if (words.length === 0) return undefined;
+	if (words.length > 2) return `${words.length} changes`;
+	const list = words.join(" and ");
+	return `${list[0].toUpperCase()}${list.slice(1)} changed`;
+}
+
+/**
+ * The fields an agent's page shows once its record is read again (a new brief, the agent's notes, another device's
+ * save): each field left as it was opened takes the record's value, in both the fields and what they started from; one
+ * typed over keeps what was typed and what it started from, so a save still says what it replaces (agentChanges).
+ * @template {Record<string, unknown>} F
+ * @param {F} fields
+ * @param {F} pristine
+ * @param {F} fresh the fields the record read again gives
+ * @returns {{ fields: F, pristine: F }}
+ */
+export function rebaseFields(fields, pristine, fresh) {
+	const next = { ...fields };
+	const was = { ...pristine };
+	for (const key of Object.keys(fresh)) {
+		if (JSON.stringify(fields[key]) !== JSON.stringify(pristine[key])) continue;
+		next[/** @type {keyof F} */ (key)] = fresh[key];
+		was[/** @type {keyof F} */ (key)] = fresh[key];
+	}
+	return { fields: next, pristine: was };
+}
+
+/**
+ * @param {Record<string, unknown> | undefined} fields
+ * @param {Record<string, unknown> | undefined} pristine
+ * @returns {string[]}
+ */
+function unsavedList(fields, pristine) {
 	/** @type {string[]} */
 	const words = [];
 	if (fields && pristine) {
 		for (const key of new Set([...Object.keys(fields), ...Object.keys(pristine)])) {
 			if (JSON.stringify(fields[key]) === JSON.stringify(pristine[key])) continue;
-			const word = FIELD_WORDS[/** @type {keyof typeof FIELD_WORDS} */ (key)] ?? "its settings";
+			const word = key === "briefFromMain" ? `${mainLabel()}'s brief` : (FIELD_WORDS[/** @type {keyof typeof FIELD_WORDS} */ (key)] ?? "its settings");
 			if (!words.includes(word)) words.push(word);
 		}
 	}
-	if (notes && notes.text !== notes.before) words.push("its notes");
-	if (words.length === 0) return undefined;
-	return words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+	return words;
 }
 
 /** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
@@ -1998,7 +2073,7 @@ export function dollars(usd) {
  */
 export function agentStatusLine(agent) {
 	if (!agent) return "";
-	if (agent.paused) return agent.pausedReason === "main" ? "Paused by Main" : "Paused";
+	if (agent.paused) return agent.pausedReason === "main" ? `Paused by ${mainLabel()}` : "Paused";
 	const spent = dollars(agent.today?.usd ?? 0);
 	return agent.dailyUsd === null || agent.dailyUsd === undefined ? spent : `${spent} of ${dollars(agent.dailyUsd)}`;
 }
@@ -2015,13 +2090,16 @@ export function agentNextLine(agent, now = Date.now()) {
 	return Number.isFinite(agent.nextAt) ? `Next check ${nearTime(agent.nextAt, now)}` : "";
 }
 
-/** Settings' Today row: spend and runs against the limits ("$0.12 of $0.50 · 4 of 24 runs", "no limit" for none). */
-export function agentTodayLine(agent) {
+/**
+ * An agent's Profile's Today: spend and runs against its limits ("$0.12 of $0.50", "4 of 24"; "no limit" for none).
+ * @returns {{ spent: string, runs: string }}
+ */
+export function agentToday(agent) {
 	const usd = agent?.today?.usd ?? 0;
 	const runs = agent?.today?.runs ?? 0;
-	const spend = agent?.dailyUsd === null || agent?.dailyUsd === undefined ? `${dollars(usd)} · no limit` : `${dollars(usd)} of ${dollars(agent.dailyUsd)}`;
-	const ran = agent?.runsPerDay === null || agent?.runsPerDay === undefined ? `${runs} run${runs === 1 ? "" : "s"} · no limit` : `${runs} of ${agent.runsPerDay} runs`;
-	return `${spend} · ${ran}`;
+	const spent = agent?.dailyUsd === null || agent?.dailyUsd === undefined ? `${dollars(usd)}, no limit` : `${dollars(usd)} of ${dollars(agent.dailyUsd)}`;
+	const ran = agent?.runsPerDay === null || agent?.runsPerDay === undefined ? `${runs} run${runs === 1 ? "" : "s"}, no limit` : `${runs} of ${agent.runsPerDay}`;
+	return { spent, runs: ran };
 }
 
 /**
@@ -2064,11 +2142,95 @@ export function avatarText(agent) {
  * Main's tile, wherever Main shows (its sidebar row, its chat, its approval cards, the "@" list): the face it wears when
  * its row names one (`face` on the main row of the `summaries` frame, kept on the server for every device), else its M.
  * @param {Summary[]} summaries
- * @returns {{ name: string, face?: string }}
+ * @returns {{ name: string, avatar?: string, face?: string }}
  */
 export function mainTile(summaries) {
-	const face = summaries.find((row) => row.kind === "main")?.face;
-	return { name: "Main", ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
+	const row = summaries.find((each) => each.kind === "main");
+	const face = row?.face;
+	const avatar = row?.avatar;
+	return { name: mainName(summaries), ...(typeof avatar === "string" && avatar !== "" && { avatar }), ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
+}
+
+/**
+ * The text typed or picked as an emoji avatar, when it is exactly one emoji (a grapheme with an emoji picture, a flag
+ * included), trimmed; else undefined. The server takes any one emoji or two letters (src/agents/agents.ts avatarOf).
+ * @param {unknown} text
+ * @returns {string | undefined}
+ */
+export function emojiAvatar(text) {
+	const value = String(text ?? "").trim();
+	if (!value) return undefined;
+	const graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)];
+	if (graphemes.length !== 1) return undefined;
+	return /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(value) ? value : undefined;
+}
+
+/**
+ * Which kind a tile is made of, the tab its picker opens on: a face it wears, an emoji, or its letters (none chosen:
+ * its name's first letter).
+ * @param {{ face?: string, avatar?: string } | undefined} tile
+ * @returns {"faces" | "letter" | "emoji"}
+ */
+export function avatarKind(tile) {
+	if (tile?.face && AGENT_FACES.includes(tile.face)) return "faces";
+	return emojiAvatar(tile?.avatar) ? "emoji" : "letter";
+}
+
+/**
+ * Main's name: the one the user gave it (PATCH /main, carried on its row as its face is), else "Main".
+ * @param {readonly Summary[]} summaries
+ * @returns {string}
+ */
+export function mainName(summaries) {
+	const name = summaries.find((row) => row.kind === "main")?.name;
+	return typeof name === "string" && name.trim() !== "" ? name : "Main";
+}
+
+let mainLabelNow = "Main";
+/**
+ * Main's name as every label says it, for the words built outside a component (a tool's summary, a status line, a
+ * card): the one the summaries carried last (mainName), "Main" before they come. A component reads it with
+ * useMainName (ui/agents/main.ts), which draws it again when it changes.
+ */
+export function mainLabel() {
+	return mainLabelNow;
+}
+
+/** Main's settings as its page's fields: its name (empty for "Main"), its tile (face, or letters or emoji), and its model (its chat's). */
+export function mainFormFields(main) {
+	return {
+		name: main?.name && main.name !== "Main" ? main.name : "",
+		avatar: main?.avatar ?? "",
+		color: "",
+		face: main?.face ?? "",
+		model: main?.model ? `${main.model.provider}/${main.model.modelId}` : "",
+	};
+}
+
+/**
+ * Main's edit as typed, checked as the server will (src/conversations/conversations.ts setMainName): PATCH /main's body
+ * (`name`: null for "Main"; `face`: null for the letter) and the model for its chat, by what changed from `started`.
+ * @returns {{ errors: Record<string, string>, body?: Record<string, unknown>, model?: { provider: string, modelId: string } }}
+ */
+export function mainPayload(form, started) {
+	/** @type {Record<string, string>} */
+	const errors = {};
+	const name = String(form.name ?? "").replace(/\s+/g, " ").trim();
+	if (name.length > AGENT_LIMITS.name) errors.name = `At most ${AGENT_LIMITS.name} characters.`;
+	if (form.face && !AGENT_FACES.includes(form.face)) errors.face = "Pick one of the faces.";
+	const avatar = String(form.avatar ?? "").trim();
+	if ([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(avatar)].length > 2 || avatar.length > 16) errors.avatar = "One emoji or two letters.";
+	const at = String(form.model ?? "").indexOf("/");
+	if (form.model && (at <= 0 || at === form.model.length - 1)) errors.model = "Pick a model.";
+	if (Object.keys(errors).length > 0) return { errors };
+	/** @type {Record<string, unknown>} */
+	const body = {};
+	const was = (key) => String(started?.[key] ?? "");
+	if (name !== was("name").replace(/\s+/g, " ").trim()) body.name = name === "" || name.toLowerCase() === "main" ? null : name;
+	if ((form.face || "") !== was("face")) body.face = form.face || null;
+	if (avatar !== was("avatar").trim()) body.avatar = avatar || null;
+	const model = form.model && form.model !== was("model") ? { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) } : undefined;
+	return { errors, body, ...(model ? { model } : {}) };
 }
 
 /** The tools the form offers, by extension (src/agents/agents.ts AGENT_EXTENSIONS), in the user's words (§18.3). */
@@ -2132,9 +2294,10 @@ export const INTEGRATION_USES = [
  * @param {{ use: string, agent: { name: string } | null }} usedBy
  */
 export function integrationUseLine(label, { use, agent }) {
-	if (use === "main") return "Main uses it directly. What it reads makes the rest of that turn ask before anything goes out.";
+	const main = mainLabel();
+	if (use === "main") return `${main} uses it directly. What it reads makes the rest of that turn ask before anything goes out.`;
 	const named = agent?.name ?? (use === "own" ? `${label} scout` : "Scout");
-	return agent ? `Main hands its requests to ${named}.` : `pi-term makes ${named} the first time Main asks.`;
+	return agent ? `${main} hands its requests to ${named}.` : `pi-term makes ${named} the first time ${main} asks.`;
 }
 
 /**
@@ -2435,28 +2598,16 @@ function scheduleFields(schedule, gate) {
 }
 
 /** The server's limits on what the form takes (src/agents/agents.ts), checked here first so a mistake shows by its field. */
-export const AGENT_LIMITS = { name: 60, purpose: 2000, notes: 8000, maxDailyUsd: 5, maxRuns: 200, dailyUsd: 0.5, runsPerDay: 24 };
+export const AGENT_LIMITS = { name: 60, purpose: 2000, brief: 4000, notes: 8000, maxDailyUsd: 5, maxRuns: 200, dailyUsd: 0.5, runsPerDay: 24 };
 
 /**
- * The notes as edited in settings: checked as the server will, and PATCH /agents/<id>'s body. `before` is the notes the
- * edit started from: the server refuses the save if the agent has written others since (agentNotesConflict).
- * @param {string} text
- * @param {string} before
- * @returns {{ error?: string, body?: { notes: string, notesBefore: string } }}
- */
-export function agentNotesPayload(text, before) {
-	const notes = String(text ?? "").trim();
-	if (notes.length > AGENT_LIMITS.notes) return { error: `At most ${AGENT_LIMITS.notes.toLocaleString("en-US")} characters (these are ${notes.length.toLocaleString("en-US")}).` };
-	return { body: { notes, notesBefore: String(before ?? "") } };
-}
-
-/**
- * Whether a refused notes save was refused because the agent wrote new notes meanwhile (src/agents/agents.ts
- * NOTES_CHANGED), so settings shows them rather than replacing them unseen.
+ * Whether a refused save was refused because the brief or the notes changed on the server since the edit began
+ * (src/agents/agents.ts BRIEF_CHANGED, NOTES_CHANGED: Main wrote a brief, the agent its notes), so the edit shows
+ * those rather than replacing them unseen.
  * @param {unknown} error
  */
-export function agentNotesConflict(error) {
-	return /its notes changed since you opened them/.test(String(error?.message ?? error ?? ""));
+export function agentTextConflict(error) {
+	return /its (notes|brief) changed since you opened/.test(String(error?.message ?? error ?? ""));
 }
 
 /**
@@ -2467,7 +2618,8 @@ export function agentNotesConflict(error) {
  *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
  *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
- * never sends it.
+ * never sends it. `brief` (none for one of pi-term's scouts) and `notes` (an agent's edit only) are sent as typed,
+ * trimmed; on the New agent form a brief only once one is typed, which Main then isn't asked for.
  * @returns {{ errors: Record<string, string>, body?: Record<string, unknown> }}
  */
 export function agentPayload(form) {
@@ -2500,8 +2652,13 @@ export function agentPayload(form) {
 	}
 	if (!AGENT_COLORS.includes(form.color ?? "")) errors.avatar = "Pick one of the colours.";
 	if (form.face && !AGENT_FACES.includes(form.face)) errors.face = "Pick one of the faces.";
+	const brief = String(form.brief ?? "").trim();
+	if (brief.length > AGENT_LIMITS.brief) errors.brief = `At most ${AGENT_LIMITS.brief.toLocaleString("en-US")} characters.`;
+	const notes = String(form.notes ?? "").trim();
+	if (notes.length > AGENT_LIMITS.notes) errors.notes = `At most ${AGENT_LIMITS.notes.toLocaleString("en-US")} characters.`;
 	const { schedule, gate } = schedulePayload(form, errors);
 	if (Object.keys(errors).length > 0) return { errors };
+	const fresh = form.briefFromMain !== undefined;
 	return {
 		errors,
 		body: {
@@ -2521,7 +2678,9 @@ export function agentPayload(form) {
 			runsPerDay,
 			schedule,
 			gate,
-			...(form.briefFromMain === undefined ? {} : { briefFromMain: Boolean(form.briefFromMain) }),
+			...(form.brief === undefined || (fresh && brief === "") ? {} : { brief }),
+			...(form.notes === undefined ? {} : { notes }),
+			...(fresh ? { briefFromMain: Boolean(form.briefFromMain) && brief === "" } : {}),
 		},
 	};
 }
@@ -2535,6 +2694,8 @@ export function agentErrorField(message) {
 	const text = String(message ?? "");
 	// The schedule's first: "GitHub access is not set up, so gate.github …" isn't about the tools.
 	if (/\bgate\.(url|github)\b|^gate must/.test(text)) return "gate";
+	if (/\bbrief\b/.test(text)) return "brief";
+	if (/^notes\b|\bits notes\b/.test(text)) return "notes";
 	if (/^schedule\b|^days\b|a gate needs a schedule/.test(text)) return "schedule";
 	if (/\bname\b|Main is taken|already an agent/i.test(text)) return "name";
 	if (/purpose|what the agent is for/i.test(text)) return "purpose";
@@ -2559,6 +2720,9 @@ export function agentFormFields(record) {
 		color: record?.color ?? "",
 		face: record?.face ?? "",
 		purpose: record?.purpose ?? "",
+		// Its brief to write, unless it is pi-term's (one of its scouts: read-only); its notes, an agent's own only.
+		...(record?.fixedBrief ? {} : { brief: record?.brief ?? "" }),
+		...(record?.id === undefined ? {} : { notes: record.notes ?? "" }),
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		extensions: [...(record?.extensions ?? [])],
 		// The connectors it may use (docs/threads.md §18.3): none unless given.
@@ -2583,16 +2747,22 @@ function usdField(usd) {
 }
 
 /**
- * What a save of the settings sheet changes (PATCH /agents/<id>'s body): only the fields that differ from the record the
- * sheet was opened on, so a save of a rename doesn't put back a model or limit changed since on another device (a field
- * left out keeps the server's). Changing the tools also clears a stored `tools` allowlist (set outside the form, by
+ * What a save of an agent's page changes (PATCH /agents/<id>'s body): only the fields typed differently from what the
+ * owner last saw (`started`, the page's pristine fields, turned into a body as these are; without it, the record), so
+ * a save of a rename never puts back a model or limit changed since on another device, even once that newer record is
+ * on the page (a field left out keeps the server's). Changing the tools also clears a stored `tools` allowlist (set outside the form, by
  * tool name): the chips are whole extensions, and an allowlist naming a removed one's tools would be refused. The
  * schedule and gate are sent only when they changed, so a save of anything else leaves its next check where it is.
+ * The brief and the notes are compared with what the edit started from (`started`, the sheet's pristine fields), not
+ * the record, which a new brief read meanwhile replaces: one left as it was is never sent (it would put back the old
+ * text), and one changed goes with the text it started from (`briefBefore`, `notesBefore`), which the server refuses
+ * if Main or the agent has written another since.
  * @param {any} record the agent as GET /agents/<id> gave it
  * @param {Record<string, unknown>} body agentPayload's body
+ * @param {Record<string, unknown>} [started] the fields as the edit started
  * @returns {Record<string, unknown>}
  */
-export function agentChanges(record, body) {
+export function agentChanges(record, body, started) {
 	/** @type {Record<string, unknown>} */
 	const changes = {};
 	const same = {
@@ -2604,10 +2774,18 @@ export function agentChanges(record, body) {
 		schedule: (a, b) => JSON.stringify(normalSchedule(a)) === JSON.stringify(normalSchedule(b)),
 		gate: (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null),
 	};
+	// What the owner last saw, as a body too: a field is sent only when what is typed differs from it, never because the
+	// record moved under the page (another device's save: that is the record's, and saving must not put back the old).
+	const seen = started ? agentPayload(started).body : undefined;
 	for (const [key, value] of Object.entries(body)) {
+		if (key === "brief" || key === "notes") {
+			const before = String((started ?? record)?.[key] ?? "");
+			if (value !== before.trim()) Object.assign(changes, { [key]: value, [`${key}Before`]: before });
+			continue;
+		}
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
 		// No face is none on the record and null in the body: the letter tile either way.
-		const was = key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
+		const was = seen ? seen[key] : key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
 	}
 	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;
@@ -2647,7 +2825,7 @@ export function approvalView(approval, summaries = []) {
 	// "Push code" reads "wants to push code"; a word in capitals ("GitHub", "HTML") keeps them.
 	const lower = what && !/^[A-Z]{2}/.test(what) ? what[0].toLowerCase() + what.slice(1) : what;
 	const wants = approval.ci ? `push to ${approval.ci.repo}` : lower;
-	const buttons = [{ action: "once", label: approval.ci ? "Allow pushes" : "Allow once" }];
+	const buttons = [{ action: "once", label: approval.ci ? "Allow pushes" : "Approve" }];
 	if (approval.grant && !approval.ci) buttons.push({ action: "always", label: `Always allow for ${agent.name}`, title: `${approval.grant.label}: from now on without asking, for ${agent.name} only (revoke in its settings)` });
 	if (approvalLead(approval)?.change) buttons.push({ action: "change", label: "Change it", title: `Deny this, and say what to change in ${agent.name}'s chat` });
 	buttons.push({ action: "deny", label: "Deny" });
@@ -2702,8 +2880,8 @@ export function cloudWakeView(approval, macOnline, time = (at) => new Date(at).t
 			"A start bills about a minute of machine time.",
 		],
 		buttons: [
-			{ action: "once", label: "Wake it" },
-			{ action: "deny", label: "Not now" },
+			{ action: "once", label: "Approve" },
+			{ action: "deny", label: "Deny" },
 		],
 	};
 }
@@ -2760,7 +2938,8 @@ const SHELL_EXTENSIONS = ["coding-tools", "claude-code"];
  */
 export function agentShellNote(extensions) {
 	if (!extensions.some((name) => SHELL_EXTENSIONS.includes(name))) return undefined;
-	return "With Files & shell or Claude Code it runs commands as you on your machine, beside Main, so it can read what Main can. Give them only to an agent you'd trust as you trust Main.";
+	const main = mainLabel();
+	return `With Files & shell or Claude Code it runs commands as you on your machine, beside ${main}, so it can read what ${main} can. Give them only to an agent you'd trust as you trust ${main}.`;
 }
 
 /**
