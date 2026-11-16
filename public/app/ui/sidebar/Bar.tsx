@@ -7,6 +7,7 @@ import { projectsQuery } from "../../store/projects.ts";
 import { app } from "../../store/app.ts";
 import { backToMain, type ChatRoute, goBack, showTab, useRoute } from "../../store/route.ts";
 import { sheetStore } from "../agents/sheet.ts";
+import { useMainName } from "../agents/main.ts";
 import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
@@ -53,9 +54,10 @@ export function BarNewChat() {
 	const tab = useTab();
 	const threads = useApp((s) => s.prefs.threadsOn);
 	const kind = useConv((c) => c.focus.kind);
+	const main = useMainName();
 	if (!newChatInBar({ tab, threads, kind })) return null;
 	return (
-		<button type="button" id="bar-new-chat" className="icon-button bar-new-chat" aria-label="New chat with Main" title="New chat with Main" onClick={() => newChat()}>
+		<button type="button" id="bar-new-chat" className="icon-button bar-new-chat" aria-label={`New chat with ${main}`} title={`New chat with ${main}`} onClick={() => newChat()}>
 			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
 		</button>
 	);
@@ -88,14 +90,15 @@ export function ChatBack() {
 	const tab = useTab();
 	const kind = useConv((c) => c.focus.kind);
 	const focusId = useConv((c) => c.focusId);
+	const main = useMainName();
 	if (tab !== "agent" || focusId === MAIN_CONVERSATION || kind === "main" || kind === "temp") return null;
 	return (
 		<button
 			type="button"
 			id="chat-back"
 			className="icon-button chat-back"
-			aria-label="Back to Main"
-			title="Back to Main"
+			aria-label={`Back to ${main}`}
+			title={`Back to ${main}`}
 			onClick={() => {
 				backToMain();
 				drawerEls.toggle?.focus();
@@ -222,8 +225,11 @@ function useAgentPage(): { name: string; conversationId?: number; route?: Extrac
 	const id = chat.kind === "agent-page" ? chat.id : undefined;
 	const record = useStore(sheetStore, (s) => (id !== undefined && s.sheet?.id === id ? s.sheet.record : undefined));
 	const row = useConv((c) => (id === undefined ? undefined : c.summaries.find((r) => r.agent?.id === id)));
+	const main = useMainName();
 	if (chat.kind !== "agent-page") return { name: "" };
-	if (chat.new) return { name: chat.from ? "New agent from Main" : "New agent", route: chat };
+	if (chat.new) return { name: chat.from ? `New agent from ${main}` : "New agent", route: chat };
+	// Main's own page: its name as it is now (another device may rename it while it shows).
+	if (chat.main) return { name: main, conversationId: MAIN_CONVERSATION, route: chat };
 	return { name: record?.name ?? row?.agent?.name ?? "Agent", conversationId: record?.conversationId ?? row?.id, route: chat };
 }
 

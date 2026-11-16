@@ -1,6 +1,6 @@
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { BELL_ICON, lastReply, markAgentUnread, type MenuTarget, patchAgentChat, PAUSE_ICON, PENCIL_ICON, PIN_ICON, RESUME_ICON, TRASH_ICON } from "./agents.ts";
-import { confirmAgentDelete, openAgentPage, pauseAgent } from "./sheet.ts";
+import { confirmAgentDelete, MAIN_ID, openAgentPage, pauseAgent } from "./sheet.ts";
 
 /**
  * An agent's menu, as ChatGPT and Slack put a chat's: Pin or Unpin and Mark as unread, then Edit profile and Pause or
@@ -30,4 +30,12 @@ function AgentMenu({ row, unread }: { row: MenuTarget & { agent: NonNullable<Men
 			<MenuRow icon={TRASH_ICON} label="Delete" className="danger" onClick={act(() => confirmAgentDelete(id, name))} />
 		</>
 	);
+}
+
+/**
+ * Main's menu, from its sidebar row's ⋯ (or a right-click on it) and its name on its chat's bar: only what applies to
+ * Main, its Edit profile. It is always pinned first, never paused and never deleted.
+ */
+export function openMainMenu(at: Rect): void {
+	openMenu(<MenuRow icon={PENCIL_ICON} label="Edit profile" onClick={() => (closeMenu(), openAgentPage(MAIN_ID))} />, at);
 }

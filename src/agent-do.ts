@@ -3500,7 +3500,12 @@ export class AgentDO extends DurableObject<Env> {
 	private async configureChat(conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string }): Promise<void> {
 		const configure = () => conversation.configure({ model: change.model, thinkingLevel: change.thinkingLevel as never }, context);
 		const agentId = this.conversations.agentOf(conversation.id);
-		if (agentId === undefined) return await configure();
+		if (agentId === undefined) {
+			await configure();
+			// Main's row carries its model (its page shows it): every open app is sent the rows again.
+			if (conversation.id === ROOT_CONVERSATION_ID) this.clients.broadcastSummaries();
+			return;
+		}
 		await this.oneAgentWrite(async () => {
 			const record = this.agents.live(agentId);
 			if (record !== undefined) checkAgent({ model: change.model, thinkingLevel: change.thinkingLevel }, this.agentChoices(record.id), record);

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
-import { agentPageHash, agentRows, chatHash, pageIdentity, type SummaryAgent } from "../../state.js";
+import { agentPageHash, agentRows, chatHash, MAIN_CONVERSATION, pageIdentity, type SummaryAgent } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
 import { goToChat } from "../../store/chat.ts";
@@ -10,9 +10,10 @@ import type { Approval } from "../../store/types.ts";
 import { Avatar, StatusDot } from "../common/Icon.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { faceExpression, RUN_TONE, rowRun, runWords } from "../transcript/live.ts";
-import { AgentFields, AgentFormActions } from "./AgentFields.tsx";
-import { AgentSummary } from "./AgentSummary.tsx";
-import { closeSheet, discardSheetEdits, openAgentSheet, pauseAgent, refreshBriefShown, type Sheet, sheetStore, sheetUnsaved, showAgentSummary, startAgentEdit, submitSheet } from "./sheet.ts";
+import { AgentFields, AgentFormActions, MainFields } from "./AgentFields.tsx";
+import { AgentSummary, MainSummary } from "./AgentSummary.tsx";
+import { useMainName, useMainRun, useMainTile } from "./main.ts";
+import { closeSheet, discardSheetEdits, followMainRow, MAIN_ID, openAgentSheet, pauseAgent, refreshBriefShown, type Sheet, sheetStore, sheetUnsaved, showAgentSummary, startAgentEdit, submitSheet } from "./sheet.ts";
 
 type AgentRoute = Extract<ChatRoute, { kind: "agent-page" }>;
 
@@ -22,8 +23,9 @@ let pickOnEdit = false;
 /**
  * #agent-page: an agent's page in the chat's place, as Settings is (AgentView.dc.html, Agent.dc.html): its settings
  * (#a/<id>), the same being edited (#a/<id>/edit, pushed from Edit, so Back and Cancel return), or the New agent form
- * (#a/new, from Main's proposal card #a/new?from=<card>). The URL says which; the sheet store (sheet.ts) holds what is
- * read and typed, and follows it. Leaving with edits not saved asks first (route.ts setLeaveGuard).
+ * (#a/new, from Main's proposal card #a/new?from=<card>), or Main's own (#a/main, #a/main/edit: its name, face and
+ * model; it can't be paused or deleted). The URL says which; the sheet store (sheet.ts) holds what is read and typed,
+ * and follows it. Leaving with edits not saved asks first (route.ts setLeaveGuard).
  */
 export function AgentPage() {
 	const shown = useTab() === "agent-page";
@@ -149,16 +151,21 @@ export function AgentPage() {
 	useLayoutEffect(() => {
 		if (sheet?.focus) form.current?.querySelector<HTMLElement>(sheet.focus.selector)?.focus();
 	}, [sheet?.focus?.seq]);
+	// Main's page follows its row (its name, face and model as the rows carry them), and waits for it on a cold link.
+	const mainRow = useConv((c) => (sheet?.id === MAIN_ID ? c.summaries.find((r) => r.kind === "main") : undefined));
+	useEffect(() => followMainRow(), [mainRow, sheet?.key, sheet?.editing]);
 	// Its settings read again when Main has set a new brief.
 	const briefAt = useApp((s) => (sheet?.mode === "settings" ? (s.conv.summaries.find((r) => r.agent?.id === sheet.id)?.agent as { briefAt?: number } | undefined)?.briefAt : undefined));
 	useEffect(() => refreshBriefShown(), [briefAt, sheet?.record?.briefAt]);
 
 	const settings = sheet?.mode === "settings";
 	const summary = settings && !sheet.editing;
+	const main = sheet?.id === MAIN_ID;
+	const mainName = useMainName();
 	/** The form's Cancel: back where it was opened from (the main chat, after a reload on it). */
 	const leave = () => goBack("", () => true);
 	return (
-		<section id="agent-page" className="page-view agent-page" aria-label={settings ? `${sheet.record?.name ?? "Agent"} settings` : "New agent"} hidden={!shown} data-mode={sheet?.mode ?? "new"} ref={page}>
+		<section id="agent-page" className="page-view agent-page" aria-label={settings ? `${main ? mainName : (sheet.record?.name ?? "Agent")} settings` : "New agent"} hidden={!shown} data-mode={sheet?.mode ?? "new"} data-main={main ? "" : undefined} ref={page}>
 			{sheet && <Head sheet={sheet} wide={wide} onLeave={leave} />}
 			<form
 				id="agent-form"
@@ -170,7 +177,7 @@ export function AgentPage() {
 					void submitSheet();
 				}}
 			>
-				{sheet && (summary ? <AgentSummary sheet={sheet} /> : <AgentFields sheet={sheet} foot={!wide} onCancel={leave} />)}
+				{sheet && (main ? summary ? <MainSummary sheet={sheet} /> : <MainFields sheet={sheet} foot={!wide} onCancel={leave} /> : summary ? <AgentSummary sheet={sheet} /> : <AgentFields sheet={sheet} foot={!wide} onCancel={leave} />)}
 			</form>
 		</section>
 	);
@@ -181,7 +188,13 @@ export function AgentPage() {
  * its dot, then Open chat, Pause or Resume, and Edit; editing, "Editing" and Cancel and Save; the form, Cancel and
  * Create agent. A phone has the face in the drawer and the chat, and Cancel and Save at the form's foot.
  */
-function Head({ sheet, wide, onLeave }: { sheet: Sheet; wide: boolean; onLeave: () => void }) {
+function Head(props: { sheet: Sheet; wide: boolean; onLeave: () => void }) {
+	// Two components, not an early return: the page stays mounted while it turns from an agent's to Main's, and each has
+	// hooks of its own.
+	return props.sheet.id === MAIN_ID ? <MainHead {...props} /> : <AgentHead {...props} />;
+}
+
+function AgentHead({ sheet, wide, onLeave }: { sheet: Sheet; wide: boolean; onLeave: () => void }) {
 	const settings = sheet.mode === "settings";
 	const record = sheet.record;
 	const row = useConv((c) => (settings ? c.summaries.find((r) => r.agent?.id === sheet.id) : undefined));
@@ -228,6 +241,50 @@ function Head({ sheet, wide, onLeave }: { sheet: Sheet; wide: boolean; onLeave: 
 				{paused ? "Resume" : "Pause"}
 			</button>
 			<button type="button" id="agent-edit" className="primary" disabled={sheet.busy || !record} onClick={() => goTo(agentPageHash({ id, edit: true }))}>
+				Edit
+			</button>
+		</PageHead>
+	);
+}
+
+/**
+ * Main's page's header, as an agent's: its face (a tap edits it), its name, "Agent settings" and its state beside its
+ * dot, then Open chat and Edit. Main is never paused or deleted, so there is no Pause; editing, Cancel and Save.
+ */
+function MainHead({ sheet, wide, onLeave }: { sheet: Sheet; wide: boolean; onLeave: () => void }) {
+	const tile = useMainTile();
+	const run = useMainRun();
+	const words = runWords(run, undefined);
+	if (sheet.editing)
+		return (
+			<PageHead shown lead={<Avatar agent={tile} className="agent-avatar page-face" />} summary="Editing">
+				{wide && <AgentFormActions sheet={sheet} onCancel={onLeave} />}
+			</PageHead>
+		);
+	return (
+		<PageHead
+			shown
+			lead={
+				<button type="button" className="page-face-button" aria-label="Pick a face" title="Edit its face" disabled={sheet.busy} onClick={() => goTo(agentPageHash({ id: MAIN_ID, edit: true }))}>
+					<Avatar agent={tile} expression={faceExpression(run)} className="agent-avatar page-face" />
+				</button>
+			}
+			summary={
+				<>
+					<span>Agent settings</span>
+					{words && run && (
+						<span className="page-state">
+							<StatusDot tone={RUN_TONE[run]} />
+							{words}
+						</span>
+					)}
+				</>
+			}
+		>
+			<button type="button" className="ghost" onClick={() => goToChat(MAIN_CONVERSATION)}>
+				Open chat
+			</button>
+			<button type="button" id="agent-edit" className="primary" disabled={sheet.busy} onClick={() => goTo(agentPageHash({ id: MAIN_ID, edit: true }))}>
 				Edit
 			</button>
 		</PageHead>

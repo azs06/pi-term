@@ -34,8 +34,8 @@ export type ChatRoute =
 	| { kind: "thread" | "session"; id: number }
 	| { kind: "project"; id: string }
 	| { kind: "settings"; section: SettingsSection; plugin?: string; legacy?: boolean; fallback?: boolean }
-	| { kind: "agent-page"; id: string; edit: boolean; new?: undefined; from?: undefined }
-	| { kind: "agent-page"; new: true; from?: string; id?: undefined; edit?: undefined }
+	| { kind: "agent-page"; id: string; edit: boolean; main?: true; new?: undefined; from?: undefined }
+	| { kind: "agent-page"; new: true; from?: string; id?: undefined; edit?: undefined; main?: undefined }
 	| { kind: "view"; name: string }
 	| { kind: "page"; name: string; params: URLSearchParams }
 	| { kind: "unknown"; name: string };

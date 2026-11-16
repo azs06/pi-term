@@ -1,6 +1,8 @@
 import { type ComponentPropsWithoutRef, useRef } from "react";
 import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, type FaceExpression, type FaceId, faceLabel } from "../common/faces.ts";
 import { FaceArt, StatusDot } from "../common/Icon.tsx";
+import { pausedMeans } from "../common/dots.ts";
+import { useMainName } from "./main.ts";
 
 /**
  * Face (Agent.dc.html): the eight characters as buttons, the one worn pressed (an ink ring), "Use the letter instead",
@@ -36,6 +38,7 @@ export function FacePicker({
 } & Omit<ComponentPropsWithoutRef<"section">, "children" | "aria-labelledby">) {
 	const Name = name[0]!.toUpperCase() + name.slice(1);
 	const picks = useRef<HTMLDivElement>(null);
+	const main = useMainName();
 	return (
 		<section className={`face-section ${className}`.trim()} aria-labelledby={headingId} {...rest}>
 			<h2 id={headingId} className={headingClassName}>
@@ -79,7 +82,7 @@ export function FacePicker({
 									{expression !== "ready" && <StatusDot tone={EXPRESSION_TONE[expression]} />}
 									{EXPRESSION_WORDS[expression].state}
 								</span>
-								<small>{EXPRESSION_WORDS[expression].means}</small>
+								<small>{expression === "asleep" ? pausedMeans(main) : EXPRESSION_WORDS[expression].means}</small>
 							</div>
 						))}
 					</div>

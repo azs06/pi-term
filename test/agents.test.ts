@@ -888,6 +888,10 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await call(stub, "/main", "PATCH", { name: "Ada" })).body.name).toBe("Ada");
 		expect((await call(stub, "/main", "PATCH", { name: null })).body).not.toHaveProperty("name");
 		expect(await mainRow()).not.toHaveProperty("name");
+		// Its model, set from its page as the model pill sets it: every open app is sent its row again, with the model.
+		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "chat" } })).status).toBe(200);
+		const configured = (await client.next((m) => m.type === "summaries" && m.list[0]?.model?.modelId === "chat")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(configured.list[0]).toMatchObject({ kind: "main", model: { provider: "faux", modelId: "chat" } });
 		client.socket.close();
 	});
 

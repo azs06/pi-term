@@ -1,7 +1,7 @@
 /*
  * What the chat's tail says while it is busy (ChatView's Working row).
  */
-import { holdsChat, MAIN_CONVERSATION } from "../../state.js";
+import { holdsChat, MAIN_CONVERSATION, mainLabel } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
 import type { FaceExpression } from "../common/faces.ts";
 
@@ -28,8 +28,8 @@ export function mainWaiting(approvals: readonly Approval[]): boolean {
 /** An empty chat's heading: who a message there goes to ("Message Main", "Message Reader"); a temporary chat says it isn't saved. */
 export function emptyTitle(kind: "main" | "temp" | "agent" | "thread", name: string | undefined): string {
 	if (kind === "agent") return `Message ${name || "this agent"}`;
-	if (kind === "temp") return "Message Main, not saved";
-	return "Message Main";
+	if (kind === "temp") return `Message ${mainLabel()}, not saved`;
+	return `Message ${mainLabel()}`;
 }
 
 /**
@@ -80,7 +80,7 @@ export function mainRun(summaries: readonly { id: number; busy?: boolean }[], ap
 
 /** A run's words on an agent's row: RUN_WORDS, and "Paused by Main" for one Main paused. */
 export function runWords(run: RunState | undefined, pausedReason?: string): string | undefined {
-	return run === "paused" && pausedReason === "main" ? "Paused by Main" : run && RUN_WORDS[run];
+	return run === "paused" && pausedReason === "main" ? `Paused by ${mainLabel()}` : run && RUN_WORDS[run];
 }
 
 /** Each state in words, beside its dot. */

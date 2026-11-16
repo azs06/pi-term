@@ -6,7 +6,7 @@ import { MAIN_TAG, mainCandidate } from "../../public/app/ui/composer/mentions.t
 import { askedByMain } from "../../public/app/ui/transcript/approvalActions.ts";
 import { faceExpression, mainRun } from "../../public/app/ui/transcript/live.ts";
 
-// Main wears a face when the owner picks one (Settings, PATCH /main): its row in the `summaries` frame carries it, and
+// Main wears a face when the owner picks one (its page, #a/main/edit: PATCH /main): its row in the `summaries` frame carries it, and
 // every place Main shows reads its tile (mainTile) and its run (mainRun) from the same rows and cards as its dot.
 
 const mainRow = (fields: Partial<Summary> = {}): Summary => ({ id: MAIN_CONVERSATION, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false, ...fields });

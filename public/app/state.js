@@ -27,7 +27,7 @@
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, agent?: SummaryAgent }} Summary
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, agent?: SummaryAgent }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -176,6 +176,8 @@ export function reduce(state, message) {
 	// while another is shown, since the socket streams only the one on screen.
 	if (message.type === "summaries") {
 		state.summaries = message.list ?? [];
+		// Main's name as every label says it (mainLabel), from the row that carries it, as its face is.
+		mainLabelNow = mainName(state.summaries);
 		// An agent renamed (here or elsewhere): its chat's name follows, as a thread's does from `conversations`.
 		const shown = state.focus?.kind === "agent" ? state.summaries.find((r) => r.id === state.focusId && r.agent) : undefined;
 		if (shown) state.focus = { ...state.focus, title: shown.agent.name };
@@ -673,7 +675,7 @@ export function briefRequestTitle(text) {
 export function askBody(item) {
 	const output = item.result ?? item.output ?? "";
 	if (output) return { markdown: output };
-	return { text: item.status === "done" ? "(no answer)" : "Main's memory is looking…" };
+	return { text: item.status === "done" ? "(no answer)" : `${mainLabel()}'s memory is looking…` };
 }
 
 /**
@@ -732,7 +734,7 @@ export function askState(item) {
 export function agentBriefHead(record) {
 	const day = (at) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
 	const has = Boolean(record?.brief) && Number.isFinite(record?.briefAt);
-	const by = record?.briefBy === "user" ? "Edited by you · " : record?.briefBy === "main" ? "From Main · " : "";
+	const by = record?.briefBy === "user" ? "Edited by you · " : record?.briefBy === "main" ? `From ${mainLabel()} · ` : "";
 	return { ...(has ? { line: `${by}${day(record.briefAt)}` } : {}), asked: Number.isFinite(record?.briefAskedAt) };
 }
 
@@ -947,7 +949,7 @@ export function toolSummary(name, args, names) {
 	if (!args || typeof args !== "object") return name;
 	if (name === "bash" && typeof args.command === "string") return args.command;
 	if (name === "message_agent" && typeof args.to === "string") {
-		const to = args.to.trim().toLowerCase() === "main" ? "Main" : (names?.get(args.to.trim()) ?? args.to);
+		const to = args.to.trim().toLowerCase() === "main" ? mainLabel() : (names?.get(args.to.trim()) ?? args.to);
 		return typeof args.text === "string" ? `to ${to}: ${args.text}` : `to ${to}`;
 	}
 	if (name === "zoom" && Number.isInteger(args.id)) return `${args.id}+${args.n}`;
@@ -969,7 +971,7 @@ const TOOL_PHRASES = [
 	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`, (n) => `${n} web search${n === 1 ? "" : "es"}`],
 	[["web_fetch"], (n) => `read ${n} web page${plural(n)}`, (n) => `reading ${n} web page${plural(n)}`],
 	[["helper"], (n) => `${n} helper${plural(n)}`, (n) => `${n} helper${plural(n)}`],
-	[["ask_main"], (n) => `asked Main ${howOften(n)}`, (n) => `asking Main ${howOften(n)}`],
+	[["ask_main"], (n) => `asked ${mainLabel()} ${howOften(n)}`, (n) => `asking ${mainLabel()} ${howOften(n)}`],
 ];
 
 /** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style; "Running 3 commands…" while it goes on. */
@@ -1096,6 +1098,9 @@ export function parseRoute(hash, known = {}) {
 		const from = new URLSearchParams(query).get("from");
 		return { kind: "agent-page", new: true, ...(from ? { from } : {}) };
 	}
+	// Main's own page (#a/main, #a/main/edit): "main" is reserved, as "new" is; an agent's id is "a" and four letters or
+	// digits (src/agents/agents.ts newId), never either.
+	if (agent && agent[1] === "main") return { kind: "agent-page", id: "main", main: true, edit: Boolean(agent[2]) };
 	if (agent && agent[1] !== "new") return { kind: "agent-page", id: agent[1], edit: Boolean(agent[2]) };
 	if ((known.views ?? []).includes(name)) return { kind: "view", name };
 	if ((known.pages ?? []).includes(name)) return { kind: "page", name, params: new URLSearchParams(query) };
@@ -1212,7 +1217,7 @@ export function unsavedWords(fields, pristine) {
 	if (fields && pristine) {
 		for (const key of new Set([...Object.keys(fields), ...Object.keys(pristine)])) {
 			if (JSON.stringify(fields[key]) === JSON.stringify(pristine[key])) continue;
-			const word = FIELD_WORDS[/** @type {keyof typeof FIELD_WORDS} */ (key)] ?? "its settings";
+			const word = key === "briefFromMain" ? `${mainLabel()}'s brief` : (FIELD_WORDS[/** @type {keyof typeof FIELD_WORDS} */ (key)] ?? "its settings");
 			if (!words.includes(word)) words.push(word);
 		}
 	}
@@ -2011,7 +2016,7 @@ export function dollars(usd) {
  */
 export function agentStatusLine(agent) {
 	if (!agent) return "";
-	if (agent.paused) return agent.pausedReason === "main" ? "Paused by Main" : "Paused";
+	if (agent.paused) return agent.pausedReason === "main" ? `Paused by ${mainLabel()}` : "Paused";
 	const spent = dollars(agent.today?.usd ?? 0);
 	return agent.dailyUsd === null || agent.dailyUsd === undefined ? spent : `${spent} of ${dollars(agent.dailyUsd)}`;
 }
@@ -2081,7 +2086,61 @@ export function avatarText(agent) {
  */
 export function mainTile(summaries) {
 	const face = summaries.find((row) => row.kind === "main")?.face;
-	return { name: "Main", ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
+	return { name: mainName(summaries), ...(typeof face === "string" && AGENT_FACES.includes(face) && { face }) };
+}
+
+/**
+ * Main's name: the one the user gave it (PATCH /main, carried on its row as its face is), else "Main".
+ * @param {readonly Summary[]} summaries
+ * @returns {string}
+ */
+export function mainName(summaries) {
+	const name = summaries.find((row) => row.kind === "main")?.name;
+	return typeof name === "string" && name.trim() !== "" ? name : "Main";
+}
+
+let mainLabelNow = "Main";
+/**
+ * Main's name as every label says it, for the words built outside a component (a tool's summary, a status line, a
+ * card): the one the summaries carried last (mainName), "Main" before they come. A component reads it with
+ * useMainName (ui/agents/main.ts), which draws it again when it changes.
+ */
+export function mainLabel() {
+	return mainLabelNow;
+}
+
+/** Main's settings as its edit's fields: its name (empty for "Main"), its face, and its model (its chat's). */
+export function mainFormFields(main) {
+	return {
+		name: main?.name && main.name !== "Main" ? main.name : "",
+		avatar: "",
+		color: "",
+		face: main?.face ?? "",
+		model: main?.model ? `${main.model.provider}/${main.model.modelId}` : "",
+	};
+}
+
+/**
+ * Main's edit as typed, checked as the server will (src/conversations/conversations.ts setMainName): PATCH /main's body
+ * (`name`: null for "Main"; `face`: null for the letter) and the model for its chat, by what changed from `started`.
+ * @returns {{ errors: Record<string, string>, body?: Record<string, unknown>, model?: { provider: string, modelId: string } }}
+ */
+export function mainPayload(form, started) {
+	/** @type {Record<string, string>} */
+	const errors = {};
+	const name = String(form.name ?? "").replace(/\s+/g, " ").trim();
+	if (name.length > AGENT_LIMITS.name) errors.name = `At most ${AGENT_LIMITS.name} characters.`;
+	if (form.face && !AGENT_FACES.includes(form.face)) errors.face = "Pick one of the faces.";
+	const at = String(form.model ?? "").indexOf("/");
+	if (form.model && (at <= 0 || at === form.model.length - 1)) errors.model = "Pick a model.";
+	if (Object.keys(errors).length > 0) return { errors };
+	/** @type {Record<string, unknown>} */
+	const body = {};
+	const was = (key) => String(started?.[key] ?? "");
+	if (name !== was("name").replace(/\s+/g, " ").trim()) body.name = name === "" || name.toLowerCase() === "main" ? null : name;
+	if ((form.face || "") !== was("face")) body.face = form.face || null;
+	const model = form.model && form.model !== was("model") ? { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) } : undefined;
+	return { errors, body, ...(model ? { model } : {}) };
 }
 
 /** The tools the form offers, by extension (src/agents/agents.ts AGENT_EXTENSIONS), in the user's words (§18.3). */
@@ -2145,9 +2204,10 @@ export const INTEGRATION_USES = [
  * @param {{ use: string, agent: { name: string } | null }} usedBy
  */
 export function integrationUseLine(label, { use, agent }) {
-	if (use === "main") return "Main uses it directly. What it reads makes the rest of that turn ask before anything goes out.";
+	const main = mainLabel();
+	if (use === "main") return `${main} uses it directly. What it reads makes the rest of that turn ask before anything goes out.`;
 	const named = agent?.name ?? (use === "own" ? `${label} scout` : "Scout");
-	return agent ? `Main hands its requests to ${named}.` : `pi-term makes ${named} the first time Main asks.`;
+	return agent ? `${main} hands its requests to ${named}.` : `pi-term makes ${named} the first time ${main} asks.`;
 }
 
 /**
@@ -2784,7 +2844,8 @@ const SHELL_EXTENSIONS = ["coding-tools", "claude-code"];
  */
 export function agentShellNote(extensions) {
 	if (!extensions.some((name) => SHELL_EXTENSIONS.includes(name))) return undefined;
-	return "With Files & shell or Claude Code it runs commands as you on your machine, beside Main, so it can read what Main can. Give them only to an agent you'd trust as you trust Main.";
+	const main = mainLabel();
+	return `With Files & shell or Claude Code it runs commands as you on your machine, beside ${main}, so it can read what ${main} can. Give them only to an agent you'd trust as you trust ${main}.`;
 }
 
 /**

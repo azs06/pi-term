@@ -8,6 +8,7 @@ import type { SummaryAgent } from "../../state.js";
 import { faceOf } from "../common/faces.ts";
 import { Avatar } from "../common/Icon.tsx";
 import { FacePicker } from "./FacePicker.tsx";
+import { useMainName } from "./main.ts";
 import { agentModels, change, type Fields, setField, type Sheet } from "./sheet.ts";
 
 /** The fields that are typed as text. */
@@ -249,6 +250,7 @@ function RunsField({ sheet }: { sheet: Sheet }) {
  */
 function BriefField({ sheet }: { sheet: Sheet }) {
 	const { fields, key } = sheet;
+	const main = useMainName();
 	if (fields.brief === undefined)
 		return (
 			<div className="agent-field">
@@ -257,7 +259,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 			</div>
 		);
 	const fresh = fields.briefFromMain !== undefined;
-	const hint = sheet.proposal ? "Main's, from its proposal: what it will know. Change it if you like." : fresh ? undefined : "What it needs to know for its work, in markdown. It sees it at its next turn.";
+	const hint = sheet.proposal ? `${main}'s, from its proposal: what it will know. Change it if you like.` : fresh ? undefined : "What it needs to know for its work, in markdown. It sees it at its next turn.";
 	return (
 		<>
 			<LongText
@@ -266,7 +268,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 				label="Brief"
 				limit={AGENT_LIMITS.brief}
 				rows={fresh ? 3 : 5}
-				placeholder={fresh ? "What it needs to know for its work, in markdown. Or leave it to Main." : undefined}
+				placeholder={fresh ? `What it needs to know for its work, in markdown. Or leave it to ${main}.` : undefined}
 				hint={hint}
 				before={sheet.theirs?.brief !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.brief || "(It was cleared.)"}</span>}
 			/>
@@ -274,7 +276,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 			{fresh && fields.brief.trim() === "" && (
 				<label className="agent-check">
 					<input type="checkbox" checked={fields.briefFromMain !== false} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
-					<span>Main writes it a short brief of what it already knows about this</span>
+					<span>{`${main} writes it a short brief of what it already knows about this`}</span>
 				</label>
 			)}
 		</>
@@ -416,6 +418,42 @@ export function AgentFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boo
 				</p>
 			)}
 			{/* On a phone, Cancel and Save at the form's foot, after what they save (a computer has them in the page's header). */}
+			{foot && (
+				<div className="agent-actions">
+					<span className="actions-gap"></span>
+					<AgentFormActions sheet={sheet} onCancel={onCancel} />
+				</div>
+			)}
+		</>
+	);
+}
+
+/**
+ * Main's edit (#a/main/edit), in an agent's form's order with only what Main has: its name (empty is "Main") and face,
+ * then its model (its chat's, as the model pill sets it). It has no purpose, brief, tools, schedule or limits to set.
+ */
+export function MainFields({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
+	const { fields, errors } = sheet;
+	const choices = useConv((c) => c.choices);
+	const tile = { name: fields.name.trim() || "Main", ...(fields.face ? { face: fields.face } : {}) };
+	return (
+		<>
+			<div className="agent-head">
+				<Avatar agent={tile} className="agent-avatar agent-tile" />
+				<Field label="Name" error={errors.name}>
+					<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Main" autoComplete="off" />
+				</Field>
+			</div>
+			<small className="agent-limits-note">What the app calls it everywhere. Leave it empty for Main.</small>
+			<FacePicker face={faceOf(fields)} name={tile.name} letter={avatarText(tile)} error={errors.face} headingId="face-heading" headingClassName="agent-section" onPick={(face) => setField(sheet.key, "face", face)} />
+			<Field label="Preferred model" error={errors.model} hint="Its chat's model pill changes it too.">
+				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
+			</Field>
+			{errors.form && (
+				<p className="agent-error agent-form-error" role="alert">
+					{errors.form}
+				</p>
+			)}
 			{foot && (
 				<div className="agent-actions">
 					<span className="actions-gap"></span>

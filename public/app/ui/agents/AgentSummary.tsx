@@ -16,6 +16,7 @@ import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { type Agent, words } from "./agents.ts";
+import { useMainName } from "./main.ts";
 import { askBrief, change, confirmAgentDelete, grantsQuery, revokeGrant, type Sheet } from "./sheet.ts";
 
 /**
@@ -44,6 +45,41 @@ export function AgentSummary({ sheet }: { sheet: Sheet }) {
 						</button>
 					</div>
 				</section>
+			)}
+		</>
+	);
+}
+
+/**
+ * Main's page (#a/main), read-only as an agent's is, with what Main has: what it is, and its model. Main is never paused
+ * or deleted, so there is no Delete; Open chat and Edit are in the header.
+ */
+export function MainSummary({ sheet }: { sheet: Sheet }) {
+	const choices = useConv((c) => c.choices);
+	const name = useMainName();
+	// Its chat's model, as its row says it now (the model pill changes it too).
+	const model = useConv((c) => (c.summaries.find((r) => r.kind === "main") as { model?: { provider: string; modelId: string } } | undefined)?.model);
+	const key = model ? `${model.provider}/${model.modelId}` : "";
+	return (
+		<>
+			<section className="agent-summary-purpose">
+				<h2 className="agent-section">What it's for</h2>
+				<p>{`${name} is your agent, with memory across all your conversations. It is always there: it can't be paused or deleted.`}</p>
+			</section>
+			{key && (
+				<section className="agent-summary-purpose agent-details" aria-labelledby="agent-details-title">
+					<h2 id="agent-details-title" className="agent-section">Details</h2>
+					<dl className="agent-summary">
+						<Row term="Model">
+							<dd>{modelName(choices, key) || model?.modelId}</dd>
+						</Row>
+					</dl>
+				</section>
+			)}
+			{sheet.errors.form && (
+				<p className="agent-error agent-form-error" role="alert">
+					{sheet.errors.form}
+				</p>
 			)}
 		</>
 	);
@@ -130,6 +166,7 @@ function SheetMarkdown({ text, open, toggle }: { text: string; open: boolean | u
  */
 function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 	const [asking, setAsking] = useState(false);
+	const main = useMainName();
 	const head = agentBriefHead(record);
 	const toggle = () => change(sheet.key, (s) => ({ briefOpen: !s.briefOpen }));
 	// One of pi-term's scouts (src/agents/scouts.ts): pi-term's brief, from its integrations, which Main doesn't write.
@@ -148,7 +185,7 @@ function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 		try {
 			await askBrief(sheet.key, sheet.id ?? "");
 		} catch (error) {
-			toast("error", `Couldn't ask Main: ${words(error)}`);
+			toast("error", `Couldn't ask ${main}: ${words(error)}`);
 		} finally {
 			setAsking(false);
 		}
@@ -158,11 +195,11 @@ function BriefSection({ sheet, record }: { sheet: Sheet; record: Agent }) {
 			<div className="agent-memory-head">
 				<h2 className="agent-section">Brief</h2>
 				<button type="button" className="link-button" disabled={sheet.busy || head.asked || asking} onClick={() => void ask()}>
-					{head.asked ? "Asked Main…" : record.brief ? "Ask Main to refresh" : "Ask Main for one"}
+					{head.asked ? `Asked ${main}…` : record.brief ? `Ask ${main} to refresh` : `Ask ${main} for one`}
 				</button>
 			</div>
 			{head.line && <p className="agent-summary-note">{head.line}</p>}
-			{record.brief ? <SheetMarkdown text={record.brief} open={sheet.briefOpen} toggle={toggle} /> : <p className="agent-summary-note">{head.asked ? "Main is writing it." : "None yet."}</p>}
+			{record.brief ? <SheetMarkdown text={record.brief} open={sheet.briefOpen} toggle={toggle} /> : <p className="agent-summary-note">{head.asked ? `${main} is writing it.` : "None yet."}</p>}
 		</section>
 	);
 }

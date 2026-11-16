@@ -8989,6 +8989,10 @@ a.setup-chip:hover {
 	margin: 0;
 	background: var(--side-sel);
 }
+/* Main's ⋯ beside its new chat's +, when that shows (Settings → Experimental). */
+.sidebar .agent-item[data-agent="main"] .agent-new-thread:not([hidden]) ~ .agent-row-more {
+	right: 38px;
+}
 /* The row on screen keeps its time or state too, until the pointer or the focus is on it (the :not keeps this rule
    from outranking the one after it, which would leave that row's ⋯ unreachable). */
 .sidebar .agent-item:is(:hover, :focus-within) .agent-row-more {
@@ -10676,23 +10680,6 @@ body[data-tab="files"] .waitbar {
 .face-state small {
 	color: var(--side-muted);
 	font: 400 12.5px/1.35 var(--body);
-}
-/* Main's face in Settings (settings/MainFace.tsx): the same section, on the page's rules as Settings' rows are (a rule
-   under its name, one closing it). */
-.settings .face-section.main-face {
-	gap: 12px;
-	padding-bottom: 16px;
-	border-bottom: 1px solid var(--rule);
-}
-.settings .main-face > .settings-head {
-	margin: 0;
-	padding-bottom: 8px;
-	border-bottom: 1px solid var(--rule);
-}
-/* A pick that wasn't saved says so in the danger colour, as the agent sheet's errors do. */
-.settings .main-face .agent-error {
-	color: var(--danger);
-	font: 400 13.5px/1.45 var(--body);
 }
 @media (max-width: 640px) {
 	/* Four to a row, two even rows of the eight, whatever the phone's width leaves after four. */

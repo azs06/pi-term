@@ -9,13 +9,18 @@
 /** A status dot's mark: amber, green, red, the hollow ring (paused) or the half-filled ring (stopped) (Icon.tsx StatusDot). */
 export type DotTone = "turn" | "working" | "failed" | "idle" | "stopped";
 
+/** What Paused means, with Main called by its name (the legend and the face strip pass the one it has: useMainName). */
+export function pausedMeans(main: string): string {
+	return `You or ${main} paused it`;
+}
+
 export type StateKey = "turn" | "working" | "failed" | "paused" | "stopped" | "ready";
 
 export const STATE_WORDS: Record<StateKey, { name: string; means: string }> = {
 	turn: { name: "Your turn", means: "An agent is waiting for your answer" },
 	working: { name: "Working", means: "An agent is busy right now" },
 	failed: { name: "Failed", means: "A run stopped with an error" },
-	paused: { name: "Paused", means: "You or Main paused it" },
+	paused: { name: "Paused", means: pausedMeans("Main") },
 	stopped: { name: "Stopped", means: "Over today's limit, or stopped waiting for you" },
 	ready: { name: "Ready", means: "Nothing running or asked: no dot" },
 };

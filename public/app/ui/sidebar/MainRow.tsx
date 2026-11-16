@@ -5,9 +5,12 @@ import { goToChat, newChat } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
-import { showTab } from "../../store/route.ts";
-import { useMainRow, useMainTile } from "../agents/main.ts";
-import { Avatar, type DotTone, StatusDot } from "../common/Icon.tsx";
+import { showTab, useRoute } from "../../store/route.ts";
+import { MORE_ICON } from "../agents/agents.ts";
+import { openMainMenu } from "../agents/AgentMenu.tsx";
+import { useMainName, useMainRow, useMainTile } from "../agents/main.ts";
+import { pointRect } from "../common/Menu.tsx";
+import { Avatar, type DotTone, Icon, StatusDot } from "../common/Icon.tsx";
 import { faceExpression, RUN_TONE, RUN_WORDS } from "../transcript/live.ts";
 
 /** One row's unread count, as its badge shows it (app.js setUnread). */
@@ -49,8 +52,10 @@ export function MainRow() {
 	// Its last message and its run's state, as its chat says it (agents/main.ts): waiting on you wins over working.
 	const { main, run, focusId } = useMainRow();
 	const tile = useMainTile();
-	// With the threads under it, "The main chat" is the row marked, not Main's own.
-	const marked = !threadsOn && tab === "agent" && focusId === MAIN_CONVERSATION;
+	const name = useMainName();
+	// With the threads under it, "The main chat" is the row marked, not Main's own; on Main's page (#a/main), its row is.
+	const { chat } = useRoute();
+	const marked = (!threadsOn && tab === "agent" && focusId === MAIN_CONVERSATION) || (tab === "agent-page" && chat.kind === "agent-page" && chat.main === true);
 	return (
 		<div className="agent-item" data-agent="main">
 			{/* The main chat: the one with memory. Its preview is its last message; the dot shows it working. */}
@@ -59,7 +64,12 @@ export function MainRow() {
 				id="nav-agent"
 				className="agent-row"
 				aria-current={marked ? "page" : undefined}
-				title="Main: your agent, with memory across conversations"
+				title={`${name}: your agent, with memory across conversations`}
+				// A right-click (or a long press on Android) opens its menu where the pointer is, as an agent's row does.
+				onContextMenu={(event) => {
+					event.preventDefault();
+					openMainMenu(pointRect(event.clientX, event.clientY));
+				}}
 				onClick={() => {
 					// Picking a view closes the drawer on a phone; a docked sidebar stays.
 					closeDrawer();
@@ -71,7 +81,7 @@ export function MainRow() {
 				{/* Its face when it wears one (Settings), looking as its state says, as an agent's row does; else its M. */}
 				<Avatar agent={tile} expression={faceExpression(run)} />
 				<span className="agent-text">
-					<span className="agent-name">Main</span>
+					<span className="agent-name">{name}</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else its last message. */}
 					<span id="agent-main-preview" className="agent-preview">{run ? RUN_WORDS[run] : previewText(main.last) || "Your agent, with memory"}</span>
 				</span>
@@ -82,8 +92,8 @@ export function MainRow() {
 				type="button"
 				id="new-chat"
 				className="icon-button agent-new-thread"
-				aria-label="New chat with Main"
-				title="New chat with Main"
+				aria-label={`New chat with ${name}`}
+				title={`New chat with ${name}`}
 				hidden={!threadsOn}
 				onClick={() => {
 					if (!app.getState().prefs.threadsOn) return;
@@ -93,6 +103,21 @@ export function MainRow() {
 				}}
 			>
 				<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+			</button>
+			{/* Its menu, as an agent's row has: only what applies to Main (Edit profile). */}
+			<button
+				type="button"
+				className="icon-button agent-row-more"
+				aria-label={`${name}: settings`}
+				aria-haspopup="menu"
+				title="Settings"
+				onClick={(event) => {
+					event.preventDefault();
+					event.stopPropagation();
+					openMainMenu(event.currentTarget.getBoundingClientRect());
+				}}
+			>
+				<Icon path={MORE_ICON} />
 			</button>
 		</div>
 	);
