@@ -2728,8 +2728,8 @@ export function agentFormFields(record) {
 		// The connectors it may use (docs/threads.md §18.3): none unless given.
 		connectors: [...(record?.connectors ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
-		// A new agent's form only: Main writes it a brief unless the user unticks it.
-		...(record === undefined ? { briefFromMain: true } : {}),
+		// A new agent's form only, unticked: Main is asked for a brief only when the user ticks it.
+		...(record === undefined ? { briefFromMain: false } : {}),
 		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
 		// A stored limit as it is ($0.125 stays so: rounded, a save would raise it); to the cent when it has no more.
 		dailyUsd: record?.dailyUsd === null || record?.dailyUsd === undefined ? (record ? "" : AGENT_LIMITS.dailyUsd.toFixed(2)) : usdField(record.dailyUsd),

@@ -162,7 +162,7 @@ describe("the New agent form", () => {
 				runsPerDay: 24,
 				schedule: null,
 				gate: null,
-				briefFromMain: true,
+				briefFromMain: false,
 			},
 		});
 		const none = agentPayload(filled({ dailyUsd: "", noDailyLimit: true, runsPerDay: "lots", noRunLimit: true, whenMacSleeps: "wait", shareUserMd: false }));

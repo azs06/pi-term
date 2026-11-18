@@ -324,7 +324,7 @@ function SheetMarkdown({ text, open, toggle }: { text: string; open: boolean | u
 /**
  * The brief (markdown, what the agent gets in its prompt): an agent's to rewrite, with who set it and when, and asking
  * Main to write it (an action: it acts at once); Main's proposal's to edit before it is made; or on the New agent form
- * one to write or leave to Main ("Main writes it a short brief", offered while none is typed). One of pi-term's scouts
+ * one to write or ask Main for ("Main writes it a short brief", offered unticked while none is typed). One of pi-term's scouts
  * has pi-term's, read-only.
  */
 function BriefField({ sheet }: { sheet: Sheet }) {
@@ -362,7 +362,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 				label="Brief"
 				limit={AGENT_LIMITS.brief}
 				rows={fresh ? 3 : 5}
-				placeholder={fresh ? `What it needs to know for its work, in markdown. Or leave it to ${main}.` : head?.asked ? `${main} is writing it.` : undefined}
+				placeholder={fresh ? `What it needs to know for its work, in markdown. Or ask ${main} to write it.` : head?.asked ? `${main} is writing it.` : undefined}
 				hint={hint}
 				meta={head?.line}
 				action={
@@ -374,10 +374,10 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 				}
 				before={sheet.theirs?.brief !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.brief || "(It was cleared.)"}</span>}
 			/>
-			{/* The New agent form: Main is asked for a brief once the agent is made (docs/threads.md §18.4), unless one is typed. */}
+			{/* The New agent form: Main is asked for a brief once the agent is made (docs/threads.md §18.4) only when this is ticked and none is typed. */}
 			{fresh && fields.brief.trim() === "" && (
 				<label className="agent-check">
-					<input type="checkbox" checked={fields.briefFromMain !== false} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
+					<input type="checkbox" checked={fields.briefFromMain === true} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
 					<span>{`${main} writes it a short brief of what it already knows about this`}</span>
 				</label>
 			)}
