@@ -110,7 +110,7 @@ describe("ctx.http", () => {
 			await refused("https://api.fake.example:8443/v1/items/1", /not one of Fake's declared endpoints/);
 			await refused("https://user:pw@api.fake.example/v1/items/1", /credentials/);
 			await refused("https://127.0.0.1/v1/items/1", /local or private/);
-			await refused("https://pi.example/v1/items/1", /local or private address, or pi-term itself/);
+			await refused("https://pi.example/v1/items/1", /local or private address, or PiTerm itself/);
 			await refused("https://other.example/v1/items/1", /not one of Fake's declared endpoints/);
 			await refused("https://sub.api.fake.example/v1/items/1", /not one of Fake's declared endpoints/);
 			await refused(`${API}/v1/items/a%2Fb`, /encoded slashes/);

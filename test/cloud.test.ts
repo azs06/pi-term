@@ -792,7 +792,7 @@ it("after a failed start, the task pinned to the cloud moves to the Mac at once,
 	// The one start fails: the machine is marked, and the task's next call runs on the Mac, without its cloud work.
 	expect(results[0].isError).toBe(true);
 	expect(text(results[0])).toContain("Tools use the user's computer (online) instead, from the next call");
-	expect(results.map(text).join("")).toContain("so pi-term stops using it, and does not try it again by itself");
+	expect(results.map(text).join("")).toContain("so PiTerm stops using it, and does not try it again by itself");
 	expect(results[1].isError).toBeFalsy();
 	expect(text(results[1])).toContain("on mac");
 	expect(mac.calls).toHaveLength(1);
@@ -807,8 +807,8 @@ it("after a failed start, the task pinned to the cloud moves to the Mac at once,
 	const later = script([bash("ls"), { name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, cloudMachine("status")]);
 	expect((await wait(stub, await submit(stub, "and now"))).status).toBe("done");
 	expect(text(later[0])).toContain("on mac");
-	expect(text(later[1])).toContain("pi-term does not use it until the user approves a wake");
-	expect(text(later[2])).toContain("pi-term is not using it: its last start failed");
+	expect(text(later[1])).toContain("PiTerm does not use it until the user approves a wake");
+	expect(text(later[2])).toContain("PiTerm is not using it: its last start failed");
 	expect(text(later[2])).toContain("container failed to start");
 	expect(await run(stub, (instance) => instance.wouldUseCloud(0))).toBe(false);
 	expect(starts).toHaveLength(1);

@@ -578,7 +578,7 @@ describe("Main's coding_session for a repo that isn't a project yet", () => {
 		const said = await results(stub);
 		expect(said[1]).toContain('"Readme" (me/other · pi/readme) started');
 		expect(said[1]).toContain("me/other is now one of the user's projects");
-		expect(said[2]).toContain("The pi-term App can't reach me/hidden");
+		expect(said[2]).toContain("The PiTerm App can't reach me/hidden");
 		expect(((await call(stub, "/projects")).body.projects as { repo: string }[]).map((each) => each.repo)).toEqual(["me/other"]);
 	});
 

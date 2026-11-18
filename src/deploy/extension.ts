@@ -30,7 +30,7 @@ async function json<T>(response: Response, what: string): Promise<T> {
 export function deployExtension(github: () => GitHubApp | undefined, repo: string) {
 	const deploy = defineTool({
 		name: "deploy",
-		description: `Deploy pi-term (yourself) from ${repo}: only a commit already on main, which the user merged. status shows main's head and recent deploys; request asks to deploy a commit, which waits for the user's approval and then runs in GitHub Actions (typecheck, tests, wrangler deploy). Never use it for code that isn't merged; propose a PR instead.`,
+		description: `Deploy PiTerm (yourself) from ${repo}: only a commit already on main, which the user merged. status shows main's head and recent deploys; request asks to deploy a commit, which waits for the user's approval and then runs in GitHub Actions (typecheck, tests, wrangler deploy). Never use it for code that isn't merged; propose a PR instead.`,
 		parameters: Parameters,
 		async execute(args, api) {
 			if (api.conversationId !== ROOT_CONVERSATION_ID) return text("Deploys are only available in the main chat.", true);

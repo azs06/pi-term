@@ -219,7 +219,7 @@ export function sessionHeader(record: SessionRecord, project: { readonly name: s
 			: `Its pull request is #${record.pr}${pr === undefined ? "" : ` (${pr.state}, ${pr.url})`}: push to ${record.branch} to update it.`,
 		where.length === 0
 			? "Its checkout is made on the machine your first tool call runs on, and your tools start in it."
-			: `Its checkout is ${where.join(", or ")}, whichever machine your first tool call runs on; pi-term prepares it there (clone, fetch, the branch) and your tools start in it. Work in that folder, not in other clones.`,
+			: `Its checkout is ${where.join(", or ")}, whichever machine your first tool call runs on; PiTerm prepares it there (clone, fetch, the branch) and your tools start in it. Work in that folder, not in other clones.`,
 		"A session moves between the user's computer and the cloud machine as the computer sleeps and wakes, and each has its own checkout: commit and push your branch before your turn ends, or the work stays on the machine it was done on. The first tool result on a machine says where its checkout stands.",
 	];
 	return lines.join(" ");

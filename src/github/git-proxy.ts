@@ -88,11 +88,11 @@ const ZERO_ID = /^0+$/;
  * checked (tags, other refs, deletes); with them, the protected branches too.
  */
 export function refusal(update: RefUpdate, rules?: { readonly defaultBranch: string; readonly patterns: readonly string[] }): string | undefined {
-	if (!update.ref.startsWith(HEADS) || update.ref.length === HEADS.length) return "pi-term never pushes tags or other refs";
-	if (ZERO_ID.test(update.newId)) return "pi-term never deletes branches";
+	if (!update.ref.startsWith(HEADS) || update.ref.length === HEADS.length) return "PiTerm never pushes tags or other refs";
+	if (ZERO_ID.test(update.newId)) return "PiTerm never deletes branches";
 	const name = update.ref.slice(HEADS.length);
 	const why = rules === undefined ? undefined : protectedBy(name, rules.defaultBranch, rules.patterns);
-	return why === undefined ? undefined : `pi-term: ${name} is protected (${why}); push a new branch and open a pull request`;
+	return why === undefined ? undefined : `PiTerm: ${name} is protected (${why}); push a new branch and open a pull request`;
 }
 
 function pkt(text: string | Uint8Array): Uint8Array {
@@ -237,10 +237,10 @@ async function sha256(text: string): Promise<string> {
 
 /** What git shows the agent while a repo waits for the user, by the approval's state. */
 const CI_REFUSALS: Record<Exclude<CiRequest, "granted">, (repo: string) => string> = {
-	requested: (repo) => `pi-term: ${repo} runs GitHub Actions; repository approval is required in the app. A request is waiting there now: tell the user, and retry the push after they approve. No configuration edit or deploy is needed`,
-	pending: (repo) => `pi-term: ${repo} runs GitHub Actions; repository approval is required in the app. The request is already waiting there; retry the push after the user approves it`,
-	denied: (repo) => `pi-term: the user denied agent pushes to ${repo} with its current workflows. Do not retry or work around it; ask the user what they want instead (they can clear the denial: DELETE /github-ci?repo=${repo})`,
-	unowned: (repo) => `pi-term: ${repo} runs GitHub Actions, and this push came from no chat's running command (a process left running in the background after its run ended, or a runner that needs updating), so no repository approval covers it. Push as its own command during the run instead`,
+	requested: (repo) => `PiTerm: ${repo} runs GitHub Actions; repository approval is required in the app. A request is waiting there now: tell the user, and retry the push after they approve. No configuration edit or deploy is needed`,
+	pending: (repo) => `PiTerm: ${repo} runs GitHub Actions; repository approval is required in the app. The request is already waiting there; retry the push after the user approves it`,
+	denied: (repo) => `PiTerm: the user denied agent pushes to ${repo} with its current workflows. Do not retry or work around it; ask the user what they want instead (they can clear the denial: DELETE /github-ci?repo=${repo})`,
+	unowned: (repo) => `PiTerm: ${repo} runs GitHub Actions, and this push came from no chat's running command (a process left running in the background after its run ended, or a runner that needs updating), so no repository approval covers it. Push as its own command during the run instead`,
 };
 
 /**
@@ -261,25 +261,25 @@ export async function ciRefusal(
 	try {
 		const response = await fetcher(`https://api.github.com/repos/${owner}/${name}/actions/workflows?per_page=100`, { headers });
 		if (response.status === 404) return undefined; // no such repo for the App: GitHub refuses the push itself
-		if (!response.ok) return `pi-term could not check ${repo}'s GitHub Actions (HTTP ${response.status}); the App needs Actions read access`;
+		if (!response.ok) return `PiTerm could not check ${repo}'s GitHub Actions (HTTP ${response.status}); the App needs Actions read access`;
 		const { workflows = [], total_count = workflows.length } = (await response.json()) as { workflows?: { id: number; name: string; path: string; state: string }[]; total_count?: number };
 		// A renamed or transferred repo: approvals belong to its current name, which the redirected push reaches.
 		if (response.redirected) {
 			const current = await fetcher(`https://api.github.com/repos/${owner}/${name}`, { headers });
-			if (!current.ok) return `pi-term could not find ${repo}'s current name (HTTP ${current.status})`;
+			if (!current.ok) return `PiTerm could not find ${repo}'s current name (HTTP ${current.status})`;
 			[owner, name] = ((await current.json()) as { full_name: string }).full_name.split("/");
 			repo = `${owner}/${name}`.toLowerCase();
 			if (cleared.has(repo)) return undefined;
 		}
-		if (total_count > workflows.length) return `pi-term could not check all of ${repo}'s GitHub Actions; the workflow list is incomplete`;
+		if (total_count > workflows.length) return `PiTerm could not check all of ${repo}'s GitHub Actions; the workflow list is incomplete`;
 		const active = workflows.filter((workflow) => workflow.state === "active");
 		if (active.length === 0) {
 			cleared.add(repo);
 			return undefined;
 		}
-		if (approveCi === undefined) return `pi-term: ${repo} runs GitHub Actions; the user must check its CI and list the repo in GITHUB_CI_REPOS (docs/github-app.md) first`;
+		if (approveCi === undefined) return `PiTerm: ${repo} runs GitHub Actions; the user must check its CI and list the repo in GITHUB_CI_REPOS (docs/github-app.md) first`;
 		const folders = await workflowFolders(owner, name, headers, fetcher);
-		if (typeof folders === "string") return `pi-term could not read ${repo}'s workflow files (${folders}); no repository approval was requested`;
+		if (typeof folders === "string") return `PiTerm could not read ${repo}'s workflow files (${folders}); no repository approval was requested`;
 		const versions = [...folders].sort(([, a], [, b]) => b.refs.length - a.refs.length);
 		const listed = versions.slice(0, 10).map(([tree, { refs }]) => `${tree === "" ? "no workflow files" : tree.slice(0, 7)} on ${refs.slice(0, 3).join(", ")}${refs.length > 3 ? ` and ${refs.length - 3} more` : ""}`);
 		if (versions.length > listed.length) listed.push(`and ${versions.length - listed.length} more`);
@@ -307,7 +307,7 @@ export async function ciRefusal(
 		cleared.add(repo);
 		return undefined;
 	} catch (error) {
-		return `pi-term could not check ${repo}'s GitHub Actions or request an approval (${error instanceof Error ? error.message : String(error)}); retry the push`;
+		return `PiTerm could not check ${repo}'s GitHub Actions or request an approval (${error instanceof Error ? error.message : String(error)}); retry the push`;
 	}
 }
 
@@ -321,7 +321,7 @@ type Push = { readonly commands: RefUpdate[]; readonly capabilities: string[] };
 /** The whole push refused: next to each branch when git asked for a report, else the first reason as plain text. */
 function refusedPush(push: Push, reason: (command: RefUpdate) => string | undefined): Response {
 	if (!push.capabilities.includes("report-status") && !push.capabilities.includes("report-status-v2")) {
-		return textError(403, push.commands.map(reason).find((why) => why !== undefined) ?? "pi-term refused the push");
+		return textError(403, push.commands.map(reason).find((why) => why !== undefined) ?? "PiTerm refused the push");
 	}
 	return rejectedPush(push.commands, push.capabilities, reason);
 }
@@ -332,13 +332,13 @@ async function repository(route: GitRoute, token: string, fetcher: typeof fetch)
 	const headers = { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "pi-term", "x-github-api-version": "2022-11-28" };
 	try {
 		const response = await fetcher(`https://api.github.com/repos/${route.owner}/${route.repo}`, { headers });
-		if (response.status === 404) return `pi-term: GitHub has no ${repo} the pi-term GitHub App can see. Either it does not exist, or the App is not installed on it: the user can add it at https://github.com/settings/installations.`;
-		if (!response.ok) return `pi-term could not read ${repo}'s default branch (HTTP ${response.status}), so it cannot tell which branches are protected; retry the push`;
+		if (response.status === 404) return `PiTerm: GitHub has no ${repo} the PiTerm GitHub App can see. Either it does not exist, or the App is not installed on it: the user can add it at https://github.com/settings/installations.`;
+		if (!response.ok) return `PiTerm could not read ${repo}'s default branch (HTTP ${response.status}), so it cannot tell which branches are protected; retry the push`;
 		const { full_name: fullName, default_branch: defaultBranch } = (await response.json()) as { full_name?: unknown; default_branch?: unknown };
-		if (typeof fullName !== "string" || typeof defaultBranch !== "string" || defaultBranch === "") return `pi-term could not read ${repo}'s default branch, so it cannot tell which branches are protected; retry the push`;
+		if (typeof fullName !== "string" || typeof defaultBranch !== "string" || defaultBranch === "") return `PiTerm could not read ${repo}'s default branch, so it cannot tell which branches are protected; retry the push`;
 		return { fullName, defaultBranch };
 	} catch (error) {
-		return `pi-term could not read ${repo}'s default branch (${error instanceof Error ? error.message : String(error)}); retry the push`;
+		return `PiTerm could not read ${repo}'s default branch (${error instanceof Error ? error.message : String(error)}); retry the push`;
 	}
 }
 
@@ -385,9 +385,9 @@ export async function proxyGit(
 	const url = new URL(request.url);
 	const service = url.searchParams.get("service");
 	if (route.path === "info/refs") {
-		if (request.method !== "GET" || service === null || !SERVICES.has(service)) return textError(400, "pi-term: only git's smart HTTP protocol is supported");
+		if (request.method !== "GET" || service === null || !SERVICES.has(service)) return textError(400, "PiTerm: only git's smart HTTP protocol is supported");
 	} else if (request.method !== "POST") {
-		return textError(405, "pi-term: expected a POST");
+		return textError(405, "PiTerm: expected a POST");
 	}
 
 	const headers = new Headers();
@@ -401,11 +401,11 @@ export async function proxyGit(
 	let body: Uint8Array<ArrayBuffer> | null = null;
 	let push: Push | undefined;
 	if (route.path === "git-receive-pack") {
-		if (request.headers.get("content-encoding")) return textError(415, "pi-term: compressed pushes are not supported");
+		if (request.headers.get("content-encoding")) return textError(415, "PiTerm: compressed pushes are not supported");
 		const bytes = await readAll(request.body, MAX_PUSH_BYTES);
-		if (bytes === undefined) return textError(413, `pi-term: pushes are limited to ${MAX_PUSH_BYTES / 1024 / 1024} MB`);
+		if (bytes === undefined) return textError(413, `PiTerm: pushes are limited to ${MAX_PUSH_BYTES / 1024 / 1024} MB`);
 		const parsed = readCommands(bytes);
-		if ("error" in parsed) return textError(400, `pi-term: ${parsed.error}`);
+		if ("error" in parsed) return textError(400, `PiTerm: ${parsed.error}`);
 		// Tags, other refs and deletes, before asking GitHub anything; one bad update refuses the whole push.
 		if (parsed.commands.some((command) => refusal(command) !== undefined)) return refusedPush(parsed, (command) => refusal(command));
 		push = parsed;
@@ -414,10 +414,10 @@ export async function proxyGit(
 		// git compresses larger fetch requests; they are passed on plain, so nothing depends on how the runtime treats
 		// an encoded request body.
 		const encoding = request.headers.get("content-encoding");
-		if (encoding !== null && encoding !== "gzip") return textError(415, `pi-term: unsupported request encoding ${encoding}`);
+		if (encoding !== null && encoding !== "gzip") return textError(415, `PiTerm: unsupported request encoding ${encoding}`);
 		const plain = encoding === "gzip" && request.body !== null ? request.body.pipeThrough(new DecompressionStream("gzip")) : request.body;
 		body = (await readAll(plain, MAX_FETCH_REQUEST_BYTES)) ?? null;
-		if (body === null) return textError(413, `pi-term: fetch requests are limited to ${MAX_FETCH_REQUEST_BYTES / 1024 / 1024} MB`);
+		if (body === null) return textError(413, `PiTerm: fetch requests are limited to ${MAX_FETCH_REQUEST_BYTES / 1024 / 1024} MB`);
 	}
 
 	let target = route;
@@ -447,7 +447,7 @@ export async function proxyGit(
 		const next = location === null ? undefined : new URL(location, upstream);
 		const moved = next?.origin === "https://github.com" ? gitRoute(next.pathname.slice(1)) : undefined;
 		if (moved === undefined || moved.path !== route.path || hops === MAX_REDIRECTS) {
-			return textError(502, `pi-term: GitHub redirected ${route.owner}/${route.repo} somewhere pi-term does not follow${next ? ` (${next.origin}${next.pathname})` : ""}`);
+			return textError(502, `PiTerm: GitHub redirected ${route.owner}/${route.repo} somewhere PiTerm does not follow${next ? ` (${next.origin}${next.pathname})` : ""}`);
 		}
 		target = moved;
 	}
@@ -455,7 +455,7 @@ export async function proxyGit(
 	if (response.status === 401 || response.status === 403 || response.status === 404) {
 		return textError(
 			response.status === 404 ? 404 : 403,
-			`pi-term: GitHub refused access to ${target.owner}/${target.repo} (HTTP ${response.status}). Either it does not exist, or the pi-term GitHub App is not installed on it: the user can add it at https://github.com/settings/installations.`,
+			`PiTerm: GitHub refused access to ${target.owner}/${target.repo} (HTTP ${response.status}). Either it does not exist, or the PiTerm GitHub App is not installed on it: the user can add it at https://github.com/settings/installations.`,
 		);
 	}
 	// The branches GitHub took are the agent's from now on: its news about them reaches the chat (webhook.ts). The

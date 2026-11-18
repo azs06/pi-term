@@ -15,7 +15,7 @@ export function deployStatusExtension(status: (fresh: boolean) => Promise<Deploy
 	const tool = defineTool({
 		name: "deploy_status",
 		description:
-			"See where pi-term's own deploys stand: which commit of main is live (with its PR and Cloudflare version), whether the newest commit's Workers Build is queued, deploying, deployed or failed, and the last few builds with links to them. Read-only. Use it when the user asks whether something is deployed, or after a PR of pi-term's merges.",
+			"See where PiTerm's own deploys stand: which commit of main is live (with its PR and Cloudflare version), whether the newest commit's Workers Build is queued, deploying, deployed or failed, and the last few builds with links to them. Read-only. Use it when the user asks whether something is deployed, or after a PR of PiTerm's merges.",
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args) {

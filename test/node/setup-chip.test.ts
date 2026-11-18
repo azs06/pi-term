@@ -82,8 +82,8 @@ describe("an integration's controls in Settings", () => {
 			["own", "Its own agent"],
 		]);
 		expect(integrationUseLine("X", { use: "main", agent: null })).toBe("Main uses it directly. What it reads makes the rest of that turn ask before anything goes out.");
-		expect(integrationUseLine("X", { use: "shared", agent: null })).toBe("pi-term makes Scout the first time Main asks.");
-		expect(integrationUseLine("X", { use: "own", agent: null })).toBe("pi-term makes X scout the first time Main asks.");
+		expect(integrationUseLine("X", { use: "shared", agent: null })).toBe("PiTerm makes Scout the first time Main asks.");
+		expect(integrationUseLine("X", { use: "own", agent: null })).toBe("PiTerm makes X scout the first time Main asks.");
 		expect(integrationUseLine("X", { use: "own", agent: { name: "X scout 2" } })).toBe("Main hands its requests to X scout 2.");
 	});
 });

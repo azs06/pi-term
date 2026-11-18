@@ -77,7 +77,7 @@ export async function proxyArtifactsGit(request: Request, route: ArtifactsGitRou
 	try {
 		upstream = await fetcher(target, { method: request.method, headers, body: request.method === "POST" ? request.body : undefined, redirect: "manual" });
 	} catch (error) {
-		return plain(`pi-term: could not reach the artifact repo ${route.repo}: ${error instanceof Error ? error.message : String(error)}`, 502);
+		return plain(`PiTerm: could not reach the artifact repo ${route.repo}: ${error instanceof Error ? error.message : String(error)}`, 502);
 	}
 	const out = new Headers();
 	for (const name of RETURNED) {
@@ -86,7 +86,7 @@ export async function proxyArtifactsGit(request: Request, route: ArtifactsGitRou
 	}
 	// Never 401: git would ask for a password (and try the keychain) instead of showing the reason. Never a redirect
 	// either: the token was for this remote, not wherever it points.
-	if (upstream.status >= 300 && upstream.status < 400) return plain(`pi-term: the artifact repo ${route.repo} answered with a redirect`, 502);
+	if (upstream.status >= 300 && upstream.status < 400) return plain(`PiTerm: the artifact repo ${route.repo} answered with a redirect`, 502);
 	return new Response(upstream.body, { status: upstream.status === 401 ? 403 : upstream.status, headers: out });
 }
 

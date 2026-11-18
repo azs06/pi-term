@@ -114,7 +114,7 @@ describe("notifications from the agent", () => {
 		expect((await call(stub, "/push/test", {})).body).toEqual({ sent: 1, dropped: 0, failed: 0 });
 		expect(pushed[0].endpoint).toBe(me.subscription.endpoint);
 		expect(pushed[0].headers.get("content-encoding")).toBe("aes128gcm");
-		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "pi-term", tag: "test" });
+		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "PiTerm", tag: "test" });
 
 		status = 410;
 		expect((await call(stub, "/push/test", {})).body).toEqual({ sent: 0, dropped: 1, failed: 0 });
@@ -135,7 +135,7 @@ describe("notifications from the agent", () => {
 		const { body } = await call(stub, "/submit", { text: "Capital of France?" });
 		await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);
 		await until(() => pushed.length === 2);
-		expect(JSON.parse(await decrypt(pushed[1].body, me))).toMatchObject({ title: "pi-term answered", body: "Paris.", tag: "answer" });
+		expect(JSON.parse(await decrypt(pushed[1].body, me))).toMatchObject({ title: "PiTerm answered", body: "Paris.", tag: "answer" });
 
 		// With the app open, the answer is on screen already.
 		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
@@ -165,7 +165,7 @@ describe("notifications from the agent", () => {
 		const { body } = await call(stub, `/submit?conversation=${thread}`, { text: "Capital of Spain?" });
 		await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);
 		await until(() => pushed.length === 1);
-		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "pi-term answered", body: "Madrid.", tag: `c${thread}:answer`, url: `/#c/${thread}` });
+		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "PiTerm answered", body: "Madrid.", tag: `c${thread}:answer`, url: `/#c/${thread}` });
 
 		// With an app open on the thread, the answer is on screen already.
 		await run(stub, (_instance, state) => {
@@ -198,7 +198,7 @@ describe("notifications from the agent", () => {
 		await call(stub, `/submit?conversation=${thread}`, { text: "Capital of Norway?" });
 		await until(() => pushed.length === 1);
 		expect(pushed).toHaveLength(1);
-		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "pi-term answered", body: "Oslo.", tag: `c${thread}:answer`, url: `/#c/${thread}` });
+		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "PiTerm answered", body: "Oslo.", tag: `c${thread}:answer`, url: `/#c/${thread}` });
 	});
 
 	it("pushes an answer when no open app watches its conversation, even with one open on another", async () => {
@@ -216,7 +216,7 @@ describe("notifications from the agent", () => {
 		const { body } = await call(stub, "/submit", { text: "Capital of Italy?" });
 		await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);
 		await until(() => pushed.length === 1);
-		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "pi-term answered", body: "Rome.", tag: "answer", url: "/" });
+		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "PiTerm answered", body: "Rome.", tag: "answer", url: "/" });
 	});
 
 	/** A client socket of the app's, with the frames it got. */

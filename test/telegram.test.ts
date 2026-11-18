@@ -63,7 +63,7 @@ describe("talking through Telegram", () => {
 		expect(sent).toEqual([{ chat_id: "42", text: "Paris.", link_preview_options: { is_disabled: true } }]);
 
 		await stub.telegramUpdate({ update_id: 10, message: { chat: { id: 42, type: "private" }, voice: {} } });
-		expect(sent.at(-1)?.text).toContain("Send the voice message from the pi-term app");
+		expect(sent.at(-1)?.text).toContain("Send the voice message from the PiTerm app");
 	});
 
 	it("sends only the answer to a Telegram message there: not, after a resend, the next answer to the app", async () => {

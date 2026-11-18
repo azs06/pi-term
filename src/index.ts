@@ -155,7 +155,7 @@ function agentStub(env: Env, url: URL, checked: boolean): DurableObjectStub | un
 	return env.AGENT.get(env.AGENT.idFromName(name));
 }
 
-const noAgent = () => new Response("pi-term: no such agent\n", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+const noAgent = () => new Response("PiTerm: no such agent\n", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -173,14 +173,14 @@ export default {
 		// runner's credential and lends the App's token, which stays here.
 		if (url.pathname.startsWith("/runner/github/")) {
 			const route = gitRoute(url.pathname.slice("/runner/github/".length));
-			if (route === undefined) return new Response("pi-term: not a GitHub repository path\n", { status: 404 });
+			if (route === undefined) return new Response("PiTerm: not a GitHub repository path\n", { status: 404 });
 			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
 			const runnerId = url.searchParams.get("runner") ?? "";
 			const run = request.headers.get(GIT_RUN_HEADER) ?? undefined;
 			const stub = agentStub(env, url, false) as unknown as GitHubLender | undefined;
 			if (stub === undefined) return noAgent();
 			const lent = await stub.githubToken(runnerId, runnerToken ?? "", run);
-			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
+			if ("error" in lent) return new Response(`PiTerm: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
 			// The grants and branch rules came with the token, so a push to an approved repo needs no second call to the AgentDO.
 			const grants = new Map(lent.ciGrants.map((grant) => [grant.repo, grant]));
@@ -199,12 +199,12 @@ export default {
 		// checks the runner's credential and mints a token for this one request, which stays here.
 		if (url.pathname.startsWith("/runner/artifacts/")) {
 			const route = artifactsGitRoute(url.pathname.slice("/runner/artifacts/".length));
-			if (route === undefined) return new Response("pi-term: not an artifact repo path\n", { status: 404 });
+			if (route === undefined) return new Response("PiTerm: not an artifact repo path\n", { status: 404 });
 			const runnerToken = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
 			const stub = agentStub(env, url, false) as unknown as ArtifactsLender | undefined;
 			if (stub === undefined) return noAgent();
 			const lent = await stub.artifactsRemote(url.searchParams.get("runner") ?? "", runnerToken ?? "", route.repo, gitScope(route, url.searchParams), request.headers.get(GIT_RUN_HEADER) ?? undefined);
-			if ("error" in lent) return new Response(`pi-term: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
+			if ("error" in lent) return new Response(`PiTerm: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			return proxyArtifactsGit(request, route, lent, fetch);
 		}
 
@@ -217,7 +217,7 @@ export default {
 		// Telegram's updates from the user's bot (Access bypasses this path): the secret header, checked here, is their credential.
 		if (url.pathname === "/telegram/webhook") {
 			if (request.method !== "POST") return new Response("POST only\n", { status: 405 });
-			if (!env.TELEGRAM_WEBHOOK_SECRET) return new Response("pi-term: Telegram is not set up\n", { status: 503 });
+			if (!env.TELEGRAM_WEBHOOK_SECRET) return new Response("PiTerm: Telegram is not set up\n", { status: 503 });
 			if (!secretMatches(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET)) return new Response("unauthorized\n", { status: 401 });
 			const update = await request.json().catch(() => undefined);
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as TelegramListener;
@@ -230,7 +230,7 @@ export default {
 					await stub.telegramUpdate(update);
 				} catch (error) {
 					console.error(`telegram update: ${String(error)}`);
-					return new Response("pi-term: try again\n", { status: 500 });
+					return new Response("PiTerm: try again\n", { status: 500 });
 				}
 			}
 			return new Response("ok\n");

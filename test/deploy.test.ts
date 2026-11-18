@@ -63,7 +63,7 @@ it("waits for the user's approval before a deploy request runs", async () => {
 		pending = ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: typeof pending }).pending;
 		if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
 	}
-	expect(pending).toMatchObject([{ what: "Deploy pi-term", detail: `main at ${MAIN.slice(0, 12)}` }]);
+	expect(pending).toMatchObject([{ what: "Deploy PiTerm", detail: `main at ${MAIN.slice(0, 12)}` }]);
 	expect(dispatched).toEqual([]);
 	await stub.fetch(`https://agent/approvals/${pending[0].id}`, { method: "POST", body: JSON.stringify({ approve: true }) });
 	await stub.fetch(`https://agent/wait?submission=${submissionId}`);

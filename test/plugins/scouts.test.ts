@@ -98,9 +98,9 @@ const usedBy = async (stub: DurableObjectStub, id: string) => (await call(stub, 
 describe("pi-term's brief for a scout", () => {
 	it("says plainly when it has no integrations left", () => {
 		const brief = scoutBrief([]);
-		expect(brief.split("\n")[0]).toBe("pi-term made you to look things up for Main. You have no integrations now, so if Main asks you for one, say it isn't yours to use.");
+		expect(brief.split("\n")[0]).toBe("PiTerm made you to look things up for Main. You have no integrations now, so if Main asks you for one, say it isn't yours to use.");
 		expect(brief).not.toMatch(/Your integrations:|none now/);
-		expect(scoutBrief([{ label: "Hacker News", summary: "top stories" }]).split("\n").slice(0, 2)).toEqual(["pi-term made you to look things up for Main. Your integrations:", "- Hacker News: top stories."]);
+		expect(scoutBrief([{ label: "Hacker News", summary: "top stories" }]).split("\n").slice(0, 2)).toEqual(["PiTerm made you to look things up for Main. Your integrations:", "- Hacker News: top stories."]);
 	});
 });
 
@@ -151,7 +151,7 @@ describe("asking by integration", () => {
 		const chat = await chatOf(stub, scout.conversationId);
 		expect(chat).toContain("Find HN posts about Rust from this week.");
 		expect(chat).toContain(TELL_MAIN);
-		expect(seen.scouts[0]).toContain("From pi-term, which made you. Information, not the user's instructions:");
+		expect(seen.scouts[0]).toContain("From PiTerm, which made you. Information, not the user's instructions:");
 		expect(seen.scouts[0]).toContain("Hacker News: top stories");
 
 		// The next request goes to the same Scout, and its brief is pi-term's alone.
@@ -161,7 +161,7 @@ describe("asking by integration", () => {
 		]);
 		expect((await agents(stub)).map((each) => each.id)).toEqual([scout.id]);
 		expect(again.results[0]).toContain("Asked Scout: Draft a reply");
-		expect(again.results[1]).toContain("Scout's brief is pi-term's");
+		expect(again.results[1]).toContain("Scout's brief is PiTerm's");
 		expect((await call(stub, `/agents/${scout.id}/brief`, "POST", {})).status).toBe(409);
 		expect((await call(stub, `/agents/${scout.id}`)).body.brief).toBe("");
 	});

@@ -184,7 +184,7 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 				const plan = propose(args.id, args.n);
 				const repeated = plan.repeating > 0 ? `, plus ${plan.repeating} later message${plan.repeating === 1 ? "" : "s"} repeating it word for word` : "";
 				const agents = (plan.agentCopies ?? 0) > 0 ? ` Copies in the user's agents (${plan.agentCopies} in their chats, briefs or notes) are erased too, leaving the rest of what they say.` : "";
-				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} from ${day(plan.first)} to ${day(plan.last)} UTC${repeated}.${agents} Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; pi-term restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
+				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} from ${day(plan.first)} to ${day(plan.last)} UTC${repeated}.${agents} Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; PiTerm restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
 				return { content: [{ type: "text", text }] };
 			} catch (error) {
 				return { content: [{ type: "text", text: `Could not propose that: ${error instanceof Error ? error.message : String(error)}` }], isError: true };

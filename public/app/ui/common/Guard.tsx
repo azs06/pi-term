@@ -29,7 +29,7 @@ class Boundary extends Component<GuardProps & { resetKey: string }, { error?: Er
 	}
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
-		console.error(`pi-term: ${this.props.name} hit an error`, error, info.componentStack);
+		console.error(`PiTerm: ${this.props.name} hit an error`, error, info.componentStack);
 	}
 
 	componentDidUpdate(previous: { resetKey: string }) {

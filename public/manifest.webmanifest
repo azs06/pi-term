@@ -1,6 +1,6 @@
 {
-	"name": "pi-term",
-	"short_name": "pi-term",
+	"name": "PiTerm",
+	"short_name": "PiTerm",
 	"start_url": "/",
 	"display": "standalone",
 	"background_color": "#121315",

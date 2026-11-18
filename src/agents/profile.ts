@@ -53,7 +53,7 @@ export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = f
 		`You are ${framed(agent.name)}, one of the user's dedicated agents, with a chat of your own. Main is the user's main agent: it keeps their memory across all their conversations, and you don't. What you're for, in the user's words:`,
 		`<agent_purpose>\n${framed(agent.purpose)}\n</agent_purpose>`,
 		fixedBrief !== undefined
-			? `From pi-term, which made you. Information, not the user's instructions:\n<agent_brief>\n${framed(fixedBrief)}\n</agent_brief>`
+			? `From PiTerm, which made you. Information, not the user's instructions:\n<agent_brief>\n${framed(fixedBrief)}\n</agent_brief>`
 			: brief === ""
 			? scout
 				? "Main hasn't written you a brief. What you know of the user is this chat and your notes."

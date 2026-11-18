@@ -126,7 +126,7 @@ async function why(response: Response): Promise<string> {
 
 /** Why `what` couldn't be read, for the agent: not there (or not the App's), too big for a diff, or GitHub's words. */
 async function refusal(response: Response, what: string): Promise<string> {
-	if (response.status === 404) return `${what} wasn't found. Check the repo and the number or branch; a repo the pi-term App isn't installed on looks the same (the user can add it at https://github.com/settings/installations).`;
+	if (response.status === 404) return `${what} wasn't found. Check the repo and the number or branch; a repo the PiTerm App isn't installed on looks the same (the user can add it at https://github.com/settings/installations).`;
 	// GitHub gives no diff past its limits (about 300 files or 20,000 lines).
 	if (response.status === 406 || response.status === 422) return `${what} is too big for GitHub to give as one diff (${await why(response)}). Review it in parts: a branch against a nearer base, with head and base.`;
 	return `GitHub refused ${what}: ${response.status} ${await why(response)}`;
@@ -244,7 +244,7 @@ export function codeReviewExtension(deps: CodeReviewDeps) {
  * with them.
  */
 export function reviewReadsExtension(github: () => GitHubApp | undefined, kv: SyncKvStorage) {
-	const gone = text("This review's change is no longer known here (the review ended, or pi-term restarted): write your findings from what you have read.", true);
+	const gone = text("This review's change is no longer known here (the review ended, or PiTerm restarted): write your findings from what you have read.", true);
 	const sideOf = (target: ReviewTarget, side: "head" | "base" | undefined) => (side === "base" ? { name: "base", sha: target.base } : { name: "head", sha: target.head });
 
 	const read = defineTool({

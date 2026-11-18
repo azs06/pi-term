@@ -72,7 +72,7 @@ export function checkHost(hostname: string, own: readonly string[] = []): void {
 		(v4 !== null && privateV4(v4.slice(1).map(Number))) ||
 		(host.startsWith("[") && privateV6(v6Words(host.slice(1, -1))));
 	if (local) throw new Error(`${hostname} is a local or private address: a ticker reads public sites only`);
-	if (own.includes(host)) throw new Error(`${hostname} is pi-term itself: a ticker reads other sites only`);
+	if (own.includes(host)) throw new Error(`${hostname} is PiTerm itself: a ticker reads other sites only`);
 }
 
 /** The hosts of a ticker's declared URLs, lowercased; throws for one that isn't http(s) or is local, private or this Worker. */

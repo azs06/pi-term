@@ -165,10 +165,10 @@ describe("ticker hosts", () => {
 		const own = ownHosts("https://Pi-Term.example.workers.dev/");
 		expect(own).toEqual(["pi-term.example.workers.dev"]);
 		expect(ownHosts(undefined)).toEqual([]);
-		expect(() => hostsOf(["https://pi-term.example.workers.dev/api"], own)).toThrow(/pi-term itself/);
+		expect(() => hostsOf(["https://pi-term.example.workers.dev/api"], own)).toThrow(/PiTerm itself/);
 		// A host declared before the check (stored), or reached later, is refused at fetch time too.
 		expect(() => allowedUrl("http://127.0.0.1/x", ["127.0.0.1"])).toThrow(/local or private/);
-		expect(() => allowedUrl("https://pi-term.example.workers.dev/x", ["pi-term.example.workers.dev"], own)).toThrow(/pi-term itself/);
+		expect(() => allowedUrl("https://pi-term.example.workers.dev/x", ["pi-term.example.workers.dev"], own)).toThrow(/PiTerm itself/);
 	});
 
 	it("refuses a redirect to a local address or to pi-term, even on a declared host", async () => {
@@ -182,7 +182,7 @@ describe("ticker hosts", () => {
 		const own = ownHosts("https://pi-term.example.workers.dev");
 		const hosts = ["a.example", "127.0.0.1", "pi-term.example.workers.dev"];
 		await expect(fetchAllowed(fetcher, "https://a.example/to-local", hosts, undefined, own)).rejects.toThrow(/local or private/);
-		await expect(fetchAllowed(fetcher, "https://a.example/to-self", hosts, undefined, own)).rejects.toThrow(/pi-term itself/);
+		await expect(fetchAllowed(fetcher, "https://a.example/to-self", hosts, undefined, own)).rejects.toThrow(/PiTerm itself/);
 		expect(seen).toEqual(["https://a.example/to-local", "https://a.example/to-self"]);
 	});
 });

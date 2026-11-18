@@ -176,7 +176,7 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 			const added = before.has(project.id) ? "" : ` (${project.repo} is now one of the user's projects.)`;
 			const task = `${MAIN_PREFIX}\n\n${args.task.trim()}`;
 			let branch = args.branch?.trim() || undefined;
-			if (branch !== undefined && !validBranch(branch)) return out(`"${branch}" is not a branch name pi-term can use.`, true);
+			if (branch !== undefined && !validBranch(branch)) return out(`"${branch}" is not a branch name PiTerm can use.`, true);
 			if (args.pr !== undefined) {
 				const found = deps.find(project.repo!, { pr: args.pr });
 				if (found !== undefined && !finished(found.prState)) {

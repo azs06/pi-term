@@ -358,7 +358,7 @@ it("doesn't replay a bare approval after a reload: it would approve whatever pro
 	restoreUnsent(now);
 	expect([...protocol.outbox.keys()]).toEqual(["words"]);
 	expect(app.getState().composer.draft.text).toBe("approve.");
-	expect(app.getState().ui.toast?.text).toMatch(/An approval that hadn't reached pi-term wasn't sent again/);
+	expect(app.getState().ui.toast?.text).toMatch(/An approval that hadn't reached PiTerm wasn't sent again/);
 });
 
 it("replays a kept steer queued: a reload later, the run it was for is long over", () => {

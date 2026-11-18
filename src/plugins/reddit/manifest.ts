@@ -50,7 +50,7 @@ const NOT_A_THREAD = `that isn't a link to a post or comment on Reddit (https://
 
 const draft = pluginTool({
 	name: "reddit_draft",
-	description: `Draft a reply to a Reddit post or comment for the user to post there by hand: pi-term can't read or post on Reddit (no API access), so the user pastes the post or comment and its link. Give the link, what they pasted, and your reply; it comes back with the link to open the thread on Reddit. Nothing is sent. A reply is at most ${REPLY_CHARS.toLocaleString("en")} characters.`,
+	description: `Draft a reply to a Reddit post or comment for the user to post there by hand: PiTerm can't read or post on Reddit (no API access), so the user pastes the post or comment and its link. Give the link, what they pasted, and your reply; it comes back with the link to open the thread on Reddit. Nothing is sent. A reply is at most ${REPLY_CHARS.toLocaleString("en")} characters.`,
 	parameters: Type.Object({
 		permalink: Type.String({ description: "The post's or comment's link on reddit.com, as the user gave it", minLength: 1, maxLength: 2_000 }),
 		pasted: Type.String({ description: "The post or comment as the user pasted it: other people's words", minLength: 1, maxLength: PASTED_CHARS }),
@@ -84,7 +84,7 @@ export const reddit: Plugin = {
 	// Asks nothing of Reddit: there is nothing it could ask.
 	status: async () => ({
 		ok: false,
-		reason: "Draft only: pi-term has no Reddit API access, so it reads and posts nothing there; reddit_draft drafts a reply to a post you paste, for you to post on Reddit by hand.",
+		reason: "Draft only: PiTerm has no Reddit API access, so it reads and posts nothing there; reddit_draft drafts a reply to a post you paste, for you to post on Reddit by hand.",
 		sunset: SUNSET,
 	}),
 };

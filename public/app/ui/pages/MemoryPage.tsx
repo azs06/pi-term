@@ -218,7 +218,7 @@ function MoreButton({ label, onOpen }: { label: string; onOpen: (button: HTMLEle
 /** Under an entry while it is corrected or forgotten: the editor, or the restart notice. */
 function EntryPanel({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => void }) {
 	if (mode.kind === "correct") return <Editor target={mode.target} onDone={() => setMode({ kind: "view" })} />;
-	if (mode.kind === "forgetting") return <p className="memory-note">Forgetting. pi-term restarts for a moment once it is idle.</p>;
+	if (mode.kind === "forgetting") return <p className="memory-note">Forgetting. PiTerm restarts for a moment once it is idle.</p>;
 	return null;
 }
 

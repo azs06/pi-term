@@ -308,7 +308,7 @@ describe("a temporary chat", () => {
 		await client.next((m) => m.type === "opened" && m.requestId === "m1");
 		faux.setResponses([fauxAssistantMessage("And trams.")]);
 		await ask(stub, temp, "More?");
-		expect(await inside(stub, (instance) => instance.pushes)).toEqual([expect.objectContaining({ title: "pi-term answered", body: "And trams.", url: `/#c/${temp}` })]);
+		expect(await inside(stub, (instance) => instance.pushes)).toEqual([expect.objectContaining({ title: "PiTerm answered", body: "And trams.", url: `/#c/${temp}` })]);
 		// Neither ends nor keeps once it is a thread.
 		client.send({ type: "end", conversationId: temp, requestId: "e1" });
 		expect(await client.next((m) => m.type === "error" && m.requestId === "e1")).toMatchObject({ message: "only a temporary chat can be ended" });

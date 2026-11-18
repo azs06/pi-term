@@ -2297,7 +2297,7 @@ export function integrationUseLine(label, { use, agent }) {
 	const main = mainLabel();
 	if (use === "main") return `${main} uses it directly. What it reads makes the rest of that turn ask before anything goes out.`;
 	const named = agent?.name ?? (use === "own" ? `${label} scout` : "Scout");
-	return agent ? `${main} hands its requests to ${named}.` : `pi-term makes ${named} the first time ${main} asks.`;
+	return agent ? `${main} hands its requests to ${named}.` : `PiTerm makes ${named} the first time ${main} asks.`;
 }
 
 /**
@@ -2892,7 +2892,7 @@ export function cloudWakeView(approval, macOnline, time = (at) => new Date(at).t
  * @param {number | undefined} status the response's HTTP status; undefined when the request never got an answer
  */
 export function cloudWakeAnswerError(status) {
-	return status === undefined ? "Couldn't reach pi-term to answer the wake request. Try again." : `Couldn't answer the wake request (HTTP ${status}). Try again.`;
+	return status === undefined ? "Couldn't reach PiTerm to answer the wake request. Try again." : `Couldn't answer the wake request (HTTP ${status}). Try again.`;
 }
 
 /**

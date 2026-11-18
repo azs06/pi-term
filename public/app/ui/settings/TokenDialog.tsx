@@ -32,7 +32,7 @@ export function TokenDialog() {
 					submitToken(input.current?.value ?? "");
 				}}
 			>
-				<p className="token-title">Connect this browser</p>
+				<p className="token-title">Connect this browser to PiTerm</p>
 				<p>
 					Paste the access token from <code>~/.config/pi-term/token</code> on your Mac. It's saved only in this browser.
 				</p>

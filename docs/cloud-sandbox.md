@@ -19,7 +19,7 @@ asleep, tools should run on a cloud machine instead, so that:
 | Billing | Workers Paid (Containers). |
 | Synced folder | Only `~/workspace` (the workspace) for now: Markdown notes and other files, a git repo. |
 | Sync hub | A Cloudflare Artifacts repo. The Mac and the cloud are both clones. |
-| Authorship | Commits are the user's own (their git name and email, plain messages, no pi-term branding). |
+| Authorship | Commits are the user's own (their git name and email, plain messages, no PiTerm branding). |
 | Conflicts | Merge, never force. Leave conflict markers and tell the user. Rare: the user seldom hand-edits agent notes. |
 | Code while asleep | Clone GitHub repos in the sandbox; push a branch for review, never the default branch. |
 | R2 mount | Dropped for now: notes go through git. |
@@ -144,7 +144,7 @@ parser split off, so tool output must redact tokens (the build will pass them on
 
 ## Implementation notes
 
-- **Phase 1 is built.** The cloud machine is pi-term's own runner in the container, connecting back to `/runner` as
+- **Phase 1 is built.** The cloud machine is PiTerm's own runner in the container, connecting back to `/runner` as
   runner `cloud`, rather than a second `ExecutionEnv` over the Sandbox SDK. That reuses the runner protocol, liveness,
   streaming, and `access.ts` unchanged; `Box` only starts the container (with a freshly minted runner credential) and
   stops it after 5 idle minutes, asking the AgentDO first whether a run still uses it.
@@ -271,7 +271,7 @@ parser split off, so tool output must redact tokens (the build will pass them on
 
 1. Idle stop after 5 minutes, once the cloud machine's workspace is pushed.
 2. Instance type `standard-1` (1/2 vCPU, 4 GiB, 8 GB disk). It started as `lite` (1/16 vCPU, 256 MiB), which ran out of
-   memory during `npm ci` of pi-term itself. Billing is per 10ms while running.
+   memory during `npm ci` of PiTerm itself. Billing is per 10ms while running.
 3. GitHub access is a GitHub App, not a PAT: its own bot identity, hour-long tokens, repos chosen at install. No
    permission can express "branches only", and personal accounts have no account-wide rulesets, so the Worker itself
    refuses default-branch pushes. Setup: [github-app.md](github-app.md).

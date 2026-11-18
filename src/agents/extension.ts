@@ -263,7 +263,7 @@ function agentLine(agent: ListedAgent, integrations: readonly Integration[] = []
 	});
 	return [
 		`- ${agent.name} (id ${agent.id}): ${purpose.length > 160 ? `${purpose.slice(0, 159)}…` : purpose}`,
-		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "pi-term's agent for its integrations, with pi-term's brief" : agent.brief.trim() === "" ? (main ? "no brief from you" : "no brief from Main") : agent.briefBy === "user" ? "has the user's brief" : main ? "has your brief" : "has Main's brief"}`,
+		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "PiTerm's agent for its integrations, with PiTerm's brief" : agent.brief.trim() === "" ? (main ? "no brief from you" : "no brief from Main") : agent.briefBy === "user" ? "has the user's brief" : main ? "has your brief" : "has Main's brief"}`,
 	].join("\n");
 }
 
@@ -321,7 +321,7 @@ function lineOf(entry: EntryRecord, name: string, time: Intl.DateTimeFormat, rea
 	let who: string;
 	let text: string;
 	if (entry.kind === AGENT_NOTICE_KIND) {
-		who = "pi-term";
+		who = "PiTerm";
 		text = ((entry.data ?? {}) as Partial<AgentNoticeData>).text ?? "";
 	} else if (entry.kind === "pi.user") {
 		text = entryText(entry);
@@ -344,7 +344,7 @@ function agentsDescription(integrations: boolean): string {
 	return [
 		"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
 		"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
-		`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit).${integrations ? " message {integration, text}: the same, to pi-term's agent for that integration." : ""} pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
+		`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit).${integrations ? " message {integration, text}: the same, to PiTerm's agent for that integration." : ""} pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
 		`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
 		"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or denies it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
 		"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",

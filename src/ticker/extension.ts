@@ -22,7 +22,7 @@ const Parameters = Type.Object({
 	notify: Type.Optional(Type.Boolean({ description: "Push big events and the final result to the user's phone; only when they asked to be told" })),
 });
 
-const DESCRIPTION = `A live card pinned above the chat that keeps itself current: a match's score, an election count, anything with a live source. You write a small extract script once; then pi-term runs it every interval on its own (no model call, so it costs nothing) until the state says done. Use it when the user says "follow…", "keep me posted on…", "live score of…".
+const DESCRIPTION = `A live card pinned above the chat that keeps itself current: a match's score, an election count, anything with a live source. You write a small extract script once; then PiTerm runs it every interval on its own (no model call, so it costs nothing) until the state says done. Use it when the user says "follow…", "keep me posted on…", "live score of…".
 
 The script is the body of an async function in an isolate with no network: \`await fetchJson(url)\` and \`await fetchText(url)\` GET a URL on one of the hosts of \`urls\` (at most ${MAX_FETCHES} per run, 2 MB each). It returns:
 { status: "pre" | "live" | "break" | "done", headline: "BAN 182/4 (31.2) v IND", teams?: [up to 4 { name: "BAN", score: "182/4", detail?: "31.2 ov", active?: true (batting / in possession), winner?: true }] (the scoreboard the card draws large: give it for any match or race), lines?: [up to 4 short lines for anything the scoreboard doesn't hold: overs, minute, target], events?: [{ key, text, big? }] (latest first: wickets, goals; key must stay the same across polls, e.g. the API's play id), note?: "Rain delay" }

@@ -118,7 +118,7 @@ export class GitProxy {
 			if (abort.signal.aborted) return;
 			this.log(`git proxy: ${error instanceof Error ? error.message : String(error)}`);
 			if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-			response.end("pi-term: could not reach the pi-term Worker for git\n");
+			response.end("PiTerm: could not reach the PiTerm Worker for git\n");
 		}
 	}
 }

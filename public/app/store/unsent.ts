@@ -267,14 +267,14 @@ export function restoreNotice(back: { late: number; withPhotos: number; photos: 
 	const one = (n: number, single: string, plural: string) => (n === 1 ? single : plural.replace("#", String(n)));
 	if (back.late > 0)
 		lines.push(
-			`${one(back.late, "A message", "# messages")} sent over a day ago still hadn't reached pi-term, so ${one(back.late, "it wasn't", "they weren't")} sent now: ${one(back.late, "it's", "they're")} back in ${one(back.late, "its chat's", "their chats'")} message box. If ${one(back.late, "it isn't", "they aren't")} in the chat, send ${one(back.late, "it", "them")} again.`,
+			`${one(back.late, "A message", "# messages")} sent over a day ago still hadn't reached PiTerm, so ${one(back.late, "it wasn't", "they weren't")} sent now: ${one(back.late, "it's", "they're")} back in ${one(back.late, "its chat's", "their chats'")} message box. If ${one(back.late, "it isn't", "they aren't")} in the chat, send ${one(back.late, "it", "them")} again.`,
 		);
 	if (back.withPhotos > 0)
 		lines.push(
 			`${one(back.withPhotos, "A message with photos", "# messages with photos")} may not have gone before the app closed: the words are back in the message box, but photos aren't kept. If ${one(back.withPhotos, "it isn't", "they aren't")} in the chat, add the photos and send again.`,
 		);
 	else if (back.photos > 0) lines.push("Photos in an unsent draft aren't kept when the app closes: add them again.");
-	if ((back.approvals ?? 0) > 0) lines.push("An approval that hadn't reached pi-term wasn't sent again on its own, as it would approve whatever waits now: it's back in the message box.");
+	if ((back.approvals ?? 0) > 0) lines.push("An approval that hadn't reached PiTerm wasn't sent again on its own, as it would approve whatever waits now: it's back in the message box.");
 	return lines.length > 0 ? lines.join(" ") : undefined;
 }
 

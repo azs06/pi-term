@@ -589,7 +589,7 @@ export class NotesSync {
 		await this.files.write(
 			join(into, KEEP_LIST),
 			[
-				`Kept by pi-term at ${new Date().toISOString()}: the cloud machine was stopped before these changes to ~/${basename(dir)} reached the workspace repo (${why.replace(/[\u0000-\u001f\u007f]+/g, " ")}).`,
+				`Kept by PiTerm at ${new Date().toISOString()}: the cloud machine was stopped before these changes to ~/${basename(dir)} reached the workspace repo (${why.replace(/[\u0000-\u001f\u007f]+/g, " ")}).`,
 				`${KEEP_FILES}/ holds each file changed on the machine since it was last in step with the repo, as it was there. Compare them with ~/${basename(dir)}, copy back what is missing, then delete this folder.`,
 				"",
 				...list("Copied:", copied),

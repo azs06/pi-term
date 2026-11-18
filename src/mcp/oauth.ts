@@ -128,7 +128,7 @@ export async function register(plan: SignInPlan, redirectUri: string, fetcher: t
 		headers: { "content-type": "application/json", accept: "application/json" },
 		redirect: "manual",
 		body: JSON.stringify({
-			client_name: "pi-term",
+			client_name: "PiTerm",
 			redirect_uris: [redirectUri],
 			grant_types: ["authorization_code", "refresh_token"],
 			response_types: ["code"],
@@ -139,7 +139,7 @@ export async function register(plan: SignInPlan, redirectUri: string, fetcher: t
 	});
 	const body = (await response.json().catch(() => ({}))) as { client_id?: unknown; client_secret?: unknown; token_endpoint_auth_method?: unknown; error_description?: unknown; error?: unknown };
 	if (!response.ok || typeof body.client_id !== "string") {
-		throw new SignInUnsupported(`the server refused to register pi-term (${String(body.error_description ?? body.error ?? `HTTP ${response.status}`).slice(0, 200)})`);
+		throw new SignInUnsupported(`the server refused to register PiTerm (${String(body.error_description ?? body.error ?? `HTTP ${response.status}`).slice(0, 200)})`);
 	}
 	return {
 		clientId: body.client_id,

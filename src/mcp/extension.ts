@@ -187,7 +187,7 @@ export function mcpExtension(
 				);
 			} catch (error) {
 				if (error instanceof McpHttpError && error.status === 401) {
-					return text(`${args.server} refused pi-term's credentials (HTTP 401). Ask the user to sign in again, or paste a new token, in the app's Settings under Connectors.`, true);
+					return text(`${args.server} refused PiTerm's credentials (HTTP 401). Ask the user to sign in again, or paste a new token, in the app's Settings under Connectors.`, true);
 				}
 				// A failed call may quote what the server read for it (a document's text): it marks as a result does, unless
 				// the failure is pi-term's own words (`McpRefused`: a redirect refused, an answer too big, a timeout, the server
