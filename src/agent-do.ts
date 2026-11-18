@@ -2637,7 +2637,7 @@ export class AgentDO extends DurableObject<Env> {
 			`Write a brief for the agent ${record.name} (id ${record.id}). It is for, in the user's words:`,
 			tag("agent_purpose", record.purpose),
 			"",
-			`Search your memory (recall, zoom) for what it needs for that: the user's decisions, preferences, and what was tried or ruled out. Include only that${this.agentScout(record) ? "" : "; it can ask you more later with ask_main"}. Then call agents with action set_brief, agentId ${record.id}, and the brief, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters. Don't do the agent's job here, and don't write the brief out in your reply (the user reads it in the agent's settings): say in one line that you briefed it.`,
+			`Search your memory (recall, zoom) for what it needs for that: the user's decisions, preferences, and what was tried or ruled out. Include only that${this.agentScout(record) ? "" : "; it can ask you more later with ask_main"}. Then call agents with action set_brief, agentId ${record.id}, and the brief, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters. Don't do the agent's job here, and don't write the brief out in your reply (the user reads it in the agent's settings): once set_brief has saved it, say in one line that you briefed it.`,
 			...(this.agentScout(record)
 				? ["", "It has integrations: it reads what other people wrote, and what it searches for is sent out. Leave out of the brief anything private it doesn't need for what it's for."]
 				: []),
