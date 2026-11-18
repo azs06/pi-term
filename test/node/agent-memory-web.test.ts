@@ -31,11 +31,12 @@ import {
 const record = { id: "a1", name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24, brief: "", notes: "" };
 
 describe("the brief from Main on the form", () => {
-	it("is ticked on a new agent's form and sent; settings' fields have none, so a save never sends it", () => {
+	it("is unticked on a new agent's form, sent only as the user ticks it; settings' fields have none, so a save never sends it", () => {
 		const fields = { ...agentFormFields(undefined), name: "Scout", purpose: "p", model: "faux/chat", extensions: ["web"] };
-		expect(fields.briefFromMain).toBe(true);
-		expect(agentPayload(fields).body.briefFromMain).toBe(true);
-		expect(agentPayload({ ...fields, briefFromMain: false }).body.briefFromMain).toBe(false);
+		// Main isn't asked for a brief unless the user says so.
+		expect(fields.briefFromMain).toBe(false);
+		expect(agentPayload(fields).body.briefFromMain).toBe(false);
+		expect(agentPayload({ ...fields, briefFromMain: true }).body.briefFromMain).toBe(true);
 		const edited = agentFormFields(record);
 		expect("briefFromMain" in edited).toBe(false);
 		const body = agentPayload({ ...edited, name: "Scout 2" }).body;
