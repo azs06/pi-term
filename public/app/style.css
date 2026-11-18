@@ -5534,6 +5534,9 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	flex-direction: column;
 	gap: 14px;
 	overflow-y: auto;
+	/* Up and down only: overflow-y alone makes it scroll sideways too, by the few pixels a row is left short of when a
+	   scrollbar that takes room shows (macOS's "Show scroll bars: Always", a mouse plugged in). */
+	overflow-x: hidden;
 	overscroll-behavior: contain;
 }
 .sidebar-scroll > * {
@@ -6121,6 +6124,14 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 }
 a.side-row > * {
 	white-space: nowrap;
+}
+/* A project's or session's state gives way last, cut short once the rule is gone and the name is at its least, rather
+   than pushing the row past the sidebar's edge (a short name, as "pi-term", doesn't give way at all). */
+:is(.git-repo summary, a.side-row) > :last-child {
+	flex-shrink: 0.001;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 /* Settings: one row per setting, its name on the left and its control at the far edge (the Memory sheet's rows). */
