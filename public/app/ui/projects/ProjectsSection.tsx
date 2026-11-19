@@ -139,8 +139,8 @@ function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boo
 /**
  * An added project's row: a link to its page (#p/<id>), marked while that page is shown; its state at the far edge.
  * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen. With sessions, a
- * chevron in its icon's place folds them away (kept on this device); the link stays the row's, so a tap on the name
- * still opens the project.
+ * small chevron before its icon says whether they show, and a tap there or on the icon folds them (kept on this
+ * device); the icon always shows, and a tap on the name still opens the project.
  */
 function AddedProject({ project, repo, ghProject, shown, session }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number }) {
 	const { id } = project;

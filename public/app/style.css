@@ -630,7 +630,8 @@ a.side-row {
 a.side-row:hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
-/* An added project and the sessions under it; with sessions, a chevron in its icon's place folds them (ProjectsSection.tsx). */
+/* An added project and the sessions under it. With sessions, a small chevron in the row's left padding says whether
+   they are shown, and a tap there or on the icon folds them (ProjectsSection.tsx); the icon itself always shows. */
 .project-item,
 .project-sessions {
 	display: grid;
@@ -638,57 +639,50 @@ a.side-row:hover {
 	gap: 2px;
 	min-width: 0;
 }
-/* The chevron shares the link's cell, as tall as the row whatever its size, so it stays centred on it. */
+/* The fold shares the link's cell, as tall as the row whatever its size, so its chevron stays centred on it. */
 .project-item > :is(.project-link, .project-row-fold) {
 	grid-area: 1 / 1;
 }
 .project-sessions[hidden] {
 	display: none;
 }
-/* Over the row's left edge and icon, on top of its link: a tap there folds, a tap on the name opens the project. */
+/* Over the padding and the icon (the name and the rest stay the link's), drawn in the padding only. */
 .project-row-fold {
 	position: relative;
 	z-index: 1;
 	justify-self: start;
-	width: 36px;
-	display: grid;
-	place-items: center;
+	width: 30px;
 	padding: 0;
 	border: 0;
-	border-radius: 6px;
+	border-radius: 6px 0 0 6px;
 	background: transparent;
 	color: var(--muted);
 	cursor: pointer;
 }
-.project-row-fold:hover {
-	color: var(--text);
-}
 .project-row-fold .icon {
-	transition: transform 0.15s ease;
+	position: absolute;
+	top: 50%;
+	/* In the row's own padding: the list clips anything past its edge. */
+	left: 0;
+	width: 10px;
+	height: 10px;
+	margin-top: -5px;
+	stroke-width: 2;
+	opacity: 0.75;
+	transition:
+		transform 0.15s ease,
+		opacity 0.15s ease;
+}
+.project-item:hover > .project-row-fold .icon,
+.project-row-fold:focus-visible .icon {
+	opacity: 1;
 }
 .project-row-fold[aria-expanded="false"] .icon {
 	transform: rotate(-90deg);
 }
-/* The project's own icon (GitHub's mark, a folder) shows at rest; the chevron takes its place while the pointer is on
-   the row or the chevron has the keyboard's focus. Under a finger, with no hover, the chevron always shows. */
-@media (pointer: fine) {
-	.project-row-fold {
-		opacity: 0;
-	}
-	.project-item:hover > .project-row-fold,
-	.project-row-fold:focus-visible {
-		opacity: 1;
-	}
-	.project-item:is(:hover, :has(> .project-row-fold:focus-visible)) > .project-link > .git-icon {
-		visibility: hidden;
-	}
-}
-@media (pointer: coarse) {
-	.project-row-fold {
-		width: 44px;
-	}
-	.project-item:has(> .project-row-fold) > .project-link > .git-icon {
-		visibility: hidden;
+@media (prefers-reduced-motion: reduce) {
+	.project-row-fold .icon {
+		transition: none;
 	}
 }
 /* An added project's row while its page is shown: marked as a chat's row is. */
