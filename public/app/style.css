@@ -1501,9 +1501,6 @@ a.side-row.session-link[aria-current="page"] {
 	.project-col {
 		display: contents;
 	}
-	#project-instructions {
-		margin-bottom: 14px;
-	}
 	.project-card .text-button {
 		min-height: 44px;
 	}
@@ -1511,9 +1508,15 @@ a.side-row.session-link[aria-current="page"] {
 		padding: 0;
 		border-radius: 0;
 	}
-	/* One card of rows: where a style draws card edges, none between the rows (the inset divider is theirs). */
-	#project-files {
+	/* One card of rows (Instructions, Files or Repository, the notes, Recently deleted): where a style draws card edges,
+	   none between the rows (the inset divider is theirs). */
+	#project-instructions {
 		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+		border-bottom-width: 0;
+	}
+	#project-files {
+		border-radius: 0;
+		border-top-width: 0;
 		border-bottom-width: 0;
 	}
 	#project-notes {
@@ -1523,10 +1526,12 @@ a.side-row.session-link[aria-current="page"] {
 		border-bottom-width: 0;
 	}
 	/* Between the rows, a divider inset to their text, as a phone's list has it. */
+	#project-files,
 	#project-notes,
 	.project-trash-row {
 		position: relative;
 	}
+	#project-files::before,
 	#project-notes::before,
 	.project-trash-row::before {
 		content: "";
@@ -10801,6 +10806,63 @@ body[data-tab="files"] .waitbar {
 	.project-page #project-notes.project-card {
 		border-left: 0;
 		padding: 0;
+	}
+	/* Instructions' own Add or Edit is the section head's here; the phone's under its text is not drawn. */
+	.project-page .project-phone-edit {
+		display: none;
+	}
+}
+
+/*
+ * A project's page on a phone, kept short: the repo and its cloud copy (a folder's cloud copy alone; the rest is in the
+ * rows below), a new session's task, the sessions as flat rows of two lines (not a card), then one card of rows that
+ * unfold in place: Instructions, Files or Repository, the notes, Recently deleted.
+ */
+@media (max-width: 719px) {
+	.project-fact[data-phone="hidden"] {
+		display: none;
+	}
+	/* One fact left on its line: no dot after it. */
+	.project-facts-line .project-fact::after {
+		content: none;
+	}
+	/* A folder's line has nothing left on a phone; its cloud copy's line stays. */
+	.project-facts-line:not(.project-machine):not(:has(> .project-fact:not([data-phone="hidden"]))) {
+		display: none;
+	}
+	.project-head {
+		margin-bottom: 18px;
+	}
+	.project-page #project-sessions.project-card {
+		padding: 0;
+		margin-bottom: 22px;
+		background: none;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	#project-sessions .project-card-head {
+		min-height: 0;
+		margin-bottom: 10px;
+	}
+	.session-list {
+		margin-top: 6px;
+	}
+	.session-row {
+		margin: 0;
+		padding-inline: 0;
+		gap: 2px;
+		border-radius: 0;
+	}
+	.session-title {
+		display: block;
+		white-space: nowrap;
+	}
+	.session-pr .pr-icon {
+		display: none;
+	}
+	.project-phone-edit {
+		margin-top: 6px;
 	}
 }
 
