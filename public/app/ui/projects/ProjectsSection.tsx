@@ -95,7 +95,7 @@ export function ProjectsSection() {
 	);
 }
 
-/** A project's row: its name, where it lives, a rule out to its state; it opens on its branch and the agent's PRs. */
+/** A repo's row: its name, which machine a clone is on (one on GitHub has GitHub's mark instead), a rule out to its state; it opens on its branch and the agent's PRs. */
 function ProjectRow({ rowKey, icon, name, where, state: [stateClass, stateText], title, open, onToggle, children }: { rowKey: string; icon: string; name: string; where: string; state: [string, string]; title: string; open: boolean; onToggle: (key: string, open: boolean) => void; children: ReactNode }) {
 	return (
 		<details className="git-repo" data-key={rowKey} open={open} onToggle={(event) => onToggle(rowKey, event.currentTarget.open)}>
@@ -105,7 +105,7 @@ function ProjectRow({ rowKey, icon, name, where, state: [stateClass, stateText],
 					<Icon path={icon} />
 				</span>
 				<span className="git-name">{name}</span>
-				<span className="project-where">{where}</span>
+				{where === "GitHub" ? <span className="visually-hidden">, on GitHub</span> : <span className="project-where">{where}</span>}
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</summary>
@@ -174,7 +174,8 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 					<Icon path={projectIcon(project)} />
 				</span>
 				<span className="git-name">{project.name}</span>
-				<span className="project-where">{project.kind === "github" ? "GitHub" : "Folder"}</span>
+				{/* The icon says which it is; a screen reader, which skips the icon, hears it. */}
+				<span className="visually-hidden">{project.kind === "github" ? ", GitHub project" : ", folder"}</span>
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</a>
