@@ -625,6 +625,53 @@ a.side-row {
 a.side-row:hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
+/* An added project and the sessions under it; with sessions, a chevron in its icon's place folds them (ProjectsSection.tsx). */
+.project-item,
+.project-sessions {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2px;
+	min-width: 0;
+}
+/* The chevron shares the link's cell, as tall as the row whatever its size, so it stays centred on it. */
+.project-item > :is(.project-link, .project-row-fold) {
+	grid-area: 1 / 1;
+}
+.project-sessions[hidden] {
+	display: none;
+}
+/* Over the row's left edge and icon, on top of its link: a tap there folds, a tap on the name opens the project. */
+.project-row-fold {
+	position: relative;
+	z-index: 1;
+	justify-self: start;
+	width: 36px;
+	display: grid;
+	place-items: center;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+.project-row-fold:hover {
+	color: var(--text);
+}
+.project-row-fold .icon {
+	transition: transform 0.15s ease;
+}
+.project-row-fold[aria-expanded="false"] .icon {
+	transform: rotate(-90deg);
+}
+.project-item:has(> .project-row-fold) > .project-link > .git-icon {
+	visibility: hidden;
+}
+@media (pointer: coarse) {
+	.project-row-fold {
+		width: 44px;
+	}
+}
 /* An added project's row while its page is shown: marked as a chat's row is. */
 a.side-row[aria-current="page"] {
 	background: color-mix(in srgb, var(--text) 9%, transparent);

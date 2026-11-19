@@ -7,7 +7,7 @@ import { type MouseEvent, type ReactNode, useState } from "react";
 import { ago, projectHash, sessionHash } from "../../state.js";
 import { patch } from "../../store/app.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
-import { closeDrawer, setProjectsOpen } from "../../store/persist.ts";
+import { closeDrawer, setProjectFolded, setProjectsOpen } from "../../store/persist.ts";
 import { SideRow } from "../common/Icon.tsx";
 import { goToProject, plural } from "./data.ts";
 import { type GithubRepo, gitQuery, type Project, projectsQuery, type Repo } from "../../store/projects.ts";
@@ -140,10 +140,15 @@ function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boo
 
 /**
  * An added project's row: a link to its page (#p/<id>), marked while that page is shown; its state at the far edge.
- * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen.
+ * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen. With sessions, a
+ * chevron in its icon's place folds them away (kept on this device); the link stays the row's, so a tap on the name
+ * still opens the project.
  */
 function AddedProject({ project, repo, ghProject, shown, session }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number }) {
 	const { id } = project;
+	const folded = useApp((s) => s.prefs.foldedProjects.includes(id));
+	const sessions = (project.sessions ?? []).slice(0, SIDEBAR_SESSIONS);
+	const list = `project-sessions-${id}`;
 	const [stateClass, stateText] = project.open
 		? ["project-open", "in chat"]
 		: project.kind === "github"
@@ -152,7 +157,22 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 				: ["git-clean", openCount(ghProject?.prs) || "no open PRs"]
 			: ["git-clean", plural(project.files ?? 0, "file")];
 	return (
-		<>
+		<div className="project-item">
+			{sessions.length > 0 && (
+				<button
+					type="button"
+					className="project-row-fold"
+					aria-expanded={!folded}
+					aria-controls={list}
+					aria-label={`${folded ? "Show" : "Hide"} ${project.name}'s sessions`}
+					title={folded ? "Show sessions" : "Hide sessions"}
+					onClick={() => setProjectFolded(id, !folded)}
+				>
+					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+						<path d="M6 8l4 4 4-4" />
+					</svg>
+				</button>
+			)}
 			<a
 				className="side-row project-link"
 				href={projectHash(id)}
@@ -177,22 +197,26 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</a>
-			{(project.sessions ?? []).slice(0, SIDEBAR_SESSIONS).map((each) => (
-				<a
-					key={each.conversationId}
-					className="side-row session-link"
-					href={sessionHash(each.conversationId)}
-					title={`${each.title || "Untitled session"}: ${each.branch}${each.pr ? `, PR #${each.pr}${each.prState ? ` ${each.prState}` : ""}` : ""}`}
-					aria-current={session === each.conversationId ? "page" : undefined}
-					onClick={(event) => {
-						if (!elsewhere(event)) closeDrawer();
-					}}
-				>
-					<span className="git-name">{each.title || "Untitled session"}</span>
-					<span className="git-leader"></span>
-					<span className="git-clean">{each.pr ? `#${each.pr}${each.prState && each.prState !== "open" ? ` ${each.prState}` : ""}` : ago(each.updatedAt)}</span>
-				</a>
-			))}
-		</>
+			{sessions.length > 0 && (
+				<div id={list} className="project-sessions" hidden={folded}>
+					{sessions.map((each) => (
+						<a
+							key={each.conversationId}
+							className="side-row session-link"
+							href={sessionHash(each.conversationId)}
+							title={`${each.title || "Untitled session"}: ${each.branch}${each.pr ? `, PR #${each.pr}${each.prState ? ` ${each.prState}` : ""}` : ""}`}
+							aria-current={session === each.conversationId ? "page" : undefined}
+							onClick={(event) => {
+								if (!elsewhere(event)) closeDrawer();
+							}}
+						>
+							<span className="git-name">{each.title || "Untitled session"}</span>
+							<span className="git-leader"></span>
+							<span className="git-clean">{each.pr ? `#${each.pr}${each.prState && each.prState !== "open" ? ` ${each.prState}` : ""}` : ago(each.updatedAt)}</span>
+						</a>
+					))}
+				</div>
+			)}
+		</div>
 	);
 }
