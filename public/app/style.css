@@ -934,8 +934,9 @@ a.side-row.session-link[aria-current="page"] {
 }
 
 /*
- * An added project's page (#p/<id>): wider than the other views' reading column, for its two columns of cards (Settings'
- * cards: the surface, the larger corner). Its head: the icon, the name over where it lives, Open in chat and ⋯.
+ * An added project's page (#p/<id>): one column, as the other pages are. On a computer the bar is its header (the name,
+ * Open in chat and ⋯) and the facts open the page; narrower, its own head: the icon, the name over the facts, Open in
+ * chat and ⋯.
  */
 .project-head {
 	display: flex;
@@ -961,13 +962,68 @@ a.side-row.session-link[aria-current="page"] {
 	margin: 0;
 	overflow-wrap: anywhere;
 }
-.project-where-line {
-	font: var(--type-hint);
-	color: var(--muted);
+/* What the project is, at the page's top (ProjectPage.tsx Facts): its facts on one line that wraps between them, never
+   cut, a dot between each; then its copy on the cloud machine, a line of its own, a failed sync in red. */
+.project-facts {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+.project-facts-line {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 8px;
 	margin: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	font: var(--type-text);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+/* The dot after each fact but the last, so a wrap ends a line on it rather than starting one. */
+.project-fact:not(:last-child)::after {
+	content: "·";
+	margin-left: 8px;
+	color: var(--muted);
+}
+.project-facts-line .mono {
+	font: semi-condensed 400 0.92em/inherit var(--mono);
+}
+.project-machine {
+	font: var(--type-hint);
+}
+.project-machine.failed {
+	color: var(--danger);
+}
+/* On a computer the facts open the page, above its first section. */
+.project-page > .project-facts {
+	margin: 0 0 28px;
+	max-width: var(--page-lead);
+}
+/* Waiting for the list: the page's shape in grey bars, still (no shimmer to sit through). */
+.project-loading {
+	display: grid;
+	gap: 14px;
+	max-width: var(--page-lead);
+	padding-top: 4px;
+}
+.project-loading[hidden] {
+	display: none;
+}
+.project-skeleton {
+	display: block;
+	height: 14px;
+	border-radius: 6px;
+	background: var(--surface-2);
+}
+.project-skeleton-field {
+	height: 44px;
+	margin-bottom: 8px;
+	border-radius: var(--radius-lg);
+}
+/* A failure said where it happened (a session that didn't start), in red under what failed. */
+.project-error {
+	font: var(--type-hint);
+	color: var(--danger);
+	margin: 6px 0 0;
 }
 /* Open in chat: an outlined button, the header's one text-button look; open, the state in words (a state of the chat,
    not work going on, so no dot) and Close as a button of its own. */
@@ -1030,16 +1086,21 @@ a.side-row.session-link[aria-current="page"] {
 	border-radius: var(--radius-lg);
 	font: var(--type-text);
 }
-/* A GitHub project's coding sessions: a row each to its chat, then New session. */
+/* A GitHub project's coding sessions: a new one's task first, then ruled rows, each to its chat: its title (and its
+   branch where the title can't tell it apart), then its PR and how long ago at the far end. */
 .session-list {
-	margin: 0 0 10px;
+	margin: 10px 0 0;
 	padding: 0;
 	list-style: none;
 }
+.session-list > li + li {
+	border-top: 1px solid var(--rule);
+}
 .session-row {
 	display: flex;
-	flex-direction: column;
-	gap: 2px;
+	align-items: center;
+	gap: 16px;
+	min-height: 44px;
 	padding: 8px 10px;
 	margin: 0 -10px;
 	border-radius: var(--radius);
@@ -1049,19 +1110,67 @@ a.side-row.session-link[aria-current="page"] {
 .session-row:hover {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
+.session-text {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: 1px;
+}
 .session-title {
-	overflow-wrap: anywhere;
+	font: var(--type-label);
+	color: var(--text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.session-branch {
+	font: semi-condensed 400 12px/1.4 var(--mono);
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .session-meta {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 14px;
 	font: var(--type-hint);
 	color: var(--muted);
-	overflow-wrap: anywhere;
+}
+.session-pr {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+}
+.session-pr .pr-icon {
+	width: 15px;
+	height: 15px;
+	margin: 0;
+}
+.session-pr.pr-ready {
+	color: var(--text);
+}
+.session-when {
+	min-width: 52px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.session-more {
+	margin-top: 4px;
+}
+.session-list-error .text-button {
+	margin-inline: 0;
+	vertical-align: baseline;
+	min-height: 0;
+	padding: 2px 6px;
 }
 .session-new {
 	display: flex;
 	gap: 8px;
 	align-items: flex-end;
-	margin-top: 8px;
 }
 .session-task {
 	flex: 1;
@@ -1083,9 +1192,14 @@ a.side-row.session-link[aria-current="page"] {
 }
 /* A card's name a step under the page's title, so the title leads and the cards' contents carry the page. */
 .project-card-head h2 {
-	font: var(--type-label);
-	font-weight: 600;
+	font: var(--type-section);
 	margin: 0;
+}
+.project-card-count {
+	margin-left: 8px;
+	font: var(--type-hint);
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
 }
 /* Add instructions: a + as small as the text buttons, on the card's edge as they are. */
 .project-card-head > .project-card-add {
@@ -1147,9 +1261,16 @@ a.side-row.session-link[aria-current="page"] {
 .project-instructions {
 	min-height: calc(5lh + 18px);
 }
+/* One line at rest, as tall as Start beside it; it grows with what is typed, Start staying at its foot. */
 .session-task {
-	min-height: calc(2lh + 18px);
+	box-sizing: border-box;
+	min-height: 40px;
 	max-height: 40vh;
+}
+.session-start {
+	height: 40px;
+	min-height: 0;
+	padding: 0 16px;
 }
 .project-edit-actions {
 	display: flex;
@@ -1210,6 +1331,9 @@ a.side-row.session-link[aria-current="page"] {
 	mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 }
 /* A project's notes fade at the foot only where something is cut: short ones end on a line as legible as the rest. */
+.project-notes.clamped {
+	max-height: 200px;
+}
 .project-notes.clamped:not(.cut) {
 	-webkit-mask-image: none;
 	mask-image: none;
@@ -1245,7 +1369,12 @@ a.side-row.session-link[aria-current="page"] {
 	transition: transform 0.15s ease;
 }
 .project-fold-toggle[aria-expanded="true"] .icon {
-	transform: rotate(90deg);
+	transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+	.project-fold-toggle .icon {
+		transition: none;
+	}
 }
 .project-trash-row {
 	grid-column: 1 / -1;
@@ -1315,6 +1444,13 @@ a.side-row.session-link[aria-current="page"] {
 	}
 }
 @media (min-width: 720px) and (max-width: 959px) {
+	/* The heading's icon, the name and ⋯ on the name's line, the facts under it. */
+	.project-head {
+		align-items: flex-start;
+	}
+	.project-icon {
+		padding-top: 2px;
+	}
 	/* The page has the name as its heading: the bar doesn't repeat it (a computer's bar is the page's header). */
 	body[data-tab="project"] .view-title {
 		display: none;
@@ -1343,9 +1479,6 @@ a.side-row.session-link[aria-current="page"] {
 	.project-title h1,
 	.project-head .project-head-more {
 		display: none;
-	}
-	.project-where-line {
-		white-space: normal;
 	}
 	/* Across the page, under the thumb: the same outlined button, a phone's height; open, the state and Close on one
 	   line. */
@@ -1427,6 +1560,34 @@ a.side-row.session-link[aria-current="page"] {
 	.project-file button:not(.project-file-name) {
 		min-height: 44px;
 		min-width: 44px;
+	}
+	/* A session's row: its title on up to two lines, its branch, PR and age under it. */
+	.session-row {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 4px;
+		padding-block: 10px;
+	}
+	.session-title {
+		white-space: normal;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+	}
+	.session-meta {
+		gap: 10px;
+	}
+	.session-when {
+		min-width: 0;
+		text-align: left;
+	}
+	.session-task,
+	.session-start {
+		min-height: 44px;
+	}
+	.session-start {
+		height: 44px;
 	}
 }
 /*
@@ -10386,6 +10547,13 @@ body[data-tab="files"] .waitbar {
 		min-width: 0;
 	}
 	#project-files {
+		order: 4;
+	}
+	/* A folder: its files, what the agent works on, before the notes. */
+	.project-page[data-kind="folder"] #project-files {
+		order: 3;
+	}
+	.project-page[data-kind="folder"] .project-grid > #project-notes {
 		order: 4;
 	}
 	.project-grid > .project-trash-row {
