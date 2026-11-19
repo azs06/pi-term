@@ -9,7 +9,7 @@ import { ChangedTree } from "./trees.tsx";
 import type { Git, GithubRepo, Project, PullRequest, Repo } from "../../store/projects.ts";
 
 // A folder and a repo: one drawing each wherever a project shows (common/Icon.tsx), the @ picker too.
-export { FOLDER_ICON, REPO_ICON } from "../common/Icon.tsx";
+export { FOLDER_ICON, GITHUB_ICON, projectIcon, REPO_ICON } from "../common/Icon.tsx";
 export const FILE_ICON = "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4";
 export const DOWNLOAD_ICON = "M10 3.5V13M6 9l4 4 4-4M4 16.5h12";
 export const UPLOAD_ICON = "M10 13V3.5M6 7.5l4-4 4 4M4 16.5h12";

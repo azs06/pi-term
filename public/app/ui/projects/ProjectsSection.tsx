@@ -8,10 +8,10 @@ import { ago, projectHash, sessionHash } from "../../state.js";
 import { patch } from "../../store/app.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer, setProjectFolded, setProjectsOpen } from "../../store/persist.ts";
-import { SideRow } from "../common/Icon.tsx";
+import { Icon, SideRow } from "../common/Icon.tsx";
 import { goToProject, plural } from "./data.ts";
 import { type GithubRepo, gitQuery, type Project, projectsQuery, type Repo } from "../../store/projects.ts";
-import { FOLDER_ICON, openCount, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
+import { GITHUB_ICON, openCount, projectIcon, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
 
 /** Sessions a GitHub project's row lists under it, the most recent first; its page lists them all. */
 const SIDEBAR_SESSIONS = 3;
@@ -96,15 +96,13 @@ export function ProjectsSection() {
 }
 
 /** A project's row: its name, where it lives, a rule out to its state; it opens on its branch and the agent's PRs. */
-function ProjectRow({ rowKey, name, where, state: [stateClass, stateText], title, open, onToggle, children }: { rowKey: string; name: string; where: string; state: [string, string]; title: string; open: boolean; onToggle: (key: string, open: boolean) => void; children: ReactNode }) {
+function ProjectRow({ rowKey, icon, name, where, state: [stateClass, stateText], title, open, onToggle, children }: { rowKey: string; icon: string; name: string; where: string; state: [string, string]; title: string; open: boolean; onToggle: (key: string, open: boolean) => void; children: ReactNode }) {
 	return (
 		<details className="git-repo" data-key={rowKey} open={open} onToggle={(event) => onToggle(rowKey, event.currentTarget.open)}>
 			<summary title={title}>
-				{/* Every row here is a repo (a clone on a machine, or one on GitHub): the repo's icon, as an added one has. */}
+				{/* Every row here is a repo: GitHub's mark for one on GitHub, as an added one has; the book for a clone on a machine. */}
 				<span className="git-icon">
-					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-						<path d={REPO_ICON} />
-					</svg>
+					<Icon path={icon} />
 				</span>
 				<span className="git-name">{name}</span>
 				<span className="project-where">{where}</span>
@@ -122,7 +120,7 @@ function RepoRow({ repo, machine, open, onToggle }: { repo: Repo; machine?: stri
 	const [seen, setSeen] = useState(open);
 	if (open && !seen) setSeen(true);
 	return (
-		<ProjectRow rowKey={repo.path} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : "Mac"} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle}>
+		<ProjectRow rowKey={repo.path} icon={REPO_ICON} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : "Mac"} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle}>
 			<RepoDetails repo={repo} tree={seen} />
 		</ProjectRow>
 	);
@@ -132,7 +130,7 @@ function RepoRow({ repo, machine, open, onToggle }: { repo: Repo; machine?: stri
 function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boolean; onToggle: (key: string, open: boolean) => void }) {
 	const key = `github:${project.repo}`;
 	return (
-		<ProjectRow rowKey={key} name={project.repo.split("/").at(-1) ?? project.repo} where="GitHub" state={["git-clean", openCount(project.prs) || "no open PRs"]} title={project.repo} open={open} onToggle={onToggle}>
+		<ProjectRow rowKey={key} icon={GITHUB_ICON} name={project.repo.split("/").at(-1) ?? project.repo} where="GitHub" state={["git-clean", openCount(project.prs) || "no open PRs"]} title={project.repo} open={open} onToggle={onToggle}>
 			<PullRequestList repo={project.repo} prs={project.prs} />
 		</ProjectRow>
 	);
@@ -188,9 +186,7 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 				}}
 			>
 				<span className="git-icon">
-					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-						<path d={project.kind === "github" ? REPO_ICON : FOLDER_ICON} />
-					</svg>
+					<Icon path={projectIcon(project)} />
 				</span>
 				<span className="git-name">{project.name}</span>
 				<span className="project-where">{project.kind === "github" ? "GitHub" : "Folder"}</span>

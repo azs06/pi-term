@@ -10,7 +10,7 @@ import { useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
-import { Avatar, Icon, FOLDER_ICON as PROJECT_FOLDER_ICON, REPO_ICON, StatusDot } from "../common/Icon.tsx";
+import { Avatar, Icon, projectIcon, StatusDot } from "../common/Icon.tsx";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { mainRun, rowRun } from "../transcript/live.ts";
 import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, mainCandidate, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
@@ -64,7 +64,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 			all.push({ key: `chat:${chat.id}`, section: "Chats", label, mention: { kind: "chat", id: chat.id, label } });
 		}
 		for (const project of projects?.list ?? []) {
-			all.push({ key: `project:${project.id}`, section: "Projects", label: project.name, detail: project.repo ?? "folder", icon: project.repo ? REPO_ICON : PROJECT_FOLDER_ICON, mention: { kind: "project", id: project.id, label: project.name, ...(project.repo && { repo: project.repo }) } });
+			all.push({ key: `project:${project.id}`, section: "Projects", label: project.name, detail: project.repo ?? "folder", icon: projectIcon(project), mention: { kind: "project", id: project.id, label: project.name, ...(project.repo && { repo: project.repo }) } });
 		}
 		for (const item of artifacts ?? []) {
 			all.push({ key: `artifact:${item.kind}:${item.name}:${item.url}`, section: "Artifacts", label: item.name, detail: item.kind, mention: { kind: "artifact", label: item.name, url: item.url, what: item.kind } });

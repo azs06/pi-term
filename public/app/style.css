@@ -334,6 +334,11 @@ body[data-tab="agent-page"] .bar {
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
+/* GitHub's mark (common/Icon.tsx GITHUB_ICON): the one filled icon, in the same colour. */
+.icon.icon-filled {
+	fill: currentColor;
+	stroke: none;
+}
 
 .icon-button {
 	display: inline-grid;
@@ -664,12 +669,26 @@ a.side-row:hover {
 .project-row-fold[aria-expanded="false"] .icon {
 	transform: rotate(-90deg);
 }
-.project-item:has(> .project-row-fold) > .project-link > .git-icon {
-	visibility: hidden;
+/* The project's own icon (GitHub's mark, a folder) shows at rest; the chevron takes its place while the pointer is on
+   the row or the chevron has the keyboard's focus. Under a finger, with no hover, the chevron always shows. */
+@media (pointer: fine) {
+	.project-row-fold {
+		opacity: 0;
+	}
+	.project-item:hover > .project-row-fold,
+	.project-row-fold:focus-visible {
+		opacity: 1;
+	}
+	.project-item:is(:hover, :has(> .project-row-fold:focus-visible)) > .project-link > .git-icon {
+		visibility: hidden;
+	}
 }
 @media (pointer: coarse) {
 	.project-row-fold {
 		width: 44px;
+	}
+	.project-item:has(> .project-row-fold) > .project-link > .git-icon {
+		visibility: hidden;
 	}
 }
 /* An added project's row while its page is shown: marked as a chat's row is. */
