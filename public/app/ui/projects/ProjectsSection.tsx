@@ -139,8 +139,8 @@ function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boo
 /**
  * An added project's row: a link to its page (#p/<id>), marked while that page is shown; its state at the far edge.
  * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen. With sessions, a
- * small chevron before its icon says whether they show, and a tap there or on the icon folds them (kept on this
- * device); the icon always shows, and a tap on the name still opens the project.
+ * small chevron at the row's far edge says whether they show, and a tap on it folds them (kept on this device); the
+ * rest of the row still opens the project.
  */
 function AddedProject({ project, repo, ghProject, shown, session }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number }) {
 	const { id } = project;
@@ -156,21 +156,6 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 			: ["git-clean", plural(project.files ?? 0, "file")];
 	return (
 		<div className="project-item">
-			{sessions.length > 0 && (
-				<button
-					type="button"
-					className="project-row-fold"
-					aria-expanded={!folded}
-					aria-controls={list}
-					aria-label={`${folded ? "Show" : "Hide"} ${project.name}'s sessions`}
-					title={folded ? "Show sessions" : "Hide sessions"}
-					onClick={() => setProjectFolded(id, !folded)}
-				>
-					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-						<path d="M6 8l4 4 4-4" />
-					</svg>
-				</button>
-			)}
 			<a
 				className="side-row project-link"
 				href={projectHash(id)}
@@ -193,6 +178,21 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</a>
+			{sessions.length > 0 && (
+				<button
+					type="button"
+					className="project-row-fold"
+					aria-expanded={!folded}
+					aria-controls={list}
+					aria-label={`${folded ? "Show" : "Hide"} ${project.name}'s sessions`}
+					title={folded ? "Show sessions" : "Hide sessions"}
+					onClick={() => setProjectFolded(id, !folded)}
+				>
+					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+						<path d="M6 8l4 4 4-4" />
+					</svg>
+				</button>
+			)}
 			{sessions.length > 0 && (
 				<div id={list} className="project-sessions" hidden={folded}>
 					{sessions.map((each) => (
