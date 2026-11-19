@@ -356,8 +356,11 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						if (!starting) void start();
 					}}
 				/>
-				<button type="button" className="primary session-start" disabled={starting} onClick={() => void start()}>
-					{starting ? "Starting…" : "Start"}
+				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
+				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : "Start a session"} disabled={starting} aria-busy={starting || undefined} onClick={() => void start()}>
+					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+						<path d="M10 16V4.5M5 9l5-5 5 5" />
+					</svg>
 				</button>
 			</div>
 			{error && (
