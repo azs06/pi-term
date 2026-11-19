@@ -65,4 +65,4 @@ export function scoutBrief(integrations: readonly ScoutIntegration[]): string {
  * What the host adds to Main's words when it asks a scout by integration: the answer comes back as a message to Main,
  * not left in the scout's chat. pi-term's words, not Main's.
  */
-export const TELL_MAIN = "[pi-term: send your answer to Main with agent_report tellMain once you have it.]";
+export const TELL_MAIN = "[PiTerm: send your answer to Main with agent_report tellMain once you have it.]";
