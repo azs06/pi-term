@@ -665,9 +665,8 @@ a.side-row:hover {
 	cursor: pointer;
 }
 .project-row-fold .icon {
-	width: 12px;
-	height: 12px;
-	stroke-width: 2;
+	width: 16px;
+	height: 16px;
 	opacity: 0.75;
 	transition:
 		transform 0.15s ease,
@@ -676,6 +675,11 @@ a.side-row:hover {
 .project-item:hover > .project-row-fold .icon,
 .project-row-fold:focus-visible .icon {
 	opacity: 1;
+}
+/* On the chevron itself, a step more than the row's hover: what a click there does differs from the row's. */
+.project-row-fold:is(:hover, :focus-visible) {
+	background: var(--side-sel);
+	color: var(--text);
 }
 .project-row-fold[aria-expanded="false"] .icon {
 	transform: rotate(-90deg);
@@ -689,7 +693,7 @@ a.side-row:hover {
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.project-row-fold .icon {
+	:is(.project-row-fold .icon, .agents-chevron) {
 		transition: none;
 	}
 }
@@ -9169,6 +9173,10 @@ a.setup-chip:hover {
 	padding: 6px 8px;
 	gap: 10px;
 	border-radius: 6px;
+}
+/* A project's sessions start where its name does (padding, icon, gap), so they read as its, not as projects. */
+.sidebar a.side-row.session-link {
+	padding-left: 38px;
 }
 .sidebar :is(.device, .git, .runs) {
 	font: 400 14.5px/1.3 var(--body);
