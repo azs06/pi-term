@@ -76,6 +76,8 @@ export type PrefsSlice = {
 	sidebarOpen: boolean;
 	/** The Agents section is unfolded. */
 	agentsOpen: boolean;
+	/** The Projects section is unfolded. */
+	projectsOpen: boolean;
 	/** Settings → Experimental → Multiple chats per agent, on this device. */
 	threadsOn: boolean;
 	/** A coding session's Changes panel is docked beside its chat (a wide screen): body[data-changes]. */
@@ -149,7 +151,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 }
 
 /** Prefs as the page starts with them: filled from localStorage by store/persist.ts before the first render. */
-const startPrefs: PrefsSlice = { theme: "system", sidebarOpen: false, agentsOpen: true, threadsOn: false, changesOpen: false };
+const startPrefs: PrefsSlice = { theme: "system", sidebarOpen: false, agentsOpen: true, projectsOpen: true, threadsOn: false, changesOpen: false };
 
 export const app = createStore<AppState>()(
 	subscribeWithSelector((): AppState => ({
