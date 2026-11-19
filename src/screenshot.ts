@@ -63,8 +63,11 @@ const chrome = spawn(browser, flags, { stdio: ["ignore", "ignore", "pipe"] });
 let why = "";
 chrome.stderr.on("data", (chunk) => (why = (why + chunk).slice(-400)));
 chrome.on("error", (error) => fail("could not start the browser: " + error.message));
-for (let i = 0; i < 150 && !existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100));
-if (!existsSync(portFile)) fail("the browser did not open its DevTools port" + (why.trim() ? ": " + why.trim() : ""));
+// A cold start on a small machine (GitHub's runners) can take 15 s or more before the port opens: most of the 45 s is
+// left for it, and the rest for the page.
+const PORT_WAIT_MS = 35_000;
+for (let waited = 0; waited < PORT_WAIT_MS && !existsSync(portFile); waited += 100) await new Promise((r) => setTimeout(r, 100));
+if (!existsSync(portFile)) fail("the browser did not open its DevTools port in " + PORT_WAIT_MS / 1000 + " s" + (why.trim() ? ": " + why.trim() : ""));
 const [port, path] = readFileSync(portFile, "utf8").trim().split("\\n");
 const socket = new WebSocket("ws://127.0.0.1:" + port + path);
 await new Promise((resolve) => { socket.onopen = resolve; socket.onerror = () => fail("no DevTools connection"); });
