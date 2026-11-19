@@ -14,6 +14,8 @@ import type { Mark } from "./types.ts";
 const THEME_KEY = "pi-term.theme";
 const SIDEBAR_KEY = "pi-term.sidebar";
 const AGENTS_OPEN_KEY = "pi-term.agents";
+const PROJECTS_OPEN_KEY = "pi-term.projects";
+const FOLDED_PROJECTS_KEY = "pi-term.projects-folded";
 const CHANGES_OPEN_KEY = "pi-term.changes";
 const SEEN_KEY = "pi-term.seen";
 /**
@@ -78,6 +80,28 @@ export function setAgentsOpen(open: boolean): void {
 	patch("prefs", { agentsOpen: open });
 }
 
+/** Fold or unfold the sidebar's Projects, kept on this device as Agents' fold is. */
+export function setProjectsOpen(open: boolean): void {
+	patch("prefs", { projectsOpen: open });
+}
+
+/** Fold or unfold one project's sessions under its row, kept on this device. */
+export function setProjectFolded(id: string, folded: boolean): void {
+	const was = app.getState().prefs.foldedProjects;
+	if (was.includes(id) === folded) return;
+	patch("prefs", { foldedProjects: folded ? [...was, id] : was.filter((each) => each !== id) });
+}
+
+/** The folded projects' ids as stored: a JSON list of strings, anything else none. */
+function readFolded(): string[] {
+	try {
+		const kept = JSON.parse(readKey(FOLDED_PROJECTS_KEY) ?? "[]");
+		return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
 function readMarks(): Record<string, Mark> {
 	try {
 		const kept = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "null");
@@ -95,6 +119,8 @@ export function installPrefs(): void {
 			// The page's pre-paint script opened it already, by the same rule (index.html).
 			sidebarOpen: mediaQuery(MEDIA.wide).matches && readKey(SIDEBAR_KEY) !== "closed",
 			agentsOpen: readKey(AGENTS_OPEN_KEY) !== "closed",
+			projectsOpen: readKey(PROJECTS_OPEN_KEY) !== "closed",
+			foldedProjects: readFolded(),
 			threadsOn: threadsFlag(safeStorage()),
 			changesOpen: readKey(CHANGES_OPEN_KEY) === "open",
 		},
@@ -113,6 +139,14 @@ export function installPrefs(): void {
 	app.subscribe(
 		(s) => s.prefs.agentsOpen,
 		(open) => writeKey(AGENTS_OPEN_KEY, open ? undefined : "closed"),
+	);
+	app.subscribe(
+		(s) => s.prefs.projectsOpen,
+		(open) => writeKey(PROJECTS_OPEN_KEY, open ? undefined : "closed"),
+	);
+	app.subscribe(
+		(s) => s.prefs.foldedProjects,
+		(ids) => writeKey(FOLDED_PROJECTS_KEY, ids.length === 0 ? undefined : JSON.stringify(ids)),
 	);
 	app.subscribe(
 		(s) => s.prefs.changesOpen,

@@ -7,11 +7,11 @@ import { type MouseEvent, type ReactNode, useState } from "react";
 import { ago, projectHash, sessionHash } from "../../state.js";
 import { patch } from "../../store/app.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
-import { closeDrawer } from "../../store/persist.ts";
-import { SideHeading, SideRow } from "../common/Icon.tsx";
+import { closeDrawer, setProjectFolded, setProjectsOpen } from "../../store/persist.ts";
+import { Icon, SideRow } from "../common/Icon.tsx";
 import { goToProject, plural } from "./data.ts";
 import { type GithubRepo, gitQuery, type Project, projectsQuery, type Repo } from "../../store/projects.ts";
-import { FOLDER_ICON, openCount, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
+import { GITHUB_ICON, openCount, projectIcon, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
 
 /** Sessions a GitHub project's row lists under it, the most recent first; its page lists them all. */
 const SIDEBAR_SESSIONS = 3;
@@ -23,7 +23,7 @@ const elsewhere = (event: MouseEvent) => event.button !== 0 || event.metaKey || 
 export function ProjectsSection() {
 	const { data: git } = useQuery(gitQuery);
 	const { data: projects } = useQuery(projectsQuery);
-	const { projectShown, focusKind, focusId } = useApp(useShallow((s) => ({ projectShown: s.ui.projectShown, focusKind: s.conv.focus.kind, focusId: s.conv.focusId })));
+	const { projectShown, focusKind, focusId, projectsOpen } = useApp(useShallow((s) => ({ projectShown: s.ui.projectShown, focusKind: s.conv.focus.kind, focusId: s.conv.focusId, projectsOpen: s.prefs.projectsOpen })));
 	/** Which repos' rows are open, kept across refreshes. */
 	const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
 	const toggled = (key: string, now: boolean) =>
@@ -46,7 +46,14 @@ export function ProjectsSection() {
 			<section id="git" className="sidebar-section git" aria-label="Projects" hidden={hidden}>
 				{!hidden && (
 					<>
-						<SideHeading text="Projects">
+						{/* The heading folds the list, as Agents' does (kept on this device), with Add project's + beside it. */}
+						<div className="agents-head projects-head">
+							<button type="button" id="projects-toggle" className="nav-row agents-toggle projects-toggle" aria-expanded={projectsOpen} aria-controls="project-list" onClick={() => setProjectsOpen(!projectsOpen)}>
+								<span>Projects</span>
+								<svg className="icon agents-chevron" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+									<path d="M6 8l4 4 4-4" />
+								</svg>
+							</button>
 							{/* Add project, a + beside the heading as New agent's is beside Agents'. */}
 							{canAdd && (
 								<button
@@ -65,17 +72,19 @@ export function ProjectsSection() {
 									</svg>
 								</button>
 							)}
-						</SideHeading>
+						</div>
 						{/* The added projects first, each with its clone and its PRs folded in; then the repos no project has. */}
-						{rowsOf(added ? projects.list : [], git).map((row) =>
-							row.project ? (
-								<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} />
-							) : row.repo ? (
-								<RepoRow key={row.key} repo={row.repo} machine={machine} open={open.has(row.key)} onToggle={toggled} />
-							) : row.ghProject ? (
-								<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} />
-							) : null,
-						)}
+						<div id="project-list" className="agent-list project-list" hidden={!projectsOpen}>
+							{rowsOf(added ? projects.list : [], git).map((row) =>
+								row.project ? (
+									<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} />
+								) : row.repo ? (
+									<RepoRow key={row.key} repo={row.repo} machine={machine} open={open.has(row.key)} onToggle={toggled} />
+								) : row.ghProject ? (
+									<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} />
+								) : null,
+							)}
+						</div>
 					</>
 				)}
 			</section>
@@ -86,19 +95,17 @@ export function ProjectsSection() {
 	);
 }
 
-/** A project's row: its name, where it lives, a rule out to its state; it opens on its branch and the agent's PRs. */
-function ProjectRow({ rowKey, name, where, state: [stateClass, stateText], title, open, onToggle, children }: { rowKey: string; name: string; where: string; state: [string, string]; title: string; open: boolean; onToggle: (key: string, open: boolean) => void; children: ReactNode }) {
+/** A repo's row: its name, which machine a clone is on (one on GitHub has GitHub's mark instead), a rule out to its state; it opens on its branch and the agent's PRs. */
+function ProjectRow({ rowKey, icon, name, where, state: [stateClass, stateText], title, open, onToggle, children }: { rowKey: string; icon: string; name: string; where: string; state: [string, string]; title: string; open: boolean; onToggle: (key: string, open: boolean) => void; children: ReactNode }) {
 	return (
 		<details className="git-repo" data-key={rowKey} open={open} onToggle={(event) => onToggle(rowKey, event.currentTarget.open)}>
 			<summary title={title}>
-				{/* Every row here is a repo (a clone on a machine, or one on GitHub): the repo's icon, as an added one has. */}
+				{/* Every row here is a repo: GitHub's mark for one on GitHub, as an added one has; the book for a clone on a machine. */}
 				<span className="git-icon">
-					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-						<path d={REPO_ICON} />
-					</svg>
+					<Icon path={icon} />
 				</span>
 				<span className="git-name">{name}</span>
-				<span className="project-where">{where}</span>
+				{where === "GitHub" ? <span className="visually-hidden">, on GitHub</span> : <span className="project-where">{where}</span>}
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</summary>
@@ -113,7 +120,7 @@ function RepoRow({ repo, machine, open, onToggle }: { repo: Repo; machine?: stri
 	const [seen, setSeen] = useState(open);
 	if (open && !seen) setSeen(true);
 	return (
-		<ProjectRow rowKey={repo.path} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : "Mac"} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle}>
+		<ProjectRow rowKey={repo.path} icon={REPO_ICON} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : "Mac"} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle}>
 			<RepoDetails repo={repo} tree={seen} />
 		</ProjectRow>
 	);
@@ -123,7 +130,7 @@ function RepoRow({ repo, machine, open, onToggle }: { repo: Repo; machine?: stri
 function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boolean; onToggle: (key: string, open: boolean) => void }) {
 	const key = `github:${project.repo}`;
 	return (
-		<ProjectRow rowKey={key} name={project.repo.split("/").at(-1) ?? project.repo} where="GitHub" state={["git-clean", openCount(project.prs) || "no open PRs"]} title={project.repo} open={open} onToggle={onToggle}>
+		<ProjectRow rowKey={key} icon={GITHUB_ICON} name={project.repo.split("/").at(-1) ?? project.repo} where="GitHub" state={["git-clean", openCount(project.prs) || "no open PRs"]} title={project.repo} open={open} onToggle={onToggle}>
 			<PullRequestList repo={project.repo} prs={project.prs} />
 		</ProjectRow>
 	);
@@ -131,10 +138,15 @@ function GithubRow({ project, open, onToggle }: { project: GithubRepo; open: boo
 
 /**
  * An added project's row: a link to its page (#p/<id>), marked while that page is shown; its state at the far edge.
- * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen.
+ * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen. With sessions, a
+ * small chevron at the row's far edge says whether they show, and a tap on it folds them (kept on this device); the
+ * rest of the row still opens the project.
  */
 function AddedProject({ project, repo, ghProject, shown, session }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number }) {
 	const { id } = project;
+	const folded = useApp((s) => s.prefs.foldedProjects.includes(id));
+	const sessions = (project.sessions ?? []).slice(0, SIDEBAR_SESSIONS);
+	const list = `project-sessions-${id}`;
 	const [stateClass, stateText] = project.open
 		? ["project-open", "in chat"]
 		: project.kind === "github"
@@ -143,7 +155,7 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 				: ["git-clean", openCount(ghProject?.prs) || "no open PRs"]
 			: ["git-clean", plural(project.files ?? 0, "file")];
 	return (
-		<>
+		<div className="project-item">
 			<a
 				className="side-row project-link"
 				href={projectHash(id)}
@@ -159,31 +171,49 @@ function AddedProject({ project, repo, ghProject, shown, session }: { project: P
 				}}
 			>
 				<span className="git-icon">
-					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-						<path d={project.kind === "github" ? REPO_ICON : FOLDER_ICON} />
-					</svg>
+					<Icon path={projectIcon(project)} />
 				</span>
 				<span className="git-name">{project.name}</span>
-				<span className="project-where">{project.kind === "github" ? "GitHub" : "Folder"}</span>
+				{/* The icon says which it is; a screen reader, which skips the icon, hears it. */}
+				<span className="visually-hidden">{project.kind === "github" ? ", GitHub project" : ", folder"}</span>
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</a>
-			{(project.sessions ?? []).slice(0, SIDEBAR_SESSIONS).map((each) => (
-				<a
-					key={each.conversationId}
-					className="side-row session-link"
-					href={sessionHash(each.conversationId)}
-					title={`${each.title || "Untitled session"}: ${each.branch}${each.pr ? `, PR #${each.pr}${each.prState ? ` ${each.prState}` : ""}` : ""}`}
-					aria-current={session === each.conversationId ? "page" : undefined}
-					onClick={(event) => {
-						if (!elsewhere(event)) closeDrawer();
-					}}
+			{sessions.length > 0 && (
+				<button
+					type="button"
+					className="project-row-fold"
+					aria-expanded={!folded}
+					aria-controls={list}
+					aria-label={`${folded ? "Show" : "Hide"} ${project.name}'s sessions`}
+					title={folded ? "Show sessions" : "Hide sessions"}
+					onClick={() => setProjectFolded(id, !folded)}
 				>
-					<span className="git-name">{each.title || "Untitled session"}</span>
-					<span className="git-leader"></span>
-					<span className="git-clean">{each.pr ? `#${each.pr}${each.prState && each.prState !== "open" ? ` ${each.prState}` : ""}` : ago(each.updatedAt)}</span>
-				</a>
-			))}
-		</>
+					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+						<path d="M6 8l4 4 4-4" />
+					</svg>
+				</button>
+			)}
+			{sessions.length > 0 && (
+				<div id={list} className="project-sessions" hidden={folded}>
+					{sessions.map((each) => (
+						<a
+							key={each.conversationId}
+							className="side-row session-link"
+							href={sessionHash(each.conversationId)}
+							title={`${each.title || "Untitled session"}: ${each.branch}${each.pr ? `, PR #${each.pr}${each.prState ? ` ${each.prState}` : ""}` : ""}`}
+							aria-current={session === each.conversationId ? "page" : undefined}
+							onClick={(event) => {
+								if (!elsewhere(event)) closeDrawer();
+							}}
+						>
+							<span className="git-name">{each.title || "Untitled session"}</span>
+							<span className="git-leader"></span>
+							<span className="git-clean">{each.pr ? `#${each.pr}${each.prState && each.prState !== "open" ? ` ${each.prState}` : ""}` : ago(each.updatedAt)}</span>
+						</a>
+					))}
+				</div>
+			)}
+		</div>
 	);
 }
