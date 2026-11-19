@@ -863,7 +863,7 @@ export class PluginHost {
 		try {
 			checkHost(url.hostname, this.deps.own);
 		} catch {
-			refuse(`${url.hostname} is a local or private address, or pi-term itself`);
+			refuse(`${url.hostname} is a local or private address, or PiTerm itself`);
 		}
 		// An encoded slash or backslash could reach another path than the one matched.
 		if (/%2f|%5c/i.test(url.pathname)) refuse(`${url.pathname}: encoded slashes are refused`);

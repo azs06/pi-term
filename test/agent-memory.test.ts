@@ -338,7 +338,7 @@ describe("the brief from Main", () => {
 		// One of pi-term's scouts has pi-term's brief: the user's is refused, and nothing of that save is stored.
 		await inside(stub, (_instance, state) => state.storage.kv.put(scoutKey(), typed.id));
 		const refused = await call(stub, `/agents/${typed.id}`, "PATCH", { name: "Renamed scout", brief: "Mine." });
-		expect(refused).toMatchObject({ status: 400, body: { error: "Typed's brief is pi-term's: it follows the integrations it has" } });
+		expect(refused).toMatchObject({ status: 400, body: { error: "Typed's brief is PiTerm's: it follows the integrations it has" } });
 		expect((await record(stub, typed.id)).name).toBe("Typed");
 		// Its other settings still save.
 		expect((await call(stub, `/agents/${typed.id}`, "PATCH", { name: "Renamed scout" })).status).toBe(200);

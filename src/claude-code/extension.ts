@@ -36,7 +36,7 @@ const MAX_MINUTES = 120;
 
 /** Added to Claude Code's own system prompt (not replacing it), so it knows what is refused and who reads its answer. */
 export const APPENDED_PROMPT =
-	"You were started by pi-term, the user's personal agent, which reads your final message and reports to the user. Commands that reach outside this machine (git push, deploys, publishing, requests that change something, gh writes, ssh) are refused here by the user's policy. Don't work around a refusal: finish the rest, commit locally if that's the task, and end your final message with the exact commands that were refused.";
+	"You were started by PiTerm, the user's personal agent, which reads your final message and reports to the user. Commands that reach outside this machine (git push, deploys, publishing, requests that change something, gh writes, ssh) are refused here by the user's policy. Don't work around a refusal: finish the rest, commit locally if that's the task, and end your final message with the exact commands that were refused.";
 
 /**
  * The script the Mac runs beside Claude Code: `hook` is the PreToolUse hook (refuse outward commands), `filter`
@@ -61,9 +61,9 @@ async function stdin() { let text = ""; for await (const chunk of input()) text 
 
 if (mode === "hook") {
 	let call;
-	try { call = JSON.parse(await stdin()); } catch { say("pi-term: unreadable tool call, refused"); process.exit(2); }
+	try { call = JSON.parse(await stdin()); } catch { say("PiTerm: unreadable tool call, refused"); process.exit(2); }
 	const input = call.tool_input ?? {};
-	const refuse = (what, detail) => { say("Refused by the user's pi-term policy (" + what + "): " + detail + ". Don't work around it; finish the rest and list this command in your final message, and pi-term's agent will run it with the user's approval."); process.exit(2); };
+	const refuse = (what, detail) => { say("Refused by the user's PiTerm policy (" + what + "): " + detail + ". Don't work around it; finish the rest and list this command in your final message, and PiTerm's agent will run it with the user's approval."); process.exit(2); };
 	if (String(call.tool_name).startsWith("mcp__")) refuse("Use a connector", call.tool_name);
 	if (call.tool_name === "Bash") {
 		const command = String(input.command ?? "");
@@ -87,7 +87,7 @@ if (mode === "auth") {
 
 if (mode === "filter") {
 	// Any crash ends at once (a signal: exit would wait on the blocked FIFO read), and the command then stops Claude Code.
-	const crash = (error) => { say("pi-term filter: " + (error?.stack ?? error)); process.kill(process.pid, "SIGTERM"); };
+	const crash = (error) => { say("PiTerm filter: " + (error?.stack ?? error)); process.kill(process.pid, "SIGTERM"); };
 	process.on("uncaughtException", crash);
 	process.on("unhandledRejection", crash);
 	const summary = (name, input) => {

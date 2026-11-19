@@ -42,7 +42,7 @@ void queryClient.prefetchQuery(agentsQuery);
 createRoot(document.body).render(
 	<QueryClientProvider client={queryClient}>
 		{/* The last resort: an error no region's boundary caught (App.tsx) shows a line to reload, not a blank page. */}
-		<Guard name="pi-term" page>
+		<Guard name="PiTerm" page>
 			<App />
 		</Guard>
 	</QueryClientProvider>,

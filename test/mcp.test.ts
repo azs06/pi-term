@@ -62,21 +62,21 @@ describe("the MCP client's requests", () => {
 		expect(error).toBeInstanceOf(McpRefused);
 		expect(quotesServer(error)).toBe(false);
 		expect((error as Error).message).toBe(
-			"mail: HTTP 307: the server redirected the request to another host (evil.example), and pi-term follows a redirect only to the same server, so the connector's URL may need updating in Settings",
+			"mail: HTTP 307: the server redirected the request to another host (evil.example), and PiTerm follows a redirect only to the same server, so the connector's URL may need updating in Settings",
 		);
 		expect(elsewhere.map((each) => new URL(each.url).host)).not.toContain("evil.example");
 		// A 301/302/303 to the same server is not followed (fetch would make the POST a GET): it says where to point it.
 		const found = serverAt([], () => new Response("<html>moved</html>", { status: 302, headers: { location: "/mcp/" } }));
 		await expect(client(found).listTools()).rejects.toThrow(
-			"mail: HTTP 302: the server redirected the request to https://mcp.example/mcp/, and following an HTTP 302 would turn the POST into a GET, so pi-term doesn't: set the connector's URL to https://mcp.example/mcp/ in Settings",
+			"mail: HTTP 302: the server redirected the request to https://mcp.example/mcp/, and following an HTTP 302 would turn the POST into a GET, so PiTerm doesn't: set the connector's URL to https://mcp.example/mcp/ in Settings",
 		);
 		// Same-server 307s go round only so many times.
 		let hops = 0;
 		const loop = serverAt([], () => new Response(null, { status: 307, headers: { location: `/mcp/${++hops}` } }));
-		await expect(client(loop).listTools()).rejects.toThrow("mail: HTTP 307: the server redirected the request more than 3 times, and pi-term stopped following it");
+		await expect(client(loop).listTools()).rejects.toThrow("mail: HTTP 307: the server redirected the request more than 3 times, and PiTerm stopped following it");
 		expect(hops).toBe(4);
 		const nowhere = serverAt([], () => new Response(null, { status: 302 }));
-		await expect(client(nowhere).listTools()).rejects.toThrow("mail: HTTP 302: the server redirected the request without a usable Location, and pi-term doesn't follow it");
+		await expect(client(nowhere).listTools()).rejects.toThrow("mail: HTTP 302: the server redirected the request without a usable Location, and PiTerm doesn't follow it");
 	});
 
 	it("tells pi-term's own failures from the server's words: only the latter would mark a run", async () => {

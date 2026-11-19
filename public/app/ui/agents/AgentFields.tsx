@@ -335,7 +335,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 		return (
 			<div className="agent-field">
 				<span className="agent-field-label">Brief</span>
-				<small>From pi-term, for the integrations it has. It isn't yours to write.</small>
+				<small>From PiTerm, for the integrations it has. It isn't yours to write.</small>
 				<SheetMarkdown text={record.fixedBrief} open={sheet.briefOpen} toggle={() => change(key, (s) => ({ briefOpen: !s.briefOpen }))} />
 			</div>
 		);

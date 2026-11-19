@@ -71,7 +71,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   - once its work went to the cloud machine, later runs stay there, under a cloud task of its own (`cloud-task:<id>`), until
     `stay_on_cloud` with `stay=false` *in that session*, or the usual idle and maximum limits;
   - a Mac that goes away mid-run hands the run to the cloud machine (PR #149's `leaveMac`).
-- **Where.** When the run's machine is chosen (the env factory), pi-term prepares the session's checkout there and starts
+- **Where.** When the run's machine is chosen (the env factory), PiTerm prepares the session's checkout there and starts
   the tools in it. The script is idempotent:
   1. Clone the repo (a partial clone, `--filter=blob:none`) unless the folder has one.
   2. `git fetch origin`.
@@ -114,7 +114,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   under Projects in the sidebar (a clone on the Mac), but that list comes from GET /git, not from the stored projects, so
   `coding_session` refused it, and nothing told Main to ask. Now:
   - **The sidebar's repos count as projects.** `start` adds the stored GitHub project first, the way the app's Add does
-    (`addGitHubProject` in src/projects/routes.ts, with the same checks that the pi-term App can reach the repo), then
+    (`addGitHubProject` in src/projects/routes.ts, with the same checks that the PiTerm App can reach the repo), then
     starts the session. The result ends "(owner/name is now one of the user's projects.)". These repos are the machine's
     clones with a GitHub remote, as the sidebar's last GET /git listed them (kept per machine in KV `project-seen-repos`,
     written only when they change), and the repos of the agent's PRs. A name part ("pi-term") picks one when only one

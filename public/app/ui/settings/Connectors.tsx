@@ -122,7 +122,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 						onClick={() =>
 							askToConfirm({
 								title: `Sign out of ${server.name}?`,
-								body: `pi-term forgets its sign-in, and the agent can't use ${server.name}'s tools until you sign in again.`,
+								body: `PiTerm forgets its sign-in, and the agent can't use ${server.name}'s tools until you sign in again.`,
 								action: "Sign out",
 								run: async () => {
 									await api(`${path}/sign-out`, { method: "POST" });
@@ -141,7 +141,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 						onClick={() =>
 							askToConfirm({
 								title: `Remove ${server.name}?`,
-								body: `The agent stops using its tools, and pi-term deletes its ${signsIn ? "sign-in" : server.hasToken ? "token" : "settings"}. You can connect it again with its URL.`,
+								body: `The agent stops using its tools, and PiTerm deletes its ${signsIn ? "sign-in" : server.hasToken ? "token" : "settings"}. You can connect it again with its URL.`,
 								action: "Remove",
 								run: async () => {
 									await api(path, { method: "DELETE" });
@@ -271,7 +271,7 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 				<label>
 					Token
 					<input name="token" type="password" placeholder="Optional: the server's API key or bearer token" autoComplete="off" disabled={!canStoreTokens} />
-					<small id="connector-token-note">{canStoreTokens ? TOKEN_NOTE : "Tokens and sign-ins need an encryption key first. Servers that need neither work now. Run this once in your pi-term folder:"}</small>
+					<small id="connector-token-note">{canStoreTokens ? TOKEN_NOTE : "Tokens and sign-ins need an encryption key first. Servers that need neither work now. Run this once in your PiTerm folder:"}</small>
 				</label>
 				{!canStoreTokens && <CopyRow label="Terminal" value={ENCRYPTION_COMMAND} />}
 				<p id="connector-error" className="connector-error" role="alert" hidden={failure === undefined}>

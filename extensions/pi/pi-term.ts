@@ -53,9 +53,9 @@ async function call(path: string, body?: unknown): Promise<any> {
 		body: body === undefined ? undefined : JSON.stringify(body),
 		redirect: "manual",
 	});
-	if (response.status >= 300 && response.status < 400) throw new Error("not signed in to pi-term (run `cloudflared access login` or set up the service token)");
+	if (response.status >= 300 && response.status < 400) throw new Error("not signed in to PiTerm (run `cloudflared access login` or set up the service token)");
 	const result = (await response.json().catch(() => ({}))) as { error?: string };
-	if (!response.ok) throw new Error(result.error ?? `pi-term answered ${response.status}`);
+	if (!response.ok) throw new Error(result.error ?? `PiTerm answered ${response.status}`);
 	return result;
 }
 
@@ -85,14 +85,14 @@ async function handoffText(goal: string, ctx: ExtensionCommandContext): Promise<
 
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("pt", {
-		description: "pi-term: /pt send <message> | note <text> | handoff [goal] | pull [n]",
+		description: "PiTerm: /pt send <message> | note <text> | handoff [goal] | pull [n]",
 		handler: async (args, ctx) => {
 			const [sub = "", ...rest] = args.trim().split(/\s+/);
 			const text = args.trim().slice(sub.length).trim();
 			try {
 				if (sub === "send" && text) {
 					await call("/submit", { text: `[From pi on ${hostname()}, in ${ctx.cwd}] ${text}` });
-					return ctx.ui.notify("Sent to pi-term; its answer comes to the app.", "info");
+					return ctx.ui.notify("Sent to PiTerm; its answer comes to the app.", "info");
 				}
 				if (sub === "note" && text) {
 					const saved = await call("/capture", { text });
@@ -102,26 +102,26 @@ export default function (pi: ExtensionAPI) {
 					ctx.ui.notify("Writing the handoff note…", "info");
 					const draft = await handoffText(text, ctx);
 					if (draft === undefined) return ctx.ui.notify("Nothing to hand off yet (or no model selected).", "error");
-					const edited = ctx.hasUI ? await ctx.ui.editor("Handoff to pi-term (edit, then save)", draft) : draft;
+					const edited = ctx.hasUI ? await ctx.ui.editor("Handoff to PiTerm (edit, then save)", draft) : draft;
 					if (edited === undefined || edited.trim() === "") return ctx.ui.notify("Cancelled.", "info");
 					await call("/submit", { text: `[Handoff from pi on ${hostname()}, in ${ctx.cwd}. Take this over; tell me briefly what you'll do next.]\n\n${edited.trim()}` });
-					return ctx.ui.notify("Handed off to pi-term.", "info");
+					return ctx.ui.notify("Handed off to PiTerm.", "info");
 				}
 				if (sub === "pull") {
 					const n = Math.min(Math.max(Number(rest[0]) || 25, 1), 200);
 					const memory = await call("/memory?view");
 					const lines = lastMemoryLines(String(memory.view ?? ""), n);
-					if (lines.length === 0) return ctx.ui.notify("pi-term's memory is empty.", "info");
+					if (lines.length === 0) return ctx.ui.notify("PiTerm's memory is empty.", "info");
 					pi.sendMessage({
 						customType: "pi-term-memory",
-						content: `Recent memory from pi-term, the user's always-on assistant (oldest first; "id+n|kind: text", summaries of earlier conversation):\n${lines.join("\n")}`,
+						content: `Recent memory from PiTerm, the user's always-on assistant (oldest first; "id+n|kind: text", summaries of earlier conversation):\n${lines.join("\n")}`,
 						display: true,
 					});
-					return ctx.ui.notify(`Added pi-term's last ${lines.length} memory lines to this session.`, "info");
+					return ctx.ui.notify(`Added PiTerm's last ${lines.length} memory lines to this session.`, "info");
 				}
 				ctx.ui.notify("Usage: /pt send <message> | /pt note <text> | /pt handoff [goal] | /pt pull [n]", "error");
 			} catch (error) {
-				ctx.ui.notify(`pi-term: ${error instanceof Error ? error.message : String(error)}`, "error");
+				ctx.ui.notify(`PiTerm: ${error instanceof Error ? error.message : String(error)}`, "error");
 			}
 		},
 	});

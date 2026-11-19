@@ -172,11 +172,11 @@ export class McpClient {
 
 	/** Why a redirect wasn't followed, in pi-term's words (a target's host or URL, parsed, is all of the server's it keeps). */
 	private redirectRefused(status: number, target: URL | null, same: boolean): string {
-		if (target === null) return "the server redirected the request without a usable Location, and pi-term doesn't follow it";
-		if (!same) return `the server redirected the request to another host (${target.host}), and pi-term follows a redirect only to the same server, so the connector's URL may need updating in Settings`;
-		if (status === 307 || status === 308) return `the server redirected the request more than ${MAX_REDIRECTS} times, and pi-term stopped following it`;
-		if (status === 301 || status === 302 || status === 303) return `the server redirected the request to ${target.href}, and following an HTTP ${status} would turn the POST into a GET, so pi-term doesn't: set the connector's URL to ${target.href} in Settings`;
-		return `the server answered with a redirect pi-term doesn't follow; the connector's URL may need updating in Settings`;
+		if (target === null) return "the server redirected the request without a usable Location, and PiTerm doesn't follow it";
+		if (!same) return `the server redirected the request to another host (${target.host}), and PiTerm follows a redirect only to the same server, so the connector's URL may need updating in Settings`;
+		if (status === 307 || status === 308) return `the server redirected the request more than ${MAX_REDIRECTS} times, and PiTerm stopped following it`;
+		if (status === 301 || status === 302 || status === 303) return `the server redirected the request to ${target.href}, and following an HTTP ${status} would turn the POST into a GET, so PiTerm doesn't: set the connector's URL to ${target.href} in Settings`;
+		return `the server answered with a redirect PiTerm doesn't follow; the connector's URL may need updating in Settings`;
 	}
 
 	/** The server not reached, or its answer not read whole: pi-term's words, with the runtime's reason's name only. */
@@ -208,7 +208,7 @@ export class McpClient {
 			throw this.unreached(error);
 		}
 		const { bytes, cut } = read;
-		if (cut) throw new McpRefused(`${this.config.name}: the answer to ${method} was over ${MAX_BODY_BYTES / 1024 / 1024} MB, more than pi-term reads`);
+		if (cut) throw new McpRefused(`${this.config.name}: the answer to ${method} was over ${MAX_BODY_BYTES / 1024 / 1024} MB, more than PiTerm reads`);
 		const body = new TextDecoder().decode(bytes);
 		// A web page's HTML says nothing useful in an error message.
 		if (!response.ok) {
@@ -223,7 +223,7 @@ export class McpClient {
 
 	private async ready(): Promise<void> {
 		if (this.initialized) return;
-		await this.rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "pi-term", version: "1" } });
+		await this.rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "PiTerm", version: "1" } });
 		const sent = await this.post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), await this.token(), AbortSignal.timeout(TIMEOUT_MS)).catch(() => undefined);
 		await sent?.body?.cancel().catch(() => {});
 		this.initialized = true;

@@ -91,11 +91,11 @@ export function projectSectionText(project: Project, listing: Listing | undefine
 		const branch = project.context?.defaultBranch;
 		header += ` It is the GitHub repo ${project.repo}${branch ? ` (default branch ${branch})` : ""}.`;
 		header += hasCloud
-			? ` Its code is at ${where} on the cloud machine: pi-term clones it there when the machine starts; if it is missing, clone it yourself (git clone https://github.com/${project.repo} ${where}). Work on a branch and open a pull request as usual.`
+			? ` Its code is at ${where} on the cloud machine: PiTerm clones it there when the machine starts; if it is missing, clone it yourself (git clone https://github.com/${project.repo} ${where}). Work on a branch and open a pull request as usual.`
 			: " This deployment has no cloud machine: use project_files (folders) or the API (GitHub) only.";
 	} else {
 		const files = listing?.files.length ?? 0;
-		header += ` It is a folder of the user's files (${files} file${files === 1 ? "" : "s"}, ${size(listing?.bytes ?? 0)}), kept in pi-term's storage. project_files lists, reads, views and writes them with or without a machine.`;
+		header += ` It is a folder of the user's files (${files} file${files === 1 ? "" : "s"}, ${size(listing?.bytes ?? 0)}), kept in PiTerm's storage. project_files lists, reads, views and writes them with or without a machine.`;
 		header += hasCloud
 			? ` For real work (python-docx, PDF merges, image edits) use the cloud machine: the folder is at ${where}, put there before your first command of each run and copied back, file by file, when the run ends. Files whose names start with ".", node_modules and __pycache__ folders, and files over 95 MB stay on the machine only and are lost when it stops. The folder is not saved with ~/cloud. Use project_files action=sync to copy back or refresh mid-run.`
 			: " This deployment has no cloud machine: use project_files (folders) or the API (GitHub) only.";
@@ -204,7 +204,7 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 	const projectFiles = defineTool({
 		name: "project_files",
 		description:
-			"The open folder project's files, kept in pi-term's storage (works without a machine): list them, read a text file, view an image (png, jpeg, gif, webp), write a text file (replacing it; the old copy is kept 30 days), or sync the cloud machine's copy (~/cloud/projects/<folder>) now: copy its changes back, then refresh it. Main chat only.",
+			"The open folder project's files, kept in PiTerm's storage (works without a machine): list them, read a text file, view an image (png, jpeg, gif, webp), write a text file (replacing it; the old copy is kept 30 days), or sync the cloud machine's copy (~/cloud/projects/<folder>) now: copy its changes back, then refresh it. Main chat only.",
 		parameters: FilesParameters,
 		replay: "safe",
 		async execute(args, api, context) {

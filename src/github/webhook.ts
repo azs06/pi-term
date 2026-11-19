@@ -209,11 +209,11 @@ export async function handleWebhook(
 	deliver: (notice: GitHubNotice, deliveryId: string) => Promise<void>,
 	ours: (repo: string, branch: string) => Promise<boolean>,
 ): Promise<Response> {
-	if (request.method !== "POST") return text("pi-term: GitHub webhooks are POSTed", 405);
-	if (!secret) return text("pi-term: the webhook secret is not set (docs/github-app.md)", 503);
+	if (request.method !== "POST") return text("PiTerm: GitHub webhooks are POSTed", 405);
+	if (!secret) return text("PiTerm: the webhook secret is not set (docs/github-app.md)", 503);
 	const body = await readBody(request);
-	if (body === undefined) return text("pi-term: delivery too large", 413);
-	if (!(await signatureValid(secret, body, request.headers.get("x-hub-signature-256")))) return text("pi-term: bad signature", 401);
+	if (body === undefined) return text("PiTerm: delivery too large", 413);
+	if (!(await signatureValid(secret, body, request.headers.get("x-hub-signature-256")))) return text("PiTerm: bad signature", 401);
 
 	const event = request.headers.get("x-github-event") ?? "";
 	const deliveryId = request.headers.get("x-github-delivery") ?? "";
@@ -225,7 +225,7 @@ export async function handleWebhook(
 	try {
 		payload = JSON.parse(raw);
 	} catch {
-		return text("pi-term: the delivery is not JSON", 400);
+		return text("PiTerm: the delivery is not JSON", 400);
 	}
 	// Every branch first, so only news is checked against the agent's branches (which the AgentDO holds).
 	const notice = describe(event, payload);

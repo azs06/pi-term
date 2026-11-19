@@ -5,7 +5,7 @@
 
 import type { Message } from "@earendil-works/pi-ai";
 
-export const AGENT = "pi-term";
+export const AGENT = "PiTerm";
 
 /** Spec §4.4. */
 export const COMPACT = `You write the memory of ${AGENT}, an AI agent that works for one user in one

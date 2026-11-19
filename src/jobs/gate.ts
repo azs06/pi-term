@@ -43,7 +43,7 @@ export const WatchPlugin = (description: string) =>
 		{
 			plugin: Type.String({ description: 'The integration\'s id, e.g. "hn"' }),
 			watch: Type.String({ description: 'The watch\'s name, e.g. "search_new" (a wrong one is refused with the ones there are)' }),
-			params: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'The watch\'s parameters, e.g. {"query": "pi-term"}' })),
+			params: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'The watch\'s parameters, e.g. {"query": "PiTerm"}' })),
 		},
 		{ description },
 	);

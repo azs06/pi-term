@@ -101,7 +101,7 @@ export function ProjectSheet() {
 						if (mediaQuery(MEDIA.twoPanes).matches) filterField.current?.focus();
 					}}
 				>
-					<span className="setting-text"><span>From GitHub</span><small>A repo the pi-term App can reach</small></span>
+					<span className="setting-text"><span>From GitHub</span><small>A repo the PiTerm App can reach</small></span>
 					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>
 				</button>
 				<button
@@ -171,7 +171,7 @@ function RepoList({ answer, asked, filter, said, onFailed }: { answer: SheetRepo
 				{said ?? text}
 			</p>
 			<ul id="project-repo-list" className="settings-card page-list project-repos">
-				{rows && (rows.length ? rows.map((r) => <RepoRow key={r.repo} r={r} onFailed={onFailed} />) : <li className="today-empty">{query ? "No repo matches." : "The pi-term App isn't on any repo yet."}</li>)}
+				{rows && (rows.length ? rows.map((r) => <RepoRow key={r.repo} r={r} onFailed={onFailed} />) : <li className="today-empty">{query ? "No repo matches." : "The PiTerm App isn't on any repo yet."}</li>)}
 			</ul>
 		</>
 	);

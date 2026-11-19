@@ -32,7 +32,7 @@ it("reaches no object for an agent name the runner paths don't know, before any 
 	for (const path of ["/runner?runner=mac", "/runner/upload/t", "/runner/workspace/t", "/runner/project/t", "/runner/media", "/runner/media/t", "/runner/github/me/repo.git/info/refs?service=git-upload-pack", "/runner/artifacts/dumps/info/refs?service=git-upload-pack"]) {
 		const response = await worker.fetch(new Request(`https://agent${path}${path.includes("?") ? "&" : "?"}agent=made-up-${path.length}`), strict);
 		expect(response.status, path).toBe(404);
-		expect(await response.text(), path).toBe("pi-term: no such agent\n");
+		expect(await response.text(), path).toBe("PiTerm: no such agent\n");
 	}
 	// An empty name, with the var unset or with stray commas in it, names no listed agent either.
 	for (const RUNNER_AGENTS of [undefined, "", ",", "known,,", " , known"]) {

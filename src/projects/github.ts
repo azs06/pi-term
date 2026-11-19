@@ -69,7 +69,7 @@ export async function fetchRepoContext(app: Pick<GitHubApp, "api">, repo: string
 	} catch (error) {
 		return { files: [], cachedAt: now, error: error instanceof Error ? error.message : String(error) };
 	}
-	if (found === undefined) return { files: [], cachedAt: now, error: "the pi-term App can't reach it" };
+	if (found === undefined) return { files: [], cachedAt: now, error: "the PiTerm App can't reach it" };
 	const files: RepoContext["files"][number][] = [];
 	const wanted = [
 		["CLAUDE.md", `/repos/${repo}/contents/CLAUDE.md`],

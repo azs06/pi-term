@@ -194,8 +194,8 @@ describe("git through the Worker", () => {
 				expect(response.status).toBe(200);
 				return new TextDecoder().decode(await response.arrayBuffer());
 			};
-			expect(await push("main")).toContain("ng refs/heads/main pi-term: main is protected (rule main); push a new branch and open a pull request");
-			expect(await push("trunk")).toContain("ng refs/heads/trunk pi-term: trunk is protected (the default branch)");
+			expect(await push("main")).toContain("ng refs/heads/main PiTerm: main is protected (rule main); push a new branch and open a pull request");
+			expect(await push("trunk")).toContain("ng refs/heads/trunk PiTerm: trunk is protected (the default branch)");
 			// The token was made (the credential was good), but no git request went to GitHub.
 			expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual(["https://api.github.com/repos/me/repo", "https://api.github.com/repos/me/repo"]);
 		} finally {
@@ -431,7 +431,7 @@ describe("checking a repo's CI before a push", () => {
 		expect(cleared.has("me/new")).toBe(true);
 		expect(await ciRefusal(old, "t", new Set(["me/new"]), fetcher, async () => "requested")).toBeUndefined();
 		expect(await ciRefusal(old, "t", new Set(), fetcher, async () => { throw new Error("Durable Object reset"); }))
-			.toBe("pi-term could not check me/new's GitHub Actions or request an approval (Durable Object reset); retry the push");
+			.toBe("PiTerm could not check me/new's GitHub Actions or request an approval (Durable Object reset); retry the push");
 	});
 
 	it("refuses without asking when GitHub can't list the workflow files", async () => {
@@ -441,7 +441,7 @@ describe("checking a repo's CI before a push", () => {
 		}) as typeof fetch;
 		let asked = false;
 		expect(await ciRefusal(route, "t", new Set(), fetcher, async () => ((asked = true), "granted")))
-			.toBe("pi-term could not read me/ci's workflow files (Resource not accessible by integration); no repository approval was requested");
+			.toBe("PiTerm could not read me/ci's workflow files (Resource not accessible by integration); no repository approval was requested");
 		expect(asked).toBe(false);
 	});
 });

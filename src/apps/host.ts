@@ -29,7 +29,7 @@ export async function handleApps(request: Request, env: AppsEnv): Promise<Respon
 	if (name === "") {
 		const apps = await listApps(env.FILES);
 		const items = apps.map((a) => `<li><a href="/${a.name}/">${escape(a.name)}</a> <small>v${a.version} · ${new Date(a.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</small></li>`).join("");
-		return page(`<!doctype html><meta name="viewport" content="width=device-width"><title>pi-term apps</title><h1>Apps</h1><ul>${items || "<li>No apps yet: ask your agent to build one.</li>"}</ul>`);
+		return page(`<!doctype html><meta name="viewport" content="width=device-width"><title>PiTerm apps</title><h1>Apps</h1><ul>${items || "<li>No apps yet: ask your agent to build one.</li>"}</ul>`);
 	}
 	return serveApp(request, env, await currentApp(env.FILES, name), `/${name}/`, rest);
 }

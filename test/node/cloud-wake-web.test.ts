@@ -39,7 +39,7 @@ describe("the cloud wake card", () => {
 	});
 
 	it("says why an answer didn't go through, offline or refused", () => {
-		expect(cloudWakeAnswerError(undefined)).toBe("Couldn't reach pi-term to answer the wake request. Try again.");
+		expect(cloudWakeAnswerError(undefined)).toBe("Couldn't reach PiTerm to answer the wake request. Try again.");
 		expect(cloudWakeAnswerError(500)).toBe("Couldn't answer the wake request (HTTP 500). Try again.");
 	});
 

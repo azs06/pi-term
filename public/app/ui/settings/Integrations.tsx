@@ -290,7 +290,7 @@ function RemoveButton({ plugin }: { plugin: Plugin }) {
 function removeWords(plugin: Plugin): string {
 	return plugin.auth === "none" || !plugin.connected
 		? `${mainLabel()} and every agent stop using it. Its settings stay, for when you add it again.`
-		: `pi-term signs out of ${plugin.label}, and ${mainLabel()} and every agent stop using it. Its keys and settings stay, for when you add it again.`;
+		: `PiTerm signs out of ${plugin.label}, and ${mainLabel()} and every agent stop using it. Its keys and settings stay, for when you add it again.`;
 }
 
 /** Not added yet: what it would give an agent, and Add. Nothing of it reaches an agent until then. */
@@ -375,7 +375,7 @@ function SetupChecklist({ plugin, answer }: { plugin: Plugin; answer: PluginsAns
 	const where =
 		publicUrl && publicUrl !== origin ? (
 			<p className="integration-warn">
-				{`You opened pi-term at ${origin}, but ${plugin.label} will send you back to ${publicUrl}. Open pi-term there before you sign in. `}
+				{`You opened PiTerm at ${origin}, but ${plugin.label} will send you back to ${publicUrl}. Open PiTerm there before you sign in. `}
 				<a href={`${publicUrl}/#settings/connectors/${plugin.id}`}>Open there</a>
 			</p>
 		) : publicUrl ? undefined : (
@@ -388,7 +388,7 @@ function SetupChecklist({ plugin, answer }: { plugin: Plugin; answer: PluginsAns
 		<ol className="setup-steps">
 			{!canStoreSecrets && (
 				<Step number={1} title="Encryption key" done={false}>
-					<p>pi-term encrypts sign-ins with a key only your Worker has. Run this once in your pi-term folder.</p>
+					<p>PiTerm encrypts sign-ins with a key only your Worker has. Run this once in your PiTerm folder.</p>
 					<CopyRow label="Terminal" value={ENCRYPTION_COMMAND} />
 					<IntegrationButton label="Check again" run={() => undefined} />
 				</Step>
@@ -432,7 +432,7 @@ function PostingCheck({ plugin, field }: { plugin: Plugin; field: PluginField })
 					setPending(undefined);
 				}}
 			/>
-			<span>Let pi-term post for me (every post asks you first)</span>
+			<span>Let PiTerm post for me (every post asks you first)</span>
 		</label>
 	);
 }
@@ -477,7 +477,7 @@ function KeysForm({ plugin, canStoreSecrets }: { plugin: Plugin; canStoreSecrets
 
 /** How it stands, in a line: signed in as whom and what it may do, or what it needs. */
 function integrationState(plugin: Plugin): string {
-	if (plugin.draftOnly) return `Drafts only: pi-term doesn't read or post on ${plugin.label}.`;
+	if (plugin.draftOnly) return `Drafts only: PiTerm doesn't read or post on ${plugin.label}.`;
 	if (plugin.auth === "none") return "Ready. No sign-in needed.";
 	if (!plugin.supported) return `Its sign-in (${plugin.auth}) isn't supported yet.`;
 	const as = plugin.account?.handle ?? plugin.account?.id;
@@ -539,9 +539,9 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 						</Line>
 					)
 				)}
-				{connect && !answer.canStoreSecrets && <Line words="Keys need an encryption key first. Run this once in your pi-term folder." tone="warn" commands={[ENCRYPTION_COMMAND]} />}
+				{connect && !answer.canStoreSecrets && <Line words="Keys need an encryption key first. Run this once in your PiTerm folder." tone="warn" commands={[ENCRYPTION_COMMAND]} />}
 				{connect && answer.canStoreSecrets && plugin.missing.length > 0 && (
-					<Line words={`Set ${plugin.missing.join(" and ")} as Worker ${plugin.missing.length === 1 ? "secret" : "secrets"} first. Run this in your pi-term folder.`} tone="warn" commands={plugin.missing.map((key) => `npx wrangler secret put ${key}`)} />
+					<Line words={`Set ${plugin.missing.join(" and ")} as Worker ${plugin.missing.length === 1 ? "secret" : "secrets"} first. Run this in your PiTerm folder.`} tone="warn" commands={plugin.missing.map((key) => `npx wrangler secret put ${key}`)} />
 				)}
 				{/* One that needs no sign-in says this of itself; what a provider said of a sign-in is its answer. */}
 				{!plugin.draftOnly && plugin.problem?.reason && <Line words={plugin.auth === "none" ? plugin.problem.reason : `${plugin.label} said: ${plugin.problem.reason}`} tone={plugin.auth === "none" ? "plain" : "fault"} />}
@@ -589,7 +589,7 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 							className="danger"
 							confirm={{
 								title: plugin.auth === "oauth2" ? `Sign out of ${plugin.label}?` : `Disconnect ${plugin.label}?`,
-								body: `pi-term forgets ${as === "this account" ? "the account" : as}, and ${mainLabel()} can't use ${plugin.label} until you ${plugin.auth === "oauth2" ? "sign in" : "connect"} again. Its keys and settings stay.`,
+								body: `PiTerm forgets ${as === "this account" ? "the account" : as}, and ${mainLabel()} can't use ${plugin.label} until you ${plugin.auth === "oauth2" ? "sign in" : "connect"} again. Its keys and settings stay.`,
 								action: plugin.auth === "oauth2" ? "Sign out" : "Disconnect",
 							}}
 							run={() => api(`${path}/sign-out`, { method: "POST" })}

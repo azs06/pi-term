@@ -43,7 +43,7 @@ describe("the PreToolUse hook", () => {
 		]) {
 			expect(hook("Bash", { command }).code, command).toBe(2);
 		}
-		expect(hook("Bash", { command: "git push" }).said).toContain("Refused by the user's pi-term policy (Push code)");
+		expect(hook("Bash", { command: "git push" }).said).toContain("Refused by the user's PiTerm policy (Push code)");
 		for (const command of ["npm test", "git status && git diff", "git commit -am fix", "curl https://example.com", "ls ~/.ssh"]) {
 			expect(hook("Bash", { command }).code, command).toBe(0);
 		}

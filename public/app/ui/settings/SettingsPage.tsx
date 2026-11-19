@@ -272,7 +272,7 @@ export function SettingsPage() {
 									onClick={() =>
 										askToConfirm({
 											title: "Forget the access token?",
-											body: "This browser signs out of pi-term. To use it here again, you'll need the token.",
+											body: "This browser signs out of PiTerm. To use it here again, you'll need the token.",
 											action: "Forget",
 											run: () => {
 												writeToken(undefined);
@@ -286,7 +286,7 @@ export function SettingsPage() {
 							</div>
 						</div>
 					</section>
-					{/* Built into pi-term (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the
+					{/* Built into PiTerm (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the
 					     list names one: a build with none looks as if there were no such group. */}
 					<IntegrationsGroup />
 					<ConnectorsSection open={ready} />

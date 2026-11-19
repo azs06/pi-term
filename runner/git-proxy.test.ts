@@ -248,16 +248,16 @@ describe("the agent's git through the runner and the Worker", () => {
 	it("rejects the default protected branches, and git says why next to each", async () => {
 		await refused(
 			["https://github.com/me/repo.git", "main", "pi/fix:dev", "pi/fix:master", "pi/fix:develop", "pi/fix:release/2.0"],
-			"[remote rejected] main -> main (pi-term: main is protected (the default branch); push a new branch and open a pull request)",
-			"pi/fix -> dev (pi-term: dev is protected (rule dev); push a new branch and open a pull request)",
-			"pi/fix -> master (pi-term: master is protected (rule master)",
-			"pi/fix -> develop (pi-term: develop is protected (rule develop)",
-			"pi/fix -> release/2.0 (pi-term: release/2.0 is protected (rule release/*)",
+			"[remote rejected] main -> main (PiTerm: main is protected (the default branch); push a new branch and open a pull request)",
+			"pi/fix -> dev (PiTerm: dev is protected (rule dev); push a new branch and open a pull request)",
+			"pi/fix -> master (PiTerm: master is protected (rule master)",
+			"pi/fix -> develop (PiTerm: develop is protected (rule develop)",
+			"pi/fix -> release/2.0 (PiTerm: release/2.0 is protected (rule release/*)",
 		);
 	});
 
 	it("rejects the repo's own default branch even when no rule names it", async () => {
-		await refused(["https://github.com/me/trunk.git", "pi/fix:trunk"], "pi/fix -> trunk (pi-term: trunk is protected (the default branch)");
+		await refused(["https://github.com/me/trunk.git", "pi/fix:trunk"], "pi/fix -> trunk (PiTerm: trunk is protected (the default branch)");
 	});
 
 	it("uses a repo's own rules instead of the defaults, never leaving its default branch unprotected", async () => {
@@ -274,8 +274,8 @@ describe("the agent's git through the runner and the Worker", () => {
 	});
 
 	it("never pushes tags or deletes branches", async () => {
-		await refused(["https://github.com/me/repo.git", "v1"], "v1 -> v1 (pi-term never pushes tags or other refs)");
-		await refused(["https://github.com/me/repo.git", ":feature/old"], "feature/old (pi-term never deletes branches)");
+		await refused(["https://github.com/me/repo.git", "v1"], "v1 -> v1 (PiTerm never pushes tags or other refs)");
+		await refused(["https://github.com/me/repo.git", ":feature/old"], "feature/old (PiTerm never deletes branches)");
 	});
 
 	it("refuses a mixed push whole, so a branch cannot carry a main update along", async () => {
@@ -283,7 +283,7 @@ describe("the agent's git through the runner and the Worker", () => {
 	});
 
 	it("refuses a push when it can't read the repo's default branch", async () => {
-		await refused(["https://github.com/me/broken.git", "pi/fix"], "pi-term could not read me/broken's default branch (HTTP 500)");
+		await refused(["https://github.com/me/broken.git", "pi/fix"], "PiTerm could not read me/broken's default branch (HTTP 500)");
 	});
 
 	it("routes ssh-style GitHub URLs the same way (the agent has no SSH key)", async () => {
@@ -308,7 +308,7 @@ describe("the agent's git through the runner and the Worker", () => {
 		await git(["clone", "-q", "https://github.com/me/old", join(dir, "renamed")], dir);
 		expect((await git(["log", "--format=%s"], join(dir, "renamed"))).stdout.trim()).toBe("first");
 		const hijack = git(["clone", "https://github.com/me/hijack", join(dir, "hijack")], dir);
-		await expect(hijack).rejects.toMatchObject({ stderr: expect.stringContaining("somewhere pi-term does not follow (https://evil.example") });
+		await expect(hijack).rejects.toMatchObject({ stderr: expect.stringContaining("somewhere PiTerm does not follow (https://evil.example") });
 		expect(github.seen.some((request) => request.url.startsWith("https://evil.example"))).toBe(false);
 	});
 
@@ -352,7 +352,7 @@ describe("the agent's git through the runner and the Worker", () => {
 
 	it("shows GitHub's refusal instead of asking for a password", async () => {
 		const clone = git(["clone", "https://github.com/me/missing.git", join(dir, "missing")], dir);
-		await expect(clone).rejects.toMatchObject({ stderr: expect.stringContaining("the pi-term GitHub App is not installed on it") });
+		await expect(clone).rejects.toMatchObject({ stderr: expect.stringContaining("the PiTerm GitHub App is not installed on it") });
 	});
 
 	it("passes a compressed fetch request on uncompressed", async () => {

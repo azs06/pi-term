@@ -468,7 +468,7 @@ function machineExtension(
 			? undefined
 			: defineTool({
 					name: "cloud_machine",
-					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). pi-term tries one start a run by itself; once a start has failed, pi-term stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
+					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
 					parameters: Type.Object({ action: Type.Union([Type.Literal("status"), Type.Literal("start")], { description: "status: report only; start: wake it (after a failed start, ask the user to) and wait" }) }),
 					replay: "safe",
 					async execute(args, api, context) {
@@ -516,10 +516,10 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 		rule,
 		!hasCloud
 			? `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`
-			: `If the user's computer goes offline during a task, pi-term moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the computer or retry there. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. pi-term has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
+			: `If the user's computer goes offline during a task, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the computer or retry there. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
 		...(unavailable === undefined
 			? []
-			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so pi-term does not use it until the user approves a wake: tools run on the user's computer, or fail while it is asleep. cloud_machine with action "start" asks the user to approve one start.`]),
+			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so PiTerm does not use it until the user approves a wake: tools run on the user's computer, or fail while it is asleep. cloud_machine with action "start" asks the user to approve one start.`]),
 		`To show the user an image, video, or audio file on the machine (png, jpg, gif, webp, svg, mp4, webm, mov, mp3, m4a, wav, ogg), embed it in your reply with Markdown image syntax and its absolute path, e.g. ![chart](${mac ? workspacePath(mac) : `/Users/name/${WORKSPACE_FOLDER}`}/chart.png) or ![clip](${mac ? workspacePath(mac) : `/Users/name/${WORKSPACE_FOLDER}`}/clip.mp4); the chat shows a picture or a player and loads it from the machine. A path alone is not shown.`,
 	);
 	return lines.join("\n");
@@ -638,7 +638,7 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 			try {
 				repo = await artifacts.get(NOTES_REPO);
 			} catch {
-				await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "pi-term workspace, synced with every machine" });
+				await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "PiTerm workspace, synced with every machine" });
 				repo = await artifacts.get(NOTES_REPO);
 			}
 			const { remote } = await repo.info();
@@ -1757,7 +1757,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Its report is kept and tried again (from the alarm, and at each start): the user hears so once, here.
 				undelivered: (run) => {
 					const chat = (run.deliverTo ?? ROOT_CONVERSATION_ID) as unknown as ConversationId;
-					const message = `Background helper "${run.title}" finished, but its answer could not be put into the chat yet; pi-term keeps trying.`;
+					const message = `Background helper "${run.title}" finished, but its answer could not be put into the chat yet; PiTerm keeps trying.`;
 					this.clients.broadcastNotice(message);
 					void this.notify({ title: "Helper's answer delayed", body: message, tag: `helper-undelivered-${run.id}`, url: this.conversationUrl(chat) }).catch((error: unknown) => console.error(`helper push: ${String(error)}`));
 				},
@@ -2328,7 +2328,7 @@ export class AgentDO extends DurableObject<Env> {
 				const record = this.agents.live(id);
 				if (record === undefined || request.method !== "POST") return fail(record === undefined ? "unknown agent" : "not found", 404);
 				const body = (await request.json().catch(() => ({}))) as { requestId?: unknown };
-				if (this.hostScoutOf(record.id) !== undefined) return fail(new AgentInputError(`${record.name}'s brief is pi-term's: it follows the integrations it has`), 409);
+				if (this.hostScoutOf(record.id) !== undefined) return fail(new AgentInputError(`${record.name}'s brief is PiTerm's: it follows the integrations it has`), 409);
 				await this.requestBrief(record, typeof body.requestId === "string" ? body.requestId : undefined);
 				return Response.json(this.withToday(this.agents.live(id)!), { status: 202 });
 			}
@@ -2680,7 +2680,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** Main's `set_brief` (or, `by` the user, their edit's brief): stored, dated, and the request it answers done. */
 	private setBrief(agentId: string, brief: string, by: "main" | "user" = "main"): void {
 		// One of pi-term's scouts has pi-term's brief: Main writes none for it (src/agents/scouts.ts).
-		if (this.hostScoutOf(agentId) !== undefined) throw new AgentInputError(`${this.agents.live(agentId)?.name ?? agentId}'s brief is pi-term's, from the integrations it has: put what it needs for a request in your message instead.`);
+		if (this.hostScoutOf(agentId) !== undefined) throw new AgentInputError(`${this.agents.live(agentId)?.name ?? agentId}'s brief is PiTerm's, from the integrations it has: put what it needs for a request in your message instead.`);
 		this.agents.setBrief(agentId, brief, by);
 		this.ctx.storage.kv.delete(briefAskedKey(agentId));
 		this.clients.broadcastSummaries();
@@ -3358,7 +3358,7 @@ export class AgentDO extends DurableObject<Env> {
 		const fields = checkAgent(input, this.agentChoices(id), current);
 		// Its brief, only when it changed (a save of the same text doesn't date it again); never one of pi-term's scouts'.
 		const brief = fields.brief !== undefined && fields.brief !== current.brief.trim() ? fields.brief : undefined;
-		if (brief !== undefined && this.hostScoutOf(id) !== undefined) throw new AgentInputError(`${current.name}'s brief is pi-term's: it follows the integrations it has`);
+		if (brief !== undefined && this.hostScoutOf(id) !== undefined) throw new AgentInputError(`${current.name}'s brief is PiTerm's: it follows the integrations it has`);
 		await this.scoutTurnCheck(current, fields.extensions);
 		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
 		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
@@ -4045,7 +4045,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace) return { text: "The cloud machine keeps nothing between starts here, so there is no work to go back to.", isError: true };
 		this.ctx.storage.kv.put(key, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
 		const mark = this.cloudUnavailable();
-		if (mark !== undefined) return { text: `Noted, but the cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and pi-term does not use it until the user approves a wake: cloud_machine with action "start" asks them. Until then, tools use the user's computer.` };
+		if (mark !== undefined) return { text: `Noted, but the cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Until then, tools use the user's computer.` };
 		return { text: "From the next run, tools use the cloud machine, even when the user's computer is awake." };
 	}
 
@@ -4537,7 +4537,7 @@ export class AgentDO extends DurableObject<Env> {
 			? `Tools use the user's computer from the next call; what this task left only on the cloud machine (under ~/cloud, unpushed commits) is not there.`
 			: `The user's computer is asleep, so no machine is available until it wakes.`;
 		this.machineNotice(
-			`The cloud machine failed to start (${reason}), so pi-term stops using it, and does not try it again by itself. ${mac}${project === undefined ? "" : ` The open project "${project.name}" goes back to the cloud machine once it is up.`} Tell the user, with the reason. If they want it woken, cloud_machine with action "start" asks them to approve one more start: call it once, then wait for their answer.`,
+			`The cloud machine failed to start (${reason}), so PiTerm stops using it, and does not try it again by itself. ${mac}${project === undefined ? "" : ` The open project "${project.name}" goes back to the cloud machine once it is up.`} Tell the user, with the reason. If they want it woken, cloud_machine with action "start" asks them to approve one more start: call it once, then wait for their answer.`,
 		);
 	}
 
@@ -4619,7 +4619,7 @@ export class AgentDO extends DurableObject<Env> {
 			{ kind: "cloud-wake", digest, wake: { at: mark.at, reason: mark.reason } },
 		);
 		if (answer === "denied") {
-			return { text: `The user denied waking the cloud machine now ("Deny"): nothing was started, and pi-term still does not use it.${where} Carry on without it, and don't ask again unless the user asks.`, isError: true };
+			return { text: `The user denied waking the cloud machine now ("Deny"): nothing was started, and PiTerm still does not use it.${where} Carry on without it, and don't ask again unless the user asks.`, isError: true };
 		}
 		if (answer === "timed-out") {
 			const minutes = Math.round(approvalTiming.waitMs / 60_000);
@@ -4662,9 +4662,9 @@ export class AgentDO extends DurableObject<Env> {
 		const key = pinKey(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(key);
 		const run = await this.currentRun(conversationId);
-		if (pin === undefined || pin.run !== run) return { text: "The cloud machine is up again, and pi-term uses it again: carry on." };
+		if (pin === undefined || pin.run !== run) return { text: "The cloud machine is up again, and PiTerm uses it again: carry on." };
 		if (pin.runnerId !== CLOUD_RUNNER && (this.link(DEFAULT_RUNNER)?.alive || !this.wouldUseCloud(conversationId))) {
-			return { text: "The cloud machine is up again, and pi-term uses it again from the next run that needs it; this run's tools stay on the user's computer." };
+			return { text: "The cloud machine is up again, and PiTerm uses it again from the next run that needs it; this run's tools stay on the user's computer." };
 		}
 		// This run's tools are on it (the Mac was asleep), or go to it from the next call (they had no machine).
 		this.ctx.storage.kv.put(key, { ...pin, runnerId: CLOUD_RUNNER, run, up: true } satisfies Pin);
@@ -4680,7 +4680,7 @@ export class AgentDO extends DurableObject<Env> {
 		const where = macAlive
 			? ` Tools use the user's computer (online) instead, from the next call: what this task left only on the cloud machine is not there.`
 			: ` The user's computer is asleep, so no machine is available.`;
-		return ` Its start failed at ${when(mark.at)}: ${mark.reason}. pi-term does not use it, nor try it again by itself, until the user approves a wake.${where} Tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
+		return ` Its start failed at ${when(mark.at)}: ${mark.reason}. PiTerm does not use it, nor try it again by itself, until the user approves a wake.${where} Tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
 	}
 
 	/** cloud_machine status. */
@@ -4703,7 +4703,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (mark !== undefined) {
 			const asked = this.approvals.pending().some((approval) => approval.kind === "cloud-wake");
 			lines.push(
-				`pi-term is not using it: its last start failed at ${when(mark.at)}: ${mark.reason}. No run picks it, and nothing starts it, until the user approves a wake: ${asked ? "a request to wake it already waits in the app" : 'cloud_machine with action "start" asks them'}.`,
+				`PiTerm is not using it: its last start failed at ${when(mark.at)}: ${mark.reason}. No run picks it, and nothing starts it, until the user approves a wake: ${asked ? "a request to wake it already waits in the app" : 'cloud_machine with action "start" asks them'}.`,
 			);
 		} else if (failed !== undefined) lines.push(`Its last start failed (${when(failed.at)}): ${failed.reason}.`);
 		const pin = kv.get<Pin>(pinKey(conversationId));
@@ -4745,7 +4745,7 @@ export class AgentDO extends DurableObject<Env> {
 	private macOffline(standard: string): string {
 		const mark = this.cloudUnavailable();
 		if (mark === undefined) return standard;
-		return `No machine is available: the cloud machine failed to start at ${new Date(mark.at).toISOString()} (${mark.reason}) and the computer is asleep. pi-term does not try the cloud machine again by itself: tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
+		return `No machine is available: the cloud machine failed to start at ${new Date(mark.at).toISOString()} (${mark.reason}) and the computer is asleep. PiTerm does not try the cloud machine again by itself: tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
 	}
 
 	/**
@@ -5269,7 +5269,7 @@ export class AgentDO extends DurableObject<Env> {
 			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string };
 			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label));
 			if (action === "/unsubscribe") return Response.json(this.push.unsubscribe(String(body.endpoint ?? "")));
-			if (action === "/test") return Response.json(await this.push.notify({ title: "pi-term", body: "Notifications work on this device.", tag: "test" }));
+			if (action === "/test") return Response.json(await this.push.notify({ title: "PiTerm", body: "Notifications work on this device.", tag: "test" }));
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
@@ -5531,7 +5531,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		const task = text(body.task, "task", 60_000);
 		const branch = text(body.branch, "branch", 120);
-		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name pi-term can use.`);
+		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name PiTerm can use.`);
 		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
 		const title = text(body.title, "title", 120) ?? task?.split("\n")[0].slice(0, 60).trim();
 		// A client's own requestId makes a retried POST start one session and send the task once.
@@ -5756,7 +5756,7 @@ export class AgentDO extends DurableObject<Env> {
 			return;
 		}
 		await this.prepareFolder(project).catch((error: unknown) => {
-			this.machineNotice(`pi-term could not put the project's files in ${projectFolder(project)} (${error instanceof Error ? error.message : String(error)}): read them with project_files, or call project_files with action=sync to try again.`);
+			this.machineNotice(`PiTerm could not put the project's files in ${projectFolder(project)} (${error instanceof Error ? error.message : String(error)}): read them with project_files, or call project_files with action=sync to try again.`);
 		});
 	}
 
@@ -6002,7 +6002,7 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);
 			this.projects.setMachine(project.id, { stamp: up.stamp, state: "failed", error: why });
-			this.machineNotice(`pi-term could not clone ${project.repo} into ${projectFolder(project)} (${why}): clone it yourself, or tell the user if it says not installed.`);
+			this.machineNotice(`PiTerm could not clone ${project.repo} into ${projectFolder(project)} (${why}): clone it yourself, or tell the user if it says not installed.`);
 		} finally {
 			this.cloning.delete(project.id);
 		}
@@ -6725,7 +6725,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Main tagged from another chat (src/agents/mentions.ts): its answer goes there too, and the push opens that chat.
 				if (answer && main && this.mentionInputs(event.inputs).length > 0) tagged.push({ answer, inputs: event.inputs.map(String) });
 				// A thread's answer is pushed once its run's end is handled (`pushAnswer`), even one this stream never saw.
-				else if (answer && main && !this.clients.viewing(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url });
+				else if (answer && main && !this.clients.viewing(conversationId)) pushes.push({ title: "PiTerm answered", body: answer, tag: tag("answer"), url });
 			}
 		}
 		for (const { answer, inputs } of mainRuns) {
@@ -6735,7 +6735,7 @@ export class AgentDO extends DurableObject<Env> {
 		for (const message of messages) await this.notify(message);
 		for (const { answer, inputs } of tagged) {
 			const went = await this.answerMentions(conversationId, answer, { inputs });
-			if (!went.shown && !this.clients.viewing(conversationId)) pushes.push({ title: "pi-term answered", body: answer, tag: tag("answer"), url: went.origin === undefined ? url : this.conversationUrl(went.origin) });
+			if (!went.shown && !this.clients.viewing(conversationId)) pushes.push({ title: "PiTerm answered", body: answer, tag: tag("answer"), url: went.origin === undefined ? url : this.conversationUrl(went.origin) });
 		}
 		for (const message of pushes) await this.push.notify(message);
 		for (const reply of replies) await this.telegram?.send(reply);
@@ -6759,7 +6759,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
 			const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;
 			if (row.kind === "agent" && agent === undefined) return;
-			await this.push.notify({ title: agent?.name ?? "pi-term answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(tagged?.origin ?? conversationId) });
+			await this.push.notify({ title: agent?.name ?? "PiTerm answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(tagged?.origin ?? conversationId) });
 		} finally {
 			// Its marks go once the push is sent (or not wanted): a restart before then finds them, and pushes it then.
 			asked?.done();
@@ -6826,11 +6826,11 @@ export class AgentDO extends DurableObject<Env> {
 		const incoming = incomingText(update, this.telegram.chatId);
 		if (incoming === undefined) return;
 		if ("other" in incoming) {
-			await this.telegram.send(`I can only read text here so far. Send the ${incoming.other} from the pi-term app instead.`);
+			await this.telegram.send(`I can only read text here so far. Send the ${incoming.other} from the PiTerm app instead.`);
 			return;
 		}
 		if (incoming.text.trim() === "/start") {
-			await this.telegram.send("pi-term is listening. Anything you write here goes to your agent, and its answer comes back here.");
+			await this.telegram.send("PiTerm is listening. Anything you write here goes to your agent, and its answer comes back here.");
 			return;
 		}
 		const requestId = `telegram:${incoming.updateId}`;

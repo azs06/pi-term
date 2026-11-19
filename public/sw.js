@@ -12,7 +12,7 @@ self.addEventListener("push", (event) => {
 	}
 	// Every push must show a notification: browsers (Safari above all) stop delivering to a worker that shows none.
 	event.waitUntil(
-		self.registration.showNotification(message.title || "pi-term", {
+		self.registration.showNotification(message.title || "PiTerm", {
 			body: message.body || "",
 			tag: message.tag,
 			icon: "/icon.svg",

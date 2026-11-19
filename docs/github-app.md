@@ -16,7 +16,7 @@ It does this as a **GitHub App** that you create and install on your account, no
   token stops working within the hour, and there is nothing to renew.
 - **You choose the repos, and can change them any time,** from the App's installation page. "All repositories" also
   covers repos you create later.
-- **It hears about its own work.** The App's webhook tells pi-term when CI fails on the agent's branch, or when you
+- **It hears about its own work.** The App's webhook tells PiTerm when CI fails on the agent's branch, or when you
   review or merge its pull request; see [Webhooks](#webhooks).
 
 ## 1. Create the App
@@ -94,7 +94,7 @@ npx wrangler secret list
 
 No GitHub permission can mean "push only these branches", for an App or a token. Account-wide rulesets that could
 enforce it exist only for organizations; on a personal account they are set per repository, so repos created later
-wouldn't be covered. pi-term enforces it itself, and the token never leaves the Worker:
+wouldn't be covered. PiTerm enforces it itself, and the token never leaves the Worker:
 
 - **No machine holds a token.** The runner (on the Mac and on the cloud machine) listens on `127.0.0.1` and points git
   in the agent's shell at it, so `https://github.com/…` (and `git@github.com:…`) URLs go there. It forwards each request
@@ -105,7 +105,7 @@ wouldn't be covered. pi-term enforces it itself, and the token never leaves the 
 - **A repo with GitHub Actions takes no pushes until you've checked its CI** (see below).
 - **The Worker reads every push before passing it on.** If any update in it is a tag (or another kind of ref), a
   delete, or a protected branch, nothing reaches GitHub, and git prints the reason next to each branch, e.g.
-  `[remote rejected] main -> main (pi-term: main is protected (the default branch); push a new branch and open a pull
+  `[remote rejected] main -> main (PiTerm: main is protected (the default branch); push a new branch and open a pull
   request)`. A branch is protected when it is the repo's default branch, which the Worker reads from GitHub for every
   push (a push is refused if it can't), or when it matches the repo's patterns: `main`, `master`, `dev`, `develop`,
   `release/*` by default, or the list you saved for the repo in the app (Settings → Approvals → Protected branches,
@@ -126,7 +126,7 @@ pull request show as the App.
 
 A workflow that runs on a branch the agent pushed or its pull request runs code the agent wrote: tests, build scripts,
 `package.json` scripts. If that workflow has a token that can write to the repo, or your secrets, the agent's code could
-push to your default branch from inside CI, past pi-term's check, or send the secrets elsewhere.
+push to your default branch from inside CI, past PiTerm's check, or send the secrets elsewhere.
 
 **The first push to an unreviewed repo with active workflows asks for a repository approval in the app.** The push is
 refused while you review; git says `repository approval is required in the app`. The card lists active workflows
@@ -198,8 +198,8 @@ Repo → **Settings** → **Rules** → **Rulesets** → **New ruleset** → **N
 
 ## Webhooks
 
-The App's webhook tells pi-term about the agent's own work: a branch counts as the agent's when it is an old `pi/` one,
-one GitHub took from its push through pi-term (the branches GitHub reported `ok`, remembered for 30 days), or the head of a pull request it opened. Each of these becomes
+The App's webhook tells PiTerm about the agent's own work: a branch counts as the agent's when it is an old `pi/` one,
+one GitHub took from its push through PiTerm (the branches GitHub reported `ok`, remembered for 30 days), or the head of a pull request it opened. Each of these becomes
 a card in the chat, and the agent sees it in its memory; nothing starts a turn, so you decide what happens next ("fix it"):
 
 | Event | Card |

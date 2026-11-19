@@ -15,7 +15,7 @@ export default {
 		if (isPublicAppPath(pathname)) return handlePublicApps(request, env);
 		// The agent's previews (Access bypasses /preview): the browser tool can't sign in, so the unguessable link expiring is the lock.
 		if (isPreviewAppPath(pathname)) return handlePreviewApps(request, env);
-		if (!accessConfigured(env)) return new Response("pi-term apps: set up Cloudflare Access for this host first (README, Apps)\n", { status: 503 });
+		if (!accessConfigured(env)) return new Response("PiTerm apps: set up Cloudflare Access for this host first (README, Apps)\n", { status: 503 });
 		if ((await authorizeClient(request, env)) === undefined) return new Response("unauthorized\n", { status: 401 });
 		return handleApps(request, env);
 	},

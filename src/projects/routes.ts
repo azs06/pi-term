@@ -58,7 +58,7 @@ export async function addGitHubProject(projects: Projects, github: GitHubApp | u
 	} catch (error) {
 		return refuse(error instanceof GitHubFailed ? error.message : `GitHub failed: ${error instanceof Error ? error.message : String(error)}`, 502);
 	}
-	if (found === undefined) return refuse(`The pi-term App can't reach ${repo}: add it at https://github.com/settings/installations`, 404);
+	if (found === undefined) return refuse(`The PiTerm App can't reach ${repo}: add it at https://github.com/settings/installations`, 404);
 	// GitHub's own spelling, which may differ in case (or a renamed owner's).
 	const spelled = repoKey(found.repo) ?? key;
 	if (owner(spelled)) return refuse(`A repo owned by "projects" would share ~/cloud/projects with folder projects.`, 409);

@@ -111,7 +111,7 @@ async function ensurePolicy(name: string, wanted: { decision: string; include: R
 			await cf<Policy>("PUT", `/access/policies/${existing.id}`, { name, ...wanted, exclude: [], require: [] });
 		} catch (error) {
 			throw new Error(
-				`the Access policy "${name}" is not what pi-term needs (${drift.join("; ")}) and could not be updated ` +
+				`the Access policy "${name}" is not what PiTerm needs (${drift.join("; ")}) and could not be updated ` +
 					`(${error instanceof Error ? error.message : error}). ${hint}`,
 			);
 		}

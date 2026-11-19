@@ -126,7 +126,7 @@ const named = (build: DeployBuild) => `${build.sha.slice(0, 7)}${build.pr !== un
 
 /** A status in words, for the agent. */
 export function statusText(status: DeployStatus): string {
-	const lines = [`pi-term's deploys: Workers Builds of ${status.repo} main, checked ${utc(status.checkedAt)}.`];
+	const lines = [`PiTerm's deploys: Workers Builds of ${status.repo} main, checked ${utc(status.checkedAt)}.`];
 	if (status.live !== undefined) {
 		const when = status.live.finishedAt === undefined ? "" : `, deployed ${utc(status.live.finishedAt)}`;
 		lines.push(`Live: ${named(status.live)}${when}${status.live.versionId ? `, version ${status.live.versionId}` : ""}${status.guessed ? " (the newest successful build; this Worker doesn't say which version it runs)" : ""}.`);

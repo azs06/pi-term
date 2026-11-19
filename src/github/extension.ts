@@ -46,7 +46,7 @@ const ApiParameters = Type.Object({
 });
 
 export const GITHUB_TEXT = [
-	"GitHub: you work on GitHub as the user's pi-term GitHub App. git in your shell reaches github.com through pi-term, which signs you in: clone, fetch, and push with plain https://github.com/<owner>/<repo> URLs. There is no token, gh login, or SSH key, so don't look for one.",
+	"GitHub: you work on GitHub as the user's PiTerm GitHub App. git in your shell reaches github.com through PiTerm, which signs you in: clone, fetch, and push with plain https://github.com/<owner>/<repo> URLs. There is no token, gh login, or SSH key, so don't look for one.",
 	"Push any branch except protected ones (the default branch, main, master, dev, develop, release/* unless the user changed a repo's rules) and tags; deleting branches is refused. Name new branches pi/<topic> unless the user asks otherwise. Push with a named remote (git push -u origin <branch>, no --follow-tags) so it needs no approval; then open a PR with github_pr (from the main chat only: a scheduled job reports the pushed branch instead). To change a repo: work on a new branch, commit, push it, and open a pull request for the user to review and merge.",
 	"On the cloud machine, clone into ~/cloud/<owner>/<repo>. A repo the App is not installed on fails with \"not installed\": tell the user they can add it at https://github.com/settings/installations. A push to an unreviewed repo with GitHub Actions creates a repository approval in the app: tell the user to review its workflows and approve there, then retry the push after they approve. Approval is remembered until its workflow files change; no allowlist edit or deploy is needed. If denied, don't work around it or repeatedly retry.",
 	"Read issues, pull requests, review comments, and CI results with github_api (GET only).",
@@ -157,7 +157,7 @@ export function githubExtension(
 
 	const comment = defineTool({
 		name: "github_comment",
-		description: "Post a comment on a GitHub issue or pull request as the pi-term App (e.g. a review the user asked you to post). The user approves it first. Returns the comment's URL.",
+		description: "Post a comment on a GitHub issue or pull request as the PiTerm App (e.g. a review the user asked you to post). The user approves it first. Returns the comment's URL.",
 		parameters: CommentParameters,
 		async execute(args, api, context) {
 			// Like a pull request: something the world sees, so never from a job's run. An agent given GitHub may, and the
@@ -173,7 +173,7 @@ export function githubExtension(
 			}
 			const why = await message(posted);
 			if (posted.status === 403) {
-				return error(`GitHub refused the comment (${why}). The pi-term App needs read and write access to Issues or Pull requests on ${args.repo}: the user can grant it in the App's settings on GitHub, then accept the new permissions.`);
+				return error(`GitHub refused the comment (${why}). The PiTerm App needs read and write access to Issues or Pull requests on ${args.repo}: the user can grant it in the App's settings on GitHub, then accept the new permissions.`);
 			}
 			return error(`GitHub refused the comment: ${why}`);
 		},
@@ -181,7 +181,7 @@ export function githubExtension(
 
 	const api = defineTool({
 		name: "github_api",
-		description: "Read from the GitHub API (GET only), as the pi-term App: issues, pull requests, reviews and comments, check runs, workflow runs, job logs. Returns the response text.",
+		description: "Read from the GitHub API (GET only), as the PiTerm App: issues, pull requests, reviews and comments, check runs, workflow runs, job logs. Returns the response text.",
 		parameters: ApiParameters,
 		replay: "safe",
 		async execute(args, _api, context) {
