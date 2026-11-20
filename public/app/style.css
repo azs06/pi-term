@@ -1125,9 +1125,6 @@ a.side-row.session-link[aria-current="page"] {
 .session-row > .session-text {
 	grid-column: 1;
 }
-.session-row > .session-branch-meta {
-	grid-column: 2;
-}
 .session-row > .session-when {
 	grid-column: 3;
 }
@@ -1662,7 +1659,6 @@ a.side-row.session-link[aria-current="page"] {
 		min-width: 0;
 	}
 	.session-row:has(+ .session-pr) > .session-when,
-	.session-row > .session-branch-meta,
 	.session-row > .session-text > .session-branch,
 	.session-untitled {
 		display: none;

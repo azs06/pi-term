@@ -316,8 +316,8 @@ const settled = (session: Session) => session.prState === "merged" || session.pr
  * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
  * line, and an empty task is allowed), then a row each to its chat, on one line where there is room: its title, its PR
  * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
- * untitled one, where the title can't tell it apart: in the PR's place with no PR yet, else under its title. The PR,
- * a link of its own, names itself; the row's name leaves it out.
+ * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
+ * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
  */
 function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
 	const phone = useMediaQuery(MEDIA.phone);
@@ -379,9 +379,8 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 				<ul className="session-list" aria-label={`Coding sessions in ${project.name}`}>
 					{shown.map((session) => {
 						const title = session.title || "Untitled session";
-						// The branch where the title can't tell it apart: in the PR's place with none yet, under an untitled one's title.
-						const branchUnder = !session.title && Boolean(session.pr);
-						const branchMeta = !session.title && !session.pr;
+						// An untitled one's branch, where the title can't tell it apart: under its title (a phone's row: in its place).
+						const branchUnder = !session.title;
 						const when = ago(session.updatedAt, now);
 						return (
 							<li key={session.conversationId} className="session-item">
@@ -401,13 +400,13 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 											) : (
 												<>
 													<span className="session-untitled">{title}</span>
-													<span className="session-title-branch mono">{session.branch}</span>
+													{/* Every session's branch starts pi/: a phone's one line keeps its room for the rest. */}
+													<span className="session-title-branch mono">{session.branch.replace(/^pi\//, "")}</span>
 												</>
 											)}
 										</span>
 										{branchUnder && <span className="session-branch mono">{session.branch}</span>}
 									</span>
-									{branchMeta && <span className="session-branch session-branch-meta mono">{session.branch}</span>}
 									<span className="session-when">{when}</span>
 								</a>
 								<SessionPr repo={project.repo} pr={session.pr} state={session.prState} />
