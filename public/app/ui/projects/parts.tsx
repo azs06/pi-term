@@ -3,7 +3,7 @@ import { type ComponentPropsWithoutRef, type ReactNode, useState } from "react";
 import { ago, projectRows } from "../../state.js";
 import { goTo } from "../../store/route.ts";
 import { closeDrawer } from "../../store/persist.ts";
-import { Icon } from "../common/Icon.tsx";
+import { type CheckTone, Icon, StatusIcon } from "../common/Icon.tsx";
 import { failed, refreshGit } from "./data.ts";
 import { ChangedTree } from "./trees.tsx";
 import type { Git, GithubRepo, Project, PullRequest, Repo } from "../../store/projects.ts";
@@ -47,6 +47,11 @@ const PR_OPEN_ICON = "M6 6.75v6.5M14 13.25V8.5a2 2 0 0 0-2-2H9.5M11 5l-1.5 1.5L1
 const PR_MERGED_ICON = "M6 6.75v6.5M7.2 6.3c1.2 2.4 3 3.7 5.05 3.7";
 
 /** What a PR is waiting on, in a few words, and its tone: failed, ready, waiting, merged or done. */
+/** A PR state's tone (prStatus) as a check's coloured mark: none for a merged, closed or plain open one. */
+export function prCheckTone(tone: string): CheckTone | undefined {
+	return tone === "failed" ? "fail" : tone === "ready" ? "ok" : tone === "waiting" ? "wait" : undefined;
+}
+
 export function prStatus(pr: PullRequest): [tone: string, text: string] {
 	if (pr.state === "merged") return ["merged", `merged ${ago(pr.updatedAt)}`];
 	if (pr.state === "closed") return ["done", "closed"];
@@ -64,15 +69,23 @@ export function prStatus(pr: PullRequest): [tone: string, text: string] {
 export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: readonly PullRequest[]; sessionPrs?: ReadonlySet<number> }) {
 	if (!prs.length) return <p className="project-note">No pull requests from the agent yet.</p>;
 	// The server lists them newest first.
-	const shown = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")].slice(0, PRS_SHOWN);
+	const ordered = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")];
+	// The first five, and, for a project page's rail (which leaves out the ones a session's row shows), the first five of
+	// the others too: those past the five are marked `pr-extra`, drawn in the rail only (style.css).
+	const first = ordered.slice(0, PRS_SHOWN);
+	const others = sessionPrs ? ordered.filter((pr) => !sessionPrs.has(pr.number)).slice(0, PRS_SHOWN) : [];
+	const shown = ordered.filter((pr) => first.includes(pr) || others.includes(pr));
 	return (
 		<>
+			{/* The rail's heading (style.css shows it there only): the PRs no session's row already shows. */}
+			{sessionPrs && <h3 className="pr-list-head">Other pull requests</h3>}
 			<ul className="pr-list" aria-label={`Pull requests in ${repo}`}>
 				{shown.map((pr) => {
 					const [tone, text] = prStatus(pr);
+					const check = prCheckTone(tone);
 					const merged = pr.state === "merged";
 					return (
-						<li key={pr.url} className={sessionPrs?.has(pr.number) ? "pr-has-session" : undefined}>
+						<li key={pr.url} className={[sessionPrs?.has(pr.number) && "pr-has-session", !first.includes(pr) && "pr-extra"].filter(Boolean).join(" ") || undefined}>
 							<a className={`pr-row pr-${tone}`} href={pr.url} target="_blank" rel="noopener noreferrer" title={`${pr.title} (#${pr.number}, ${text}): opens on GitHub`}>
 								<svg className="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true">
 									<circle cx="6" cy="5" r="1.75" />
@@ -83,7 +96,8 @@ export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: 
 								<span className="pr-text">
 									<span className="pr-title">{pr.title}</span>
 									<span className="pr-meta">
-										<span className="pr-number">#{pr.number}</span> · <span className="pr-state">{text}</span>
+										<span className="pr-number">#{pr.number}</span> · {check && <StatusIcon tone={check} />}
+										<span className="pr-state">{text}</span>
 									</span>
 								</span>
 							</a>
