@@ -10,7 +10,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { notesMarkdown } from "../../lib/markdown.ts";
-import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { ago, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state.js";
@@ -162,7 +162,7 @@ function Facts({ project }: { project: Project | undefined }) {
 						</span>
 					))}
 			</p>
-			<p className={failed ? "project-facts-line project-machine failed" : "project-facts-line project-machine"} aria-live="polite">
+			<p className={failed ? "project-facts-line project-machine failed" : "project-facts-line project-machine"} aria-live={uploading ? "off" : "polite"}>
 				{uploading ? (
 					uploading
 				) : machine?.state === "ready" ? (
@@ -239,7 +239,7 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 				<section id="project-instructions" className="project-card project-fold" aria-label="Instructions" data-open={project ? String(folds.has("instructions") || editingInstructions) : undefined}>
 					{project && <Instructions project={project} unfolded={folds.has("instructions")} onFold={() => fold("instructions")} />}
 				</section>
-				<section id="project-files" className="project-card project-fold" aria-label="Files" data-open={project ? String(folds.has("files")) : undefined}>
+				<section id="project-files" className="project-card project-fold" aria-label={folder ? "Files" : "Repository"} data-open={project ? String(folds.has("files")) : undefined}>
 					{project &&
 						(folder ? (
 							<FolderCard project={project} listed={listed} trashed={trashed} open={folds.has("files")} onFold={() => fold("files")} />
@@ -293,7 +293,8 @@ async function startSession(project: Project, task: string): Promise<string | un
 		return undefined;
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
-		toast("error", `The session didn't start: ${why}`);
+		// The page says it under the box; a toast only when the user has gone elsewhere and wouldn't see it.
+		if (location.hash !== hash) toast("error", `The session didn't start in ${project.name}: ${why}`);
 		return why;
 	} finally {
 		local.setState((s) => ({ starting: withKey(s.starting, id, undefined) }));
@@ -314,10 +315,12 @@ const settled = (session: Session) => session.prState === "merged" || session.pr
 /**
  * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
  * line, and an empty task is allowed), then a row each to its chat, on one line where there is room: its title, its PR
- * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only where the
- * title can't tell it apart: in the PR's place with no PR yet, under the title of an untitled one with a PR.
+ * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
+ * untitled one, where the title can't tell it apart: in the PR's place with no PR yet, else under its title. The PR,
+ * a link of its own, names itself; the row's name leaves it out.
  */
 function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
 	const now = useNow();
 	const draft = useLocal((s) => s.sessionDrafts[id] ?? "");
@@ -343,17 +346,21 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 					data-id={id}
 					aria-label={`New coding session in ${project.name}: its task, optional`}
 					aria-describedby={error ? `session-error-${id}` : undefined}
-					enterKeyHint="go"
+					enterKeyHint={phone ? undefined : "go"}
 					value={draft}
 					onChange={(event) => {
 						const value = event.currentTarget.value;
 						local.setState((s) => ({ sessionDrafts: { ...s.sessionDrafts, [id]: value } }));
+						if (error) setError(undefined);
 					}}
 					onKeyDown={(event) => {
-						// As the chat's composer: Enter starts, Shift+Enter is a new line (and nothing while a word is being composed).
-						if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+						// As the chat's composer: on a computer Enter starts and Shift+Enter is a new line; on a phone (no Shift) Enter is
+						// a new line and the arrow starts. Never while a word is composed (Safari's confirming Enter has keyCode 229 and
+						// isComposing false), and never an empty task by Enter: a stray key would make a branch and a chat.
+						if (event.key !== "Enter" || event.shiftKey || phone) return;
+						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 						event.preventDefault();
-						if (!starting) void start();
+						if (!starting && draft.trim() !== "") void start();
 					}}
 				/>
 				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
@@ -374,7 +381,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						const title = session.title || "Untitled session";
 						// The branch where the title can't tell it apart: in the PR's place with none yet, under an untitled one's title.
 						const branchUnder = !session.title && Boolean(session.pr);
-						const branchMeta = !session.pr;
+						const branchMeta = !session.title && !session.pr;
 						const when = ago(session.updatedAt, now);
 						return (
 							<li key={session.conversationId} className="session-item">
@@ -384,7 +391,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 									className="session-row"
 									href={sessionHash(session.conversationId)}
 									title={`${title}: ${session.branch}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`}
-									aria-label={`${title}, branch ${session.branch}${session.pr ? `, PR ${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ", no PR yet"}, ${when}`}
+									aria-label={`${title}, branch ${session.branch}${session.pr ? "" : ", no PR yet"}, ${when}`}
 								>
 									<span className="session-text">
 										<span className="session-title">{title}</span>
@@ -398,18 +405,20 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						);
 					})}
 				</ul>
-			) : (
+			) : full !== undefined ? (
 				<p className="project-hint">No sessions yet. Each piece of work gets one: its own chat and branch, then its pull request.</p>
-			)}
+			) : !failed ? (
+				<p className="project-hint">Listing the sessions…</p>
+			) : null}
 			{ordered.length > limit && (
 				<TextButton className="session-more" aria-expanded={all} onClick={() => setAll((was) => !was)}>
-					{all ? "Show fewer" : `Show all (${ordered.length})`}
+					{all ? "Show fewer" : "Show all"}
 				</TextButton>
 			)}
-			{/* The full list failed and only /projects' latest ones stand in (a failed refetch keeps the list it had). */}
-			{failed && full === undefined && (
+			{/* The full list failed: only /projects' latest ones stand in, or (a failed refresh) the list as last loaded. */}
+			{failed && (
 				<p className="project-hint session-list-error">
-					{`Couldn't list every session, so these are the latest ${sessions.length}. `}
+					{full !== undefined ? "Couldn't refresh the sessions: this is the list as last loaded. " : sessions.length ? `Couldn't list every session, so these are the latest ${sessions.length}. ` : "Couldn't list the sessions. "}
 					<TextButton onClick={retry}>Retry</TextButton>
 				</p>
 			)}
@@ -436,7 +445,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 		focus.current = false;
 	}, [session]);
 	const hint = <p className="project-hint">{project.kind === "github" ? "Sent with every turn of its coding sessions" : "Sent with every turn while the project is open"}</p>;
-	const toggle = <FoldToggle open={unfolded || session !== undefined} title="Instructions" summary={saved ? "" : "none yet"} controls="project-instructions-body" onToggle={onFold} />;
+	const toggle = <FoldToggle open={unfolded || session !== undefined} disabled={session !== undefined} title="Instructions" summary={saved ? "" : "none yet"} controls="project-instructions-body" onToggle={onFold} />;
 	if (session === undefined) {
 		return (
 			<>
@@ -633,7 +642,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 					</ul>
 				)}
 				<div className="project-card-foot">
-					<span className="">{`${plural(count, "file")} · ${sizeLabel(bytes)}${room}`}</span>
+					<span>{`${plural(count, "file")} · ${sizeLabel(bytes)}${room}`}</span>
 					{/* Only with something to restore (an error listing it too, to say so). */}
 					{trashed && !(Array.isArray(trashed) && !trashed.length) && <TextButton onClick={openProjectTrash}>{Array.isArray(trashed) ? `Recently deleted (${trashed.length})` : "Recently deleted"}</TextButton>}
 				</div>
@@ -688,10 +697,16 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	const updated = project.notesUpdatedAt ? `updated ${ago(project.notesUpdatedAt, now)}` : "";
 	const text = useRef<HTMLDivElement>(null);
 	const [cut, setCut] = useState(true);
-	// Show all only where something is cut (measured once drawn; a folded card measures when it unfolds).
+	// Show all only where something is cut: measured once drawn, and again whenever the box's size changes (a folded
+	// card unfolding, a phone's page widened into a computer's, the text wrapping anew).
 	useLayoutEffect(() => {
 		const el = text.current;
-		if (el && !all) setCut(el.scrollHeight > el.clientHeight + 1);
+		if (!el || all) return;
+		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
 	}, [notes, all, unfolded]);
 	return (
 		<>

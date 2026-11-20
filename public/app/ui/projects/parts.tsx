@@ -173,9 +173,9 @@ export const DOWN_ICON = "M5 8l5 5 5-5";
  * On a phone, a folded card's row: its name, a summary and a down chevron; a tap unfolds the card under it, in place
  * (`controls`: the id of what it unfolds).
  */
-export function FoldToggle({ open, title, summary, controls, onToggle }: { open: boolean; title: string; summary: string; controls?: string; onToggle: () => void }) {
+export function FoldToggle({ open, title, summary, controls, disabled, onToggle }: { open: boolean; title: string; summary: string; controls?: string; disabled?: boolean; onToggle: () => void }) {
 	return (
-		<button type="button" className="project-fold-toggle" aria-expanded={open} aria-controls={controls} onClick={onToggle}>
+		<button type="button" className="project-fold-toggle" aria-expanded={open} aria-controls={controls} disabled={disabled} onClick={onToggle}>
 			<span className="project-fold-name">{title}</span>
 			<span className="project-fold-summary">{summary}</span>
 			<Icon path={DOWN_ICON} />

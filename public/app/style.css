@@ -1089,6 +1089,9 @@ a.side-row.session-link[aria-current="page"] {
 /* A GitHub project's coding sessions: a new one's task first, then ruled rows, each to its chat: its title (and its
    branch where the title can't tell it apart), then its PR and how long ago at the far end. */
 .session-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	column-gap: 16px;
 	margin: 10px 0 0;
 	padding: 0;
 	list-style: none;
@@ -1099,9 +1102,9 @@ a.side-row.session-link[aria-current="page"] {
 /* A row: the session's link across it (its title, then its age), and its PR's link over it in the middle column. The
    row's columns are the item's (subgrid), so the PR's width is the room the row leaves it. */
 .session-item {
+	grid-column: 1 / -1;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto auto;
-	column-gap: 16px;
+	grid-template-columns: subgrid;
 	align-items: center;
 }
 .session-row {
@@ -1129,6 +1132,7 @@ a.side-row.session-link[aria-current="page"] {
 .session-item > .session-pr {
 	grid-column: 2;
 	grid-row: 1;
+	justify-self: start;
 	position: relative;
 	z-index: 1;
 	font: var(--type-hint);
@@ -1197,7 +1201,7 @@ a.side-row.session-link[aria-current="page"] {
 .session-when {
 	font: var(--type-hint);
 	color: var(--muted);
-	min-width: 52px;
+	min-width: 7ch;
 	text-align: right;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
@@ -1223,7 +1227,7 @@ a.side-row.session-link[aria-current="page"] {
 	background: color-mix(in srgb, var(--text) 3%, var(--bg));
 }
 /* Focused, the box takes the fields' one focus mark (its edge in --focus, two pixels); the text inside, none of its own. */
-.session-new:focus-within {
+.session-new:has(.session-task:focus-visible) {
 	outline: 2px solid var(--focus, var(--live));
 	outline-offset: -1px;
 	border-color: var(--focus, var(--live));
@@ -1667,20 +1671,23 @@ a.side-row.session-link[aria-current="page"] {
 		bottom: 0;
 		line-height: 18px;
 	}
+	.session-list {
+		display: block;
+	}
+	.session-item > .session-pr {
+		display: inline-flex;
+		align-items: center;
+		height: 28px;
+		bottom: 5px;
+	}
 	.session-pr-link {
-		padding: 10px 0 10px 12px;
+		padding: 0 0 0 12px;
 		margin: 0;
 		border-radius: var(--radius);
+		outline-offset: -2px;
 	}
 	.session-pr-link:hover {
 		background: none;
-	}
-	.session-title {
-		white-space: normal;
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
 	}
 	.session-when {
 		min-width: 0;
