@@ -394,7 +394,17 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 									aria-label={`${title}, branch ${session.branch}${session.pr ? "" : ", no PR yet"}, ${when}`}
 								>
 									<span className="session-text">
-										<span className="session-title">{title}</span>
+										{/* An untitled one: on a phone, whose row is one line, its branch is its title. */}
+										<span className="session-title">
+											{session.title ? (
+												title
+											) : (
+												<>
+													<span className="session-untitled">{title}</span>
+													<span className="session-title-branch mono">{session.branch}</span>
+												</>
+											)}
+										</span>
 										{branchUnder && <span className="session-branch mono">{session.branch}</span>}
 									</span>
 									{branchMeta && <span className="session-branch session-branch-meta mono">{session.branch}</span>}

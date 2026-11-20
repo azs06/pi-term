@@ -985,7 +985,9 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--muted);
 }
 .project-facts-line .mono {
-	font: semi-condensed 400 0.92em/inherit var(--mono);
+	font-family: var(--mono);
+	font-size: 0.92em;
+	font-stretch: semi-condensed;
 }
 .project-machine {
 	font: var(--type-hint);
@@ -1176,6 +1178,13 @@ a.side-row.session-link[aria-current="page"] {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+/* An untitled session's branch in its title's place: a phone's only. */
+.session-title-branch {
+	display: none;
+	font-family: var(--mono);
+	font-size: 0.92em;
+	font-stretch: semi-condensed;
 }
 .session-branch {
 	font: semi-condensed 400 12px/1.4 var(--mono);
@@ -1636,62 +1645,46 @@ a.side-row.session-link[aria-current="page"] {
 		min-height: 44px;
 		min-width: 44px;
 	}
-	/* A session's row: its title, then its age (and its branch, with no PR yet) on a second line; its PR's link at that
-	   line's far end, over the row. No subgrid here: the item is the row's frame, the PR placed on the row's padding. */
-	.session-item {
-		display: block;
-		position: relative;
+	/* A session's row on one line: its title, then one section at the far end for its status and link: its PR (state
+	   and the arrow out to GitHub), or, with none yet, how long ago. The list's two columns are shared by every row
+	   (subgrid, as on a computer), so the sections line up; an untitled session shows its branch for a title. */
+	.session-list {
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: 12px;
 	}
 	.session-row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		column-gap: 12px;
-		row-gap: 4px;
-		padding-block: 10px;
+		padding-block: 0;
+		min-height: 48px;
 	}
-	.session-row > .session-text {
-		flex: 1 0 100%;
-	}
-	.session-row > :is(.session-branch-meta, .session-when) {
-		font: var(--type-hint);
-		line-height: 18px;
-	}
-	.session-row > .session-branch-meta {
-		font-family: var(--mono);
-		font-size: 12px;
+	.session-row > .session-when {
+		grid-column: 2;
+		text-align: right;
 		min-width: 0;
-		flex: 0 1 auto;
 	}
-	/* On the second line's foot, its words on the age's line (the same line height, the row's 10px under both), a
-	   finger's target around them. */
-	.session-item > .session-pr {
-		position: absolute;
-		right: 0;
-		bottom: 0;
-		line-height: 18px;
+	.session-row:has(+ .session-pr) > .session-when,
+	.session-row > .session-branch-meta,
+	.session-row > .session-text > .session-branch,
+	.session-untitled {
+		display: none;
 	}
-	.session-list {
-		display: block;
+	.session-title-branch {
+		display: inline;
 	}
 	.session-item > .session-pr {
+		grid-column: 2;
+		justify-self: end;
 		display: inline-flex;
 		align-items: center;
-		height: 28px;
-		bottom: 5px;
+		min-height: 48px;
 	}
 	.session-pr-link {
-		padding: 0 0 0 12px;
+		padding: 0 0 0 10px;
 		margin: 0;
 		border-radius: var(--radius);
 		outline-offset: -2px;
 	}
 	.session-pr-link:hover {
 		background: none;
-	}
-	.session-when {
-		min-width: 0;
-		text-align: left;
 	}
 	.session-task {
 		min-height: 44px;
