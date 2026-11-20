@@ -17,13 +17,13 @@ import { ago, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
-import { Icon } from "../common/Icon.tsx";
+import { GITHUB_ICON, Icon } from "../common/Icon.tsx";
 import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, PullRequestList, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
@@ -141,7 +141,14 @@ function Facts({ project }: { project: Project | undefined }) {
 	// [fact, whether a phone shows it]: a phone leaves the PRs, the context and a folder's files to their rows below.
 	const facts: [ReactNode, boolean][] = github
 		? [
-				[project.repo ? <span className="mono">{project.repo}</span> : "GitHub", true],
+				[
+					<span className="project-repo">
+						{/* GitHub's mark, as the sidebar's row for a GitHub project has it. */}
+						<Icon path={GITHUB_ICON} />
+						{project.repo ? <span className="mono">{project.repo}</span> : "GitHub"}
+					</span>,
+					true,
+				],
 				[prs, false],
 				[context, false],
 			]
@@ -229,6 +236,16 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	const sessionsList = useQuery({ ...sessionsQuery(id), enabled: github });
 	const trashCount = Array.isArray(trashed) ? String(trashed.length) : "";
 	const editingInstructions = useLocal((s) => s.editing[id] !== undefined);
+	const files = (
+		<section id="project-files" className="project-card project-fold" aria-label={folder ? "Files" : "Repository"} data-open={project ? String(folds.has("files")) : undefined}>
+			{project &&
+				(folder ? (
+					<FolderCard project={project} listed={listed} trashed={trashed} open={folds.has("files")} onFold={() => fold("files")} />
+				) : (
+					<RepoCard project={project} open={folds.has("files")} onFold={() => fold("files")} />
+				))}
+		</section>
+	);
 	return (
 		<div id="project-grid" className="project-grid" hidden={hidden}>
 			<div className="project-col">
@@ -239,28 +256,27 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 				<section id="project-instructions" className="project-card project-fold" aria-label="Instructions" data-open={project ? String(folds.has("instructions") || editingInstructions) : undefined}>
 					{project && <Instructions project={project} unfolded={folds.has("instructions")} onFold={() => fold("instructions")} />}
 				</section>
-				<section id="project-files" className="project-card project-fold" aria-label={folder ? "Files" : "Repository"} data-open={project ? String(folds.has("files")) : undefined}>
-					{project &&
-						(folder ? (
-							<FolderCard project={project} listed={listed} trashed={trashed} open={folds.has("files")} onFold={() => fold("files")} />
-						) : (
-							<RepoCard project={project} open={folds.has("files")} onFold={() => fold("files")} />
-						))}
-				</section>
+				{/* A folder's files are its work: in the main column. */}
+				{!github && files}
 			</div>
-			<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes")) : undefined}>
-				{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} />}
-			</section>
-			{/* A phone's row for the trash; a wide screen has the link at the Files card's foot. */}
-			<button type="button" id="project-trash-row" className="project-fold-toggle project-trash-row" hidden={!folder || !trashed || (Array.isArray(trashed) && !trashed.length)} onClick={openProjectTrash}>
-				{folder && (
-					<>
-						<span className="project-fold-name">Recently deleted</span>
-						<span className="project-fold-summary">{trashCount}</span>
-						<Icon path={NEXT_ICON} />
-					</>
-				)}
-			</button>
+			{/* Beside the work where the page is wide (CSS: one column narrower, in the order the page sets): a GitHub
+			    project's repository, then the agent's notes. */}
+			<div className="project-col project-side">
+				{github && files}
+				<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes")) : undefined}>
+					{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} />}
+				</section>
+				{/* A phone's row for the trash; a wide screen has the link at the Files card's foot. */}
+				<button type="button" id="project-trash-row" className="project-fold-toggle project-trash-row" hidden={!folder || !trashed || (Array.isArray(trashed) && !trashed.length)} onClick={openProjectTrash}>
+					{folder && (
+						<>
+							<span className="project-fold-name">Recently deleted</span>
+							<span className="project-fold-summary">{trashCount}</span>
+							<Icon path={NEXT_ICON} />
+						</>
+					)}
+				</button>
+			</div>
 		</div>
 	);
 }
@@ -328,6 +344,10 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	const [error, setError] = useState<string | undefined>(undefined);
 	const [all, setAll] = useState(false);
 	const limit = useMediaQuery(MEDIA.twoPanes) ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
+	const { data: git } = useQuery(gitQuery);
+	const { repo: clone, ghProject } = lastGitFor(project, git);
+	const prs = clone?.prs ?? ghProject?.prs ?? [];
 	const sessions = full ?? project.sessions ?? [];
 	const ordered = [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
 	const shown = all ? ordered : ordered.slice(0, limit);
@@ -382,6 +402,11 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						// An untitled one's branch, where the title can't tell it apart: under its title (a phone's row: in its place).
 						const branchUnder = !session.title;
 						const when = ago(session.updatedAt, now);
+						// What its open PR waits on ("checks passed", "changes requested"); nothing for a merged or closed one, whose
+						// state the PR's link says, or an open one with nothing to report yet.
+						const listed = session.pr ? prs.find((pr) => pr.number === session.pr) : undefined;
+						const [tone, checks] = listed?.state === "open" ? prStatus(listed) : [];
+						const status = checks && checks !== "open" ? checks : "";
 						return (
 							<li key={session.conversationId} className="session-item">
 								{/* The row opens the session's chat; its PR is a link of its own over it, to GitHub (not inside it: a link
@@ -390,7 +415,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 									className="session-row"
 									href={sessionHash(session.conversationId)}
 									title={`${title}: ${session.branch}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`}
-									aria-label={`${title}, branch ${session.branch}${session.pr ? "" : ", no PR yet"}, ${when}`}
+									aria-label={`${title}, branch ${session.branch}${session.pr ? (status ? `, ${status}` : "") : ", no PR yet"}, ${when}`}
 								>
 									<span className="session-text">
 										{/* An untitled one: on a phone, whose row is one line, its branch is its title. */}
@@ -407,6 +432,8 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 										</span>
 										{branchUnder && <span className="session-branch mono">{session.branch}</span>}
 									</span>
+									{/* A wide list's own column (CSS hides it narrower): what the open PR waits on. */}
+									<span className={`session-checks pr-${tone ?? "done"}`}>{status && <span className="pr-state">{status}</span>}</span>
 									<span className="session-when">{when}</span>
 								</a>
 								<SessionPr repo={project.repo} pr={session.pr} state={session.prState} />
@@ -667,6 +694,8 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 	const { repo, ghProject } = lastGitFor(project, git);
 	const context = project.context;
 	const summary = repo ? repoState(repo)[1] : openCount(ghProject?.prs) || "no open PRs";
+	// The PRs the coding sessions' rows already show (the rail leaves them out where those rows say their state).
+	const sessionPrs = new Set((project.sessions ?? []).flatMap((session) => (session.pr ? [session.pr] : [])));
 	return (
 		<>
 			<FoldToggle open={open} title="Repository" summary={summary} controls="project-files-body" onToggle={onFold} />
@@ -680,9 +709,9 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 							: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} (cached ${ago(context.cachedAt, now)})`}
 				</p>
 				{repo ? (
-					<RepoDetails repo={repo} />
+					<RepoDetails repo={repo} sessionPrs={sessionPrs} />
 				) : ghProject ? (
-					<PullRequestList repo={project.repo ?? ghProject.repo} prs={ghProject.prs} />
+					<PullRequestList repo={project.repo ?? ghProject.repo} prs={ghProject.prs} sessionPrs={sessionPrs} />
 				) : (
 					<p className="project-note">No machine has a clone of it yet, and the agent has no pull requests in it.</p>
 				)}

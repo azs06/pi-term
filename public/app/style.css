@@ -984,6 +984,17 @@ a.side-row.session-link[aria-current="page"] {
 	margin-left: 8px;
 	color: var(--muted);
 }
+/* A GitHub project's repo: GitHub's mark before its name. */
+.project-repo {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.project-repo > .icon {
+	flex: none;
+	width: 16px;
+	height: 16px;
+}
 .project-facts-line .mono {
 	font-family: var(--mono);
 	font-size: 0.92em;
@@ -1211,6 +1222,32 @@ a.side-row.session-link[aria-current="page"] {
 	text-align: right;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
+}
+/* A wide list's rows as columns: the title, the PR, what the open PR waits on, how long ago. (The branch stays the
+   row's tooltip and name: a column of it left the titles too little room.) */
+#project-sessions {
+	container: sessions / inline-size;
+}
+.session-checks {
+	display: none;
+}
+@container sessions (min-width: 720px) {
+	.session-list {
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 170px) auto;
+	}
+	.session-row > .session-checks {
+		grid-column: 3;
+		display: block;
+		min-width: 0;
+		font: var(--type-hint);
+		color: var(--muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.session-row > .session-when {
+		grid-column: 4;
+	}
 }
 .session-more {
 	margin-top: 4px;
@@ -4926,7 +4963,8 @@ button:disabled {
  * word for word, one quiet line an exchange, opened to its messages. An entry's ⋯ shows on hover or focus with a mouse,
  * always on a touch screen; its editor and its forget's confirmation open under it.
  */
-.memory-intro {
+/* (Over .page-solo > * and the pages' prose measure, which would give it the column's or 72ch.) */
+.page-view .sheet-note.memory-intro {
 	max-width: 62ch;
 }
 .memory-page > .memory-section:first-of-type {
@@ -5389,10 +5427,20 @@ button.primary.danger {
 #today {
 	container: today / inline-size;
 }
-.today-main {
+.today-main,
+.today-schedule {
 	display: flex;
 	flex-direction: column;
 	gap: 30px;
+}
+/* Room for a rail beside a 760px schedule: the notes waiting for Main move to it, so they show without scrolling. */
+@container today (min-width: 1110px) {
+	.today-main {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--page-rail);
+		column-gap: var(--page-gap);
+		align-items: start;
+	}
 }
 /* Running now: the graphite block, the green dot beside the words, its one action at the far edge. */
 .today-now {
@@ -5539,6 +5587,45 @@ button.primary.danger {
 	display: flex;
 	gap: 8px;
 	align-self: center;
+}
+/*
+ * A wide list's rows as columns: the time, the title over what the job does, how its last run went in a column of its
+ * own, then the actions, so the actions sit by words that are about them rather than across an empty row. Narrower,
+ * the last run is the end of the line under the title (Row draws both; one shows).
+ */
+.today-schedule {
+	container: today-list / inline-size;
+}
+.today-last,
+.today-sub-wide {
+	display: none;
+}
+@container today-list (min-width: 720px) {
+	.today-row {
+		/* The actions' column one width on every row (Run now and Pause; Resume, Cancel alone at its end), so the last
+		   runs line up down the list. */
+		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 230px) 152px;
+	}
+	.today-last {
+		display: block;
+		min-width: 0;
+		font: 400 13.5px/1.45 var(--body);
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+	}
+	.today-last.failed {
+		color: var(--danger);
+	}
+	.today-sub-wide {
+		display: block;
+	}
+	.today-sub-narrow {
+		display: none;
+	}
+	.today-actions {
+		grid-column: 4;
+		justify-content: flex-end;
+	}
 }
 .today-action {
 	display: inline-flex;
@@ -10268,12 +10355,9 @@ body:has(#mention-menu) .starters {
 	color: var(--side-ink);
 	font: 400 14.5px/1.4 var(--body);
 }
-body[data-tab="artifacts"] .waitbar {
-	padding-right: var(--col-start);
-}
-/* Files' split view ends at the tree, the gap and the lead (or the page's gutter, narrower). */
-body[data-tab="files"] .waitbar {
-	padding-right: max(var(--col-start), 100% - var(--col-start) - 260px - var(--page-gap) - var(--page-lead));
+/* Files and Artifacts are full width: the bar runs gutter to gutter. */
+body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
+	padding-inline: var(--page-x);
 }
 .waitbar > .status-dot,
 .waitbar > .waitbar-face {
@@ -10352,17 +10436,20 @@ body[data-tab="files"] .waitbar {
  * Pages: Today, Files, Artifacts, Memory, Usage, a project's page, and Settings (Today.dc.html … Settings.dc.html).
  * One header and one grid for all of them. The header is the bar itself: the page's name as its title, a short muted
  * summary after it when a value backs one, the page's actions at its far end (pages/PageHead.tsx); narrower, where the
- * bar is the phone's, the summary and actions sit on a line at the top of the page. One column on every page: the lead
- * (760px at most), its sections in order, nothing off to the side; Files' tree and file are a split view, not a rail.
- * The column starts at the left edge of a box 1156px wide (the lead and the rail pages once had), so it stays where it
- * was on a very wide screen, with the same gutters and section spacing on every page.
+ * bar is the phone's, the summary and actions sit on a line at the top of the page. The column is 1200px at most and
+ * centred in the page, as the chat's is; inside it, prose keeps a reading measure (72ch) while lists and tables use the
+ * width. Where the column has room for a rail beside a 760px lead (1110px), Today's notes and a project's agent's notes
+ * move to a 300px rail on the right; narrower, they are the column's last sections again (container queries, so
+ * opening or closing the sidebar decides it). Files and Artifacts are full width: a split view and a grid of tiles.
  * ===================================================================================================================== */
 :root {
 	--page-x: 16px;
 	--page-top: 20px;
-	--page-lead: 760px;
+	--page-lead: 1200px;
 	--page-gap: 56px;
-	--page-max: 1156px;
+	--page-max: 1200px;
+	--page-rail: 300px;
+	--measure-prose: 72ch;
 	/* The column's edges, for what lines up with it from outside the page (the header's title and actions, the docked
 	   approval bar): its start is the page's own left padding, its end that plus the lead, as measured in a box as wide
 	   as the page (each is resolved where it is used, against that element's containing block). */
@@ -10602,10 +10689,10 @@ body[data-tab="files"] .waitbar {
 /* Files: the folders as the grid's rail on the left, the file in the lead; each scrolls on its own. */
 @media (min-width: 720px) {
 	.files-panes {
-		grid-template-columns: minmax(220px, 260px) minmax(0, var(--page-lead));
+		grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
 		justify-content: start;
 		column-gap: var(--page-gap);
-		padding-inline: max(var(--page-x), (100% - var(--page-max)) / 2);
+		padding-inline: var(--page-x);
 	}
 	.files-tree {
 		padding: var(--page-top) 0 40px;
@@ -10615,7 +10702,7 @@ body[data-tab="files"] .waitbar {
 		padding: var(--page-top) 0 40px;
 	}
 	.files-panel[data-alone] .files-panes {
-		grid-template-columns: minmax(0, var(--page-lead));
+		grid-template-columns: minmax(0, 1fr);
 	}
 }
 @media (min-width: 720px) and (max-width: 959px) {
@@ -10643,7 +10730,7 @@ body[data-tab="files"] .waitbar {
 	#project-instructions {
 		order: 2;
 	}
-	.project-grid > #project-notes {
+	.project-grid #project-notes {
 		order: 3;
 		min-width: 0;
 	}
@@ -10654,16 +10741,64 @@ body[data-tab="files"] .waitbar {
 	.project-page[data-kind="folder"] #project-files {
 		order: 3;
 	}
-	.project-page[data-kind="folder"] .project-grid > #project-notes {
+	.project-page[data-kind="folder"] .project-grid #project-notes {
 		order: 4;
 	}
-	.project-grid > .project-trash-row {
+	.project-grid .project-trash-row {
 		order: 5;
 	}
 }
 
+/* Room for a rail beside a 760px lead: the page's two columns (ProjectGrid) side by side, the work on the left and
+   .project-side on the right: a GitHub project's repository, then the agent's notes; a folder's notes alone. */
+#project {
+	container: project / inline-size;
+}
+@container project (min-width: 1110px) {
+	.project-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--page-rail);
+		column-gap: var(--page-gap);
+		align-items: start;
+	}
+	.project-grid > .project-col {
+		display: flex;
+		flex-direction: column;
+		gap: 30px;
+		min-width: 0;
+	}
+	.project-side > #project-files {
+		order: 1;
+	}
+	.project-side > #project-notes {
+		order: 2;
+	}
+	/* The rail's PRs: those without a session's row, which says the others' state beside its title. */
+	.project-side .pr-list > .pr-has-session {
+		display: none;
+	}
+	.project-side .pr-list:not(:has(> :not(.pr-has-session))) {
+		display: none;
+	}
+}
+
+/* Prose keeps a reading measure in the wide column; lists, tables and tiles use the width. */
+.page-view :is(.project-instructions-text, .project-notes, .memory-prose, .usage-note, .usage-footnote, .sheet-note, .today-side-note) {
+	max-width: var(--measure-prose);
+}
+/* Fields stay a field's width: a new session's task, as long as the chat's composer; Memory's filter. */
+.project-page .session-new {
+	max-width: 760px;
+}
+#memory-filter {
+	max-width: 480px;
+}
+
 /* Artifacts (Artifacts.dc.html): the kinds as one segmented choice, then the tiles on the grid, three across on a
    computer: a preview on the inset fill, then the name and what and when, under a rule. */
+#artifacts.page-view {
+	padding-inline: var(--page-x);
+}
 #artifacts .artifact-filter {
 	margin-bottom: 20px;
 }

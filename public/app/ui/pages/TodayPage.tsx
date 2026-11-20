@@ -10,7 +10,7 @@ import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
 import { PageHead } from "./PageHead.tsx";
-import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
+import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
 import { KeepWords } from "../common/KeepWords.tsx";
 
 type Capture = { text: string; at: number };
@@ -155,7 +155,7 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
 		<div className="today-next-item">
 			<p className="today-next-when">{said}</p>
 			<ul className="today-list">
-				<Row time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)}>
+				<Row time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)}>
 					{item.kind === "reminder" ? <ReminderActions reminder={item.reminder} zone={zone} /> : <JobActions job={item.job} />}
 				</Row>
 			</ul>
@@ -163,8 +163,12 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
 	);
 }
 
-/** A row of the list after Next up: its time (or its state, `quiet`), what it is, its actions. */
-function Row({ time, quiet = false, paused = false, main, sub, children }: { time: string; quiet?: boolean; paused?: boolean; main: string; sub?: string; children?: ReactNode }) {
+/**
+ * A row of the list after Next up: its time (or its state, `quiet`), what it is, its actions. A job's row also has its
+ * line in two parts (`columns`): where the list is wide, how its last run went is a column of its own, before the
+ * actions, and the line under the title keeps the rest; narrower, the one line says it all (CSS shows one or the other).
+ */
+function Row({ time, quiet = false, paused = false, main, sub, columns, children }: { time: string; quiet?: boolean; paused?: boolean; main: string; sub?: string; columns?: { detail: string; last: string; failed: boolean }; children?: ReactNode }) {
 	return (
 		<li className="today-row">
 			<span className={quiet ? "today-time quiet" : "today-time"}>
@@ -175,12 +179,17 @@ function Row({ time, quiet = false, paused = false, main, sub, children }: { tim
 				<span>
 					<KeepWords text={main} />
 				</span>
-				{sub ? <small>{sub}</small> : null}
+				{sub ? <small className={columns ? "today-sub today-sub-narrow" : "today-sub"}>{sub}</small> : null}
+				{columns?.detail ? <small className="today-sub today-sub-wide">{columns.detail}</small> : null}
 			</div>
+			<span className={columns?.failed ? "today-last failed" : "today-last"}>{columns?.last}</span>
 			{children ? <div className="today-actions">{children}</div> : null}
 		</li>
 	);
 }
+
+/** A job's row line in its two parts, for Row's `columns`. */
+const columnsOf = (item: AgendaItem, zone: string | undefined, now: number) => (item.kind === "job" ? jobColumns(item.job, zone, now) : undefined);
 
 function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
 	if (item.kind === "reminder")
@@ -192,7 +201,7 @@ function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefin
 	// Waiting for the Mac: it came due, so its time is now, said in words; its line says why it waits.
 	const waiting = item.job.waitingSince !== undefined;
 	return (
-		<Row time={waiting ? "Waiting" : clock(item.at, zone)} quiet={waiting} main={item.job.title} sub={itemDetail(item, zone, now)}>
+		<Row time={waiting ? "Waiting" : clock(item.at, zone)} quiet={waiting} main={item.job.title} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)}>
 			<JobActions job={item.job} />
 		</Row>
 	);
@@ -255,56 +264,58 @@ export function TodayPage() {
 			</PageHead>
 			{data && (
 				<div className="today-main page-lead">
-					{running.map((job) => (
-						<Running key={job.id} job={job} zone={zone} now={now} />
-					))}
-					<section className="today-next" aria-labelledby="today-next-title">
-						<h2 id="today-next-title" className="page-sec-head">
-							Next up
-						</h2>
-						{next ? (
-							<NextUp item={next} zone={zone} now={now} />
-						) : (
-							<div className="today-next-empty">
-								<p className="today-next-when">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
-								<p>{failed.length === 2 ? "They'll show here once the server answers." : `Reminders ${mainLabel()} sets for you, and jobs it runs on a schedule, show here, soonest first.`}</p>
-								{failed.length < 2 && (
-									<div className="today-next-actions">
-										<AskButton label="Set a reminder" ask="Remind me at 5pm to " />
-										<AskButton label="Schedule a job" ask="Every weekday at 8am, " />
-									</div>
-								)}
-							</div>
-						)}
-					</section>
-					{failed.length === 1 && <p className="today-failed">Couldn't load {failed[0]}.</p>}
-					{rest.length > 0 &&
-						byDay(rest, zone, now).map((day) => (
-							<section key={day.label} className="today-day" aria-label={day.label}>
-								<h2 className="page-sec-head">{day.label}</h2>
+					<div className="today-schedule">
+						{running.map((job) => (
+							<Running key={job.id} job={job} zone={zone} now={now} />
+						))}
+						<section className="today-next" aria-labelledby="today-next-title">
+							<h2 id="today-next-title" className="page-sec-head">
+								Next up
+							</h2>
+							{next ? (
+								<NextUp item={next} zone={zone} now={now} />
+							) : (
+								<div className="today-next-empty">
+									<p className="today-next-when">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
+									<p>{failed.length === 2 ? "They'll show here once the server answers." : `Reminders ${mainLabel()} sets for you, and jobs it runs on a schedule, show here, soonest first.`}</p>
+									{failed.length < 2 && (
+										<div className="today-next-actions">
+											<AskButton label="Set a reminder" ask="Remind me at 5pm to " />
+											<AskButton label="Schedule a job" ask="Every weekday at 8am, " />
+										</div>
+									)}
+								</div>
+							)}
+						</section>
+						{failed.length === 1 && <p className="today-failed">Couldn't load {failed[0]}.</p>}
+						{rest.length > 0 &&
+							byDay(rest, zone, now).map((day) => (
+								<section key={day.label} className="today-day" aria-label={day.label}>
+									<h2 className="page-sec-head">{day.label}</h2>
+									<ul className="today-list">
+										{day.items.map((item) => (
+											<ItemRow key={item.kind === "job" ? `j:${item.job.id}` : `r:${item.reminder.id}`} item={item} zone={zone} now={now} />
+										))}
+									</ul>
+								</section>
+							))}
+						{idle.length > 0 && (
+							// No time to file them under: a group of their own after the days, the time's column saying why.
+							<section className="today-day today-idle" aria-labelledby="today-paused-title">
+								<h2 id="today-paused-title" className="page-sec-head">
+									{allPaused ? "Paused" : "Paused or not scheduled"}
+								</h2>
 								<ul className="today-list">
-									{day.items.map((item) => (
-										<ItemRow key={item.kind === "job" ? `j:${item.job.id}` : `r:${item.reminder.id}`} item={item} zone={zone} now={now} />
+									{idle.map((job) => (
+										<Row key={job.id} time={job.status === "paused" ? "Paused" : "No time"} quiet paused={job.status === "paused"} main={job.title} sub={jobDetail(job, zone, now)} columns={jobColumns(job, zone, now)}>
+											<JobActions job={job} />
+										</Row>
 									))}
 								</ul>
 							</section>
-						))}
-					{idle.length > 0 && (
-						// No time to file them under: a group of their own after the days, the time's column saying why.
-						<section className="today-day today-idle" aria-labelledby="today-paused-title">
-							<h2 id="today-paused-title" className="page-sec-head">
-								{allPaused ? "Paused" : "Paused or not scheduled"}
-							</h2>
-							<ul className="today-list">
-								{idle.map((job) => (
-									<Row key={job.id} time={job.status === "paused" ? "Paused" : "No time"} quiet paused={job.status === "paused"} main={job.title} sub={jobDetail(job, zone, now)}>
-										<JobActions job={job} />
-									</Row>
-								))}
-							</ul>
-						</section>
-					)}
-					{/* The notes waiting for Main: the column's last section, as every page is one column. */}
+						)}
+					</div>
+					{/* The notes waiting for Main: the column's last section, or a rail beside the schedule on a wide page. */}
 					<section className="today-side" aria-labelledby="today-inbox-title">
 						<h2 id="today-inbox-title" className="page-sec-head">
 							Notes waiting for {mainLabel()}
