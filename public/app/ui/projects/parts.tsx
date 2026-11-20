@@ -69,16 +69,23 @@ export function prStatus(pr: PullRequest): [tone: string, text: string] {
 export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: readonly PullRequest[]; sessionPrs?: ReadonlySet<number> }) {
 	if (!prs.length) return <p className="project-note">No pull requests from the agent yet.</p>;
 	// The server lists them newest first.
-	const shown = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")].slice(0, PRS_SHOWN);
+	const ordered = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")];
+	// The first five, and, for a project page's rail (which leaves out the ones a session's row shows), the first five of
+	// the others too: those past the five are marked `pr-extra`, drawn in the rail only (style.css).
+	const first = ordered.slice(0, PRS_SHOWN);
+	const others = sessionPrs ? ordered.filter((pr) => !sessionPrs.has(pr.number)).slice(0, PRS_SHOWN) : [];
+	const shown = ordered.filter((pr) => first.includes(pr) || others.includes(pr));
 	return (
 		<>
+			{/* The rail's heading (style.css shows it there only): the PRs no session's row already shows. */}
+			{sessionPrs && <h3 className="pr-list-head">Other pull requests</h3>}
 			<ul className="pr-list" aria-label={`Pull requests in ${repo}`}>
 				{shown.map((pr) => {
 					const [tone, text] = prStatus(pr);
 					const check = prCheckTone(tone);
 					const merged = pr.state === "merged";
 					return (
-						<li key={pr.url} className={sessionPrs?.has(pr.number) ? "pr-has-session" : undefined}>
+						<li key={pr.url} className={[sessionPrs?.has(pr.number) && "pr-has-session", !first.includes(pr) && "pr-extra"].filter(Boolean).join(" ") || undefined}>
 							<a className={`pr-row pr-${tone}`} href={pr.url} target="_blank" rel="noopener noreferrer" title={`${pr.title} (#${pr.number}, ${text}): opens on GitHub`}>
 								<svg className="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true">
 									<circle cx="6" cy="5" r="1.75" />

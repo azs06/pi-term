@@ -343,6 +343,9 @@ const SESSIONS_SHOWN_PHONE = 5;
 /** Whether a session's work is done with: its PR merged or closed. */
 const settled = (session: Session) => session.prState === "merged" || session.prState === "closed";
 
+/** Sessions in the list's order: the ones still open first, then the rest, each newest first (as listed). */
+const orderSessions = (sessions: readonly Session[]) => [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
+
 /**
  * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
  * line, and an empty task is allowed), then a row each to its chat, on one line where there is room: its title, its PR
@@ -364,7 +367,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	const { repo: clone, ghProject } = lastGitFor(project, git);
 	const prs = clone?.prs ?? ghProject?.prs ?? [];
 	const sessions = full ?? project.sessions ?? [];
-	const ordered = [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
+	const ordered = orderSessions(sessions);
 	const shown = all ? ordered : ordered.slice(0, limit);
 	const start = async () => {
 		setError(undefined);
@@ -717,8 +720,10 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 	const { repo, ghProject } = lastGitFor(project, git);
 	const context = project.context;
 	const summary = repo ? repoState(repo)[1] : openCount(ghProject?.prs) || "no open PRs";
-	// The PRs the coding sessions' rows already show (the rail leaves them out where those rows say their state).
-	const sessionPrs = new Set((project.sessions ?? []).flatMap((session) => (session.pr ? [session.pr] : [])));
+	// The PRs the coding sessions' rows show before Show all (the rail lists the others, where those rows say their state):
+	// the same list and order the Sessions card draws, at a computer's count (the rail is a computer's only).
+	const listed = useQuery({ ...sessionsQuery(project.id), enabled: false }).data ?? project.sessions ?? [];
+	const sessionPrs = new Set(orderSessions(listed).slice(0, SESSIONS_SHOWN).flatMap((session) => (session.pr ? [session.pr] : [])));
 	return (
 		<>
 			<FoldToggle open={open} title="Repository" summary={summary} controls="project-files-body" onToggle={onFold} />
@@ -749,7 +754,15 @@ const DEPLOYS_SHOWN = 3;
 
 /** GET /deploys, when its repo is this project's (pi-term's own: the one repo whose Workers Builds the server reads). */
 function useDeploysFor(repo: string | undefined) {
-	const { data } = useQuery({ ...deploysQuery(repo !== undefined), staleTime: 30_000 });
+	const { data } = useQuery({
+		...deploysQuery(repo !== undefined),
+		staleTime: 30_000,
+		// Asked again every 15s while a build is queued or running, so "deploying" ends when the build does.
+		refetchInterval: (query) => {
+			const answer = query.state.data;
+			return answer?.configured === true && answer.builds?.some((build) => build.state === "queued" || build.state === "in_progress") ? 15_000 : false;
+		},
+	});
 	return data?.configured === true && data.repo !== undefined && data.repo === repo && data.builds?.length ? data : undefined;
 }
 
@@ -776,7 +789,8 @@ function ProjectDeploys({ repo }: { repo: string | undefined }) {
 								<span className="project-deploy-text">
 									<span>
 										{named(build)}
-										{build.sha === live && <span className="project-deploy-live">live</span>}
+										{/* "live" where the Worker said which version it runs; else the newest that succeeded, said as that. */}
+										{build.sha === live && <span className="project-deploy-live">{status.guessed ? "latest success" : "live"}</span>}
 									</span>
 									<small>
 										{STATE_WORDS[build.state]} · {detail(build)}
