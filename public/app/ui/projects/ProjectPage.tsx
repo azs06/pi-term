@@ -377,7 +377,9 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						const branchMeta = !session.pr;
 						const when = ago(session.updatedAt, now);
 						return (
-							<li key={session.conversationId}>
+							<li key={session.conversationId} className="session-item">
+								{/* The row opens the session's chat; its PR is a link of its own over it, to GitHub (not inside it: a link
+								    can't hold another). The row keeps the PR's place, so its title and age line up either way. */}
 								<a
 									className="session-row"
 									href={sessionHash(session.conversationId)}
@@ -388,11 +390,10 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 										<span className="session-title">{title}</span>
 										{branchUnder && <span className="session-branch mono">{session.branch}</span>}
 									</span>
-									<span className="session-meta">
-										{branchMeta ? <span className="session-branch mono">{session.branch}</span> : <SessionPr pr={session.pr} state={session.prState} />}
-										<span className="session-when">{when}</span>
-									</span>
+									{branchMeta && <span className="session-branch session-branch-meta mono">{session.branch}</span>}
+									<span className="session-when">{when}</span>
 								</a>
+								<SessionPr repo={project.repo} pr={session.pr} state={session.prState} />
 							</li>
 						);
 					})}

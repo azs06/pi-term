@@ -183,16 +183,20 @@ export function FoldToggle({ open, title, summary, controls, onToggle }: { open:
 	);
 }
 
+/** A link that leaves the app: a box with an arrow out of its corner. */
+export const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
+
 /**
  * A session's PR, as the PR list draws one (its icon, its number and state in words, the merged one in ink: green is
- * an agent working). None without a PR; "#183" alone when its state isn't known.
+ * an agent working), and a link to it on GitHub, in a new tab, its arrow out of a box saying it leaves the app. None
+ * without a PR; "#183" alone when its state isn't known.
  */
-export function SessionPr({ pr, state }: { pr?: number; state?: string }) {
+export function SessionPr({ repo, pr, state }: { repo?: string; pr?: number; state?: string }) {
 	if (!pr) return null;
 	const merged = state === "merged";
 	const tone = merged ? "merged" : state === "open" ? "ready" : "done";
-	return (
-		<span className={`session-pr pr-${tone}`}>
+	const inner = (
+		<>
 			<svg className="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true">
 				<circle cx="6" cy="5" r="1.75" />
 				<circle cx="6" cy="15" r="1.75" />
@@ -201,7 +205,21 @@ export function SessionPr({ pr, state }: { pr?: number; state?: string }) {
 			</svg>
 			<span className="mono">#{pr}</span>
 			{state ? <span className="pr-state"> {state}</span> : null}
-		</span>
+		</>
+	);
+	if (!repo) return <span className={`session-pr pr-${tone}`}>{inner}</span>;
+	return (
+		<a
+			className={`session-pr session-pr-link pr-${tone}`}
+			href={`https://github.com/${repo}/pull/${pr}`}
+			target="_blank"
+			rel="noopener noreferrer"
+			title={`PR #${pr}${state ? ` (${state})` : ""}: opens on GitHub`}
+			aria-label={`PR #${pr}${state ? ` ${state}` : ""} on GitHub (opens in a new tab)`}
+		>
+			{inner}
+			<Icon path={EXTERNAL_ICON} className="icon session-pr-out" />
+		</a>
 	);
 }
 
