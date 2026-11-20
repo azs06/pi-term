@@ -10828,6 +10828,11 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
+/* An empty list's note (Memory's "Nothing summarized yet", Usage's "Nothing recorded") at the reading measure too. */
+.page-view .page-empty {
+	max-width: var(--measure-prose);
+}
+
 /* Memory, wide: what it remembers in two columns, each row ruled above, the last row of both ruled below. */
 #memory {
 	container: memory / inline-size;
