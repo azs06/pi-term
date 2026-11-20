@@ -47,7 +47,7 @@ const PR_OPEN_ICON = "M6 6.75v6.5M14 13.25V8.5a2 2 0 0 0-2-2H9.5M11 5l-1.5 1.5L1
 const PR_MERGED_ICON = "M6 6.75v6.5M7.2 6.3c1.2 2.4 3 3.7 5.05 3.7";
 
 /** What a PR is waiting on, in a few words, and its tone: failed, ready, waiting, merged or done. */
-function prStatus(pr: PullRequest): [tone: string, text: string] {
+export function prStatus(pr: PullRequest): [tone: string, text: string] {
 	if (pr.state === "merged") return ["merged", `merged ${ago(pr.updatedAt)}`];
 	if (pr.state === "closed") return ["done", "closed"];
 	if (pr.failing.length) return ["failed", "checks failed"];
@@ -57,7 +57,11 @@ function prStatus(pr: PullRequest): [tone: string, text: string] {
 	return ["done", "open"];
 }
 
-export function PullRequestList({ repo, prs }: { repo: string; prs: readonly PullRequest[] }) {
+/**
+ * `sessionPrs`: the PRs a coding session's row already shows with its state, marked so a project page's rail can leave
+ * them out (CSS) and list only the rest.
+ */
+export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: readonly PullRequest[]; sessionPrs?: ReadonlySet<number> }) {
 	if (!prs.length) return <p className="project-note">No pull requests from the agent yet.</p>;
 	// The server lists them newest first.
 	const shown = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")].slice(0, PRS_SHOWN);
@@ -68,7 +72,7 @@ export function PullRequestList({ repo, prs }: { repo: string; prs: readonly Pul
 					const [tone, text] = prStatus(pr);
 					const merged = pr.state === "merged";
 					return (
-						<li key={pr.url}>
+						<li key={pr.url} className={sessionPrs?.has(pr.number) ? "pr-has-session" : undefined}>
 							<a className={`pr-row pr-${tone}`} href={pr.url} target="_blank" rel="noopener noreferrer" title={`${pr.title} (#${pr.number}, ${text}): opens on GitHub`}>
 								<svg className="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true">
 									<circle cx="6" cy="5" r="1.75" />
@@ -98,7 +102,7 @@ export function PullRequestList({ repo, prs }: { repo: string; prs: readonly Pul
  * A clone's branch, its changed files and the agent's PRs, under its row (its own, or an added project's). `tree`: the
  * changed files' tree is drawn (a folded sidebar row draws it once it is first unfolded: until then nothing needs it).
  */
-export function RepoDetails({ repo, tree = true }: { repo: Repo; tree?: boolean }) {
+export function RepoDetails({ repo, tree = true, sessionPrs }: { repo: Repo; tree?: boolean; sessionPrs?: ReadonlySet<number> }) {
 	const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 	const count = repo.changes.length + (repo.more ? "+" : "");
 	return (
@@ -118,7 +122,7 @@ export function RepoDetails({ repo, tree = true }: { repo: Repo; tree?: boolean 
 				/>
 			)}
 			{repo.changes.length > 0 && repo.more && <p className="git-more">… more not shown</p>}
-			{repo.github && <PullRequestList repo={repo.github} prs={repo.prs ?? []} />}
+			{repo.github && <PullRequestList repo={repo.github} prs={repo.prs ?? []} sessionPrs={sessionPrs} />}
 		</>
 	);
 }

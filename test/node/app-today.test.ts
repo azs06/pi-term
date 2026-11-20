@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobDetail, jobLine, runningLine, splitRunning, when } from "../../public/app/ui/pages/when.ts";
+import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobColumns, jobDetail, jobLine, runningLine, splitRunning, when } from "../../public/app/ui/pages/when.ts";
 
 // Thu 12 Nov 2026, 15:12 in Dhaka (UTC+6).
 const now = Date.UTC(2026, 10, 12, 9, 12);
@@ -30,6 +30,11 @@ it("draws a job's line from its fields, not the server's own times", () => {
 	expect(jobDetail(job, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only · last ok 8:00 AM");
 	expect(jobDetail({ ...job, status: "paused" }, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only · last ok 8:00 AM");
 	expect(jobDetail({ ...job, running: true }, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only · running now · last ok 8:00 AM");
+	// A wide row: the last run in a column of its own, the rest under the title.
+	expect(jobColumns({ ...job, running: true }, zone, now, "en-US")).toEqual({ detail: "daily at 08:00, runs every time · web and GitHub only · running now", last: "Last ok 8:00 AM", failed: false });
+	expect(jobColumns({ ...job, last: { at: Date.UTC(2026, 10, 12, 2, 0), outcome: "failed" } }, zone, now, "en-US").failed).toBe(true);
+	expect(jobColumns({ ...job, last: undefined }, zone, now, "en-US")).toEqual({ detail: "daily at 08:00, runs every time · web and GitHub only", last: "", failed: false });
+	expect(jobColumns({ ...job, summary: "j1: something else" }, zone, now, "en-US")).toEqual({ detail: "something else", last: "", failed: false });
 });
 
 it("says when Next up comes in words: minutes and hours while close, then the day and the time", () => {

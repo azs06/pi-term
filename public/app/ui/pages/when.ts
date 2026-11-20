@@ -120,7 +120,25 @@ export function splitRunning(upcoming: AgendaItem[]): { running: JobLine[]; rest
 	return { running, rest };
 }
 
+/**
+ * jobDetail in two parts, for a row wide enough to give how the last run went a column of its own: `detail` (what the
+ * job does, where it may act, whether it is running or waiting) and `last` ("Last reported 8:00"), empty when it hasn't
+ * run, `failed` when that run failed. A summary not in the expected shape is all `detail`.
+ */
+export function jobColumns(job: JobLine, timeZone?: string, now = Date.now(), locale?: string): { detail: string; last: string; failed: boolean } {
+	const parts = jobParts(job, timeZone, now, locale, false);
+	const failed = job.last?.outcome === "failed";
+	if (typeof parts === "string") return { detail: parts, last: "", failed };
+	const { what, where, state, last } = parts;
+	return { detail: [what, where, state].filter(Boolean).join(" · "), last: last ? last.charAt(0).toUpperCase() + last.slice(1) : "", failed };
+}
+
 function describeJob(job: JobLine, timeZone: string | undefined, now: number, locale: string | undefined, next: boolean): string {
+	const parts = jobParts(job, timeZone, now, locale, next);
+	return typeof parts === "string" ? parts : [parts.what, parts.where, parts.state, parts.last].filter(Boolean).join(" · ");
+}
+
+function jobParts(job: JobLine, timeZone: string | undefined, now: number, locale: string | undefined, next: boolean): string | { what: string; where: string; state: string; last: string } {
 	let rest = job.summary.startsWith(`${job.id}: `) ? job.summary.slice(job.id.length + 2) : job.summary;
 	const quoted = `"${job.title}", `;
 	if (!rest.startsWith(quoted)) return rest;
@@ -140,7 +158,7 @@ function describeJob(job: JobLine, timeZone: string | undefined, now: number, lo
 						? `next ${when(job.nextAt, timeZone, now, locale)}`
 						: "";
 	const last = job.last ? `last ${job.last.outcome} ${when(job.last.at, timeZone, now, locale)}` : "";
-	return [what, where, state, last].filter(Boolean).join(" · ");
+	return { what, where, state, last };
 }
 
 /** GET /reminders's reminder. */
