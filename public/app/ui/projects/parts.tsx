@@ -154,23 +154,72 @@ export function ProjectButton({ run, disabled, children, ref, ...rest }: { run: 
 }
 
 /** A card's head: its name, then what sits at its far end (a link, a button, a time). */
-export function CardHead({ title, children }: { title: string; children?: ReactNode }) {
+export function CardHead({ title, count, children }: { title: string; count?: string; children?: ReactNode }) {
 	return (
 		<div className="project-card-head">
-			<h2>{title}</h2>
+			<h2>
+				{title}
+				{count ? <span className="project-card-count">{count}</span> : null}
+			</h2>
 			{children}
 		</div>
 	);
 }
 
-/** On a phone, a folded card's row: its name, a summary and a chevron; a tap unfolds the card under it. */
-export function FoldToggle({ open, title, summary, onToggle }: { open: boolean; title: string; summary: string; onToggle: () => void }) {
+/** A chevron pointing down: a row that unfolds in place (it turns up once open). */
+export const DOWN_ICON = "M5 8l5 5 5-5";
+
+/**
+ * On a phone, a folded card's row: its name, a summary and a down chevron; a tap unfolds the card under it, in place
+ * (`controls`: the id of what it unfolds).
+ */
+export function FoldToggle({ open, title, summary, controls, disabled, onToggle }: { open: boolean; title: string; summary: string; controls?: string; disabled?: boolean; onToggle: () => void }) {
 	return (
-		<button type="button" className="project-fold-toggle" aria-expanded={open} onClick={onToggle}>
+		<button type="button" className="project-fold-toggle" aria-expanded={open} aria-controls={controls} disabled={disabled} onClick={onToggle}>
 			<span className="project-fold-name">{title}</span>
 			<span className="project-fold-summary">{summary}</span>
-			<Icon path={NEXT_ICON} />
+			<Icon path={DOWN_ICON} />
 		</button>
+	);
+}
+
+/** A link that leaves the app: a box with an arrow out of its corner. */
+export const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
+
+/**
+ * A session's PR, as the PR list draws one (its icon, its number and state in words, the merged one in ink: green is
+ * an agent working), and a link to it on GitHub, in a new tab, its arrow out of a box saying it leaves the app. None
+ * without a PR; "#183" alone when its state isn't known.
+ */
+export function SessionPr({ repo, pr, state }: { repo?: string; pr?: number; state?: string }) {
+	if (!pr) return null;
+	const merged = state === "merged";
+	const tone = merged ? "merged" : state === "open" ? "ready" : "done";
+	const inner = (
+		<>
+			<svg className="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true">
+				<circle cx="6" cy="5" r="1.75" />
+				<circle cx="6" cy="15" r="1.75" />
+				<circle cx="14" cy={merged ? 10 : 15} r="1.75" />
+				<path d={merged ? PR_MERGED_ICON : PR_OPEN_ICON} />
+			</svg>
+			<span className="mono">#{pr}</span>
+			{state ? <span className="pr-state"> {state}</span> : null}
+		</>
+	);
+	if (!repo) return <span className={`session-pr pr-${tone}`}>{inner}</span>;
+	return (
+		<a
+			className={`session-pr session-pr-link pr-${tone}`}
+			href={`https://github.com/${repo}/pull/${pr}`}
+			target="_blank"
+			rel="noopener noreferrer"
+			title={`PR #${pr}${state ? ` (${state})` : ""}: opens on GitHub`}
+			aria-label={`PR #${pr}${state ? ` ${state}` : ""} on GitHub (opens in a new tab)`}
+		>
+			{inner}
+			<Icon path={EXTERNAL_ICON} className="icon session-pr-out" />
+		</a>
 	);
 }
 

@@ -1,17 +1,19 @@
 /*
  * ---------- An added project's page (#p/<id>), in the chat's place ----------
- * Its name and where it lives, Open in chat and a ⋯ menu (Upload, Remove); then the user's instructions (read, with an
- * Edit link) and its files, or a GitHub project's repo and PRs, beside the agent's notes. On a phone it is one column:
- * Open in chat across it, the instructions, then Files, the notes and Recently deleted as rows that unfold. Each refresh
- * of the bar draws it again in place: the scroll stays, and so does an edit in progress.
+ * One column. The name is the bar's title (a narrower screen's page heading), Open in chat and a ⋯ menu (Upload,
+ * Remove) its actions; the page starts with its facts (the repo, open PRs and context files, or a folder's files) and
+ * its copy on the cloud machine. A GitHub project then has its coding sessions (a new one's task first), its
+ * instructions, the agent's notes and its repository; a folder its instructions, files and notes. On a phone Files or
+ * Repository and the notes are rows that unfold in place, and Recently deleted a row of its own. Each refresh of the
+ * bar draws it again in place: the scroll stays, and so does an edit in progress.
  */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { notesMarkdown } from "../../lib/markdown.ts";
-import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
-import { ago, mainLabel, projectHash, projectWhere, sessionHash, sizeLabel } from "../../state.js";
+import { ago, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state.js";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
@@ -19,9 +21,9 @@ import { Icon } from "../common/Icon.tsx";
 import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
-import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type TrashListing } from "../../store/projects.ts";
+import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, PullRequestList, RepoDetails, repoState, rowsOf, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, PullRequestList, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
@@ -30,7 +32,7 @@ import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
 const PLUS_ICON = "M10 4.5v11M4.5 10h11";
 
 /** On a phone: the page's cards unfolded. */
-type Fold = "files" | "notes";
+type Fold = "instructions" | "files" | "notes";
 
 /** #project: an added project's page (#p/<id>). */
 export function ProjectPage() {
@@ -55,10 +57,13 @@ export function ProjectPage() {
 	return (
 		<section id="project" className="page-view project-page" aria-label={project?.name ?? "Project"} hidden={tab !== "project"} data-kind={project?.kind} ref={panel}>
 			{wide ? (
-				<PageHead shown={tab === "project" && !loading} summary={<Where project={project} />}>
-					<OpenButton project={project} />
-					{more}
-				</PageHead>
+				<>
+					<PageHead shown={tab === "project" && !loading}>
+						<OpenButton project={project} />
+						{more}
+					</PageHead>
+					{!loading && <Facts project={project} />}
+				</>
 			) : (
 			<header className="project-head" hidden={loading}>
 				<span id="project-icon" className="project-icon" aria-hidden="true">
@@ -66,15 +71,21 @@ export function ProjectPage() {
 				</span>
 				<div className="project-title">
 					<h1 id="project-name">{project?.name}</h1>
-					<Where project={project} />
+					<Facts project={project} />
 				</div>
 				<OpenButton project={project} />
 				{more}
 			</header>
 			)}
-			<p id="project-status" className="sheet-note" hidden={!loading}>
-				{loading ? "Loading…" : ""}
-			</p>
+			{/* Waiting for the list: the page's shape in grey, its words for a screen reader. */}
+			<div id="project-status" className="project-loading" hidden={!loading} aria-busy={loading || undefined}>
+				<span className="visually-hidden">{loading ? "Loading the project…" : ""}</span>
+				<span className="project-skeleton" style={{ width: "46%" }}></span>
+				<span className="project-skeleton project-skeleton-field"></span>
+				<span className="project-skeleton" style={{ width: "82%" }}></span>
+				<span className="project-skeleton" style={{ width: "64%" }}></span>
+				<span className="project-skeleton" style={{ width: "74%" }}></span>
+			</div>
 			{/* Keyed by the project: another one's page starts with its cards folded and its notes cut, as app.js showProject. */}
 			<ProjectGrid key={projectShown ?? ""} project={project} hidden={loading} />
 		</section>
@@ -112,14 +123,61 @@ function useWaitForProject(id: string | undefined, project: Project | undefined,
 	});
 }
 
-/** The line under its name: its kind, where it lives, its copy on the cloud machine, or how an upload is going. */
-function Where({ project }: { project: Project | undefined }) {
+/**
+ * What the project is, at the page's top, wrapping rather than cut: a GitHub project's repo, the agent's open PRs (only
+ * once a machine has said) and the context files its sessions read; a folder's files and their size. Then, a line of
+ * its own (said aloud as it changes), its copy on the cloud machine and where it is there, or how an upload is going;
+ * a failed sync in red.
+ */
+function Facts({ project }: { project: Project | undefined }) {
 	const uploading = useLocal((s) => (project ? s.uploads[project.id] : undefined));
-	const text = project ? projectWhere(project, uploading) : "";
+	const { data: git } = useQuery(gitQuery);
+	if (!project) return <div id="project-facts" className="project-facts"></div>;
+	const github = project.kind === "github";
+	const { repo, ghProject } = github ? lastGitFor(project, git) : {};
+	const known = repo !== undefined || ghProject !== undefined;
+	const prs = openCount(repo?.prs ?? ghProject?.prs) || (known ? "no open PRs" : "");
+	const context = project.context?.files?.length ? `Context: ${project.context.files.join(", ")}` : "";
+	// [fact, whether a phone shows it]: a phone leaves the PRs, the context and a folder's files to their rows below.
+	const facts: [ReactNode, boolean][] = github
+		? [
+				[project.repo ? <span className="mono">{project.repo}</span> : "GitHub", true],
+				[prs, false],
+				[context, false],
+			]
+		: [
+				["Folder", false],
+				[`${plural(project.files ?? 0, "file")} · ${sizeLabel(project.bytes ?? 0)}`, false],
+			];
+	const machine = project.machine;
+	const failed = !uploading && machine?.state === "failed";
 	return (
-		<p id="project-where" className="project-where-line" title={text || undefined}>
-			{text}
-		</p>
+		<div id="project-facts" className="project-facts">
+			<p className="project-facts-line">
+				{facts
+					.filter(([fact]) => Boolean(fact))
+					.map(([fact, phone], at) => (
+						<span key={at} className="project-fact" data-phone={phone ? undefined : "hidden"}>
+							{fact}
+						</span>
+					))}
+			</p>
+			<p className={failed ? "project-facts-line project-machine failed" : "project-facts-line project-machine"} aria-live={uploading ? "off" : "polite"}>
+				{uploading ? (
+					uploading
+				) : machine?.state === "ready" ? (
+					<>
+						On the cloud machine at <span className="mono">{project.path}</span>
+					</>
+				) : machine?.state === "syncing" ? (
+					"Syncing to the cloud machine…"
+				) : failed ? (
+					`Sync to the cloud machine failed: ${machine?.error ?? "unknown error"}`
+				) : (
+					"Not on the cloud machine yet"
+				)}
+			</p>
+		</div>
 	);
 }
 
@@ -168,19 +226,20 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	const github = project?.kind === "github";
 	const { data: listed } = useQuery({ ...filesQuery(id), enabled: folder });
 	const { data: trashed } = useQuery({ ...trashQuery(id), enabled: folder });
-	const { data: sessions } = useQuery({ ...sessionsQuery(id), enabled: github });
+	const sessionsList = useQuery({ ...sessionsQuery(id), enabled: github });
 	const trashCount = Array.isArray(trashed) ? String(trashed.length) : "";
+	const editingInstructions = useLocal((s) => s.editing[id] !== undefined);
 	return (
 		<div id="project-grid" className="project-grid" hidden={hidden}>
 			<div className="project-col">
 				{/* A GitHub project's coding sessions and New session (docs/coding-sessions.md §6); hidden for a folder. */}
 				<section id="project-sessions" className="project-card" aria-label="Coding sessions" hidden={!github}>
-					{project && github && <Sessions project={project} full={sessions} />}
+					{project && github && <Sessions project={project} full={sessionsList.data} failed={sessionsList.isError} retry={() => void sessionsList.refetch()} />}
 				</section>
-				<section id="project-instructions" className="project-card" aria-label="Instructions">
-					{project && <Instructions project={project} />}
+				<section id="project-instructions" className="project-card project-fold" aria-label="Instructions" data-open={project ? String(folds.has("instructions") || editingInstructions) : undefined}>
+					{project && <Instructions project={project} unfolded={folds.has("instructions")} onFold={() => fold("instructions")} />}
 				</section>
-				<section id="project-files" className="project-card project-fold" aria-label="Files" data-open={project ? String(folds.has("files")) : undefined}>
+				<section id="project-files" className="project-card project-fold" aria-label={folder ? "Files" : "Repository"} data-open={project ? String(folds.has("files")) : undefined}>
 					{project &&
 						(folder ? (
 							<FolderCard project={project} listed={listed} trashed={trashed} open={folds.has("files")} onFold={() => fold("files")} />
@@ -214,10 +273,10 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
  */
 const sessionRequests = new Map<string, { task: string; requestId: string }>();
 
-/** Start a session with the box's task (or none), then show its chat. */
-async function startSession(project: Project, task: string): Promise<void> {
+/** Start a session with the box's task (or none), then show its chat. Why it didn't start, if it didn't. */
+async function startSession(project: Project, task: string): Promise<string | undefined> {
 	const { id } = project;
-	if (local.getState().starting[id]) return;
+	if (local.getState().starting[id]) return undefined;
 	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
 	// The same task tried again keeps its requestId; a changed one is a new start.
 	const pending = sessionRequests.get(id);
@@ -231,8 +290,12 @@ async function startSession(project: Project, task: string): Promise<void> {
 		await Promise.all([refetchProjects(), queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 }).catch(() => undefined)]);
 		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
 		if (location.hash === hash) location.hash = sessionHash(body.session.conversationId);
+		return undefined;
 	} catch (error) {
-		toast("error", `The session didn't start: ${error instanceof Error ? error.message : String(error)}`);
+		const why = error instanceof Error ? error.message : String(error);
+		// The page says it under the box; a toast only when the user has gone elsewhere and wouldn't see it.
+		if (location.hash !== hash) toast("error", `The session didn't start in ${project.name}: ${why}`);
+		return why;
 	} finally {
 		local.setState((s) => ({ starting: withKey(s.starting, id, undefined) }));
 	}
@@ -242,65 +305,143 @@ async function startSession(project: Project, task: string): Promise<void> {
  * A GitHub project's coding sessions (docs/coding-sessions.md §6): each a row to its chat, with its branch, PR and when it
  * was last active, then New session: a task box and Start, which opens the new session's chat.
  */
-function Sessions({ project, full }: { project: Project; full: Project["sessions"] }) {
+/** Sessions shown before Show all (fewer on a phone): the ones still open first, then the rest, each newest first. */
+const SESSIONS_SHOWN = 8;
+const SESSIONS_SHOWN_PHONE = 5;
+
+/** Whether a session's work is done with: its PR merged or closed. */
+const settled = (session: Session) => session.prState === "merged" || session.prState === "closed";
+
+/**
+ * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
+ * line, and an empty task is allowed), then a row each to its chat, on one line where there is room: its title, its PR
+ * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
+ * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
+ * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
+ */
+function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
 	const now = useNow();
 	const draft = useLocal((s) => s.sessionDrafts[id] ?? "");
 	const starting = useLocal((s) => Boolean(s.starting[id]));
+	const [error, setError] = useState<string | undefined>(undefined);
+	const [all, setAll] = useState(false);
+	const limit = useMediaQuery(MEDIA.twoPanes) ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
 	const sessions = full ?? project.sessions ?? [];
+	const ordered = [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
+	const shown = all ? ordered : ordered.slice(0, limit);
+	const start = async () => {
+		setError(undefined);
+		setError(await startSession(project, draft));
+	};
 	return (
 		<>
-			<CardHead title="Coding sessions" />
-			{sessions.length ? (
-				<ul className="session-list">
-					{sessions.map((session) => (
-						<li key={session.conversationId}>
-							<a className="session-row" href={sessionHash(session.conversationId)}>
-								<span className="session-title">{session.title || "Untitled session"}</span>
-								{/* The branch and the PR's number are the machine's values, in its mono; the rest in words. */}
-								<span className="session-meta">
-									<span className="mono">{session.branch}</span>
-									{session.pr ? (
-										<>
-											{" · PR "}
-											<span className="mono">#{session.pr}</span>
-											{session.prState ? ` ${session.prState}` : ""}
-										</>
-									) : null}
-									{` · ${ago(session.updatedAt, now)}`}
-								</span>
-							</a>
-						</li>
-					))}
-				</ul>
-			) : (
-				<p className="project-note">No sessions yet. Each piece of work gets one: its own chat and branch, then its pull request.</p>
-			)}
+			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
 			<div className="session-new">
 				<textarea
 					className="session-task"
-					rows={2}
-					placeholder="What should this session do?"
+					rows={1}
+					placeholder="Describe a task (optional)"
 					data-id={id}
-					aria-label={`New coding session in ${project.name}`}
+					aria-label={`New coding session in ${project.name}: its task, optional`}
+					aria-describedby={error ? `session-error-${id}` : undefined}
+					enterKeyHint={phone ? undefined : "go"}
 					value={draft}
 					onChange={(event) => {
 						const value = event.currentTarget.value;
 						local.setState((s) => ({ sessionDrafts: { ...s.sessionDrafts, [id]: value } }));
+						if (error) setError(undefined);
+					}}
+					onKeyDown={(event) => {
+						// As the chat's composer: on a computer Enter starts and Shift+Enter is a new line; on a phone (no Shift) Enter is
+						// a new line and the arrow starts. Never while a word is composed (Safari's confirming Enter has keyCode 229 and
+						// isComposing false), and never an empty task by Enter: a stray key would make a branch and a chat.
+						if (event.key !== "Enter" || event.shiftKey || phone) return;
+						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+						event.preventDefault();
+						if (!starting && draft.trim() !== "") void start();
 					}}
 				/>
-				<button type="button" className="primary session-start" disabled={starting} onClick={() => void startSession(project, draft)}>
-					{starting ? "Starting…" : "Start"}
+				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
+				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : "Start a session"} disabled={starting} aria-busy={starting || undefined} onClick={() => void start()}>
+					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+						<path d="M10 16V4.5M5 9l5-5 5 5" />
+					</svg>
 				</button>
 			</div>
+			{error && (
+				<p id={`session-error-${id}`} className="project-error" role="alert">
+					The session didn't start: {error}
+				</p>
+			)}
+			{sessions.length ? (
+				<ul className="session-list" aria-label={`Coding sessions in ${project.name}`}>
+					{shown.map((session) => {
+						const title = session.title || "Untitled session";
+						// An untitled one's branch, where the title can't tell it apart: under its title (a phone's row: in its place).
+						const branchUnder = !session.title;
+						const when = ago(session.updatedAt, now);
+						return (
+							<li key={session.conversationId} className="session-item">
+								{/* The row opens the session's chat; its PR is a link of its own over it, to GitHub (not inside it: a link
+								    can't hold another). The row keeps the PR's place, so its title and age line up either way. */}
+								<a
+									className="session-row"
+									href={sessionHash(session.conversationId)}
+									title={`${title}: ${session.branch}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`}
+									aria-label={`${title}, branch ${session.branch}${session.pr ? "" : ", no PR yet"}, ${when}`}
+								>
+									<span className="session-text">
+										{/* An untitled one: on a phone, whose row is one line, its branch is its title. */}
+										<span className="session-title">
+											{session.title ? (
+												title
+											) : (
+												<>
+													<span className="session-untitled">{title}</span>
+													{/* Every session's branch starts pi/: a phone's one line keeps its room for the rest. */}
+													<span className="session-title-branch mono">{session.branch.replace(/^pi\//, "")}</span>
+												</>
+											)}
+										</span>
+										{branchUnder && <span className="session-branch mono">{session.branch}</span>}
+									</span>
+									<span className="session-when">{when}</span>
+								</a>
+								<SessionPr repo={project.repo} pr={session.pr} state={session.prState} />
+							</li>
+						);
+					})}
+				</ul>
+			) : full !== undefined ? (
+				<p className="project-hint">No sessions yet. Each piece of work gets one: its own chat and branch, then its pull request.</p>
+			) : !failed ? (
+				<p className="project-hint">Listing the sessions…</p>
+			) : null}
+			{ordered.length > limit && (
+				<TextButton className="session-more" aria-expanded={all} onClick={() => setAll((was) => !was)}>
+					{all ? "Show fewer" : "Show all"}
+				</TextButton>
+			)}
+			{/* The full list failed: only /projects' latest ones stand in, or (a failed refresh) the list as last loaded. */}
+			{failed && (
+				<p className="project-hint session-list-error">
+					{full !== undefined ? "Couldn't refresh the sessions: this is the list as last loaded. " : sessions.length ? `Couldn't list every session, so these are the latest ${sessions.length}. ` : "Couldn't list the sessions. "}
+					<TextButton onClick={retry}>Retry</TextButton>
+				</p>
+			)}
 		</>
 	);
 }
 
 /* ---------- Instructions ---------- */
 
-/** The user's instructions, read, with Edit; editing, the field with Save and Cancel. */
-function Instructions({ project }: { project: Project }) {
+/**
+ * The user's instructions, read, with Edit; editing, the field with Save and Cancel. On a phone a row that unfolds in
+ * place, as Files and the notes are (`unfolded`), saying whether there are any; editing keeps it open.
+ */
+function Instructions({ project, unfolded, onFold }: { project: Project; unfolded: boolean; onFold: () => void }) {
 	const { id } = project;
 	const saved = project.instructions ?? "";
 	const session = useLocal((s) => s.editing[id]);
@@ -313,9 +454,11 @@ function Instructions({ project }: { project: Project }) {
 		focus.current = false;
 	}, [session]);
 	const hint = <p className="project-hint">{project.kind === "github" ? "Sent with every turn of its coding sessions" : "Sent with every turn while the project is open"}</p>;
+	const toggle = <FoldToggle open={unfolded || session !== undefined} disabled={session !== undefined} title="Instructions" summary={saved ? "" : "none yet"} controls="project-instructions-body" onToggle={onFold} />;
 	if (session === undefined) {
 		return (
 			<>
+				{toggle}
 				<CardHead title="Instructions">
 					{/* Adding is a + (the app's add actions are), editing what is there the word Edit. */}
 					{saved ? (
@@ -343,56 +486,71 @@ function Instructions({ project }: { project: Project }) {
 						</button>
 					)}
 				</CardHead>
-				{saved ? <p className="project-instructions-text">{saved}</p> : <p className="project-hint">None yet: how the agent should work in this project.</p>}
-				{hint}
+				<div className="project-card-body" id="project-instructions-body">
+					{saved ? <p className="project-instructions-text">{saved}</p> : <p className="project-hint">None yet: how the agent should work in this project.</p>}
+					{hint}
+					{/* On a phone the row's head is the toggle: its Add or Edit is here, under what it changes. */}
+					<TextButton
+						className="project-phone-edit"
+						onClick={() => {
+							focus.current = true;
+							startEdit(id);
+						}}
+					>
+						{saved ? "Edit" : "Add instructions"}
+					</TextButton>
+				</div>
 			</>
 		);
 	}
 	const value = draft ?? saved;
 	return (
 		<>
+			{toggle}
 			<CardHead title="Instructions" />
-			<textarea
-				ref={field}
-				className="project-instructions"
-				id={`project-instructions-${id}`}
-				data-id={id}
-				rows={5}
-				maxLength={limit ?? 4000}
-				placeholder="How the agent should work in this project"
-				aria-label={`Instructions for ${project.name}`}
-				value={value}
-				onChange={(event) => {
-					// The draft is what the editor holds while it is open, even typed back to the listed text: a Save that ends
-					// then compares with it, never with a list refreshed meanwhile.
-					const typed = event.currentTarget.value;
-					local.setState((s) => ({ drafts: { ...s.drafts, [id]: typed } }));
-				}}
-				onKeyDown={(event) => event.key === "Escape" && endEdit(id)}
-			/>
-			<div className="project-edit-actions">
-				<ProjectButton
-					className="primary project-save"
-					// Only Save follows the text saved elsewhere while this is typed.
-					disabled={value === saved}
-					run={async () => {
-						const sent = field.current?.value ?? value;
-						// Kept as the draft while it saves (none when the listed text changed under it), so what was sent is known.
-						local.setState((s) => ({ drafts: { ...s.drafts, [id]: sent } }));
-						await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: sent }) });
-						// Typed on while it saved, or Cancel then Edit: that editing is left as it is, its draft kept (Save follows it once listed).
-						endSaved(id, session, sent, listedProjects()?.list.find((p) => p.id === id)?.instructions ?? "");
-						// Shown as saved now, before the list comes back with it.
-						queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === id ? { ...p, instructions: sent } : p)) });
+			<div className="project-card-body" id="project-instructions-body">
+				<textarea
+					ref={field}
+					className="project-instructions"
+					id={`project-instructions-${id}`}
+					data-id={id}
+					rows={5}
+					maxLength={limit ?? 4000}
+					placeholder="How the agent should work in this project"
+					aria-label={`Instructions for ${project.name}`}
+					value={value}
+					onChange={(event) => {
+						// The draft is what the editor holds while it is open, even typed back to the listed text: a Save that ends
+						// then compares with it, never with a list refreshed meanwhile.
+						const typed = event.currentTarget.value;
+						local.setState((s) => ({ drafts: { ...s.drafts, [id]: typed } }));
 					}}
-				>
-					Save
-				</ProjectButton>
-				<button type="button" onClick={() => endEdit(id)}>
-					Cancel
-				</button>
+					onKeyDown={(event) => event.key === "Escape" && endEdit(id)}
+				/>
+				<div className="project-edit-actions">
+					<ProjectButton
+						className="primary project-save"
+						// Only Save follows the text saved elsewhere while this is typed.
+						disabled={value === saved}
+						run={async () => {
+							const sent = field.current?.value ?? value;
+							// Kept as the draft while it saves (none when the listed text changed under it), so what was sent is known.
+							local.setState((s) => ({ drafts: { ...s.drafts, [id]: sent } }));
+							await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: sent }) });
+							// Typed on while it saved, or Cancel then Edit: that editing is left as it is, its draft kept (Save follows it once listed).
+							endSaved(id, session, sent, listedProjects()?.list.find((p) => p.id === id)?.instructions ?? "");
+							// Shown as saved now, before the list comes back with it.
+							queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === id ? { ...p, instructions: sent } : p)) });
+						}}
+					>
+						Save
+					</ProjectButton>
+					<button type="button" onClick={() => endEdit(id)}>
+						Cancel
+					</button>
+				</div>
+				{hint}
 			</div>
-			{hint}
 		</>
 	);
 }
@@ -429,14 +587,14 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	const room = limits?.folderBytes ? ` of ${limitLabel(limits.folderBytes)}` : "";
 	return (
 		<>
-			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} onToggle={onFold} />
+			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} controls="project-files-body" onToggle={onFold} />
 			<CardHead title="Files">
 				{/* Adding files is a + (the app's add actions are). */}
 				<button type="button" className="icon-button project-card-add" aria-label={`Upload files to ${project.name}`} title="Upload files" onClick={() => pickProjectFiles(id)}>
 					<Icon path={PLUS_ICON} />
 				</button>
 			</CardHead>
-			<div className="project-card-body">
+			<div className="project-card-body" id="project-files-body">
 				{!listed ? (
 					<p className="project-hint">Loading files…</p>
 				) : listed.error !== undefined ? (
@@ -493,7 +651,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 					</ul>
 				)}
 				<div className="project-card-foot">
-					<span className="">{`${plural(count, "file")} · ${sizeLabel(bytes)}${room}`}</span>
+					<span>{`${plural(count, "file")} · ${sizeLabel(bytes)}${room}`}</span>
 					{/* Only with something to restore (an error listing it too, to say so). */}
 					{trashed && !(Array.isArray(trashed) && !trashed.length) && <TextButton onClick={openProjectTrash}>{Array.isArray(trashed) ? `Recently deleted (${trashed.length})` : "Recently deleted"}</TextButton>}
 				</div>
@@ -511,9 +669,9 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 	const summary = repo ? repoState(repo)[1] : openCount(ghProject?.prs) || "no open PRs";
 	return (
 		<>
-			<FoldToggle open={open} title="Repository" summary={summary} onToggle={onFold} />
+			<FoldToggle open={open} title="Repository" summary={summary} controls="project-files-body" onToggle={onFold} />
 			<CardHead title="Repository" />
-			<div className="project-card-body">
+			<div className="project-card-body" id="project-files-body">
 				<p className="project-note">
 					{!context
 						? "Context is fetched when its first session starts."
@@ -548,18 +706,24 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	const updated = project.notesUpdatedAt ? `updated ${ago(project.notesUpdatedAt, now)}` : "";
 	const text = useRef<HTMLDivElement>(null);
 	const [cut, setCut] = useState(true);
-	// Show all only where something is cut (measured once drawn; a folded card measures when it unfolds).
+	// Show all only where something is cut: measured once drawn, and again whenever the box's size changes (a folded
+	// card unfolding, a phone's page widened into a computer's, the text wrapping anew).
 	useLayoutEffect(() => {
 		const el = text.current;
-		if (el && !all) setCut(el.scrollHeight > el.clientHeight + 1);
+		if (!el || all) return;
+		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
 	}, [notes, all, unfolded]);
 	return (
 		<>
-			<FoldToggle open={unfolded} title="Agent's notes" summary={updated ? updated.replace("updated ", "") : notes ? "" : "none yet"} onToggle={onFold} />
+			<FoldToggle open={unfolded} title="Agent's notes" summary={updated ? updated.replace("updated ", "") : notes ? "" : "none yet"} controls="project-notes-body" onToggle={onFold} />
 			<CardHead title="Agent's notes">
 				<span className="project-hint">{updated}</span>
 			</CardHead>
-			<div className="project-card-body">
+			<div className="project-card-body" id="project-notes-body">
 				{!notes ? (
 					<p className="project-hint">The agent keeps notes here as it works.</p>
 				) : (
