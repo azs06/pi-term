@@ -3,7 +3,7 @@ import type { GitHubApp } from "../github/app.ts";
 import { repoKey } from "../github/branches.ts";
 import { deleteFile, listTrash, putFile, readFile, restoreFile } from "./files.ts";
 import { fetchRepo, GitHubFailed, listInstallationRepos } from "./github.ts";
-import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView } from "./projects.ts";
+import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView } from "./projects.ts";
 
 /**
  * The app's `/projects` routes (README "Projects", HTTP API). The AgentDO owns what they need (`deps`): the storage,
@@ -87,7 +87,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 				open: projects.openId() ?? null,
 				github: github !== undefined,
 				folders: bucket !== undefined,
-				limits: { instructions: MAX_PROJECT_INSTRUCTIONS, fileBytes: projectLimits.fileBytes, folderBytes: projectLimits.folderBytes, folderFiles: projectLimits.folderFiles },
+				limits: { instructions: MAX_PROJECT_INSTRUCTIONS, notes: MAX_PROJECT_NOTES, fileBytes: projectLimits.fileBytes, folderBytes: projectLimits.folderBytes, folderFiles: projectLimits.folderFiles },
 			});
 		}
 		if (request.method !== "POST") return fail("Use GET or POST here.", 405);
@@ -145,6 +145,12 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			if (typeof body.instructions !== "string") return fail("instructions must be text.");
 			if (body.instructions.length > MAX_PROJECT_INSTRUCTIONS) return fail(`Instructions are at most ${MAX_PROJECT_INSTRUCTIONS.toLocaleString("en-US")} characters.`);
 			change.instructions = body.instructions;
+		}
+		// The agent's notes, corrected by the user (what the agent reads every turn from then on, as if it wrote them).
+		if (body.notes !== undefined) {
+			if (typeof body.notes !== "string") return fail("notes must be text.");
+			if (body.notes.length > MAX_PROJECT_NOTES) return fail(`Notes are at most ${MAX_PROJECT_NOTES.toLocaleString("en-US")} characters.`);
+			projects.setNotes(project.id, body.notes.trim());
 		}
 		return Response.json({ project: await view(projects.update(project.id, change)!) });
 	}

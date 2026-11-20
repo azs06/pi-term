@@ -1577,6 +1577,11 @@ a.side-row.session-link[aria-current="page"] {
 .project-card .project-more {
 	margin: 2px 0 4px 6px;
 }
+/* The agent's notes being corrected: a field tall enough to read them in, in the reading face's measure. */
+textarea.project-notes-field {
+	min-height: 280px;
+	max-width: var(--measure-prose);
+}
 /* The agent's notes (a project's, an agent's) and an agent's brief, read as a reply is, cut when long (Show all). */
 .project-notes,
 .agent-markdown {

@@ -46,7 +46,7 @@ export type Project = {
 	sessions?: Session[];
 };
 
-export type Limits = { instructions?: number; fileBytes?: number; folderBytes?: number; folderFiles?: number };
+export type Limits = { instructions?: number; notes?: number; fileBytes?: number; folderBytes?: number; folderFiles?: number };
 
 /**
  * GET /projects as the region keeps it: `available` false when the server has none (an older deploy), with when that

@@ -268,6 +268,12 @@ describe("projects: the main chat", () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("projects-section"));
 		const project = await addFolder(stub, "Taxes");
 		await api(stub, `/projects/${project.id}`, { method: "PUT", json: { instructions: "Formal tone, please." } });
+		// The user corrects the agent's notes from the page: the agent reads them as its own.
+		const edited = await api(stub, `/projects/${project.id}`, { method: "PUT", json: { notes: "  PR #126 merged.  " } });
+		expect(((await edited.json()) as { project: View }).project.notes).toBe("PR #126 merged.");
+		expect((await api(stub, `/projects/${project.id}`, { method: "PUT", json: { notes: 5 } })).status).toBe(400);
+		expect((await api(stub, `/projects/${project.id}`, { method: "PUT", json: { notes: "x".repeat(8_001) } })).status).toBe(400);
+		await api(stub, `/projects/${project.id}`, { method: "PUT", json: { notes: "" } });
 		const opened = await api(stub, `/projects/${project.id}/open`, { method: "POST" });
 		expect(((await opened.json()) as { open: string }).open).toBe(project.id);
 		expect(await run(stub, (_instance, state) => state.storage.kv.get("project-open"))).toBe(project.id);
