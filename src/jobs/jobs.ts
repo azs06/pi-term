@@ -116,6 +116,11 @@ export type JobsDeps = {
 	readonly kv: SyncKvStorage;
 	readonly harness: () => Harness;
 	readonly root: () => Conversation;
+	/**
+	 * A plain job's run ended (reported, quiet, failed, or pausing the job), for the activity Today shows
+	 * (src/activity/activity.ts); `id` is the run's, so a retry records it once. An agent's ticks aren't: they are its chat's.
+	 */
+	readonly ran?: (job: Job, run: { readonly id: string; readonly outcome: "reported" | "quiet" | "failed" | "paused"; readonly text: string }) => void;
 	/** The agent a job's conversation runs with: model and extensions for its machine. */
 	readonly agentFor: (job: Job) => AgentChange;
 	/** A job's conversation was reset for a run: what an earlier run read is gone from it. */
@@ -593,8 +598,10 @@ export class Jobs {
 	private async failed(job: Job, why: string, cost: number, outcome: Outcome = "failed"): Promise<void> {
 		const failures = job.failures + 1;
 		const last = { at: this.now(), outcome, cost, text: why };
+		const run = `${job.id}:${job.runs}`;
 		if (failures < MAX_FAILURES) {
 			this.put({ ...job, failures, last });
+			if (job.agentId === undefined) this.deps.ran?.(job, { id: run, outcome: "failed", text: why });
 			return;
 		}
 		// An agent's: the agent is paused for it, with a line in its own chat, not the main chat (resuming it resumes these).
@@ -604,6 +611,7 @@ export class Jobs {
 			return;
 		}
 		this.put({ ...job, failures, last, status: "paused", pausedReason: why });
+		this.deps.ran?.(job, { id: run, outcome: "paused", text: `Paused after ${MAX_FAILURES} runs in a row went wrong (last: ${why}).` });
 		await this.post(job, `Paused after ${MAX_FAILURES} runs in a row went wrong (last: ${why}). Resume it once that is fixed.`, `pause:${job.id}:${job.runs}`);
 	}
 
@@ -951,6 +959,7 @@ export class Jobs {
 				lastCheckAt: this.now(),
 				last: { at: this.now(), outcome: mine.notify ? "reported" : "quiet", cost, text: mine.message },
 			});
+			if (job.agentId === undefined) this.deps.ran?.(job, { id: run.requestId, outcome: mine.notify ? "reported" : "quiet", text: mine.message });
 			if (mine.notify) await this.post(job, mine.message, `report:${run.requestId}`);
 		}
 		if (this.deps.kv.get<ActiveRun>(runKey(run.jobId))?.requestId === run.requestId) {

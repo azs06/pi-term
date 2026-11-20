@@ -384,6 +384,9 @@ export function transcript(state) {
 		// How the user answered Main's proposal for an agent (src/agent-do.ts tellMain): pi-term's line, as a notice.
 		else if (entry.kind === "pt.agent-answer") items.push({ kind: "notice", id: entry.id, text: entry.data?.text ?? "" });
 		else if (entry.kind === "pt.capture") items.push({ kind: "capture", id: entry.id, text: entry.data?.text ?? "", at: entry.data?.at });
+		// GitHub's news is Today's (its Recent and Needs attention): Main's chat shows the conversation, not a feed. A
+		// coding session's own (its CI, its reviews) stays in its chat.
+		else if (entry.kind === "pt.github-event" && main) continue;
 		else if (entry.kind === "pt.github-event")
 			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 		// A notice from an integration (src/plugins/types.ts): other people's words, folded like a GitHub card.

@@ -130,7 +130,7 @@ type GitHubLender = {
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
 /** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
-/** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then a card in the chat. */
+/** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then its news recorded (Today; a session's chat). */
 type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
 
 /** Empty SQLite-backed object that tests use to open storage inside a real DO. */
@@ -140,7 +140,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/deploys", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/main"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/deploys", "/activity", "/branch-rules", "/push", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/main"]);
 
 /**
  * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths

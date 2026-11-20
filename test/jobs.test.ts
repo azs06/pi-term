@@ -255,6 +255,12 @@ describe("scheduled jobs", () => {
 		expect(input).toContain("changed since the last check");
 		expect(input).toContain("Your last report");
 		expect(await reports(stub)).toHaveLength(1);
+		// Today's activity has each run that ran: the report and the quiet one (the gated-off run made no run).
+		const activity = (await call(stub, "/activity")).body as { events: { kind: string; outcome: string; jobId?: string; text: string }[] };
+		expect(activity.events.map((event) => [event.kind, event.outcome, event.jobId, event.text])).toEqual([
+			["job", "quiet", id, "Same status."],
+			["job", "reported", id, "All green."],
+		]);
 	}, 60_000); // three job runs, each allowed PATIENCE_MS
 
 	it("keeps keep-alive working while a job's alarm is set far ahead", async () => {
@@ -304,6 +310,10 @@ describe("scheduled jobs", () => {
 		}
 		expect(await job(stub, id)).toMatchObject({ status: "paused", failures: 3, last: { outcome: "no-report" } });
 		expect((await reports(stub)).at(-1)?.text).toContain("Paused after 3 runs");
+		// Today: two failures and the pause in Recent, and the paused job under Needs attention until it is resumed.
+		const activity = (await call(stub, "/activity")).body as { events: { outcome: string }[]; attention: { kind: string; jobId?: string; text: string }[] };
+		expect(activity.events.map((event) => event.outcome)).toEqual(["paused", "failed", "failed"]);
+		expect(activity.attention).toEqual([expect.objectContaining({ kind: "job", jobId: id, text: expect.stringContaining("Paused after 3 runs") })]);
 		expect((await call(stub, `/jobs/${id}/run`, { method: "POST" })).status).toBe(400); // resume it first
 	});
 

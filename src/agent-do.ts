@@ -104,7 +104,7 @@ import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
-import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
+import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, MAX_FAILURES, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
 import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
@@ -139,6 +139,8 @@ import { fetchRepoContext } from "./projects/github.ts";
 import { type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
+import { Activity, noticeOutcome } from "./activity/activity.ts";
+import { activityExtension } from "./activity/extension.ts";
 import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
 import {
 	baseAfterSyncDown,
@@ -895,6 +897,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly projects: Projects;
 	/** Coding sessions' records: project, repo, branch, PR (src/sessions/, docs/coding-sessions.md). */
 	private readonly sessions: Sessions;
+	/** What happened to the agent's PRs and jobs, for Today and Main's `activity` tool (src/activity/activity.ts). */
+	private readonly activity: Activity;
 	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection it was prepared on. */
 	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: Promise<string | undefined> }>();
 	/** A folder project's sync with the cloud machine in progress: they run one at a time (src/projects/sync.ts). */
@@ -990,6 +994,7 @@ export class AgentDO extends DurableObject<Env> {
 			agentFor: (kind, model, thinkingLevel) => this.agentFor({ model, thinkingLevel, temp: kind === "temp", session: kind === "session" }),
 		});
 		this.sessions = new Sessions(ctx.storage);
+		this.activity = new Activity(ctx.storage);
 		this.conversations.changed = () => {
 			this.clients.broadcastConversations();
 			this.clients.broadcastSummaries();
@@ -1456,6 +1461,8 @@ export class AgentDO extends DurableObject<Env> {
 				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				...(deployStatusTools === undefined ? [] : [deployStatusTools]),
+				// What happened to its PRs and jobs (Today's activity): Main's chat no longer gets a card for each.
+				activityExtension({ activity: () => this.activity, timeZone: () => timeZone }),
 				helperTools,
 				advisorTools,
 				...(reviewTools === undefined ? [] : [reviewTools]),
@@ -1767,6 +1774,11 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				harness: () => this.harness,
 				root: () => this.root,
+				// Each plain job's run, for Today's Recent and Needs attention (a report still goes into Main's chat too).
+				ran: (job, run) => {
+					const title = run.outcome === "reported" ? `${job.title}: reported` : run.outcome === "quiet" ? `${job.title}: nothing new` : run.outcome === "paused" ? `${job.title}: paused` : `${job.title}: failed`;
+					if (this.activity.record({ id: `job:${run.id}`, kind: "job", outcome: run.outcome, title, text: run.text.slice(0, 4_000), jobId: job.id })) this.clients.broadcastActivity();
+				},
 				agentFor: jobAgent,
 				// A plain job's run starts from nothing (its conversation is reset), so a scout's chat an earlier run read
 				// (`reading`) doesn't mark this one. One an integration's watch wakes holds other people's words every run: kept.
@@ -2060,6 +2072,11 @@ export class AgentDO extends DurableObject<Env> {
 			if (request.method === "GET" && url.pathname === "/usage") {
 				const days = Number(url.searchParams.get("days") ?? 30);
 				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
+			}
+			// What happened to the agent's PRs and jobs (Today's Recent), and what of it still needs the user (Needs attention).
+			if (request.method === "GET" && url.pathname === "/activity") {
+				const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
+				return Response.json({ events: this.activity.list({ since: Date.now() - days * 86_400_000 }), attention: this.attention(), timeZone: this.reminders.timeZone });
 			}
 			// Where pi-term's deploys stand (Settings' Deployment section); `configured: false` without the App or DEPLOY_REPO.
 			if (request.method === "GET" && url.pathname === "/deploys") {
@@ -3584,14 +3601,18 @@ export class AgentDO extends DurableObject<Env> {
 		this.branches.pushed(repo, branches.filter((branch) => typeof branch === "string" && branch !== "" && branch.length <= 255));
 	}
 
-	/** Whether a webhook delivery's branch is the agent's: an old pi/ one, one it pushed, or the head of a PR it opened. */
+	/**
+	 * Whether a webhook delivery's branch is the agent's: one it pushed through PiTerm, the head of a PR it opened, or a
+	 * coding session's. A `pi/` name alone isn't: anyone (another tool on the user's machine) may push one.
+	 */
 	async agentBranch(repo: string, branch: string): Promise<boolean> {
 		// A coding session's branch is its work too, an existing one it was started on included (docs/coding-sessions.md §5).
-		return branch.startsWith("pi/") || this.branches.pushedBranch(repo, branch) || this.prs.hasHead(repo, branch) || this.sessions.byBranch(repo, branch) !== undefined;
+		return this.branches.pushedBranch(repo, branch) || this.prs.hasHead(repo, branch) || this.sessions.byBranch(repo, branch) !== undefined;
 	}
 
 	/**
-	 * A signed webhook delivery about the agent's work (src/github/webhook.ts), as a card in the main chat. A CI pass is
+	 * A signed webhook delivery about the agent's work (src/github/webhook.ts): recorded in the activity Today shows, and a
+	 * card in its coding session's chat when it is a session's (none in Main's: it reads them with `activity`). A CI pass is
 	 * news only after a failure of the same check on the same branch; the delivery id keeps a redelivery from posting twice.
 	 */
 	async githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> {
@@ -3608,18 +3629,25 @@ export class AgentDO extends DurableObject<Env> {
 		if (notice.closed) {
 			for (const [key] of kv.list({ prefix: `${GITHUB_CI_PREFIX}${notice.repo}|${notice.branch}|` })) kv.delete(key);
 		}
-		const data: GitHubEventData = { repo: notice.repo, title: notice.title, text: notice.text, url: notice.url, at: Date.now() };
-		const entry = { type: "write" as const, entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` };
-		// A coding session's branch or PR (docs/coding-sessions.md §5): its news goes into the session, and Main hears only
-		// that its PR was merged or closed.
+		const event = noticeOutcome(notice);
 		const record = this.sessions.byBranch(notice.repo, notice.branch) ?? (notice.pr === undefined ? undefined : this.sessions.byPr(notice.repo, notice.pr.number));
+		// Recorded for Today (its Recent, its Needs attention) and Main's `activity` tool, a session's news too.
+		if (event !== undefined) {
+			const added = this.activity.record({ id: `github:${deliveryId}`, ...event, title: notice.title, text: notice.text, url: notice.url, repo: notice.repo, branch: notice.branch, ...(notice.pr === undefined ? {} : { pr: notice.pr.number }), ...(record === undefined ? {} : { session: record.conversationId }) });
+			if (added) this.clients.broadcastActivity();
+		}
+		const data: GitHubEventData = { repo: notice.repo, title: notice.title, text: notice.text, url: notice.url, at: Date.now(), ...(event === undefined ? {} : { event: event.outcome }) };
+		const entry = { type: "write" as const, entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` };
+		// A coding session's branch or PR (docs/coding-sessions.md §5): its news goes into the session's chat. Main's chat
+		// gets none of it any more (a card each buried the conversation): it is Today's, and Main reads it with `activity`.
 		const session = record === undefined ? undefined : await this.harness.conversation(record.conversationId as unknown as ConversationId, context);
 		if (session !== undefined) {
 			await session.submit(entry, context);
 			this.conversations.touch(record!.conversationId);
-			if (!notice.closed) return;
+			return;
 		}
-		await this.root.submit(entry, context);
+		// Not a session's: what needs the user (CI failing, changes asked for) is still pushed, with no card; it opens Today.
+		if (event?.outcome === "failed" || event?.outcome === "changes_requested") await this.notify({ title: notice.title, body: notice.text, tag: `github-${deliveryId}`, url: "/#today" });
 	}
 
 	/** Mint (`POST {runnerId}`), list (`GET`), or revoke (`DELETE ?runner=`) runner credentials. */
@@ -5509,6 +5537,27 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
+	/**
+	 * What needs the user now, from the state of things rather than from news (so it clears when they are fixed): an
+	 * open PR of the agent's with checks failing or changes asked for, and a job that paused itself after its runs went
+	 * wrong. Each PR or job once, however many checks fail on it.
+	 */
+	private attention(): { kind: "pr" | "job"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number }[] {
+		const prs = this.prs
+			.list()
+			.filter((pr) => pr.state === "open" && (pr.failing.length > 0 || pr.review === "changes_requested"))
+			.map((pr) => {
+				const session = this.sessions.byPr(pr.repo, pr.number) ?? this.sessions.byBranch(pr.repo, pr.head);
+				const why = [pr.failing.length > 0 ? `${pr.failing.length === 1 ? "a check is" : `${pr.failing.length} checks are`} failing` : "", pr.review === "changes_requested" ? "changes were requested" : ""].filter(Boolean).join(", and ");
+				return { kind: "pr" as const, id: `pr:${pr.repo}#${pr.number}`, title: `#${pr.number} ${pr.title}`, text: why.charAt(0).toUpperCase() + why.slice(1), url: pr.url, repo: pr.repo, pr: pr.number, ...(session === undefined ? {} : { session: session.conversationId }), at: pr.updatedAt };
+			});
+		const jobs = this.jobs
+			.plain()
+			.filter((job) => job.status === "paused" && job.failures >= MAX_FAILURES)
+			.map((job) => ({ kind: "job" as const, id: `job:${job.id}`, title: job.title, text: `Paused after ${MAX_FAILURES} runs in a row went wrong${job.pausedReason ? ` (last: ${job.pausedReason})` : ""}.`, jobId: job.id, at: job.last?.at ?? job.createdAt }));
+		return [...prs, ...jobs].sort((a, b) => b.at - a.at);
+	}
+
 	/** The tracked pull request a session opened, if pi-term still tracks it (src/github/prs.ts). */
 	private sessionPr(session: SessionRecord) {
 		return session.pr === undefined ? undefined : this.prs.list().find((pr) => pr.repo.toLowerCase() === session.repo.toLowerCase() && pr.number === session.pr);
@@ -6710,7 +6759,9 @@ export class AgentDO extends DurableObject<Env> {
 				if (text) this.lastAnswer.set(conversationId, text);
 			} else if (event.type === "entry_appended" && (event.entry.kind === JOB_REPORT_KIND || event.entry.kind === GITHUB_EVENT_KIND || event.entry.kind === PLUGIN_EVENT_KIND || (event.entry.kind === REMINDER_KIND && main))) {
 				// A thread's reminder is pushed where it is fired (Reminders' `delivered`), by push alone: Telegram is the main chat's.
-				const data = (event.entry.data ?? {}) as { title?: string; text?: string; source?: string };
+				const data = (event.entry.data ?? {}) as { title?: string; text?: string; source?: string; event?: string };
+				// A PR merged or closed, or CI passing again: news for Today, not a reason to buzz the phone.
+				if (event.entry.kind === GITHUB_EVENT_KIND && (data.event === "merged" || data.event === "closed" || data.event === "passed")) continue;
 				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === PLUGIN_EVENT_KIND ? (data.source ?? "Integration") : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
 			} else if (event.type === "run_end") {

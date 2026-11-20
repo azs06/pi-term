@@ -645,7 +645,7 @@ describe("Main's coding_session for a repo that isn't a project yet", () => {
 });
 
 describe("GitHub news of a session", () => {
-	it("goes into the session; Main hears only that its PR was merged or closed", async () => {
+	it("goes into the session's chat, none into Main's, and all of it into the activity", async () => {
 		const stub = agent("sessions-github");
 		const project = await addRepo(stub);
 		faux.setResponses([fauxAssistantMessage("ok")]);
@@ -659,6 +659,16 @@ describe("GitHub news of a session", () => {
 		});
 		const titles = (entries: { kind: string; data?: unknown }[]) => entries.filter((entry) => entry.kind === "pt.github-event").map((entry) => (entry.data as { title: string }).title);
 		expect(titles(await entriesOf(stub, id))).toEqual(["CI failed", "PR #7 merged"]);
-		expect(titles(await entriesOf(stub, 1))).toEqual(["PR #7 merged", "CI failed elsewhere"]);
+		// Main's chat gets no card: Today has them (GET /activity), and Main reads them with its activity tool.
+		expect(titles(await entriesOf(stub, 1))).toEqual([]);
+		const activity = (await call(stub, "/activity")).body as { events: { id: string; kind: string; outcome: string; session?: number; pr?: number }[] };
+		expect(activity.events.map((event) => [event.id, event.kind, event.outcome, event.session ?? null])).toEqual([
+			["github:d3", "ci", "failed", null],
+			["github:d2", "pr", "merged", id],
+			["github:d1", "ci", "failed", id],
+		]);
+		// A redelivery is recorded once.
+		await inside(stub, (instance) => instance.githubNotice({ repo: "me/app", branch: "pi/drawer", title: "PR #7 merged", text: "merged", url: "u", closed: true, merged: true, pr: { number: 7 } }, "d2"));
+		expect(((await call(stub, "/activity")).body as { events: unknown[] }).events).toHaveLength(3);
 	});
 });

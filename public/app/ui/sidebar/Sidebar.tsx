@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useRef } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { activityQuery } from "../../store/activity.ts";
 import { useApp, useConv, useShallow, useTab } from "../../store/hooks.ts";
 import { closeDrawer, setAgentsOpen, setSidebar } from "../../store/persist.ts";
 import { goTo, showTab } from "../../store/route.ts";
@@ -122,6 +124,20 @@ function Agents() {
 }
 
 /** Each view's row in the sidebar's list (the chat's is Main's row), marked while it is on screen. */
+/**
+ * Beside Today: how many things need the user (a PR's checks failing or changes asked for, a job that paused itself),
+ * each PR or job once; none, nothing. A merge or a report never counts.
+ */
+function TodayCount() {
+	const { data } = useQuery(activityQuery);
+	const count = data?.attention.length ?? 0;
+	return (
+		<span id="today-count" className={count ? "nav-hint nav-attention" : "nav-hint"} aria-label={count ? `${count} need${count === 1 ? "s" : ""} attention` : undefined}>
+			{count ? String(count) : ""}
+		</span>
+	);
+}
+
 function Views() {
 	const tab = useTab();
 	const row = (name: Exclude<Tab, "agent" | "project" | "settings" | "agent-page">) => ({
@@ -136,7 +152,7 @@ function Views() {
 	return (
 		<nav className="sidebar-nav" aria-label="Views">
 			<button type="button" className="nav-row" {...row("today")}>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5" /></svg><span>Today</span>
+				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5" /></svg><span>Today</span><TodayCount />
 			</button>
 			<button type="button" className="nav-row" {...row("files")}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 3.5v11h5M4 8h5M10.5 6h5.5v4h-5.5zM10.5 12.5h5.5v4h-5.5z" /></svg><span>Files</span>

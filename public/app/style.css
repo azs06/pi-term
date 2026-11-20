@@ -5866,6 +5866,83 @@ button.primary.danger {
 .today-side-note p {
 	margin: 0 0 12px;
 }
+/*
+ * Today's Needs attention (at its top, only while anything does) and Recent (after the schedule): rows as the schedule's,
+ * the outcome's mark before what happened, where it opens at the far end; a day's merges folded into one line that opens.
+ */
+.today-attention .today-row {
+	border-top-color: color-mix(in srgb, var(--danger) 35%, var(--rule));
+}
+.today-recent-day {
+	margin: 14px 0 2px;
+	font: 600 13px/1.4 var(--body);
+	color: var(--muted);
+}
+.today-event-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.today-event .today-text small {
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+}
+.today-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-height: var(--control-h-row);
+	padding: 0 10px;
+	border-radius: var(--radius);
+	color: var(--muted);
+	font: 500 14px/1 var(--body);
+	text-decoration: none;
+	white-space: nowrap;
+}
+.today-link:hover {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.today-link > .icon {
+	width: 13px;
+	height: 13px;
+}
+.today-fold {
+	border-top: 1px solid var(--rule);
+}
+.today-fold > details > summary {
+	display: grid;
+	grid-template-columns: 76px minmax(0, 1fr);
+	column-gap: 16px;
+	align-items: center;
+	min-height: 44px;
+	padding: 10px 0;
+	cursor: pointer;
+	list-style: none;
+	font: 500 15px/1.4 var(--body);
+}
+.today-fold > details > summary::-webkit-details-marker {
+	display: none;
+}
+.today-fold > details > summary:hover .today-event-title {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.today-fold > details > .today-list {
+	padding-left: 24px;
+}
+@media (max-width: 600px) {
+	.today-fold > details > summary {
+		grid-template-columns: 64px minmax(0, 1fr);
+		column-gap: 10px;
+	}
+	.today-fold > details > .today-list {
+		padding-left: 0;
+	}
+}
+
 /* A job's title opens it (TodayPage.tsx JobDetails): a quiet button, the title's own words, a chevron that turns down
    once open; what opens sits under the row's words, across to its far edge, at the reading measure. */
 .today-open {
@@ -6180,6 +6257,16 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	font: var(--type-hint);
 	color: var(--muted);
 	font-variant-numeric: tabular-nums;
+}
+/* Today's count of what needs the user: a small red pill, as a count of things to fix, not of things to read. */
+.nav-hint.nav-attention {
+	min-width: 20px;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--danger);
+	color: var(--on-danger);
+	font: 600 12px/20px var(--body);
+	text-align: center;
 }
 .sidebar-nav {
 	display: grid;

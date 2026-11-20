@@ -1,11 +1,13 @@
-import { mainLabel } from "../../state.js";
+import { mainLabel, sessionHash } from "../../state.js";
+import { type ActivityEvent, activityQuery, type AttentionItem } from "../../store/activity.ts";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
 import { useNow } from "../../lib/time.ts";
 import { notify } from "../../store/conversation.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { Icon, StatusDot } from "../common/Icon.tsx";
+import { Icon, StatusDot, StatusIcon } from "../common/Icon.tsx";
+import { outcomeTone, recentDays, type RecentRow } from "./recent.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
@@ -276,6 +278,135 @@ function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefin
 }
 
 const PLUS_ICON = "M10 4.5v11M4.5 10h11";
+const OUT_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
+
+/** Where an event or an item opens: its coding session's chat when it has one, else its page on GitHub. */
+function Opens({ session, url, label }: { session?: number; url?: string; label: string }) {
+	if (session !== undefined)
+		return (
+			<a className="today-link" href={sessionHash(session)} aria-label={`Open the session: ${label}`}>
+				Session
+			</a>
+		);
+	if (!url) return null;
+	return (
+		<a className="today-link" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${label}, on GitHub (opens in a new tab)`}>
+			GitHub
+			<Icon path={OUT_ICON} />
+		</a>
+	);
+}
+
+/**
+ * Needs attention, at the top of Today while anything does (src/agent-do.ts attention): an open PR of the agent's with
+ * checks failing or changes asked for, a job that paused itself. Each clears when it is fixed, not when it is read.
+ */
+function NeedsAttention({ items }: { items: readonly AttentionItem[] }) {
+	if (items.length === 0) return null;
+	return (
+		<section className="today-attention" aria-labelledby="today-attention-title">
+			<h2 id="today-attention-title" className="page-sec-head">
+				Needs attention
+			</h2>
+			<ul className="today-list">
+				{items.map((item) => (
+					<li key={item.id} className="today-row today-event">
+						<span className="today-time quiet">
+							<StatusIcon tone={item.kind === "job" || /failing/.test(item.text) ? "fail" : "wait"} />
+						</span>
+						<div className="today-text">
+							<span>
+								<KeepWords text={item.title} />
+							</span>
+							<small>{item.repo ? `${item.repo} · ${item.text}` : item.text}</small>
+						</div>
+						<span className="today-last"></span>
+						<div className="today-actions">
+							{item.kind === "job" && item.jobId ? (
+								<Action label="Resume" name={item.title} icon={RUN_ICON} run={() => api(`/jobs/${item.jobId}/resume`, { method: "POST" })} />
+							) : (
+								<Opens session={item.session} url={item.url} label={item.title} />
+							)}
+						</div>
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
+
+/** One event of Recent: its outcome's mark, the time, what happened, where it opens. */
+function EventRow({ event, zone }: { event: ActivityEvent; zone: string | undefined }) {
+	const tone = outcomeTone(event);
+	return (
+		<li className="today-row today-event">
+			<span className="today-time">{clock(event.at, zone)}</span>
+			<div className="today-text">
+				<span className="today-event-title">
+					{tone ? <StatusIcon tone={tone} /> : <span className="check-icon" aria-hidden="true"></span>}
+					<KeepWords text={event.title} />
+				</span>
+				<small>{event.text}</small>
+			</div>
+			<span className="today-last"></span>
+			<div className="today-actions">
+				<Opens session={event.session} url={event.url} label={event.title} />
+			</div>
+		</li>
+	);
+}
+
+/** A row of Recent: one event, or a day's merges in a repo folded into one line that opens onto them. */
+function RecentLine({ row, zone }: { row: RecentRow; zone: string | undefined }) {
+	if (row.kind === "event") return <EventRow event={row.event} zone={zone} />;
+	return (
+		<li className="today-fold">
+			<details>
+				<summary>
+					<span className="today-time">{clock(row.events[0]!.at, zone)}</span>
+					<span className="today-event-title">
+						<StatusIcon tone="ok" />
+						{row.title}
+					</span>
+				</summary>
+				<ul className="today-list">
+					{row.events.map((event) => (
+						<EventRow key={event.id} event={event} zone={zone} />
+					))}
+				</ul>
+			</details>
+		</li>
+	);
+}
+
+/**
+ * Recent, after the schedule: the last week of what happened to the agent's PRs (merged, closed, CI, reviews) and its
+ * jobs' runs (a quiet one aside), by day, newest first. Main's chat no longer has a card for each: they are here.
+ */
+function Recent({ events, zone, now }: { events: readonly ActivityEvent[]; zone: string | undefined; now: number }) {
+	const days = recentDays(events, zone, now);
+	return (
+		<section className="today-recent" aria-labelledby="today-recent-title">
+			<h2 id="today-recent-title" className="page-sec-head">
+				Recent
+			</h2>
+			{days.length === 0 ? (
+				<p className="today-side-note">What happens to the agent's pull requests and scheduled jobs shows here: merges, CI, reviews, reports.</p>
+			) : (
+				days.map((day) => (
+					<section key={day.label} className="today-day" aria-label={`Recent: ${day.label}`}>
+						<h3 className="today-recent-day">{day.label}</h3>
+						<ul className="today-list">
+							{day.rows.map((row) => (
+								<RecentLine key={row.kind === "event" ? row.event.id : row.key} row={row} zone={zone} />
+							))}
+						</ul>
+					</section>
+				))
+			)}
+		</section>
+	);
+}
 
 /** The header's +: a reminder or a job, each asked of Main in its chat, as the empty list's buttons do. */
 function openAddMenu(at: Rect): void {
@@ -322,6 +453,8 @@ export function TodayPage() {
 	const [next, ...rest] = coming;
 	const failed = data ? [!data.reminders && "reminders", !data.jobs && "scheduled jobs"].filter(Boolean) : [];
 	const allPaused = idle.every((job) => job.status === "paused");
+	// What happened to the agent's PRs and jobs, and what needs the user (GET /activity): asked again on each record.
+	const { data: activity } = useQuery(activityQuery);
 	return (
 		<section id="today" className="page-view today-page" aria-label="Today" hidden={!shown}>
 			{/* The bar names the page; the date is its summary, then Add (Main sets reminders and jobs: it asks there). */}
@@ -334,6 +467,7 @@ export function TodayPage() {
 				// The rail only with notes in it: without any, the column keeps the page's width and the hint sits at its foot.
 				<div className="today-main page-lead" data-notes={queued.length ? "" : undefined}>
 					<div className="today-schedule">
+						<NeedsAttention items={activity?.attention ?? []} />
 						{running.map((job) => (
 							<Running key={job.id} job={job} zone={zone} now={now} />
 						))}
@@ -383,6 +517,7 @@ export function TodayPage() {
 								</ul>
 							</section>
 						)}
+						<Recent events={activity?.events ?? []} zone={zone ?? activity?.timeZone} now={now} />
 					</div>
 					{/* The notes waiting for Main: the column's last section, or a rail beside the schedule on a wide page. */}
 					<section className="today-side" aria-labelledby="today-inbox-title">

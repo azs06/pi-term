@@ -239,7 +239,8 @@ describe("git through the Worker", () => {
 			expect(await listener.agentBranch("me/repo", "feature/login")).toBe(true);
 			expect(await listener.agentBranch("ME/REPO", "feature/login")).toBe(true);
 			expect(await listener.agentBranch("me/repo", "feature/other")).toBe(false);
-			expect(await listener.agentBranch("me/repo", "pi/old")).toBe(true);
+			// A pi/ name alone is not the agent's: another tool may push one.
+			expect(await listener.agentBranch("me/repo", "pi/old")).toBe(false);
 			// A branch GitHub refused (with HTTP 200, as it does) isn't the agent's.
 			expect(await push("feature/taken")).toContain("ng refs/heads/feature/taken");
 			expect(await listener.agentBranch("me/repo", "feature/taken")).toBe(false);
