@@ -5563,9 +5563,10 @@ button.primary.danger {
 	flex-direction: column;
 	gap: 30px;
 }
-/* Room for a rail beside a 760px schedule: the notes waiting for Main move to it, so they show without scrolling. */
-@container today (min-width: 1110px) {
-	.today-main {
+/* Room for a rail beside a 760px schedule (760 + 56 + 300), and notes waiting in it: they move to it, so they show
+   without scrolling. With none, the schedule keeps the page's width and the hint stays at its foot. */
+@container today (min-width: 1116px) {
+	.today-main[data-notes] {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) var(--page-rail);
 		column-gap: var(--page-gap);
@@ -5704,6 +5705,7 @@ button.primary.danger {
 /* A row's title and a confirmation's words wrap at spaces into even lines, never at a word's own hyphen ("check-" over
    "in": common/KeepWords.tsx keeps such a word whole) or a hyphenation point. */
 .today-text > span,
+.today-open-title,
 .confirm-dialog :is(#confirm-title, #confirm-text) {
 	hyphens: none;
 	text-wrap: pretty;
@@ -5730,11 +5732,11 @@ button.primary.danger {
 .today-sub-wide {
 	display: none;
 }
-@container today-list (min-width: 720px) {
+@container today-list (min-width: 820px) {
 	.today-row {
 		/* The actions' column one width on every row (Run now and Pause; Resume, Cancel alone at its end), so the last
-		   runs line up down the list. */
-		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 230px) 152px;
+		   runs line up down the list. From 820px a title keeps 330px or more beside them. */
+		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 190px) 152px;
 	}
 	.today-last {
 		display: block;
@@ -5824,6 +5826,88 @@ button.primary.danger {
 }
 .today-side-note p {
 	margin: 0 0 12px;
+}
+/* A job's title opens it (TodayPage.tsx JobDetails): a quiet button, the title's own words, a chevron that turns down
+   once open; what opens sits under the row's words, across to its far edge, at the reading measure. */
+.today-open {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 4px;
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.today-open:hover > .today-open-title {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.today-open > .icon {
+	width: 14px;
+	height: 14px;
+	align-self: center;
+	color: var(--muted);
+	transition: transform 120ms ease;
+}
+.today-open[aria-expanded="true"] > .icon {
+	transform: rotate(90deg);
+}
+.today-details {
+	grid-column: 2 / -1;
+	display: grid;
+	gap: 12px;
+	margin-top: 10px;
+	padding: 12px 14px;
+	border-left: 2px solid var(--edge);
+	border-radius: 0 var(--radius) var(--radius) 0;
+	/* A tint of the text over the page, so it reads as set apart in either theme (--surface is the page's own in dark). */
+	background: color-mix(in srgb, var(--text) 5%, var(--bg));
+	max-width: var(--measure-prose);
+}
+.today-details h3 {
+	margin: 0 0 4px;
+	font: 500 13px/1.4 var(--body);
+	color: var(--muted);
+}
+.today-details p {
+	margin: 0;
+	font: 400 14.5px/1.55 var(--body);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.today-details p.failed {
+	color: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+	.today-open > .icon {
+		transition: none;
+	}
+}
+/* A phone: the title is a finger's 44px tall to tap, as the actions beside it are. */
+@media (max-width: 600px) {
+	.today-open {
+		min-height: 44px;
+		align-items: center;
+	}
+}
+/* The running block's title opens too: its details across the block, on the graphite's own tint. */
+.today-now > .today-details {
+	flex-basis: 100%;
+	margin-top: 0;
+	border-left-color: var(--side-muted);
+	background: color-mix(in srgb, var(--side-ink) 7%, transparent);
+	color: var(--side-ink);
+}
+.today-now > .today-details h3 {
+	color: var(--side-muted);
+}
+.today-now .today-open > .icon {
+	color: var(--side-muted);
 }
 /* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 600px) {
