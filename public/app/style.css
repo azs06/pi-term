@@ -1797,6 +1797,13 @@ a.side-row.session-link[aria-current="page"] {
 	#project-notes {
 		border-top-width: 0;
 	}
+	/* The notes and the trash row last, after the repository the rail's column holds (the DOM has them before it). */
+	.project-grid #project-notes {
+		order: 1;
+	}
+	.project-grid .project-trash-row {
+		order: 2;
+	}
 	#project-notes:has(+ .project-trash-row:not([hidden])) {
 		border-bottom-width: 0;
 	}
@@ -10979,29 +10986,23 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
-/* Room for a rail beside a 760px lead: the page's two columns (ProjectGrid) side by side, the work on the left and
-   .project-side on the right: a GitHub project's repository, then the agent's notes; a folder's notes alone. */
+/* Room for a rail beside a 760px lead: a GitHub project's two columns (ProjectGrid) side by side, the work and the
+   agent's notes on the left, the repository on the right. A folder is one column at every width. */
 #project {
 	container: project / inline-size;
 }
 @container project (min-width: 1116px) {
-	.project-grid {
+	.project-grid:has(> .project-side) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) var(--page-rail);
 		column-gap: var(--page-gap);
 		align-items: start;
 	}
-	.project-grid > .project-col {
+	.project-grid:has(> .project-side) > .project-col {
 		display: flex;
 		flex-direction: column;
 		gap: 30px;
 		min-width: 0;
-	}
-	.project-side > #project-files {
-		order: 1;
-	}
-	.project-side > #project-notes {
-		order: 2;
 	}
 	/* The rail's PRs: those without a session's row, which says the others' state beside its title. */
 	.project-side .pr-list > .pr-has-session {

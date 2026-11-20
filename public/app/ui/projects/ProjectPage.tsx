@@ -273,11 +273,7 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 				</section>
 				{/* A folder's files are its work: in the main column. */}
 				{!github && files}
-			</div>
-			{/* Beside the work where the page is wide (CSS: one column narrower, in the order the page sets): a GitHub
-			    project's repository, then the agent's notes. */}
-			<div className="project-col project-side">
-				{github && files}
+				{/* The agent's notes with the work they are about, at the reading measure (a rail's 300px made them long). */}
 				<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes")) : undefined}>
 					{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} />}
 				</section>
@@ -292,6 +288,9 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 					)}
 				</button>
 			</div>
+			{/* Beside the work where the page is wide (CSS: one column narrower, in the order the page sets): a GitHub
+			    project's repository. A folder has no rail. */}
+			{github && <div className="project-col project-side">{files}</div>}
 		</div>
 	);
 }
