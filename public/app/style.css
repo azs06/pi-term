@@ -5731,8 +5731,10 @@ button.primary.danger {
 	gap: 12px;
 	margin-top: 10px;
 	padding: 12px 14px;
-	border-radius: var(--radius);
-	background: var(--surface);
+	border-left: 2px solid var(--edge);
+	border-radius: 0 var(--radius) var(--radius) 0;
+	/* A tint of the text over the page, so it reads as set apart in either theme (--surface is the page's own in dark). */
+	background: color-mix(in srgb, var(--text) 5%, var(--bg));
 	max-width: var(--measure-prose);
 }
 .today-details h3 {
