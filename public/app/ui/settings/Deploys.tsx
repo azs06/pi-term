@@ -6,9 +6,26 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ago } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
+import { type CheckTone, StatusIcon } from "../common/Icon.tsx";
 import { type DeployBuild, deploysQuery, type DeploysAnswer } from "./types.ts";
 
 export const STATE_WORDS: Record<DeployBuild["state"], string> = { queued: "Queued", in_progress: "Deploying", success: "Deployed", failed: "Failed", cancelled: "Cancelled", none: "No build" };
+
+/** A build's state as a check's coloured mark: built, failed, or queued and building; none for cancelled or no build. */
+export function buildTone(state: DeployBuild["state"]): CheckTone | undefined {
+	return state === "success" ? "ok" : state === "failed" ? "fail" : state === "queued" || state === "in_progress" ? "run" : undefined;
+}
+
+/** A build's state in words, with its mark where it has one (as a project's Deploys list draws it). */
+function BuildState({ state }: { state: DeployBuild["state"] }) {
+	const tone = buildTone(state);
+	return (
+		<span className="setting-value deploy-state">
+			{tone && <StatusIcon tone={tone} />}
+			{STATE_WORDS[state]}
+		</span>
+	);
+}
 
 /** A build's name: its PR's title when it merged one, else its commit's first line. */
 export const named = (build: DeployBuild) => (build.pr !== undefined ? `#${build.pr} ${build.title}` : build.title);
@@ -71,7 +88,7 @@ export function DeploySection({ open }: { open: boolean }) {
 							<span>{named(pending)}</span>
 							<small>Newest on main · {detail(pending)}</small>
 						</span>
-						<span className="setting-value deploy-state">{STATE_WORDS[pending.state]}</span>
+						<BuildState state={pending.state} />
 					</a>
 				)}
 				{builds
@@ -82,7 +99,7 @@ export function DeploySection({ open }: { open: boolean }) {
 								<span>{named(build)}</span>
 								<small>{detail(build)}</small>
 							</span>
-							<span className="setting-value deploy-state">{STATE_WORDS[build.state]}</span>
+							<BuildState state={build.state} />
 						</a>
 					))}
 			</div>

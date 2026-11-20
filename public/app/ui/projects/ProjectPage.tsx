@@ -17,9 +17,9 @@ import { ago, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
-import { type CheckTone, GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
-import { detail, named, STATE_WORDS } from "../settings/Deploys.tsx";
-import { type DeployBuild, deploysQuery } from "../settings/types.ts";
+import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
+import { buildTone, detail, named, STATE_WORDS } from "../settings/Deploys.tsx";
+import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
@@ -742,11 +742,6 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 			</div>
 		</>
 	);
-}
-
-/** A build's state as a check's coloured mark: built, failed, or queued and building; none for cancelled or no build. */
-function buildTone(state: DeployBuild["state"]): CheckTone | undefined {
-	return state === "success" ? "ok" : state === "failed" ? "fail" : state === "queued" || state === "in_progress" ? "run" : undefined;
 }
 
 /** Builds a project's Deploys list shows: the newest, the live one, then the next ones. */

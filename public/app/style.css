@@ -6795,29 +6795,13 @@ a.side-row > * {
 	align-items: center;
 	gap: 6px;
 }
-/* The status dot only where it has a meaning: green while it builds, red when it failed; otherwise the word alone. */
-.deploy-state::before {
-	display: none;
-	width: 8px;
-	height: 8px;
-	content: "";
-	border-radius: 50%;
-	box-shadow: inset 0 0 0 1px var(--dot-edge);
-}
-/* A build row is a link to it: not underlined, as the other rows aren't. Green while it builds (working), red when it failed. */
+/* A build row is a link to it: not underlined, as the other rows aren't. Its state's mark (StatusIcon) as a project's
+   Deploys list has it: amber while it builds, a green tick deployed, a red cross failed, the words red too. */
 .deploy-build {
 	text-decoration: none;
 }
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--danger);
-}
-.deploy-build[data-state="failed"] .deploy-state::before {
-	display: block;
-	background: var(--danger);
-}
-.deploy-build[data-state="in_progress"] .deploy-state::before {
-	display: block;
-	background: var(--live-mark);
 }
 .deploy-check {
 	display: inline-grid;
