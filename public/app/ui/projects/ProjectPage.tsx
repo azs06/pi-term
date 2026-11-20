@@ -18,7 +18,7 @@ import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
 import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
-import { buildTone, detail, named, STATE_WORDS } from "../settings/Deploys.tsx";
+import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
@@ -753,15 +753,8 @@ const DEPLOYS_SHOWN = 3;
 
 /** GET /deploys, when its repo is this project's (pi-term's own: the one repo whose Workers Builds the server reads). */
 function useDeploysFor(repo: string | undefined) {
-	const { data } = useQuery({
-		...deploysQuery(repo !== undefined),
-		staleTime: 30_000,
-		// Asked again every 15s while a build is queued or running, so "deploying" ends when the build does.
-		refetchInterval: (query) => {
-			const answer = query.state.data;
-			return answer?.configured === true && answer.builds?.some((build) => build.state === "queued" || build.state === "in_progress") ? 15_000 : false;
-		},
-	});
+	// Asked afresh each time the page shows (staleTime 30s), and every 15s while the deploys settle (deploysQuery).
+	const { data } = useQuery({ ...deploysQuery(repo !== undefined), staleTime: 30_000 });
 	return data?.configured === true && data.repo !== undefined && data.repo === repo && data.builds?.length ? data : undefined;
 }
 
@@ -780,10 +773,10 @@ function ProjectDeploys({ repo }: { repo: string | undefined }) {
 			<h3>Deploys</h3>
 			<ul aria-label={`Deploys of ${repo}`}>
 				{shown.map((build) => {
-					const tone = buildTone(build.state);
+					const { tone, words } = buildStanding(build, status);
 					return (
 						<li key={build.sha}>
-							<a className="project-deploy" href={build.url} target="_blank" rel="noopener noreferrer" title={`${named(build)}: ${STATE_WORDS[build.state]}`}>
+							<a className="project-deploy" href={build.url} target="_blank" rel="noopener noreferrer" title={`${named(build)}: ${words}`}>
 								{tone ? <StatusIcon tone={tone} /> : <span className="check-icon" aria-hidden="true"></span>}
 								<span className="project-deploy-text">
 									<span>
@@ -792,7 +785,7 @@ function ProjectDeploys({ repo }: { repo: string | undefined }) {
 										{build.sha === live && <span className="project-deploy-live">{status.guessed ? "latest success" : "live"}</span>}
 									</span>
 									<small>
-										{STATE_WORDS[build.state]} · {detail(build)}
+										{words} · {detail(build)}
 									</small>
 								</span>
 							</a>

@@ -106,7 +106,23 @@ export type DeploysAnswer =
 	| { configured: false }
 	| { configured: true; error?: string; repo?: string; running?: { id: string }; live?: DeployBuild; guessed?: boolean; builds?: DeployBuild[]; checkedAt?: number };
 
-export const deploysQuery = (open: boolean) => queryOptions({ queryKey: qk.deploys, queryFn: () => api<DeploysAnswer>("/deploys"), enabled: open });
+/** How long after a build succeeds the status keeps being asked while the Worker doesn't run it yet. */
+const GOING_LIVE_MS = 10 * 60_000;
+
+/**
+ * Whether the deploys are still moving: a build queued or running, or one that succeeded in the last 10 minutes while
+ * the Worker still runs an older one (it picks the new version up a little after its build's check completes).
+ */
+export function deploysSettling(answer: DeploysAnswer | undefined, now = Date.now()): boolean {
+	if (answer?.configured !== true || !answer.builds) return false;
+	if (answer.builds.some((build) => build.state === "queued" || build.state === "in_progress")) return true;
+	const live = answer.guessed ? -1 : answer.builds.findIndex((build) => build.sha === answer.live?.sha);
+	return live > 0 && answer.builds.slice(0, live).some((build) => build.state === "success" && now - (build.finishedAt ?? 0) < GOING_LIVE_MS);
+}
+
+// Asked again every 15s while they settle (deploysSettling), wherever they show (Settings, a project's page).
+export const deploysQuery = (open: boolean) =>
+	queryOptions({ queryKey: qk.deploys, queryFn: () => api<DeploysAnswer>("/deploys"), enabled: open, refetchInterval: (query) => (deploysSettling(query.state.data) ? 15_000 : false) });
 export const connectorsQuery = (open: boolean) => queryOptions({ queryKey: qk.connectors, queryFn: () => api<ConnectorsAnswer>("/connectors"), enabled: open });
 export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugins, queryFn: () => api<PluginsAnswer>("/plugins"), enabled: open });
 // A failure lists none: the card says what pushes do.
