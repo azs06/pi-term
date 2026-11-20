@@ -41,6 +41,8 @@ export function UsagePage() {
 	useShownAgain("usage", () => void queryClient.refetchQueries({ queryKey: qk.usage(days) }, { cancelRefetch: false }));
 	/** Whether a report was ever drawn: "Loading…" shows only before the first. */
 	const drawn = useRef(false);
+	/** The lead's width the chart was last drawn at. */
+	const drawnWidth = useRef(0);
 
 	useEffect(() => {
 		if (!report || !lead.current || !rail.current) return;
@@ -50,7 +52,35 @@ export function UsagePage() {
 		// Today is picked first: it is the day most likely to be asked about.
 		if (!view.current.day || !report.days.includes(view.current.day)) view.current.day = report.days.at(-1);
 		renderUsage(lead.current, rail.current, report, view.current, name);
+		drawnWidth.current = lead.current.clientWidth;
 	}, [report, metric, name]);
+
+	// The chart is drawn at the lead's width: drawn again when that changes (the sidebar opened or closed, the window
+	// resized, the rail coming or going), the day picked kept, and the focus on it if it had it.
+	const latest = useRef({ report, name });
+	latest.current = { report, name };
+	useEffect(() => {
+		const box = lead.current;
+		if (!box || typeof ResizeObserver === "undefined") return;
+		let frame = 0;
+		const observer = new ResizeObserver(() => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				const { report: last, name: named } = latest.current;
+				const width = box.clientWidth;
+				if (!last || !rail.current || width === 0 || width === drawnWidth.current) return;
+				const held = box.querySelector(".usage-figure-chart")?.contains(document.activeElement) ?? false;
+				renderUsage(box, rail.current, last, view.current, named);
+				drawnWidth.current = box.clientWidth;
+				if (held) box.querySelector<SVGElement>(".usage-day.picked")?.focus();
+			});
+		});
+		observer.observe(box);
+		return () => {
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+		};
+	}, []);
 
 	const status = isFetching ? (drawn.current || report ? "" : "Loading…") : error ? `Could not load usage: ${error.message ?? error}` : "";
 	return (

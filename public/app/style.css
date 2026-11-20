@@ -10787,7 +10787,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 #usage {
 	container: usage / inline-size;
 }
-@container usage (min-width: 1110px) {
+@container usage (min-width: 1116px) {
 	.usage-column:has(> #usage-rail:not([hidden])) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) var(--page-rail);
@@ -10812,9 +10812,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	container: settings / inline-size;
 }
 @container settings (min-width: 960px) {
+	/* The rows at most 680px, so a switch stays near its words; a section's rules meet the next one's in one line. */
 	.settings-body > section:has(> .settings-head) {
 		display: grid;
-		grid-template-columns: 200px minmax(0, 1fr);
+		grid-template-columns: 200px minmax(0, 680px);
 		column-gap: 40px;
 		align-items: start;
 	}
@@ -10826,26 +10827,19 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.settings-body > section:has(> .settings-head) > :not(.settings-head) {
 		grid-column: 2;
 	}
+	/* A section that opens with a note, not a row: its name level with the note's first line. */
+	.settings-body > section > .settings-head:has(+ :is(.sheet-note, p)) {
+		margin-top: 0;
+	}
+	/* No rule under a section's last row: the next section's first row draws the one line between them. */
+	.settings-body > section:has(> .settings-head) .settings-card > :not([hidden]):last-child {
+		border-bottom: 0;
+	}
 }
 
 /* An empty list's note (Memory's "Nothing summarized yet", Usage's "Nothing recorded") at the reading measure too. */
 .page-view .page-empty {
 	max-width: var(--measure-prose);
-}
-
-/* Memory, wide: what it remembers in two columns, each row ruled above, the last row of both ruled below. */
-#memory {
-	container: memory / inline-size;
-}
-@container memory (min-width: 960px) {
-	.memory-page .memory-summaries {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		column-gap: 40px;
-	}
-	.memory-page .memory-summaries > :not([hidden]):nth-last-child(2):nth-child(odd) {
-		border-bottom: 1px solid var(--rule);
-	}
 }
 
 /* Prose keeps a reading measure in the wide column; lists, tables and tiles use the width. */
