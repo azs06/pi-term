@@ -8,13 +8,13 @@ import { ago } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { type DeployBuild, deploysQuery, type DeploysAnswer } from "./types.ts";
 
-const STATE_WORDS: Record<DeployBuild["state"], string> = { queued: "Queued", in_progress: "Deploying", success: "Deployed", failed: "Failed", cancelled: "Cancelled", none: "No build" };
+export const STATE_WORDS: Record<DeployBuild["state"], string> = { queued: "Queued", in_progress: "Deploying", success: "Deployed", failed: "Failed", cancelled: "Cancelled", none: "No build" };
 
 /** A build's name: its PR's title when it merged one, else its commit's first line. */
-const named = (build: DeployBuild) => (build.pr !== undefined ? `#${build.pr} ${build.title}` : build.title);
+export const named = (build: DeployBuild) => (build.pr !== undefined ? `#${build.pr} ${build.title}` : build.title);
 
 /** What is known of a build besides its name: its commit, and when it finished or that it hasn't. */
-function detail(build: DeployBuild): string {
+export function detail(build: DeployBuild): string {
 	const when = build.finishedAt !== undefined ? ago(build.finishedAt) : build.state === "queued" || build.state === "in_progress" ? `committed ${ago(build.committedAt)}` : "";
 	return [build.sha.slice(0, 7), when].filter(Boolean).join(" · ");
 }

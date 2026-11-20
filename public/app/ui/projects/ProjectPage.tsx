@@ -17,13 +17,15 @@ import { ago, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
-import { GITHUB_ICON, Icon } from "../common/Icon.tsx";
+import { type CheckTone, GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
+import { detail, named, STATE_WORDS } from "../settings/Deploys.tsx";
+import { type DeployBuild, deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
@@ -132,12 +134,24 @@ function useWaitForProject(id: string | undefined, project: Project | undefined,
 function Facts({ project }: { project: Project | undefined }) {
 	const uploading = useLocal((s) => (project ? s.uploads[project.id] : undefined));
 	const { data: git } = useQuery(gitQuery);
+	const deploys = useDeploysFor(project?.repo);
 	if (!project) return <div id="project-facts" className="project-facts"></div>;
 	const github = project.kind === "github";
 	const { repo, ghProject } = github ? lastGitFor(project, git) : {};
 	const known = repo !== undefined || ghProject !== undefined;
 	const prs = openCount(repo?.prs ?? ghProject?.prs) || (known ? "no open PRs" : "");
 	const context = project.context?.files?.length ? `Context: ${project.context.files.join(", ")}` : "";
+	// How main's newest Workers Build went, where the server reads this repo's deploys.
+	const newest = deploys?.builds?.[0];
+	const newestTone = newest ? buildTone(newest.state) : undefined;
+	const deploy = newest && newestTone ? (
+		<span className="project-repo">
+			<StatusIcon tone={newestTone} />
+			{newest.state === "success" ? "main deployed" : newest.state === "failed" ? "main's deploy failed" : "main deploying"}
+		</span>
+	) : (
+		""
+	);
 	// [fact, whether a phone shows it]: a phone leaves the PRs, the context and a folder's files to their rows below.
 	const facts: [ReactNode, boolean][] = github
 		? [
@@ -151,6 +165,7 @@ function Facts({ project }: { project: Project | undefined }) {
 				],
 				[prs, false],
 				[context, false],
+				[deploy, false],
 			]
 		: [
 				["Folder", false],
@@ -407,6 +422,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						const listed = session.pr ? prs.find((pr) => pr.number === session.pr) : undefined;
 						const [tone, checks] = listed?.state === "open" ? prStatus(listed) : [];
 						const status = checks && checks !== "open" ? checks : "";
+						const check = tone ? prCheckTone(tone) : undefined;
 						return (
 							<li key={session.conversationId} className="session-item">
 								{/* The row opens the session's chat; its PR is a link of its own over it, to GitHub (not inside it: a link
@@ -433,7 +449,14 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 										{branchUnder && <span className="session-branch mono">{session.branch}</span>}
 									</span>
 									{/* A wide list's own column (CSS hides it narrower): what the open PR waits on. */}
-									<span className={`session-checks pr-${tone ?? "done"}`}>{status && <span className="pr-state">{status}</span>}</span>
+									<span className={`session-checks pr-${tone ?? "done"}`}>
+										{status && (
+											<>
+												{check && <StatusIcon tone={check} />}
+												<span className="pr-state">{status}</span>
+											</>
+										)}
+									</span>
 									<span className="session-when">{when}</span>
 								</a>
 								<SessionPr repo={project.repo} pr={session.pr} state={session.prState} />
@@ -715,8 +738,61 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 				) : (
 					<p className="project-note">No machine has a clone of it yet, and the agent has no pull requests in it.</p>
 				)}
+				<ProjectDeploys repo={project.repo} />
 			</div>
 		</>
+	);
+}
+
+/** A build's state as a check's coloured mark: built, failed, or queued and building; none for cancelled or no build. */
+function buildTone(state: DeployBuild["state"]): CheckTone | undefined {
+	return state === "success" ? "ok" : state === "failed" ? "fail" : state === "queued" || state === "in_progress" ? "run" : undefined;
+}
+
+/** Builds a project's Deploys list shows: the newest, the live one, then the next ones. */
+const DEPLOYS_SHOWN = 3;
+
+/** GET /deploys, when its repo is this project's (pi-term's own: the one repo whose Workers Builds the server reads). */
+function useDeploysFor(repo: string | undefined) {
+	const { data } = useQuery({ ...deploysQuery(repo !== undefined), staleTime: 30_000 });
+	return data?.configured === true && data.repo !== undefined && data.repo === repo && data.builds?.length ? data : undefined;
+}
+
+/**
+ * The repo's deploys, when the server reads them (Settings' Deployment, the same answer): main's newest commits, each
+ * with its Workers Build's state as a coloured mark and in words, the live one tagged; each a link to its build.
+ */
+function ProjectDeploys({ repo }: { repo: string | undefined }) {
+	const status = useDeploysFor(repo);
+	if (!status) return null;
+	const builds = status.builds ?? [];
+	const live = status.live?.sha;
+	const shown = [...builds.slice(0, 1), ...builds.slice(1).filter((build) => build.sha === live), ...builds.slice(1).filter((build) => build.sha !== live)].slice(0, DEPLOYS_SHOWN);
+	return (
+		<div className="project-deploys">
+			<h3>Deploys</h3>
+			<ul aria-label={`Deploys of ${repo}`}>
+				{shown.map((build) => {
+					const tone = buildTone(build.state);
+					return (
+						<li key={build.sha}>
+							<a className="project-deploy" href={build.url} target="_blank" rel="noopener noreferrer" title={`${named(build)}: ${STATE_WORDS[build.state]}`}>
+								{tone ? <StatusIcon tone={tone} /> : <span className="check-icon" aria-hidden="true"></span>}
+								<span className="project-deploy-text">
+									<span>
+										{named(build)}
+										{build.sha === live && <span className="project-deploy-live">live</span>}
+									</span>
+									<small>
+										{STATE_WORDS[build.state]} · {detail(build)}
+									</small>
+								</span>
+							</a>
+						</li>
+					);
+				})}
+			</ul>
+		</div>
 	);
 }
 

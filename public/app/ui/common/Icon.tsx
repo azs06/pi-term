@@ -32,6 +32,25 @@ export function Icon({ path, size, className = "icon" }: { path: string; size?: 
 /** A project's icon by what it is: GitHub's mark for one on GitHub, a folder for files. */
 export const projectIcon = (project: { readonly kind?: string; readonly repo?: string }) => (project.kind === "folder" || (project.kind === undefined && !project.repo) ? FOLDER_ICON : GITHUB_ICON);
 
+/** How a check, a review or a build stands, as StatusIcon draws it. */
+export type CheckTone = "ok" | "fail" | "wait" | "run";
+
+/**
+ * A check's, a review's or a build's state as a small coloured mark (style.css .check-icon): a green tick passed, a red
+ * cross failed, an amber ring with a dot waits on someone, an amber open ring runs. Always beside its state in words,
+ * which say it to a screen reader: hue is never the only sign.
+ */
+export function StatusIcon({ tone }: { tone: CheckTone }) {
+	return (
+		<svg className="check-icon" data-tone={tone} viewBox="0 0 20 20" aria-hidden="true">
+			{tone === "ok" || tone === "fail" ? <circle className="check-fill" cx="10" cy="10" r="7" /> : <circle className="check-ring" cx="10" cy="10" r="6.2" />}
+			{tone === "ok" && <path className="check-mark" d="M6.8 10.2l2.2 2.2 4.2-4.6" />}
+			{tone === "fail" && <path className="check-mark" d="M7.5 7.5l5 5M12.5 7.5l-5 5" />}
+			{tone === "wait" && <circle className="check-dot" cx="10" cy="10" r="2.4" />}
+		</svg>
+	);
+}
+
 /**
  * PiTerm's mark: the app icon's tile and π (public/icon.svg), in the page's colours (style.css .brand-mark) rather than
  * the icon's fixed ones. Not its cursor: PiTerm's block cursor belongs to a running shell command and nothing else.
