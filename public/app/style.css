@@ -10782,6 +10782,67 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
+/* Usage, where a rail fits beside a 760px lead: the figures, the chart and the models on the left; by source and the
+   footnote beside them, the source table down to the columns it fills (Calls, and Tokens or Spent). */
+#usage {
+	container: usage / inline-size;
+}
+@container usage (min-width: 1110px) {
+	.usage-column:has(> #usage-rail:not([hidden])) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--page-rail);
+		column-gap: var(--page-gap);
+		align-items: start;
+	}
+	#usage-rail .page-table {
+		table-layout: auto;
+	}
+	#usage-rail .page-table :is(th, td):is(:empty, .aside) {
+		display: none;
+	}
+	#usage-rail .page-table :is(th, td).n {
+		width: auto;
+		padding-left: 12px;
+	}
+}
+
+/* Settings, wide: each section's name in a column of its own, its rows beside it, so a row's switch sits nearer its
+   words. */
+#settings {
+	container: settings / inline-size;
+}
+@container settings (min-width: 960px) {
+	.settings-body > section:has(> .settings-head) {
+		display: grid;
+		grid-template-columns: 200px minmax(0, 1fr);
+		column-gap: 40px;
+		align-items: start;
+	}
+	.settings-body > section > .settings-head {
+		grid-column: 1;
+		grid-row: 1 / span 20;
+		margin: 14px 0 0;
+	}
+	.settings-body > section:has(> .settings-head) > :not(.settings-head) {
+		grid-column: 2;
+	}
+}
+
+/* Memory, wide: what it remembers in two columns, each row ruled above, the last row of both ruled below. */
+#memory {
+	container: memory / inline-size;
+}
+@container memory (min-width: 960px) {
+	.memory-page .memory-summaries {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 40px;
+	}
+	.memory-page .memory-summaries > :not([hidden]):nth-last-child(2):nth-child(odd) {
+		border-bottom: 1px solid var(--rule);
+	}
+}
+
 /* Prose keeps a reading measure in the wide column; lists, tables and tiles use the width. */
 .page-view :is(.project-instructions-text, .project-notes, .memory-prose, .usage-note, .usage-footnote, .sheet-note, .today-side-note) {
 	max-width: var(--measure-prose);
