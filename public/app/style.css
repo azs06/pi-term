@@ -5433,9 +5433,10 @@ button.primary.danger {
 	flex-direction: column;
 	gap: 30px;
 }
-/* Room for a rail beside a 760px schedule: the notes waiting for Main move to it, so they show without scrolling. */
-@container today (min-width: 1110px) {
-	.today-main {
+/* Room for a rail beside a 760px schedule (760 + 56 + 300), and notes waiting in it: they move to it, so they show
+   without scrolling. With none, the schedule keeps the page's width and the hint stays at its foot. */
+@container today (min-width: 1116px) {
+	.today-main[data-notes] {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) var(--page-rail);
 		column-gap: var(--page-gap);
@@ -5574,6 +5575,7 @@ button.primary.danger {
 /* A row's title and a confirmation's words wrap at spaces into even lines, never at a word's own hyphen ("check-" over
    "in": common/KeepWords.tsx keeps such a word whole) or a hyphenation point. */
 .today-text > span,
+.today-open-title,
 .confirm-dialog :is(#confirm-title, #confirm-text) {
 	hyphens: none;
 	text-wrap: pretty;
@@ -5600,11 +5602,11 @@ button.primary.danger {
 .today-sub-wide {
 	display: none;
 }
-@container today-list (min-width: 720px) {
+@container today-list (min-width: 820px) {
 	.today-row {
 		/* The actions' column one width on every row (Run now and Pause; Resume, Cancel alone at its end), so the last
-		   runs line up down the list. */
-		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 230px) 152px;
+		   runs line up down the list. From 820px a title keeps 330px or more beside them. */
+		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 190px) 152px;
 	}
 	.today-last {
 		display: block;
@@ -5711,7 +5713,7 @@ button.primary.danger {
 	text-align: left;
 	cursor: pointer;
 }
-.today-open:hover > :not(.icon) {
+.today-open:hover > .today-open-title {
 	text-decoration: underline;
 	text-underline-offset: 3px;
 }
@@ -5755,6 +5757,27 @@ button.primary.danger {
 	.today-open > .icon {
 		transition: none;
 	}
+}
+/* A phone: the title is a finger's 44px tall to tap, as the actions beside it are. */
+@media (max-width: 600px) {
+	.today-open {
+		min-height: 44px;
+		align-items: center;
+	}
+}
+/* The running block's title opens too: its details across the block, on the graphite's own tint. */
+.today-now > .today-details {
+	flex-basis: 100%;
+	margin-top: 0;
+	border-left-color: var(--side-muted);
+	background: color-mix(in srgb, var(--side-ink) 7%, transparent);
+	color: var(--side-ink);
+}
+.today-now > .today-details h3 {
+	color: var(--side-muted);
+}
+.today-now .today-open > .icon {
+	color: var(--side-muted);
 }
 /* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 600px) {

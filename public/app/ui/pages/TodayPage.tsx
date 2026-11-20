@@ -123,6 +123,8 @@ function itemWhen(item: AgendaItem, zone: string | undefined, now: number): stri
  */
 function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; now: number }) {
 	const [state, ...rest] = runningLine(job, zone, now).split(" · ");
+	const [open, setOpen] = useState(false);
+	const detailsId = useId();
 	return (
 		<section className="today-now" aria-label={`Running now: ${job.title}`}>
 			<div className="today-now-text">
@@ -130,12 +132,13 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 					<StatusDot tone="working" />
 					{state}
 				</p>
-				<p className="today-now-title">{job.title}</p>
+				<p className="today-now-title">{hasDetails(job) ? <OpenTitle text={job.title} open={open} controls={detailsId} onToggle={() => setOpen((was) => !was)} /> : job.title}</p>
 				{rest.length > 0 && <p className="today-now-detail">{rest.join(" · ")}</p>}
 			</div>
 			<div className="today-now-actions">
 				<JobActions job={job} />
 			</div>
+			{open && <JobDetails id={detailsId} job={job} zone={zone} now={now} />}
 		</section>
 	);
 }
@@ -155,7 +158,8 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
 		<div className="today-next-item">
 			<p className="today-next-when">{said}</p>
 			<ul className="today-list">
-				<Row time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)} job={item.kind === "job" ? item.job : undefined} zone={zone} now={now}>
+				{/* Keyed by what it is, so a job opened here doesn't stay open for the next one that takes its place. */}
+				<Row key={item.kind === "job" ? `j:${item.job.id}` : `r:${item.reminder.id}`} time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)} job={item.kind === "job" ? item.job : undefined} zone={zone} now={now}>
 					{item.kind === "reminder" ? <ReminderActions reminder={item.reminder} zone={zone} /> : <JobActions job={item.job} />}
 				</Row>
 			</ul>
@@ -181,10 +185,7 @@ function Row({ time, quiet = false, paused = false, main, sub, columns, job, zon
 			<div className="today-text">
 				{details ? (
 					// The title opens what the job asks and how its last run went, under the row, in place.
-					<button type="button" className="today-open" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((was) => !was)}>
-						<KeepWords text={main} />
-						<Icon path={CHEVRON_ICON} />
-					</button>
+					<OpenTitle text={main} open={open} controls={detailsId} onToggle={() => setOpen((was) => !was)} />
 				) : (
 					<span>
 						<KeepWords text={main} />
@@ -202,6 +203,21 @@ function Row({ time, quiet = false, paused = false, main, sub, columns, job, zon
 
 const CHEVRON_ICON = "M7.5 5l5 5-5 5";
 
+/**
+ * A job's title as the button that opens its details: the title in one span (so it wraps as one run of words, and
+ * underlines whole on hover), then the chevron. It names the panel it opens only while that panel is there.
+ */
+function OpenTitle({ text, open, controls, onToggle }: { text: string; open: boolean; controls: string; onToggle: () => void }) {
+	return (
+		<button type="button" className="today-open" aria-expanded={open} aria-controls={open ? controls : undefined} onClick={onToggle}>
+			<span className="today-open-title">
+				<KeepWords text={text} />
+			</span>
+			<Icon path={CHEVRON_ICON} />
+		</button>
+	);
+}
+
 /** Whether a job has anything to open: a report or a reason from its last run, its prompt, or why it paused. */
 const hasDetails = (job: JobLine) => Boolean(job.last?.text?.trim() || job.prompt?.trim() || job.pausedReason);
 
@@ -212,12 +228,14 @@ const hasDetails = (job: JobLine) => Boolean(job.last?.text?.trim() || job.promp
 function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: string | undefined; now: number }) {
 	const report = job.last?.text?.trim();
 	const prompt = job.prompt?.trim();
+	// A job that paused itself says why in its last run's words too: said once, there.
+	const reason = job.pausedReason && job.pausedReason.trim() !== report ? job.pausedReason : undefined;
 	return (
 		<div id={id} className="today-details">
-			{job.pausedReason && (
+			{reason && (
 				<section>
 					<h3>Why it paused</h3>
-					<p>{job.pausedReason}</p>
+					<p>{reason}</p>
 				</section>
 			)}
 			{report && job.last && (
@@ -313,7 +331,8 @@ export function TodayPage() {
 				</button>
 			</PageHead>
 			{data && (
-				<div className="today-main page-lead">
+				// The rail only with notes in it: without any, the column keeps the page's width and the hint sits at its foot.
+				<div className="today-main page-lead" data-notes={queued.length ? "" : undefined}>
 					<div className="today-schedule">
 						{running.map((job) => (
 							<Running key={job.id} job={job} zone={zone} now={now} />
