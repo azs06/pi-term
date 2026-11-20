@@ -1,6 +1,6 @@
 import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useNow } from "../../lib/time.ts";
 import { notify } from "../../store/conversation.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
@@ -155,7 +155,7 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
 		<div className="today-next-item">
 			<p className="today-next-when">{said}</p>
 			<ul className="today-list">
-				<Row time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)}>
+				<Row time={showTime ? time : ""} main={text} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)} job={item.kind === "job" ? item.job : undefined} zone={zone} now={now}>
 					{item.kind === "reminder" ? <ReminderActions reminder={item.reminder} zone={zone} /> : <JobActions job={item.job} />}
 				</Row>
 			</ul>
@@ -168,23 +168,73 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
  * line in two parts (`columns`): where the list is wide, how its last run went is a column of its own, before the
  * actions, and the line under the title keeps the rest; narrower, the one line says it all (CSS shows one or the other).
  */
-function Row({ time, quiet = false, paused = false, main, sub, columns, children }: { time: string; quiet?: boolean; paused?: boolean; main: string; sub?: string; columns?: { detail: string; last: string; failed: boolean }; children?: ReactNode }) {
+function Row({ time, quiet = false, paused = false, main, sub, columns, job, zone, now, children }: { time: string; quiet?: boolean; paused?: boolean; main: string; sub?: string; columns?: { detail: string; last: string; failed: boolean }; job?: JobLine; zone?: string; now?: number; children?: ReactNode }) {
+	const [open, setOpen] = useState(false);
+	const detailsId = useId();
+	const details = job && hasDetails(job);
 	return (
-		<li className="today-row">
+		<li className={open ? "today-row open" : "today-row"}>
 			<span className={quiet ? "today-time quiet" : "today-time"}>
 				{paused && <StatusDot tone="idle" />}
 				{time}
 			</span>
 			<div className="today-text">
-				<span>
-					<KeepWords text={main} />
-				</span>
+				{details ? (
+					// The title opens what the job asks and how its last run went, under the row, in place.
+					<button type="button" className="today-open" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((was) => !was)}>
+						<KeepWords text={main} />
+						<Icon path={CHEVRON_ICON} />
+					</button>
+				) : (
+					<span>
+						<KeepWords text={main} />
+					</span>
+				)}
 				{sub ? <small className={columns ? "today-sub today-sub-narrow" : "today-sub"}>{sub}</small> : null}
 				{columns?.detail ? <small className="today-sub today-sub-wide">{columns.detail}</small> : null}
 			</div>
 			<span className={columns?.failed ? "today-last failed" : "today-last"}>{columns?.last}</span>
 			{children ? <div className="today-actions">{children}</div> : null}
+			{details && open && <JobDetails id={detailsId} job={job} zone={zone} now={now ?? Date.now()} />}
 		</li>
+	);
+}
+
+const CHEVRON_ICON = "M7.5 5l5 5-5 5";
+
+/** Whether a job has anything to open: a report or a reason from its last run, its prompt, or why it paused. */
+const hasDetails = (job: JobLine) => Boolean(job.last?.text?.trim() || job.prompt?.trim() || job.pausedReason);
+
+/**
+ * A job opened in its row: how its last run went in its own words (the report it sent, or why it failed or was
+ * skipped), why it paused itself, and what it asks each run, all from GET /jobs.
+ */
+function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: string | undefined; now: number }) {
+	const report = job.last?.text?.trim();
+	const prompt = job.prompt?.trim();
+	return (
+		<div id={id} className="today-details">
+			{job.pausedReason && (
+				<section>
+					<h3>Why it paused</h3>
+					<p>{job.pausedReason}</p>
+				</section>
+			)}
+			{report && job.last && (
+				<section>
+					<h3>
+						{job.last.outcome === "reported" ? "Last report" : `Last run (${job.last.outcome})`}, {when(job.last.at, zone, now)}
+					</h3>
+					<p className={job.last.outcome === "failed" ? "failed" : undefined}>{report}</p>
+				</section>
+			)}
+			{prompt && (
+				<section>
+					<h3>What it asks each run</h3>
+					<p>{prompt}</p>
+				</section>
+			)}
+		</div>
 	);
 }
 
@@ -201,7 +251,7 @@ function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefin
 	// Waiting for the Mac: it came due, so its time is now, said in words; its line says why it waits.
 	const waiting = item.job.waitingSince !== undefined;
 	return (
-		<Row time={waiting ? "Waiting" : clock(item.at, zone)} quiet={waiting} main={item.job.title} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)}>
+		<Row time={waiting ? "Waiting" : clock(item.at, zone)} quiet={waiting} main={item.job.title} sub={itemDetail(item, zone, now)} columns={columnsOf(item, zone, now)} job={item.job} zone={zone} now={now}>
 			<JobActions job={item.job} />
 		</Row>
 	);
@@ -307,7 +357,7 @@ export function TodayPage() {
 								</h2>
 								<ul className="today-list">
 									{idle.map((job) => (
-										<Row key={job.id} time={job.status === "paused" ? "Paused" : "No time"} quiet paused={job.status === "paused"} main={job.title} sub={jobDetail(job, zone, now)} columns={jobColumns(job, zone, now)}>
+										<Row key={job.id} time={job.status === "paused" ? "Paused" : "No time"} quiet paused={job.status === "paused"} main={job.title} sub={jobDetail(job, zone, now)} columns={jobColumns(job, zone, now)} job={job} zone={zone} now={now}>
 											<JobActions job={job} />
 										</Row>
 									))}

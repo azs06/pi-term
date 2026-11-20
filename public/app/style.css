@@ -5695,6 +5695,65 @@ button.primary.danger {
 .today-side-note p {
 	margin: 0 0 12px;
 }
+/* A job's title opens it (TodayPage.tsx JobDetails): a quiet button, the title's own words, a chevron that turns down
+   once open; what opens sits under the row's words, across to its far edge, at the reading measure. */
+.today-open {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 4px;
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.today-open:hover > :not(.icon) {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.today-open > .icon {
+	width: 14px;
+	height: 14px;
+	align-self: center;
+	color: var(--muted);
+	transition: transform 120ms ease;
+}
+.today-open[aria-expanded="true"] > .icon {
+	transform: rotate(90deg);
+}
+.today-details {
+	grid-column: 2 / -1;
+	display: grid;
+	gap: 12px;
+	margin-top: 10px;
+	padding: 12px 14px;
+	border-radius: var(--radius);
+	background: var(--surface);
+	max-width: var(--measure-prose);
+}
+.today-details h3 {
+	margin: 0 0 4px;
+	font: 500 13px/1.4 var(--body);
+	color: var(--muted);
+}
+.today-details p {
+	margin: 0;
+	font: 400 14.5px/1.55 var(--body);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.today-details p.failed {
+	color: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+	.today-open > .icon {
+		transition: none;
+	}
+}
 /* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 600px) {
 	.today-now {

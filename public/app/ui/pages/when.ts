@@ -77,7 +77,11 @@ export type JobLine = {
 	nextAt?: number;
 	running?: boolean;
 	waitingSince?: number;
-	last?: { at: number; outcome: string };
+	last?: { at: number; outcome: string; text?: string };
+	/** What it asks each run (empty for an agent's scheduled checks). */
+	prompt?: string;
+	/** Why it paused itself, when it did (too many failures in a row, say). */
+	pausedReason?: string;
 };
 
 /**
