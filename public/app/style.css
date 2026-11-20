@@ -10990,6 +10990,66 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
+/* Usage, where a rail fits beside a 760px lead: the figures, the chart and the models on the left; by source and the
+   footnote beside them, the source table down to the columns it fills (Calls, and Tokens or Spent). */
+#usage {
+	container: usage / inline-size;
+}
+@container usage (min-width: 1116px) {
+	.usage-column:has(> #usage-rail:not([hidden])) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--page-rail);
+		column-gap: var(--page-gap);
+		align-items: start;
+	}
+	#usage-rail .page-table {
+		table-layout: auto;
+	}
+	#usage-rail .page-table :is(th, td):is(:empty, .aside) {
+		display: none;
+	}
+	#usage-rail .page-table :is(th, td).n {
+		width: auto;
+		padding-left: 12px;
+	}
+}
+
+/* Settings, wide: each section's name in a column of its own, its rows beside it, so a row's switch sits nearer its
+   words. */
+#settings {
+	container: settings / inline-size;
+}
+@container settings (min-width: 960px) {
+	/* The rows at most 680px, so a switch stays near its words; a section's rules meet the next one's in one line. */
+	.settings-body > section:has(> .settings-head) {
+		display: grid;
+		grid-template-columns: 200px minmax(0, 680px);
+		column-gap: 40px;
+		align-items: start;
+	}
+	.settings-body > section > .settings-head {
+		grid-column: 1;
+		grid-row: 1 / span 20;
+		margin: 14px 0 0;
+	}
+	.settings-body > section:has(> .settings-head) > :not(.settings-head) {
+		grid-column: 2;
+	}
+	/* A section that opens with a note, not a row: its name level with the note's first line. */
+	.settings-body > section > .settings-head:has(+ :is(.sheet-note, p)) {
+		margin-top: 0;
+	}
+	/* No rule under a section's last row: the next section's first row draws the one line between them. */
+	.settings-body > section:has(> .settings-head) .settings-card > :not([hidden]):last-child {
+		border-bottom: 0;
+	}
+}
+
+/* An empty list's note (Memory's "Nothing summarized yet", Usage's "Nothing recorded") at the reading measure too. */
+.page-view .page-empty {
+	max-width: var(--measure-prose);
+}
+
 /* Prose keeps a reading measure in the wide column; lists, tables and tiles use the width. */
 .page-view :is(.project-instructions-text, .project-notes, .memory-prose, .usage-note, .usage-footnote, .sheet-note, .today-side-note) {
 	max-width: var(--measure-prose);

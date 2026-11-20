@@ -295,6 +295,24 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 		kids.push(note);
 	}
 
+	// The rail first: on a wide page it takes its column beside the lead (style.css), so the lead's width, which the chart
+	// is drawn at, is already the one it keeps.
+	const side = [];
+	if (total.calls > 0 && report.sources.length > 1) {
+		// Tokens only where every source has them (older ledgers count calls and cost only): one column, one measure.
+		const sourceTokens = byTokens && report.sources.every((s) => s.input !== undefined);
+		// The models' table's columns (style.css .page-table), so Calls, Tokens and Spent stand where they stand there; a
+		// source has no price a call or share of its own, and its one measure goes under its own head.
+		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : "", "", sourceTokens ? "" : usd(s.cost), ""]);
+		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "", true], ["", true, true], [sourceTokens ? "" : "Spent", true], ["", true, true]], rows)));
+	}
+	if (report.since !== null) {
+		const when = new Date(report.since);
+		side.push(html("p", "usage-footnote", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record (answers are kept about 13 months, longer than any view here reaches): this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
+	}
+	rail.replaceChildren(...side);
+	rail.hidden = side.length === 0;
+
 	if (total.calls > 0) {
 		const chart = html("figure", "usage-figure-chart");
 		// The lead's width (640 while the page is hidden), so the axis keeps its size.
@@ -327,20 +345,4 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 		kids.push(section(`By model, last ${state.days} days`, table("By model", heads, rows)));
 	}
 	lead.replaceChildren(...kids);
-
-	const side = [];
-	if (total.calls > 0 && report.sources.length > 1) {
-		// Tokens only where every source has them (older ledgers count calls and cost only): one column, one measure.
-		const sourceTokens = byTokens && report.sources.every((s) => s.input !== undefined);
-		// The models' table's columns (style.css .page-table), so Calls, Tokens and Spent stand where they stand there; a
-		// source has no price a call or share of its own, and its one measure goes under its own head.
-		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : "", "", sourceTokens ? "" : usd(s.cost), ""]);
-		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "", true], ["", true, true], [sourceTokens ? "" : "Spent", true], ["", true, true]], rows)));
-	}
-	if (report.since !== null) {
-		const when = new Date(report.since);
-		side.push(html("p", "usage-footnote", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record (answers are kept about 13 months, longer than any view here reaches): this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
-	}
-	rail.replaceChildren(...side);
-	rail.hidden = side.length === 0;
 }
