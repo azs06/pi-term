@@ -101,7 +101,10 @@ export function projectSectionText(project: Project, listing: Listing | undefine
 			: " This deployment has no cloud machine: use project_files (folders) or the API (GitHub) only.";
 	}
 	const instructions = project.instructions.trim();
-	const notesIntro = `Your notes on this project, which you keep with project_notes: decisions made, what each file is, where the work stands, how to build and test. Rewrite them whenever one of those changes; keep them under ${MAX_PROJECT_NOTES.toLocaleString("en-US")} characters.`;
+	// Links and decisions keep; a PR's state written here goes stale (nothing updates the notes but a rewrite). The user's
+	// correction, while theirs is the last: carried forward, by its day (no time: the prompt's cached prefix stays put).
+	const edited = project.notesUpdatedBy === "user" && project.notesUpdatedAt !== undefined ? ` The user edited these notes on ${new Date(project.notesUpdatedAt).toISOString().slice(0, 10)}: carry their corrections forward when you rewrite them, and change a corrected fact only on newer evidence.` : "";
+	const notesIntro = `Your notes on this project, which you keep with project_notes: decisions made, what each file is, where the work stands, how to build and test. Rewrite them whenever one of those changes; keep them under ${MAX_PROJECT_NOTES.toLocaleString("en-US")} characters. Keep PR links and decisions here, not a PR's state ("tracked in #126", not "#126 open"): before relying on a PR's current state, check it on GitHub.${edited}`;
 	let notes = project.notes.trim();
 	let contextBudget = CONTEXT_CHARS;
 	let listingBudget = LISTED_CHARS;
@@ -184,6 +187,13 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 	};
 	/** The project whose notes this conversation keeps: a coding session's own, else the main chat's open one. */
 	const notesFor = (conversationId: ConversationId): Project | string => deps.session?.(conversationId)?.project ?? openFor(conversationId);
+	/**
+	 * The notes' revision each conversation's prompt last showed it, by conversation and project: a rewrite made from an
+	 * older one (the user edited them since the turn began) is refused, with the notes as they are now. Not kept over a
+	 * restart: a write then goes through, as before.
+	 */
+	const shown = new Map<string, number>();
+	const shownKey = (conversationId: unknown, projectId: string) => `${String(conversationId)}:${projectId}`;
 
 	const projectNotes = defineTool({
 		name: "project_notes",
@@ -196,7 +206,14 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 			const project = notesFor(api.conversationId);
 			if (typeof project === "string") return out(project, true);
 			const notes = args.notes.trim().slice(0, MAX_PROJECT_NOTES);
-			deps.projects().setNotes(project.id, notes);
+			const key = shownKey(api.conversationId, project.id);
+			const saved = deps.projects().setNotes(project.id, notes, "agent", shown.get(key));
+			if (saved === "conflict") {
+				const now = deps.projects().get(project.id);
+				if (now !== undefined) shown.set(key, now.notesRevision ?? 0);
+				return out(`Not saved: the notes changed since this turn began (${now?.notesUpdatedBy === "user" ? "the user edited them" : "another chat rewrote them"}). Here they are now; rewrite from these, keeping those changes, and call project_notes again:\n<project_notes>\n${framed(now?.notes ?? "")}\n</project_notes>`, true);
+			}
+			if (saved !== undefined) shown.set(key, saved.notesRevision ?? 0);
 			return out(`Saved the notes on ${project.name} (${notes.length} characters).`);
 		},
 	});
@@ -280,10 +297,15 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 		sections: [
 			section("project", async (input) => {
 				const session = deps.session?.(input.conversationId);
-				if (session !== undefined) return projectSectionText(session.project, undefined, deps.hasCloud(), session.header);
+				const seen = (project: Project) => shown.set(shownKey(input.conversationId, project.id), project.notesRevision ?? 0);
+				if (session !== undefined) {
+					seen(session.project);
+					return projectSectionText(session.project, undefined, deps.hasCloud(), session.header);
+				}
 				if (input.conversationId !== ROOT_CONVERSATION_ID) return undefined;
 				const project = deps.projects().opened();
 				if (project === undefined) return undefined;
+				seen(project);
 				const listing = project.kind === "folder" && deps.bucket !== undefined ? await deps.projects().files(project.id).catch(() => undefined) : undefined;
 				return projectSectionText(project, listing, deps.hasCloud());
 			}),

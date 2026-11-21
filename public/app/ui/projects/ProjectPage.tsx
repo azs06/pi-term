@@ -13,10 +13,12 @@ import { notesMarkdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
-import { ago, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state.js";
+import { ago, MAIN_CONVERSATION, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state.js";
+import { goToChat } from "../../store/chat.ts";
+import { current } from "../../store/conversation.ts";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { leaveProject } from "../../store/route.ts";
+import { leaveProject, showTab } from "../../store/route.ts";
 import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
@@ -212,6 +214,13 @@ function OpenButton({ project }: { project: Project | undefined }) {
 	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
 	const open = project?.open ?? false;
 	const run = () => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false));
+	// Open goes to Main's chat, where the project now is: the button's word is where it takes you.
+	const openThere = async () => {
+		const done = await run();
+		if (current().focusId !== MAIN_CONVERSATION) goToChat(MAIN_CONVERSATION);
+		else showTab("agent");
+		return done;
+	};
 	const hidden = !project || project.kind !== "folder";
 	if (open && project)
 		return (
@@ -226,7 +235,7 @@ function OpenButton({ project }: { project: Project | undefined }) {
 			</span>
 		);
 	return (
-		<ProjectButton id="project-open" className="ghost project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={run}>
+		<ProjectButton id="project-open" className="ghost project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={openThere}>
 			Open in chat
 		</ProjectButton>
 	);
@@ -810,6 +819,23 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	const { notes } = project;
 	const now = useNow();
 	const updated = project.notesUpdatedAt ? `updated ${ago(project.notesUpdatedAt, now)}` : "";
+	// The user's correction of them: the text in a field, Save and Cancel (what the agent reads every turn from then on),
+	// saved against the revision opened, so an edit over notes the agent rewrote meanwhile is refused, not lost.
+	const [editing, setEditing] = useState<string | undefined>(undefined);
+	const [revision, setRevision] = useState(0);
+	const [conflict, setConflict] = useState(false);
+	const startEditing = (text: string) => {
+		setRevision(project.notesRevision ?? 0);
+		setConflict(false);
+		setEditing(text);
+	};
+	const field = useRef<HTMLTextAreaElement>(null);
+	const limit = useQuery({ ...projectsQuery, select: (projects) => projects.limits.notes }).data;
+	useEffect(() => {
+		if (editing !== undefined) field.current?.focus();
+		// Only as editing starts.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [editing === undefined]);
 	const text = useRef<HTMLDivElement>(null);
 	const [cut, setCut] = useState(true);
 	// Show all only where something is cut: measured once drawn, and again whenever the box's size changes (a folded
@@ -823,11 +849,78 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 		watch.observe(el);
 		return () => watch.disconnect();
 	}, [notes, all, unfolded]);
+	if (editing !== undefined)
+		return (
+			<>
+				<FoldToggle open title="Agent's notes" summary="" controls="project-notes-body" disabled onToggle={onFold} />
+				<CardHead title="Agent's notes">
+					<span className="project-hint">{updated}</span>
+				</CardHead>
+				<div className="project-card-body" id="project-notes-body">
+					<textarea
+						ref={field}
+						className="project-instructions project-notes-field"
+						rows={14}
+						maxLength={limit ?? 8000}
+						aria-label={`The agent's notes on ${project.name}, Markdown`}
+						value={editing}
+						onChange={(event) => setEditing(event.currentTarget.value)}
+						onKeyDown={(event) => event.key === "Escape" && setEditing(undefined)}
+					/>
+					{conflict ? (
+						<p className="project-error" role="alert">
+							The agent changed these notes since you opened them. Copy what you typed, Cancel to see its version, then Edit again.
+						</p>
+					) : (
+						<p className="project-hint">Markdown. The agent reads these every turn{project.kind === "github" ? " of its coding sessions" : " while the project is open"}, keeping your corrections when it rewrites them.</p>
+					)}
+					<div className="project-edit-actions">
+						<ProjectButton
+							className="primary project-save"
+							disabled={editing === notes}
+							run={async () => {
+								const sent = (field.current?.value ?? editing).trim();
+								try {
+									const { project: saved } = await api<{ project: Project }>(`/projects/${project.id}`, { method: "PUT", body: JSON.stringify({ notes: sent, notesRevision: revision }) });
+									// Shown as saved now, before the list comes back with it.
+									queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, ...saved } : p)) });
+									setEditing(undefined);
+								} catch (error) {
+									// The agent rewrote them meanwhile: the field keeps what was typed, and says so.
+									if ((error as { status?: number }).status === 409) {
+										setConflict(true);
+										// Its version, for when Cancel shows the notes again.
+										void queryClient.invalidateQueries({ queryKey: qk.projects });
+										return false;
+									}
+									throw error;
+								}
+							}}
+						>
+							Save
+						</ProjectButton>
+						<button type="button" className="ghost" onClick={() => setEditing(undefined)}>
+							Cancel
+						</button>
+					</div>
+				</div>
+			</>
+		);
 	return (
 		<>
 			<FoldToggle open={unfolded} title="Agent's notes" summary={updated ? updated.replace("updated ", "") : notes ? "" : "none yet"} controls="project-notes-body" onToggle={onFold} />
 			<CardHead title="Agent's notes">
 				<span className="project-hint">{updated}</span>
+				{/* Correcting what is there is the word Edit; writing the first ones a +, as the instructions have it. */}
+				{notes ? (
+					<TextButton aria-label={`Edit the agent's notes on ${project.name}`} onClick={() => startEditing(notes)}>
+						Edit
+					</TextButton>
+				) : (
+					<button type="button" className="icon-button project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => startEditing("")}>
+						<Icon path={PLUS_ICON} />
+					</button>
+				)}
 			</CardHead>
 			<div className="project-card-body" id="project-notes-body">
 				{!notes ? (
@@ -840,6 +933,10 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 						</TextButton>
 					</>
 				)}
+				{/* On a phone the row's head is the toggle: its Edit is here, under what it changes. */}
+				<TextButton className="project-phone-edit" onClick={() => startEditing(notes ?? "")}>
+					{notes ? "Edit" : "Write notes"}
+				</TextButton>
 			</div>
 		</>
 	);

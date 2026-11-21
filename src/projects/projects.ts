@@ -23,9 +23,13 @@ export type Project = {
 	readonly slug?: string;
 	/** The user's, at most MAX_PROJECT_INSTRUCTIONS. */
 	readonly instructions: string;
-	/** The agent's (project_notes), at most MAX_PROJECT_NOTES. */
+	/** The agent's (project_notes), at most MAX_PROJECT_NOTES; the user may correct them (the project page's Edit). */
 	readonly notes: string;
 	readonly notesUpdatedAt?: number;
+	/** Who wrote the notes last: the user's correction is carried forward until the agent rewrites them (its prompt says so). */
+	readonly notesUpdatedBy?: "user" | "agent";
+	/** Bumped on each change of the notes: a write against an older one is refused, so neither side drops the other's. */
+	readonly notesRevision?: number;
 	/** github only. */
 	readonly context?: RepoContext;
 	readonly createdAt: number;
@@ -221,10 +225,19 @@ export class Projects {
 		return next;
 	}
 
-	setNotes(id: string, notes: string): Project | undefined {
+	/**
+	 * Replace the notes, by `by`. With `revision`, only if the notes are still that revision (what the writer read):
+	 * otherwise "conflict", and nothing changes. The same text again changes nothing.
+	 */
+	setNotes(id: string, notes: string, by: "user" | "agent" = "agent", revision?: number): Project | "conflict" | undefined {
 		const project = this.get(id);
 		if (project === undefined) return undefined;
-		const next: Project = { ...project, notes: notes.slice(0, MAX_PROJECT_NOTES), notesUpdatedAt: this.now() };
+		const current = project.notesRevision ?? 0;
+		const text = notes.slice(0, MAX_PROJECT_NOTES);
+		// The same text again (a replayed call, a Save of what is there) is no change, whatever revision it was made against.
+		if (text === project.notes) return project;
+		if (revision !== undefined && revision !== current) return "conflict";
+		const next: Project = { ...project, notes: text, notesUpdatedAt: this.now(), notesUpdatedBy: by, notesRevision: current + 1 };
 		this.kv.put(PROJECT_PREFIX + id, next);
 		return next;
 	}
@@ -369,6 +382,8 @@ export function projectView(project: Project, state: { open: boolean; machine: M
 		instructions: project.instructions,
 		notes: project.notes,
 		notesUpdatedAt: project.notesUpdatedAt ?? null,
+		notesUpdatedBy: project.notesUpdatedBy ?? null,
+		notesRevision: project.notesRevision ?? 0,
 		...(project.kind === "github" && {
 			context: project.context === undefined ? null : { files: project.context.files.map((file) => file.name), cachedAt: project.context.cachedAt, error: project.context.error ?? null },
 		}),
