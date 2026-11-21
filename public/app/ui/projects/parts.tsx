@@ -107,6 +107,7 @@ export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: 
 			</ul>
 			<a className="project-more" href={`https://github.com/${repo}/pulls`} target="_blank" rel="noopener noreferrer">
 				All on GitHub
+				<Icon path={EXTERNAL_ICON} />
 			</a>
 		</>
 	);

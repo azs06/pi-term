@@ -12,6 +12,19 @@
 :root {
 	--bg: #ffffff;
 	--surface: #ffffff;
+	/* Page canvas (a step cooler than pure white), crisp cards on it, and tinted pill controls. */
+	--page-canvas: #f5f6f8;
+	--card-bg: #ffffff;
+	--card-border: #e2e5ea;
+	--card-shadow: 0 1px 2px rgb(16 18 20 / 0.04);
+	--pill-bg: #f1f3f6;
+	--pill-bg-hover: #e5e8ed;
+	--pill-border: #d5dae2;
+	--pill-border-hover: #b6bec9;
+	--badge-live-bg: #ecfdf3;
+	--badge-live-border: #bbf7d0;
+	--badge-fail-bg: #fef2f2;
+	--badge-fail-border: #fecaca;
 	/* The inset fill (the user's bubble, code, tool output) and a step past it (hover on a fill). */
 	--surface-2: #f3f4f6;
 	--fill-2: #e9ebee;
@@ -122,6 +135,18 @@
 	:root:not([data-theme="light"]) {
 		--bg: #121315;
 		--surface: #121315;
+		--page-canvas: #0d0e10;
+		--card-bg: #16181c;
+		--card-border: #282b31;
+		--card-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+		--pill-bg: #22252b;
+		--pill-bg-hover: #2c3038;
+		--pill-border: #363b44;
+		--pill-border-hover: #4d5461;
+		--badge-live-bg: rgb(61 220 132 / 0.12);
+		--badge-live-border: rgb(61 220 132 / 0.32);
+		--badge-fail-bg: rgb(255 107 94 / 0.12);
+		--badge-fail-border: rgb(255 107 94 / 0.34);
 		--surface-2: #1c1e21;
 		--fill-2: #26292d;
 		--text: #f1f2f3;
@@ -158,6 +183,18 @@
 :root[data-theme="dark"] {
 	--bg: #121315;
 	--surface: #121315;
+	--page-canvas: #0d0e10;
+	--card-bg: #16181c;
+	--card-border: #282b31;
+	--card-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+	--pill-bg: #22252b;
+	--pill-bg-hover: #2c3038;
+	--pill-border: #363b44;
+	--pill-border-hover: #4d5461;
+	--badge-live-bg: rgb(61 220 132 / 0.12);
+	--badge-live-border: rgb(61 220 132 / 0.32);
+	--badge-fail-bg: rgb(255 107 94 / 0.12);
+	--badge-fail-border: rgb(255 107 94 / 0.34);
 	--surface-2: #1c1e21;
 	--fill-2: #26292d;
 	--text: #f1f2f3;
@@ -841,6 +878,10 @@ a.side-row.session-link[aria-current="page"] {
 	--trees-fg-override: var(--text);
 	--trees-border-radius-override: var(--radius);
 }
+.project-card .changed-tree {
+	--surface: var(--card-bg);
+	--trees-bg-override: var(--card-bg);
+}
 .git-more {
 	font: var(--type-hint);
 	color: var(--muted);
@@ -931,10 +972,27 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--text);
 }
 .project-more {
-	display: inline-block;
-	font: var(--type-hint);
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font: 500 13px/1.4 var(--body);
+	color: var(--text);
+	text-decoration: underline;
+	text-decoration-color: var(--edge);
+	text-underline-offset: 3px;
+	margin: 4px 0 8px 42px;
+	border-radius: 6px;
+}
+.project-more:hover {
+	text-decoration-color: var(--text);
+}
+.project-more > .icon {
+	width: 13px;
+	height: 13px;
 	color: var(--muted);
-	margin: 2px 0 8px 42px;
+}
+.project-more:hover > .icon {
+	color: var(--text);
 }
 /* A folder's files on its page, and in its Recently deleted: an icon, the name over its size and who wrote it, its buttons. */
 .project-files {
@@ -1068,17 +1126,57 @@ a.side-row.session-link[aria-current="page"] {
 .project-facts-line {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0 8px;
+	align-items: center;
+	gap: 6px 8px;
 	margin: 0;
 	font: var(--type-text);
 	color: var(--muted);
 	overflow-wrap: anywhere;
 }
-/* The dot after each fact but the last, so a wrap ends a line on it rather than starting one. */
-.project-fact:not(:last-child)::after {
+/* The dot after each fact that another fact follows, never trailing into the status badges. */
+.project-fact:has(+ .project-fact)::after {
 	content: "·";
 	margin-left: 8px;
 	color: var(--muted);
+}
+.project-badges {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.project-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 9px;
+	border-radius: 999px;
+	border: 1px solid var(--card-border);
+	background: var(--card-bg);
+	color: var(--text);
+	font: 500 12.5px/1.45 var(--body);
+	white-space: nowrap;
+}
+.project-badge-live {
+	background: var(--badge-live-bg);
+	border-color: var(--badge-live-border);
+	color: var(--live);
+}
+.project-badge-fail {
+	background: var(--badge-fail-bg);
+	border-color: var(--badge-fail-border);
+	color: var(--danger);
+}
+.project-badge-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	flex: none;
+}
+.project-badge > .check-icon {
+	width: 14px;
+	height: 14px;
 }
 /* The repo's deploys (ProjectDeploys): main's newest builds, each its state's mark, its name, its state and commit. */
 .project-deploys {
@@ -1154,7 +1252,7 @@ a.side-row.session-link[aria-current="page"] {
 }
 /* On a computer the facts open the page, above its first section. */
 .project-page > .project-facts {
-	margin: 0 0 28px;
+	margin: 0 0 18px;
 	max-width: var(--page-lead);
 }
 /* Waiting for the list: the page's shape in grey bars, still (no shimmer to sit through). */
@@ -1295,13 +1393,17 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--muted);
 }
 .session-pr-link {
-	padding: 4px 6px;
-	margin: -4px -6px;
-	border-radius: var(--radius);
+	padding: 3px 8px;
+	margin: -3px -8px;
+	border: 1px solid var(--card-border);
+	border-radius: 6px;
+	background: var(--pill-bg);
+	color: var(--text);
 	text-decoration: none;
 }
 .session-pr-link:hover {
-	background: color-mix(in srgb, var(--text) 9%, transparent);
+	background: var(--pill-bg-hover);
+	border-color: var(--pill-border-hover);
 }
 .session-pr-link:hover .mono {
 	text-decoration: underline;
@@ -1460,19 +1562,13 @@ a.side-row.session-link[aria-current="page"] {
 /* A card head's actions at its far end, side by side (the notes' Ask Main to update and Edit). */
 .project-card-actions {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 24px;
+	gap: 8px;
 }
-.project-card-actions > .project-card-add {
-	min-width: var(--control-h-row);
-	min-height: var(--control-h-row);
-	margin-right: -6px;
-}
-/* Add instructions: a + as small as the text buttons, on the card's edge as they are. */
+.project-card-actions > .project-card-add,
 .project-card-head > .project-card-add {
-	min-width: var(--control-h-row);
-	min-height: var(--control-h-row);
-	margin-right: -6px;
+	margin-right: 0;
 }
 .project-hint {
 	font: var(--type-hint);
@@ -1480,35 +1576,83 @@ a.side-row.session-link[aria-current="page"] {
 	margin: 6px 0 0;
 }
 /*
- * A text button: Edit, Upload, Show all, Recently deleted, and the agent sheet's Ask Main for one. One look wherever it
- * is (Today's and Settings' row buttons too): no border or underline, filled when pointed at; its text sits on the
- * card's edge, the padding reaching past it.
+ * Inline action links (Show all, Show less, Recently deleted, Retry): crisp ink with an underline so they read
+ * unmistakably as interactive links rather than muted labels.
  */
 .text-button,
 .link-button {
-	font: var(--type-control);
+	font: 500 13.5px/1 var(--body);
 	min-height: var(--control-h-row);
 	padding: 0 8px;
 	margin-inline: -8px;
 	border: 0;
 	border-radius: var(--radius);
 	background: transparent;
-	color: var(--muted);
+	color: var(--text);
+	text-decoration: underline;
+	text-decoration-color: var(--edge);
+	text-underline-offset: 3px;
 	cursor: pointer;
 }
 .text-button:disabled {
 	cursor: default;
+	opacity: 0.55;
 }
 @media (hover: hover) {
 	.text-button:hover:not(:disabled),
 	.link-button:hover:not(:disabled) {
 		color: var(--text);
-		background: color-mix(in srgb, var(--text) 9%, transparent);
+		text-decoration-color: var(--text);
+		background: color-mix(in srgb, var(--text) 7%, transparent);
+	}
+}
+/*
+ * Tinted pill action buttons (Edit, Ask Main to update, Add, Upload, Write notes): immediately readable as clickable
+ * controls at rest without competing with primary CTAs.
+ */
+.action-pill,
+.text-button.action-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: max(30px, var(--control-h-row));
+	padding: 0 11px;
+	margin-inline: 0;
+	border: 1px solid var(--pill-border);
+	border-radius: var(--radius);
+	background: var(--pill-bg);
+	color: var(--text);
+	font: 500 13px/1 var(--body);
+	text-decoration: none;
+	box-shadow: 0 1px 1px rgb(16 18 20 / 0.03);
+	white-space: nowrap;
+	cursor: pointer;
+}
+.action-pill > .icon {
+	width: 14px;
+	height: 14px;
+	color: var(--ink-2);
+}
+.action-pill:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+@media (hover: hover) {
+	.action-pill:hover:not(:disabled),
+	.text-button.action-pill:hover:not(:disabled) {
+		background: var(--pill-bg-hover);
+		border-color: var(--pill-border-hover);
+		color: var(--text);
+	}
+	.action-pill:hover:not(:disabled) > .icon {
+		color: var(--text);
 	}
 }
 @media (pointer: coarse) {
 	.text-button,
-	.link-button {
+	.link-button,
+	.action-pill {
 		min-width: 44px;
 	}
 }
@@ -5559,8 +5703,12 @@ button.primary.danger {
 .page-view {
 	overflow-y: auto;
 	overscroll-behavior: contain;
+	background: var(--page-canvas);
 	/* The one page grid (the pages block at the end of this file): the same box on every page. */
 	padding: var(--page-top) max(var(--page-x), (100% - var(--page-max)) / 2) 40px;
+}
+.files-panel {
+	background: var(--page-canvas);
 }
 /* One gap between a page's sections, Settings' too (.settings-body's gap). */
 .page-view > section + section {
@@ -5780,9 +5928,8 @@ button.primary.danger {
 }
 @container today-list (min-width: 820px) {
 	.today-row {
-		/* The actions' column one width on every row (Run now and Pause; Resume, Cancel alone at its end), so the last
-		   runs line up down the list. From 820px a title keeps 330px or more beside them. */
-		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 190px) 152px;
+		/* The actions' column fits the pill buttons (Run now + Pause; Resume / Cancel), so last runs align cleanly. */
+		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 190px) minmax(176px, auto);
 	}
 	.today-last {
 		display: block;
@@ -5810,24 +5957,29 @@ button.primary.danger {
 	align-items: center;
 	gap: 6px;
 }
-/* Words on a computer's buttons (Today.dc.html); a phone's are 44px icons, their words kept for a screen reader. */
+/* Icons sit beside the label on a computer too, so row actions read immediately as buttons; a phone uses 44px icon-only. */
 .today-action .icon {
-	display: none;
-	width: 18px;
-	height: 18px;
+	width: 14px;
+	height: 14px;
+	color: var(--ink-2);
 }
-/* A row's one action is quiet, as a text button is (no edge, muted, filled when pointed at), so a column of them
-   doesn't outweigh what the rows say; the running block's Pause keeps its edge on the graphite. */
+/* Row actions as crisp tinted pill buttons; the running block's Pause keeps its own contrast on graphite. */
 :is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
-	min-height: var(--control-h-row);
+	min-height: max(30px, var(--control-h-row));
 	padding: 0 10px;
-	border-color: transparent;
-	background: transparent;
-	color: var(--muted);
+	border-color: var(--pill-border);
+	background: var(--pill-bg);
+	color: var(--text);
+	font: 500 13px/1 var(--body);
+	box-shadow: 0 1px 1px rgb(16 18 20 / 0.03);
 }
 :is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) {
 	color: var(--text);
-	background: color-mix(in srgb, var(--text) 9%, transparent);
+	background: var(--pill-bg-hover);
+	border-color: var(--pill-border-hover);
+}
+:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) .icon {
+	color: var(--text);
 }
 /* The notes waiting for Main, the column's last section: each note ruled above, its words, and when it was saved in the
    mono at the far edge (TodayWide.dc.html), then Write a note. */
@@ -5899,18 +6051,22 @@ button.primary.danger {
 .today-link {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
-	min-height: var(--control-h-row);
+	gap: 5px;
+	min-height: max(30px, var(--control-h-row));
 	padding: 0 10px;
+	border: 1px solid var(--pill-border);
 	border-radius: var(--radius);
-	color: var(--muted);
-	font: 500 14px/1 var(--body);
+	background: var(--pill-bg);
+	color: var(--text);
+	font: 500 13px/1 var(--body);
 	text-decoration: none;
+	box-shadow: 0 1px 1px rgb(16 18 20 / 0.03);
 	white-space: nowrap;
 }
 .today-link:hover {
 	color: var(--text);
-	background: color-mix(in srgb, var(--text) 9%, transparent);
+	background: var(--pill-bg-hover);
+	border-color: var(--pill-border-hover);
 }
 .today-link > .icon {
 	width: 13px;
@@ -6056,6 +6212,8 @@ button.primary.danger {
 	}
 	.today-actions .today-action .icon {
 		display: block;
+		width: 18px;
+		height: 18px;
 	}
 	.today-actions .today-action-label {
 		position: absolute;
@@ -10866,15 +11024,30 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		margin-right: 8px;
 	}
 	/*
-	 * A column page (all but Files and Artifacts, which are full width): the header lines up with the column under it.
-	 * Its actions end at the column's right edge; its title starts at the column's left edge once the window is wide
-	 * enough for the menu button to sit in the gutter before it (40px: the button and the gap after it), and after the
-	 * button nearer than that. The board put the actions at the window's edge; they follow the column here, so the page
-	 * reads as one block.
+	 * A column page (all but Files and Artifacts, which are full width): the title lines up with the column under it and
+	 * its actions end at the column's right edge. When the sidebar is shut, #sidebar-toggle stays pinned to the window's
+	 * far-left edge (the same position as on Chat, Files and Artifacts) instead of jumping inward with the column; once
+	 * docked open (#sidebar-toggle hidden in favour of the sidebar head's button), the title keeps its exact --col-start.
 	 */
 	body:is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
-		padding-left: max(var(--gutter), var(--col-start) - 40px);
+		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
+	}
+	body:not([data-sidebar="open"]):is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
+		padding-left: max(calc(var(--gutter) + 40px), var(--col-start));
+	}
+	body:not([data-sidebar="open"]):is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar #sidebar-toggle {
+		position: absolute;
+		left: calc(var(--gutter) - 8px);
+		inset-block: calc(8px + env(safe-area-inset-top)) 6px;
+		margin-block: auto;
+	}
+	/* Settings → connector subpage: keep Back (<) directly before the column-aligned title. */
+	body[data-sidebar="open"]:is([data-tab="settings"], [data-tab="agent-page"]) .bar:has(.page-back) {
+		padding-left: max(var(--gutter), var(--col-start) - 40px);
+	}
+	body:not([data-sidebar="open"]):is([data-tab="settings"], [data-tab="agent-page"]) .bar:has(.page-back) {
+		padding-left: max(calc(var(--gutter) + 48px), var(--col-start) - 40px);
 	}
 }
 /* Narrower: the summary and the actions on one line over the page. */
@@ -10909,22 +11082,30 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost {
 	min-height: max(36px, var(--control-h-row));
 	padding: 0 14px;
-	border: 1px solid var(--edge);
+	border: 1px solid var(--pill-border);
 	border-radius: var(--radius);
-	background: var(--bg);
+	background: var(--card-bg);
 	color: var(--text);
 	font: 500 14px/1 var(--body);
+	box-shadow: var(--shadow-xs);
 }
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost:hover:not(:disabled) {
-	background: var(--surface-2);
+	background: var(--pill-bg);
+	border-color: var(--pill-border-hover);
 }
-/* The header's one primary (an agent's Edit, Save, Create agent): the same control, in ink. */
-.page-actions button.primary {
+/* The header's one primary (Open in chat, an agent's Edit, Save, Create agent): solid ink control. */
+:is(.page-actions, .project-head) button.primary {
 	min-height: max(36px, var(--control-h-row));
 	padding: 0 14px;
 	border: 1px solid var(--primary);
 	border-radius: var(--radius);
+	background: var(--primary);
+	color: var(--on-primary);
 	font: 500 14px/1 var(--body);
+	box-shadow: var(--shadow-xs);
+}
+:is(.page-actions, .project-head) button.primary:hover:not(:disabled) {
+	opacity: 0.9;
 }
 /* A destructive one keeps its red words and edge. */
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger {
@@ -10957,17 +11138,19 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		height: max(36px, var(--control-h-row));
 		min-height: 0;
 		padding: 0;
-		border: 1px solid var(--edge);
+		border: 1px solid var(--pill-border);
 		border-radius: var(--radius);
-		background: var(--bg);
+		background: var(--card-bg);
 		color: var(--text);
+		box-shadow: var(--shadow-xs);
 	}
 	.bar .tree-refresh {
 		margin-right: 8px;
 	}
 	.bar .tree-refresh:hover,
 	:is(.page-actions, .project-page) .project-head-more:hover {
-		background: var(--surface-2);
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
 	}
 	.bar .tree-refresh .icon,
 	.page-actions .project-head-more .icon {
@@ -11015,20 +11198,21 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	margin-top: 30px;
 }
 
-/* Files: the folders as the grid's rail on the left, the file in the lead; each scrolls on its own. */
+/* Files: the folders as the grid's rail on the left, the file in the lead; each scrolls on its own, as crisp cards on the canvas. */
 @media (min-width: 720px) {
 	.files-panes {
-		grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+		grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
 		justify-content: start;
-		column-gap: var(--page-gap);
-		padding-inline: var(--page-x);
+		column-gap: 20px;
+		padding: var(--page-top) var(--page-x) 32px;
 	}
-	.files-tree {
-		padding: var(--page-top) 0 40px;
-		border-right: 0;
-	}
+	.files-tree,
 	.files-view {
-		padding: var(--page-top) 0 40px;
+		padding: 16px 18px 24px;
+		background: var(--card-bg);
+		border: 1px solid var(--card-border);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--card-shadow);
 	}
 	.files-panel[data-alone] .files-panes {
 		grid-template-columns: minmax(0, 1fr);
@@ -11036,7 +11220,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 @media (min-width: 720px) and (max-width: 959px) {
 	.files-panes {
-		column-gap: 32px;
+		column-gap: 16px;
 	}
 }
 
@@ -11200,10 +11384,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 #artifacts .artifact-card {
 	--preview-h: 140px;
-	border: 1px solid var(--rule);
-	border-radius: 10px;
-	box-shadow: none;
-	background: var(--bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+	background: var(--card-bg);
 }
 #artifacts .artifact-card:hover {
 	border-color: var(--edge);
@@ -11243,6 +11427,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 
 /* Files (Files.dc.html): the tree's selection in neutral ink, the file's name over its facts, then the file. */
 .folders-tree {
+	--trees-bg-override: var(--card-bg);
 	--trees-selected-bg-override: var(--sel-bg);
 	--trees-selected-fg-override: var(--sel-ink);
 	--trees-selected-focused-border-color-override: var(--sel-edge);
@@ -11350,20 +11535,83 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
 }
 
-/* Memory, Settings and a project's page: rows on the page's rules (pt.css .set), not on cards; every row ruled above,
-   flush with the section's name. */
+/* Memory, Settings, Project, Today, Usage and Agent pages: crisp white cards on the soft page canvas. */
 :is(.memory-page, .settings) .settings-card {
-	background: none;
-	border: 0;
-	border-radius: 0;
-	box-shadow: none;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+	padding: 0 18px;
 	overflow: visible;
 }
 :is(.memory-page, .settings) .settings-card > :not([hidden]) {
 	border-top: 1px solid var(--rule);
 }
+:is(.memory-page, .settings) .settings-card > :not([hidden]):first-child {
+	border-top: 0;
+}
 :is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
-	border-bottom: 1px solid var(--rule);
+	border-bottom: 0;
+}
+#memory-filter {
+	background: var(--card-bg);
+	border-color: var(--pill-border);
+	box-shadow: var(--shadow-xs);
+}
+/* Today sections as crisp cards on the canvas (nested day groups inside Recent stay flat inside Recent's card). */
+.today-main,
+.today-schedule {
+	gap: 18px;
+}
+.today-next,
+.today-schedule > .today-day,
+.today-attention,
+.today-recent,
+.today-side {
+	padding: 18px 20px;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+}
+/* Usage blocks as crisp cards on the canvas, with picked-bar stroke and scroll mask matching --card-bg. */
+.usage-column,
+#usage-body {
+	gap: 18px;
+}
+.usage-figures,
+.usage-figure-chart,
+.usage-section {
+	padding: 18px 20px;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+}
+.usage-day.picked .usage-bar {
+	stroke: var(--card-bg);
+}
+.usage-table {
+	background:
+		linear-gradient(to right, var(--card-bg) 50%, transparent) left / 32px 100% no-repeat local,
+		linear-gradient(to left, var(--card-bg) 50%, transparent) right / 32px 100% no-repeat local,
+		linear-gradient(to right, color-mix(in srgb, var(--text) 16%, transparent), transparent) left / 14px 100% no-repeat scroll,
+		linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent) right / 14px 100% no-repeat scroll;
+}
+.file-table,
+.file-table th {
+	background: var(--card-bg);
+}
+/* Agent page sections as crisp cards on the canvas. */
+.agent-form {
+	gap: 18px;
+}
+.agent-sec {
+	padding: 18px 20px;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
 }
 .settings .settings-card > .setting {
 	min-height: 0;
@@ -11406,27 +11654,28 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	padding-left: 24px;
 }
 
-/* A project's page on a computer: its sections as the pages' sections (a name over ruled rows), not cards. */
+/* A project's page on a computer: crisp white cards on the soft canvas. */
 @media (min-width: 720px) {
+	.project-grid {
+		gap: 18px;
+	}
+	.project-grid:has(> .project-side) > .project-col {
+		gap: 18px;
+	}
 	.project-page .project-card {
-		padding: 0;
-		background: none;
-		border: 0;
-		border-radius: 0;
-		box-shadow: none;
+		padding: 18px 20px;
+		background: var(--card-bg);
+		border: 1px solid var(--card-border);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--card-shadow);
 	}
 	.project-page .project-card-head {
 		min-height: 0;
-		margin: 0 0 8px;
-	}
-	/* What sits at a section name's far end (Edit, +, when the notes changed) doesn't make its row taller than the name,
-	   so every section's name sits the same distance under the one before it. */
-	.project-page .project-card-head > :not(h2) {
-		margin-block: -8px;
+		margin: 0 0 12px;
 	}
 	.project-page #project-notes.project-card {
-		border-left: 0;
-		padding: 0;
+		border-left: 1px solid var(--card-border);
+		padding: 18px 20px;
 	}
 	/* Instructions' own Add or Edit is the section head's here; the phone's under its text is not drawn. */
 	.project-page .project-phone-edit {
@@ -11447,20 +11696,25 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.project-facts-line .project-fact::after {
 		content: none;
 	}
-	/* A folder's line has nothing left on a phone; its cloud copy's line stays. */
-	.project-facts-line:not(.project-machine):not(:has(> .project-fact:not([data-phone="hidden"]))) {
+	/* A folder's line has nothing left on a phone unless an active status badge is showing. */
+	.project-facts-line:not(.project-machine):not(:has(> .project-fact:not([data-phone="hidden"]), > .project-badges)) {
 		display: none;
 	}
 	.project-head {
 		margin-bottom: 18px;
 	}
 	.project-page #project-sessions.project-card {
-		padding: 0;
-		margin-bottom: 22px;
-		background: none;
-		border: 0;
-		border-radius: 0;
-		box-shadow: none;
+		padding: 14px 16px;
+		margin-bottom: 16px;
+		background: var(--card-bg);
+		border: 1px solid var(--card-border);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--card-shadow);
+	}
+	.project-page .project-fold,
+	.project-page .project-trash-row {
+		background: var(--card-bg);
+		border: 1px solid var(--card-border);
 	}
 	#project-sessions .project-card-head {
 		min-height: 0;
@@ -11482,13 +11736,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		display: none;
 	}
 	.project-phone-edit {
-		margin-top: 6px;
+		margin-top: 10px;
 	}
 	/* The notes' Edit and Ask Main to update, side by side under them. */
 	.project-phone-actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 16px;
+		gap: 8px;
 	}
 }
 
