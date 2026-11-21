@@ -24,6 +24,10 @@ async function uploadPack(repo: string, request: Request, body: Buffer): Promise
 	const child = spawn("git", ["upload-pack", "--stateless-rpc", ...(advertise ? ["--advertise-refs"] : []), repo], { env: { ...process.env, GIT_PROTOCOL: protocol } });
 	const out: Buffer[] = [];
 	child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+	// upload-pack can exit before reading all of stdin (it never reads it for --advertise-refs); that EPIPE is expected, not a failure.
+	child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+		if (error.code !== "EPIPE") throw error;
+	});
 	child.stdin.end(body);
 	await new Promise((resolve) => child.on("close", resolve));
 	const v2 = protocol.includes("version=2");
