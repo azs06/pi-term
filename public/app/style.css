@@ -276,7 +276,7 @@ body {
 }
 
 /* The top bar: the menu on the left, the model picker in the middle, and the connection only while it is lost on the
-   right (ChatGPT's and Claude's apps). On Files and Today: back to the chat, the view's name in the picker's place. */
+   right (ChatGPT's and Claude's apps). On Files, Today and the other pages: the page's name in the picker's place. */
 .bar {
 	display: grid;
 	/* Equal sides, so the middle stays centred whatever each side holds; when the middle is too wide for that, the sides
@@ -308,7 +308,6 @@ body {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.bar .view-back,
 .bar .chat-back,
 .bar .tree-refresh,
 body[data-tab="files"] .model,
@@ -330,12 +329,6 @@ body[data-tab="agent-page"] .project-chip,
 .bar .bar-project-more {
 	display: none;
 }
-body[data-tab="files"] .view-back,
-body[data-tab="today"] .view-back,
-body[data-tab="artifacts"] .view-back,
-body[data-tab="memory"] .view-back,
-body[data-tab="usage"] .view-back,
-body[data-tab="project"] .view-back,
 body[data-tab="files"] .tree-refresh {
 	display: inline-grid;
 }
@@ -683,12 +676,6 @@ body[data-tab="agent-page"] {
 }
 .files-panel[data-alone] .files-view {
 	display: none;
-}
-/* A phone showing a file: Folders is the one way back (the bar's back to the chat would make two). */
-@media (max-width: 719px) {
-	body:has(.files-panel:not([hidden])[data-view="file"]) #view-back {
-		display: none;
-	}
 }
 .files-panel[data-alone] .files-tree {
 	display: block;
@@ -6238,12 +6225,13 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
-/* Docked beside the chat, the sidebar is shut by the bar's panel button next to it: a second close button says the same. */
+/* Docked open, the panel button that shuts the sidebar is in its head (Sidebar.tsx #sidebar-close), as ChatGPT has it;
+   the bar's comes back once it is shut, to open it again. */
 @media (min-width: 960px) {
-	#sidebar-close {
+	body[data-sidebar="open"] .bar #sidebar-toggle {
 		display: none;
 	}
-	/* The head keeps the height the button gave it, so the title stays level with the bar. */
+	/* The head keeps the button's height, so the title stays level with the bar. */
 	.sidebar-head {
 		min-height: 46px;
 	}
@@ -10986,9 +10974,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		width: 18px;
 		height: 18px;
 	}
-	body[data-sidebar="open"]:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"]) .bar .view-back {
-		display: none;
-	}
 }
 
 /* The column: the lead's width, its sections one under another (Today's and Usage's in a box of their own). */
@@ -11884,8 +11869,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	/* One leading control, as the ChatGPT and Claude apps have: Back on a step below a page (it leads up to the page,
 	   which has the menu), the menu everywhere else. A swipe from the edge still opens the drawer anywhere. */
-	.bar-start:has(> .page-back) > #sidebar-toggle,
-	body[data-tab="project"] .bar-start > #sidebar-toggle {
+	.bar-start:has(> .page-back) > #sidebar-toggle {
 		display: none;
 	}
 	.bar-start,
@@ -11908,11 +11892,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		border-color: transparent;
 		background-clip: content-box;
 		box-shadow: none;
-	}
-	/* The drawer's views have the drawer for the way back, as the mock-up's and the ChatGPT app's pages do; a project's
-	   page keeps its Back. */
-	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"]) .bar .view-back {
-		display: none;
 	}
 	.bar .project-chip {
 		border-color: var(--edge);

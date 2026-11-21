@@ -19,6 +19,9 @@ export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | nul
 	close: null,
 };
 
+/** The sidebar's panel button: in the bar while it is shut, in its own head while it is docked open. */
+export const PANEL_ICON = "M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12";
+
 const isOpen = (): boolean => app.getState().prefs.sidebarOpen;
 
 /** What an open drawer covers, made inert by App while it is open. */
@@ -27,7 +30,10 @@ const COVERED = "body > .bar, body > .panels, #tickers, #approvals, #composer";
 /** The toggle in the bar: open or close it; opening lists the background runs afresh. */
 export function toggleSidebar(): void {
 	const open = !isOpen();
+	// Docked, the bar's button goes as the sidebar opens: focus moves to the one in the sidebar's head that shuts it.
+	const moveFocus = open && document.activeElement === drawerEls.toggle && mediaQuery(MEDIA.wide).matches;
 	setSidebar(open);
+	if (moveFocus) requestAnimationFrame(() => drawerEls.close?.focus({ preventScroll: true }));
 	// Background runs come and go between the agent's turns: opening the sidebar lists them afresh.
 	if (open) refreshSideLists();
 }

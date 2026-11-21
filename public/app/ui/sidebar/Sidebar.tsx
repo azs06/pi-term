@@ -16,7 +16,7 @@ import { ProjectsSection } from "../projects/ProjectsSection.tsx";
 import { Threads } from "./ChatList.tsx";
 import { chatName } from "./chats.ts";
 import { Devices } from "./Devices.tsx";
-import { DrawerSwipe, drawerEls, useDrawer } from "./drawer.tsx";
+import { DrawerSwipe, drawerEls, PANEL_ICON, useDrawer } from "./drawer.tsx";
 import { MainRow } from "./MainRow.tsx";
 
 /**
@@ -41,8 +41,18 @@ export function Sidebar() {
 						<BrandMark />
 						PiTerm
 					</span>
-					<button type="button" id="sidebar-close" className="icon-button" aria-label="Close menu" title="Close" ref={(el) => void (drawerEls.close = el)} onClick={() => setSidebar(false)}>
-						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+					{/* A drawer's close (×); docked beside the chat, the panel button that shuts it (the bar's is hidden meanwhile). */}
+					<button
+						type="button"
+						id="sidebar-close"
+						className="icon-button"
+						aria-label={wide ? "Close sidebar" : "Close menu"}
+						aria-controls="sidebar"
+						title={wide ? "Close sidebar" : "Close"}
+						ref={(el) => void (drawerEls.close = el)}
+						onClick={() => setSidebar(false)}
+					>
+						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={wide ? PANEL_ICON : "M5 5l10 10M15 5L5 15"} /></svg>
 					</button>
 				</div>
 				<SidebarLists />
