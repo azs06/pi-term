@@ -4,13 +4,21 @@
  * agent's own work gets through: CI that failed (or passes again) on one of its branches, a review on its pull request,
  * and the pull request being merged or closed. Its branches are not told by name: one is the agent's when it is an old
  * `pi/` one, one GitHub took from its push through pi-term, or the head of a pull request it opened (the AgentDO knows
- * which). Each becomes a card in the chat; nothing starts a turn, so the user decides what happens next. New commits on the pull request, or its reopening, only update the sidebar's list of the agent's PRs (prs.ts).
+ * which). Each is recorded for Today (src/activity/activity.ts), and is a card in its coding session's chat when it is a session's; Main's chat gets none (Main reads them with its `activity` tool). Nothing starts a turn, so the user decides what happens next. New commits on the pull request, or its reopening, only update the sidebar's list of the agent's PRs (prs.ts).
  * Names and quoted text in a card come from GitHub, not the user.
  */
 
-/** The entry kind of a GitHub card in the main chat; memory reads it as a notice (src/memory/log.ts). */
+/** The entry kind of a GitHub card (a coding session's chat; the main chat's older ones); memory reads it as a notice (src/memory/log.ts). */
 export const GITHUB_EVENT_KIND = "pt.github-event";
-export type GitHubEventData = { readonly repo: string; readonly title: string; readonly text: string; readonly url: string; readonly at: number };
+export type GitHubEventData = {
+	readonly repo: string;
+	readonly title: string;
+	readonly text: string;
+	readonly url: string;
+	readonly at: number;
+	/** What happened (src/activity/activity.ts ActivityOutcome): merged, closed, failed, passed, or a review's verdict. */
+	readonly event?: string;
+};
 
 /** What a delivery says, once it passed the filter. */
 export type GitHubNotice = {

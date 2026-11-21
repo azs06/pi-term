@@ -127,6 +127,7 @@ export type ServerToClient =
 	| { readonly type: "approvals"; readonly pending: readonly unknown[] }
 	/** What memory's compactor has spent in all (dollars), outside the chat's own usage; on attach and as it grows. */
 	| { readonly type: "memory_spend"; readonly usd: number }
+	| { readonly type: "activity" }
 	/** The live ticker cards (src/ticker/) of the chat shown (`conversationId`), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
 	| { readonly type: "tickers"; readonly conversationId: number; readonly tickers: readonly unknown[]; readonly now: number }
 	/** The socket watches this conversation now (after `open`, `?c=`, or a fallback to the main chat); its snapshot follows. */
@@ -325,6 +326,11 @@ export class ClientHub {
 
 	/** Set by the AgentDO: what memory's compactor has spent, for a client that attaches. */
 	memorySpend: () => number = () => 0;
+
+	/** Something was recorded in the activity (src/activity/activity.ts): Today and its count ask for it again. */
+	broadcastActivity(): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "activity" });
+	}
 
 	broadcastMemorySpend(): void {
 		const usd = this.memorySpend();

@@ -170,7 +170,7 @@ describe("the webhook route", () => {
 	});
 });
 
-describe("GitHub cards in the chat", () => {
+describe("GitHub news, recorded for Today", () => {
 	const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 
 	beforeEach(() => {
@@ -184,12 +184,13 @@ describe("GitHub cards in the chat", () => {
 	type Listener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void> };
 	const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
 
-	/** The chat's GitHub cards, oldest first (entries come newest first). */
+	/** What was recorded of GitHub's news (Today's activity), oldest first; Main's chat must have no card of it. */
 	async function cards(stub: DurableObjectStub): Promise<{ title: string; text: string; url: string }[]> {
 		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<string>) => Promise<string>;
 		const json = await run(stub, async (instance) => {
 			const page = await instance.root.entries({}, 500, undefined, BACKGROUND_CONTEXT);
-			return JSON.stringify(page.items.filter((entry: any) => entry.kind === "pt.github-event").map((entry: any) => entry.data));
+			if (page.items.some((entry: any) => entry.kind === "pt.github-event")) throw new Error("a GitHub card in Main's chat");
+			return JSON.stringify(instance.activity.list().filter((event: any) => event.kind !== "job"));
 		});
 		return (JSON.parse(json) as { title: string; text: string; url: string }[]).reverse();
 	}

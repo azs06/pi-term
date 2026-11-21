@@ -198,9 +198,13 @@ Repo → **Settings** → **Rules** → **Rulesets** → **New ruleset** → **N
 
 ## Webhooks
 
-The App's webhook tells PiTerm about the agent's own work: a branch counts as the agent's when it is an old `pi/` one,
-one GitHub took from its push through PiTerm (the branches GitHub reported `ok`, remembered for 30 days), or the head of a pull request it opened. Each of these becomes
-a card in the chat, and the agent sees it in its memory; nothing starts a turn, so you decide what happens next ("fix it"):
+The App's webhook tells PiTerm about the agent's own work: a branch counts as the agent's when GitHub took it from its
+push through PiTerm (the branches GitHub reported `ok`, remembered for 30 days), it is the head of a pull request it opened,
+or it is a coding session's. A `pi/` name alone doesn't count: another tool on your machine may push one. Each event is
+recorded on **Today** (Recent; Needs attention while a PR's checks fail or changes are requested) and, for a coding
+session's branch, becomes a card in that session's chat. Main's chat gets no card; Main reads the events with its
+`activity` tool. Failing CI and requested changes are pushed, merges are not. Nothing starts a turn, so you decide what
+happens next ("fix it"):
 
 | Event | Card |
 |---|---|

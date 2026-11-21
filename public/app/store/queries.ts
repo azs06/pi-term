@@ -74,6 +74,8 @@ export const qk = {
 	agentGrants: (id: string) => ["agents", id, "grants"] as const,
 	/** GET /reminders, /jobs, /capture: the Today page. */
 	today: ["today"] as const,
+	/** GET /activity: what happened to the agent's PRs and jobs (Today's Recent), and what needs the user. */
+	activity: ["activity"] as const,
 	usage: (days: number) => ["usage", days] as const,
 	memory: ["memory"] as const,
 	branchRules: ["branch-rules"] as const,
@@ -144,7 +146,7 @@ export function refreshSideLists(): void {
 export async function refreshSideListsNow(): Promise<void> {
 	if (app.getState().session.connected) listed = true;
 	const refetchType = document.visibilityState === "visible" ? "active" : "none";
-	await Promise.all([qk.git, qk.projects, qk.helpers, qk.gallery].map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType })));
+	await Promise.all([qk.git, qk.projects, qk.helpers, qk.gallery, qk.activity].map((queryKey) => queryClient.invalidateQueries({ queryKey, refetchType })));
 }
 
 /** The online runners when the lists were last asked for them. */
@@ -157,6 +159,8 @@ export function invalidateFor(message: Frame): void {
 	const events = message.type === "events" ? (message.events ?? []) : [];
 	if (events.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && (GIT_TOOLS.has(e.toolName ?? "") || PROJECT_TOOLS.has(e.toolName ?? ""))) || (e.type === "entry_appended" && e.entry?.kind === "pt.github-event")))
 		refreshSideLists();
+	// Something was recorded in the activity (a PR's news, a job's run): Today and its count, and a PR's state with it.
+	if (message.type === "activity") refreshSideLists();
 	// A machine came online or went away: its repos appear or go.
 	if (message.type === "runners") {
 		const online = (message.runners ?? [])

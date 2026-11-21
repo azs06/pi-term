@@ -121,15 +121,18 @@ describe("notifications from the agent", () => {
 		expect((await call(stub, "/push")).body.devices).toBe(0);
 	});
 
-	it("pushes GitHub cards, and answers only while no app is connected", async () => {
+	it("pushes what GitHub says needs the user (not a merge), and answers only while no app is connected", async () => {
 		const stub = agent("push-events");
 		const me = await browser();
 		await call(stub, "/push/subscribe", { subscription: me.subscription });
 
-		const notice: GitHubNotice = { repo: "azs06/pi-term", branch: "pi/x", title: "PR merged: Fix", text: "Your PR was merged.", url: "https://github.com/azs06/pi-term/pull/1" };
-		await (stub as unknown as { githubNotice(n: GitHubNotice, id: string): Promise<void> }).githubNotice(notice, "d1");
+		const listener = stub as unknown as { githubNotice(n: GitHubNotice, id: string): Promise<void> };
+		// A merge is Today's news, not a push.
+		await listener.githubNotice({ repo: "azs06/pi-term", branch: "pi/x", title: "PR #1 merged", text: "Your PR was merged.", url: "https://github.com/azs06/pi-term/pull/1", closed: true, merged: true }, "d0");
+		const notice: GitHubNotice = { repo: "azs06/pi-term", branch: "pi/x", title: "CI failed: tests", text: "tests failed on pi/x.", url: "https://github.com/azs06/pi-term/actions/runs/1", ci: { key: "azs06/pi-term|pi/x|tests", failed: true } };
+		await listener.githubNotice(notice, "d1");
 		await until(() => pushed.length === 1);
-		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "PR merged: Fix", body: "Your PR was merged." });
+		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "CI failed: tests", body: "tests failed on pi/x.", url: "/#today" });
 
 		main.setResponses([fauxAssistantMessage("Paris.")]);
 		const { body } = await call(stub, "/submit", { text: "Capital of France?" });
