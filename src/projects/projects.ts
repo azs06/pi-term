@@ -70,6 +70,11 @@ export const MAX_PROJECT_INSTRUCTIONS = 4_000;
 export const MAX_PROJECT_NOTES = 8_000;
 /** The page says Main was asked to update the notes this long at most, if it hasn't written them by then. */
 export const NOTES_ASK_MS = 60 * 60_000;
+
+/** Main's ask to update the notes, while it stands: made under NOTES_ASK_MS ago and not answered yet. */
+export function pendingNotesAsk(project: Project, now = Date.now()): Project["notesAsked"] {
+	return project.notesAsked !== undefined && now - project.notesAsked.at < NOTES_ASK_MS ? project.notesAsked : undefined;
+}
 /** Cached per context file (CLAUDE.md, AGENTS.md, README), and rendered in all, in that order. */
 export const CONTEXT_FILE_CHARS = 4_000;
 export const CONTEXT_CHARS = 4_000;
@@ -234,25 +239,25 @@ export class Projects {
 
 	/**
 	 * Replace the notes, by `by`. With `revision`, only if the notes are still that revision (what the writer read):
-	 * otherwise "conflict", and nothing changes. The same text again changes nothing.
+	 * otherwise "conflict", and nothing changes. The same text again changes nothing. `answers`: the write answers Main's
+	 * being asked to update them (Main's own; a coding session's or the user's leaves the ask standing).
 	 */
-	setNotes(id: string, notes: string, by: "user" | "agent" = "agent", revision?: number): Project | "conflict" | undefined {
+	setNotes(id: string, notes: string, by: "user" | "agent" = "agent", revision?: number, answers = false): Project | "conflict" | undefined {
 		const project = this.get(id);
 		if (project === undefined) return undefined;
 		const current = project.notesRevision ?? 0;
 		const text = notes.slice(0, MAX_PROJECT_NOTES);
 		// The same text again (a replayed call, a Save of what is there) is no change, whatever revision it was made against;
-		// from the agent, it still answers Main's being asked to update them (they were up to date).
+		// from Main, it still answers its being asked to update them (they were up to date).
 		if (text === project.notes) {
-			if (by !== "agent" || project.notesAsked === undefined) return project;
+			if (!answers || project.notesAsked === undefined) return project;
 			const { notesAsked: _answered, ...kept } = project;
 			this.kv.put(PROJECT_PREFIX + id, kept);
 			return kept;
 		}
 		if (revision !== undefined && revision !== current) return "conflict";
 		const { notesAsked, ...rest } = project;
-		// The agent's rewrite answers an ask; the user's correction meanwhile leaves it waiting.
-		const next: Project = { ...rest, ...(by === "user" && notesAsked !== undefined && { notesAsked }), notes: text, notesUpdatedAt: this.now(), notesUpdatedBy: by, notesRevision: current + 1 };
+		const next: Project = { ...rest, ...(!answers && notesAsked !== undefined && { notesAsked }), notes: text, notesUpdatedAt: this.now(), notesUpdatedBy: by, notesRevision: current + 1 };
 		this.kv.put(PROJECT_PREFIX + id, next);
 		return next;
 	}
@@ -409,8 +414,8 @@ export function projectView(project: Project, state: { open: boolean; machine: M
 		notesUpdatedAt: project.notesUpdatedAt ?? null,
 		notesUpdatedBy: project.notesUpdatedBy ?? null,
 		notesRevision: project.notesRevision ?? 0,
-		// Main is updating them: asked, under NOTES_ASK_MS ago, and not written by the agent since (which clears the ask).
-		notesAskedAt: project.notesAsked !== undefined && Date.now() - project.notesAsked.at < NOTES_ASK_MS ? project.notesAsked.at : null,
+		// Main is updating them: asked, under NOTES_ASK_MS ago, and not answered since.
+		notesAskedAt: pendingNotesAsk(project)?.at ?? null,
 		...(project.kind === "github" && {
 			context: project.context === undefined ? null : { files: project.context.files.map((file) => file.name), cachedAt: project.context.cachedAt, error: project.context.error ?? null },
 		}),

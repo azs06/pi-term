@@ -394,6 +394,9 @@ describe("the check in such a run", () => {
 		const email = { name: "send_email", arguments: { to: ["me"], subject: "S", text: "body", html: "<p>other</p>", attach: ["~/secret.txt"] } };
 		expect(untrustedCall(email, undefined, undefined, owner)?.detail).toBe("To: me@example.com\nSubject: S\nAttached: ~/secret.txt\n\nbody\n\nHTML version:\n\n<p>other</p>");
 		expect(untrustedCall({ name: "agents", arguments: { action: "set_brief", agentId: "a1", brief: "B" } })).toEqual({ what: "Replace an agent's brief", detail: "a1:\n\nB" });
+		// Another project's notes, named: in its coding sessions' prompts from then on. The open project's own stay unasked.
+		expect(untrustedCall({ name: "project_notes", arguments: { project: "p1", notes: "N" } })).toEqual({ what: "Replace a project's notes", detail: "p1:\n\nN" });
+		expect(untrustedCall({ name: "project_notes", arguments: { notes: "N" } })).toBeUndefined();
 		expect(untrustedCall({ name: "agents", arguments: { action: "read", agentId: "a1" } })).toBeUndefined();
 		// A page fetch asks there unless the run's integration results linked to its site, which a scout's words never do.
 		expect(untrustedCall({ name: "web_fetch", arguments: { url: "https://example.com" } })?.what).toBe("Fetch a web page");

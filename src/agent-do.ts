@@ -136,7 +136,7 @@ import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/ticker
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
-import { MAX_PROJECT_NOTES, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
+import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
@@ -5542,11 +5542,16 @@ export class AgentDO extends DurableObject<Env> {
 	 * Ask Main to bring a project's notes up to date (the project page's "Ask Main to update"): a framed input to the main
 	 * chat, queued behind what it is doing, as an agent's brief is asked for (`requestBrief`). It carries the notes as they
 	 * are and, for a GitHub project, its coding sessions; Main checks their PRs and its memory, then rewrites the notes with
-	 * project_notes naming the project (allowed, open or not, while it is marked asked). Not the user's words, so no
-	 * confirmation code in it is taken. A failed submit takes the mark back.
+	 * project_notes naming the project (allowed, open or not, while it is marked asked, at most NOTES_ASK_MS). Not the
+	 * user's words, so no confirmation code in it is taken. One ask at a time; a failed submit, or a retry of one already
+	 * answered, takes the mark back.
 	 */
 	private async requestProjectNotes(project: Project, requestId: string = crypto.randomUUID()): Promise<Project> {
-		const tag = (name: string, text: string) => `<${name}>\n${text.replaceAll(`</${name}>`, `</${name}_>`)}\n</${name}>`;
+		// Asked already and not answered yet: that request stands (a second would carry newer notes, and its revision
+		// would let Main's answer to the first pass over an edit made between them).
+		if (pendingNotesAsk(project) !== undefined) return project;
+		// Any spelling of the closing tag (case, a space before the >) is broken, so the text can't end its frame.
+		const tag = (name: string, text: string) => `<${name}>\n${text.replace(new RegExp(`</${name}(?=[\\s>])`, "gi"), `</${name}_`)}\n</${name}>`;
 		const notes = project.notes.trim();
 		const github = project.kind === "github";
 		const day = (at: number) => localDay(at, this.reminders.timeZone);
@@ -5575,12 +5580,19 @@ export class AgentDO extends DurableObject<Env> {
 		].join("\n");
 		const before = project.notesAsked;
 		const marked = this.projects.markNotesAsked(project.id, { at: Date.now(), revision: project.notesRevision ?? 0 }) ?? project;
+		let submission: Submission;
 		try {
-			await this.root.submit({ type: "input", content, requestId: `project-notes:${project.id}:${requestId}`, whenBusy: "followUp" }, context);
+			submission = await this.root.submit({ type: "input", content, requestId: `project-notes:${project.id}:${requestId}`, whenBusy: "followUp" }, context);
 		} catch (error) {
 			this.projects.markNotesAsked(project.id, before);
 			throw error;
 		}
+		// A retry of an ask Main has answered already: `submit` returns that settled request, which won't write them again.
+		const settled = await submission.status(context).then(
+			(status) => status.status === "done" || status.status === "unanswered",
+			() => false,
+		);
+		if (settled) return this.projects.markNotesAsked(project.id, undefined) ?? project;
 		await this.submitted(this.root.id);
 		return marked;
 	}

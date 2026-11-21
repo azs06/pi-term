@@ -845,7 +845,14 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	// "Ask Main to update": Main rewrites them from the sessions' PRs and its memory; the page shows them once it has.
 	const main = useMainName();
 	const [asking, setAsking] = useState(false);
-	const asked = Boolean(project.notesAskedAt);
+	// Until Main writes them, or for an hour (the server's NOTES_ASK_MS) on a page left open.
+	const asked = Boolean(project.notesAskedAt) && now - (project.notesAskedAt ?? 0) < 60 * 60_000;
+	// Main's run may be in a chat this page doesn't follow (a session's is focused): /projects is asked again while it works.
+	useEffect(() => {
+		if (!asked) return;
+		const timer = setInterval(() => void refetchProjects().catch(() => {}), 10_000);
+		return () => clearInterval(timer);
+	}, [asked]);
 	const ask = async () => {
 		setAsking(true);
 		try {
@@ -859,7 +866,7 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 		}
 	};
 	const askButton = () => (
-		<TextButton disabled={asking || asked} title={asked ? `${main} is updating them` : `${main} brings them up to date from the sessions' pull requests and its memory`} onClick={() => void ask()}>
+		<TextButton disabled={asking || asked} title={asked ? `${main} is updating them` : `${main} brings them up to date from ${project.kind === "github" ? "the sessions' pull requests and " : ""}its memory`} onClick={() => void ask()}>
 			{asked ? `Asked ${main}…` : `Ask ${main} to update`}
 		</TextButton>
 	);

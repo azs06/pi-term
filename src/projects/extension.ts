@@ -12,6 +12,7 @@ import {
 	LISTED_FILES,
 	type Listing,
 	MAX_PROJECT_NOTES,
+	pendingNotesAsk,
 	type Project,
 	projectFolder,
 	projectPath,
@@ -207,21 +208,26 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 		replay: "safe",
 		async execute(args, api) {
 			const projects = deps.projects();
+			const main = api.conversationId === ROOT_CONVERSATION_ID;
+			// A coding session keeps its own project's notes only.
+			if (!main && args.project !== undefined && args.project !== deps.session?.(api.conversationId)?.project.id) return out("A coding session keeps its own project's notes only: leave project out.", true);
 			// Main, asked to update a project's notes (the user's Ask Main on its page), names it: it needn't be the open one.
-			const other = api.conversationId === ROOT_CONVERSATION_ID && args.project !== undefined && args.project !== projects.openId() ? args.project : undefined;
+			const other = main && args.project !== undefined && args.project !== projects.openId() ? args.project : undefined;
 			const named = other === undefined ? undefined : projects.get(other);
 			if (other !== undefined) {
 				if (named === undefined) return out(`There is no project with the id ${other}.`, true);
-				if (named.notesAsked === undefined) return out(`Only the open project's notes, or those of a project PiTerm asked you to update: ${named.name} isn't either.`, true);
+				if (pendingNotesAsk(named) === undefined) return out(`Only the open project's notes, or those of a project PiTerm asked you to update in the last hour: ${named.name} isn't either.`, true);
 			}
 			const project = named ?? notesFor(api.conversationId);
 			if (typeof project === "string") return out(project, true);
 			const notes = args.notes.trim().slice(0, MAX_PROJECT_NOTES);
 			const key = shownKey(api.conversationId, project.id);
 			// Against the newest revision this chat was shown: its prompt's, a refusal's, or the ask's (revisions only grow).
-			const asked = named?.notesAsked?.revision;
+			// Main's write answers its ask, open project or not; the ask's revision is kept, so a restart doesn't lose it.
+			const ask = main ? pendingNotesAsk(project) : undefined;
 			const seen = shown.get(key);
-			const saved = projects.setNotes(project.id, notes, "agent", asked === undefined ? seen : Math.max(asked, seen ?? asked));
+			const against = ask === undefined ? seen : Math.max(ask.revision, seen ?? ask.revision);
+			const saved = projects.setNotes(project.id, notes, "agent", against, main);
 			if (saved === "conflict") {
 				const now = projects.get(project.id);
 				if (now !== undefined) shown.set(key, now.notesRevision ?? 0);

@@ -176,7 +176,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 	if (part === "notes" && sub === undefined) {
 		if (request.method !== "POST") return fail("Use POST here.", 405);
 		const body = (await jsonBody(request)) ?? {};
-		if (body.requestId !== undefined && (typeof body.requestId !== "string" || body.requestId.length > 100)) return fail("requestId must be text, at most 100 characters.");
+		if (body.requestId !== undefined && (typeof body.requestId !== "string" || body.requestId.trim() === "" || body.requestId.length > 100)) return fail("requestId must be text, 1 to 100 characters.");
 		return Response.json({ project: await view(await deps.askNotes(project, body.requestId as string | undefined)) }, { status: 202 });
 	}
 
