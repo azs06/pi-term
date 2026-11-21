@@ -59,9 +59,9 @@ export const qk = {
 	gitDiff: (repo: string, path: string) => ["git", repo, path] as const,
 	/** GET /git?session: a coding session's changed files in a scope, and one file's diff (the Changes panel). */
 	changes: (session: number) => ["changes", session] as const,
-	/** GET /projects, and a project's files, trash and sessions. */
+	/** GET /projects, and a project's files, trash, sessions and live pull requests. */
 	projects: ["projects"] as const,
-	project: (id: string, part: "files" | "trash" | "sessions") => ["projects", id, part] as const,
+	project: (id: string, part: "files" | "trash" | "sessions" | "prs") => ["projects", id, part] as const,
 	/** GET /projects/github-repos, asked once per sheet opening. */
 	githubRepos: ["github-repos"] as const,
 	/** GET /helpers: the background runs. */

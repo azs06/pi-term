@@ -24,10 +24,10 @@ import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
+import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
@@ -143,12 +143,26 @@ function Facts({ project }: { project: Project | undefined }) {
 	const connected = useApp((s) => s.session.connected);
 	const runners = useConv((c) => c.runners);
 	const { data: git } = useQuery(gitQuery);
+	const { data: livePrs } = useQuery({ ...projectPrsQuery(project?.id ?? ""), enabled: project?.kind === "github" });
 	const deploys = useDeploysFor(project?.repo);
 	if (!project) return <div id="project-facts" className="project-facts"></div>;
 	const github = project.kind === "github";
 	const { repo, ghProject } = github ? lastGitFor(project, git) : {};
-	const known = repo !== undefined || ghProject !== undefined;
-	const prs = openCount(repo?.prs ?? ghProject?.prs) || (known ? "no open PRs" : "");
+	const known = repo !== undefined || ghProject !== undefined || livePrs !== undefined;
+	const prsText =
+		livePrs !== undefined
+			? livePrs.openCount > 0
+				? `${livePrs.openCount}${livePrs.more ? "+" : ""} open PR${livePrs.openCount === 1 && !livePrs.more ? "" : "s"}`
+				: "no open PRs"
+			: openCount(repo?.prs ?? ghProject?.prs) || (known ? "no open PRs" : "");
+	const prs =
+		prsText && project.repo ? (
+			<a className="project-fact-link" href={`https://github.com/${project.repo}/pulls`} target="_blank" rel="noopener noreferrer">
+				{prsText}
+			</a>
+		) : (
+			prsText
+		);
 	const context = project.context?.files?.length ? `Context: ${project.context.files.join(", ")}` : "";
 	// How main's newest Workers Build went, where the server reads this repo's deploys.
 	const newest = deploys?.builds?.[0];
@@ -727,13 +741,22 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	);
 }
 
-/** A GitHub project's repo: where its context came from, then its clone's branch and changes and the agent's PRs. */
+/** A GitHub project's repo: where its context came from, then its clone's branch and changes and the repo's PRs. */
 function RepoCard({ project, open, onFold }: { project: Project; open: boolean; onFold: () => void }) {
 	const now = useNow();
 	const { data: git } = useQuery(gitQuery);
+	const { data: livePrs } = useQuery({ ...projectPrsQuery(project.id), enabled: project.kind === "github" });
 	const { repo, ghProject } = lastGitFor(project, git);
 	const context = project.context;
-	const summary = repo ? repoState(repo)[1] : openCount(ghProject?.prs) || "no open PRs";
+	const prs = livePrs?.prs ?? repo?.prs ?? ghProject?.prs;
+	const openTotal = livePrs !== undefined ? livePrs.openCount : undefined;
+	const openSummary =
+		openTotal !== undefined
+			? openTotal > 0
+				? `${openTotal}${livePrs?.more ? "+" : ""} open PR${openTotal === 1 && !livePrs?.more ? "" : "s"}`
+				: "no open PRs"
+			: openCount(prs) || "no open PRs";
+	const summary = repo ? repoState(repo)[1] : openSummary;
 	// The PRs the coding sessions' rows show before Show all (the rail lists the others, where those rows say their state):
 	// the same list and order the Sessions card draws, at a computer's count (the rail is a computer's only).
 	const listed = useQuery({ ...sessionsQuery(project.id), enabled: false }).data ?? project.sessions ?? [];
@@ -743,19 +766,22 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 			<FoldToggle open={open} title="Repository" summary={summary} controls="project-files-body" onToggle={onFold} />
 			<CardHead title="Repository" />
 			<div className="project-card-body" id="project-files-body">
-				<p className="project-note">
-					{!context
-						? "Context is fetched when its first session starts."
-						: context.error
-							? `Context could not be read: ${context.error}`
-							: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} (cached ${ago(context.cachedAt, now)})`}
+				<p className="repo-meta-row">
+					<Icon path={FILE_ICON} />
+					<span>
+						{!context
+							? "Context is fetched when its first session starts."
+							: context.error
+								? `Context could not be read: ${context.error}`
+								: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} · cached ${ago(context.cachedAt, now)}`}
+					</span>
 				</p>
 				{repo ? (
-					<RepoDetails repo={repo} sessionPrs={sessionPrs} />
-				) : ghProject ? (
-					<PullRequestList repo={project.repo ?? ghProject.repo} prs={ghProject.prs} sessionPrs={sessionPrs} />
+					<RepoDetails repo={repo} machine={git?.machine} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} inCard />
+				) : prs && prs.length > 0 ? (
+					<PullRequestList repo={project.repo ?? ghProject?.repo ?? ""} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} />
 				) : (
-					<p className="project-note">No machine has a clone of it yet, and the agent has no pull requests in it.</p>
+					<p className="project-note">No machine has a clone of it yet, and there are no open pull requests.</p>
 				)}
 				<ProjectDeploys repo={project.repo} />
 			</div>

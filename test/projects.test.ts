@@ -620,4 +620,38 @@ describe("projects: a folder on the cloud machine", () => {
 		expect((await stub.fetch(`https://agent/runner/project/${token}?path=a.txt`, { method: "PUT", body: "machine" })).status).toBe(200);
 		expect((await stub.fetch(`https://agent/runner/project/${token}?path=new.txt`, { method: "PUT", body: "machine" })).status).toBe(200);
 	});
+
+	it("lists all live open pull requests from GitHub and enriches tracked CI/review state", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("projects-prs"));
+		github["/repos/azs06/pi-term"] = { full_name: "azs06/pi-term", default_branch: "main" };
+		github["/repos/azs06/pi-term/pulls?state=open&sort=updated&direction=desc&per_page=100"] = [
+			{ number: 262, title: "Pages polish", html_url: "https://github.com/azs06/pi-term/pull/262", head: { ref: "pi/page-polish" }, updated_at: "2026-11-21T16:24:58Z" },
+			{ number: 205, title: "Google connectors", html_url: "https://github.com/azs06/pi-term/pull/205", head: { ref: "pi/google" }, updated_at: "2026-11-04T17:37:38Z" },
+			{ number: 242, title: "Bump deps", html_url: "https://github.com/azs06/pi-term/pull/242", head: { ref: "dependabot/deps" }, updated_at: "2026-11-18T11:16:57Z" },
+		];
+		const created = await api(stub, "/projects", { method: "POST", json: { kind: "github", repo: "azs06/pi-term" } });
+		expect(created.status).toBe(201);
+		const project = ((await created.json()) as { project: View }).project;
+		// Seed tracked PRs in KV: one open matching live (#205 with passing CI), one merged (#258), and one stale open (#99).
+		await run(stub, (_instance, state) => {
+			state.storage.kv.put("github-pr:azs06/pi-term#205", { repo: "azs06/pi-term", number: 205, title: "Old title", url: "https://github.com/azs06/pi-term/pull/205", head: "pi/google", state: "open", failing: [], passed: true, review: "approved", openedAt: 1, updatedAt: 2 });
+			state.storage.kv.put("github-pr:azs06/pi-term#258", { repo: "azs06/pi-term", number: 258, title: "Activity on Today", url: "https://github.com/azs06/pi-term/pull/258", head: "pi/activity", state: "merged", failing: [], passed: true, review: "none", openedAt: 3, updatedAt: 4 });
+			state.storage.kv.put("github-pr:azs06/pi-term#99", { repo: "azs06/pi-term", number: 99, title: "Stale open", url: "https://github.com/azs06/pi-term/pull/99", head: "pi/stale", state: "open", failing: [], passed: false, review: "none", openedAt: 5, updatedAt: 6 });
+		});
+
+		const response = await api(stub, `/projects/${project.id}/prs`);
+		expect(response.status).toBe(200);
+		const body = (await response.json()) as { openCount: number; more: boolean; live: boolean; prs: { number: number; state: string; passed: boolean; review: string; title: string }[] };
+		expect(body.openCount).toBe(3);
+		expect(body.more).toBe(false);
+		expect(body.live).toBe(true);
+		// Live open PRs keep tracked CI/review state (#205) and include non-agent PRs (#262, #242); recent merges (#258) stay; stale open (#99) is dropped.
+		expect(body.prs.map((pr) => [pr.number, pr.state, pr.passed, pr.review])).toEqual([
+			[262, "open", false, "none"],
+			[205, "open", true, "approved"],
+			[242, "open", false, "none"],
+			[258, "merged", true, "none"],
+		]);
+		expect(body.prs.find((pr) => pr.number === 205)?.title).toBe("Google connectors");
+	});
 });
