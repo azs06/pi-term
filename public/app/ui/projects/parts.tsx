@@ -45,6 +45,7 @@ export function repoState(repo: Repo): [className: string, text: string] {
 const PRS_SHOWN = 5;
 const PR_OPEN_ICON = "M6 6.75v6.5M14 13.25V8.5a2 2 0 0 0-2-2H9.5M11 5l-1.5 1.5L11 8";
 const PR_MERGED_ICON = "M6 6.75v6.5M7.2 6.3c1.2 2.4 3 3.7 5.05 3.7";
+const BRANCH_ICON = "M6 4.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM6 12.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM14 5.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM6 7.75v4.5M14 8.75v1a2.75 2.75 0 0 1-2.75 2.75H7.75";
 
 /** What a PR is waiting on, in a few words, and its tone: failed, ready, waiting, merged or done. */
 /** A PR state's tone (prStatus) as a check's coloured mark: none for a merged, closed or plain open one. */
@@ -66,8 +67,8 @@ export function prStatus(pr: PullRequest): [tone: string, text: string] {
  * `sessionPrs`: the PRs a coding session's row already shows with its state, marked so a project page's rail can leave
  * them out (CSS) and list only the rest.
  */
-export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: readonly PullRequest[]; sessionPrs?: ReadonlySet<number> }) {
-	if (!prs.length) return <p className="project-note">No pull requests from the agent yet.</p>;
+export function PullRequestList({ repo, prs, sessionPrs, openTotal, openMore }: { repo: string; prs: readonly PullRequest[]; sessionPrs?: ReadonlySet<number>; openTotal?: number; openMore?: boolean }) {
+	if (!prs.length) return <p className="project-note">No pull requests yet.</p>;
 	// The server lists them newest first.
 	const ordered = [...prs.filter((pr) => pr.state === "open"), ...prs.filter((pr) => pr.state !== "open")];
 	// The first five, and, for a project page's rail (which leaves out the ones a session's row shows), the first five of
@@ -75,10 +76,21 @@ export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: 
 	const first = ordered.slice(0, PRS_SHOWN);
 	const others = sessionPrs ? ordered.filter((pr) => !sessionPrs.has(pr.number)).slice(0, PRS_SHOWN) : [];
 	const shown = ordered.filter((pr) => first.includes(pr) || others.includes(pr));
+	const openCountShown = openTotal ?? ordered.filter((pr) => pr.state === "open").length;
 	return (
 		<>
 			{/* The rail's heading (style.css shows it there only): the PRs no session's row already shows. */}
-			{sessionPrs && <h3 className="pr-list-head">Other pull requests</h3>}
+			{sessionPrs && (
+				<h3 className="pr-list-head">
+					<span>Other pull requests</span>
+					{openCountShown > 0 && (
+						<span className="repo-count">
+							{openCountShown}
+							{openMore ? "+" : ""} open
+						</span>
+					)}
+				</h3>
+			)}
 			<ul className="pr-list" aria-label={`Pull requests in ${repo}`}>
 				{shown.map((pr) => {
 					const [tone, text] = prStatus(pr);
@@ -107,36 +119,77 @@ export function PullRequestList({ repo, prs, sessionPrs }: { repo: string; prs: 
 			</ul>
 			<a className="project-more" href={`https://github.com/${repo}/pulls`} target="_blank" rel="noopener noreferrer">
 				All on GitHub
+				<Icon path={EXTERNAL_ICON} />
 			</a>
 		</>
 	);
 }
 
 /**
- * A clone's branch, its changed files and the agent's PRs, under its row (its own, or an added project's). `tree`: the
+ * A clone's branch, its changed files and pull requests, under its row (its own, or an added project's). `tree`: the
  * changed files' tree is drawn (a folded sidebar row draws it once it is first unfolded: until then nothing needs it).
+ * `inCard`: structured Repository card layout on the project page.
  */
-export function RepoDetails({ repo, tree = true, sessionPrs }: { repo: Repo; tree?: boolean; sessionPrs?: ReadonlySet<number> }) {
+export function RepoDetails({ repo, tree = true, machine, prs, sessionPrs, openTotal, openMore, inCard = false }: { repo: Repo; tree?: boolean; machine?: string; prs?: readonly PullRequest[]; sessionPrs?: ReadonlySet<number>; openTotal?: number; openMore?: boolean; inCard?: boolean }) {
 	const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 	const count = repo.changes.length + (repo.more ? "+" : "");
+	const where = machine === "cloud" ? "Cloud" : machine ? "Mac" : undefined;
+	const prList = prs ?? repo.prs ?? [];
 	return (
 		<>
-			<p className="project-branch">
-				<span className="git-branch">{repo.branch ?? "detached"}</span>
-				{sync ? ` ${sync}` : null}
-				{repo.changes.length ? ` · ${count} changed file${repo.changes.length === 1 && !repo.more ? "" : "s"}` : null}
-			</p>
-			{repo.changes.length > 0 && tree && (
-				<ChangedTree
-					changes={repo.changes}
-					onPick={(path) => {
-						closeDrawer();
-						goTo(diffHash(repo.path, path));
-					}}
-				/>
+			{inCard ? (
+				<div className="repo-checkout">
+					<div className="repo-subhead">
+						<h3>{machine === "cloud" ? "Cloud checkout" : "Local checkout"}</h3>
+						{where && (
+							<span className="repo-where-path mono" title={`${repo.path} on ${machine}`}>
+								{where} · {repo.path}
+							</span>
+						)}
+					</div>
+					<div className="repo-branch-bar">
+						<span className="repo-branch-pill" title={`Checked out branch: ${repo.branch ?? "detached"}`}>
+							<Icon path={BRANCH_ICON} />
+							<span className="mono">{repo.branch ?? "detached"}</span>
+							{sync ? <span className="repo-sync mono">{sync}</span> : null}
+						</span>
+						<span className={repo.changes.length ? "repo-status-badge dirty" : "repo-status-badge clean"}>
+							{repo.changes.length ? `${count} changed` : "Clean"}
+						</span>
+					</div>
+					{repo.changes.length > 0 && tree && (
+						<div className="repo-changes-box">
+							<ChangedTree
+								changes={repo.changes}
+								onPick={(path) => {
+									closeDrawer();
+									goTo(diffHash(repo.path, path));
+								}}
+							/>
+							{repo.more && <p className="git-more">… more not shown</p>}
+						</div>
+					)}
+				</div>
+			) : (
+				<>
+					<p className="project-branch">
+						<span className="git-branch">{repo.branch ?? "detached"}</span>
+						{sync ? ` ${sync}` : null}
+						{repo.changes.length ? ` · ${count} changed file${repo.changes.length === 1 && !repo.more ? "" : "s"}` : null}
+					</p>
+					{repo.changes.length > 0 && tree && (
+						<ChangedTree
+							changes={repo.changes}
+							onPick={(path) => {
+								closeDrawer();
+								goTo(diffHash(repo.path, path));
+							}}
+						/>
+					)}
+					{repo.changes.length > 0 && repo.more && <p className="git-more">… more not shown</p>}
+				</>
 			)}
-			{repo.changes.length > 0 && repo.more && <p className="git-more">… more not shown</p>}
-			{repo.github && <PullRequestList repo={repo.github} prs={repo.prs ?? []} sessionPrs={sessionPrs} />}
+			{repo.github && <PullRequestList repo={repo.github} prs={prList} sessionPrs={sessionPrs} openTotal={openTotal} openMore={openMore} />}
 		</>
 	);
 }
