@@ -146,11 +146,14 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			if (body.instructions.length > MAX_PROJECT_INSTRUCTIONS) return fail(`Instructions are at most ${MAX_PROJECT_INSTRUCTIONS.toLocaleString("en-US")} characters.`);
 			change.instructions = body.instructions;
 		}
-		// The agent's notes, corrected by the user (what the agent reads every turn from then on, as if it wrote them).
+		// The agent's notes, corrected by the user: against the revision the page read (notesRevision), so an edit made over
+		// notes the agent rewrote meanwhile is refused rather than dropping its update (409, with the notes as they are).
 		if (body.notes !== undefined) {
 			if (typeof body.notes !== "string") return fail("notes must be text.");
 			if (body.notes.length > MAX_PROJECT_NOTES) return fail(`Notes are at most ${MAX_PROJECT_NOTES.toLocaleString("en-US")} characters.`);
-			projects.setNotes(project.id, body.notes.trim());
+			if (body.notesRevision !== undefined && !Number.isSafeInteger(body.notesRevision)) return fail("notesRevision must be a whole number.");
+			const saved = projects.setNotes(project.id, body.notes.trim(), "user", body.notesRevision as number | undefined);
+			if (saved === "conflict") return Response.json({ error: "The agent changed the notes since you opened them: copy your changes, and edit them again.", project: await view(projects.get(project.id)!) }, { status: 409 });
 		}
 		return Response.json({ project: await view(projects.update(project.id, change)!) });
 	}

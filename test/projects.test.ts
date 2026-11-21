@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { GitHubApp } from "../src/github/app.ts";
 import { sweepProjects } from "../src/projects/files.ts";
-import { MAX_PROJECT_FILE_BYTES, projectLimits } from "../src/projects/projects.ts";
+import { MAX_PROJECT_FILE_BYTES, Projects, projectLimits } from "../src/projects/projects.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
@@ -303,6 +303,57 @@ describe("projects: the main chat", () => {
 		// The section is gone: the last system entry removes it.
 		const systems = JSON.parse(after.systems[0]) as unknown[];
 		expect(JSON.stringify(systems.at(-1))).toContain('"project":null');
+	});
+
+	it("keeps the user's edit of the notes: the page's against the revision it read, the agent's against its prompt's", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("projects-notes-edit"));
+		const project = await addFolder(stub, "Taxes");
+		type Notes = { notes: string; notesUpdatedBy: string | null; notesRevision: number };
+		const put = (json: object) => api(stub, `/projects/${project.id}`, { method: "PUT", json });
+		const first = ((await (await put({ notes: "PR #126 merged.", notesRevision: 0 })).json()) as { project: Notes }).project;
+		expect(first).toMatchObject({ notes: "PR #126 merged.", notesUpdatedBy: "user", notesRevision: 1 });
+		// A page opened before that edit: refused, with the notes as they are now.
+		const stale = await put({ notes: "Something else.", notesRevision: 0 });
+		expect(stale.status).toBe(409);
+		expect(((await stale.json()) as { project: Notes }).project).toMatchObject({ notes: "PR #126 merged.", notesRevision: 1 });
+		expect((await put({ notes: "x", notesRevision: "1" })).status).toBe(400);
+		// The same text again is no change, whatever revision it was made against.
+		expect((await put({ notes: "PR #126 merged.", notesRevision: 0 })).status).toBe(200);
+		await api(stub, `/projects/${project.id}/open`, { method: "POST" });
+
+		// The prompt says who wrote them last, and the user edits them again while the turn runs: the agent's rewrite
+		// (made from what its prompt showed) is refused, with the notes as they are now; its next one goes through.
+		let kv: ConstructorParameters<typeof Projects>[0] | undefined;
+		await run(stub, (_instance, state) => {
+			kv = state.storage.kv;
+		});
+		const systems: string[] = [];
+		const results: Message[] = [];
+		const call = (notes: string) => fauxAssistantMessage([fauxToolCall("project_notes", { notes })], { stopReason: "toolUse" });
+		faux.setResponses([
+			async (context: { messages: unknown[] }) => {
+				systems.push(JSON.stringify((context.messages as Message[]).filter((m) => m.role === "system")));
+				// As the page's Save does (a request to the agent can't be made from inside its own turn).
+				expect(new Projects(kv!).setNotes(project.id, "PR #126 merged; #130 next.", "user", 1)).toMatchObject({ notesRevision: 2 });
+				return call("Return due in April.");
+			},
+			(context: { messages: unknown[] }) => {
+				results.push((context.messages as Message[]).findLast((m) => m.role === "toolResult")!);
+				return call("PR #126 merged; #130 next. Return due in April.");
+			},
+			(context: { messages: unknown[] }) => {
+				results.push((context.messages as Message[]).findLast((m) => m.role === "toolResult")!);
+				return fauxAssistantMessage("done");
+			},
+		]);
+		expect((await submit(stub, "where are we?")).status).toBe("done");
+		expect(systems[0]).toContain(`The user edited these notes on ${new Date().toISOString().slice(0, 10)}: carry their corrections forward`);
+		expect(systems[0]).toContain(`not a PR's state (\\"tracked in #126\\", not \\"#126 open\\")`);
+		expect(text(results[0])).toContain("Not saved: the notes changed since this turn began (the user edited them)");
+		expect(text(results[0])).toContain("PR #126 merged; #130 next.");
+		expect(text(results[1])).toContain("Saved the notes on Taxes");
+		const view = ((await (await api(stub, "/projects")).json()) as { projects: Notes[] }).projects[0];
+		expect(view).toMatchObject({ notes: "PR #126 merged; #130 next. Return due in April.", notesUpdatedBy: "agent", notesRevision: 3 });
 	});
 
 	it("reads, views, writes and lists a folder's files with project_files, without a machine", async () => {

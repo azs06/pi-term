@@ -39,6 +39,9 @@ export type Project = {
 	instructions?: string;
 	notes?: string;
 	notesUpdatedAt?: number | null;
+	notesUpdatedBy?: "user" | "agent" | null;
+	/** What a Save of the notes is made against: a newer one (the agent wrote meanwhile) refuses it. */
+	notesRevision?: number;
 	context?: { files?: string[]; cachedAt: number; error?: string | null } | null;
 	machine?: { state: string; error?: string | null };
 	files?: number;

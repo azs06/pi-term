@@ -826,8 +826,16 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	const { notes } = project;
 	const now = useNow();
 	const updated = project.notesUpdatedAt ? `updated ${ago(project.notesUpdatedAt, now)}` : "";
-	// The user's correction of them: the text in a field, Save and Cancel (what the agent reads every turn from then on).
+	// The user's correction of them: the text in a field, Save and Cancel (what the agent reads every turn from then on),
+	// saved against the revision opened, so an edit over notes the agent rewrote meanwhile is refused, not lost.
 	const [editing, setEditing] = useState<string | undefined>(undefined);
+	const [revision, setRevision] = useState(0);
+	const [conflict, setConflict] = useState(false);
+	const startEditing = (text: string) => {
+		setRevision(project.notesRevision ?? 0);
+		setConflict(false);
+		setEditing(text);
+	};
 	const field = useRef<HTMLTextAreaElement>(null);
 	const limit = useQuery({ ...projectsQuery, select: (projects) => projects.limits.notes }).data;
 	useEffect(() => {
@@ -866,17 +874,34 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 						onChange={(event) => setEditing(event.currentTarget.value)}
 						onKeyDown={(event) => event.key === "Escape" && setEditing(undefined)}
 					/>
-					<p className="project-hint">Markdown. The agent reads these every turn{project.kind === "github" ? " of its coding sessions" : " while the project is open"}, and keeps them up to date as it works.</p>
+					{conflict ? (
+						<p className="project-error" role="alert">
+							The agent changed these notes since you opened them. Copy what you typed, Cancel to see its version, then Edit again.
+						</p>
+					) : (
+						<p className="project-hint">Markdown. The agent reads these every turn{project.kind === "github" ? " of its coding sessions" : " while the project is open"}, keeping your corrections when it rewrites them.</p>
+					)}
 					<div className="project-edit-actions">
 						<ProjectButton
 							className="primary project-save"
 							disabled={editing === notes}
 							run={async () => {
 								const sent = (field.current?.value ?? editing).trim();
-								await api(`/projects/${project.id}`, { method: "PUT", body: JSON.stringify({ notes: sent }) });
-								// Shown as saved now, before the list comes back with it.
-								queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, notes: sent, notesUpdatedAt: Date.now() } : p)) });
-								setEditing(undefined);
+								try {
+									const { project: saved } = await api<{ project: Project }>(`/projects/${project.id}`, { method: "PUT", body: JSON.stringify({ notes: sent, notesRevision: revision }) });
+									// Shown as saved now, before the list comes back with it.
+									queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, ...saved } : p)) });
+									setEditing(undefined);
+								} catch (error) {
+									// The agent rewrote them meanwhile: the field keeps what was typed, and says so.
+									if ((error as { status?: number }).status === 409) {
+										setConflict(true);
+										// Its version, for when Cancel shows the notes again.
+										void queryClient.invalidateQueries({ queryKey: qk.projects });
+										return false;
+									}
+									throw error;
+								}
 							}}
 						>
 							Save
@@ -895,11 +920,11 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 				<span className="project-hint">{updated}</span>
 				{/* Correcting what is there is the word Edit; writing the first ones a +, as the instructions have it. */}
 				{notes ? (
-					<TextButton aria-label={`Edit the agent's notes on ${project.name}`} onClick={() => setEditing(notes)}>
+					<TextButton aria-label={`Edit the agent's notes on ${project.name}`} onClick={() => startEditing(notes)}>
 						Edit
 					</TextButton>
 				) : (
-					<button type="button" className="icon-button project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => setEditing("")}>
+					<button type="button" className="icon-button project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => startEditing("")}>
 						<Icon path={PLUS_ICON} />
 					</button>
 				)}
@@ -916,7 +941,7 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 					</>
 				)}
 				{/* On a phone the row's head is the toggle: its Edit is here, under what it changes. */}
-				<TextButton className="project-phone-edit" onClick={() => setEditing(notes ?? "")}>
+				<TextButton className="project-phone-edit" onClick={() => startEditing(notes ?? "")}>
 					{notes ? "Edit" : "Write notes"}
 				</TextButton>
 			</div>
