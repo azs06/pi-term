@@ -142,8 +142,9 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 - **The project page** of a GitHub project has a **Coding sessions** card, first in its column. It lists every session:
   title, then branch, PR (number and state) and how long ago it was active, each a link to its chat. Under the list is a
-  **New session** box: a task, and Start, which opens the new session's chat. The **Open in chat** button is gone for a
-  GitHub project.
+  **New session** box: a task, and Start, which opens the new session's chat. On a computer the bar's **New session**
+  button (where a folder has **Open in chat**) starts one the same way, with the box's task or none (2026-11-22). It
+  always starts a new session: resuming one is its row's job.
 - **The sidebar** lists a GitHub project's three latest sessions under its row: title, then the PR number (with its
   state once merged or closed) or how long ago it was active. The page lists the rest. `GET /projects` carries up to 20
   sessions per GitHub project (`MAX_LISTED_SESSIONS`).

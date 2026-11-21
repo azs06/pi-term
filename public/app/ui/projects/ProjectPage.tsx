@@ -1,7 +1,7 @@
 /*
  * ---------- An added project's page (#p/<id>), in the chat's place ----------
- * One column. The name is the bar's title (a narrower screen's page heading), Open in chat and a ⋯ menu (Upload,
- * Remove) its actions; the page starts with its facts (the repo, open PRs and context files, or a folder's files) and
+ * One column. The name is the bar's title (a narrower screen's page heading), Open in chat (a GitHub project's New
+ * session) and a ⋯ menu (Upload, Remove) its actions; the page starts with its facts (the repo, open PRs and context files, or a folder's files) and
  * its copy on the cloud machine. A GitHub project then has its coding sessions (a new one's task first), its
  * instructions, the agent's notes and its repository; a folder its instructions, files and notes. On a phone Files or
  * Repository and the notes are rows that unfold in place, and Recently deleted a row of its own. Each refresh of the
@@ -241,10 +241,11 @@ function Facts({ project }: { project: Project | undefined }) {
 /**
  * Open in chat: closed, one outlined button opens it; open, the state as a check and words in ink ("Open in Main's chat":
  * a state of the chat, so no status dot, and plainly not a button) and a Close button of its own beside it. A folder's
- * only (src/projects: it opens in the main chat).
+ * only (src/projects: it opens in the main chat); a GitHub project has New session in its place.
  */
 function OpenButton({ project }: { project: Project | undefined }) {
-	// A GitHub project's work goes into coding sessions (the card below), not the chat: no Open for one.
+	// A GitHub project's work goes into coding sessions, not Main's chat: its button starts one instead.
+	if (project?.kind === "github") return <NewSessionButton project={project} />;
 	const open = project?.open ?? false;
 	const run = () => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false));
 	// Open goes to Main's chat, where the project now is: the button's word is where it takes you.
@@ -271,6 +272,27 @@ function OpenButton({ project }: { project: Project | undefined }) {
 		<ProjectButton id="project-open" className="primary project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={openThere}>
 			Open in chat
 		</ProjectButton>
+	);
+}
+
+/**
+ * A GitHub project's header action (a computer's bar only: on a phone the Coding sessions card's box is right under the
+ * head). It starts a new session with the box's task, or none, as the box's arrow does, and opens its chat. It never
+ * resumes one: a session is one branch, and the list's rows resume theirs. A failure is a notice, since the box (where
+ * the arrow's failure is said) may be scrolled away.
+ */
+function NewSessionButton({ project }: { project: Project }) {
+	const wide = useMediaQuery(MEDIA.wide);
+	const starting = useLocal((s) => Boolean(s.starting[project.id]));
+	const start = async () => {
+		const why = await startSession(project, local.getState().sessionDrafts[project.id] ?? "");
+		// Off the page, startSession said it already.
+		if (why && location.hash === projectHash(project.id)) toast("error", `The session didn't start: ${why}`);
+	};
+	return (
+		<button type="button" id="project-open" className="primary project-open-button" hidden={!wide} title={`Start a coding session in ${project.name}`} aria-label={starting ? "Starting the session…" : `New coding session in ${project.name}`} disabled={starting} aria-busy={starting || undefined} onClick={() => void start()}>
+			{starting ? "Starting…" : "New session"}
+		</button>
 	);
 }
 
