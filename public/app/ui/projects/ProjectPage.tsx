@@ -246,6 +246,8 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	const [folds, setFolds] = useState<ReadonlySet<Fold>>(() => new Set());
 	/** Its notes show in full (on this visit to the page). */
 	const [notesAll, setNotesAll] = useState(false);
+	/** The notes are being edited: their card stays open on a phone, as the instructions' does. */
+	const [editingNotes, setEditingNotes] = useState(false);
 	const fold = (which: Fold) =>
 		setFolds((was) => {
 			const next = new Set(was);
@@ -284,8 +286,8 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 				{/* A folder's files are its work: in the main column. */}
 				{!github && files}
 				{/* The agent's notes with the work they are about, at the reading measure (a rail's 300px made them long). */}
-				<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes")) : undefined}>
-					{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} />}
+				<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes") || editingNotes) : undefined}>
+					{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} onEditing={setEditingNotes} />}
 				</section>
 				{/* A phone's row for the trash; a wide screen has the link at the Files card's foot. */}
 				<button type="button" id="project-trash-row" className="project-fold-toggle project-trash-row" hidden={!folder || !trashed || (Array.isArray(trashed) && !trashed.length)} onClick={openProjectTrash}>
@@ -815,8 +817,11 @@ function lastGitFor(project: Project, git: Git | undefined): { repo?: Repo; ghPr
 
 /* ---------- The agent's notes ---------- */
 
+/** Each project's Ask Main to update not yet confirmed: its requestId, sent again by a retry. */
+const notesRequests = new Map<string, string>();
+
 /** The agent's notes (project_notes), as the chat renders a reply (sanitized markdown), cut with Show all when long. */
-function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; all: boolean; unfolded: boolean; onFold: () => void; onAll: () => void }) {
+function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: Project; all: boolean; unfolded: boolean; onFold: () => void; onAll: () => void; onEditing: (editing: boolean) => void }) {
 	const { notes } = project;
 	const now = useNow();
 	const updated = project.notesUpdatedAt ? `updated ${ago(project.notesUpdatedAt, now)}` : "";
@@ -836,10 +841,11 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	// As editing starts: the field takes the focus where it is, and the page glides down to its Save and Cancel (the
 	// focus's own scroll would jump, and only as far as the field's top).
 	useEffect(() => {
+		onEditing(editing !== undefined);
 		if (editing === undefined) return;
 		field.current?.focus({ preventScroll: true });
 		actions.current?.scrollIntoView({ behavior: mediaQuery(MEDIA.reducedMotion).matches ? "auto" : "smooth", block: "nearest" });
-		// Only as editing starts.
+		// Only as editing starts or ends.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [editing === undefined]);
 	// "Ask Main to update": Main rewrites them from the sessions' PRs and its memory; the page shows them once it has.
@@ -856,7 +862,11 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	const ask = async () => {
 		setAsking(true);
 		try {
-			const { project: marked } = await api<{ project: Project }>(`/projects/${project.id}/notes`, { method: "POST", body: JSON.stringify({ requestId: crypto.randomUUID() }) });
+			// A retry after a failure (its answer lost, say) sends the same requestId, so Main is asked once.
+			const requestId = notesRequests.get(project.id) ?? crypto.randomUUID();
+			notesRequests.set(project.id, requestId);
+			const { project: marked } = await api<{ project: Project }>(`/projects/${project.id}/notes`, { method: "POST", body: JSON.stringify({ requestId }) });
+			notesRequests.delete(project.id);
 			queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, ...marked } : p)) });
 			toast("info", `Asked ${main}. The notes update here once it rewrites them.`);
 		} catch (error) {
