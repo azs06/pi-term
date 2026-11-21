@@ -16,13 +16,38 @@ export function buildTone(state: DeployBuild["state"]): CheckTone | undefined {
 	return state === "success" ? "ok" : state === "failed" ? "fail" : state === "queued" || state === "in_progress" ? "run" : undefined;
 }
 
+/** A build named in another's words: its PR, else its commit. */
+const ref = (build: DeployBuild) => (build.pr !== undefined ? `#${build.pr}` : build.sha.slice(0, 7));
+
+/**
+ * Where a commit of main stands, as a mark and in words, among the status's builds (newest first):
+ * - one with no build of its own (Workers Builds built only the newer commit merged right after it) went out with the
+ *   nearest newer build that succeeded: "Deployed with #254";
+ * - one that succeeded after the build the Worker runs: built and deployed, the Worker not on it yet;
+ * - else its build's state.
+ */
+export function buildStanding(build: DeployBuild, status: { builds?: readonly DeployBuild[]; live?: DeployBuild; guessed?: boolean }): { tone: CheckTone | undefined; words: string } {
+	const builds = status.builds ?? [];
+	const at = builds.findIndex((each) => each.sha === build.sha);
+	if (build.state === "none" && at > 0) {
+		const carried = builds
+			.slice(0, at)
+			.reverse()
+			.find((each) => each.state === "success");
+		if (carried) return { tone: "ok", words: `Deployed with ${ref(carried)}` };
+	}
+	const live = status.live && !status.guessed ? builds.findIndex((each) => each.sha === status.live?.sha) : -1;
+	if (build.state === "success" && live > at && at >= 0) return { tone: "run", words: "Deployed, not running yet" };
+	return { tone: buildTone(build.state), words: STATE_WORDS[build.state] };
+}
+
 /** A build's state in words, with its mark where it has one (as a project's Deploys list draws it). */
-function BuildState({ state }: { state: DeployBuild["state"] }) {
-	const tone = buildTone(state);
+function BuildState({ build, status }: { build: DeployBuild; status: Parameters<typeof buildStanding>[1] }) {
+	const { tone, words } = buildStanding(build, status);
 	return (
 		<span className="setting-value deploy-state">
 			{tone && <StatusIcon tone={tone} />}
-			{STATE_WORDS[state]}
+			{words}
 		</span>
 	);
 }
@@ -88,7 +113,7 @@ export function DeploySection({ open }: { open: boolean }) {
 							<span>{named(pending)}</span>
 							<small>Newest on main · {detail(pending)}</small>
 						</span>
-						<BuildState state={pending.state} />
+						<BuildState build={pending} status={status ?? {}} />
 					</a>
 				)}
 				{builds
@@ -99,7 +124,7 @@ export function DeploySection({ open }: { open: boolean }) {
 								<span>{named(build)}</span>
 								<small>{detail(build)}</small>
 							</span>
-							<BuildState state={build.state} />
+							<BuildState build={build} status={status ?? {}} />
 						</a>
 					))}
 			</div>
