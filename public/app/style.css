@@ -1463,11 +1463,23 @@ a.side-row.session-link[aria-current="page"] {
 	font: var(--type-section);
 	margin: 0;
 }
-.project-card-count {
+.project-card-count,
+.project-card-note {
 	margin-left: 8px;
 	font: var(--type-hint);
 	color: var(--muted);
 	font-variant-numeric: tabular-nums;
+}
+/* A card head's actions at its far end, side by side (the notes' Ask Main to update and Edit). */
+.project-card-actions {
+	display: flex;
+	align-items: center;
+	gap: 24px;
+}
+.project-card-actions > .project-card-add {
+	min-width: var(--control-h-row);
+	min-height: var(--control-h-row);
+	margin-right: -6px;
 }
 /* Add instructions: a + as small as the text buttons, on the card's edge as they are. */
 .project-card-head > .project-card-add {
@@ -1497,8 +1509,11 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--muted);
 	cursor: pointer;
 }
+.text-button:disabled {
+	cursor: default;
+}
 @media (hover: hover) {
-	.text-button:hover,
+	.text-button:hover:not(:disabled),
 	.link-button:hover:not(:disabled) {
 		color: var(--text);
 		background: color-mix(in srgb, var(--text) 9%, transparent);
@@ -11179,10 +11194,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .page-view :is(.project-instructions-text, .project-notes, .memory-prose, .usage-note, .usage-footnote, .sheet-note, .today-side-note) {
 	max-width: var(--measure-prose);
 }
-/* Fields stay a field's width: a new session's task, as long as the chat's composer; Memory's filter. */
-.project-page .session-new {
-	max-width: 760px;
-}
+/* Fields stay a field's width: Memory's filter. (A new session's task takes its column's, as the list under it does.) */
 #memory-filter {
 	max-width: 480px;
 }
@@ -11486,6 +11498,12 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	.project-phone-edit {
 		margin-top: 6px;
+	}
+	/* The notes' Edit and Ask Main to update, side by side under them. */
+	.project-phone-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 16px;
 	}
 }
 

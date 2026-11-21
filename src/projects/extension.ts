@@ -164,7 +164,10 @@ export type ProjectsExtensionDeps = {
 	session?: (conversationId: ConversationId) => { readonly project: Project; readonly header: string } | undefined;
 };
 
-const NotesParameters = Type.Object({ notes: Type.String({ maxLength: MAX_PROJECT_NOTES, description: "The complete notes, Markdown" }) });
+const NotesParameters = Type.Object({
+	notes: Type.String({ maxLength: MAX_PROJECT_NOTES, description: "The complete notes, Markdown" }),
+	project: Type.Optional(Type.String({ description: "Main chat only, when PiTerm asks you to update a project's notes: that project's id, open or not" })),
+});
 
 const FilesParameters = Type.Object({
 	action: Type.Union([Type.Literal("list"), Type.Literal("read"), Type.Literal("view"), Type.Literal("write"), Type.Literal("sync")]),
@@ -198,18 +201,29 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 	const projectNotes = defineTool({
 		name: "project_notes",
 		description:
-			"Replace your notes on the project (the open one, or this coding session's; shown to you every turn): decisions, what each file is, where the work stands, how to build and test. Send the whole notes each time, under 8,000 characters. The main chat or a coding session only.",
+			"Replace your notes on the project (the open one, or this coding session's; shown to you every turn): decisions, what each file is, where the work stands, how to build and test. Send the whole notes each time, under 8,000 characters. The main chat or a coding session only; the main chat names another project (project) only when PiTerm asked it to update that project's notes.",
 		parameters: NotesParameters,
 		// A replacement: running it twice leaves the same notes.
 		replay: "safe",
 		async execute(args, api) {
-			const project = notesFor(api.conversationId);
+			const projects = deps.projects();
+			// Main, asked to update a project's notes (the user's Ask Main on its page), names it: it needn't be the open one.
+			const other = api.conversationId === ROOT_CONVERSATION_ID && args.project !== undefined && args.project !== projects.openId() ? args.project : undefined;
+			const named = other === undefined ? undefined : projects.get(other);
+			if (other !== undefined) {
+				if (named === undefined) return out(`There is no project with the id ${other}.`, true);
+				if (named.notesAsked === undefined) return out(`Only the open project's notes, or those of a project PiTerm asked you to update: ${named.name} isn't either.`, true);
+			}
+			const project = named ?? notesFor(api.conversationId);
 			if (typeof project === "string") return out(project, true);
 			const notes = args.notes.trim().slice(0, MAX_PROJECT_NOTES);
 			const key = shownKey(api.conversationId, project.id);
-			const saved = deps.projects().setNotes(project.id, notes, "agent", shown.get(key));
+			// Against the newest revision this chat was shown: its prompt's, a refusal's, or the ask's (revisions only grow).
+			const asked = named?.notesAsked?.revision;
+			const seen = shown.get(key);
+			const saved = projects.setNotes(project.id, notes, "agent", asked === undefined ? seen : Math.max(asked, seen ?? asked));
 			if (saved === "conflict") {
-				const now = deps.projects().get(project.id);
+				const now = projects.get(project.id);
 				if (now !== undefined) shown.set(key, now.notesRevision ?? 0);
 				return out(`Not saved: the notes changed since this turn began (${now?.notesUpdatedBy === "user" ? "the user edited them" : "another chat rewrote them"}). Here they are now; rewrite from these, keeping those changes, and call project_notes again:\n<project_notes>\n${framed(now?.notes ?? "")}\n</project_notes>`, true);
 			}

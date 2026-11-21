@@ -357,6 +357,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /projects/github-repos` | `{repos: [{repo, private, description, pushedAt, defaultBranch, archived, added}], truncated}`: the repos the App reaches (up to 1,000), newest push first. |
 | `POST /projects` `{kind: "github", repo, open?}` \| `{kind: "folder", name, open?}` | Add a project (a repo the App can't reach is 404); `open` opens it too. Returns `{project}`. |
 | `PUT /projects/<id>` `{name?, instructions?}`; `DELETE /projects/<id>` | Rename a folder (its path stays) or set the instructions; remove a project (a folder's files are kept 30 days). |
+| `POST /projects/<id>/notes` `{requestId?}` | Ask Main to bring the agent's notes up to date (the page's Ask Main to update): a framed input into the main chat, with the notes and a repo's coding sessions; Main rewrites them with `project_notes` naming the project, open or not. `202 {project}`, with `notesAskedAt` until it has (or for an hour). |
 | `POST /projects/<id>/open`, `/close` | Put the main chat in the project, or take it out. Returns at once; the repo's context, a clone, or a folder's sync start in the background. |
 | `GET /projects/<id>/files` | A folder's files `{files: [{path, size, md5, updatedAt, by}], bytes}`. |
 | `GET/PUT/DELETE /projects/<id>/file?path=<path>` | Download a file (whole, as an attachment); upload one (the raw body, with `content-length`; one it replaces goes to the trash); delete one (to the trash). |

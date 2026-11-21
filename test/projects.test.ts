@@ -356,6 +356,50 @@ describe("projects: the main chat", () => {
 		expect(view).toMatchObject({ notes: "PR #126 merged; #130 next. Return due in April.", notesUpdatedBy: "agent", notesRevision: 3 });
 	});
 
+	it("asks Main to update a project's notes, which it may then write by the project's id though it isn't open", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("projects-notes-ask"));
+		const project = await addFolder(stub, "Taxes");
+		const other = await addFolder(stub, "Garden");
+		type Notes = { notes: string; notesUpdatedBy: string | null; notesAskedAt: number | null };
+		await api(stub, `/projects/${project.id}`, { method: "PUT", json: { notes: "Return due in March." } });
+		expect((await api(stub, `/projects/${project.id}/notes`)).status).toBe(405);
+		expect((await api(stub, `/projects/${project.id}/notes`, { method: "POST", json: { requestId: 5 } })).status).toBe(400);
+
+		const asked: string[] = [];
+		const results: Message[] = [];
+		const call = (args: object) => fauxAssistantMessage([fauxToolCall("project_notes", args as Parameters<typeof fauxToolCall>[1])], { stopReason: "toolUse" });
+		faux.setResponses([
+			(context: { messages: unknown[] }) => {
+				asked.push(text((context.messages as Message[]).findLast((m) => m.role === "user")));
+				// A project nobody asked about is refused.
+				return call({ project: other.id, notes: "Tomatoes." });
+			},
+			(context: { messages: unknown[] }) => {
+				results.push((context.messages as Message[]).findLast((m) => m.role === "toolResult")!);
+				return call({ project: project.id, notes: "Return due in April." });
+			},
+			(context: { messages: unknown[] }) => {
+				results.push((context.messages as Message[]).findLast((m) => m.role === "toolResult")!);
+				return fauxAssistantMessage("Updated the notes on Taxes.");
+			},
+		]);
+		const response = await api(stub, `/projects/${project.id}/notes`, { method: "POST", json: { requestId: "ask-1" } });
+		expect(response.status).toBe(202);
+		expect(((await response.json()) as { project: Notes }).project.notesAskedAt).toEqual(expect.any(Number));
+		const listed = async () => ((await (await api(stub, "/projects")).json()) as { projects: (Notes & { id: string })[] }).projects.find((p) => p.id === project.id)!;
+		for (let i = 0; i < 100 && (await listed()).notesUpdatedBy !== "agent"; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+
+		expect(asked[0]).toContain("[pi-term, not the user: the user asked, from its project page, for the notes on their project Taxes to be brought up to date]");
+		expect(asked[0]).toContain(`call project_notes with project \\"${project.id}\\"`);
+		expect(asked[0]).toContain("last edited by the user");
+		expect(asked[0]).toContain("Return due in March.");
+		expect(text(results[0])).toContain("Garden isn't either");
+		expect(text(results[1])).toContain("Saved the notes on Taxes");
+		expect(await listed()).toMatchObject({ notes: "Return due in April.", notesUpdatedBy: "agent", notesAskedAt: null });
+		// The other project's notes are as they were.
+		expect(((await (await api(stub, "/projects")).json()) as { projects: (Notes & { id: string })[] }).projects.find((p) => p.id === other.id)!.notes).toBe("");
+	});
+
 	it("reads, views, writes and lists a folder's files with project_files, without a machine", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("projects-tool"));
 		const project = await addFolder(stub, "Scans", true);

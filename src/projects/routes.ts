@@ -26,6 +26,8 @@ export type ProjectsRouteDeps = {
 	sessions(project: Project): Promise<unknown[]>;
 	/** Start a coding session in a GitHub project, its task (if any) its first message; throws with what was wrong. */
 	startSession(project: Project, body: Record<string, unknown>): Promise<unknown>;
+	/** Ask Main to bring the project's notes up to date (`requestId`: a retry of the same ask); the project as marked asked. */
+	askNotes(project: Project, requestId: string | undefined): Promise<Project>;
 };
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
@@ -168,6 +170,14 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		if (request.method !== "POST") return fail("Use POST here.", 405);
 		if (projects.openId() === project.id) deps.close();
 		return Response.json({ open: null });
+	}
+
+	// "Ask Main to update" the agent's notes: a request into the main chat, which rewrites them with project_notes.
+	if (part === "notes" && sub === undefined) {
+		if (request.method !== "POST") return fail("Use POST here.", 405);
+		const body = (await jsonBody(request)) ?? {};
+		if (body.requestId !== undefined && (typeof body.requestId !== "string" || body.requestId.length > 100)) return fail("requestId must be text, at most 100 characters.");
+		return Response.json({ project: await view(await deps.askNotes(project, body.requestId as string | undefined)) }, { status: 202 });
 	}
 
 	// Coding sessions: GitHub projects only (a folder has no branches, docs/coding-sessions.md §0).
