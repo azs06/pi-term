@@ -29,6 +29,7 @@ import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, 
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
+import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
@@ -245,6 +246,8 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	const [folds, setFolds] = useState<ReadonlySet<Fold>>(() => new Set());
 	/** Its notes show in full (on this visit to the page). */
 	const [notesAll, setNotesAll] = useState(false);
+	/** The notes are being edited: their card stays open on a phone, as the instructions' does. */
+	const [editingNotes, setEditingNotes] = useState(false);
 	const fold = (which: Fold) =>
 		setFolds((was) => {
 			const next = new Set(was);
@@ -283,8 +286,8 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 				{/* A folder's files are its work: in the main column. */}
 				{!github && files}
 				{/* The agent's notes with the work they are about, at the reading measure (a rail's 300px made them long). */}
-				<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes")) : undefined}>
-					{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} />}
+				<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes") || editingNotes) : undefined}>
+					{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} onEditing={setEditingNotes} />}
 				</section>
 				{/* A phone's row for the trash; a wide screen has the link at the Files card's foot. */}
 				<button type="button" id="project-trash-row" className="project-fold-toggle project-trash-row" hidden={!folder || !trashed || (Array.isArray(trashed) && !trashed.length)} onClick={openProjectTrash}>
@@ -814,8 +817,11 @@ function lastGitFor(project: Project, git: Git | undefined): { repo?: Repo; ghPr
 
 /* ---------- The agent's notes ---------- */
 
+/** Each project's Ask Main to update not yet confirmed: its requestId, sent again by a retry. */
+const notesRequests = new Map<string, string>();
+
 /** The agent's notes (project_notes), as the chat renders a reply (sanitized markdown), cut with Show all when long. */
-function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; all: boolean; unfolded: boolean; onFold: () => void; onAll: () => void }) {
+function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: Project; all: boolean; unfolded: boolean; onFold: () => void; onAll: () => void; onEditing: (editing: boolean) => void }) {
 	const { notes } = project;
 	const now = useNow();
 	const updated = project.notesUpdatedAt ? `updated ${ago(project.notesUpdatedAt, now)}` : "";
@@ -830,12 +836,50 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 		setEditing(text);
 	};
 	const field = useRef<HTMLTextAreaElement>(null);
+	const actions = useRef<HTMLDivElement>(null);
 	const limit = useQuery({ ...projectsQuery, select: (projects) => projects.limits.notes }).data;
+	// As editing starts: the field takes the focus where it is, and the page glides down to its Save and Cancel (the
+	// focus's own scroll would jump, and only as far as the field's top).
 	useEffect(() => {
-		if (editing !== undefined) field.current?.focus();
-		// Only as editing starts.
+		onEditing(editing !== undefined);
+		if (editing === undefined) return;
+		field.current?.focus({ preventScroll: true });
+		actions.current?.scrollIntoView({ behavior: mediaQuery(MEDIA.reducedMotion).matches ? "auto" : "smooth", block: "nearest" });
+		// Only as editing starts or ends.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [editing === undefined]);
+	// "Ask Main to update": Main rewrites them from the sessions' PRs and its memory; the page shows them once it has.
+	const main = useMainName();
+	const [asking, setAsking] = useState(false);
+	// Until Main writes them, or for an hour (the server's NOTES_ASK_MS) on a page left open.
+	const asked = Boolean(project.notesAskedAt) && now - (project.notesAskedAt ?? 0) < 60 * 60_000;
+	// Main's run may be in a chat this page doesn't follow (a session's is focused): /projects is asked again while it works.
+	useEffect(() => {
+		if (!asked) return;
+		const timer = setInterval(() => void refetchProjects().catch(() => {}), 10_000);
+		return () => clearInterval(timer);
+	}, [asked]);
+	const ask = async () => {
+		setAsking(true);
+		try {
+			// A retry after a failure (its answer lost, say) sends the same requestId, so Main is asked once.
+			const requestId = notesRequests.get(project.id) ?? crypto.randomUUID();
+			notesRequests.set(project.id, requestId);
+			const { project: marked } = await api<{ project: Project }>(`/projects/${project.id}/notes`, { method: "POST", body: JSON.stringify({ requestId }) });
+			notesRequests.delete(project.id);
+			queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, ...marked } : p)) });
+			toast("info", `Asked ${main}. The notes update here once it rewrites them.`);
+		} catch (error) {
+			toast("error", `Couldn't ask ${main}: ${error instanceof Error ? error.message : String(error)}`);
+		} finally {
+			setAsking(false);
+		}
+	};
+	const askButton = () => (
+		<TextButton disabled={asking || asked} title={asked ? `${main} is updating them` : `${main} brings them up to date from ${project.kind === "github" ? "the sessions' pull requests and " : ""}its memory`} onClick={() => void ask()}>
+			{asked ? `Asked ${main}…` : `Ask ${main} to update`}
+		</TextButton>
+	);
 	const text = useRef<HTMLDivElement>(null);
 	const [cut, setCut] = useState(true);
 	// Show all only where something is cut: measured once drawn, and again whenever the box's size changes (a folded
@@ -853,9 +897,7 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 		return (
 			<>
 				<FoldToggle open title="Agent's notes" summary="" controls="project-notes-body" disabled onToggle={onFold} />
-				<CardHead title="Agent's notes">
-					<span className="project-hint">{updated}</span>
-				</CardHead>
+				<CardHead title="Agent's notes" note={updated} />
 				<div className="project-card-body" id="project-notes-body">
 					<textarea
 						ref={field}
@@ -874,7 +916,7 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 					) : (
 						<p className="project-hint">Markdown. The agent reads these every turn{project.kind === "github" ? " of its coding sessions" : " while the project is open"}, keeping your corrections when it rewrites them.</p>
 					)}
-					<div className="project-edit-actions">
+					<div ref={actions} className="project-edit-actions">
 						<ProjectButton
 							className="primary project-save"
 							disabled={editing === notes}
@@ -909,18 +951,20 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 	return (
 		<>
 			<FoldToggle open={unfolded} title="Agent's notes" summary={updated ? updated.replace("updated ", "") : notes ? "" : "none yet"} controls="project-notes-body" onToggle={onFold} />
-			<CardHead title="Agent's notes">
-				<span className="project-hint">{updated}</span>
-				{/* Correcting what is there is the word Edit; writing the first ones a +, as the instructions have it. */}
-				{notes ? (
-					<TextButton aria-label={`Edit the agent's notes on ${project.name}`} onClick={() => startEditing(notes)}>
-						Edit
-					</TextButton>
-				) : (
-					<button type="button" className="icon-button project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => startEditing("")}>
-						<Icon path={PLUS_ICON} />
-					</button>
-				)}
+			<CardHead title="Agent's notes" note={updated}>
+				<span className="project-card-actions">
+					{askButton()}
+					{/* Correcting what is there is the word Edit; writing the first ones a +, as the instructions have it. */}
+					{notes ? (
+						<TextButton aria-label={`Edit the agent's notes on ${project.name}`} onClick={() => startEditing(notes)}>
+							Edit
+						</TextButton>
+					) : (
+						<button type="button" className="icon-button project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => startEditing("")}>
+							<Icon path={PLUS_ICON} />
+						</button>
+					)}
+				</span>
 			</CardHead>
 			<div className="project-card-body" id="project-notes-body">
 				{!notes ? (
@@ -933,10 +977,11 @@ function Notes({ project, all, unfolded, onFold, onAll }: { project: Project; al
 						</TextButton>
 					</>
 				)}
-				{/* On a phone the row's head is the toggle: its Edit is here, under what it changes. */}
-				<TextButton className="project-phone-edit" onClick={() => startEditing(notes ?? "")}>
-					{notes ? "Edit" : "Write notes"}
-				</TextButton>
+				{/* On a phone the row's head is the toggle: its Edit and Ask are here, under what they change. */}
+				<div className="project-phone-edit project-phone-actions">
+					<TextButton onClick={() => startEditing(notes ?? "")}>{notes ? "Edit" : "Write notes"}</TextButton>
+					{askButton()}
+				</div>
 			</div>
 		</>
 	);

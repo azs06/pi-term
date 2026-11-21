@@ -30,6 +30,11 @@ export type Project = {
 	readonly notesUpdatedBy?: "user" | "agent";
 	/** Bumped on each change of the notes: a write against an older one is refused, so neither side drops the other's. */
 	readonly notesRevision?: number;
+	/**
+	 * The user asked Main to bring the notes up to date (the project page's Ask Main), when and at which revision: until
+	 * the agent next writes them, Main's project_notes may write them by the project's id, open or not (extension.ts).
+	 */
+	readonly notesAsked?: { readonly at: number; readonly revision: number };
 	/** github only. */
 	readonly context?: RepoContext;
 	readonly createdAt: number;
@@ -63,6 +68,13 @@ export const MAX_PROJECT_NAME = 60;
 /** The user's instructions and the agent's notes go into every turn while the project is open. */
 export const MAX_PROJECT_INSTRUCTIONS = 4_000;
 export const MAX_PROJECT_NOTES = 8_000;
+/** The page says Main was asked to update the notes this long at most, if it hasn't written them by then. */
+export const NOTES_ASK_MS = 60 * 60_000;
+
+/** Main's ask to update the notes, while it stands: made under NOTES_ASK_MS ago and not answered yet. */
+export function pendingNotesAsk(project: Project, now = Date.now()): Project["notesAsked"] {
+	return project.notesAsked !== undefined && now - project.notesAsked.at < NOTES_ASK_MS ? project.notesAsked : undefined;
+}
 /** Cached per context file (CLAUDE.md, AGENTS.md, README), and rendered in all, in that order. */
 export const CONTEXT_FILE_CHARS = 4_000;
 export const CONTEXT_CHARS = 4_000;
@@ -227,17 +239,35 @@ export class Projects {
 
 	/**
 	 * Replace the notes, by `by`. With `revision`, only if the notes are still that revision (what the writer read):
-	 * otherwise "conflict", and nothing changes. The same text again changes nothing.
+	 * otherwise "conflict", and nothing changes. The same text again changes nothing. `answers`: the write answers Main's
+	 * being asked to update them (Main's own; a coding session's or the user's leaves the ask standing).
 	 */
-	setNotes(id: string, notes: string, by: "user" | "agent" = "agent", revision?: number): Project | "conflict" | undefined {
+	setNotes(id: string, notes: string, by: "user" | "agent" = "agent", revision?: number, answers = false): Project | "conflict" | undefined {
 		const project = this.get(id);
 		if (project === undefined) return undefined;
 		const current = project.notesRevision ?? 0;
 		const text = notes.slice(0, MAX_PROJECT_NOTES);
-		// The same text again (a replayed call, a Save of what is there) is no change, whatever revision it was made against.
-		if (text === project.notes) return project;
+		// The same text again (a replayed call, a Save of what is there) is no change, whatever revision it was made against;
+		// from Main, it still answers its being asked to update them (they were up to date).
+		if (text === project.notes) {
+			if (!answers || project.notesAsked === undefined) return project;
+			const { notesAsked: _answered, ...kept } = project;
+			this.kv.put(PROJECT_PREFIX + id, kept);
+			return kept;
+		}
 		if (revision !== undefined && revision !== current) return "conflict";
-		const next: Project = { ...project, notes: text, notesUpdatedAt: this.now(), notesUpdatedBy: by, notesRevision: current + 1 };
+		const { notesAsked, ...rest } = project;
+		const next: Project = { ...rest, ...(!answers && notesAsked !== undefined && { notesAsked }), notes: text, notesUpdatedAt: this.now(), notesUpdatedBy: by, notesRevision: current + 1 };
+		this.kv.put(PROJECT_PREFIX + id, next);
+		return next;
+	}
+
+	/** Mark Main as asked to update the notes (`asked`: the mark before, to put back when the ask fails; none clears it). */
+	markNotesAsked(id: string, asked: Project["notesAsked"]): Project | undefined {
+		const project = this.get(id);
+		if (project === undefined) return undefined;
+		const { notesAsked: _was, ...rest } = project;
+		const next: Project = { ...rest, ...(asked !== undefined && { notesAsked: asked }) };
 		this.kv.put(PROJECT_PREFIX + id, next);
 		return next;
 	}
@@ -384,6 +414,8 @@ export function projectView(project: Project, state: { open: boolean; machine: M
 		notesUpdatedAt: project.notesUpdatedAt ?? null,
 		notesUpdatedBy: project.notesUpdatedBy ?? null,
 		notesRevision: project.notesRevision ?? 0,
+		// Main is updating them: asked, under NOTES_ASK_MS ago, and not answered since.
+		notesAskedAt: pendingNotesAsk(project)?.at ?? null,
 		...(project.kind === "github" && {
 			context: project.context === undefined ? null : { files: project.context.files.map((file) => file.name), cachedAt: project.context.cachedAt, error: project.context.error ?? null },
 		}),

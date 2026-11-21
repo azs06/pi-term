@@ -42,6 +42,8 @@ export type Project = {
 	notesUpdatedBy?: "user" | "agent" | null;
 	/** What a Save of the notes is made against: a newer one (the agent wrote meanwhile) refuses it. */
 	notesRevision?: number;
+	/** Main was asked to update the notes (Ask Main to update) and hasn't yet: when. */
+	notesAskedAt?: number | null;
 	context?: { files?: string[]; cachedAt: number; error?: string | null } | null;
 	machine?: { state: string; error?: string | null };
 	files?: number;

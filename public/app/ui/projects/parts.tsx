@@ -172,12 +172,14 @@ export function ProjectButton({ run, disabled, children, ref, ...rest }: { run: 
 }
 
 /** A card's head: its name, then what sits at its far end (a link, a button, a time). */
-export function CardHead({ title, count, children }: { title: string; count?: string; children?: ReactNode }) {
+export function CardHead({ title, count, note, children }: { title: string; count?: string; note?: string; children?: ReactNode }) {
 	return (
 		<div className="project-card-head">
 			<h2>
 				{title}
 				{count ? <span className="project-card-count">{count}</span> : null}
+				{/* What is said of the card as a whole ("updated 17d ago"), by its name. */}
+				{note ? <span className="project-card-note">{note}</span> : null}
 			</h2>
 			{children}
 		</div>

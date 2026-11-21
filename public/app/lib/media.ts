@@ -11,6 +11,8 @@ export const MEDIA = {
 	touch: "(pointer: coarse)",
 	/** Enter breaks the line and the button sends (composer). */
 	phone: "(pointer: coarse) and (max-width: 640px), (pointer: coarse) and (max-height: 500px)",
+	/** Scrolls jump rather than glide. */
+	reducedMotion: "(prefers-reduced-motion: reduce)",
 } as const;
 
 const lists = new Map<string, MediaQueryList>();

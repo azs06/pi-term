@@ -383,7 +383,7 @@ function pageCall(what: string, raw: string, linked: () => readonly string[]): {
 /**
  * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.untrusted`),
  * beyond `outwardCall`: what Main otherwise does unasked because the user asked for it or it only proposes (a pull
- * request, an app published, made private or deleted, an email to the user, an agent's brief replaced), a connector
+ * request, an app published, made private or deleted, an email to the user, an agent's brief or a named project's notes replaced), a connector
  * tool its server doesn't mark read-only (`readOnly`), whatever Settings says, and what could carry the run's private
  * words out or keep an instruction for good: an edit of USER.md (or a command naming it), an integration's read that
  * sends the model's own words out (`PluginCall.sendsText`: a search's query), and a web page fetched or opened in the
@@ -428,6 +428,10 @@ export function untrustedCall(
 	// An agent's brief is in its prompt from then on, its own scheduled checks' too, which nothing here binds.
 	if (call.name === "agents" && args.action === "set_brief") {
 		return { what: "Replace an agent's brief", detail: `${String(args.agentId ?? "?")}:\n\n${String(args.brief ?? "")}` };
+	}
+	// Another project's notes (Main answering the user's Ask Main to update): in its prompt and its coding sessions' from then on.
+	if (call.name === "project_notes" && typeof args.project === "string") {
+		return { what: "Replace a project's notes", detail: `${args.project}:\n\n${String(args.notes ?? "")}` };
 	}
 	if (call.name === "mcp" && args.action === "call") {
 		const server = String(args.server ?? "");
