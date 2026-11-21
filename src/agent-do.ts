@@ -5535,6 +5535,7 @@ export class AgentDO extends DurableObject<Env> {
 			sessions: async (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
 			startSession: (project, body) => this.startSession(project, body),
 			askNotes: (project, requestId) => this.requestProjectNotes(project, requestId),
+			prs: (repo) => this.prs.list().filter((pr) => pr.repo.toLowerCase() === repo.toLowerCase()),
 		});
 	}
 

@@ -13,7 +13,7 @@ import { app } from "../../store/app.ts";
 import { notify } from "../../store/conversation.ts";
 import { api, authHeaders, getOrNothing, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
-import { type FileListing, listedProjects, type Project, type Session, type TrashListing } from "../../store/projects.ts";
+import { type FileListing, listedProjects, type Project, type PullRequest, type Session, type TrashListing } from "../../store/projects.ts";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -46,6 +46,16 @@ export const sessionsQuery = (id: string) =>
 		queryKey: qk.project(id, "sessions"),
 		// A failure throws, and the list last fetched (else the capped list from /projects) stands in.
 		queryFn: async (): Promise<Session[]> => (await api<{ sessions?: Session[] }>(`/projects/${id}/sessions`)).sessions ?? [],
+	});
+
+/** Live open pull requests + count for a GitHub project (GET /projects/:id/prs), merged with tracked CI/review state. */
+export type ProjectPrs = { openCount: number; more: boolean; live: boolean; prs: PullRequest[] };
+
+export const projectPrsQuery = (id: string) =>
+	queryOptions({
+		queryKey: qk.project(id, "prs"),
+		queryFn: (): Promise<ProjectPrs> => api<ProjectPrs>(`/projects/${id}/prs`),
+		staleTime: 60_000,
 	});
 
 /**

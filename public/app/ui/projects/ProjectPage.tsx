@@ -16,7 +16,7 @@ import { toast } from "../../lib/toast.ts";
 import { ago, MAIN_CONVERSATION, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
-import { useApp, useTab } from "../../store/hooks.ts";
+import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject, showTab } from "../../store/route.ts";
 import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
@@ -24,10 +24,10 @@ import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
+import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
@@ -36,6 +36,8 @@ import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
 import { FilesTree } from "./trees.tsx";
 
 const PLUS_ICON = "M10 4.5v11M4.5 10h11";
+const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
+const REFRESH_ICON = "M4.5 10a5.5 5.5 0 0 1 9.4-3.9L15.5 7.5M15.5 4.5v3h-3M15.5 10a5.5 5.5 0 0 1-9.4 3.9L4.5 12.5M4.5 15.5v-3h3";
 const VIEW_ICON = "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5ZM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z";
 
 /** On a phone: the page's cards unfolded. */
@@ -132,31 +134,45 @@ function useWaitForProject(id: string | undefined, project: Project | undefined,
 
 /**
  * What the project is, at the page's top, wrapping rather than cut: a GitHub project's repo, the agent's open PRs (only
- * once a machine has said) and the context files its sessions read; a folder's files and their size. Then, a line of
- * its own (said aloud as it changes), its copy on the cloud machine and where it is there, or how an upload is going;
- * a failed sync in red.
+ * once a machine has said) and the context files its sessions read; a folder's files and their size. Active machine
+ * pills (Mac / Cloud), upload progress or cloud sync status show only while active or in progress; a failed sync shows
+ * in red on a line of its own.
  */
 function Facts({ project }: { project: Project | undefined }) {
 	const uploading = useLocal((s) => (project ? s.uploads[project.id] : undefined));
+	const connected = useApp((s) => s.session.connected);
+	const runners = useConv((c) => c.runners);
 	const { data: git } = useQuery(gitQuery);
+	const { data: livePrs } = useQuery({ ...projectPrsQuery(project?.id ?? ""), enabled: project?.kind === "github" });
 	const deploys = useDeploysFor(project?.repo);
 	if (!project) return <div id="project-facts" className="project-facts"></div>;
 	const github = project.kind === "github";
 	const { repo, ghProject } = github ? lastGitFor(project, git) : {};
-	const known = repo !== undefined || ghProject !== undefined;
-	const prs = openCount(repo?.prs ?? ghProject?.prs) || (known ? "no open PRs" : "");
+	const known = repo !== undefined || ghProject !== undefined || livePrs !== undefined;
+	const prsText =
+		livePrs !== undefined
+			? livePrs.openCount > 0
+				? `${livePrs.openCount}${livePrs.more ? "+" : ""} open PR${livePrs.openCount === 1 && !livePrs.more ? "" : "s"}`
+				: "no open PRs"
+			: openCount(repo?.prs ?? ghProject?.prs) || (known ? "no open PRs" : "");
+	const prs =
+		prsText && project.repo ? (
+			<a className="project-fact-link" href={`https://github.com/${project.repo}/pulls`} target="_blank" rel="noopener noreferrer">
+				{prsText}
+			</a>
+		) : (
+			prsText
+		);
 	const context = project.context?.files?.length ? `Context: ${project.context.files.join(", ")}` : "";
 	// How main's newest Workers Build went, where the server reads this repo's deploys.
 	const newest = deploys?.builds?.[0];
 	const newestTone = newest ? buildTone(newest.state) : undefined;
 	const deploy = newest && newestTone ? (
-		<span className="project-repo">
+		<span className={`project-badge${newest.state === "success" ? " project-badge-live" : newest.state === "failed" ? " project-badge-fail" : ""}`}>
 			<StatusIcon tone={newestTone} />
 			{newest.state === "success" ? "main deployed" : newest.state === "failed" ? "main's deploy failed" : "main deploying"}
 		</span>
-	) : (
-		""
-	);
+	) : null;
 	// [fact, whether a phone shows it]: a phone leaves the PRs, the context and a folder's files to their rows below.
 	const facts: [ReactNode, boolean][] = github
 		? [
@@ -170,17 +186,22 @@ function Facts({ project }: { project: Project | undefined }) {
 				],
 				[prs, false],
 				[context, false],
-				[deploy, false],
 			]
 		: [
 				["Folder", false],
 				[`${plural(project.files ?? 0, "file")} · ${sizeLabel(project.bytes ?? 0)}`, false],
 			];
 	const machine = project.machine;
+	const localRunner = connected ? runners.find((r) => r.runnerId !== "cloud" && r.online) : undefined;
+	const onLocal = Boolean(repo && git?.machine && git.machine !== "cloud" && localRunner);
+	const localName = localRunner?.runnerId === "mac" ? "Mac" : (localRunner?.hostname ?? "local computer");
+	const onCloud = machine?.state === "ready";
+	const syncing = !uploading && machine?.state === "syncing";
 	const failed = !uploading && machine?.state === "failed";
+	const hasBadges = Boolean(deploy || onLocal || onCloud || syncing || uploading);
 	return (
 		<div id="project-facts" className="project-facts">
-			<p className="project-facts-line">
+			<div className="project-facts-line">
 				{facts
 					.filter(([fact]) => Boolean(fact))
 					.map(([fact, phone], at) => (
@@ -188,22 +209,31 @@ function Facts({ project }: { project: Project | undefined }) {
 							{fact}
 						</span>
 					))}
-			</p>
-			<p className={failed ? "project-facts-line project-machine failed" : "project-facts-line project-machine"} aria-live={uploading ? "off" : "polite"}>
-				{uploading ? (
-					uploading
-				) : machine?.state === "ready" ? (
-					<>
-						On the cloud machine at <span className="mono">{project.path}</span>
-					</>
-				) : machine?.state === "syncing" ? (
-					"Syncing to the cloud machine…"
-				) : failed ? (
-					`Sync to the cloud machine failed: ${machine?.error ?? "unknown error"}`
-				) : (
-					"Not on the cloud machine yet"
+				{hasBadges && (
+					<span className="project-badges" aria-live={uploading ? "off" : "polite"}>
+						{deploy}
+						{onLocal && (
+							<span className="project-badge project-badge-live" title={`${repo!.path} on ${git?.machine ?? localName}`}>
+								<span className="project-badge-dot" aria-hidden="true" />
+								Active on {localName}
+							</span>
+						)}
+						{onCloud && (
+							<span className="project-badge project-badge-live" title={`On the cloud machine at ${project.path}`}>
+								<span className="project-badge-dot" aria-hidden="true" />
+								Active on Cloud
+							</span>
+						)}
+						{syncing && <span className="project-badge">Syncing to cloud…</span>}
+						{uploading && <span className="project-badge">{uploading}</span>}
+					</span>
 				)}
-			</p>
+			</div>
+			{failed && (
+				<p className="project-facts-line project-machine failed" aria-live="polite">
+					{`Sync to the cloud machine failed: ${machine?.error ?? "unknown error"}`}
+				</p>
+			)}
 		</div>
 	);
 }
@@ -238,7 +268,7 @@ function OpenButton({ project }: { project: Project | undefined }) {
 			</span>
 		);
 	return (
-		<ProjectButton id="project-open" className="ghost project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={openThere}>
+		<ProjectButton id="project-open" className="primary project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={openThere}>
 			Open in chat
 		</ProjectButton>
 	);
@@ -526,21 +556,22 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 			<>
 				{toggle}
 				<CardHead title="Instructions">
-					{/* Adding is a + (the app's add actions are), editing what is there the word Edit. */}
 					{saved ? (
 						<TextButton
+							className="action-pill"
 							aria-label={`Edit the instructions for ${project.name}`}
 							onClick={() => {
 								focus.current = true;
 								startEdit(id);
 							}}
 						>
+							<Icon path={PENCIL_ICON} />
 							Edit
 						</TextButton>
 					) : (
 						<button
 							type="button"
-							className="icon-button project-card-add"
+							className="action-pill project-card-add"
 							aria-label={`Add instructions for ${project.name}`}
 							title="Add instructions"
 							onClick={() => {
@@ -549,6 +580,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 							}}
 						>
 							<Icon path={PLUS_ICON} />
+							Add
 						</button>
 					)}
 				</CardHead>
@@ -557,12 +589,13 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 					{hint}
 					{/* On a phone the row's head is the toggle: its Add or Edit is here, under what it changes. */}
 					<TextButton
-						className="project-phone-edit"
+						className="action-pill project-phone-edit"
 						onClick={() => {
 							focus.current = true;
 							startEdit(id);
 						}}
 					>
+						<Icon path={saved ? PENCIL_ICON : PLUS_ICON} />
 						{saved ? "Edit" : "Add instructions"}
 					</TextButton>
 				</div>
@@ -674,9 +707,9 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 		<>
 			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} controls="project-files-body" onToggle={onFold} />
 			<CardHead title="Files">
-				{/* Adding files is a + (the app's add actions are). */}
-				<button type="button" className="icon-button project-card-add" aria-label={`Upload files to ${project.name}`} title="Upload files" onClick={() => pickProjectFiles(id)}>
+				<button type="button" className="action-pill project-card-add" aria-label={`Upload files to ${project.name}`} title="Upload files" onClick={() => pickProjectFiles(id)}>
 					<Icon path={PLUS_ICON} />
+					Upload
 				</button>
 			</CardHead>
 			<div className="project-card-body" id="project-files-body">
@@ -708,13 +741,22 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	);
 }
 
-/** A GitHub project's repo: where its context came from, then its clone's branch and changes and the agent's PRs. */
+/** A GitHub project's repo: where its context came from, then its clone's branch and changes and the repo's PRs. */
 function RepoCard({ project, open, onFold }: { project: Project; open: boolean; onFold: () => void }) {
 	const now = useNow();
 	const { data: git } = useQuery(gitQuery);
+	const { data: livePrs } = useQuery({ ...projectPrsQuery(project.id), enabled: project.kind === "github" });
 	const { repo, ghProject } = lastGitFor(project, git);
 	const context = project.context;
-	const summary = repo ? repoState(repo)[1] : openCount(ghProject?.prs) || "no open PRs";
+	const prs = livePrs?.prs ?? repo?.prs ?? ghProject?.prs;
+	const openTotal = livePrs !== undefined ? livePrs.openCount : undefined;
+	const openSummary =
+		openTotal !== undefined
+			? openTotal > 0
+				? `${openTotal}${livePrs?.more ? "+" : ""} open PR${openTotal === 1 && !livePrs?.more ? "" : "s"}`
+				: "no open PRs"
+			: openCount(prs) || "no open PRs";
+	const summary = repo ? repoState(repo)[1] : openSummary;
 	// The PRs the coding sessions' rows show before Show all (the rail lists the others, where those rows say their state):
 	// the same list and order the Sessions card draws, at a computer's count (the rail is a computer's only).
 	const listed = useQuery({ ...sessionsQuery(project.id), enabled: false }).data ?? project.sessions ?? [];
@@ -724,19 +766,22 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 			<FoldToggle open={open} title="Repository" summary={summary} controls="project-files-body" onToggle={onFold} />
 			<CardHead title="Repository" />
 			<div className="project-card-body" id="project-files-body">
-				<p className="project-note">
-					{!context
-						? "Context is fetched when its first session starts."
-						: context.error
-							? `Context could not be read: ${context.error}`
-							: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} (cached ${ago(context.cachedAt, now)})`}
+				<p className="repo-meta-row">
+					<Icon path={FILE_ICON} />
+					<span>
+						{!context
+							? "Context is fetched when its first session starts."
+							: context.error
+								? `Context could not be read: ${context.error}`
+								: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} · cached ${ago(context.cachedAt, now)}`}
+					</span>
 				</p>
 				{repo ? (
-					<RepoDetails repo={repo} sessionPrs={sessionPrs} />
-				) : ghProject ? (
-					<PullRequestList repo={project.repo ?? ghProject.repo} prs={ghProject.prs} sessionPrs={sessionPrs} />
+					<RepoDetails repo={repo} machine={git?.machine} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} inCard />
+				) : prs && prs.length > 0 ? (
+					<PullRequestList repo={project.repo ?? ghProject?.repo ?? ""} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} />
 				) : (
-					<p className="project-note">No machine has a clone of it yet, and the agent has no pull requests in it.</p>
+					<p className="project-note">No machine has a clone of it yet, and there are no open pull requests.</p>
 				)}
 				<ProjectDeploys repo={project.repo} />
 			</div>
@@ -860,7 +905,8 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 		}
 	};
 	const askButton = () => (
-		<TextButton disabled={asking || asked} title={asked ? `${main} is updating them` : `${main} brings them up to date from ${project.kind === "github" ? "the sessions' pull requests and " : ""}its memory`} onClick={() => void ask()}>
+		<TextButton className="action-pill" disabled={asking || asked} title={asked ? `${main} is updating them` : `${main} brings them up to date from ${project.kind === "github" ? "the sessions' pull requests and " : ""}its memory`} onClick={() => void ask()}>
+			<Icon path={REFRESH_ICON} />
 			{asked ? `Asked ${main}…` : `Ask ${main} to update`}
 		</TextButton>
 	);
@@ -938,14 +984,15 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 			<CardHead title="Agent's notes" note={updated}>
 				<span className="project-card-actions">
 					{askButton()}
-					{/* Correcting what is there is the word Edit; writing the first ones a +, as the instructions have it. */}
 					{notes ? (
-						<TextButton aria-label={`Edit the agent's notes on ${project.name}`} onClick={() => startEditing(notes)}>
+						<TextButton className="action-pill" aria-label={`Edit the agent's notes on ${project.name}`} onClick={() => startEditing(notes)}>
+							<Icon path={PENCIL_ICON} />
 							Edit
 						</TextButton>
 					) : (
-						<button type="button" className="icon-button project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => startEditing("")}>
+						<button type="button" className="action-pill project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => startEditing("")}>
 							<Icon path={PLUS_ICON} />
+							Write notes
 						</button>
 					)}
 				</span>
@@ -963,7 +1010,10 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 				)}
 				{/* On a phone the row's head is the toggle: its Edit and Ask are here, under what they change. */}
 				<div className="project-phone-edit project-phone-actions">
-					<TextButton onClick={() => startEditing(notes ?? "")}>{notes ? "Edit" : "Write notes"}</TextButton>
+					<TextButton className="action-pill" onClick={() => startEditing(notes ?? "")}>
+						<Icon path={notes ? PENCIL_ICON : PLUS_ICON} />
+						{notes ? "Edit" : "Write notes"}
+					</TextButton>
 					{askButton()}
 				</div>
 			</div>

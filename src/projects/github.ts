@@ -61,6 +61,45 @@ async function contentsText(app: Pick<GitHubApp, "api">, path: string): Promise<
 	return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
 }
 
+export type OpenPullRequest = {
+	readonly number: number;
+	readonly title: string;
+	readonly url: string;
+	readonly head: string;
+	readonly state: "open";
+	readonly updatedAt: number;
+};
+
+type PullItem = {
+	number?: unknown;
+	title?: unknown;
+	html_url?: unknown;
+	head?: { ref?: unknown };
+	updated_at?: unknown;
+};
+
+/** Open pull requests in `repo` directly from GitHub (up to 100, newest updated first). */
+export async function listOpenPullRequests(app: Pick<GitHubApp, "api">, repo: string): Promise<{ prs: OpenPullRequest[]; more: boolean }> {
+	const response = await app.api(`/repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=100`);
+	if (!response.ok) throw new GitHubFailed(`GitHub answered HTTP ${response.status} listing pull requests in ${repo}.`);
+	const items = (await response.json()) as PullItem[];
+	if (!Array.isArray(items)) return { prs: [], more: false };
+	const prs: OpenPullRequest[] = [];
+	for (const item of items) {
+		if (typeof item.number !== "number" || typeof item.title !== "string" || typeof item.html_url !== "string") continue;
+		const parsed = typeof item.updated_at === "string" ? Date.parse(item.updated_at) : NaN;
+		prs.push({
+			number: item.number,
+			title: item.title,
+			url: item.html_url,
+			head: typeof item.head?.ref === "string" ? item.head.ref : "",
+			state: "open",
+			updatedAt: Number.isFinite(parsed) ? parsed : Date.now(),
+		});
+	}
+	return { prs, more: items.length === 100 };
+}
+
 /** The repo's context as of now: its default branch, then CLAUDE.md, AGENTS.md and README, each cut to CONTEXT_FILE_CHARS. Four requests. */
 export async function fetchRepoContext(app: Pick<GitHubApp, "api">, repo: string, now = Date.now()): Promise<RepoContext> {
 	let found: { defaultBranch: string } | undefined;

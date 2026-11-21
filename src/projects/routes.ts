@@ -1,8 +1,9 @@
 import { contentTypeFor } from "../files/shares.ts";
 import type { GitHubApp } from "../github/app.ts";
 import { repoKey } from "../github/branches.ts";
+import type { TrackedPr } from "../github/prs.ts";
 import { deleteFile, listTrash, putFile, readFile, restoreFile } from "./files.ts";
-import { fetchRepo, GitHubFailed, listInstallationRepos } from "./github.ts";
+import { fetchRepo, GitHubFailed, listInstallationRepos, listOpenPullRequests } from "./github.ts";
 import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView } from "./projects.ts";
 
 /**
@@ -28,6 +29,8 @@ export type ProjectsRouteDeps = {
 	startSession(project: Project, body: Record<string, unknown>): Promise<unknown>;
 	/** Ask Main to bring the project's notes up to date (`requestId`: a retry of the same ask); the project as marked asked. */
 	askNotes(project: Project, requestId: string | undefined): Promise<Project>;
+	/** Tracked pull requests for `repo` (from webhook/agent KV), used to enrich live GitHub PRs with CI/review state. */
+	prs?(repo: string): readonly TrackedPr[];
 };
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
@@ -191,6 +194,44 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			return Response.json(await deps.startSession(project, body), { status: 201 });
 		} catch (error) {
 			return fail(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	// Live open pull requests for a GitHub project, enriched with webhook-tracked CI/review state and recent merges.
+	if (part === "prs" && sub === undefined) {
+		if (request.method !== "GET") return fail("Use GET here.", 405);
+		if (project.kind !== "github" || !project.repo) return fail("Pull requests are for GitHub projects.");
+		const tracked = deps.prs?.(project.repo) ?? [];
+		if (github === undefined) {
+			const openCount = tracked.filter((pr) => pr.state === "open").length;
+			return Response.json({ openCount, more: false, live: false, prs: tracked });
+		}
+		try {
+			const live = await listOpenPullRequests(github, project.repo);
+			const byNumber = new Map(tracked.map((pr) => [pr.number, pr]));
+			const liveNumbers = new Set(live.prs.map((pr) => pr.number));
+			const merged = [
+				...live.prs.map((pr) => {
+					const known = byNumber.get(pr.number);
+					return {
+						repo: project.repo!,
+						number: pr.number,
+						title: pr.title,
+						url: pr.url,
+						head: pr.head,
+						state: "open" as const,
+						failing: known?.failing ?? [],
+						passed: known?.passed ?? false,
+						review: known?.review ?? ("none" as const),
+						openedAt: known?.openedAt ?? pr.updatedAt,
+						updatedAt: pr.updatedAt,
+					};
+				}),
+				...tracked.filter((pr) => !liveNumbers.has(pr.number) && (pr.state !== "open" || live.more)),
+			];
+			return Response.json({ openCount: live.prs.length, more: live.more, live: true, prs: merged });
+		} catch (error) {
+			return fail(error instanceof GitHubFailed ? error.message : `GitHub failed: ${error instanceof Error ? error.message : String(error)}`, 502);
 		}
 	}
 
