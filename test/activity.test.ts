@@ -67,6 +67,10 @@ describe("the activity Today shows", () => {
 			expect(one.content[0]!.text).not.toContain("CI failed");
 			expect((await tool.execute({ hours: 1 }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).not.toContain("CI failed");
 			expect((await tool.execute({ job: "none" }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).toBe("Nothing recorded in the last 48 hours for that.");
+			// Nothing recorded for a PR is not nothing happened: its state is unknown, and the tool says so.
+			expect((await tool.execute({ pr: 300 }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).toBe("Nothing recorded in the last 48 hours for that. That leaves the PR's current state unknown: check it on GitHub.");
+			expect((await tool.execute({ repo: "me/other" }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).toContain("That leaves its PRs' current state unknown: check them on GitHub.");
+			expect((extension as unknown as { tools: { description: string }[] }).tools[0]!.description).toContain("nothing for a PR leaves its state unknown, not unchanged");
 			expect((await tool.execute({}, { conversationId: 7 })).isError).toBe(true);
 		});
 	});
