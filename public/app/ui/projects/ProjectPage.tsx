@@ -23,18 +23,20 @@ import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
-import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
-import { downloadProjectFile, endEdit, endSaved, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
+import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
+import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, MORE_ICON, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
+import { FilesTree } from "./trees.tsx";
 
 const PLUS_ICON = "M10 4.5v11M4.5 10h11";
+const VIEW_ICON = "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5ZM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z";
 
 /** On a phone: the page's cards unfolded. */
 type Fold = "instructions" | "files" | "notes";
@@ -641,7 +643,24 @@ async function viewProjectFile(id: string, path: string): Promise<void> {
 	openViewer(URL.createObjectURL(blob.slice(0, blob.size, type)), name, type, { revoke: true });
 }
 
-/** A folder's files, each to view, download or delete (its ⋯); how much of the folder's room they take; its trash. */
+/** A file's ⋯ in a folder's tree: view it, download it, delete it. */
+function openFileMenu(project: Project, path: string, at: Rect): void {
+	const act = (run: () => Promise<void> | void) => () => {
+		closeMenu();
+		void Promise.resolve(run()).catch(failed);
+	};
+	openMenu(
+		<>
+			<MenuRow icon={VIEW_ICON} label="View" onClick={act(() => viewProjectFile(project.id, path))} />
+			<MenuRow icon={DOWNLOAD_ICON} label="Download" onClick={act(() => downloadProjectFile(project.id, path))} />
+			<MenuSeparator />
+			<MenuRow icon={TRASH_ICON} label="Delete…" className="danger" onClick={act(() => askDeleteFile(project, path))} />
+		</>,
+		at,
+	);
+}
+
+/** A folder's files as a tree, each to view, download or delete (its ⋯); how much of the folder's room they take; its trash. */
 function FolderCard({ project, listed, trashed, open, onFold }: { project: Project; listed: FileListing | undefined; trashed: TrashListing | undefined; open: boolean; onFold: () => void }) {
 	const { id } = project;
 	const now = useNow();
@@ -649,6 +668,8 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	const bytes = listed?.bytes ?? project.bytes ?? 0;
 	const count = listed?.files?.length ?? project.files ?? 0;
 	const room = limits?.folderBytes ? ` of ${limitLabel(limits.folderBytes)}` : "";
+	// Who wrote each file only where there is room for it beside the name (not on a phone).
+	const roomy = useMediaQuery(MEDIA.twoPanes);
 	return (
 		<>
 			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} controls="project-files-body" onToggle={onFold} />
@@ -671,48 +692,11 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 						</button>
 					</div>
 				) : (
-					<ul className="project-files" aria-label={`Files in ${project.name}`}>
-						{listed.files.map((file) => (
-							<li key={file.path} className="project-file">
-								<span className="project-file-icon">
-									<Icon path={FILE_ICON} />
-								</span>
-								<span className="project-file-text">
-									<ProjectButton className="project-file-name" title={`View ${file.path}`} run={() => viewProjectFile(id, file.path).then(() => false)}>
-										{file.path}
-									</ProjectButton>
-									{/* Its size, who wrote it and when: one face for the line, its digits even-width (style.css). */}
-									<small className="project-file-meta">{[sizeLabel(file.size), `by ${BY[file.by] ?? file.by}`, file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ")}</small>
-								</span>
-								<ProjectButton className="icon-button" aria-label={`Download ${file.path}`} title="Download" run={() => downloadProjectFile(id, file.path).then(() => false)}>
-									<Icon path={DOWNLOAD_ICON} />
-								</ProjectButton>
-								<button
-									type="button"
-									className="icon-button project-file-more"
-									aria-label={`More for ${file.path}`}
-									aria-haspopup="menu"
-									title="Delete"
-									onClick={(event) =>
-										openMenu(
-											<MenuRow
-												icon={TRASH_ICON}
-												label="Delete…"
-												className="danger"
-												onClick={() => {
-													closeMenu();
-													askDeleteFile(project, file.path);
-												}}
-											/>,
-											event.currentTarget.getBoundingClientRect(),
-										)
-									}
-								>
-									<Icon path={MORE_ICON} />
-								</button>
-							</li>
-						))}
-					</ul>
+					<FilesTree
+						files={listed.files.map((file) => ({ path: file.path, meta: [sizeLabel(file.size), roomy ? `by ${BY[file.by] ?? file.by}` : "", file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ") }))}
+						onOpen={(path) => void viewProjectFile(id, path).catch(failed)}
+						onMenu={(path, at) => openFileMenu(project, path, at)}
+					/>
 				)}
 				<div className="project-card-foot">
 					<span>{`${plural(count, "file")} · ${sizeLabel(bytes)}${room}`}</span>

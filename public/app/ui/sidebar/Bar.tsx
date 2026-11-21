@@ -5,14 +5,14 @@ import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import { app } from "../../store/app.ts";
-import { backToMain, type ChatRoute, goBack, showTab, useRoute } from "../../store/route.ts";
+import { backToMain, type ChatRoute, goBack, useRoute } from "../../store/route.ts";
 import { sheetStore } from "../agents/sheet.ts";
 import { useMainName } from "../agents/main.ts";
 import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { drawerEls, toggleSidebar } from "./drawer.tsx";
+import { drawerEls, PANEL_ICON, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
 import { useShownSession } from "../projects/Bar.tsx";
@@ -21,11 +21,14 @@ import { newChat } from "../../store/chat.ts";
 import { CHANGES_ICON } from "../changes/ChangesChip.tsx";
 
 /*
- * The bar's sidebar pieces: the menu toggle, Back to chat, Back to Main, the thread's title and ⋯, the view's title and
+ * The bar's sidebar pieces: the menu toggle, Back to Main, the thread's title and ⋯, the view's title and
  * the connection chip. App.tsx places them in <header class="bar"> among other regions' pieces.
  */
 
-/** #sidebar-toggle: opens and closes the sidebar (a drawer on a phone, docked beside the chat on a wide screen). */
+/**
+ * #sidebar-toggle: opens and closes the sidebar (a drawer on a phone, docked beside the chat on a wide screen). Docked
+ * open, the sidebar's own head has the button instead (style.css hides this one).
+ */
 export function SidebarToggle() {
 	const open = useApp((s) => s.prefs.sidebarOpen);
 	return (
@@ -40,7 +43,7 @@ export function SidebarToggle() {
 			ref={(el) => void (drawerEls.toggle = el)}
 			onClick={toggleSidebar}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12" /></svg>
+			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={PANEL_ICON} /></svg>
 		</button>
 	);
 }
@@ -59,25 +62,6 @@ export function BarNewChat() {
 	return (
 		<button type="button" id="bar-new-chat" className="icon-button bar-new-chat" aria-label={`New chat with ${main}`} title={`New chat with ${main}`} onClick={() => newChat()}>
 			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
-		</button>
-	);
-}
-
-/** #view-back: on a view in the chat's place, back to the chat (style.css shows it on those views). */
-export function ViewBack() {
-	return (
-		<button
-			type="button"
-			id="view-back"
-			className="icon-button view-back"
-			aria-label="Back to chat"
-			title="Back to chat"
-			onClick={() => {
-				showTab("agent");
-				drawerEls.toggle?.focus();
-			}}
-		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
 		</button>
 	);
 }

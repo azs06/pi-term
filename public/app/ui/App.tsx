@@ -26,7 +26,7 @@ import { UsagePage } from "./pages/UsagePage.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
-import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewBack, ViewTitle } from "./sidebar/Bar.tsx";
+import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
@@ -136,8 +136,6 @@ export function App() {
 				<header className="bar">
 					<div className="bar-start">
 						<SidebarToggle />
-						{/* On Files and Today: back to the chat. */}
-						<ViewBack />
 						{/* On a step below a page (a built-in connector's page, a phone's Settings section, an agent's page on a phone): back up. */}
 						<PageBack />
 						{/* On a thread, a coding session or an agent's chat, on a phone: back to the main chat. */}
