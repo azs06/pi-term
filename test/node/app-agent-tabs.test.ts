@@ -1,8 +1,10 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changedLine, changedWords, rebaseFields } from "../../public/app/state.js";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
+import { ProfileTab } from "../../public/app/ui/agents/AgentFields.tsx";
 import { SavePill } from "../../public/app/ui/common/SavePill.tsx";
 import { change, discardSheetEdits, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
@@ -92,5 +94,35 @@ describe("one Save for both tabs", () => {
 		discardSheetEdits();
 		expect(sheetStore.getState().sheet?.fields).toMatchObject({ name: "X", brief: "Old." });
 		expect(sheetUnsaved()).toBeUndefined();
+	});
+
+	it("renders Overview with unified Identity Hero, Today bento metrics, Setup at a glance, and inline Delete", async () => {
+		saved = record({
+			name: "Remote jobs",
+			purpose: "Find remote engineering jobs daily.",
+			dailyUsd: 1,
+			runsPerDay: 4,
+			today: { usd: 0.01, runs: 1, overLimit: false },
+			schedule: { daily: "09:00" },
+			extensions: ["web", "browser"],
+		});
+		queryClient.setQueryData(agentsQuery.queryKey, { agents: [saved], offered: ["web", "browser"], plugins: [], connectors: [] } as never);
+		await openAgentSheet({ mode: "settings", agentId: "x" });
+		const sheet = sheetStore.getState().sheet!;
+		const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ProfileTab, { sheet, onOpenConfigure: () => {} })));
+		expect(html).toContain("agent-hero-card");
+		expect(html).toContain("avatar-edit-badge");
+		expect(html).toContain("Remote jobs");
+		expect(html).toContain("Find remote engineering jobs daily.");
+		expect(html).toContain("$0.01");
+		expect(html).toContain("/ $1.00");
+		expect(html).toContain("1 of 4");
+		expect(html).toContain("agent-pips");
+		expect(html).toContain("Setup at a glance");
+		expect(html).toContain("Model &amp; fallback");
+		expect(html).toContain("Brief &amp; memory");
+		expect(html).toContain("Tools &amp; permissions");
+		expect(html).toContain("agent-danger-footer");
+		expect(html).toContain("Delete agent");
 	});
 });

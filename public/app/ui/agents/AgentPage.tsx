@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { agentPageHash, agentRows, chatHash, MAIN_CONVERSATION, pageIdentity, type SummaryAgent } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
@@ -85,9 +85,15 @@ export function AgentPage() {
 		setLeaveGuard({ at: identity, unsaved: () => sheetUnsaved(), discard: discardSheetEdits });
 	}, [identity, chat.kind === "agent-page", tab]);
 
-	/** The header's tabs: one in the place of the other, replaced as Settings' sections are (Back doesn't walk through them). */
-	const pick = (to: Tab) => {
-		if (!at?.id || to === tab) return;
+	/** The page's tabs: one in the place of the other, replaced as Settings' sections are (Back doesn't walk through them). */
+	const scrollToSection = useRef<string | undefined>(undefined);
+	const pick = (to: Tab, sectionId?: string) => {
+		if (!at?.id) return;
+		if (to === tab) {
+			if (sectionId) form.current?.querySelector<HTMLElement>(`#${sectionId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+			return;
+		}
+		scrollToSection.current = sectionId;
 		replaceUrl(here() + agentPageHash({ id: at.id, tab: to }));
 		applyRoute();
 	};
@@ -129,8 +135,17 @@ export function AgentPage() {
 		const lost = document.activeElement === document.body || (document.activeElement !== null && page.current?.contains(document.activeElement));
 		if (back?.isConnected && lost && !back.closest("[inert]") && back.checkVisibility?.() !== false) back.focus({ preventScroll: true });
 	}, [shown]);
-	// Back at its top: another opening, or the other tab (the tab's control keeps the focus).
+	// Back at its top: another opening, or the other tab (unless jumping to a specific Configure section).
 	useLayoutEffect(() => {
+		if (scrollToSection.current) {
+			const id = scrollToSection.current;
+			scrollToSection.current = undefined;
+			const targetEl = form.current?.querySelector<HTMLElement>(`#${id}`);
+			if (targetEl) {
+				targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+				return;
+			}
+		}
 		if (page.current) page.current.scrollTop = 0;
 	}, [sheet?.top, tab]);
 	// What the last change asked to focus, once it is drawn (a refused field). A refused field on the other tab opens that
@@ -163,10 +178,10 @@ export function AgentPage() {
 	const mainName = useMainName();
 	/** The form's Cancel: back where it was opened from (the main chat, after a reload on it). */
 	const leave = () => goBack("", () => true);
-	const tabs = settings && !main ? <Tabs tab={tab} name={sheet.record?.name ?? "Agent"} pick={pick} /> : null;
+	const tabs = settings && !main ? <Tabs tab={tab} name={sheet.record?.name ?? "Agent"} pick={(to) => pick(to)} /> : null;
 	return (
 		<section id="agent-page" className="page-view agent-page" aria-label={settings ? `${main ? mainName : (sheet.record?.name ?? "Agent")} settings` : "New agent"} hidden={!shown} data-mode={sheet?.mode ?? "new"} data-main={main ? "" : undefined} data-tab={settings && !main ? tab : undefined} ref={page}>
-			{sheet && <Head sheet={sheet} wide={wide} tabs={tabs} onLeave={leave} />}
+			{sheet && <Head sheet={sheet} wide={wide} onLeave={leave} />}
 			<form
 				id="agent-form"
 				className="agent-form page-lead"
@@ -177,9 +192,8 @@ export function AgentPage() {
 					void submitSheet();
 				}}
 			>
-				{/* A phone has the tabs under the bar, the width of the page: two fit cleanly there. */}
-				{!wide && tabs}
-				{sheet && (!settings ? <NewAgentForm sheet={sheet} foot={!wide} onCancel={leave} /> : main ? <MainForm sheet={sheet} /> : tab === "configure" ? <ConfigureTab sheet={sheet} /> : <ProfileTab sheet={sheet} />)}
+				{tabs}
+				{sheet && (!settings ? <NewAgentForm sheet={sheet} foot={!wide} onCancel={leave} /> : main ? <MainForm sheet={sheet} /> : tab === "configure" ? <ConfigureTab sheet={sheet} /> : <ProfileTab sheet={sheet} onOpenConfigure={(sectionId) => pick("configure", sectionId)} />)}
 				{sheet && settings && <SaveBar sheet={sheet} />}
 			</form>
 		</section>
@@ -187,19 +201,19 @@ export function AgentPage() {
 }
 
 /**
- * Profile | Configure, Settings' segmented control (its look, and its behaviour: the URL replaced, the focus left on the
- * control). On a computer in the header beside Open chat and Pause; on a phone under the bar.
+ * Overview | Configure: clean underline tab strip above the agent's sections (the URL is replaced, focus stays on the
+ * tab button). Keeps the top header dedicated to identity and actions.
  */
 function Tabs({ tab, name, pick }: { tab: Tab; name: string; pick: (to: Tab) => void }) {
 	return (
-		<nav className="segmented agent-tabs" aria-label={`${name}: profile or configure`}>
+		<nav className="agent-tab-strip" aria-label={`${name}: overview or configure`}>
 			{(
 				[
-					["profile", "Profile"],
+					["profile", "Overview"],
 					["configure", "Configure"],
 				] as const
 			).map(([to, label]) => (
-				<button key={to} type="button" aria-current={tab === to ? "page" : undefined} onClick={() => pick(to)}>
+				<button key={to} type="button" className="agent-tab-link" aria-current={tab === to ? "page" : undefined} onClick={() => pick(to)}>
 					{label}
 				</button>
 			))}
@@ -208,18 +222,17 @@ function Tabs({ tab, name, pick }: { tab: Tab; name: string; pick: (to: Tab) => 
 }
 
 /**
- * The page's header: an agent's face, its name (the bar's title) and its state in words beside its dot, then its tabs
- * (on a computer), Open chat, and Pause or Resume; Main's, the same without tabs or Pause; the New agent form, Cancel and
- * Create agent. A phone has the face in the drawer and the chat, and the form's actions at its foot.
+ * The page's header: an agent's face, its name (the bar's title) and its state in words beside its dot, then Pause or
+ * Resume and Open chat (primary); Main's, the same without Pause; the New agent form, Cancel and Create agent.
  */
-function Head(props: { sheet: Sheet; wide: boolean; tabs: ReactNode; onLeave: () => void }) {
+function Head(props: { sheet: Sheet; wide: boolean; onLeave: () => void }) {
 	// Two components, not an early return: the page stays mounted while it turns from an agent's to Main's, and each has
 	// hooks of its own.
 	if (props.sheet.mode !== "settings") return <PageHead shown>{props.wide && <AgentFormActions sheet={props.sheet} onCancel={props.onLeave} />}</PageHead>;
-	return props.sheet.id === MAIN_ID ? <MainHead /> : <AgentHead {...props} />;
+	return props.sheet.id === MAIN_ID ? <MainHead /> : <AgentHead sheet={props.sheet} />;
 }
 
-function AgentHead({ sheet, wide, tabs }: { sheet: Sheet; wide: boolean; tabs: ReactNode }) {
+function AgentHead({ sheet }: { sheet: Sheet }) {
 	const record = sheet.record;
 	const row = useConv((c) => c.summaries.find((r) => r.agent?.id === sheet.id));
 	const approvals = useConv((c) => c.approvals);
@@ -230,6 +243,7 @@ function AgentHead({ sheet, wide, tabs }: { sheet: Sheet; wide: boolean; tabs: R
 	const run = row ? rowRun({ busy: row.busy, state, agent }) : undefined;
 	const words = runWords(run, agent?.pausedReason);
 	const paused = record?.status === "paused";
+	const scheduled = Boolean(record?.schedule && !paused && !run);
 	const id = sheet.id ?? "";
 	return (
 		<PageHead
@@ -237,19 +251,23 @@ function AgentHead({ sheet, wide, tabs }: { sheet: Sheet; wide: boolean; tabs: R
 			lead={<Avatar agent={record ?? sheet.fields} expression={faceExpression(run)} className="agent-avatar page-face" />}
 			summary={
 				words && run ? (
-					<span className="page-state">
+					<span className="page-state agent-head-pill" data-tone={RUN_TONE[run]}>
 						<StatusDot tone={RUN_TONE[run]} />
 						{words}
+					</span>
+				) : scheduled ? (
+					<span className="page-state agent-head-pill" data-tone="scheduled">
+						<span className="agent-scheduled-dot" aria-hidden="true"></span>
+						Scheduled
 					</span>
 				) : undefined
 			}
 		>
-			{wide && tabs}
-			<button type="button" className="ghost" disabled={record?.conversationId === undefined} onClick={() => record?.conversationId !== undefined && goToChat(record.conversationId)}>
-				Open chat
-			</button>
 			<button type="button" className="ghost" disabled={!record} onClick={() => void pauseAgent(id, !paused)}>
 				{paused ? "Resume" : "Pause"}
+			</button>
+			<button type="button" className="primary" disabled={record?.conversationId === undefined} onClick={() => record?.conversationId !== undefined && goToChat(record.conversationId)}>
+				Open chat
 			</button>
 		</PageHead>
 	);
@@ -266,14 +284,14 @@ function MainHead() {
 			lead={<Avatar agent={tile} expression={faceExpression(run)} className="agent-avatar page-face" />}
 			summary={
 				words && run ? (
-					<span className="page-state">
+					<span className="page-state agent-head-pill" data-tone={RUN_TONE[run]}>
 						<StatusDot tone={RUN_TONE[run]} />
 						{words}
 					</span>
 				) : undefined
 			}
 		>
-			<button type="button" className="ghost" onClick={() => goToChat(MAIN_CONVERSATION)}>
+			<button type="button" className="primary" onClick={() => goToChat(MAIN_CONVERSATION)}>
 				Open chat
 			</button>
 		</PageHead>

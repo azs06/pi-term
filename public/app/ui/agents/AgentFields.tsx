@@ -6,12 +6,12 @@ import {
 	agentGrantRows,
 	agentGrantsNote,
 	agentRunsLine,
-	agentToday,
 	agentShellNote,
 	agentTextFolds,
 	agentToolToggle,
 	changedLine,
 	DAY_LETTERS,
+	dollars,
 	extensionLabel,
 	type SummaryAgent,
 	textCount,
@@ -222,11 +222,14 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 }
 
 
-/** A section of an agent's page: its name (the page scale's section heading), then its fields. */
-function Section({ title, className, children }: { title: string; className?: string; children: ReactNode }) {
+/** A section of an agent's page: its name (the page scale's section heading), optional right-side meta, then its fields. */
+function Section({ id, title, meta, className, children }: { id?: string; title: string; meta?: ReactNode; className?: string; children: ReactNode }) {
 	return (
-		<section className={className ? `agent-sec ${className}` : "agent-sec"}>
-			<h2 className="agent-section">{title}</h2>
+		<section id={id} className={className ? `agent-sec ${className}` : "agent-sec"}>
+			<div className="agent-sec-head">
+				<h2 className="agent-section">{title}</h2>
+				{meta && <span className="agent-sec-meta">{meta}</span>}
+			</div>
 			{children}
 		</section>
 	);
@@ -235,70 +238,244 @@ function Section({ title, className, children }: { title: string; className?: st
 /** A pick in the avatar picker, kept with the page's fields (a form field: the Save pill says "Face changed"). */
 const pickTile = (key: number) => (pick: TilePick) => change(key, (s) => ({ fields: { ...s.fields, ...pick } }));
 
-/** The tile, a button that opens the avatar picker (faces, letters, emoji), and the name beside it. */
-function NameFaceSection({ sheet }: { sheet: Sheet }) {
+/**
+ * Unified Identity Hero: large clickable avatar tile with edit badge on the left, inline-editable agent name and
+ * purpose textarea on the right—no redundant card splits or repeated labels.
+ */
+function HeroIdentitySection({ sheet }: { sheet: Sheet }) {
 	const { key, fields, errors } = sheet;
+	const purposeValue = String(fields.purpose ?? "");
+	const purposeCount = textCount(purposeValue, AGENT_LIMITS.purpose);
 	return (
-		<Section title="Name and face">
-			<div className="agent-head">
-				<AvatarPicker tile={fields} colors open={sheet.picking} error={errors.avatar ?? errors.face} onOpen={(open) => change(key, { picking: open })} onPick={pickTile(key)} />
-				<Field label="Name" error={errors.name}>
-					<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Reddit scout" autoComplete="off" />
-				</Field>
+		<section className="agent-sec agent-hero-card">
+			<div className="agent-hero">
+				<AvatarPicker tile={fields} colors hero open={sheet.picking} error={errors.avatar ?? errors.face} onOpen={(open) => change(key, { picking: open })} onPick={pickTile(key)} />
+				<div className="agent-hero-body">
+					<div className="agent-hero-name-wrap">
+						<TextInput
+							sheet={sheet}
+							field="name"
+							className="agent-hero-name"
+							aria-label="Name"
+							invalid={Boolean(errors.name)}
+							maxLength={60}
+							placeholder="Agent name (e.g. Reddit scout)"
+							autoComplete="off"
+						/>
+						{errors.name && (
+							<small className="agent-error" role="alert">
+								{errors.name}
+							</small>
+						)}
+					</div>
+					<div className="agent-hero-purpose-wrap">
+						<textarea
+							id="agent-purpose"
+							className="agent-long agent-hero-purpose"
+							data-field="purpose"
+							aria-label="What it's for"
+							rows={2}
+							placeholder="What is this agent for? e.g. Watch r/SaaS for problems people would pay to solve, and report the best three each morning."
+							value={purposeValue}
+							aria-invalid={errors.purpose ? "true" : undefined}
+							onChange={(event) => setField(key, "purpose", event.target.value)}
+						/>
+						{errors.purpose && (
+							<small className="agent-error" role="alert">
+								{errors.purpose}
+							</small>
+						)}
+						{purposeCount && !errors.purpose && (
+							<small className={purposeCount.over ? "agent-error" : "agent-hero-count"} aria-live="polite">
+								{purposeCount.text}
+							</small>
+						)}
+					</div>
+				</div>
 			</div>
-		</Section>
+		</section>
 	);
 }
 
-function PurposeSection({ sheet }: { sheet: Sheet }) {
-	return (
-		<Section title="What it's for">
-			<LongText sheet={sheet} field="purpose" label="In your words" limit={AGENT_LIMITS.purpose} rows={3} placeholder="Watch r/SaaS and r/startups for problems people would pay to solve, and send me the best three each day." />
-		</Section>
-	);
-}
-
-/** Its day so far, read-only, from its live row: spend and runs against its limits, and when it runs (next and last). */
-function TodaySection({ sheet }: { sheet: Sheet }) {
+/**
+ * Today bento strip (Overview tab): Spend with progress bar, Autonomous runs with pips/bar, and Schedule with next/last
+ * and a quick Edit jump to Configure.
+ */
+function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?: () => void }) {
 	const live = useConv((c) => c.summaries.find((r) => r.agent?.id === sheet.id)?.agent);
 	// "next: today 14:00" and "last: 7:58" as the clock moves.
 	useNow();
 	if (!sheet.record) return null;
 	const agent = { ...sheet.record, ...live } as SummaryAgent & Agent;
-	const today = agentToday(agent);
 	const runs = agentRunsLine(agent);
+
+	const usd = agent.today?.usd ?? 0;
+	const dailyUsd = agent.dailyUsd;
+	const hasUsdLimit = dailyUsd !== null && dailyUsd !== undefined && dailyUsd > 0;
+	const usdPct = hasUsdLimit ? Math.min(100, Math.round((usd / dailyUsd) * 100)) : 0;
+	const usdBarWidth = hasUsdLimit ? (usd > 0 ? Math.max(4, usdPct) : 0) : 0;
+	const usdTone = hasUsdLimit && (agent.today?.overLimit || usd >= dailyUsd) ? "danger" : usdPct >= 80 ? "warn" : "ok";
+
+	const ranCount = agent.today?.runs ?? 0;
+	const maxRuns = agent.runsPerDay;
+	const hasRunLimit = maxRuns !== null && maxRuns !== undefined && maxRuns > 0;
+	const runPct = hasRunLimit ? Math.min(100, Math.round((ranCount / maxRuns) * 100)) : 0;
+	const usePips = hasRunLimit && maxRuns <= 12;
+
 	return (
-		<Section title="Today">
-			<dl className="agent-summary">
-				<dt>Spent</dt>
-				<dd>{today.spent}</dd>
-				<dt>Runs</dt>
-				<dd>{today.runs}</dd>
-				<dt>When it runs</dt>
-				<dd className="agent-runs-summary">
-					<span>{runs.text}</span>
-					{runs.next && <small>{runs.next}</small>}
-					{runs.last && <small>{runs.last}</small>}
-				</dd>
-			</dl>
-		</Section>
+		<div className="agent-group">
+			<h2 className="agent-eyebrow">Today</h2>
+			<div className="agent-bento">
+				<div className="agent-metric">
+					<div className="agent-metric-head">
+						<span>Spend</span>
+						<span className="agent-metric-badge">{hasUsdLimit ? `${usdPct}%` : "No limit"}</span>
+					</div>
+					<div className="agent-metric-val">
+						<span>{dollars(usd)}</span>
+						<small>{hasUsdLimit ? `/ ${dollars(dailyUsd)}` : "today"}</small>
+					</div>
+					{hasUsdLimit && (
+						<div className="agent-meter" aria-hidden="true">
+							<div className="agent-meter-fill" data-tone={usdTone} style={{ width: `${usdBarWidth}%` }}></div>
+						</div>
+					)}
+				</div>
+
+				<div className="agent-metric">
+					<div className="agent-metric-head">
+						<span>Autonomous runs</span>
+						<span className="agent-metric-badge">{hasRunLimit ? `${ranCount} of ${maxRuns}` : "No limit"}</span>
+					</div>
+					<div className="agent-metric-val">
+						<span>{ranCount}</span>
+						<small>today</small>
+					</div>
+					{usePips ? (
+						<div className="agent-pips" aria-hidden="true">
+							{Array.from({ length: maxRuns }, (_, i) => (
+								<span key={i} className={i < ranCount ? "agent-pip on" : "agent-pip"}></span>
+							))}
+						</div>
+					) : hasRunLimit ? (
+						<div className="agent-meter" aria-hidden="true">
+							<div className="agent-meter-fill" data-tone={ranCount >= maxRuns ? "danger" : "ink"} style={{ width: `${ranCount > 0 ? Math.max(4, runPct) : 0}%` }}></div>
+						</div>
+					) : null}
+				</div>
+
+				<div className="agent-metric">
+					<div className="agent-metric-head">
+						<span>Schedule</span>
+						{onEditSchedule && (
+							<button type="button" className="link-button agent-metric-edit" onClick={onEditSchedule}>
+								Edit →
+							</button>
+						)}
+					</div>
+					<div className="agent-metric-schedule">{runs.text}</div>
+					{(runs.next || runs.last) && (
+						<div className="agent-metric-foot">
+							{runs.next && <div>{runs.next}</div>}
+							{runs.last && <div>{runs.last}</div>}
+						</div>
+					)}
+				</div>
+			</div>
+		</div>
 	);
 }
 
-/** Delete, last: what goes with it, and the red button at the far edge (confirmed first: #agent-delete). */
+/**
+ * Setup at a glance (Overview tab): live summary of Model, Brief/memory, and Tools/permissions with 1-click jumps into
+ * the corresponding section on Configure.
+ */
+function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigure?: (sectionId?: string) => void }) {
+	const choices = useConv((c) => c.choices);
+	const main = useMainName();
+	const { data: grants } = useQuery({ ...grantsQuery(sheet.id ?? ""), enabled: Boolean(sheet.id) });
+	const { fields, record } = sheet;
+
+	const models = agentModels(choices, fields.model, record);
+	const modelText = models.find(([value]) => value === fields.model)?.[1] ?? (fields.model || "Default model");
+	const sleepText = fields.whenMacSleeps === "wait" ? "Waits for the Mac when asleep" : "Uses paid model when Mac sleeps";
+
+	const briefHead = record ? agentBriefHead(record) : undefined;
+	const briefParts: string[] = [];
+	if (record?.fixedBrief) briefParts.push("From PiTerm");
+	else if (briefHead?.asked) briefParts.push(`${main} is writing it…`);
+	else if (briefHead?.line) briefParts.push(briefHead.line);
+	else if (fields.brief?.trim()) briefParts.push("Custom brief");
+	else briefParts.push("No brief yet");
+	briefParts.push(fields.shareUserMd ? "USER.md shared" : "USER.md off");
+
+	const toolNames = [...(fields.extensions ?? []).map(extensionLabel), ...(fields.extensions?.includes("connectors") ? (fields.connectors ?? []) : [])];
+	const visibleTools = toolNames.slice(0, 3);
+	const extraTools = toolNames.length - visibleTools.length;
+	const grantCount = agentGrantRows(grants).length;
+	const toolsSub = grantCount > 0 ? `${grantCount} always-allowed · other writes ask first` : "Sending, posting or pushing asks first";
+
+	return (
+		<div className="agent-group">
+			<h2 className="agent-eyebrow">Setup at a glance</h2>
+			<div className="agent-glance">
+				<button type="button" className="agent-glance-row" onClick={() => onOpenConfigure?.("agent-sec-runs")}>
+					<span className="agent-glance-text">
+						<span className="agent-glance-key">Model &amp; fallback</span>
+						<small>{sleepText}</small>
+					</span>
+					<span className="agent-glance-val">
+						<span className="agent-glance-mono">{modelText}</span>
+						<span className="agent-glance-chev" aria-hidden="true">›</span>
+					</span>
+				</button>
+
+				<button type="button" className="agent-glance-row" onClick={() => onOpenConfigure?.("agent-sec-knows")}>
+					<span className="agent-glance-text">
+						<span className="agent-glance-key">Brief &amp; memory</span>
+						<small>{briefParts.join(" · ")}</small>
+					</span>
+					<span className="agent-glance-val">
+						<span>{record?.fixedBrief ? "View brief" : "Edit brief"}</span>
+						<span className="agent-glance-chev" aria-hidden="true">›</span>
+					</span>
+				</button>
+
+				<button type="button" className="agent-glance-row" onClick={() => onOpenConfigure?.("agent-sec-maydo")}>
+					<span className="agent-glance-text">
+						<span className="agent-glance-key">Tools &amp; permissions</span>
+						<small>{toolsSub}</small>
+					</span>
+					<span className="agent-glance-val">
+						{visibleTools.length > 0 ? (
+							<span className="agent-glance-chips">
+								{visibleTools.map((label) => (
+									<span key={label} className="agent-glance-chip">
+										{label}
+									</span>
+								))}
+								{extraTools > 0 && <span className="agent-glance-chip">{`+${extraTools}`}</span>}
+							</span>
+						) : (
+							<span>None</span>
+						)}
+						<span className="agent-glance-chev" aria-hidden="true">›</span>
+					</span>
+				</button>
+			</div>
+		</div>
+	);
+}
+
+/** Delete, quiet inline footer at the bottom of Overview (confirmed first: #agent-delete). */
 function DeleteSection({ sheet }: { sheet: Sheet }) {
 	const name = sheet.record?.name ?? "this agent";
 	return (
-		<section className="agent-sec agent-delete">
-			<div className="setting">
-				<span className="setting-text">
-					<span>{`Delete ${name}`}</span>
-					<small>Its chat, notes and schedule go with it.</small>
-				</span>
-				<button type="button" className="ghost danger agent-delete-button" disabled={!sheet.record} onClick={() => confirmAgentDelete(sheet.id ?? "", name)}>
-					Delete agent
-				</button>
-			</div>
+		<section className="agent-danger-footer">
+			<span className="agent-danger-copy">{`Deleting ${name} removes its chat, notes and schedule permanently.`}</span>
+			<button type="button" className="ghost danger agent-delete-button" disabled={!sheet.record} onClick={() => confirmAgentDelete(sheet.id ?? "", name)}>
+				Delete agent
+			</button>
 		</section>
 	);
 }
@@ -389,7 +566,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 function KnowsSection({ sheet }: { sheet: Sheet }) {
 	const { fields, key } = sheet;
 	return (
-		<Section title="What it knows">
+		<Section id="agent-sec-knows" title="What it knows">
 			<BriefField sheet={sheet} />
 			{fields.notes !== undefined && (
 				<LongText
@@ -421,7 +598,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 	// The open page's models follow the Mac's sign-ins as they change (a runners update), as the top bar's picker does.
 	const choices = useConv((c) => c.choices);
 	return (
-		<Section title="How it runs">
+		<Section id="agent-sec-runs" title="How it runs">
 			<Field label="Model" error={errors.model} hint={settings ? "Its chat's model pill changes it too." : undefined}>
 				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 			</Field>
@@ -469,7 +646,7 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 	const servers = [...new Set([...((data?.connectors as string[] | undefined) ?? []), ...(fields.connectors ?? [])])];
 	const shellNote = agentShellNote(fields.extensions);
 	return (
-		<Section title="What it may do">
+		<Section id="agent-sec-maydo" title="What it may do">
 			<div className="agent-field">
 				<span className="agent-field-label">Tools</span>
 				<div className="agent-chips" role="group" aria-label="Tools">
@@ -558,13 +735,13 @@ function GrantRow({ id, kind, label }: { id: string; kind: string; label: string
 	);
 }
 
-/** An agent's Profile tab (#a/<id>): its name and face, what it's for, its day so far, and Delete last. */
-export function ProfileTab({ sheet }: { sheet: Sheet }) {
+/** An agent's Overview tab (#a/<id>): unified identity hero, bento Today metrics, Setup at a glance, and quiet Delete footer. */
+export function ProfileTab({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigure?: (sectionId?: string) => void }) {
 	return (
 		<>
-			<NameFaceSection sheet={sheet} />
-			<PurposeSection sheet={sheet} />
-			<TodaySection sheet={sheet} />
+			<HeroIdentitySection sheet={sheet} />
+			<TodaySection sheet={sheet} onEditSchedule={onOpenConfigure ? () => onOpenConfigure("agent-sec-runs") : undefined} />
+			<GlanceSection sheet={sheet} onOpenConfigure={onOpenConfigure} />
 			<FormError sheet={sheet} />
 			<DeleteSection sheet={sheet} />
 		</>
@@ -584,14 +761,13 @@ export function ConfigureTab({ sheet }: { sheet: Sheet }) {
 }
 
 /**
- * The New agent form (and Main's proposal's), one page: the Profile tab's fields, then Configure's, in their order;
+ * The New agent form (and Main's proposal's), one page: unified identity hero, then Configure's sections, in order;
  * `foot`: Cancel and Create agent under them (a computer has them in the page's header).
  */
 export function NewAgentForm({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
 	return (
 		<>
-			<NameFaceSection sheet={sheet} />
-			<PurposeSection sheet={sheet} />
+			<HeroIdentitySection sheet={sheet} />
 			<KnowsSection sheet={sheet} />
 			<RunsSection sheet={sheet} />
 			<MayDoSection sheet={sheet} />
@@ -616,16 +792,23 @@ export function MainForm({ sheet }: { sheet: Sheet }) {
 	const tile = { name: fields.name.trim() || "Main", ...(fields.avatar ? { avatar: fields.avatar } : {}), ...(fields.face ? { face: fields.face } : {}) };
 	return (
 		<>
-			<Section title="Name and face">
-				<div className="agent-head">
-					<AvatarPicker tile={tile} colors={false} main open={sheet.picking} error={errors.avatar ?? errors.face} onOpen={(open) => change(sheet.key, { picking: open })} onPick={pickTile(sheet.key)} />
-					<Field label="Name" error={errors.name}>
-						<TextInput sheet={sheet} field="name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Main" autoComplete="off" />
-					</Field>
+			<section className="agent-sec agent-hero-card">
+				<div className="agent-hero">
+					<AvatarPicker tile={tile} colors={false} main hero open={sheet.picking} error={errors.avatar ?? errors.face} onOpen={(open) => change(sheet.key, { picking: open })} onPick={pickTile(sheet.key)} />
+					<div className="agent-hero-body">
+						<div className="agent-hero-name-wrap">
+							<TextInput sheet={sheet} field="name" className="agent-hero-name" aria-label="Name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Main" autoComplete="off" />
+							{errors.name && (
+								<small className="agent-error" role="alert">
+									{errors.name}
+								</small>
+							)}
+						</div>
+						<small className="agent-limits-note">What the app calls it everywhere. Leave it empty for Main. It keeps your memory across all your conversations, and is never paused or deleted.</small>
+					</div>
 				</div>
-				<small className="agent-limits-note">What the app calls it everywhere. Leave it empty for Main. It keeps your memory across all your conversations, and is never paused or deleted.</small>
-			</Section>
-			<Section title="How it runs">
+			</section>
+			<Section id="agent-sec-runs" title="How it runs">
 				<Field label="Model" error={errors.model} hint="Its chat's model pill changes it too.">
 					<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 				</Field>
