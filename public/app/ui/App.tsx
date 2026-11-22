@@ -17,7 +17,6 @@ import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
 import { AddMenu } from "./composer/AddMenu.tsx";
 import { Composer } from "./composer/Composer.tsx";
-import { ModelPicker } from "./composer/ModelPicker.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
 import { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
 import { MemoryPage } from "./pages/MemoryPage.tsx";
@@ -143,9 +142,8 @@ export function App() {
 						<ChatBack />
 					</div>
 					<div className="bar-center">
-						{/* The agent this chat is with: its avatar and name, before the model it answers on. */}
+						{/* The agent this chat is with: its avatar and name, in the bar (the model picker is in the composer). */}
 						<BarAgent />
-						<ModelPicker />
 						{/* Experimental: the thread shown (its title), after the model; the main chat says nothing. */}
 						<ChatTitle />
 						{/* A coding session's line: its branch and PR, which says so once merged or closed (in the model's place). */}

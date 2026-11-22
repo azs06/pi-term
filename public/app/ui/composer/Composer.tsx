@@ -12,6 +12,7 @@ import type { Tab } from "../../store/types.ts";
 import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
 import { taskWaitsOnYou } from "../transcript/live.ts";
 import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
+import { ModelPicker } from "./ModelPicker.tsx";
 import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
 import { addButton, addFiles, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
 import { useMainName } from "../agents/main.ts";
@@ -298,6 +299,8 @@ const Actions = memo(function Actions() {
 			{/* What the chat holds and has cost, beside the +: a quiet line that opens over the composer. */}
 			<Meter />
 			<span className="actions-gap"></span>
+			{/* The model this chat answers on, before the microphone: the chip every chat app keeps beside Send. */}
+			<ModelPicker />
 			<Voice hidden={busy || !voiceSupported} primary={!something} />
 			<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 5.5h10M4 10h10M4 14.5h5M14.5 12.5v5M12 15l2.5 2.5L17 15" /></svg>
