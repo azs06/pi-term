@@ -12,11 +12,12 @@ import { closeDrawer, setSidebar, sidebarPref } from "../../store/persist.ts";
 import { refreshSideLists } from "../../store/queries.ts";
 
 /** The sidebar's own elements, set by the components that draw them (DOM refs, not the store's). */
-export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | null; toggle: HTMLButtonElement | null; close: HTMLButtonElement | null } = {
+export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | null; toggle: HTMLButtonElement | null; close: HTMLButtonElement | null; expand: HTMLButtonElement | null } = {
 	aside: null,
 	backdrop: null,
 	toggle: null,
 	close: null,
+	expand: null,
 };
 
 /** The sidebar's panel button: in the bar while it is shut, in its own head while it is docked open. */
@@ -63,7 +64,10 @@ export function useDrawer(drawer: boolean): void {
 			(s) => s.prefs.sidebarOpen,
 			(open) => {
 				applySidebar();
-				if (!open && drawerEls.aside?.contains(document.activeElement)) drawerEls.toggle?.focus();
+				if (!open && drawerEls.aside?.contains(document.activeElement)) {
+					if (mediaQuery(MEDIA.wide).matches) requestAnimationFrame(() => drawerEls.expand?.focus({ preventScroll: true }));
+					else drawerEls.toggle?.focus();
+				}
 			},
 			{ fireImmediately: true },
 		);

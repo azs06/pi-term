@@ -7464,9 +7464,10 @@ button.primary.danger {
  * page's column so the chat keeps its height: a drawer over the chat on a phone, docked beside it on a wide screen.
  */
 :root {
-	--sidebar-w: 300px;
-	/* The sidebar slides, docked or a drawer: fast, then easing in to rest (the curve iOS sheets settle on). */
-	--sidebar-slide: 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+	--sidebar-w: 268px;
+	--sidebar-rail-w: 56px;
+	/* The sidebar slides, docked or a drawer: fast, then easing in to rest. */
+	--sidebar-slide: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* How far open the sidebar is, 0 to 1: body[data-sidebar] says, or a finger dragging it (drawer.tsx, inline). Not
    inherited, so moving it restyles nothing inside. */
@@ -7536,6 +7537,8 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 }
 @media (min-width: 960px) {
 	body {
+		/* The sidebar stays docked on a wide screen: full width when open, 56px icon rail when collapsed. */
+		padding-left: var(--sidebar-rail-w);
 		/* The Changes panel makes room on the other side the same way (changes/Changes.tsx). */
 		transition:
 			padding-left var(--sidebar-slide),
@@ -7544,17 +7547,16 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);
 	}
-	/* Docked: a column beside the chat rather than a drawer over it, ruled off from it. Shut, no finger pulls it out, so
-	   it is hidden once it has slid away (Safari's Find on Page would match an inert one). */
+	/* Docked: a column beside the chat rather than a drawer over it, shrinking smoothly to its icon rail when collapsed. */
 	.sidebar {
 		width: var(--sidebar-w);
 		border-right: 1px solid var(--rule);
+		transform: none;
+		transition: width var(--sidebar-slide);
 	}
 	body:not([data-sidebar="open"]) .sidebar {
-		visibility: hidden;
-		transition:
-			transform var(--sidebar-slide),
-			visibility 0s 0.25s;
+		width: var(--sidebar-rail-w);
+		visibility: visible;
 	}
 }
 
@@ -7588,10 +7590,9 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
-/* Docked open, the panel button that shuts the sidebar is in its head (Sidebar.tsx #sidebar-close), as ChatGPT has it;
-   the bar's comes back once it is shut, to open it again. */
+/* Docked on a wide screen, the sidebar always stays visible (expanded or 56px icon rail) and holds its own toggle. */
 @media (min-width: 960px) {
-	body[data-sidebar="open"] .bar #sidebar-toggle {
+	.bar #sidebar-toggle {
 		display: none;
 	}
 	/* The head keeps the button's height, so the title stays level with the bar. */
@@ -10907,7 +10908,7 @@ a.setup-chip:hover {
  * red, the ring in graphite's muted ink, and no ink edge. The page has its own set (the tokens above), so "failed" is
  * one red on graphite and one on the page, each 3:1 or more on its surface.
  */
-:is(.sidebar, .turn-head, .waitbar, .today-now) {
+:is(.turn-head, .waitbar, .today-now) {
 	--live-mark: #3ddc84;
 	--danger: #ff8a7f;
 	--dot-edge: transparent;
@@ -10915,68 +10916,181 @@ a.setup-chip:hover {
 }
 
 /*
- * The sidebar is graphite in both themes: the machine's console beside the chat. Its own tokens, so everything drawn in
- * it (rows, headings, menus' triggers, focus rings, light-dark()) reads on graphite whatever the page's theme is.
+ * The sidebar: warm alabaster in light mode (#faf9f7 beside the white chat), refined dark graphite in dark mode (#111214).
+ * Top horizontal pill switcher for Views (morphing into a vertical icon stack in the 56px rail), Agents with live previews
+ * and avatar status/unread badges, Background runs, Projects with lossless rail flyouts, and a pinned Devices + Settings footer.
  */
 .sidebar {
-	--bg: var(--side);
-	--surface: var(--side);
-	--surface-2: var(--side-sel);
-	--text: var(--side-ink);
-	--muted: var(--side-muted);
-	--rule: rgb(255 255 255 / 0.1);
-	--edge: #6f7680;
+	--sidebar-bg: #faf9f7;
+	--sidebar-border: #eceae4;
+	--sidebar-ink: #1e1d1b;
+	--sidebar-ink-soft: #4e4c47;
+	--sidebar-muted: #706d67;
+	--sidebar-faint: #8f8c85;
+	--sidebar-hover: #f1efe9;
+	--sidebar-sel: #ebe8e0;
+	--sidebar-sel-border: #e0ddd4;
+	--sidebar-badge-bg: #e7e4dc;
+	--sidebar-icon: #6c6963;
+	--sidebar-live-dot: #16a34a;
+	--sidebar-tooltip-bg: #1e1d1b;
+	--sidebar-tooltip-fg: #faf9f7;
+
+	--bg: var(--sidebar-bg);
+	--surface: var(--sidebar-bg);
+	--surface-2: var(--sidebar-sel);
+	--text: var(--sidebar-ink);
+	--muted: var(--sidebar-muted);
+	--rule: var(--sidebar-border);
+	--edge: #9b978e;
 	--border-strong: var(--edge);
-	--primary: var(--side-ink);
-	--on-primary: var(--side);
-	/* What is picked on graphite: the light ink, as in the phone's bar. */
-	--sel-bg: var(--side-ink);
-	--sel-ink: var(--side);
-	--sel-edge: var(--side-ink);
-	--brand: var(--side-ink);
-	--focus: var(--side-ink);
+	--primary: var(--sidebar-ink);
+	--on-primary: var(--sidebar-bg);
+	--sel-bg: var(--sidebar-ink);
+	--sel-ink: var(--sidebar-bg);
+	--sel-edge: var(--sidebar-ink);
+	--brand: var(--sidebar-ink);
+	--focus: var(--sidebar-ink);
+	--live: #12813f;
+	--live-mark: #17a34a;
+	--danger: #c4281c;
+	--on-danger: #ffffff;
+	--dot-edge: #1e1d1b;
+	--dot-idle: var(--sidebar-muted);
+	color-scheme: light;
+	color: var(--text);
+	background: var(--sidebar-bg);
+	padding: calc(10px + env(safe-area-inset-top)) 10px 0 max(10px, env(safe-area-inset-left));
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .sidebar {
+		--sidebar-bg: #111214;
+		--sidebar-border: #23252a;
+		--sidebar-ink: #f0f1f2;
+		--sidebar-ink-soft: #c8cbd0;
+		--sidebar-muted: #8f959f;
+		--sidebar-faint: #6c727d;
+		--sidebar-hover: rgb(255 255 255 / 0.055);
+		--sidebar-sel: #222429;
+		--sidebar-sel-border: rgb(255 255 255 / 0.08);
+		--sidebar-badge-bg: #272a30;
+		--sidebar-icon: #959ba5;
+		--sidebar-live-dot: #3ddc84;
+		--sidebar-tooltip-bg: #262930;
+		--sidebar-tooltip-fg: #f0f1f2;
+
+		--edge: #6f7680;
+		--live: #3ddc84;
+		--live-mark: #3ddc84;
+		--danger: #ff6b5e;
+		--on-danger: #121315;
+		--dot-edge: transparent;
+		color-scheme: dark;
+	}
+}
+:root[data-theme="dark"] .sidebar {
+	--sidebar-bg: #111214;
+	--sidebar-border: #23252a;
+	--sidebar-ink: #f0f1f2;
+	--sidebar-ink-soft: #c8cbd0;
+	--sidebar-muted: #8f959f;
+	--sidebar-faint: #6c727d;
+	--sidebar-hover: rgb(255 255 255 / 0.055);
+	--sidebar-sel: #222429;
+	--sidebar-sel-border: rgb(255 255 255 / 0.08);
+	--sidebar-badge-bg: #272a30;
+	--sidebar-icon: #959ba5;
+	--sidebar-live-dot: #3ddc84;
+	--sidebar-tooltip-bg: #262930;
+	--sidebar-tooltip-fg: #f0f1f2;
+
+	--edge: #6f7680;
 	--live: #3ddc84;
 	--live-mark: #3ddc84;
-	--danger: #ff8a7f;
+	--danger: #ff6b5e;
+	--on-danger: #121315;
+	--dot-edge: transparent;
 	color-scheme: dark;
-	color: var(--text);
-	background: var(--sidebar-drawer);
 }
 @media (min-width: 960px) {
 	.sidebar {
-		background: var(--sidebar);
-		border-right: 0;
-		/* Its edge against the chat: none in light, where graphite meets white; a rule in dark, where they are close. */
-		box-shadow: inset -1px 0 0 var(--side-edge);
+		border-right: 1px solid var(--sidebar-border);
+		box-shadow: none;
 	}
 }
-/*
- * Its layout (the mock-up's): the brand, Agents, the views, Devices, Projects, then Settings at the foot, each group a
- * small grey heading over rows. A row is its name, and at its far edge one fixed column: an agent's time or status dot,
- * a device's state, a project's count. The views and Settings carry no icons; the row on screen is a neutral fill, never
- * the accent.
- */
-.sidebar {
-	padding-top: calc(16px + env(safe-area-inset-top));
-	padding-inline: max(12px, env(safe-area-inset-left)) 12px;
-}
+
 .sidebar-head {
-	padding: 0 0 18px 8px;
+	padding: 0 2px 10px 6px;
+	min-height: 44px;
+	gap: 8px;
 }
 .sidebar-title {
-	font: 600 18px/1 var(--body);
-	letter-spacing: -0.01em;
-	gap: 10px;
+	font: 600 15.5px/1 var(--body);
+	letter-spacing: -0.015em;
+	gap: 9px;
+	color: var(--sidebar-ink);
 }
 .sidebar .brand-mark {
-	width: 30px;
-	height: 30px;
+	width: 26px;
+	height: 26px;
 }
+.sidebar #sidebar-close {
+	min-width: 32px;
+	min-height: 32px;
+	width: 32px;
+	height: 32px;
+	border-radius: 7px;
+	color: var(--sidebar-muted);
+}
+.sidebar #sidebar-close:hover {
+	color: var(--sidebar-ink);
+	background: var(--sidebar-hover);
+}
+
+/* Rail header brand button: shows the π mark normally, crossfades to the expand panel icon on hover/focus. */
+.sidebar-brand-expand {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--sidebar-ink);
+	cursor: pointer;
+}
+.sidebar-brand-expand:hover,
+.sidebar-brand-expand:focus-visible {
+	background: var(--sidebar-hover);
+}
+.sidebar-brand-expand .brand-mark,
+.sidebar-brand-expand .sidebar-expand-icon {
+	grid-area: 1 / 1;
+	transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.sidebar-brand-expand .sidebar-expand-icon {
+	opacity: 0;
+	transform: scale(0.9);
+	color: var(--sidebar-ink);
+}
+.sidebar-brand-expand:hover .brand-mark,
+.sidebar-brand-expand:focus-visible .brand-mark {
+	opacity: 0;
+	transform: scale(0.9);
+}
+.sidebar-brand-expand:hover .sidebar-expand-icon,
+.sidebar-brand-expand:focus-visible .sidebar-expand-icon {
+	opacity: 1;
+	transform: scale(1);
+}
+
 .sidebar-scroll {
-	gap: 22px;
+	gap: 14px;
+	padding-bottom: 10px;
 }
-/* Rows scrolled under the header (or with more below, over Settings) fade out at that edge instead of being sliced
-   (Sidebar.tsx sets the attributes as it scrolls). */
+/* Rows scrolled under the header (or with more below, over the footer) fade out at that edge instead of being sliced. */
 .sidebar-scroll[data-scrolled] {
 	mask-image: linear-gradient(to bottom, transparent, #000 10px);
 }
@@ -10986,17 +11100,121 @@ a.setup-chip:hover {
 .sidebar-scroll[data-scrolled][data-more-below] {
 	mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent);
 }
-.sidebar :is(.sidebar-section, .agent-list, .agent-rows, .sidebar-nav) {
+.sidebar :is(.sidebar-section, .agent-list, .agent-rows) {
 	gap: 2px;
 }
-/* A group's heading: muted, its add button (a + with its name) at the far edge. */
+/* Subtle hairline divider shown between collapsed rail groups (hidden when expanded, where spacing separates groups). */
+.sidebar-rail-rule {
+	display: none;
+	height: 1px;
+	background: var(--sidebar-border);
+	width: 24px;
+	margin: 2px auto;
+	flex: none;
+}
+
+/*
+ * Views: compact horizontal pill switcher when expanded (only the active view expands its label pill, so chatting
+ * with an agent never shows two things selected at once). Morphs into a vertical icon stack in the 56px rail.
+ */
+.sidebar .sidebar-nav {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 0;
+}
+.sidebar .sidebar-nav .nav-row.view-pill {
+	position: relative;
+	flex: 0 0 auto;
+	width: auto;
+	min-width: 34px;
+	min-height: 34px;
+	height: 34px;
+	padding: 0 8px;
+	gap: 6px;
+	justify-content: center;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	color: var(--sidebar-icon);
+	font: 500 13px/1 var(--body);
+	background: transparent;
+}
+/* When no view is active (chatting with an agent or viewing a project), spread the five view icons evenly. */
+.sidebar .sidebar-nav:not(:has(.view-pill[aria-current="page"])) .view-pill {
+	flex: 1 1 0;
+	padding: 0;
+}
+.sidebar .sidebar-nav .view-pill > .icon {
+	display: block;
+	width: 17px;
+	height: 17px;
+}
+.sidebar .sidebar-nav .view-pill .view-pill-label {
+	display: none;
+	flex: none;
+	white-space: nowrap;
+}
+.sidebar .sidebar-nav .view-pill:hover {
+	background: var(--sidebar-hover);
+	color: var(--sidebar-ink);
+}
+.sidebar .sidebar-nav .view-pill[aria-current="page"] {
+	flex: 1 1 auto;
+	padding: 0 10px;
+	background: var(--sidebar-sel);
+	border-color: var(--sidebar-sel-border);
+	color: var(--sidebar-ink);
+	font-weight: 600;
+}
+.sidebar .sidebar-nav .view-pill[aria-current="page"] .view-pill-label {
+	display: inline;
+}
+/* Badges on view pills: corner pill on compact icon buttons, inline pill on the expanded active pill. */
+.sidebar .view-pill .nav-hint:empty {
+	display: none;
+}
+.sidebar .view-pill .nav-hint {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	min-width: 15px;
+	height: 15px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: var(--sidebar-badge-bg);
+	color: var(--sidebar-ink);
+	font: 600 9.5px/15px var(--body);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	pointer-events: none;
+}
+.sidebar .view-pill .nav-hint.nav-attention {
+	background: var(--danger);
+	color: var(--on-danger);
+}
+.sidebar .view-pill[aria-current="page"] .nav-hint {
+	position: static;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	font: 600 11px/18px var(--body);
+	margin-left: 2px;
+}
+
+/* Section headings: fixed 28px height in both expanded and collapsed states so avatars never shift vertically on collapse. */
+.sidebar .agents-head {
+	height: 28px;
+	min-height: 28px;
+	padding: 0 2px;
+}
 .sidebar .sidebar-heading,
 .sidebar .agents-toggle {
-	font: 500 13px/1.4 var(--body);
-	color: var(--muted);
+	font: 500 12px/1.3 var(--body);
+	color: var(--sidebar-muted);
 	min-height: 28px;
+	height: 28px;
 	margin: 0;
-	padding: 0 8px;
+	padding: 0 6px;
 }
 .sidebar .sidebar-heading {
 	display: flex;
@@ -11007,7 +11225,7 @@ a.setup-chip:hover {
 	content: none;
 }
 .sidebar .agents-toggle {
-	gap: 6px;
+	gap: 5px;
 	background: transparent;
 }
 .sidebar .agents-toggle > .icon:first-child {
@@ -11017,127 +11235,163 @@ a.setup-chip:hover {
 	flex: none;
 }
 .sidebar .agents-toggle:hover {
-	color: var(--text);
+	color: var(--sidebar-ink);
 	background: transparent;
 }
 .sidebar :is(.agent-add, .project-add) {
-	width: 28px;
-	min-width: 28px;
-	height: 28px;
-	min-height: 28px;
+	width: 26px;
+	min-width: 26px;
+	height: 26px;
+	min-height: 26px;
 	padding: 0;
-	color: var(--text);
+	border-radius: 6px;
+	color: var(--sidebar-muted);
+}
+.sidebar :is(.agent-add, .project-add):hover {
+	color: var(--sidebar-ink);
+	background: var(--sidebar-hover);
 }
 .sidebar :is(.agent-add, .project-add) .icon {
-	width: 16px;
-	height: 16px;
+	width: 15px;
+	height: 15px;
 }
-/* The views and Settings: words only, 36px rows (44px under a finger). */
+
+/* General sidebar nav-row fallback */
 .sidebar .nav-row {
-	font: 400 14.5px/1.3 var(--body);
+	font: 400 14px/1.3 var(--body);
 	min-height: 36px;
 	padding: 6px 8px;
 	gap: 10px;
-	border-radius: 6px;
-}
-.sidebar :is(.sidebar-nav, .sidebar-foot) .nav-row > .icon {
-	display: none;
+	border-radius: 8px;
+	color: var(--sidebar-ink-soft);
 }
 .sidebar .nav-hint {
-	font: 400 13px/1 var(--body);
+	font: 400 12.5px/1 var(--body);
 	font-variant-numeric: tabular-nums;
-	color: var(--muted);
+	color: var(--sidebar-muted);
 }
-.sidebar-foot {
-	margin: 8px 0 0;
-	padding: 8px 0 calc(12px + env(safe-area-inset-bottom));
-	border-top: 0;
-}
-/* Hover is a step toward the selection's fill; the row on screen has it whole, in the medium weight. */
+/* Hover and active selection on sidebar items */
 .sidebar :is(.nav-row, .agent-item, a.side-row, .git-repo summary):hover {
-	background: color-mix(in srgb, var(--side-sel) 60%, transparent);
+	background: var(--sidebar-hover);
 }
 .sidebar :is(.nav-row[aria-current="page"], .agent-item:has(.agent-row[aria-current="page"]), a.side-row[aria-current="page"]) {
-	background: var(--side-sel);
+	background: var(--sidebar-sel);
+	box-shadow: inset 0 0 0 1px var(--sidebar-sel-border);
+	color: var(--sidebar-ink);
 }
 .sidebar .nav-row[aria-current="page"],
 .sidebar .agent-row[aria-current="page"] .agent-name {
 	font-weight: 600;
 }
-/* Agents: a tile, the name over its last line (or its state in words), and the far column. */
+
+/* Agents: avatar tile, 2-line name + preview, and right-aligned time/status column. */
 .sidebar .agent-item {
-	border-radius: 6px;
+	border-radius: 8px;
 }
 .sidebar .agent-row {
-	min-height: 36px;
+	min-height: 44px;
 	padding: 6px 8px;
 	gap: 10px;
-	border-radius: 6px;
+	border-radius: 8px;
+	color: var(--sidebar-ink);
+}
+.agent-avatar-wrap {
+	position: relative;
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 }
 .sidebar .agent-avatar {
 	width: 30px;
 	height: 30px;
-	border-radius: 23%;
+	border-radius: 8px;
 	font: 600 13px/1 var(--body);
 }
 .sidebar .agent-avatar:not([data-color]) {
-	background: var(--side-sel);
-	color: var(--side-ink);
+	background: var(--sidebar-badge-bg);
+	color: var(--sidebar-ink);
 }
-.sidebar .agent-row[aria-current="page"] .agent-avatar {
-	outline: 2px solid var(--side-ink);
-	outline-offset: 1px;
+/* Avatar corner badges (working/waiting/failed dot + unread count): revealed in the 56px rail so zero status is lost. */
+.avatar-status {
+	display: none;
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	width: 9px;
+	height: 9px;
+	box-shadow: 0 0 0 2px var(--sidebar-bg);
+}
+.avatar-unread {
+	display: none;
+	position: absolute;
+	top: -4px;
+	right: -5px;
+	min-width: 15px;
+	height: 15px;
+	padding: 0 3.5px;
+	border-radius: 999px;
+	background: var(--sidebar-ink);
+	color: var(--sidebar-bg);
+	font: 700 9.5px/15px var(--body);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	box-shadow: 0 0 0 1.5px var(--sidebar-bg);
 }
 .sidebar .agent-text {
-	gap: 0;
+	gap: 1px;
 }
 .sidebar .agent-name {
-	font: 500 14.5px/1.3 var(--body);
+	font: 500 13.5px/1.3 var(--body);
+	color: var(--sidebar-ink);
 }
 .sidebar .agent-preview {
-	font: 400 13px/1.4 var(--body);
-	color: var(--muted);
+	font: 400 12px/1.35 var(--body);
+	color: var(--sidebar-muted);
 }
-/* The far column: a fixed width so every row's names line up, the time in the machine's mono, the dot centred under
-   where the time would end, the unread count under it. */
+/* The far column: fixed width so names align, tabular timestamp or status dot + unread badge. */
 .agent-meta {
 	flex: none;
-	min-width: 52px;
+	min-width: 44px;
 	display: grid;
 	justify-items: end;
 	align-content: center;
 	gap: 4px;
-	color: var(--muted);
+	color: var(--sidebar-muted);
 }
 .agent-meta .agent-time {
-	font: 400 12.5px/1.3 var(--body);
+	font: 400 11.5px/1.3 var(--mono);
 	font-variant-numeric: tabular-nums;
-	color: var(--muted);
+	color: var(--sidebar-faint);
 	white-space: nowrap;
 }
 .agent-meta .agent-unread {
-	background: var(--side-ink);
-	color: var(--side);
+	background: var(--sidebar-ink);
+	color: var(--sidebar-bg);
 }
-/* An agent's ⋯ and Main's new chat lie over the far column while they show (on hover or focus), so every row's column
-   lines up and nothing shifts under the pointer. Under a finger, with no hover, the ⋯ of the row on screen sits after it. */
+/* An agent's ⋯ and Main's new chat lie over the far column while they show (on hover or focus). */
 .sidebar .agent-row-more,
 .sidebar .agent-new-thread {
 	position: absolute;
 	top: 50%;
 	right: 6px;
 	transform: translateY(-50%);
-	min-width: 28px;
-	min-height: 28px;
+	min-width: 26px;
+	min-height: 26px;
 	margin: 0;
-	background: var(--side-sel);
+	border-radius: 6px;
+	background: var(--sidebar-hover);
+	color: var(--sidebar-muted);
 }
-/* Main's ⋯ beside its new chat's +, when that shows (Settings → Experimental). */
+.sidebar .agent-item:has(.agent-row[aria-current="page"]) :is(.agent-row-more, .agent-new-thread) {
+	background: var(--sidebar-sel);
+}
+.sidebar :is(.agent-row-more, .agent-new-thread):hover {
+	color: var(--sidebar-ink);
+}
 .sidebar .agent-item[data-agent="main"] .agent-new-thread:not([hidden]) ~ .agent-row-more {
-	right: 38px;
+	right: 36px;
 }
-/* The row on screen keeps its time or state too, until the pointer or the focus is on it (the :not keeps this rule
-   from outranking the one after it, which would leave that row's ⋯ unreachable). */
 .sidebar .agent-item:is(:hover, :focus-within) .agent-row-more {
 	visibility: visible;
 }
@@ -11170,39 +11424,453 @@ a.setup-chip:hover {
 		visibility: visible;
 	}
 }
-/* Devices and projects: the name, and the state at the far edge in the sidebar's small type; no icon, no dot. */
-.sidebar :is(.device, a.side-row, .git-repo summary) {
-	min-height: 36px;
-	padding: 6px 8px;
-	gap: 10px;
-	border-radius: 6px;
+
+/* Projects & Background runs */
+.sidebar :is(a.side-row, .git-repo summary) {
+	min-height: 34px;
+	padding: 5px 8px;
+	gap: 9px;
+	border-radius: 7px;
+	color: var(--sidebar-ink-soft);
 }
-/* A project's sessions start where its name does (padding, icon, gap), so they read as its, not as projects. */
-.sidebar a.side-row.session-link {
-	padding-left: 38px;
+.sidebar .git-icon {
+	position: relative;
+	color: var(--sidebar-icon);
+	margin-right: 0;
 }
-.sidebar :is(.device, .git, .runs) {
-	font: 400 14.5px/1.3 var(--body);
-	color: var(--text);
+.sidebar .git-icon .icon {
+	width: 16px;
+	height: 16px;
 }
-.sidebar .device > .git-icon,
-.sidebar .device .device-state::before {
+.project-rail-dot {
 	display: none;
+	position: absolute;
+	right: -3px;
+	bottom: -2px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--sidebar-muted);
+	box-shadow: 0 0 0 1.5px var(--sidebar-bg);
+}
+.project-rail-dot[data-tone="live"] {
+	background: var(--sidebar-live-dot);
+}
+.project-rail-dot[data-tone="dirty"] {
+	background: var(--amber);
+}
+.sidebar a.side-row.session-link {
+	padding-left: 33px;
+	min-height: 30px;
+}
+.sidebar a.side-row.session-link .git-name {
+	font: 400 12.5px/1.3 var(--body);
+	color: var(--sidebar-muted);
+}
+.sidebar a.side-row.session-link[aria-current="page"] .git-name,
+.sidebar a.side-row.session-link:hover .git-name {
+	color: var(--sidebar-ink);
+}
+.sidebar :is(.git, .runs) {
+	font: 400 13.5px/1.3 var(--body);
+	color: var(--sidebar-ink-soft);
 }
 .sidebar .git-name {
-	font: 400 14.5px/1.3 var(--body);
+	font: 450 13.5px/1.3 var(--body);
+	color: var(--sidebar-ink);
 }
-.sidebar :is(.device .device-state, .git-clean, .git-dirty, .project-open, .run-where, .run-time) {
-	font: 400 13px/1.3 var(--body);
-	color: var(--muted);
+.sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
+	font: 400 11.5px/1.3 var(--mono);
+	color: var(--sidebar-faint);
 	font-variant-numeric: tabular-nums;
+}
+.sidebar .project-open {
+	color: var(--live);
 }
 .sidebar .git-leader {
 	background: transparent;
 }
+
+/* Footer: Devices status pill on the left, Settings button on the right (stacked vertically in the 56px rail). */
+.sidebar-foot {
+	margin: 6px -10px 0;
+	padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+	border-top: 1px solid var(--sidebar-border);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+.devices-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	min-height: 32px;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--sidebar-ink-soft);
+	font: 500 12.5px/1.2 var(--body);
+	cursor: pointer;
+	text-align: left;
+}
+.devices-pill:hover {
+	background: var(--sidebar-hover);
+	color: var(--sidebar-ink);
+}
+.devices-pill-icon {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+}
+.devices-pill-icon .icon {
+	display: none;
+	width: 16px;
+	height: 16px;
+	color: var(--sidebar-icon);
+}
+.devices-dots {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+.device-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--sidebar-faint, var(--muted));
+	flex: none;
+}
+.device-dot[data-state="online"] {
+	background: var(--sidebar-live-dot, var(--live-mark));
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--sidebar-live-dot, var(--live-mark)) 22%, transparent);
+}
+.device-dot[data-state="offline"] {
+	background: var(--sidebar-faint, var(--muted));
+}
+.devices-pill-text {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 5px;
+	min-width: 0;
+}
+.devices-pill-name {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.devices-pill-state {
+	font: 400 11.5px/1.2 var(--body);
+	color: var(--sidebar-muted);
+	white-space: nowrap;
+}
+.sidebar .sidebar-foot .sidebar-settings-btn {
+	flex: none;
+	width: auto;
+	min-height: 32px;
+	padding: 4px 8px;
+	gap: 6px;
+	border-radius: 7px;
+	color: var(--sidebar-muted);
+	font: 500 12.5px/1.2 var(--body);
+}
+.sidebar .sidebar-foot .sidebar-settings-btn:hover {
+	color: var(--sidebar-ink);
+	background: var(--sidebar-hover);
+}
+.sidebar .sidebar-foot .sidebar-settings-btn .icon {
+	display: block;
+	width: 16px;
+	height: 16px;
+}
+.sidebar .sidebar-foot .sidebar-settings-btn > span {
+	flex: none;
+}
+
+/* =========================================================================
+   PARTIALLY COLLAPSED ICON RAIL (56px on desktop >= 960px)
+   ========================================================================= */
+@media (min-width: 960px) {
+	body:not([data-sidebar="open"]) .sidebar {
+		padding-inline: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-head {
+		padding: 0 0 8px;
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar #sidebar-close {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-scroll {
+		align-items: center;
+		gap: 8px;
+		padding-inline: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-rail-rule {
+		display: block;
+	}
+
+	/* Views pill bar morphs cleanly into a centered vertical icon stack */
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav {
+		flex-direction: column;
+		align-items: center;
+		gap: 3px;
+		padding: 0;
+		width: 100%;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill {
+		flex: none;
+		width: 36px;
+		min-width: 36px;
+		height: 32px;
+		min-height: 32px;
+		padding: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill[aria-current="page"] .view-pill-label {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill[aria-current="page"] .nav-hint {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		min-width: 15px;
+		height: 15px;
+		padding: 0 3.5px;
+		font: 600 9.5px/15px var(--body);
+		margin: 0;
+	}
+
+	/* Section headers keep their exact 28px height and center the + button (zero jump, + stays accessible) */
+	body:not([data-sidebar="open"]) .sidebar .sidebar-section {
+		width: 100%;
+		justify-items: center;
+		gap: 3px;
+	}
+	body:not([data-sidebar="open"]) .sidebar .agents-head {
+		width: 100%;
+		justify-content: center;
+		padding: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .agents-toggle {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-heading {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(.agent-add, .project-add) {
+		width: 32px;
+		min-width: 32px;
+		height: 26px;
+		min-height: 26px;
+	}
+	body:not([data-sidebar="open"]) .sidebar .agent-list,
+	body:not([data-sidebar="open"]) .sidebar .agent-rows {
+		width: 100%;
+		justify-items: center;
+		gap: 4px;
+	}
+
+	/* Agents in rail: centered 38x38 avatar targets with live status + unread corner badges */
+	body:not([data-sidebar="open"]) .sidebar .agent-item {
+		width: 38px;
+		height: 38px;
+		justify-content: center;
+		border-radius: 10px;
+	}
+	body:not([data-sidebar="open"]) .sidebar .agent-row {
+		width: 38px;
+		height: 38px;
+		min-height: 38px;
+		padding: 0;
+		justify-content: center;
+		gap: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(.agent-text, .agent-meta, .agent-row-more, .agent-new-thread, .agent-threads) {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .avatar-status {
+		display: inline-block;
+	}
+	body:not([data-sidebar="open"]) .sidebar .avatar-unread {
+		display: block;
+	}
+
+	/* Projects & Background runs in rail: each project gets its own centered icon button with status dot */
+	body:not([data-sidebar="open"]) .sidebar .project-item,
+	body:not([data-sidebar="open"]) .sidebar .git-repo {
+		width: 100%;
+		display: flex;
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(a.side-row.project-link, .git-repo summary) {
+		width: 36px;
+		height: 34px;
+		min-height: 34px;
+		padding: 0;
+		justify-content: center;
+		gap: 0;
+		border-radius: 8px;
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task, .sidebar-empty) {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .project-rail-dot {
+		display: block;
+	}
+	body:not([data-sidebar="open"]) .sidebar .run-pulse {
+		margin-right: 0;
+	}
+
+	/* Footer in rail: Devices icon (with one dot per device) stacked cleanly over Settings icon */
+	body:not([data-sidebar="open"]) .sidebar .sidebar-foot {
+		margin: 4px 0 0;
+		padding: 8px 0 10px;
+		flex-direction: column;
+		align-items: center;
+		gap: 4px;
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-pill {
+		width: 36px;
+		height: 32px;
+		padding: 0;
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-pill-icon .icon {
+		display: block;
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-pill-text {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-dots {
+		position: absolute;
+		right: -5px;
+		bottom: -3px;
+		gap: 2px;
+	}
+	body:not([data-sidebar="open"]) .sidebar .device-dot {
+		width: 6px;
+		height: 6px;
+		box-shadow: 0 0 0 1.5px var(--sidebar-bg);
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-foot .sidebar-settings-btn {
+		width: 36px;
+		height: 32px;
+		padding: 0;
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-settings-label {
+		display: none;
+	}
+}
+
+/* Floating rail tooltip (rendered outside .sidebar-scroll so it is never clipped by overflow) */
+.rail-tooltip {
+	position: fixed;
+	left: calc(var(--sidebar-rail-w) + 8px);
+	transform: translateY(-50%);
+	z-index: 35;
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	padding: 5px 9px;
+	border-radius: 7px;
+	background: #1e1d1b;
+	color: #faf9f7;
+	font: 500 12px/1.2 var(--body);
+	white-space: nowrap;
+	box-shadow: 0 4px 14px rgb(0 0 0 / 0.22);
+	pointer-events: none;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .rail-tooltip {
+		background: #272a31;
+		color: #f0f1f2;
+		box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 6px 18px rgb(0 0 0 / 0.45);
+	}
+}
+:root[data-theme="dark"] .rail-tooltip {
+	background: #272a31;
+	color: #f0f1f2;
+	box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 6px 18px rgb(0 0 0 / 0.45);
+}
+.rail-tooltip-sub {
+	opacity: 0.68;
+	font-weight: 400;
+	font-size: 11px;
+}
+
+/* Rail & footer flyout menus (Devices, Projects sessions/PRs, Background runs) */
+.sidebar-flyout {
+	min-width: 220px;
+	max-width: 280px;
+}
+.sidebar-flyout-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 6px 10px 4px;
+	font: 600 12px/1.3 var(--body);
+	color: var(--text);
+}
+.sidebar-flyout-subhead {
+	padding: 4px 10px 2px;
+	font: 500 11px/1.2 var(--body);
+	color: var(--muted);
+}
+.sidebar-flyout-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	flex: 1;
+	min-width: 0;
+}
+.sidebar-flyout-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sidebar-flyout-main {
+	display: grid;
+	gap: 1px;
+	flex: 1;
+	min-width: 0;
+}
+.sidebar-flyout-meta {
+	font: 400 11.5px/1.2 var(--mono);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.device-flyout-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font: 400 11.5px/1.2 var(--mono);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.device-flyout-state[data-state="online"] {
+	color: var(--live);
+}
+.sidebar-flyout-note {
+	white-space: normal;
+	line-height: 1.4;
+	font-size: 12.5px;
+	color: var(--muted);
+}
+
 @media (pointer: coarse) {
-	.sidebar :is(.nav-row, .agent-row, .device, a.side-row, .git-repo summary) {
+	.sidebar :is(.nav-row, .agent-row, a.side-row, .git-repo summary) {
 		min-height: 44px;
+	}
+	.sidebar .sidebar-nav .nav-row.view-pill {
+		min-height: 40px;
+		height: 40px;
 	}
 	.sidebar :is(.agent-add, .project-add) {
 		width: 44px;
@@ -12201,29 +12869,16 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	/*
 	 * A column page (all but Files and Artifacts, which are full width): the title lines up with the column under it and
-	 * its actions end at the column's right edge. When the sidebar is shut, #sidebar-toggle stays pinned to the window's
-	 * far-left edge (the same position as on Chat, Files and Artifacts) instead of jumping inward with the column; once
-	 * docked open (#sidebar-toggle hidden in favour of the sidebar head's button), the title keeps its exact --col-start.
+	 * its actions end at the column's right edge. On a wide screen #sidebar-toggle is always hidden (the docked sidebar
+	 * or icon rail holds its own toggle), so both open and collapsed states keep --col-start.
 	 */
 	body:is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
 		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
 	}
-	body:not([data-sidebar="open"]):is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
-		padding-left: max(calc(var(--gutter) + 40px), var(--col-start));
-	}
-	body:not([data-sidebar="open"]):is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar #sidebar-toggle {
-		position: absolute;
-		left: calc(var(--gutter) - 8px);
-		inset-block: calc(8px + env(safe-area-inset-top)) 6px;
-		margin-block: auto;
-	}
 	/* Settings → connector subpage: keep Back (<) directly before the column-aligned title. */
-	body[data-sidebar="open"]:is([data-tab="settings"], [data-tab="agent-page"]) .bar:has(.page-back) {
+	body:is([data-tab="settings"], [data-tab="agent-page"]) .bar:has(.page-back) {
 		padding-left: max(var(--gutter), var(--col-start) - 40px);
-	}
-	body:not([data-sidebar="open"]):is([data-tab="settings"], [data-tab="agent-page"]) .bar:has(.page-back) {
-		padding-left: max(calc(var(--gutter) + 48px), var(--col-start) - 40px);
 	}
 }
 /* Narrower: the summary and the actions on one line over the page. */

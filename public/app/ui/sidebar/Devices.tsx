@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { useApp, useConv } from "../../store/hooks.ts";
-import { SideHeading, SideRow } from "../common/Icon.tsx";
+import { Icon } from "../common/Icon.tsx";
+import { closeMenu, openMenu, type Rect } from "../common/Menu.tsx";
 
 /** The machines tools can run on: the Mac always (the server lists only those connected, so a missing one is asleep), then the others. */
 const DEVICE_ICONS: Record<string, string> = {
@@ -8,27 +9,83 @@ const DEVICE_ICONS: Record<string, string> = {
 	cloud: "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z",
 };
 
-/** #devices: drawn again only when the machines or the connection change (app.js rebuilt it on every frame). */
+type DeviceEntry = {
+	id: string;
+	name: string;
+	hostname?: string;
+	state: "online" | "offline" | "unknown";
+	label: string;
+};
+
+function openDevicesMenu(devices: readonly DeviceEntry[], at: Rect): void {
+	openMenu(
+		<div className="sidebar-flyout" role="presentation">
+			<div className="sidebar-flyout-head">Devices</div>
+			{devices.map((device) => (
+				<button key={device.id} type="button" className="menu-row sidebar-flyout-device" role="menuitem" onClick={closeMenu}>
+					<Icon path={DEVICE_ICONS[device.id] ?? DEVICE_ICONS.mac} />
+					<span className="sidebar-flyout-main">
+						<span>{device.name}</span>
+						{device.hostname && device.hostname !== device.name && <span className="sidebar-flyout-meta">{device.hostname}</span>}
+					</span>
+					<span className="device-flyout-state" data-state={device.state}>
+						<span className="device-dot" data-state={device.state} aria-hidden="true"></span>
+						<span>{device.label}</span>
+					</span>
+				</button>
+			))}
+		</div>,
+		at,
+	);
+}
+
+/**
+ * #devices: docked in the sidebar footer alongside Settings. Shows one live status dot per device (Mac, Cloud, etc.)
+ * and opens a crisp popover with every device's full state on click, so multiple devices stay readable in both the
+ * expanded sidebar and the 56px icon rail.
+ */
 export const Devices = memo(function Devices() {
 	const runners = useConv((c) => c.runners);
 	const connected = useApp((s) => s.session.connected);
 	const mac = runners.find((runner) => runner.runnerId === "mac");
 	const others = runners.filter((runner) => runner.runnerId !== "mac");
-	const rows = [{ runner: mac, id: "mac", name: "Mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId, name: runner.runnerId === "cloud" ? "Cloud" : runner.hostname }))];
+	const raw = [{ runner: mac, id: "mac", name: "Mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId, name: runner.runnerId === "cloud" ? "Cloud" : runner.hostname }))];
+	const devices: DeviceEntry[] = raw.map(({ runner, id, name }) => ({
+		id,
+		name,
+		hostname: runner?.hostname,
+		state: !connected ? "unknown" : runner?.online ? "online" : "offline",
+		label: !connected ? "checking" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep",
+	}));
+	const primary = devices[0]!;
+	const summary = devices.map((d) => `${d.name} ${d.label}`).join(" · ");
+	const onlineCount = devices.filter((d) => d.state === "online").length;
+	const overallState = !connected ? "unknown" : onlineCount > 0 ? "online" : "offline";
 	return (
-		<section id="devices" className="sidebar-section devices" aria-label="Devices">
-			<SideHeading text="Devices" />
-			{rows.map(({ runner, id, name }) => (
-				<SideRow
-					key={id}
-					icon={DEVICE_ICONS[id] ?? DEVICE_ICONS.mac}
-					name={name}
-					details={[["device-state", !connected ? "checking" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep"]]}
-					className="device"
-					data-state={!connected ? "unknown" : runner?.online ? "online" : "offline"}
-					title={runner?.online ? `Tools run on ${runner.hostname}` : id === "mac" ? "Tools are unavailable until your Mac wakes up" : `${name} is off`}
-				/>
-			))}
-		</section>
+		<button
+			type="button"
+			id="devices"
+			className="devices-pill"
+			aria-label={`Devices: ${summary}`}
+			aria-haspopup="menu"
+			data-state={overallState}
+			title={summary}
+			data-tip={devices.length === 1 ? primary.name : "Devices"}
+			data-tip-sub={devices.length === 1 ? primary.label : summary}
+			onClick={(event) => openDevicesMenu(devices, event.currentTarget.getBoundingClientRect())}
+		>
+			<span className="devices-pill-icon" aria-hidden="true">
+				<Icon path={DEVICE_ICONS.mac} />
+				<span className="devices-dots">
+					{devices.map((device) => (
+						<span key={device.id} className="device-dot" data-state={device.state}></span>
+					))}
+				</span>
+			</span>
+			<span className="devices-pill-text">
+				<span className="devices-pill-name">{devices.length === 1 ? primary.name : `${onlineCount}/${devices.length} online`}</span>
+				{devices.length === 1 && <span className="devices-pill-state">{primary.label}</span>}
+			</span>
+		</button>
 	);
 });
