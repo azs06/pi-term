@@ -523,10 +523,10 @@ export class Memory {
 		return { before, after: this.viewStats().bytes };
 	}
 
-	viewStats(): { lines: number; bytes: number; messages: number; unbuilt: number } {
+	viewStats(): { lines: number; bytes: number; messages: number; unbuilt: number; budget: number; floor: number } {
 		const unbuilt = this.view.filter((part) => this.store.text(part.l, part.i) === undefined).length;
 		const size = this.view.reduce((sum, part) => sum + bytes(this.store.text(part.l, part.i) ?? PLACEHOLDER), 0);
-		return { lines: this.view.length, bytes: size, messages: this.store.total, unbuilt };
+		return { lines: this.view.length, bytes: size, messages: this.store.total, unbuilt, budget: this.options.view, floor: this.options.floor };
 	}
 }
 
