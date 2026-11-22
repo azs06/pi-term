@@ -12,6 +12,7 @@ import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
+import { cardRuns } from "./cards.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -36,6 +37,7 @@ export function ChatView() {
 	const [focusedRow, setFocusedRow] = useState<string | undefined>(undefined);
 	useEffect(() => setFocusedRow(undefined), [epoch]);
 	const traces = useTurnTraces(ids, focusedRow);
+	const runs = useCardRuns(ids);
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
 	return (
@@ -61,7 +63,7 @@ export function ChatView() {
 					if (next === undefined || !event.currentTarget.contains(event.relatedTarget as Node)) setFocusedRow(undefined);
 				}}
 			>
-				{ids.map((id, i) => (traces.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} trace={traces.merged.get(id)} />))}
+				{ids.map((id, i) => (traces.hidden.has(id) || runs.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} trace={traces.merged.get(id)} run={runs.merged.get(id)} />))}
 				<Working />
 			</ol>
 			<Empty />
@@ -134,6 +136,33 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
 			if (!visible.has(group[0] as string)) continue;
 			merged.set(group[0] as string, group.join(" "));
 			for (const id of group.slice(1)) hidden.add(id);
+		}
+		return { merged, hidden };
+	}, [signature, shown]);
+}
+
+/**
+ * One fold per stretch of scheduled job reports that came one after another (cards.ts cardRuns): its first row draws
+ * the run, holding them all, and the later rows aren't drawn. Read as a string of the runs, so a reply streaming in
+ * re-renders nothing here. A run whose first row is above the rows drawn (tail.ts) keeps its rows as they are.
+ */
+function useCardRuns(shown: readonly string[]): { merged: Map<string, string>; hidden: Set<string> } {
+	const signature = useConv((c) => {
+		const rows = c.ids.map((id) => {
+			const item = c.items.get(id);
+			return { id, kind: item?.kind, title: item?.kind === "job" ? item.title : undefined };
+		});
+		const { merged } = cardRuns(rows);
+		return JSON.stringify([...merged.values()]);
+	});
+	return useMemo(() => {
+		const visible = new Set(shown);
+		const merged = new Map<string, string>();
+		const hidden = new Set<string>();
+		for (const run of JSON.parse(signature) as string[][]) {
+			if (!visible.has(run[0] as string)) continue;
+			merged.set(run[0] as string, run.join(" "));
+			for (const id of run.slice(1)) hidden.add(id);
 		}
 		return { merged, hidden };
 	}, [signature, shown]);
