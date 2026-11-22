@@ -4,8 +4,8 @@ import { toast } from "../../lib/toast.ts";
 import { authHeaders, postJSON } from "../../store/queries.ts";
 import { alerts, deviceLabel, fromBase64Url, renderAlerts } from "./boot.ts";
 
-/** #setting-alerts: Notifications on this device, drawn in Settings' General page (shown once push is supported). */
-export function AlertsSection() {
+/** #setting-alerts: Notifications on this device, drawn in Settings' This device card (shown once push is supported). */
+export function AlertsRow() {
 	const { shown, on, drawn } = useStore(alerts);
 	const [busy, setBusy] = useState(false);
 	const toggle = useRef<HTMLInputElement>(null);
@@ -64,17 +64,14 @@ export function AlertsSection() {
 	}
 
 	return (
-		<section id="setting-alerts" data-page="general" aria-labelledby="alerts-title" hidden={!shown}>
-			<h2 id="alerts-title" className="settings-head">Notifications</h2>
-			<div className="settings-card">
-				<label className="setting">
-					<span className="setting-text">
-						<span>Alerts on this device</span>
-						<small id="notify-note" className={denied ? "setting-blocked" : undefined}>{denied ? "Blocked in this browser's settings" : "Approvals, reminders, finished tasks"}</small>
-					</span>
-					<input type="checkbox" id="notify" className="switch" role="switch" ref={toggle} disabled={busy || (denied && !on)} aria-busy={busy || undefined} onClick={() => void flip()} />
-				</label>
-			</div>
-		</section>
+		<label id="setting-alerts" className="setting" hidden={!shown}>
+			<span className="setting-text">
+				<span>Alerts on this device</span>
+				<small id="notify-note" className={denied ? "setting-blocked" : undefined}>
+					{denied ? "Blocked in this browser's settings" : "Approvals, reminders, finished tasks"}
+				</small>
+			</span>
+			<input type="checkbox" id="notify" className="switch" role="switch" ref={toggle} disabled={busy || (denied && !on)} aria-busy={busy || undefined} onClick={() => void flip()} />
+		</label>
 	);
 }
