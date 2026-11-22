@@ -10421,6 +10421,11 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-form select {
 	background: var(--bg);
 }
+/* Keep short single-line fields (Model, Timezone) well-proportioned inside the 1200px Agent column. */
+.agent-sec > .agent-field > :is(input[type="text"], select),
+.agent-runs .agent-field > :is(input[type="text"], select) {
+	max-width: 420px;
+}
 .agent-form textarea {
 	max-height: none;
 }
@@ -10578,6 +10583,7 @@ body:not([data-tab="agent"]) .agent-next {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 12px;
+	max-width: 420px;
 }
 .agent-nolimit {
 	min-height: 28px;
