@@ -71,7 +71,7 @@ export type SheetRepo = { repo: string; private?: boolean; archived?: boolean; d
 export type SheetRepos = { repos?: SheetRepo[]; truncated?: boolean; error?: undefined } | { error: string; repos?: undefined; truncated?: undefined };
 
 /** GET /browse: the roots, a folder's entries, or a file's text. */
-export type BrowseRoots = { machine: string; roots: { path: string; access: string; note?: string }[] };
+export type BrowseRoots = { machine: string; roots: { path: string; resolvedPath?: string; access: string; note?: string }[] };
 export type BrowseFolder = { path: string; entries: { name: string; path: string; kind: string; size?: number; mtimeMs?: number }[]; more: boolean };
 export type BrowseFile = { path: string; text: string };
 

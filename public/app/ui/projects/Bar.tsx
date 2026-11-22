@@ -91,21 +91,22 @@ export function BarProjectMore() {
 	);
 }
 
-/** #tree-refresh: Files' Reload the folders. */
+/** #tree-refresh: Files' Reload the folders (icon button on phones, labelled pill on desktop). */
 export function TreeRefresh() {
 	return (
 		<button
 			type="button"
 			id="tree-refresh"
 			className="icon-button tree-refresh"
-			aria-label="Reload the folders"
-			title="Reload the folders"
+			aria-label="Refresh folders"
+			title="Refresh folders"
 			ref={(el) => {
 				refreshButton.current = el;
 			}}
 			onClick={() => void loadTree()}
 		>
 			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9M15.5 4v3h-3" /></svg>
+			<span className="tree-refresh-label">Refresh</span>
 		</button>
 	);
 }

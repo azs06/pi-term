@@ -19,7 +19,7 @@ const MAX_ENTRIES = 500;
 export type BrowseSource = Pick<RemoteExecutionEnv, "listDir" | "readTextFile" | "fileInfo">;
 
 export type BrowseResult =
-	| { readonly roots: readonly { path: string; access: string; note?: string }[]; readonly machine: string }
+	| { readonly roots: readonly { path: string; resolvedPath?: string; access: string; note?: string }[]; readonly machine: string }
 	| { readonly path: string; readonly entries: readonly Pick<FileInfo, "name" | "path" | "kind" | "size" | "mtimeMs">[]; readonly more: boolean }
 	| { readonly path: string; readonly text: string; readonly size: number };
 
@@ -41,7 +41,18 @@ export async function browse(env: BrowseSource | undefined, hello: RunnerHello |
 		const synced = workspacePath(hello);
 		const workspace = (path: string) => Number((path.startsWith("~/") ? `${hello.home}/${path.slice(2)}` : path).replace(/\/$/, "") === synced);
 		const roots = [...folders].sort((a, b) => workspace(b.path) - workspace(a.path) || a.path.localeCompare(b.path));
-		return { machine, roots: roots.map((f) => ({ path: f.path, access: f.access, ...(f.note && { note: f.note }) })) };
+		return {
+			machine,
+			roots: roots.map((f) => {
+				const resolved = machinePath(f.path, hello.home)?.replace(/\/+$/, "");
+				return {
+					path: f.path,
+					...(resolved && resolved !== f.path.replace(/\/+$/, "") && { resolvedPath: resolved }),
+					access: f.access,
+					...(f.note && { note: f.note }),
+				};
+			}),
+		};
 	}
 	const path = machinePath(rawPath, hello.home);
 	if (path === undefined) throw new BrowseError("give an absolute path or one starting with ~/", 400);
