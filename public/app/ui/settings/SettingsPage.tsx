@@ -20,16 +20,16 @@ import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
 import { useMainName } from "../agents/main.ts";
 import { StatusDot } from "../common/Icon.tsx";
-import { AlertsSection } from "../pages/AlertsSection.tsx";
+import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
-import { ExperimentalSection } from "../sidebar/Experimental.tsx";
+import { ExperimentalRow } from "../sidebar/Experimental.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
 import { DeploySection } from "./Deploys.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
-import { SECTION_NAMES, useSettingsAt } from "./where.ts";
+import { useSettingsAt } from "./where.ts";
 
 /** The sections the header picks between (a built-in connector's page is Connectors'; the token is a phone's only). */
 const SECTIONS: [SettingsSection, string][] = [
@@ -37,10 +37,10 @@ const SECTIONS: [SettingsSection, string][] = [
 	["connectors", "Connectors"],
 	["approvals", "Approvals"],
 ];
-const THEME_OPTIONS: [Theme, string, string][] = [
-	["system", "System", "M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM7.5 16.5h5M10 13.5v3"],
-	["light", "Light", ""],
-	["dark", "Dark", "M16 12.2A6.5 6.5 0 0 1 7.8 4a6.5 6.5 0 1 0 8.2 8.2Z"],
+const THEME_OPTIONS: [Theme, string][] = [
+	["system", "System"],
+	["light", "Light"],
+	["dark", "Dark"],
 ];
 const CHEVRON = (
 	<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
@@ -145,11 +145,11 @@ export function SettingsPage() {
 		return () => document.removeEventListener("visibilitychange", back);
 	}, [shown, section]);
 
-	const summary = plugin ? `Connectors · ${plugin.label}` : SECTION_NAMES[section];
+	const summary = plugin ? `Connectors · ${plugin.label}` : undefined;
 	const listed = section === "integration" ? "connectors" : section;
 	return (
 		<section id="settings" className="page-view settings" aria-label="Settings" data-page={section} hidden={!shown} ref={page}>
-			{/* The header: the section after the title, and the sections to pick from (a phone has the Agent rows instead). */}
+			{/* The header: the section switcher on a wider screen (a phone has the Agent rows instead); the summary only names a connector subpage. */}
 			<PageHead shown={shown && twoPanes} summary={summary}>
 				<nav className="segmented settings-sections" aria-label="Settings sections">
 					{SECTIONS.map(([to, label]) => (
@@ -173,38 +173,30 @@ export function SettingsPage() {
 						openIntegration,
 					}}
 				>
-					<section data-page="general" aria-labelledby="appearance-title">
-						<h2 id="appearance-title" className="settings-head">
-							Appearance
+					<section data-page="general" aria-labelledby="device-title">
+						<h2 id="device-title" className="settings-head">
+							This device
 						</h2>
 						<div className="settings-card">
 							<div className="setting theme-setting">
 								<span className="setting-text" aria-hidden="true">
-									Theme
+									<span>Theme</span>
+									<small>Match your system, or pick light or dark</small>
 								</span>
 								<fieldset id="theme" className="theme-picker">
 									<legend className="visually-hidden">Theme</legend>
-									{THEME_OPTIONS.map(([value, label, path]) => (
+									{THEME_OPTIONS.map(([value, label]) => (
 										<label key={value} className="theme-option">
 											<input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)} />
-											{value === "light" ? (
-												<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-													<circle cx="10" cy="10" r="3.25" />
-													<path d="M10 2.5v1.75M10 15.75v1.75M2.5 10h1.75M15.75 10h1.75M4.7 4.7l1.25 1.25M14.05 14.05l1.25 1.25M4.7 15.3l1.25-1.25M14.05 5.95l1.25-1.25" />
-												</svg>
-											) : (
-												<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-													<path d={path} />
-												</svg>
-											)}
 											<span>{label}</span>
 										</label>
 									))}
 								</fieldset>
 							</div>
+							<AlertsRow />
+							<ExperimentalRow />
 						</div>
 					</section>
-					<AlertsSection />
 					{/* On a phone, the Agent rows open the sections a wider screen picks in the header (PhoneSettings.dc.html). */}
 					{!twoPanes && (
 						<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
@@ -231,27 +223,6 @@ export function SettingsPage() {
 							</div>
 						</section>
 					)}
-					<ExperimentalSection />
-					{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
-					<section data-page="general" aria-labelledby="dots-title">
-						<h2 id="dots-title" className="settings-head">
-							What the status dot means
-						</h2>
-						<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
-						<ul className="dot-legend">
-							{/* dots.ts: the words the face picker says too; ready, with no dot, last. */}
-							{LEGEND.map((key) => {
-								const tone = STATE_TONE[key];
-								return (
-									<li key={key}>
-										{tone ? <StatusDot tone={tone} /> : <span className="dot-legend-none" aria-hidden="true"></span>}
-										<span className="dot-legend-name">{STATE_WORDS[key].name}</span>
-										<small>{key === "paused" ? pausedMeans(main) : STATE_WORDS[key].means}</small>
-									</li>
-								);
-							})}
-						</ul>
-					</section>
 					<DeploySection open={ready} />
 					{/* General on a wider screen; a section of its own on a phone. */}
 					<section id="setting-token" data-page={twoPanes ? "general" : "token"} aria-labelledby="browser-title" hidden={!hasToken}>
@@ -284,6 +255,30 @@ export function SettingsPage() {
 									Forget
 								</button>
 							</div>
+						</div>
+					</section>
+					{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
+					<section data-page="general" aria-labelledby="dots-title">
+						<h2 id="dots-title" className="settings-head">
+							What the status dot means
+						</h2>
+						<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
+						<div className="settings-card">
+							<ul className="dot-legend">
+								{/* dots.ts: the words the face picker says too; ready, with no dot, last. */}
+								{LEGEND.map((key) => {
+									const tone = STATE_TONE[key];
+									return (
+										<li key={key}>
+											{tone ? <StatusDot tone={tone} /> : <span className="dot-legend-none" aria-hidden="true"></span>}
+											<span className="dot-legend-text">
+												<span className="dot-legend-name">{STATE_WORDS[key].name}</span>
+												<small>{key === "paused" ? pausedMeans(main) : STATE_WORDS[key].means}</small>
+											</span>
+										</li>
+									);
+								})}
+							</ul>
 						</div>
 					</section>
 					{/* Built into PiTerm (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the

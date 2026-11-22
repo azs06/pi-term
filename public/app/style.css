@@ -13010,6 +13010,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	--page-gap: 56px;
 	--page-max: 1200px;
 	--page-rail: 300px;
+	--settings-max: 740px;
 	--measure-prose: 72ch;
 	/* The column's edges, for what lines up with it from outside the page (the header's title and actions, the docked
 	   approval bar): its start is the page's own left padding, its end that plus the lead, as measured in a box as wide
@@ -13103,10 +13104,27 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
 	}
+	/* Settings' column is capped at --settings-max (left-aligned at --col-start): line the section switcher up with its right edge. */
+	body[data-tab="settings"] .bar {
+		padding-right: max(var(--page-x), 100% - var(--col-start) - var(--settings-max));
+	}
+	/* Keep the section switcher from sliding over the title if a side panel squeezes the bar. */
+	body[data-tab="settings"] .bar .page-actions {
+		min-width: 0;
+	}
 	/* Settings → connector subpage: keep Back (<) directly before the column-aligned title. */
 	body:is([data-tab="settings"], [data-tab="agent-page"]) .bar:has(.page-back) {
 		padding-left: max(var(--gutter), var(--col-start) - 40px);
 	}
+}
+.settings-sections {
+	flex-shrink: 1;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.settings-sections > button {
+	flex: none;
 }
 /* Narrower: the summary and the actions on one line over the page. */
 .page-head-inline {
@@ -13371,35 +13389,21 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
-/* Settings, wide: each section's name in a column of its own, its rows beside it, so a row's switch sits nearer its
-   words. */
-#settings {
-	container: settings / inline-size;
+/* Settings: left-aligned at --col-start and capped at --settings-max, with headings above their cards so controls stay
+   close to their labels while denser Connectors and Approvals rows keep full card width. */
+#settings .settings-body {
+	max-width: var(--settings-max);
+	gap: 28px;
 }
-@container settings (min-width: 960px) {
-	/* The rows at most 680px, so a switch stays near its words; a section's rules meet the next one's in one line. */
-	.settings-body > section:has(> .settings-head) {
-		display: grid;
-		grid-template-columns: 200px minmax(0, 680px);
-		column-gap: 40px;
-		align-items: start;
-	}
-	.settings-body > section > .settings-head {
-		grid-column: 1;
-		grid-row: 1 / span 20;
-		margin: 14px 0 0;
-	}
-	.settings-body > section:has(> .settings-head) > :not(.settings-head) {
-		grid-column: 2;
-	}
-	/* A section that opens with a note, not a row: its name level with the note's first line. */
-	.settings-body > section > .settings-head:has(+ :is(.sheet-note, p)) {
-		margin-top: 0;
-	}
-	/* No rule under a section's last row: the next section's first row draws the one line between them. */
-	.settings-body > section:has(> .settings-head) .settings-card > :not([hidden]):last-child {
-		border-bottom: 0;
-	}
+.settings-sec-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 0 0 8px;
+}
+.settings-sec-head > .settings-head {
+	margin: 0;
 }
 
 /* An empty list's note (Memory's "Nothing summarized yet", Usage's "Nothing recorded") at the reading measure too. */
@@ -13700,45 +13704,159 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
-/* Settings' other rows (a built-in connector, Connect a server) in line with the rows above them. */
-.settings :is(.integration-row, .connector-add > summary) {
+/* Settings' other rows (built-in connectors, MCP servers, forms, branch rules) in line with the card's 18px edge. */
+.settings :is(.integration-row, .connector-add > summary, .connector > .setting, .connector > .sheet-note, .connector > .connector-tools, .connector-empty, .connector-form, .branch-rule) {
 	padding-left: 0;
 	padding-right: 0;
 }
-/* Settings' legend of the status dot: a quiet line of the four states, each its dot, its word, and what it means in
-   the muted voice, so the settings around it stay what the page is about. On the page's white the amber dot carries
-   an ink edge (amber's own on near-black), as the empty chat's does. */
+.settings .connector > .setting {
+	min-height: 0;
+	padding-block: 14px;
+}
+.settings .theme-setting {
+	gap: 10px 16px;
+}
+/* Clickable card rows fill edge-to-edge on hover without clipping focus rings on the card. */
+.settings .settings-card > a.setting-link,
+.settings .settings-card > button.setting-link {
+	width: calc(100% + 36px);
+	margin-inline: -18px;
+	padding-inline: 18px;
+}
+.settings .settings-card > a.setting-link:first-child,
+.settings .settings-card > button.setting-link:first-child {
+	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+}
+.settings .settings-card > a.setting-link:last-child,
+.settings .settings-card > button.setting-link:last-child {
+	border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+}
+.settings .settings-card > a.setting-link:only-child,
+.settings .settings-card > button.setting-link:only-child {
+	border-radius: calc(var(--radius-lg) - 1px);
+}
+/* Deployment: header refresh button, slightly heavier live row, neutral Live pill with tick mark, mono commit metadata. */
+.settings .deploy-check {
+	min-width: 32px;
+	min-height: 32px;
+	width: 32px;
+	height: 32px;
+	border: 1px solid var(--pill-border);
+	border-radius: var(--radius);
+	background: var(--card-bg);
+	color: var(--muted);
+	box-shadow: var(--shadow-xs);
+}
+.settings .deploy-check:hover:not(:disabled) {
+	color: var(--text);
+	background: var(--pill-bg);
+	border-color: var(--pill-border-hover);
+}
+@media (pointer: coarse) {
+	.settings .deploy-check {
+		width: 44px;
+		height: 44px;
+	}
+}
+.settings .deploy-live {
+	padding-block: 16px;
+}
+.settings .deploy-live .deploy-title {
+	font-weight: 600;
+}
+.settings .deploy-title {
+	display: -webkit-box;
+	-webkit-line-clamp: 1;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+@media (max-width: 640px) {
+	.settings .deploy-title {
+		-webkit-line-clamp: 2;
+	}
+}
+.settings .deploy-meta .mono {
+	font: semi-condensed 400 0.92em/1 var(--mono);
+}
+.settings .deploy-error {
+	color: var(--danger);
+}
+.settings .deploy-live-pill {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 10px;
+	border: 1px solid var(--pill-border);
+	border-radius: 999px;
+	background: var(--pill-bg);
+	color: var(--text);
+	font: 500 12.5px/1.2 var(--body);
+	white-space: nowrap;
+}
+.settings .deploy-live-pill[data-guessed] {
+	background: transparent;
+	color: var(--muted);
+}
+.settings .deploy-state {
+	font: 500 13px/1.2 var(--body);
+	white-space: nowrap;
+}
+.settings .deploy-state-muted {
+	padding: 3px 9px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	background: var(--surface-2);
+	color: var(--muted);
+	font: 500 12px/1.2 var(--body);
+}
+.settings .deploy-state-fail {
+	color: var(--danger);
+}
+/* Settings' legend of the status dot: carded in a two-column grid (one column on phone), each dot aligned beside its
+   name and explanation, with Ready keeping its empty column visibly dot-less. */
 .dot-legend {
 	list-style: none;
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px 28px;
-	margin: 10px 0 0;
-	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 14px 28px;
+	margin: 0;
+	padding: 16px 0;
 }
 .dot-legend li {
-	display: inline-flex;
-	align-items: baseline;
-	gap: 8px;
-	font: 400 14px/1.45 var(--body);
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	min-width: 0;
 }
 /* The shared dot (.status-dot: its size, and its ink edge on the page), as the sidebar draws it; Ready's place keeps
    the column. */
 .dot-legend :is(.status-dot, .dot-legend-none) {
-	align-self: center;
 	flex: none;
+	margin-top: 6px;
 }
 .dot-legend-none {
 	width: 8px;
+	height: 8px;
+}
+.dot-legend-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
 }
 .dot-legend-name {
-	font-weight: 500;
+	font: var(--type-label);
 	color: var(--text);
-	white-space: nowrap;
 }
 .dot-legend small {
-	font: inherit;
+	font: var(--type-hint);
 	color: var(--muted);
+}
+@media (max-width: 640px) {
+	.dot-legend {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 12px;
+	}
 }
 /* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
 :is(.page-actions, .project-page) .project-head-more,
@@ -13749,13 +13867,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .settings button.danger {
 	border-color: var(--danger);
 }
-/* A row that is itself a button (a phone's Connectors, Approvals): its rule a line drawn on it, not a control's edge. */
+/* A row that is itself a button (a phone's Connectors, Approvals): divider rules come from the card, not a control edge. */
 .settings .settings-card > button.setting:not([hidden]) {
 	border: 0;
-	box-shadow: inset 0 1px 0 var(--rule);
+	border-top: 1px solid var(--rule);
+	box-shadow: none;
 }
-.settings .settings-card > button.setting:not([hidden]):last-child {
-	box-shadow: inset 0 1px 0 var(--rule), inset 0 -1px 0 var(--rule);
+.settings .settings-card > button.setting:not([hidden]):first-child {
+	border-top: 0;
 }
 /* A machine's value inside a line of words (a branch, a PR's number, a size): the mono, a step smaller. */
 .project-page :is(.session-pr, .project-file small) .mono {

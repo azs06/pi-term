@@ -45,7 +45,7 @@ export function buildStanding(build: DeployBuild, status: { builds?: readonly De
 function BuildState({ build, status }: { build: DeployBuild; status: Parameters<typeof buildStanding>[1] }) {
 	const { tone, words } = buildStanding(build, status);
 	return (
-		<span className="setting-value deploy-state">
+		<span className={tone ? "setting-value deploy-state" : "setting-value deploy-state deploy-state-muted"}>
 			{tone && <StatusIcon tone={tone} />}
 			{words}
 		</span>
@@ -59,6 +59,24 @@ export const named = (build: DeployBuild) => (build.pr !== undefined ? `#${build
 export function detail(build: DeployBuild): string {
 	const when = build.finishedAt !== undefined ? ago(build.finishedAt) : build.state === "queued" || build.state === "in_progress" ? `committed ${ago(build.committedAt)}` : "";
 	return [build.sha.slice(0, 7), when].filter(Boolean).join(" · ");
+}
+
+/** Build metadata in Settings' Deployment rows: commit SHA and optional version id in Martian Mono. */
+function BuildMeta({ build, prefix, version }: { build: DeployBuild; prefix?: string; version?: boolean }) {
+	const when = build.finishedAt !== undefined ? ago(build.finishedAt) : build.state === "queued" || build.state === "in_progress" ? `committed ${ago(build.committedAt)}` : "";
+	return (
+		<small className="deploy-meta">
+			{prefix && <>{prefix} · </>}
+			<span className="mono">{build.sha.slice(0, 7)}</span>
+			{when && <> · {when}</>}
+			{version && build.versionId && (
+				<>
+					{" "}
+					· version <span className="mono">{build.versionId.slice(0, 8)}</span>
+				</>
+			)}
+		</small>
+	);
 }
 
 export function DeploySection({ open }: { open: boolean }) {
@@ -84,34 +102,74 @@ export function DeploySection({ open }: { open: boolean }) {
 	const newest = builds[0];
 	// The newest commit's build, when it isn't the live one and hasn't simply succeeded: deploying now, or failed.
 	const pending = newest !== undefined && newest.sha !== live?.sha && newest.state !== "success" ? newest : undefined;
+	const failedCheck = query.isError || Boolean(answer?.error);
+	const liveContent = live !== undefined ? (
+		<>
+			<span className="setting-text">
+				<span className="deploy-title" title={named(live)}>
+					{named(live)}
+				</span>
+				<BuildMeta build={live} version />
+			</span>
+			<span className="deploy-live-pill" data-guessed={status?.guessed ? "" : undefined}>
+				{!status?.guessed && <StatusIcon tone="ok" />}
+				{status?.guessed ? "Latest success" : "Live"}
+			</span>
+		</>
+	) : status?.running !== undefined ? (
+		<>
+			<span className="setting-text">
+				<span className="deploy-title">A version none of the recent builds deployed</span>
+				<small className="deploy-meta">
+					version <span className="mono">{status.running.id.slice(0, 8)}</span> · deployed by hand or from an older build
+				</small>
+			</span>
+			<span className="deploy-live-pill">Live</span>
+		</>
+	) : failedCheck ? (
+		<>
+			<span className="setting-text">
+				<span className="deploy-title">Couldn't check</span>
+				<small className="deploy-error">{answer?.error ?? (query.error as Error | null)?.message ?? "Could not reach deploy status"}</small>
+			</span>
+			<span className="setting-value deploy-state deploy-state-fail">
+				<StatusIcon tone="fail" />
+				Error
+			</span>
+		</>
+	) : (
+		<span className="setting-text">
+			<span className="deploy-title">{status ? "Unknown" : "Checking…"}</span>
+			<small className="deploy-meta">Workers Builds of {status?.repo ?? "main"}</small>
+		</span>
+	);
 	return (
 		<section id="setting-deploys" data-page="general" aria-labelledby="deploys-title">
-			<h2 id="deploys-title" className="settings-head">
-				Deployment
-			</h2>
+			<div className="settings-sec-head">
+				<h2 id="deploys-title" className="settings-head">
+					Deployment
+				</h2>
+				<button type="button" className="deploy-check" aria-label="Check deploys again" title="Check again" disabled={checking || !open} aria-busy={checking || undefined} onClick={() => void checkAgain()}>
+					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+						<path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5" />
+					</svg>
+				</button>
+			</div>
 			<div className="settings-card">
-				<div className="setting">
-					<span className="setting-text">
-						<span>{live !== undefined ? named(live) : status?.running !== undefined ? "A version none of the recent builds deployed" : query.isError || answer?.error ? "Couldn't check" : status ? "Unknown" : "Checking…"}</span>
-						<small>
-							{live !== undefined
-								? `Live · ${detail(live)}${live.versionId ? ` · version ${live.versionId.slice(0, 8)}` : ""}${status?.guessed ? " · newest successful build" : ""}`
-								: status?.running !== undefined
-									? `Live · version ${status.running.id.slice(0, 8)}, deployed by hand or from an older build`
-									: (answer?.error ?? (query.error as Error | null)?.message ?? `Workers Builds of ${status?.repo ?? "main"}`)}
-						</small>
-					</span>
-					<button type="button" className="deploy-check" aria-label="Check deploys again" title="Check again" disabled={checking || !open} onClick={() => void checkAgain()}>
-						<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-							<path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5" />
-						</svg>
-					</button>
-				</div>
+				{live?.url ? (
+					<a className="setting setting-link deploy-live" href={live.url} target="_blank" rel="noopener noreferrer">
+						{liveContent}
+					</a>
+				) : (
+					<div className="setting deploy-live">{liveContent}</div>
+				)}
 				{pending !== undefined && (
 					<a className="setting setting-link deploy-build" href={pending.url} target="_blank" rel="noopener noreferrer" data-state={pending.state}>
 						<span className="setting-text">
-							<span>{named(pending)}</span>
-							<small>Newest on main · {detail(pending)}</small>
+							<span className="deploy-title" title={named(pending)}>
+								{named(pending)}
+							</span>
+							<BuildMeta build={pending} prefix="Newest on main" />
 						</span>
 						<BuildState build={pending} status={status ?? {}} />
 					</a>
@@ -121,8 +179,10 @@ export function DeploySection({ open }: { open: boolean }) {
 					.map((build) => (
 						<a key={build.sha} className="setting setting-link deploy-build" href={build.url} target="_blank" rel="noopener noreferrer" data-state={build.state}>
 							<span className="setting-text">
-								<span>{named(build)}</span>
-								<small>{detail(build)}</small>
+								<span className="deploy-title" title={named(build)}>
+									{named(build)}
+								</span>
+								<BuildMeta build={build} />
 							</span>
 							<BuildState build={build} status={status ?? {}} />
 						</a>
