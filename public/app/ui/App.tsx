@@ -17,7 +17,6 @@ import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
 import { AddMenu } from "./composer/AddMenu.tsx";
 import { Composer } from "./composer/Composer.tsx";
-import { ModelPicker } from "./composer/ModelPicker.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
 import { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
 import { MemoryPage } from "./pages/MemoryPage.tsx";
@@ -143,12 +142,11 @@ export function App() {
 						<ChatBack />
 					</div>
 					<div className="bar-center">
-						{/* The agent this chat is with: its avatar and name, before the model it answers on. */}
+						{/* The agent this chat is with: its avatar and name, in the bar (the model picker is in the composer). */}
 						<BarAgent />
-						<ModelPicker />
-						{/* Experimental: the thread shown (its title), after the model; the main chat says nothing. */}
+						{/* Experimental: the thread shown (its title), after the agent; the main chat says nothing. */}
 						<ChatTitle />
-						{/* A coding session's line: its branch and PR, which says so once merged or closed (in the model's place). */}
+						{/* A coding session's line: its branch and PR, which says so once merged or closed. */}
 						<ChatStatus />
 						{/* A page's tile before its title (an agent's face, on its page). */}
 						<PageLeadSlot />
@@ -261,6 +259,6 @@ function useBodyAttributes(): void {
 	useEffect(() => void (document.body.dataset.mac = mac), [mac]);
 	// A bare header (sidebar/Bar.tsx useBareHeader): style.css hides the main chat's bar pieces under it.
 	const thread = useBareHeader();
-	// Before paint and before the picker's effects, which measure its font under it (ModelPicker fitModel).
+	// Before paint, so the first frame of a thread already has the bare header.
 	useLayoutEffect(() => void document.body.toggleAttribute("data-thread", thread), [thread]);
 }

@@ -4,7 +4,6 @@ import { app, patch } from "../../store/app.ts";
 import { send } from "../../store/connection.ts";
 import { useApp, useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { useSettledSession } from "../projects/Bar.tsx";
-import { useBareHeader } from "../sidebar/Bar.tsx";
 
 type Choice = ReturnType<typeof pickerChoices>[number];
 type Path = ReturnType<typeof answerPath>;
@@ -53,15 +52,14 @@ function fitModel(select: HTMLSelectElement | null): void {
 }
 
 /**
- * #model-wrap: the model picker in the bar, shown while connected, but not on a coding session whose PR is merged or
- * closed (its bar says so instead: ChatStatus). A pick asks the server to answer on that model.
+ * #model-wrap: the model picker in the composer's tool row, shown while connected, but not on a coding session whose PR is
+ * merged or closed. A pick asks the server to answer on that model.
  */
 export function ModelPicker() {
 	const { agent, choices: offered, runners } = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners })));
 	const connected = useConnected();
 	const reset = useApp((s) => s.session.pickerReset);
 	const settled = useSettledSession().status !== "";
-	const bare = useBareHeader();
 	const ref = useRef<HTMLSelectElement>(null);
 
 	const model = agent?.model as { provider: string; modelId: string } | undefined;
@@ -85,8 +83,6 @@ export function ModelPicker() {
 		if (app.getState().composer.picked !== undefined) patch("composer", { picked: undefined });
 		fitModel(el);
 	}, [signature, reset]);
-	// In and out of a bare header the font changes (App.tsx sets body[data-thread] in a layout effect, before this runs).
-	useEffect(() => fitModel(ref.current), [bare]);
 	// The page's font (Geist) arrives after the first measure. The page's fonts load without holding up the
 	// first paint, so they may not even have started when `ready` settles: each font that finishes loading fits it again
 	// (app.js fitted on every render, which caught that by chance).

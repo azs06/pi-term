@@ -51,7 +51,7 @@ export function BarAgent() {
 			role={button ? "button" : undefined}
 			tabIndex={button ? 0 : undefined}
 			aria-haspopup={button ? "menu" : undefined}
-			title={agent ? "Settings, pause, delete" : mainMenu ? "Settings" : undefined}
+			title={mainMenu ? "Settings" : undefined}
 			onClick={(event) => open(event.currentTarget)}
 			onKeyDown={keys}
 		>
