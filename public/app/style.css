@@ -21,6 +21,10 @@
 	--pill-bg-hover: #e5e8ed;
 	--pill-border: #d5dae2;
 	--pill-border-hover: #b6bec9;
+	--seg-track: #f1f3f6;
+	--seg-track-border: #e2e5ea;
+	--seg-thumb: #ffffff;
+	--seg-thumb-shadow: 0 0 0 1px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.08), 0 0.5px 1px rgb(16 18 20 / 0.05);
 	--badge-live-bg: #ecfdf3;
 	--badge-live-border: #bbf7d0;
 	--badge-fail-bg: #fef2f2;
@@ -143,6 +147,10 @@
 		--pill-bg-hover: #2c3038;
 		--pill-border: #363b44;
 		--pill-border-hover: #4d5461;
+		--seg-track: #1b1d21;
+		--seg-track-border: #2a2d34;
+		--seg-thumb: #2c3038;
+		--seg-thumb-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.45);
 		--badge-live-bg: rgb(61 220 132 / 0.12);
 		--badge-live-border: rgb(61 220 132 / 0.32);
 		--badge-fail-bg: rgb(255 107 94 / 0.12);
@@ -191,6 +199,10 @@
 	--pill-bg-hover: #2c3038;
 	--pill-border: #363b44;
 	--pill-border-hover: #4d5461;
+	--seg-track: #1b1d21;
+	--seg-track-border: #2a2d34;
+	--seg-thumb: #2c3038;
+	--seg-thumb-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.45);
 	--badge-live-bg: rgb(61 220 132 / 0.12);
 	--badge-live-border: rgb(61 220 132 / 0.32);
 	--badge-fail-bg: rgb(255 107 94 / 0.12);
@@ -2548,28 +2560,9 @@ textarea.project-notes-field {
 	padding: 8px var(--gutter);
 	border-bottom: 1px solid var(--rule);
 }
+/* Styled with .segmented / .artifact-filter / .theme-picker below. */
 .changes-scope {
 	display: inline-flex;
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
-	overflow: hidden;
-}
-.changes-scope button {
-	font: var(--type-control);
-	padding: 7px 12px;
-	color: var(--muted);
-	background: none;
-	border: 0;
-	border-radius: 0;
-	cursor: pointer;
-}
-.changes-scope button + button {
-	border-left: 1px solid var(--rule);
-}
-.changes-scope button[aria-pressed="true"] {
-	color: var(--sel-ink);
-	background: var(--sel-bg);
-	box-shadow: inset 0 0 0 1px var(--sel-edge);
 }
 .changes-collapse {
 	font: var(--type-control);
@@ -10443,24 +10436,26 @@ body:has(#mention-menu) .starters {
 }
 
 /*
- * Segmented choices (pt.css .seg): one outlined group as wide as its choices, the choice made filled in ink (selection
- * is ink, never amber). Settings' Theme, Artifacts' kinds, Usage's period and measure, a file's Table and Source, an
- * integration's Used by.
+ * Segmented choices: a soft tinted pill track with a lifted active thumb, shared across Settings' Theme and sections,
+ * Artifacts' kinds, Usage's period and measure, a file's Rendered/Table and Source, Changes' scope, an integration's
+ * Used by, Agent tabs, and Avatar kinds.
  */
 .theme-picker,
 .segmented,
-.artifact-filter {
+.artifact-filter,
+.changes-scope {
 	display: inline-flex;
 	flex: none;
 	flex-wrap: nowrap;
+	align-items: center;
 	width: fit-content;
 	max-width: 100%;
-	gap: 0;
+	gap: 2px;
 	margin: 0;
-	padding: 0;
-	background: var(--bg);
-	border: 1px solid var(--edge);
-	border-radius: var(--radius);
+	padding: 3px;
+	background: var(--seg-track);
+	border: 1px solid var(--seg-track-border);
+	border-radius: calc(var(--radius) + 1px);
 	overflow: hidden;
 }
 /* Artifacts' kinds carry counts and can outgrow a narrow phone: the row scrolls sideways rather than cutting one off. */
@@ -10473,65 +10468,75 @@ body:has(#mention-menu) .starters {
 }
 .theme-option,
 .segmented > button,
-.artifact-filter > button {
+.artifact-filter > button,
+.changes-scope > button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
 	height: auto;
-	min-height: 34px;
-	padding: 0 14px;
+	min-height: 28px;
+	padding: 0 12px;
 	border: 0;
-	border-radius: 0;
-	background: var(--bg);
-	color: var(--text);
-	font: 400 14px/1 var(--body);
+	border-radius: calc(var(--radius) - 2px);
+	background: transparent;
+	color: var(--muted);
+	font: 500 13.5px/1 var(--body);
+	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 	box-shadow: none;
+	cursor: pointer;
+	transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 .theme-option:hover:not(:has(:checked)),
 .segmented > button:hover:not([aria-pressed="true"], [aria-current="page"]),
-.artifact-filter > button:hover:not([aria-pressed="true"]) {
-	background: var(--surface-2);
+.artifact-filter > button:hover:not([aria-pressed="true"]),
+.changes-scope > button:hover:not([aria-pressed="true"]) {
+	background: transparent;
 	color: var(--text);
 }
 .theme-option:has(:checked),
 .segmented > button:is([aria-pressed="true"], [aria-current="page"]),
-.artifact-filter > button[aria-pressed="true"] {
-	background: var(--sel-bg);
-	color: var(--sel-ink);
+.artifact-filter > button[aria-pressed="true"],
+.changes-scope > button[aria-pressed="true"] {
+	background: var(--seg-thumb);
+	color: var(--text);
 	font-weight: 500;
-	box-shadow: inset 0 0 0 1px var(--sel-edge);
+	box-shadow: var(--seg-thumb-shadow);
 }
 .theme-option .icon {
 	display: none;
 }
 .artifact-filter > button .artifact-count {
-	color: inherit;
-	opacity: 0.8;
-	font: 400 13px/1 var(--body);
+	color: var(--muted);
+	opacity: 1;
+	font: 400 12.5px/1 var(--body);
 	font-variant-numeric: tabular-nums;
 }
-/* On the picked choice its count is in the choice's own words' colour, so it keeps 4.5:1 on the dark theme's grey. */
 .artifact-filter > button[aria-pressed="true"] .artifact-count {
+	color: var(--muted);
 	opacity: 1;
 }
-/* Inside the group's clipped edge, the focus ring is drawn inward; on the ink choice, in the page's colour. */
 .theme-option:has(:focus-visible),
 .segmented > button:focus-visible,
-.artifact-filter > button:focus-visible {
+.artifact-filter > button:focus-visible,
+.changes-scope > button:focus-visible {
 	outline: 2px solid var(--focus);
-	outline-offset: -4px;
+	outline-offset: -2px;
 }
-.theme-option:has(:checked:focus-visible),
-.segmented > button:is([aria-pressed="true"], [aria-current="page"]):focus-visible,
-.artifact-filter > button[aria-pressed="true"]:focus-visible {
-	outline-color: var(--bg);
+@media (prefers-reduced-motion: reduce) {
+	.theme-option,
+	.segmented > button,
+	.artifact-filter > button,
+	.changes-scope > button {
+		transition: none;
+	}
 }
 @media (pointer: coarse) {
 	.theme-option,
 	.segmented > button,
-	.artifact-filter > button {
+	.artifact-filter > button,
+	.changes-scope > button {
 		min-height: 44px;
 	}
 }
