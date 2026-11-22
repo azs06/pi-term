@@ -169,8 +169,10 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 	const plugin = fields.watchPlugin;
 	const help = plugin ? `Now when ${plugin.plugin}'s ${plugin.watch} watch finds something new; a page or path here replaces it.` : "A page, or a GitHub API path. At most every 15 min with a watch, every hour without.";
 	return (
-		<fieldset className="agent-field agent-runs">
-			<legend className="agent-field-label">When it runs</legend>
+		<fieldset id="agent-sec-schedule" className="agent-field agent-runs">
+			<legend className="agent-field-label" tabIndex={-1}>
+				When it runs
+			</legend>
 			{choice("message", "When you message it")}
 			{choice(
 				"every",
@@ -222,14 +224,13 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 }
 
 
-/** A section of an agent's page: its name (the page scale's section heading), optional right-side meta, then its fields. */
-function Section({ id, title, meta, className, children }: { id?: string; title: string; meta?: ReactNode; className?: string; children: ReactNode }) {
+/** A section of an agent's page: its name (the page scale's section heading), then its fields. */
+function Section({ id, title, className, children }: { id?: string; title: string; className?: string; children: ReactNode }) {
 	return (
 		<section id={id} className={className ? `agent-sec ${className}` : "agent-sec"}>
-			<div className="agent-sec-head">
-				<h2 className="agent-section">{title}</h2>
-				{meta && <span className="agent-sec-meta">{meta}</span>}
-			</div>
+			<h2 className="agent-section" tabIndex={-1}>
+				{title}
+			</h2>
 			{children}
 		</section>
 	);
@@ -246,6 +247,7 @@ function HeroIdentitySection({ sheet }: { sheet: Sheet }) {
 	const { key, fields, errors } = sheet;
 	const purposeValue = String(fields.purpose ?? "");
 	const purposeCount = textCount(purposeValue, AGENT_LIMITS.purpose);
+	const purposeDescribedBy = errors.purpose ? "agent-purpose-error" : purposeCount ? "agent-purpose-count" : undefined;
 	return (
 		<section className="agent-sec agent-hero-card">
 			<div className="agent-hero">
@@ -257,13 +259,14 @@ function HeroIdentitySection({ sheet }: { sheet: Sheet }) {
 							field="name"
 							className="agent-hero-name"
 							aria-label="Name"
+							aria-describedby={errors.name ? "agent-name-error" : undefined}
 							invalid={Boolean(errors.name)}
 							maxLength={60}
 							placeholder="Agent name (e.g. Reddit scout)"
 							autoComplete="off"
 						/>
 						{errors.name && (
-							<small className="agent-error" role="alert">
+							<small id="agent-name-error" className="agent-error" role="alert">
 								{errors.name}
 							</small>
 						)}
@@ -274,19 +277,20 @@ function HeroIdentitySection({ sheet }: { sheet: Sheet }) {
 							className="agent-long agent-hero-purpose"
 							data-field="purpose"
 							aria-label="What it's for"
+							aria-describedby={purposeDescribedBy}
 							rows={2}
-							placeholder="What is this agent for? e.g. Watch r/SaaS for problems people would pay to solve, and report the best three each morning."
+							placeholder="What is this agent for? e.g. Report the best new matches every morning."
 							value={purposeValue}
 							aria-invalid={errors.purpose ? "true" : undefined}
 							onChange={(event) => setField(key, "purpose", event.target.value)}
 						/>
 						{errors.purpose && (
-							<small className="agent-error" role="alert">
+							<small id="agent-purpose-error" className="agent-error" role="alert">
 								{errors.purpose}
 							</small>
 						)}
 						{purposeCount && !errors.purpose && (
-							<small className={purposeCount.over ? "agent-error" : "agent-hero-count"} aria-live="polite">
+							<small id="agent-purpose-count" className={purposeCount.over ? "agent-error" : "agent-hero-count"} aria-live="polite">
 								{purposeCount.text}
 							</small>
 						)}
@@ -311,16 +315,19 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 
 	const usd = agent.today?.usd ?? 0;
 	const dailyUsd = agent.dailyUsd;
-	const hasUsdLimit = dailyUsd !== null && dailyUsd !== undefined && dailyUsd > 0;
-	const usdPct = hasUsdLimit ? Math.min(100, Math.round((usd / dailyUsd) * 100)) : 0;
-	const usdBarWidth = hasUsdLimit ? (usd > 0 ? Math.max(4, usdPct) : 0) : 0;
-	const usdTone = hasUsdLimit && (agent.today?.overLimit || usd >= dailyUsd) ? "danger" : usdPct >= 80 ? "warn" : "ok";
+	const hasUsdLimit = dailyUsd !== null && dailyUsd !== undefined;
+	const usdOver = hasUsdLimit && (dailyUsd === 0 ? usd > 0 : usd >= dailyUsd);
+	const usdPct = hasUsdLimit ? (dailyUsd > 0 ? Math.min(100, Math.round((usd / dailyUsd) * 100)) : usd > 0 ? 100 : 0) : 0;
+	const usdBarWidth = hasUsdLimit ? (usdOver ? 100 : usd > 0 ? Math.max(4, usdPct) : 0) : 0;
+	const usdTone = usdOver ? "danger" : usdPct >= 80 ? "warn" : "ok";
 
 	const ranCount = agent.today?.runs ?? 0;
 	const maxRuns = agent.runsPerDay;
-	const hasRunLimit = maxRuns !== null && maxRuns !== undefined && maxRuns > 0;
-	const runPct = hasRunLimit ? Math.min(100, Math.round((ranCount / maxRuns) * 100)) : 0;
-	const usePips = hasRunLimit && maxRuns <= 12;
+	const hasRunLimit = maxRuns !== null && maxRuns !== undefined;
+	const runOver = hasRunLimit && (maxRuns === 0 ? ranCount > 0 : ranCount >= maxRuns);
+	const runPct = hasRunLimit ? (maxRuns > 0 ? Math.min(100, Math.round((ranCount / maxRuns) * 100)) : ranCount > 0 ? 100 : 0) : 0;
+	const usePips = hasRunLimit && maxRuns > 0 && maxRuns <= 12;
+	const showRunBar = hasRunLimit && (maxRuns > 12 || (maxRuns === 0 && ranCount > 0));
 
 	return (
 		<div className="agent-group">
@@ -329,7 +336,9 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 				<div className="agent-metric">
 					<div className="agent-metric-head">
 						<span>Spend</span>
-						<span className="agent-metric-badge">{hasUsdLimit ? `${usdPct}%` : "No limit"}</span>
+						<span className="agent-metric-badge" data-tone={usdOver ? "danger" : undefined}>
+							{hasUsdLimit ? (usdOver ? "Over limit" : `${usdPct}%`) : "No limit"}
+						</span>
 					</div>
 					<div className="agent-metric-val">
 						<span>{dollars(usd)}</span>
@@ -345,7 +354,9 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 				<div className="agent-metric">
 					<div className="agent-metric-head">
 						<span>Autonomous runs</span>
-						<span className="agent-metric-badge">{hasRunLimit ? `${ranCount} of ${maxRuns}` : "No limit"}</span>
+						<span className="agent-metric-badge" data-tone={runOver ? "danger" : undefined}>
+							{hasRunLimit ? (runOver ? `${ranCount} of ${maxRuns} · Over limit` : `${ranCount} of ${maxRuns}`) : "No limit"}
+						</span>
 					</div>
 					<div className="agent-metric-val">
 						<span>{ranCount}</span>
@@ -354,12 +365,12 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 					{usePips ? (
 						<div className="agent-pips" aria-hidden="true">
 							{Array.from({ length: maxRuns }, (_, i) => (
-								<span key={i} className={i < ranCount ? "agent-pip on" : "agent-pip"}></span>
+								<span key={i} className={i < ranCount ? (runOver ? "agent-pip on danger" : "agent-pip on") : "agent-pip"}></span>
 							))}
 						</div>
-					) : hasRunLimit ? (
+					) : showRunBar ? (
 						<div className="agent-meter" aria-hidden="true">
-							<div className="agent-meter-fill" data-tone={ranCount >= maxRuns ? "danger" : "ink"} style={{ width: `${ranCount > 0 ? Math.max(4, runPct) : 0}%` }}></div>
+							<div className="agent-meter-fill" data-tone={runOver ? "danger" : undefined} style={{ width: `${ranCount > 0 ? Math.max(4, runPct) : 0}%` }}></div>
 						</div>
 					) : null}
 				</div>
@@ -393,18 +404,21 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigure?: (sectionId?: string) => void }) {
 	const choices = useConv((c) => c.choices);
 	const main = useMainName();
-	const { data: grants } = useQuery({ ...grantsQuery(sheet.id ?? ""), enabled: Boolean(sheet.id) });
+	const { data: grants, isPending: grantsPending, isError: grantsError } = useQuery({ ...grantsQuery(sheet.id ?? ""), enabled: Boolean(sheet.id && sheet.record) });
+	if (!sheet.record) return null;
 	const { fields, record } = sheet;
 
 	const models = agentModels(choices, fields.model, record);
 	const modelText = models.find(([value]) => value === fields.model)?.[1] ?? (fields.model || "Default model");
 	const sleepText = fields.whenMacSleeps === "wait" ? "Waits for the Mac when asleep" : "Uses paid model when Mac sleeps";
 
-	const briefHead = record ? agentBriefHead(record) : undefined;
+	const briefHead = agentBriefHead(record);
+	const briefEdited = fields.brief !== undefined && fields.brief !== (record.brief ?? "");
 	const briefParts: string[] = [];
-	if (record?.fixedBrief) briefParts.push("From PiTerm");
-	else if (briefHead?.asked) briefParts.push(`${main} is writing it…`);
-	else if (briefHead?.line) briefParts.push(briefHead.line);
+	if (record.fixedBrief) briefParts.push("From PiTerm");
+	else if (briefEdited) briefParts.push("Unsaved brief edits");
+	else if (briefHead.asked) briefParts.push(`${main} is writing it…`);
+	else if (briefHead.line) briefParts.push(briefHead.line);
 	else if (fields.brief?.trim()) briefParts.push("Custom brief");
 	else briefParts.push("No brief yet");
 	briefParts.push(fields.shareUserMd ? "USER.md shared" : "USER.md off");
@@ -412,8 +426,15 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 	const toolNames = [...(fields.extensions ?? []).map(extensionLabel), ...(fields.extensions?.includes("connectors") ? (fields.connectors ?? []) : [])];
 	const visibleTools = toolNames.slice(0, 3);
 	const extraTools = toolNames.length - visibleTools.length;
-	const grantCount = agentGrantRows(grants).length;
-	const toolsSub = grantCount > 0 ? `${grantCount} always-allowed · other writes ask first` : "Sending, posting or pushing asks first";
+	let toolsSub: string;
+	if (grantsError && grants === undefined) {
+		toolsSub = "Couldn't read always-allowed permissions";
+	} else if (grantsPending && grants === undefined) {
+		toolsSub = "Checking always-allowed permissions…";
+	} else {
+		const grantCount = agentGrantRows(grants).length;
+		toolsSub = grantCount > 0 ? `${grantCount} always-allowed · other writes ask first` : "Sending, posting or pushing asks first";
+	}
 
 	return (
 		<div className="agent-group">
@@ -436,7 +457,7 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 						<small>{briefParts.join(" · ")}</small>
 					</span>
 					<span className="agent-glance-val">
-						<span>{record?.fixedBrief ? "View brief" : "Edit brief"}</span>
+						<span>{record.fixedBrief ? "View brief" : "Edit brief"}</span>
 						<span className="agent-glance-chev" aria-hidden="true">›</span>
 					</span>
 				</button>
@@ -449,8 +470,8 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 					<span className="agent-glance-val">
 						{visibleTools.length > 0 ? (
 							<span className="agent-glance-chips">
-								{visibleTools.map((label) => (
-									<span key={label} className="agent-glance-chip">
+								{visibleTools.map((label, index) => (
+									<span key={`${index}:${label}`} className="agent-glance-chip">
 										{label}
 									</span>
 								))}
@@ -740,7 +761,7 @@ export function ProfileTab({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenCon
 	return (
 		<>
 			<HeroIdentitySection sheet={sheet} />
-			<TodaySection sheet={sheet} onEditSchedule={onOpenConfigure ? () => onOpenConfigure("agent-sec-runs") : undefined} />
+			<TodaySection sheet={sheet} onEditSchedule={onOpenConfigure ? () => onOpenConfigure("agent-sec-schedule") : undefined} />
 			<GlanceSection sheet={sheet} onOpenConfigure={onOpenConfigure} />
 			<FormError sheet={sheet} />
 			<DeleteSection sheet={sheet} />
@@ -797,9 +818,19 @@ export function MainForm({ sheet }: { sheet: Sheet }) {
 					<AvatarPicker tile={tile} colors={false} main hero open={sheet.picking} error={errors.avatar ?? errors.face} onOpen={(open) => change(sheet.key, { picking: open })} onPick={pickTile(sheet.key)} />
 					<div className="agent-hero-body">
 						<div className="agent-hero-name-wrap">
-							<TextInput sheet={sheet} field="name" className="agent-hero-name" aria-label="Name" invalid={Boolean(errors.name)} maxLength={60} placeholder="Main" autoComplete="off" />
+							<TextInput
+								sheet={sheet}
+								field="name"
+								className="agent-hero-name"
+								aria-label="Name"
+								aria-describedby={errors.name ? "agent-main-name-error" : undefined}
+								invalid={Boolean(errors.name)}
+								maxLength={60}
+								placeholder="Main"
+								autoComplete="off"
+							/>
 							{errors.name && (
-								<small className="agent-error" role="alert">
+								<small id="agent-main-name-error" className="agent-error" role="alert">
 									{errors.name}
 								</small>
 							)}

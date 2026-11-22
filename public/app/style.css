@@ -14528,12 +14528,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 /*
  * Agent page redesign (Identity Hero + Bento Today + Setup at a glance):
  * Clean underline tabs, unified avatar/name/purpose hero, 3-up Today telemetry cards, clickable Configure summary rows,
- * softer inset inputs inside cards, and a quiet inline delete footer.
+ * softer inset inputs with 3:1 control edges, and a quiet inline delete footer.
  */
 .agent-head-pill {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
+	max-width: 100%;
 	padding: 3px 10px;
 	border-radius: 999px;
 	border: 1px solid var(--card-border);
@@ -14541,7 +14543,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--ink-2);
 	font: 500 12.5px/1.2 var(--body);
 }
-.agent-head-pill[data-tone="scheduled"],
+.agent-head-pill-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* Green is reserved strictly for actively working agents; idle scheduled stays neutral with a hollow dot. */
 .agent-head-pill[data-tone="working"] {
 	background: var(--badge-live-bg);
 	border-color: var(--badge-live-border);
@@ -14553,10 +14561,12 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--danger);
 }
 .agent-scheduled-dot {
-	width: 6px;
-	height: 6px;
+	width: 7px;
+	height: 7px;
 	border-radius: 50%;
-	background: currentColor;
+	border: 1.5px solid currentColor;
+	background: transparent;
+	box-sizing: border-box;
 	flex: none;
 }
 
@@ -14582,8 +14592,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	cursor: pointer;
 	transition: color 120ms ease;
 }
-.agent-tab-link:hover {
-	color: var(--text);
+@media (hover: hover) {
+	.agent-tab-link:hover {
+		color: var(--text);
+	}
 }
 .agent-tab-link[aria-current="page"] {
 	color: var(--text);
@@ -14605,20 +14617,22 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	border-radius: 4px;
 }
 
-/* Softer inset controls across the agent form (crisp on focus, less visual weight at rest). */
+/* Soft inset fills across the agent form while keeping the 3:1 --edge control border. */
 .agent-form input[type="text"],
 .agent-form input[type="time"],
 .agent-form textarea,
 .agent-form select {
 	background: var(--surface-2);
-	border: 1px solid var(--card-border);
+	border: 1px solid var(--edge);
 	transition: border-color 120ms ease, background-color 120ms ease;
 }
-.agent-form input[type="text"]:hover:not(:disabled),
-.agent-form input[type="time"]:hover:not(:disabled),
-.agent-form textarea:hover:not(:disabled),
-.agent-form select:hover:not(:disabled) {
-	border-color: var(--pill-border-hover);
+@media (hover: hover) {
+	.agent-form input[type="text"]:hover:not(:disabled),
+	.agent-form input[type="time"]:hover:not(:disabled),
+	.agent-form textarea:hover:not(:disabled),
+	.agent-form select:hover:not(:disabled) {
+		border-color: var(--text);
+	}
 }
 .agent-form input[type="text"]:focus,
 .agent-form input[type="time"]:focus,
@@ -14627,25 +14641,21 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	background: var(--card-bg);
 	border-color: var(--focus);
 }
-.agent-form [aria-invalid="true"] {
-	border-color: var(--danger);
-}
 
-/* Section head with optional right-side metadata. */
-.agent-sec-head {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 12px;
+/* Scroll margin and programmatic focus target styling for Configure section jumps. */
+.agent-sec,
+#agent-sec-schedule {
+	scroll-margin-top: 20px;
 }
-.agent-sec-head > .agent-section {
-	margin: 0;
-	font: var(--type-section);
-	color: var(--text);
+.agent-sec > .agent-section[tabindex="-1"]:focus:not(:focus-visible),
+#agent-sec-schedule > legend[tabindex="-1"]:focus:not(:focus-visible) {
+	outline: none;
 }
-.agent-sec-meta {
-	font: var(--type-code);
-	color: var(--muted);
+.agent-sec > .agent-section[tabindex="-1"]:focus-visible,
+#agent-sec-schedule > legend[tabindex="-1"]:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 4px;
+	border-radius: 4px;
 }
 
 /* Unified Identity Hero card. */
@@ -14676,8 +14686,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .agent-form .agent-tile.agent-tile-hero[data-emoji] {
 	font-size: 30px;
 }
-.avatar-button-hero:hover .agent-tile-hero {
-	filter: brightness(1.06);
+@media (hover: hover) {
+	.avatar-button-hero:hover .agent-tile-hero {
+		filter: brightness(1.06);
+	}
 }
 .avatar-edit-badge {
 	position: absolute;
@@ -14687,7 +14699,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	height: 22px;
 	border-radius: 999px;
 	background: var(--card-bg);
-	border: 1px solid var(--card-border);
+	border: 1px solid var(--edge);
 	color: var(--text);
 	display: grid;
 	place-items: center;
@@ -14721,13 +14733,36 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	border-color: transparent;
 	border-radius: var(--radius);
 }
-.agent-form input[type="text"].agent-hero-name:hover:not(:disabled) {
+/* On New agent (empty placeholder field), keep a resting 3:1 edge so the name input reads immediately as a field. */
+.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name {
+	margin: 0;
+	width: 100%;
+	padding: 6px 10px;
 	background: var(--surface-2);
-	border-color: transparent;
+	border-color: var(--edge);
+}
+@media (hover: hover) {
+	.agent-form input[type="text"].agent-hero-name:hover:not(:disabled) {
+		background: var(--surface-2);
+		border-color: var(--card-border);
+	}
+	.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name:hover:not(:disabled) {
+		border-color: var(--text);
+	}
 }
 .agent-form input[type="text"].agent-hero-name:focus {
 	background: var(--card-bg);
 	border-color: var(--focus);
+}
+/* Invalid borders always win over rest, hover, focus, and hero-name specificity. */
+.agent-form :is(input, textarea, select)[aria-invalid="true"],
+.agent-form :is(input, textarea, select)[aria-invalid="true"]:hover,
+.agent-form :is(input, textarea, select)[aria-invalid="true"]:focus,
+.agent-form input[type="text"].agent-hero-name[aria-invalid="true"],
+.agent-form input[type="text"].agent-hero-name[aria-invalid="true"]:hover,
+.agent-form input[type="text"].agent-hero-name[aria-invalid="true"]:focus,
+.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name[aria-invalid="true"] {
+	border-color: var(--danger);
 }
 .agent-form textarea.agent-hero-purpose {
 	min-height: calc(2.6lh + 14px);
@@ -14752,10 +14787,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--muted);
 }
 
-/* Bento Today metrics (3-up on desktop, stacked on mobile). */
+/* Bento Today metrics: adapts cleanly to column width (not just viewport width). */
 .agent-bento {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 	gap: 12px;
 }
 .agent-metric {
@@ -14783,16 +14818,24 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	font-size: 11.5px;
 	font-variant-numeric: tabular-nums;
 	color: var(--muted);
+	text-align: right;
+}
+.agent-metric-badge[data-tone="danger"] {
+	color: var(--danger);
+	font-weight: 600;
 }
 .agent-metric-edit {
 	font: 500 12.5px/1.2 var(--body);
 	color: var(--text);
 	opacity: 0.8;
-	padding: 0;
+	margin-inline: 0;
+	padding: 2px 4px;
 	min-height: 0;
 }
-.agent-metric-edit:hover {
-	opacity: 1;
+@media (hover: hover) {
+	.agent-metric-edit:hover {
+		opacity: 1;
+	}
 }
 .agent-metric-val {
 	display: flex;
@@ -14855,6 +14898,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .agent-pip.on {
 	background: var(--text);
 }
+.agent-pip.on.danger {
+	background: var(--danger);
+}
 
 /* Setup at a glance: clickable inset rows into Configure. */
 .agent-glance {
@@ -14884,8 +14930,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .agent-glance-row + .agent-glance-row {
 	border-top: 1px solid var(--rule);
 }
-.agent-glance-row:hover {
-	background: var(--surface-2);
+@media (hover: hover) {
+	.agent-glance-row:hover {
+		background: var(--surface-2);
+	}
 }
 .agent-glance-row:focus-visible {
 	outline: 2px solid var(--focus);
@@ -14908,12 +14956,15 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	flex-shrink: 0;
+	flex: 0 1 auto;
+	min-width: 0;
 	max-width: 50%;
 	color: var(--muted);
 	font: 400 13px/1.3 var(--body);
 }
 .agent-glance-mono {
+	flex: 0 1 auto;
+	min-width: 0;
 	font: var(--type-code);
 	color: var(--ink-2);
 	white-space: nowrap;
@@ -14925,10 +14976,12 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 5px;
+	min-width: 0;
 }
 .agent-glance-chip {
 	display: inline-flex;
 	align-items: center;
+	max-width: 100%;
 	padding: 2px 9px;
 	border-radius: 999px;
 	background: var(--surface-2);
@@ -14936,8 +14989,11 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--text);
 	font: 500 12px/1.3 var(--body);
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .agent-glance-chev {
+	flex: none;
 	font-size: 16px;
 	line-height: 1;
 	color: var(--muted);
@@ -14960,11 +15016,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	flex: none;
 }
 
-/* Responsive adjustments for narrow viewports. */
-@media (max-width: 680px) {
-	.agent-bento {
-		grid-template-columns: minmax(0, 1fr);
-	}
+/* Responsive adjustments for phones (matches style.css 640px phone breakpoint). */
+@media (max-width: 640px) {
 	.agent-hero {
 		gap: 12px;
 	}
@@ -14993,14 +15046,12 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 @media (pointer: coarse) {
-	.agent-tab-link {
+	.agent-tab-link,
+	.agent-metric-edit,
+	.agent-form input[type="text"].agent-hero-name {
 		min-height: 44px;
 	}
 	.agent-glance-row {
 		min-height: 52px;
-	}
-	.agent-metric-edit {
-		min-height: 36px;
-		padding: 0 4px;
 	}
 }

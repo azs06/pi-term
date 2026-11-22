@@ -17,11 +17,11 @@ import { closeSheet, discardSheetEdits, followMainRow, MAIN_ID, openAgentSheet, 
 type AgentRoute = Extract<ChatRoute, { kind: "agent-page" }>;
 type Tab = "profile" | "configure";
 
-/** The fields on an agent's Profile tab; every other field is on Configure (a refused one opens its tab). */
+/** The fields on an agent's Overview tab; every other field is on Configure (a refused one opens its tab). */
 const PROFILE_FIELDS = new Set(["name", "avatar", "color", "face", "purpose"]);
 
 /**
- * #agent-page: an agent's page in the chat's place, as Settings is: its fields, always editable, on two tabs, Profile
+ * #agent-page: an agent's page in the chat's place, as Settings is: its fields, always editable, on two tabs, Overview
  * (#a/<id>) and Configure (#a/<id>/configure), saved together by the Save pill; the New agent form (#a/new, from Main's
  * proposal card #a/new?from=<card>), one page with Cancel and Create agent; or Main's own (#a/main), one page with its
  * name, face and model (it can't be paused or deleted). The URL says which; the sheet store (sheet.ts) holds what is
@@ -88,11 +88,7 @@ export function AgentPage() {
 	/** The page's tabs: one in the place of the other, replaced as Settings' sections are (Back doesn't walk through them). */
 	const scrollToSection = useRef<string | undefined>(undefined);
 	const pick = (to: Tab, sectionId?: string) => {
-		if (!at?.id) return;
-		if (to === tab) {
-			if (sectionId) form.current?.querySelector<HTMLElement>(`#${sectionId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-			return;
-		}
+		if (!at?.id || to === tab) return;
 		scrollToSection.current = sectionId;
 		replaceUrl(here() + agentPageHash({ id: at.id, tab: to }));
 		applyRoute();
@@ -135,14 +131,19 @@ export function AgentPage() {
 		const lost = document.activeElement === document.body || (document.activeElement !== null && page.current?.contains(document.activeElement));
 		if (back?.isConnected && lost && !back.closest("[inert]") && back.checkVisibility?.() !== false) back.focus({ preventScroll: true });
 	}, [shown]);
-	// Back at its top: another opening, or the other tab (unless jumping to a specific Configure section).
+	// Back at its top: another opening, or the other tab (unless jumping to a specific Configure section, which moves
+	// focus to its heading/legend so keyboard and screen-reader users don't lose their place).
 	useLayoutEffect(() => {
-		if (scrollToSection.current) {
-			const id = scrollToSection.current;
-			scrollToSection.current = undefined;
+		const id = scrollToSection.current;
+		scrollToSection.current = undefined;
+		if (id) {
 			const targetEl = form.current?.querySelector<HTMLElement>(`#${id}`);
 			if (targetEl) {
-				targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+				const heading = targetEl.querySelector<HTMLElement>("h2.agent-section[tabindex], legend.agent-field-label[tabindex]");
+				const focusTarget = heading ?? targetEl;
+				focusTarget.focus?.({ preventScroll: true });
+				const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+				targetEl.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
 				return;
 			}
 		}
@@ -204,7 +205,7 @@ export function AgentPage() {
  * Overview | Configure: clean underline tab strip above the agent's sections (the URL is replaced, focus stays on the
  * tab button). Keeps the top header dedicated to identity and actions.
  */
-function Tabs({ tab, name, pick }: { tab: Tab; name: string; pick: (to: Tab) => void }) {
+export function Tabs({ tab, name, pick }: { tab: Tab; name: string; pick: (to: Tab) => void }) {
 	return (
 		<nav className="agent-tab-strip" aria-label={`${name}: overview or configure`}>
 			{(
@@ -253,12 +254,12 @@ function AgentHead({ sheet }: { sheet: Sheet }) {
 				words && run ? (
 					<span className="page-state agent-head-pill" data-tone={RUN_TONE[run]}>
 						<StatusDot tone={RUN_TONE[run]} />
-						{words}
+						<span className="agent-head-pill-text">{words}</span>
 					</span>
 				) : scheduled ? (
 					<span className="page-state agent-head-pill" data-tone="scheduled">
 						<span className="agent-scheduled-dot" aria-hidden="true"></span>
-						Scheduled
+						<span className="agent-head-pill-text">Scheduled</span>
 					</span>
 				) : undefined
 			}
@@ -286,7 +287,7 @@ function MainHead() {
 				words && run ? (
 					<span className="page-state agent-head-pill" data-tone={RUN_TONE[run]}>
 						<StatusDot tone={RUN_TONE[run]} />
-						{words}
+						<span className="agent-head-pill-text">{words}</span>
 					</span>
 				) : undefined
 			}
