@@ -124,21 +124,32 @@ function listed(words: string[]): string {
 
 /**
  * The page's two parts from the view: the summaries and notes, newest first, and the word-for-word messages in
- * exchanges, newest first (oldest first inside each). An exchange starts at each message of yours; messages before
- * the first (a job's report, a reminder) make one of their own.
+ * exchanges, newest first (oldest first inside each), along with how many UTF-8 bytes each half takes in the live view.
+ * An exchange starts at each message of yours; messages before the first (a job's report, a reminder) make one of their own.
  */
-export function buildMemory(lines: MemoryLine[]): { summaries: Summary[]; groups: Group[] } {
+export function buildMemory(lines: MemoryLine[]): { summaries: Summary[]; groups: Group[]; summaryBytes: number; verbatimBytes: number } {
 	const summaries: Summary[] = [];
 	const messages: Message[] = [];
+	let summaryBytes = 0;
+	let verbatimBytes = 0;
 	for (const line of lines) {
+		const size = byteSize(line.text);
 		if (line.text === PLACEHOLDER) {
 			summaries.push({ line, text: line.text, state: "pending" });
+			summaryBytes += size;
 			continue;
 		}
 		const found = messagesOf(line);
-		if (found === undefined) summaries.push({ line, text: line.text, state: "summary" });
-		else if (found.length === 1 && found[0]!.kind === "note") summaries.push({ line, text: found[0]!.text, state: "note" });
-		else messages.push(...found);
+		if (found === undefined) {
+			summaries.push({ line, text: line.text, state: "summary" });
+			summaryBytes += size;
+		} else if (found.length === 1 && found[0]!.kind === "note") {
+			summaries.push({ line, text: found[0]!.text, state: "note" });
+			summaryBytes += size;
+		} else {
+			messages.push(...found);
+			verbatimBytes += size;
+		}
 	}
 	const runs: Message[][] = [];
 	for (const message of messages) {
@@ -155,7 +166,7 @@ export function buildMemory(lines: MemoryLine[]): { summaries: Summary[]; groups
 		const rest = items.slice(1);
 		return { key: `${first}-${last}`, items, first, last, lead, tag: lead ? "You" : head.label, label: clip(head.body, 120), detail: describe(rest) };
 	});
-	return { summaries: summaries.reverse(), groups: groups.reverse() };
+	return { summaries: summaries.reverse(), groups: groups.reverse(), summaryBytes, verbatimBytes };
 }
 
 /**
@@ -195,4 +206,82 @@ export function groupMatches(group: Group, wanted: string): boolean {
 }
 
 /** How many messages a line covers, in words: "1 message", "8 messages". */
-export const messageCount = (n: number) => `${n} ${n === 1 ? "message" : "messages"}`;
+export const messageCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? "message" : "messages"}`;
+
+const encoder = new TextEncoder();
+
+/** UTF-8 byte length of a string, matching the server's view budget calculation. */
+export const byteSize = (text: string): number => encoder.encode(text).byteLength;
+
+/** Format bytes as KB: whole KB by default ("15 KB"), or one decimal place when `precise` ("3.2 KB", "0 KB"). */
+export function formatKB(value: number, precise = false): string {
+	if (value <= 0) return "0 KB";
+	if (!precise) return `${Math.max(1, Math.round(value / 1024))} KB`;
+	const kb = value / 1024;
+	if (kb < 0.1) return "<0.1 KB";
+	const rounded = Math.round(kb * 10) / 10;
+	return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} KB`;
+}
+
+/**
+ * Split a dense compactor summary into scannable `;`-separated clauses when it holds at least 3 top-level clauses
+ * (ignoring semicolons inside parentheses or double quotes). Plain prose returns undefined and stays a paragraph.
+ */
+export function summaryClauses(text: string): string[] | undefined {
+	const clauses: string[] = [];
+	let start = 0;
+	let depth = 0;
+	let inQuote = false;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i]!;
+		if (ch === '"' && text[i - 1] !== "\\") inQuote = !inQuote;
+		else if (!inQuote) {
+			if (ch === "(" || ch === "[" || ch === "{") depth++;
+			else if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth--;
+			else if (ch === ";" && depth === 0) {
+				const part = text.slice(start, i).trim();
+				if (part) clauses.push(part);
+				start = i + 1;
+			}
+		}
+	}
+	const tail = text.slice(start).trim();
+	if (tail) clauses.push(tail);
+	return clauses.length >= 3 ? clauses : undefined;
+}
+
+/** Coarse source bucket for filtering verbatim exchanges. */
+export type SourceKind = "you" | "github" | "job" | "other";
+
+export function sourceKind(group: Group): SourceKind {
+	if (group.lead || group.tag === "You") return "you";
+	if (group.tag === "GitHub notice") return "github";
+	if (group.tag.startsWith("Report from ") || group.tag === "Reminder") return "job";
+	return "other";
+}
+
+/** Short badge label shown beside a verbatim exchange's headline. */
+export function sourceBadge(group: Group): { label: string; kind: SourceKind } {
+	const kind = sourceKind(group);
+	if (kind === "you") return { label: "You", kind };
+	if (kind === "github") return { label: "GitHub", kind };
+	if (group.tag === "Reminder") return { label: "Reminder", kind };
+	if (group.tag.startsWith("Report from ")) return { label: group.tag.slice("Report from ".length), kind };
+	return { label: group.tag, kind };
+}
+
+/** Distinct tool names called after the lead item, plus overflow count and non-tool activity text. */
+export function groupSummaryParts(group: Group): { tools: string[]; moreTools: number; rest: string } {
+	const tail = group.items.slice(1);
+	const allTools = [...new Set(tail.filter((item): item is ToolItem => item.type === "tool").map((item) => item.name))];
+	const tools = allTools.slice(0, 3);
+	const moreTools = Math.max(0, allTools.length - tools.length);
+	const replies = tail.filter((item) => item.type === "message" && item.message.kind === "talk").length;
+	const results = tail.filter((item) => item.type === "message" && item.message.kind === "echo").length;
+	const parts = [
+		moreTools > 0 ? `+${moreTools} more` : "",
+		results ? `${results} ${results === 1 ? "notice" : "notices"}` : "",
+		replies ? (replies === 1 ? "replied" : `replied ${replies} times`) : "",
+	].filter(Boolean);
+	return { tools, moreTools, rest: parts.join(" · ") };
+}

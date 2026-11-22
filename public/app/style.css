@@ -5412,16 +5412,16 @@ button:disabled {
 	}
 }
 /*
- * Memory (MemoryPage.tsx): what the agent remembers in its own words first, at reading size, then the messages it keeps
- * word for word, one quiet line an exchange, opened to its messages. An entry's ⋯ shows on hover or focus with a mouse,
- * always on a touch screen; its editor and its forget's confirmation open under it.
+ * Memory (MemoryPage.tsx): the live context window carried into every turn — budget overview card, search + segmented
+ * view switcher, compressed summaries (scannable bullets for dense semicolon recaps), and recent verbatim exchanges
+ * with source badges, mono tool chips, timeline detail rail, and direct Correct / Forget actions.
  */
-/* (Over .page-solo > * and the pages' prose measure, which would give it the column's or 72ch.) */
-.page-view .sheet-note.memory-intro {
-	max-width: 62ch;
+.memory-page > .memory-section {
+	margin-top: 24px;
 }
-.memory-page > .memory-section:first-of-type {
-	margin-top: 16px;
+.memory-mono {
+	font: semi-condensed 400 12px/1.3 var(--mono);
+	font-variant-numeric: tabular-nums;
 }
 .memory-kind {
 	font: var(--type-hint);
@@ -5438,6 +5438,235 @@ button:disabled {
 	color: var(--danger);
 	margin: 0;
 }
+
+/* Context budget overview card */
+.memory-overview {
+	padding: 18px 20px;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+}
+.memory-overview-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+	margin-bottom: 14px;
+}
+.memory-overview-copy {
+	margin: 0;
+	font: 400 14px/1.55 var(--body);
+	color: var(--muted);
+	max-width: 56ch;
+}
+.memory-overview-copy strong {
+	color: var(--text);
+	font-weight: 500;
+}
+.memory-budget-figure {
+	flex: none;
+	text-align: right;
+	white-space: nowrap;
+}
+.memory-budget-main {
+	font: semi-condensed 400 13px/1.2 var(--mono);
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+.memory-budget-main strong {
+	font-size: 16px;
+	font-weight: 600;
+	color: var(--text);
+}
+.memory-budget-sub {
+	margin-top: 3px;
+	font: semi-condensed 400 12px/1.2 var(--mono);
+	color: var(--muted);
+}
+.memory-budget-figure.is-over .memory-budget-sub {
+	color: var(--amber-mark);
+}
+.memory-meter {
+	display: flex;
+	gap: 2px;
+	height: 9px;
+	padding: 1px;
+	border-radius: 999px;
+	background: var(--surface-2);
+	border: 1px solid var(--card-border);
+	overflow: hidden;
+}
+.memory-meter-seg {
+	height: 100%;
+	border-radius: 999px;
+	transition: width 220ms ease;
+}
+.memory-meter-seg.is-summary {
+	background: var(--text);
+}
+.memory-meter-seg.is-verbatim {
+	background: color-mix(in srgb, var(--text) 38%, transparent);
+}
+.memory-meter-legend {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	margin-top: 10px;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.memory-legend-items {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 16px;
+}
+.memory-legend-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.memory-legend-item .memory-mono {
+	color: var(--ink-2);
+}
+.memory-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	flex: none;
+}
+.memory-dot.is-summary {
+	background: var(--text);
+}
+.memory-dot.is-verbatim {
+	background: color-mix(in srgb, var(--text) 42%, transparent);
+}
+.memory-dot.is-headroom {
+	background: var(--surface-2);
+	border: 1px solid var(--pill-border-hover);
+}
+.memory-meter-hint {
+	color: var(--muted);
+}
+
+/* Search + view switcher toolbar */
+.memory-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px 12px;
+	margin-top: 16px;
+}
+.memory-search {
+	position: relative;
+	flex: 1 1 260px;
+	min-width: 200px;
+}
+.memory-search-icon {
+	position: absolute;
+	left: 12px;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 16px;
+	height: 16px;
+	color: var(--muted);
+	pointer-events: none;
+}
+.memory-search #memory-filter {
+	width: 100%;
+	max-width: none;
+	min-height: 36px;
+	padding: 0 12px 0 36px;
+	margin: 0;
+	background: var(--card-bg);
+	border: 1px solid var(--pill-border);
+	box-shadow: var(--shadow-xs);
+}
+.memory-search #memory-filter:focus {
+	border-color: var(--edge);
+}
+.memory-view-tabs .memory-tab-count {
+	font: semi-condensed 400 12px/1 var(--mono);
+	color: var(--muted);
+}
+
+/* Section headers & empty cards */
+.memory-section-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	margin: 0 0 10px;
+}
+.memory-section-head .settings-head {
+	margin: 0;
+}
+.memory-section-sub {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.memory-empty-card {
+	padding: 20px;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+}
+.memory-empty-card.is-quiet {
+	padding: 16px 20px;
+}
+.memory-empty-title {
+	margin: 0 0 6px;
+	font: var(--type-section);
+	color: var(--text);
+}
+.memory-empty-card .page-empty {
+	margin: 0;
+	padding: 0;
+}
+
+/* Source filter pills for recent verbatim exchanges */
+.memory-source-pills {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0 0 10px;
+}
+.memory-source-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 30px;
+	padding: 0 11px;
+	border: 1px solid var(--pill-border);
+	border-radius: 999px;
+	background: var(--card-bg);
+	color: var(--muted);
+	font: 500 12.5px/1 var(--body);
+	box-shadow: var(--shadow-xs);
+	cursor: pointer;
+	transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.memory-source-pill:hover:not([aria-pressed="true"]) {
+	color: var(--text);
+	background: var(--pill-bg);
+	border-color: var(--pill-border-hover);
+}
+.memory-source-pill[aria-pressed="true"] {
+	background: var(--primary);
+	border-color: var(--primary);
+	color: var(--on-primary);
+}
+.memory-pill-count {
+	font: semi-condensed 400 11.5px/1 var(--mono);
+	opacity: 0.78;
+}
+
 .memory-summaries,
 .memory-groups,
 .memory-items {
@@ -5448,17 +5677,80 @@ button:disabled {
 .memory-item {
 	display: block;
 }
-/* A summary: the agent's words at reading size, how many messages it stands for under them, and its ⋯. */
+
+/* Compressed summaries */
 .memory-entry {
-	padding: 14px 8px 8px 14px;
+	padding: 16px 0;
 }
 .memory-entry-main {
 	display: grid;
+	gap: 10px;
+}
+.memory-entry-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+}
+.memory-span-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 4px 10px;
+	border-radius: 999px;
+	background: var(--pill-bg);
+	border: 1px solid var(--card-border);
+	font: 500 12.5px/1 var(--body);
+	color: var(--text);
+}
+.memory-span-badge .memory-mono {
+	color: var(--muted);
+}
+.memory-span-badge.is-pending {
+	background: color-mix(in srgb, var(--amber) 14%, var(--card-bg));
+	border-color: color-mix(in srgb, var(--amber-mark) 35%, transparent);
+	color: var(--amber-mark);
+}
+.memory-span-badge.is-pending .memory-mono {
+	color: inherit;
+	opacity: 0.85;
+}
+.memory-entry-actions {
+	display: inline-flex;
+	align-items: center;
 	gap: 4px;
-	padding-right: 6px;
+	flex: none;
+}
+.memory-act-correct {
+	min-height: 28px;
+	padding: 0 9px;
+	font: 500 12.5px/1 var(--body);
+}
+.memory-act-correct .icon {
+	width: 13px;
+	height: 13px;
+}
+.memory-act-forget {
+	min-height: 28px;
+	padding: 0 9px;
+	border: 1px solid transparent;
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted);
+	font: 500 12.5px/1 var(--body);
+	cursor: pointer;
+	transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+@media (hover: hover) {
+	.memory-act-forget:hover:not(:disabled) {
+		color: var(--danger);
+		background: var(--badge-fail-bg);
+		border-color: var(--badge-fail-border);
+	}
 }
 .memory-prose {
-	font: 400 15px/1.6 var(--reading);
+	font: 400 14.5px/1.6 var(--reading);
 	color: var(--text);
 	margin: 0;
 	overflow-wrap: anywhere;
@@ -5467,18 +5759,40 @@ button:disabled {
 	color: var(--muted);
 	font-style: italic;
 }
-.memory-entry-foot {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	margin-right: -6px;
+
+/* Scannable bullet clauses for dense semicolon-delimited summaries */
+.memory-facts-wrap {
+	display: grid;
+	justify-items: start;
+	gap: 6px;
 }
-.memory-entry-foot small {
-	font: var(--type-hint);
-	color: var(--muted);
+.memory-facts {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 7px;
+	width: 100%;
 }
-/* Text cut to its lines (--lines), Show all on the line under it without a row of its own. */
+.memory-facts > li {
+	position: relative;
+	padding-left: 15px;
+	font: 400 14.5px/1.55 var(--reading);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+.memory-facts > li::before {
+	content: "";
+	position: absolute;
+	left: 2px;
+	top: 9px;
+	width: 4.5px;
+	height: 4.5px;
+	border-radius: 50%;
+	background: var(--edge);
+}
+
+/* Text cut to its lines (--lines), Show all under it without stealing extra room. */
 .memory-clamp {
 	display: grid;
 	justify-items: start;
@@ -5494,55 +5808,52 @@ button:disabled {
 	overflow: hidden;
 }
 .memory-clamp > .memory-show {
-	margin-block: 0 -4px;
+	margin-block: 2px -4px;
 }
 @media (pointer: coarse) {
-	/* A finger's 44px, most of it over the text's foot and the space under it rather than a row of its own. */
 	.memory-clamp > .memory-show {
-		margin-block: -10px -12px;
+		margin-block: -8px -10px;
+	}
+	.memory-act-correct,
+	.memory-act-forget,
+	.memory-source-pill {
+		min-height: 36px;
 	}
 }
-/* An entry's ⋯: out of sight until the entry is pointed at or holds focus; always there on a touch screen. */
+/* Tool row ⋯ button: quietly visible at rest so call/result actions stay discoverable. */
 .memory-entry-more {
 	min-width: var(--control-h-row);
 	min-height: var(--control-h-row);
-	opacity: 0;
+	opacity: 0.72;
 }
-.memory-entry:hover .memory-entry-more,
 .memory-item:hover .memory-entry-more,
-.memory-entry-more:focus,
-.memory-item-main:focus-within > .memory-entry-more,
-.memory-entry-foot:focus-within > .memory-entry-more {
+.memory-entry-more:hover,
+.memory-entry-more:focus-visible,
+.memory-item-main:focus-within > .memory-entry-more {
 	opacity: 1;
-}
-@media (hover: none) {
-	.memory-entry-more {
-		opacity: 1;
-	}
 }
 .memory-entry-more .icon {
 	stroke-width: 2.75;
 }
-/* An exchange, folded: a chevron, what you said (or "On its own"), and what followed in a quiet line under it. */
+
+/* Recent verbatim exchanges */
 .memory-group-head {
 	display: flex;
 	align-items: flex-start;
 	gap: 10px;
 	width: 100%;
 	min-height: 52px;
-	padding: 12px 14px;
+	padding: 13px 0;
 	border: 0;
 	border-radius: 0;
 	background: transparent;
 	color: var(--text);
 	text-align: left;
 	font: inherit;
-}
-.memory-group-head:hover {
-	background: color-mix(in srgb, var(--text) 4%, transparent);
+	cursor: pointer;
 }
 .memory-group-head > .memory-chevron {
-	margin-top: 2px;
+	margin-top: 3px;
 }
 .memory-chevron {
 	flex: none;
@@ -5554,66 +5865,107 @@ button:disabled {
 [aria-expanded="true"] > .memory-chevron {
 	transform: rotate(90deg);
 }
-.memory-group-text {
+.memory-group-body {
 	display: grid;
-	grid-template-columns: minmax(6.5em, max-content) minmax(0, 1fr);
-	align-items: baseline;
-	gap: 3px 6px;
+	gap: 5px;
+	flex: 1;
 	min-width: 0;
 }
-.memory-group-text > :only-child {
-	grid-column: 1 / -1;
+.memory-group-top {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
 }
-.memory-group-text > small {
-	grid-column: 2;
+.memory-src {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	max-width: 16ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 2px 7px;
+	border-radius: 5px;
+	border: 1px solid var(--pill-border);
+	background: var(--pill-bg);
+	color: var(--ink-2);
+	font: 500 11.5px/1.25 var(--body);
 }
-@media (max-width: 640px) {
-	.memory-group-text {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 2px;
-	}
-	.memory-group-text > small {
-		grid-column: 1;
-	}
+.memory-src.is-you {
+	background: var(--primary);
+	border-color: var(--primary);
+	color: var(--on-primary);
 }
 .memory-group-label {
 	font: var(--type-label);
+	color: var(--text);
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
 	overflow: hidden;
 	overflow-wrap: anywhere;
+	min-width: 0;
 }
-.memory-group-text > small {
+.memory-group-head:hover .memory-group-label {
+	text-decoration: underline;
+	text-decoration-color: var(--edge);
+	text-underline-offset: 3px;
+}
+.memory-group-meta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 5px 7px;
 	font: var(--type-hint);
 	color: var(--muted);
 }
-/* Opened: its messages in order, set in past the chevron, on faint rules. */
+.memory-tool-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 6px;
+	border-radius: 5px;
+	background: var(--surface-2);
+	border: 1px solid var(--card-border);
+	color: var(--ink-2);
+	font: semi-condensed 400 11.5px/1.2 var(--mono);
+}
+.memory-group-rest {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+
+/* Opened exchange: connected by a subtle vertical timeline rail */
+.memory-items-wrap {
+	padding: 2px 0 14px 26px;
+}
 .memory-items {
 	margin: 0;
-	padding: 0 8px 8px 40px;
+	padding: 2px 0 2px 16px;
+	border-left: 1.5px solid var(--rule);
+	display: grid;
+	gap: 12px;
 }
 .memory-item {
-	padding: 8px 0;
-}
-.memory-item + .memory-item {
-	border-top: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+	padding: 0;
 }
 .memory-item-main {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px 14px;
+}
+.memory-item-body {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	column-gap: 6px;
-	row-gap: 2px;
-	align-items: start;
+	gap: 3px;
+	flex: 1;
+	min-width: 0;
 }
-.memory-item-main > .memory-kind,
-.memory-item-main > .memory-clamp,
-.memory-item-main > .memory-tool-head {
-	grid-column: 1;
-}
-.memory-item-main > .memory-entry-more {
-	grid-column: 2;
-	grid-row: 1 / span 2;
+.memory-role {
+	font: 600 11px/1.2 var(--body);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--muted);
 }
 .memory-words {
 	font: var(--type-text);
@@ -5621,11 +5973,13 @@ button:disabled {
 	margin: 0;
 	overflow-wrap: anywhere;
 }
-/* A tool call and its result: its name and a few words from its arguments; opened, both as they came. */
+
+/* A tool call and its result: its name pill and a few words from its arguments; opened, both as they came. */
 .memory-tool-head {
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	flex: 1;
 	min-width: 0;
 	min-height: var(--control-h-row);
 	padding: 0;
@@ -5634,15 +5988,21 @@ button:disabled {
 	color: var(--text);
 	text-align: left;
 	font: inherit;
+	cursor: pointer;
 }
 .memory-tool-icon {
 	flex: none;
-	width: 16px;
-	height: 16px;
+	width: 15px;
+	height: 15px;
 	color: var(--muted);
 }
 .memory-tool-name {
-	font: var(--type-code);
+	font: semi-condensed 400 12px/1.2 var(--mono);
+	padding: 2px 7px;
+	border-radius: 5px;
+	background: var(--surface-2);
+	border: 1px solid var(--card-border);
+	color: var(--text);
 	flex: none;
 }
 .memory-tool-brief {
@@ -5654,13 +6014,12 @@ button:disabled {
 	white-space: nowrap;
 }
 .memory-tool-head:hover .memory-tool-name {
-	text-decoration: underline;
-	text-underline-offset: 3px;
+	border-color: var(--pill-border-hover);
 }
 .memory-tool-detail {
 	display: grid;
 	gap: 4px;
-	margin: 6px 0 4px 24px;
+	margin: 6px 0 2px 23px;
 }
 .memory-code {
 	font: var(--type-code);
@@ -5672,6 +6031,7 @@ button:disabled {
 	overflow-wrap: anywhere;
 	color: var(--text);
 	background: var(--surface-2, color-mix(in srgb, var(--text) 5%, transparent));
+	border: 1px solid var(--card-border);
 	border-radius: var(--radius);
 }
 /* Correcting: the line in a box that grows with it, then Save and Cancel (forgetting asks in the confirm dialog). */
@@ -5688,18 +6048,49 @@ button:disabled {
 	box-sizing: border-box;
 	resize: vertical;
 	margin: 0;
-	padding: 8px 10px;
+	padding: 10px 12px;
 	color: var(--text);
 	background: var(--bg);
-	border: 1px solid var(--rule);
+	border: 1px solid var(--pill-border);
 	border-radius: var(--radius);
 }
 /* A summary is corrected in the type it is read in. */
 .memory-entry .memory-editor textarea {
-	font: 400 15px/1.6 var(--reading);
+	font: 400 14.5px/1.6 var(--reading);
 }
 .memory-editor .project-edit-actions {
 	margin-top: 0;
+}
+
+@media (max-width: 640px) {
+	.memory-overview {
+		padding: 15px 16px;
+	}
+	.memory-overview-top {
+		flex-direction: column;
+		gap: 10px;
+	}
+	.memory-budget-figure {
+		text-align: left;
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+	}
+	.memory-budget-sub {
+		margin-top: 0;
+	}
+	.memory-group-top {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+	}
+	.memory-items-wrap {
+		padding-left: 14px;
+	}
+	.memory-item-main {
+		flex-direction: column;
+		gap: 8px;
+	}
 }
 /*
  * A secondary action on a page (Today's Run, Pause and Cancel; a project card's Edit and Upload; a connector's Refresh;
@@ -11512,10 +11903,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .page-view :is(.project-instructions-text, .project-notes, .memory-prose, .usage-note, .usage-footnote, .sheet-note, .today-side-note) {
 	max-width: var(--measure-prose);
 }
-/* Fields stay a field's width: Memory's filter. (A new session's task takes its column's, as the list under it does.) */
-#memory-filter {
-	max-width: 480px;
-}
 
 /* Artifacts (Artifacts.dc.html): the kinds as one segmented choice, then the tiles on the grid, three across on a
    computer: a preview on the inset fill, then the name and what and when, under a rule. */
@@ -11702,11 +12089,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 :is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
 	border-bottom: 0;
 }
-#memory-filter {
-	background: var(--card-bg);
-	border-color: var(--pill-border);
-	box-shadow: var(--shadow-xs);
-}
 /* Today sections as crisp cards on the canvas (nested day groups inside Recent stay flat inside Recent's card). */
 .today-main,
 .today-schedule {
@@ -11775,32 +12157,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .settings .setting-text small {
 	font: 400 13.5px/1.45 var(--body);
 }
-.memory-page .memory-section,
-.memory-page > .memory-section:first-of-type {
-	margin-top: 30px;
-}
-.memory-page .memory-intro {
-	font: 400 15px/1.55 var(--body);
-	color: var(--muted);
-	padding: 0;
-	margin: 0 0 16px;
-}
-.memory-page .memory-entry {
-	padding: 14px 0 8px;
-}
-.memory-page .memory-group-head {
-	padding: 12px 0;
-}
-.memory-page .memory-group-head:hover {
-	background: none;
-}
-.memory-page .memory-group-head:hover .memory-group-text {
-	text-decoration: underline;
-	text-decoration-color: var(--edge);
-	text-underline-offset: 3px;
-}
-.memory-page .memory-items {
-	padding-left: 24px;
+.memory-page .memory-section {
+	margin-top: 24px;
 }
 
 /* A project's page on a computer: crisp white cards on the soft canvas. */

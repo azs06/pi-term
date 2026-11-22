@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { buildMemory, describe as describeItems, groupMatches, labelOf, messagesOf, PLACEHOLDER, toolCall } from "../../public/app/ui/pages/memory.ts";
+import { buildMemory, describe as describeItems, formatKB, groupMatches, groupSummaryParts, labelOf, messagesOf, PLACEHOLDER, sourceBadge, sourceKind, summaryClauses, toolCall } from "../../public/app/ui/pages/memory.ts";
 
 const line = (id: number, n: number, text: string) => ({ id, n, text });
 
@@ -75,4 +75,53 @@ it("finds a filter's words anywhere in an exchange, the tool results too", () =>
 	const { groups } = buildMemory([line(0, 1, "user: hi"), line(1, 1, 'tool: fetch {"url":"x"}'), line(2, 1, "echo: the ryokan page")]);
 	expect(groupMatches(groups[0]!, "ryokan")).toBe(true);
 	expect(groupMatches(groups[0]!, "tokyo")).toBe(false);
+});
+
+it("tracks summary and verbatim byte sizes separately and formats KB cleanly", () => {
+	const { summaryBytes, verbatimBytes } = buildMemory([
+		line(0, 8, "Older summary line."),
+		line(8, 1, "user: recent question"),
+		line(9, 1, "talk: recent reply"),
+	]);
+	expect(summaryBytes).toBe("Older summary line.".length);
+	expect(verbatimBytes).toBe("user: recent question".length + "talk: recent reply".length);
+	expect(formatKB(0)).toBe("0 KB");
+	expect(formatKB(15_360)).toBe("15 KB");
+	expect(formatKB(3_277, true)).toBe("3.2 KB");
+	expect(formatKB(32_768, true)).toBe("32 KB");
+});
+
+it("splits dense semicolon-separated summaries into clauses without breaking parenthesized semicolons", () => {
+	expect(summaryClauses("Plain single sentence summary.")).toBeUndefined();
+	expect(summaryClauses("Two parts; not enough.")).toBeUndefined();
+	expect(
+		summaryClauses('user wants clean header; user chose option 1 (a; b) for "x; y"; session 8514 merged; tool: read wrangler.jsonc'),
+	).toEqual([
+		"user wants clean header",
+		'user chose option 1 (a; b) for "x; y"',
+		"session 8514 merged",
+		"tool: read wrangler.jsonc",
+	]);
+});
+
+it("classifies exchange sources and summarizes tool chips cleanly", () => {
+	const { groups } = buildMemory([
+		line(0, 1, "user: check repo"),
+		line(1, 1, 'tool: codemode {"code":"1"}'),
+		line(2, 1, 'tool: recall {"q":"a"}'),
+		line(3, 1, 'tool: activity {"days":7}'),
+		line(4, 1, 'tool: git {"action":"status"}'),
+		line(5, 1, "talk: Done."),
+		line(6, 1, "talk: Also pushed."),
+		line(7, 1, "echo: (GitHub notice, posted on its own) PR #258 merged"),
+		line(8, 1, 'talk: (scheduled job "Daily digest", reported on its own) All clear'),
+	]);
+	// Newest first: job, github, you
+	expect(groups.map((g) => sourceKind(g))).toEqual(["job", "github", "you"]);
+	expect(groups.map((g) => sourceBadge(g).label)).toEqual(["Daily digest", "GitHub", "You"]);
+	expect(groupSummaryParts(groups[2]!)).toEqual({
+		tools: ["codemode", "recall", "activity"],
+		moreTools: 1,
+		rest: "+1 more · replied 2 times",
+	});
 });
