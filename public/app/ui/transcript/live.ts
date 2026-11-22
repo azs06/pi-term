@@ -262,9 +262,11 @@ export function thinkingFolds(rows: readonly RowKind[], busy: boolean): { merged
  * One trace rail per contiguous run of settled thinking and tool bursts in a finished turn: the run's first row draws a
  * single fold holding all of its thoughts and tool calls in order, and the later rows in that run are hidden. The last
  * turn while `busy` stays unmerged so live thinking and running tool bursts never jump under the reader; an active tool
- * burst or live thinking row also breaks any run so live work always stays visible.
+ * burst or live thinking row also breaks any run so live work always stays visible. Any run containing an id in `pinned`
+ * (for example, a row currently holding keyboard focus while the turn settles) stays unmerged so the reader never loses
+ * focus or an open tool output.
  */
-export function turnTraces(rows: readonly RowKind[], busy: boolean): { merged: Map<string, string[]>; hidden: Set<string> } {
+export function turnTraces(rows: readonly RowKind[], busy: boolean, pinned?: ReadonlySet<string>): { merged: Map<string, string[]>; hidden: Set<string> } {
 	const merged = new Map<string, string[]>();
 	const hidden = new Set<string>();
 	let runs: string[][] = [];
@@ -276,6 +278,7 @@ export function turnTraces(rows: readonly RowKind[], busy: boolean): { merged: M
 	const closeTurn = () => {
 		flushRun();
 		for (const run of runs) {
+			if (pinned && run.some((id) => pinned.has(id))) continue;
 			merged.set(run[0] as string, run);
 			for (const id of run.slice(1)) hidden.add(id);
 		}

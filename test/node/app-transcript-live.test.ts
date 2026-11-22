@@ -300,6 +300,10 @@ it("merges contiguous settled thinking and tool bursts per finished turn while k
 	);
 	expect(split.merged).toEqual(new Map([["t1", ["t1", "g1"]]]));
 	expect(split.hidden).toEqual(new Set(["g1"]));
+	// A run whose row currently holds keyboard focus stays unmerged across the busy->idle transition.
+	const focused = turnTraces(rows, false, new Set(["g4"]));
+	expect(focused.merged).toEqual(new Map([["t1", ["t1", "g1", "g2", "g3"]]]));
+	expect(focused.hidden).toEqual(new Set(["g1", "g2", "g3"]));
 });
 
 it("summarizes merged turn traces and isolates failed counts for danger styling", () => {

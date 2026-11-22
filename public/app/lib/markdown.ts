@@ -211,8 +211,8 @@ export function opensInNewTab(href: string): boolean {
 }
 
 /**
- * A readable, identity-preserving short label for a bare external URL: strips `www.` and keeps enough of the path
- * (including the final slug when deep) so multiple links on the same host stay distinguishable.
+ * A readable, identity-preserving short label for a bare external URL: strips `www.`, preserves non-default ports, and
+ * keeps enough path, query, or fragment detail so distinct links on the same host stay distinguishable.
  */
 export function shortUrlLabel(href: string): string {
 	let url: URL;
@@ -221,11 +221,20 @@ export function shortUrlLabel(href: string): string {
 	} catch {
 		return href;
 	}
-	const host = url.hostname.replace(/^www\./i, "");
+	const host = url.host.replace(/^www\./i, "");
 	const segments = url.pathname.split("/").filter(Boolean);
-	if (segments.length === 0) return host;
-	const full = `${host}/${segments.join("/")}`;
-	if (full.length <= 44) return full;
+	const extra = `${url.search}${url.hash}`;
+	const path = segments.length > 0 ? `/${segments.join("/")}` : "";
+	const full = `${host}${path}${extra}`;
+	if (full.length <= 46) return full;
+	if (extra) {
+		const base = segments.length > 1 ? `${host}/…/${segments.at(-1)}` : `${host}${path}`;
+		const combined = `${base}${extra}`;
+		if (combined.length <= 46) return combined;
+		const head = base.length > 26 ? `${base.slice(0, 25)}…` : base;
+		const room = Math.max(10, 46 - head.length);
+		return `${head}${extra.length > room ? `${extra.slice(0, room - 1)}…` : extra}`;
+	}
 	const last = segments.at(-1) ?? "";
 	const prefix = segments.length > 1 ? `${host}/…/` : `${host}/`;
 	const room = Math.max(12, 46 - prefix.length);

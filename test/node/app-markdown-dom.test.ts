@@ -146,12 +146,18 @@ describe("Markdown", () => {
 		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer")).toBe("weworkremotely.com/…/open-train-ai-full-stack…");
 		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/elvoro-ai-creative-engineer-social-media")).toBe("weworkremotely.com/…/elvoro-ai-creative-engin…");
 		expect(shortUrlLabel("https://example.com/")).toBe("example.com");
+		// Non-default ports, query parameters, and fragments stay distinct.
+		expect(shortUrlLabel("https://www.youtube.com/watch?v=abc123")).toBe("youtube.com/watch?v=abc123");
+		expect(shortUrlLabel("https://www.youtube.com/watch?v=xyz789")).toBe("youtube.com/watch?v=xyz789");
+		expect(shortUrlLabel("http://localhost:3000/api")).toBe("localhost:3000/api");
+		expect(shortUrlLabel("http://localhost:8080/api")).toBe("localhost:8080/api");
+		expect(shortUrlLabel("https://docs.example.com/guide#auth")).toBe("docs.example.com/guide#auth");
 
 		const html = markdown(
-			`Check https://www.reddit.com/comments/1y2d2zv and [full docs](https://www.reddit.com/comments/1y2d2zv) and https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer`,
+			`Check https://www.reddit.com/comments/1y2d2zv and [full docs](https://www.reddit.com/comments/1y2d2zv) and https://www.youtube.com/watch?v=abc123 vs https://www.youtube.com/watch?v=xyz789`,
 		);
 		const links = elements(html).filter((element) => element.localName === "a") as HTMLAnchorElement[];
-		expect(links).toHaveLength(3);
+		expect(links).toHaveLength(4);
 		expect(links[0]?.className).toBe("bare-link");
 		expect(links[0]?.textContent).toBe("reddit.com/comments/1y2d2zv");
 		expect(links[0]?.getAttribute("title")).toBe("https://www.reddit.com/comments/1y2d2zv");
@@ -159,9 +165,9 @@ describe("Markdown", () => {
 		// Authored Markdown link keeps its own label and no bare-link class.
 		expect(links[1]?.className).toBe("");
 		expect(links[1]?.textContent).toBe("full docs");
-		// Long job URL keeps its unique slug and full href in title.
-		expect(links[2]?.className).toBe("bare-link");
-		expect(links[2]?.textContent).toContain("open-train-ai");
-		expect(links[2]?.getAttribute("title")).toBe("https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer");
+		// Distinct query parameters keep distinct visible link names.
+		expect(links[2]?.textContent).toBe("youtube.com/watch?v=abc123");
+		expect(links[3]?.textContent).toBe("youtube.com/watch?v=xyz789");
+		expect(links[2]?.textContent).not.toBe(links[3]?.textContent);
 	});
 });

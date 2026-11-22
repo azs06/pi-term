@@ -397,7 +397,7 @@ function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
 	const texts = useConv((c) => (fold ? JSON.stringify(fold.split(" ").map((id) => (c.items.get(id) as ThinkingItem | undefined)?.text ?? "")) : ""));
 	const parts = texts ? (JSON.parse(texts) as string[]).filter((text) => text.trim()) : [item.text];
 	return (
-		<li className="item thinking" data-live={item.live ? "true" : undefined}>
+		<li className="item thinking" data-row-id={String(item.id)} data-live={item.live ? "true" : undefined}>
 			<details>
 				<summary>
 					{/* The live dot, shown only while it is the newest row and still thinking (style.css). */}
@@ -431,7 +431,7 @@ function Tools({ item }: { item: ToolsItem }) {
 	const words = groupLabel(parts.words, item.active, item.tools.length);
 	const state = parts.state;
 	return (
-		<li className="item tools" data-failed={String(item.failed)}>
+		<li className="item tools" data-row-id={String(item.id)} data-failed={String(item.failed)}>
 			<details className="tool-group" ref={details}>
 				<summary>
 					<span>

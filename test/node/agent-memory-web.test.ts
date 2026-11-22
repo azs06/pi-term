@@ -191,12 +191,18 @@ describe("Main's project-notes request and preview markdown hygiene", () => {
 		expect(items).toEqual([{ kind: "brief", id: 1, title: "Notes update asked for pi-term", text: expect.stringContaining("<project_sessions>") }]);
 		expect(previewText({ text: request, at: 1, from: "user" })).toBe("Notes update asked for pi-term");
 		expect(previewText({ text: "[pi-term, not the user: the user asked, from its project page, for the notes on their project Very long…", at: 1, from: "user" })).toBe("Notes update asked for a project");
+		// A closing bracket inside the project name doesn't leak the header tail into the card body.
+		const bracketed = "[pi-term, not the user: the user asked, from its project page, for the notes on their project Client [EU] to be brought up to date]\n\nBring your notes up to date.";
+		expect(transcript(snapshot([{ id: 2, kind: "pi.user", model: [{ role: "user", content: bracketed }] }]))).toEqual([
+			{ kind: "brief", id: 2, title: "Notes update asked for Client [EU]", text: "Bring your notes up to date." },
+		]);
 	});
 
-	it("strips inline and leading block Markdown from sidebar previews", () => {
+	it("strips inline and leading block Markdown from sidebar previews while preserving code identifiers", () => {
 		expect(previewText({ text: "**No new listings today** (6 sources)", at: 1, from: "assistant" })).toBe("No new listings today (6 sources)");
 		expect(previewText({ text: "**No new listings toda…", at: 1, from: "assistant" })).toBe("No new listings toda…");
 		expect(previewText({ text: "## Summary\nChecked `firecrawl_search` and [WWR](https://weworkremotely.com)", at: 1, from: "assistant" })).toBe("Summary Checked firecrawl_search and WWR");
+		expect(previewText({ text: "Use `__init__` and `a**b**c` with **bold** and __strong__", at: 1, from: "assistant" })).toBe("Use __init__ and a**b**c with bold and strong");
 	});
 });
 

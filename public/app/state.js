@@ -352,10 +352,11 @@ export function transcript(state) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
 			items.push({ kind: "brief", id: entry.id, title: briefRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
-		} else if (entry.kind === "pi.user" && notesRequestFor(userText(message)) !== undefined) {
+		} else if (entry.kind === "pi.user" && notesRequestMatch(userText(message)) !== undefined) {
 			// pi-term asking Main to update a project's notes (src/agent-do.ts): not the user's words, so a folded card.
 			const text = userText(message);
-			items.push({ kind: "brief", id: entry.id, title: notesRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
+			const matched = notesRequestMatch(text);
+			items.push({ kind: "brief", id: entry.id, title: `Notes update asked for ${matched.name}`, text: matched.body });
 		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
 			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
 			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)) });
@@ -676,6 +677,15 @@ export function briefRequestTitle(text) {
 
 /** How every project-notes update request starts (src/agent-do.ts). */
 const NOTES_REQUEST_PREFIX = "[pi-term, not the user: the user asked, from its project page, for the notes on their project ";
+const NOTES_REQUEST_RE = /^\[pi-term, not the user: the user asked, from its project page, for the notes on their project (.+?) to be brought up to date\]/;
+
+/** Parse a project-notes update request into its project name and body (preserving brackets inside the project name). */
+function notesRequestMatch(text) {
+	const raw = String(text ?? "");
+	const match = NOTES_REQUEST_RE.exec(raw);
+	if (!match) return undefined;
+	return { name: match[1], body: raw.slice(match[0].length).trim() };
+}
 
 /**
  * The project a notes-update request to Main is for (src/agent-do.ts: "[pi-term, not the user: the user asked, from its
@@ -683,8 +693,7 @@ const NOTES_REQUEST_PREFIX = "[pi-term, not the user: the user asked, from its p
  * @param {string} text
  */
 export function notesRequestFor(text) {
-	const match = /^\[pi-term, not the user: the user asked, from its project page, for the notes on their project (.+?) to be brought up to date\]/.exec(String(text ?? ""));
-	return match?.[1];
+	return notesRequestMatch(text)?.name;
 }
 
 /**
@@ -2015,12 +2024,16 @@ export function unreadOf(mark, row) {
 	return Math.max(1, mark.n);
 }
 
-/** Strip inline and leading block Markdown markers from a one-line sidebar preview. */
+/** Strip inline and leading block Markdown markers from a one-line sidebar preview while preserving code contents. */
 function plainPreview(text) {
-	return String(text ?? "")
+	const code = [];
+	const held = String(text ?? "").replace(/`([^`]+)`/g, (_, inner) => {
+		const index = code.push(inner) - 1;
+		return `\u0000CODE${index}\u0000`;
+	});
+	const stripped = held
 		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-		.replace(/`([^`]+)`/g, "$1")
 		.replace(/\*\*([^*]+)\*\*/g, "$1")
 		.replace(/__([^_]+)__/g, "$1")
 		.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, "$1$2")
@@ -2029,6 +2042,7 @@ function plainPreview(text) {
 		.replace(/^\*{2,}|\*{2,}$/g, "")
 		.replace(/\s+/g, " ")
 		.trim();
+	return stripped.replace(/\u0000CODE(\d+)\u0000/g, (_, index) => code[Number(index)] ?? "");
 }
 
 /** A row's preview line: the last thing said, "You: " before the user's own, "<name>: " before another agent's. */
