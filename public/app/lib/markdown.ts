@@ -211,6 +211,47 @@ export function opensInNewTab(href: string): boolean {
 }
 
 /**
+ * A readable, identity-preserving short label for a bare external URL: strips `www.`, preserves non-default ports, and
+ * keeps enough path, query, or fragment detail so distinct links on the same host stay distinguishable.
+ */
+export function shortUrlLabel(href: string): string {
+	let url: URL;
+	try {
+		url = new URL(href);
+	} catch {
+		return href;
+	}
+	const host = url.host.replace(/^www\./i, "");
+	const segments = url.pathname.split("/").filter(Boolean);
+	const extra = `${url.search}${url.hash}`;
+	const path = segments.length > 0 ? `/${segments.join("/")}` : "";
+	const full = `${host}${path}${extra}`;
+	if (full.length <= 46) return full;
+	if (extra) {
+		const base = segments.length > 1 ? `${host}/…/${segments.at(-1)}` : `${host}${path}`;
+		const combined = `${base}${extra}`;
+		if (combined.length <= 46) return combined;
+		const head = base.length > 26 ? `${base.slice(0, 25)}…` : base;
+		const room = Math.max(10, 46 - head.length);
+		return `${head}${extra.length > room ? `${extra.slice(0, room - 1)}…` : extra}`;
+	}
+	const last = segments.at(-1) ?? "";
+	const prefix = segments.length > 1 ? `${host}/…/` : `${host}/`;
+	const room = Math.max(12, 46 - prefix.length);
+	const tail = last.length > room ? `${last.slice(0, room - 1)}…` : last;
+	return `${prefix}${tail}`;
+}
+
+/** Whether an `<a>` is a bare autolink (no child markup, visible text matches its URL). */
+function isBareUrlLink(link: Element, rawHref: string, href: string): boolean {
+	if (link.children.length > 0) return false;
+	const text = (link.textContent ?? "").trim();
+	if (!text) return false;
+	const stripSlash = (value: string) => value.replace(/\/+$/, "");
+	return text === rawHref || text === href || stripSlash(text) === stripSlash(rawHref) || stripSlash(text) === stripSlash(href);
+}
+
+/**
  * After sanitizing, with DOM calls, so nothing here comes from the model's HTML (which keeps no classes or data
  * attributes): images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
@@ -226,11 +267,17 @@ export function enhance(html: string): string {
 	// Older messages point at pi-term's and the apps host's former addresses; draw them at the current ones.
 	for (const img of images) img.setAttribute("src", atCurrentAddress(img.getAttribute("src") ?? ""));
 	for (const link of links) {
-		const href = atCurrentAddress(link.getAttribute("href") ?? "");
+		const rawHref = link.getAttribute("href") ?? "";
+		const href = atCurrentAddress(rawHref);
 		link.setAttribute("href", href);
 		if (!opensInNewTab(href)) continue;
 		link.setAttribute("target", "_blank");
 		link.setAttribute("rel", "noopener noreferrer");
+		if (isBareUrlLink(link, rawHref, href)) {
+			link.className = "bare-link";
+			link.setAttribute("title", href);
+			link.textContent = shortUrlLabel(href);
+		}
 	}
 	for (const img of images) {
 		const src = img.getAttribute("src") ?? "";

@@ -8,6 +8,7 @@ import { type ComponentType, useEffect, useLayoutEffect, useSyncExternalStore } 
 import { useApp, useShallow } from "../store/hooks.ts";
 import { usePageOpen } from "../store/route.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
+import { BarAgentNext } from "./agents/AgentNext.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { ChangesChip } from "./changes/ChangesChip.tsx";
 import { ConfirmDialog } from "./common/ConfirmDialog.tsx";
@@ -164,6 +165,8 @@ export function App() {
 						{/* On a project's page on a phone: its ⋯ menu, in the bar as the ChatGPT and Claude apps put it. */}
 						<BarProjectMore />
 						<TreeRefresh />
+						{/* A scheduled agent's next check on desktop, keeping the transcript footer on mobile. */}
+						<BarAgentNext />
 						{/* A temporary chat with the agent on screen (docs/threads.md §17): a pill on a computer, a round icon on a phone. */}
 						<TempToggle />
 						{/* The bare header's ⋯ (a thread, a coding session): what the main chat's bar shows elsewhere. */}

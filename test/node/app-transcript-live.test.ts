@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentState, holdsChat } from "../../public/app/state.js";
 import type { Approval } from "../../public/app/store/types.ts";
-import { agentRunState, emptyTitle, faceExpression, failureReason, groupLabel, mainRun, mainWaiting, notesToggle, openCard, outputParts, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
+import { agentRunState, emptyTitle, faceExpression, failureReason, groupLabel, mainRun, mainWaiting, notesToggle, openCard, outputParts, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, traceSummary, turnTraces, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -248,6 +248,86 @@ it("draws a finished turn's thinking as one fold that holds all of it, the turn 
 			false,
 		).merged.size,
 	).toBe(0);
+});
+
+it("merges contiguous settled thinking and tool bursts per finished turn while keeping live/active turns unmerged", () => {
+	const rows = [
+		{ id: "u1", kind: "user" },
+		{ id: "t1", kind: "thinking" },
+		{ id: "g1", kind: "tools" },
+		{ id: "g2", kind: "tools" },
+		{ id: "g3", kind: "tools" },
+		{ id: "a1", kind: "assistant" },
+		{ id: "u2", kind: "user" },
+		{ id: "t2", kind: "thinking" },
+		{ id: "g4", kind: "tools" },
+		{ id: "a2", kind: "assistant" },
+	];
+	const settled = turnTraces(rows, false);
+	expect(settled.merged).toEqual(
+		new Map([
+			["t1", ["t1", "g1", "g2", "g3"]],
+			["t2", ["t2", "g4"]],
+		]),
+	);
+	expect(settled.hidden).toEqual(new Set(["g1", "g2", "g3", "g4"]));
+	// While the last turn runs, earlier turns stay merged and the running turn stays unmerged.
+	const running = turnTraces(rows, true);
+	expect(running.merged).toEqual(new Map([["t1", ["t1", "g1", "g2", "g3"]]]));
+	expect(running.hidden).toEqual(new Set(["g1", "g2", "g3"]));
+	// Active tool bursts break runs so running/waiting calls never hide.
+	const withActive = turnTraces(
+		[
+			{ id: "u1", kind: "user" },
+			{ id: "t1", kind: "thinking" },
+			{ id: "g1", kind: "tools", active: true },
+			{ id: "g2", kind: "tools" },
+		],
+		false,
+	);
+	expect(withActive.merged.size).toBe(0);
+	// Mid-turn assistant messages split runs so causality stays intact.
+	const split = turnTraces(
+		[
+			{ id: "u1", kind: "user" },
+			{ id: "t1", kind: "thinking" },
+			{ id: "g1", kind: "tools" },
+			{ id: "a1", kind: "assistant" },
+			{ id: "g2", kind: "tools" },
+			{ id: "a2", kind: "assistant" },
+		],
+		false,
+	);
+	expect(split.merged).toEqual(new Map([["t1", ["t1", "g1"]]]));
+	expect(split.hidden).toEqual(new Set(["g1"]));
+	// A run whose row currently holds keyboard focus stays unmerged across the busy->idle transition.
+	const focused = turnTraces(rows, false, new Set(["g4"]));
+	expect(focused.merged).toEqual(new Map([["t1", ["t1", "g1", "g2", "g3"]]]));
+	expect(focused.hidden).toEqual(new Set(["g1", "g2", "g3"]));
+});
+
+it("summarizes merged turn traces and isolates failed counts for danger styling", () => {
+	expect(traceSummary(true, [])).toEqual({ words: "Thinking", state: "" });
+	expect(
+		traceSummary(true, [
+			{ name: "codemode", status: "done" },
+			{ name: "recall", status: "done" },
+			{ name: "codemode", status: "done" },
+			{ name: "project_notes", status: "done" },
+		]),
+	).toEqual({ words: "Thought · used codemode 2 times, used recall, used project_notes", state: "" });
+	expect(
+		traceSummary(true, [
+			{ name: "bash", status: "done", isError: true },
+			{ name: "read", status: "done" },
+		]),
+	).toEqual({ words: "Thought · ran 1 command, read 1 file", state: "1 failed" });
+	expect(
+		traceSummary(false, [
+			{ name: "helper", status: "done" },
+			{ name: "helper", status: "done" },
+		]),
+	).toEqual({ words: "2 helpers", state: "" });
 });
 
 it("opens the card the user picked while it waits, else the first", () => {

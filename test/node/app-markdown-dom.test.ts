@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { marked } from "marked";
 import { describe, expect, it } from "vitest";
-import { liveBlocks, markdown, notesMarkdown } from "../../public/app/lib/markdown.ts";
+import { liveBlocks, markdown, notesMarkdown, shortUrlLabel } from "../../public/app/lib/markdown.ts";
 import { createSanitizer } from "../../public/app/lib/purify.ts";
 
 // Marked, then the sanitizer, then `enhance`, as the app draws a reply, run over jsdom (DOMPurify's own server-side DOM).
@@ -139,5 +139,35 @@ describe("Markdown", () => {
 			expect(elements(html).map((element) => element.localName)).toEqual(["p", "img"]);
 			expect(attributes(html).sort()).toEqual(html.includes("alt=") ? ["alt", "src"] : ["src"]);
 		}
+	});
+
+	it("shortens bare external URLs into identity-preserving chips while leaving authored links alone", () => {
+		expect(shortUrlLabel("https://www.reddit.com/comments/1y2d2zv")).toBe("reddit.com/comments/1y2d2zv");
+		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer")).toBe("weworkremotely.com/…/open-train-ai-full-stack…");
+		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/elvoro-ai-creative-engineer-social-media")).toBe("weworkremotely.com/…/elvoro-ai-creative-engin…");
+		expect(shortUrlLabel("https://example.com/")).toBe("example.com");
+		// Non-default ports, query parameters, and fragments stay distinct.
+		expect(shortUrlLabel("https://www.youtube.com/watch?v=abc123")).toBe("youtube.com/watch?v=abc123");
+		expect(shortUrlLabel("https://www.youtube.com/watch?v=xyz789")).toBe("youtube.com/watch?v=xyz789");
+		expect(shortUrlLabel("http://localhost:3000/api")).toBe("localhost:3000/api");
+		expect(shortUrlLabel("http://localhost:8080/api")).toBe("localhost:8080/api");
+		expect(shortUrlLabel("https://docs.example.com/guide#auth")).toBe("docs.example.com/guide#auth");
+
+		const html = markdown(
+			`Check https://www.reddit.com/comments/1y2d2zv and [full docs](https://www.reddit.com/comments/1y2d2zv) and https://www.youtube.com/watch?v=abc123 vs https://www.youtube.com/watch?v=xyz789`,
+		);
+		const links = elements(html).filter((element) => element.localName === "a") as HTMLAnchorElement[];
+		expect(links).toHaveLength(4);
+		expect(links[0]?.className).toBe("bare-link");
+		expect(links[0]?.textContent).toBe("reddit.com/comments/1y2d2zv");
+		expect(links[0]?.getAttribute("title")).toBe("https://www.reddit.com/comments/1y2d2zv");
+		expect(links[0]?.getAttribute("href")).toBe("https://www.reddit.com/comments/1y2d2zv");
+		// Authored Markdown link keeps its own label and no bare-link class.
+		expect(links[1]?.className).toBe("");
+		expect(links[1]?.textContent).toBe("full docs");
+		// Distinct query parameters keep distinct visible link names.
+		expect(links[2]?.textContent).toBe("youtube.com/watch?v=abc123");
+		expect(links[3]?.textContent).toBe("youtube.com/watch?v=xyz789");
+		expect(links[2]?.textContent).not.toBe(links[3]?.textContent);
 	});
 });

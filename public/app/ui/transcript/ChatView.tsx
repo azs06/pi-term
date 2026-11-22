@@ -11,7 +11,7 @@ import { useMainRun, useMainTile } from "../agents/main.ts";
 import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
-import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, thinkingFolds, waitingOnYou } from "./live.ts";
+import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -32,7 +32,10 @@ export function ChatView() {
 	const tail = useTail(all, epoch, scroller.ref);
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
-	const folds = useThinkingFolds(ids);
+	// Track which transcript row currently holds focus so settling a turn never unmounts an open tool or thinking fold the reader is in.
+	const [focusedRow, setFocusedRow] = useState<string | undefined>(undefined);
+	useEffect(() => setFocusedRow(undefined), [epoch]);
+	const traces = useTurnTraces(ids, focusedRow);
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
 	return (
@@ -42,8 +45,23 @@ export function ChatView() {
 					Show earlier messages ({tail.hidden})
 				</button>
 			)}
-			<ol id="log" className="log" data-run={run} aria-live={tail.quiet ? "off" : "polite"} aria-relevant="additions" {...logPressHandlers}>
-				{ids.map((id, i) => (folds.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} fold={folds.merged.get(id)} />))}
+			<ol
+				id="log"
+				className="log"
+				data-run={run}
+				aria-live={tail.quiet ? "off" : "polite"}
+				aria-relevant="additions"
+				{...logPressHandlers}
+				onFocus={(event) => {
+					const rowId = event.target instanceof Element ? (event.target.closest<HTMLElement>("[data-row-id]")?.dataset.rowId ?? undefined) : undefined;
+					setFocusedRow(rowId);
+				}}
+				onBlur={(event) => {
+					const next = event.relatedTarget instanceof Element ? (event.relatedTarget.closest<HTMLElement>("[data-row-id]")?.dataset.rowId ?? undefined) : undefined;
+					if (next === undefined || !event.currentTarget.contains(event.relatedTarget as Node)) setFocusedRow(undefined);
+				}}
+			>
+				{ids.map((id, i) => (traces.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} trace={traces.merged.get(id)} />))}
 				<Working />
 			</ol>
 			<Empty />
@@ -88,17 +106,24 @@ function useRun(): RunState | undefined {
 }
 
 /**
- * One "Thinking ›" per finished turn (live.ts thinkingFolds): the turn's first fold holds all its thoughts, the later
- * ones aren't drawn. Read as a string of the rows' kinds, so a frame that streams words re-renders nothing here. A turn
- * whose first fold is above the rows drawn (tail.ts) keeps its folds as they are.
+ * One trace rail per contiguous run of finished thinking and tool bursts in a settled turn (live.ts turnTraces): the
+ * run's first row holds all of its thoughts and tool calls in order, and the later rows aren't drawn. Read as a string
+ * of the merged groups, so streaming words re-render nothing here. A run whose first row is above the rows drawn
+ * (tail.ts), or whose rows currently hold keyboard focus (`focusedRow`), keeps its rows as they are.
  */
-function useThinkingFolds(shown: readonly string[]): { merged: Map<string, string>; hidden: Set<string> } {
+function useTurnTraces(shown: readonly string[], focusedRow: string | undefined): { merged: Map<string, string>; hidden: Set<string> } {
 	const signature = useConv((c) => {
 		const rows = c.ids.map((id) => {
 			const item = c.items.get(id);
-			return { id, kind: item?.kind, live: item?.kind === "thinking" ? item.live : undefined };
+			return {
+				id,
+				kind: item?.kind,
+				live: item?.kind === "thinking" ? item.live : undefined,
+				active: item?.kind === "tools" ? item.active : undefined,
+			};
 		});
-		const { merged } = thinkingFolds(rows, c.busy);
+		const pinned = focusedRow !== undefined ? new Set([focusedRow]) : undefined;
+		const { merged } = turnTraces(rows, c.busy, pinned);
 		return JSON.stringify([...merged.values()]);
 	});
 	return useMemo(() => {

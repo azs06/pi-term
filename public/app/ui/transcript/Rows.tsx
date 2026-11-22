@@ -6,7 +6,7 @@
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
-import { useApp, useConv, useTranscriptItem } from "../../store/hooks.ts";
+import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
 	AgentAskItem,
 	AgentMessageItem,
@@ -28,17 +28,17 @@ import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
-import { failureReason, groupLabel, shellCursor, summaryParts, TOOL_STATE_WORDS, type ToolState, toolState, waitingOnYou } from "./live.ts";
+import { failureReason, groupLabel, shellCursor, summaryParts, TOOL_STATE_WORDS, type ToolState, toolState, traceSummary, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
 import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
 /**
- * One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). `fold`: on a
- * turn's first thinking fold, the ids of all the turn's thinking (space-separated), which it holds (live.ts thinkingFolds).
+ * One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). `trace`: on a
+ * settled work run's first row, the ids of all the thinking and tool rows it holds in order (live.ts turnTraces).
  */
-export const Row = memo(function Row({ id, last = false, fold }: { id: string; last?: boolean; fold?: string }) {
+export const Row = memo(function Row({ id, last = false, trace }: { id: string; last?: boolean; trace?: string }) {
 	const item = useTranscriptItem(id);
-	if (item?.kind === "thinking" && fold) return <Thinking item={item} fold={fold} />;
+	if (trace && (item?.kind === "thinking" || item?.kind === "tools")) return <Trace ids={trace} />;
 	return item ? <Item item={item} last={last} /> : null;
 });
 
@@ -334,12 +334,70 @@ function Assistant({ item, last }: { item: AssistantItem; last: boolean }) {
 	);
 }
 
+/**
+ * A settled run of thinking and tool bursts merged into one left-ruled disclosure (live.ts turnTraces): one muted line
+ * on the reply's left edge, and opened, each thought and tool call in chronological order along a single rail.
+ */
+function Trace({ ids }: { ids: string }) {
+	const list = useMemo(() => ids.split(" "), [ids]);
+	// Re-render only when any of this trace's own items change (not on unrelated streaming rows).
+	const items = useConv(useShallow((c) => list.map((id) => c.items.get(id))));
+	const parts: (ThinkingItem | ToolsItem)[] = [];
+	const allTools: ToolItem[] = [];
+	let hasThinking = false;
+	for (const entry of items) {
+		if (!entry) continue;
+		if (entry.kind === "thinking") {
+			if (entry.text.trim()) {
+				hasThinking = true;
+				parts.push(entry);
+			}
+		} else if (entry.kind === "tools") {
+			parts.push(entry);
+			for (const tool of entry.tools) allTools.push(tool);
+		}
+	}
+	const { words, state } = traceSummary(hasThinking, allTools);
+	return (
+		<li className="item trace" data-failed={String(Boolean(state))}>
+			<details className="trace-fold">
+				<summary>
+					<span>
+						{words}
+						{state && (
+							<>
+								{" · "}
+								<span className="tool-group-failed">{state}</span>
+							</>
+						)}
+					</span>
+				</summary>
+				<div className="trace-rail">
+					{parts.map((part) =>
+						part.kind === "thinking" ? (
+							<p key={String(part.id)} className="thinking-part">
+								{part.text}
+							</p>
+						) : (
+							<ol key={String(part.id)} className="trace-tools">
+								{part.tools.map((tool) => (
+									<Tool key={String(tool.id)} item={tool} />
+								))}
+							</ol>
+						),
+					)}
+				</div>
+			</details>
+		</li>
+	);
+}
+
 function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
 	// A turn's thoughts in one fold, in the order they came (a string, so only a change in them re-renders).
 	const texts = useConv((c) => (fold ? JSON.stringify(fold.split(" ").map((id) => (c.items.get(id) as ThinkingItem | undefined)?.text ?? "")) : ""));
 	const parts = texts ? (JSON.parse(texts) as string[]).filter((text) => text.trim()) : [item.text];
 	return (
-		<li className="item thinking" data-live={item.live ? "true" : undefined}>
+		<li className="item thinking" data-row-id={String(item.id)} data-live={item.live ? "true" : undefined}>
 			<details>
 				<summary>
 					{/* The live dot, shown only while it is the newest row and still thinking (style.css). */}
@@ -373,7 +431,7 @@ function Tools({ item }: { item: ToolsItem }) {
 	const words = groupLabel(parts.words, item.active, item.tools.length);
 	const state = parts.state;
 	return (
-		<li className="item tools" data-failed={String(item.failed)}>
+		<li className="item tools" data-row-id={String(item.id)} data-failed={String(item.failed)}>
 			<details className="tool-group" ref={details}>
 				<summary>
 					<span>
