@@ -14524,3 +14524,534 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
 	}
 }
+
+/*
+ * Agent page redesign (Identity Hero + Bento Today + Setup at a glance):
+ * Clean underline tabs, unified avatar/name/purpose hero, 3-up Today telemetry cards, clickable Configure summary rows,
+ * softer inset inputs with 3:1 control edges, and a quiet inline delete footer.
+ */
+.agent-head-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	max-width: 100%;
+	padding: 3px 10px;
+	border-radius: 999px;
+	border: 1px solid var(--card-border);
+	background: var(--pill-bg);
+	color: var(--ink-2);
+	font: 500 12.5px/1.2 var(--body);
+}
+.agent-head-pill-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* Green is reserved strictly for actively working agents; idle scheduled stays neutral with a hollow dot. */
+.agent-head-pill[data-tone="working"] {
+	background: var(--badge-live-bg);
+	border-color: var(--badge-live-border);
+	color: var(--live);
+}
+.agent-head-pill[data-tone="failed"] {
+	background: var(--badge-fail-bg);
+	border-color: var(--badge-fail-border);
+	color: var(--danger);
+}
+.agent-scheduled-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	border: 1.5px solid currentColor;
+	background: transparent;
+	box-sizing: border-box;
+	flex: none;
+}
+
+/* Underline tab strip (Overview | Configure) above the agent form. */
+.agent-tab-strip {
+	display: flex;
+	align-items: center;
+	gap: 22px;
+	border-bottom: 1px solid var(--rule);
+	margin: -4px 0 2px;
+	padding: 0 2px;
+}
+.agent-tab-link {
+	appearance: none;
+	position: relative;
+	padding: 8px 0 10px;
+	min-height: 36px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--muted);
+	font: 500 14px/1.2 var(--body);
+	cursor: pointer;
+	transition: color 120ms ease;
+}
+@media (hover: hover) {
+	.agent-tab-link:hover {
+		color: var(--text);
+	}
+}
+.agent-tab-link[aria-current="page"] {
+	color: var(--text);
+	font-weight: 600;
+}
+.agent-tab-link[aria-current="page"]::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	height: 2px;
+	border-radius: 2px 2px 0 0;
+	background: var(--text);
+}
+.agent-tab-link:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+/* Soft inset fills across the agent form while keeping the 3:1 --edge control border. */
+.agent-form input[type="text"],
+.agent-form input[type="time"],
+.agent-form textarea,
+.agent-form select {
+	background: var(--surface-2);
+	border: 1px solid var(--edge);
+	transition: border-color 120ms ease, background-color 120ms ease;
+}
+@media (hover: hover) {
+	.agent-form input[type="text"]:hover:not(:disabled),
+	.agent-form input[type="time"]:hover:not(:disabled),
+	.agent-form textarea:hover:not(:disabled),
+	.agent-form select:hover:not(:disabled) {
+		border-color: var(--text);
+	}
+}
+.agent-form input[type="text"]:focus,
+.agent-form input[type="time"]:focus,
+.agent-form textarea:focus,
+.agent-form select:focus {
+	background: var(--card-bg);
+	border-color: var(--focus);
+}
+
+/* Scroll margin and programmatic focus target styling for Configure section jumps. */
+.agent-sec,
+#agent-sec-schedule {
+	scroll-margin-top: 20px;
+}
+.agent-sec > .agent-section[tabindex="-1"]:focus:not(:focus-visible),
+#agent-sec-schedule > legend[tabindex="-1"]:focus:not(:focus-visible) {
+	outline: none;
+}
+.agent-sec > .agent-section[tabindex="-1"]:focus-visible,
+#agent-sec-schedule > legend[tabindex="-1"]:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 4px;
+	border-radius: 4px;
+}
+
+/* Unified Identity Hero card. */
+.agent-hero-card {
+	padding: 20px;
+}
+.agent-hero {
+	display: flex;
+	align-items: flex-start;
+	gap: 16px;
+	min-width: 0;
+}
+.agent-hero > .avatar-anchor {
+	align-self: flex-start;
+	flex: none;
+}
+.avatar-button-hero {
+	position: relative;
+	border-radius: 14px;
+}
+.agent-form .agent-tile.agent-tile-hero {
+	width: 56px;
+	height: 56px;
+	min-height: 56px;
+	border-radius: 14px;
+	font-size: 24px;
+}
+.agent-form .agent-tile.agent-tile-hero[data-emoji] {
+	font-size: 30px;
+}
+@media (hover: hover) {
+	.avatar-button-hero:hover .agent-tile-hero {
+		filter: brightness(1.06);
+	}
+}
+.avatar-edit-badge {
+	position: absolute;
+	right: -4px;
+	bottom: -4px;
+	width: 22px;
+	height: 22px;
+	border-radius: 999px;
+	background: var(--card-bg);
+	border: 1px solid var(--edge);
+	color: var(--text);
+	display: grid;
+	place-items: center;
+	box-shadow: var(--shadow-xs);
+	pointer-events: none;
+}
+.avatar-edit-badge .icon {
+	width: 11px;
+	height: 11px;
+}
+.agent-hero-body {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: 10px;
+}
+.agent-hero-name-wrap,
+.agent-hero-purpose-wrap {
+	display: grid;
+	gap: 4px;
+	min-width: 0;
+}
+.agent-form input[type="text"].agent-hero-name {
+	font: 600 18px/1.25 var(--body);
+	letter-spacing: -0.015em;
+	padding: 4px 8px;
+	margin: -4px -8px;
+	width: calc(100% + 16px);
+	min-height: 36px;
+	background: transparent;
+	border-color: transparent;
+	border-radius: var(--radius);
+}
+/* On New agent (empty placeholder field), keep a resting 3:1 edge so the name input reads immediately as a field. */
+.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name {
+	margin: 0;
+	width: 100%;
+	padding: 6px 10px;
+	background: var(--surface-2);
+	border-color: var(--edge);
+}
+@media (hover: hover) {
+	.agent-form input[type="text"].agent-hero-name:hover:not(:disabled) {
+		background: var(--surface-2);
+		border-color: var(--card-border);
+	}
+	.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name:hover:not(:disabled) {
+		border-color: var(--text);
+	}
+}
+.agent-form input[type="text"].agent-hero-name:focus {
+	background: var(--card-bg);
+	border-color: var(--focus);
+}
+/* Invalid borders always win over rest, hover, focus, and hero-name specificity. */
+.agent-form :is(input, textarea, select)[aria-invalid="true"],
+.agent-form :is(input, textarea, select)[aria-invalid="true"]:hover,
+.agent-form :is(input, textarea, select)[aria-invalid="true"]:focus,
+.agent-form input[type="text"].agent-hero-name[aria-invalid="true"],
+.agent-form input[type="text"].agent-hero-name[aria-invalid="true"]:hover,
+.agent-form input[type="text"].agent-hero-name[aria-invalid="true"]:focus,
+.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name[aria-invalid="true"] {
+	border-color: var(--danger);
+}
+.agent-form textarea.agent-hero-purpose {
+	min-height: calc(2.6lh + 14px);
+	padding: 9px 12px;
+}
+.agent-hero-count {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+
+/* Overview section groups (Today bento + Setup at a glance). */
+.agent-group {
+	display: grid;
+	gap: 8px;
+	min-width: 0;
+}
+.agent-eyebrow {
+	margin: 0 0 0 2px;
+	font: 600 11.5px/1.2 var(--body);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+/* Bento Today metrics: adapts cleanly to column width (not just viewport width). */
+.agent-bento {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	gap: 12px;
+}
+.agent-metric {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 14px 16px;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+	min-width: 0;
+}
+.agent-metric-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font: 500 12.5px/1.2 var(--body);
+	color: var(--muted);
+}
+.agent-metric-badge {
+	font: var(--type-code);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+	text-align: right;
+}
+.agent-metric-badge[data-tone="danger"] {
+	color: var(--danger);
+	font-weight: 600;
+}
+.agent-metric-edit {
+	font: 500 12.5px/1.2 var(--body);
+	color: var(--text);
+	opacity: 0.8;
+	margin-inline: 0;
+	padding: 2px 4px;
+	min-height: 0;
+}
+@media (hover: hover) {
+	.agent-metric-edit:hover {
+		opacity: 1;
+	}
+}
+.agent-metric-val {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	font: 600 18px/1.2 var(--mono);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
+	color: var(--text);
+}
+.agent-metric-val small {
+	font: 400 12.5px/1.2 var(--mono);
+	color: var(--muted);
+}
+.agent-metric-schedule {
+	font: 600 14.5px/1.3 var(--body);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+.agent-metric-foot {
+	display: grid;
+	gap: 2px;
+	font: var(--type-code);
+	font-size: 11.5px;
+	line-height: 1.4;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+.agent-meter {
+	height: 5px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--text) 10%, transparent);
+	overflow: hidden;
+}
+.agent-meter-fill {
+	height: 100%;
+	border-radius: 999px;
+	background: var(--text);
+	transition: width 180ms ease;
+}
+.agent-meter-fill[data-tone="ok"] {
+	background: var(--live-mark);
+}
+.agent-meter-fill[data-tone="warn"] {
+	background: var(--amber);
+}
+.agent-meter-fill[data-tone="danger"] {
+	background: var(--danger);
+}
+.agent-pips {
+	display: flex;
+	gap: 4px;
+}
+.agent-pip {
+	flex: 1;
+	height: 5px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.agent-pip.on {
+	background: var(--text);
+}
+.agent-pip.on.danger {
+	background: var(--danger);
+}
+
+/* Setup at a glance: clickable inset rows into Configure. */
+.agent-glance {
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--card-shadow);
+	overflow: hidden;
+}
+.agent-glance-row {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	width: 100%;
+	padding: 13px 16px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--text);
+	text-align: left;
+	font: var(--type-text);
+	cursor: pointer;
+	transition: background-color 110ms ease;
+}
+.agent-glance-row + .agent-glance-row {
+	border-top: 1px solid var(--rule);
+}
+@media (hover: hover) {
+	.agent-glance-row:hover {
+		background: var(--surface-2);
+	}
+}
+.agent-glance-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+.agent-glance-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+.agent-glance-key {
+	font: 500 14px/1.3 var(--body);
+	color: var(--text);
+}
+.agent-glance-text small {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.agent-glance-val {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 50%;
+	color: var(--muted);
+	font: 400 13px/1.3 var(--body);
+}
+.agent-glance-mono {
+	flex: 0 1 auto;
+	min-width: 0;
+	font: var(--type-code);
+	color: var(--ink-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.agent-glance-chips {
+	display: inline-flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 5px;
+	min-width: 0;
+}
+.agent-glance-chip {
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+	padding: 2px 9px;
+	border-radius: 999px;
+	background: var(--surface-2);
+	border: 1px solid var(--card-border);
+	color: var(--text);
+	font: 500 12px/1.3 var(--body);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.agent-glance-chev {
+	flex: none;
+	font-size: 16px;
+	line-height: 1;
+	color: var(--muted);
+}
+
+/* Quiet inline Danger footer at the bottom of Overview. */
+.agent-danger-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 14px 4px 4px;
+	border-top: 1px solid var(--rule);
+}
+.agent-danger-copy {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.agent-danger-footer .agent-delete-button {
+	flex: none;
+}
+
+/* Responsive adjustments for phones (matches style.css 640px phone breakpoint). */
+@media (max-width: 640px) {
+	.agent-hero {
+		gap: 12px;
+	}
+	.agent-form .agent-tile.agent-tile-hero {
+		width: 48px;
+		height: 48px;
+		min-height: 48px;
+		border-radius: 12px;
+		font-size: 20px;
+	}
+	.agent-form .agent-tile.agent-tile-hero[data-emoji] {
+		font-size: 26px;
+	}
+	.agent-glance-row {
+		flex-wrap: wrap;
+		gap: 8px 12px;
+	}
+	.agent-glance-val {
+		max-width: 100%;
+		margin-left: auto;
+	}
+	.agent-danger-footer {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 10px;
+	}
+}
+@media (pointer: coarse) {
+	.agent-tab-link,
+	.agent-metric-edit,
+	.agent-form input[type="text"].agent-hero-name {
+		min-height: 44px;
+	}
+	.agent-glance-row {
+		min-height: 52px;
+	}
+}

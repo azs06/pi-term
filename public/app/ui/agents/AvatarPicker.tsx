@@ -1,8 +1,9 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AGENT_COLOR_NAMES, AGENT_COLORS, avatarKind, avatarText, emojiAvatar } from "../../state.js";
 import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, type FaceExpression, type FaceId, faceLabel, faceOf } from "../common/faces.ts";
-import { Avatar, FaceArt, StatusDot } from "../common/Icon.tsx";
+import { Avatar, FaceArt, Icon, StatusDot } from "../common/Icon.tsx";
 import { pausedMeans } from "../common/dots.ts";
+import { PENCIL_ICON } from "./agents.ts";
 import { AVATAR_EMOJI } from "./emoji.ts";
 import { useMainName } from "./main.ts";
 
@@ -20,7 +21,7 @@ type Kind = "faces" | "letter" | "emoji";
  * compare, and closes on Done, Escape or a click outside it, the focus back on the tile. `colors`: the letter's colours
  * are offered (an agent's; Main's tile has none). `main`: Main's own (it is never paused: no Paused preview).
  */
-export function AvatarPicker({ tile, colors, main = false, error, open, onOpen, onPick }: { tile: TileFields; colors: boolean; main?: boolean; error?: string; open: boolean; onOpen: (open: boolean) => void; onPick: (pick: TilePick) => void }) {
+export function AvatarPicker({ tile, colors, main = false, hero = false, error, open, onOpen, onPick }: { tile: TileFields; colors: boolean; main?: boolean; hero?: boolean; error?: string; open: boolean; onOpen: (open: boolean) => void; onPick: (pick: TilePick) => void }) {
 	const name = tile.name.trim() || (main ? "Main" : "this agent");
 	const button = useRef<HTMLButtonElement>(null);
 	const pop = useRef<HTMLDivElement>(null);
@@ -62,14 +63,19 @@ export function AvatarPicker({ tile, colors, main = false, error, open, onOpen, 
 			<button
 				type="button"
 				ref={button}
-				className="avatar-button"
+				className={hero ? "avatar-button avatar-button-hero" : "avatar-button"}
 				aria-label={`Change ${name}'s face`}
 				aria-haspopup="dialog"
 				aria-expanded={open}
 				data-invalid={error ? "" : undefined}
 				onClick={() => onOpen(!open)}
 			>
-				<Avatar agent={tile} className="agent-avatar agent-tile" />
+				<Avatar agent={tile} className={hero ? "agent-avatar agent-tile agent-tile-hero" : "agent-avatar agent-tile"} />
+				{hero && (
+					<span className="avatar-edit-badge" aria-hidden="true">
+						<Icon path={PENCIL_ICON} size={11} />
+					</span>
+				)}
 			</button>
 			{open && (
 				<>
