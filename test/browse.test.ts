@@ -30,6 +30,11 @@ const env = {
 
 it("starts at the agent's folders, the workspace first", async () => {
 	expect(await browse(env, hello, "mac", null, false)).toEqual({ machine: "mac", roots: [{ path: "/Users/me/workspace", access: "read-write", note: "your workspace" }, { path: "/Users/me/code", access: "read" }] });
+	const tildeHello: RunnerHello = { ...hello, access: { folders: [{ path: "~/code/pi-term", access: "read" }] } };
+	expect(await browse(env, tildeHello, "mac", null, false)).toEqual({
+		machine: "mac",
+		roots: [{ path: "~/code/pi-term", resolvedPath: "/Users/me/code/pi-term", access: "read" }],
+	});
 	await expect(browse(undefined, undefined, "mac", null, false)).rejects.toBeInstanceOf(BrowseError);
 });
 

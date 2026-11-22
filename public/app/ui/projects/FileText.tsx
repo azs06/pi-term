@@ -1,10 +1,11 @@
 /*
  * A text file, read: Markdown drawn as the chat draws a reply (lib/markdown.ts: marked, then the sanitizer), CSV and TSV
- * as a table, code/plain text with Shiki syntax highlighting and line numbers. Markdown and tables have a Source view too.
+ * as a table, code/plain text with Shiki syntax highlighting and line numbers (falling back to a single <pre> above
+ * CODE_TABLE_LINE_LIMIT so huge newline-heavy files stay fast). Markdown and tables have a Source view too.
  * Both Viewer.tsx and FilesPanel.tsx show files this way.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { HIGHLIGHT_LIMIT, highlightable, type Run, toRuns } from "../../lib/code-blocks.ts";
+import { highlightable, type Run, toRuns } from "../../lib/code-blocks.ts";
 import { delimiterFor, numericColumns, parseCsv, type Table } from "../../lib/csv.ts";
 import { markdown } from "../../lib/markdown.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
@@ -15,8 +16,11 @@ import { textMode } from "./viewing.ts";
 /** The rows a table shows, past its header: enough to read, few enough to draw at once. */
 export const TABLE_ROWS = 500;
 
-/** Files up to 60 KB get syntax highlighting; larger files render immediately as plain lines with line numbers. */
-const FILE_HIGHLIGHT_LIMIT = Math.max(HIGHLIGHT_LIMIT, 60_000);
+/**
+ * Maximum lines drawn as a line-numbered table; longer files render in a single <pre> so 512 KB newline-heavy files
+ * never create tens of thousands of DOM rows.
+ */
+export const CODE_TABLE_LINE_LIMIT = 2000;
 
 type Highlighter = typeof import("../transcript/highlight.ts");
 let highlighterPromise: Promise<Highlighter> | undefined;
@@ -27,7 +31,7 @@ export function FileText({
 	source: controlledSource,
 	onSourceChange,
 	hideBar = false,
-	wrap = false,
+	wrap = true,
 }: {
 	name: string;
 	text: string;
@@ -36,7 +40,7 @@ export function FileText({
 	onSourceChange?: (source: boolean) => void;
 	/** Hide the internal Markdown/Table bar when the parent header already renders the toggle. */
 	hideBar?: boolean;
-	/** Wrap long lines in code/source views. */
+	/** Wrap long lines in code/source views (defaults to true so Viewer keeps wrapping on phones). */
 	wrap?: boolean;
 }) {
 	const mode = textMode(name);
@@ -81,26 +85,23 @@ export function csvSummary(name: string, text: string): string {
 
 /**
  * Code and plain text with line numbers and lazy Shiki syntax highlighting (reusing PiTerm's --code-token-* palette).
+ * Falls back to a single <pre> above CODE_TABLE_LINE_LIMIT lines so large files stay responsive.
  */
 function CodeView({ name, text, wrap }: { name: string; text: string; wrap: boolean }) {
 	const info = codeLanguage(name);
 	const lang = info?.lang ?? "";
-	const rawLines = useMemo(() => {
-		if (text.length === 0) return [];
-		const trimmed = text.endsWith("\n") ? text.slice(0, -1) : text;
-		return trimmed.split("\n");
-	}, [text]);
+	const trimmed = useMemo(() => (text.endsWith("\n") ? text.slice(0, -1) : text), [text]);
+	const rawLines = useMemo(() => (text.length === 0 ? [] : trimmed.split("\n")), [text.length, trimmed]);
+	const tooManyLines = rawLines.length > CODE_TABLE_LINE_LIMIT;
 	const [runs, setRuns] = useState<Run[][] | undefined>(undefined);
 
 	useEffect(() => {
 		setRuns(undefined);
-		const source = text.endsWith("\n") ? text.slice(0, -1) : text;
-		if (!lang || lang === "text" || lang === "csv" || lang === "tsv" || source.length === 0 || source.length > FILE_HIGHLIGHT_LIMIT) return;
-		if (!highlightable(lang, source.slice(0, HIGHLIGHT_LIMIT))) return;
+		if (tooManyLines || !lang || lang === "text" || lang === "csv" || lang === "tsv" || !highlightable(lang, trimmed)) return;
 		let cancelled = false;
 		const load = (highlighterPromise ??= import("../transcript/highlight.ts"));
 		void load
-			.then((mod) => mod.tokenize(source, lang))
+			.then((mod) => mod.tokenize(trimmed, lang))
 			.then((tokens) => {
 				if (!cancelled) setRuns(toRuns(tokens));
 			})
@@ -110,9 +111,12 @@ function CodeView({ name, text, wrap }: { name: string; text: string; wrap: bool
 		return () => {
 			cancelled = true;
 		};
-	}, [lang, text]);
+	}, [lang, trimmed, tooManyLines]);
 
 	if (rawLines.length === 0) return <p className="file-note files-empty-text">This file is empty.</p>;
+	if (tooManyLines) {
+		return <pre className={wrap ? "file-source is-wrap" : "file-source"}>{text}</pre>;
+	}
 
 	return (
 		<div className="file-code-wrap">

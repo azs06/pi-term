@@ -2,12 +2,15 @@
  * #files: unified split-pane read-only file browser for the connected machine's accessible folders.
  * - Landing auto-expands and selects the first root so the right pane opens directly to a Directory Table + inline
  *   README preview (zero empty "Pick a file" void).
- * - Clicking a file switches to the syntax-highlighted code / rendered Markdown / CSV table / inline media viewer.
+ * - Clicking a folder's chevron expands/collapses it in the tree; clicking a folder's name opens its Directory + README
+ *   view (including on phones, with `‹ Folders` back). Clicking a file switches to the reader.
  * - Offline, empty-roots, and loading states render in a compact centered card instead of a sprawling blank panel.
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
+import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { toast } from "../../lib/toast.ts";
 import { sizeLabel } from "../../state.js";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { FOLDER_ICON, Icon } from "../common/Icon.tsx";
@@ -21,11 +24,16 @@ import {
 	type BrowseRoot,
 	codeLanguage,
 	countLines,
+	hasLoadedDescendantMatch,
 	matchesFileFilter,
+	mediaKind,
 	owningRoot,
 	parentDirOf,
+	relativeToRoot,
 	rootDisplayName,
+	rootKey,
 	splitBreadcrumbs,
+	subtreeMatches,
 	trimSlash,
 } from "./files.ts";
 import { csvSummary, FileText, RenderedMarkdown } from "./FileText.tsx";
@@ -54,15 +62,16 @@ const SEARCH_ICON = "M13.5 13.5L17 17M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-1
 const WRAP_ICON = "M3.5 5.5h13M3.5 10h10a2.75 2.75 0 0 1 0 5.5h-3M12 13.5l-2 2 2 2M3.5 15.5h3";
 const DEVICE_ICON = "M3 5.5A1.5 1.5 0 0 1 4.5 4h11A1.5 1.5 0 0 1 17 5.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 12.5ZM2 16h16";
 const EXTERNAL_ICON = "M11 4.5h4.5V9M15.5 4.5l-6 6M14 11.5v3a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 4 14.5v-7A1.5 1.5 0 0 1 5.5 6h3";
-const MEDIA_RE = /\.(png|jpe?g|gif|webp|avif|svg|mp4|m4v|webm|mov|mp3|m4a|aac|wav|ogg|flac)$/i;
 
 /** #files: the agent's folders and a file/directory viewer. */
 export function FilesPanel() {
 	const tab = useTab();
 	const state = useStore(files);
-	const { status, error, machine, roots, listed, view, expanded, dirs, selection, path, facts, body, readme, filter } = state;
+	const { status, error, refreshError, machine, roots, listed, view, expanded, dirs, selection, path, facts, body, readme, filter } = state;
 	const mac = useApp((s) => (!s.session.connected ? "unknown" : s.conv.runners.find((runner) => runner.runnerId === "mac")?.online ? "online" : "offline"));
 	const shown = tab === "files";
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	const wideBar = useMediaQuery(MEDIA.wide);
 	const filterRef = useRef<HTMLInputElement>(null);
 
 	// Listed afresh each time Files opens: the agent may have written files since, and open folders reopen as they were.
@@ -79,11 +88,13 @@ export function FilesPanel() {
 		if (shown) void loadTree();
 	}, [mac, shown]);
 
-	// "/" focuses the tree filter when Files is visible and focus is not in an input.
+	// "/" focuses the tree filter when Files is visible, no modal dialog is open, and the tree rail is visible.
 	useEffect(() => {
 		if (!shown || !listed) return;
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+			if (!twoPanes && view === "file") return;
+			if (document.querySelector("dialog[open]")) return;
 			const target = event.target as HTMLElement | null;
 			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
 			event.preventDefault();
@@ -92,26 +103,47 @@ export function FilesPanel() {
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [shown, listed]);
+	}, [shown, listed, twoPanes, view]);
 
 	const activeRoot = useMemo(() => {
 		if (selection) return owningRoot(selection.path, roots) ?? roots[0];
 		return roots[0];
 	}, [selection, roots]);
 
-	const badge = machine ? (
-		<span id="tree-machine" className="files-machine-badge is-live">
-			<span className="files-machine-dot" aria-hidden="true" />
-			<span>{machine}</span>
-		</span>
-	) : status === "error" ? (
-		<span id="tree-machine" className="files-machine-badge is-off">
-			<span className="files-machine-dot" aria-hidden="true" />
-			<span>Offline</span>
-		</span>
-	) : undefined;
+	const visibleRoots = useMemo(() => {
+		const q = filter.trim();
+		if (!q) return roots;
+		return roots.filter((root) => subtreeMatches(rootKey(root), rootDisplayName(root, roots), root, dirs, q));
+	}, [roots, dirs, filter]);
+
+	const badge =
+		refreshError || status === "error" ? (
+			<span id="tree-machine" className="files-machine-badge is-off">
+				<span className="files-machine-dot" aria-hidden="true" />
+				<span>{machine ? `${machine} · offline` : "Offline"}</span>
+			</span>
+		) : machine ? (
+			<span id="tree-machine" className="files-machine-badge is-live">
+				<span className="files-machine-dot" aria-hidden="true" />
+				<span>{machine}</span>
+			</span>
+		) : undefined;
 
 	const alone = !listed;
+
+	// ArrowUp / ArrowDown move cleanly across item buttons in the folder list.
+	const onTreeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+		const listEl = treeList.current;
+		if (!listEl) return;
+		const items = Array.from(listEl.querySelectorAll<HTMLButtonElement>(".files-node-btn"));
+		if (!items.length) return;
+		const current = document.activeElement instanceof HTMLElement ? document.activeElement.closest(".files-node")?.querySelector<HTMLButtonElement>(".files-node-btn") : null;
+		const idx = current ? items.indexOf(current) : -1;
+		event.preventDefault();
+		const nextIdx = event.key === "ArrowDown" ? (idx < items.length - 1 ? idx + 1 : 0) : idx > 0 ? idx - 1 : items.length - 1;
+		items[nextIdx]?.focus();
+	};
 
 	return (
 		<section id="files" className="files-panel" aria-label="Files" data-view={view} data-alone={alone ? "" : undefined} hidden={!shown}>
@@ -120,9 +152,18 @@ export function FilesPanel() {
 				<AloneState status={status} machine={machine} error={error} />
 			) : (
 				<div className="files-shell-wrap">
+					{refreshError && (
+						<div className="files-refresh-notice" role="status">
+							<span>Could not refresh folders: {refreshError}. Showing last loaded view.</span>
+							<button type="button" className="action-pill" onClick={() => void loadTree()}>
+								Retry
+							</button>
+						</div>
+					)}
 					<div className="files-shell">
-						<aside className="files-rail" aria-label="Folders">
+						<aside className="files-rail" aria-label="File explorer">
 							<div className="files-rail-top">
+								{!wideBar && badge && <div className="files-mobile-machine">{badge}</div>}
 								<div className="files-search">
 									<Icon path={SEARCH_ICON} className="icon files-search-icon" />
 									<label className="visually-hidden" htmlFor="files-filter">
@@ -153,8 +194,7 @@ export function FilesPanel() {
 							<div
 								id="tree"
 								className="files-rail-scroll"
-								role="region"
-								aria-label="Folders"
+								onKeyDown={onTreeKeyDown}
 								ref={(el) => {
 									treeList.current = el;
 								}}
@@ -163,11 +203,20 @@ export function FilesPanel() {
 									<span>Folders</span>
 									<span>{roots.length}</span>
 								</div>
-								<ul className="files-tree-list" role="tree" aria-label="Accessible folders">
-									{roots.map((root) => (
-										<RootNode key={root.path} root={root} roots={roots} expanded={expanded} dirs={dirs} selection={selection} filter={filter} />
-									))}
-								</ul>
+								{visibleRoots.length === 0 && filter.trim() ? (
+									<div className="files-filter-empty">
+										<p>No loaded files match “{filter.trim()}”.</p>
+										<button type="button" className="text-button" onClick={() => setFilter("")}>
+											Clear filter
+										</button>
+									</div>
+								) : (
+									<ul className="files-tree-list">
+										{visibleRoots.map((root) => (
+											<RootNode key={rootKey(root)} root={root} roots={roots} expanded={expanded} dirs={dirs} selection={selection} filter={filter} twoPanes={twoPanes} />
+										))}
+									</ul>
+								)}
 							</div>
 
 							{activeRoot && (
@@ -230,7 +279,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 					</div>
 					<h2 className="files-alone-title">No folders shared yet</h2>
 					<p className="files-alone-copy">Add one or more directories to your runner's folder access list to browse them here.</p>
-					<code className="files-alone-code">~/.piterm/runner.json → access.folders</code>
+					<code className="files-alone-code">~/.config/pi-term/access.jsonc → folders</code>
 					<div className="files-alone-actions">
 						<button type="button" className="action-pill" onClick={() => void loadTree()}>
 							Refresh
@@ -268,15 +317,6 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 
 /* ---------- Left Tree Rail ---------- */
 
-/** Whether a directory or any of its loaded descendants matches `filter`. */
-function subtreeMatches(path: string, name: string, dirs: Record<string, DirState>, filter: string): boolean {
-	if (!filter.trim()) return true;
-	if (matchesFileFilter(name, path, filter)) return true;
-	const dir = dirs[trimSlash(path)];
-	if (!dir) return false;
-	return dir.entries.some((entry) => (entry.kind === "directory" ? subtreeMatches(entry.path, entry.name, dirs, filter) : matchesFileFilter(entry.name, entry.path, filter)));
-}
-
 function RootNode({
 	root,
 	roots,
@@ -284,6 +324,7 @@ function RootNode({
 	dirs,
 	selection,
 	filter,
+	twoPanes,
 }: {
 	root: BrowseRoot;
 	roots: readonly BrowseRoot[];
@@ -291,21 +332,25 @@ function RootNode({
 	dirs: Record<string, DirState>;
 	selection?: { kind: "dir" | "file"; path: string };
 	filter: string;
+	twoPanes: boolean;
 }) {
+	const key = rootKey(root);
 	const name = rootDisplayName(root, roots);
-	const isOpen = Boolean(expanded[root.path]) || Boolean(filter.trim());
-	const isSelected = selection?.kind === "dir" && trimSlash(selection.path) === root.path;
-	if (filter.trim() && !subtreeMatches(root.path, name, dirs, filter)) return null;
+	const query = filter.trim();
+	const autoOpenForMatch = query !== "" && hasLoadedDescendantMatch(key, root, dirs, query);
+	const isOpen = Boolean(expanded[key]) || autoOpenForMatch;
+	const isSelected = selection?.kind === "dir" && trimSlash(selection.path) === key;
 	return (
-		<li role="treeitem" aria-expanded={isOpen} aria-selected={isSelected}>
-			<div className={isSelected ? "files-node is-dir is-active" : "files-node is-dir"} data-depth="0">
+		<li>
+			<div className={isSelected ? "files-node is-dir is-active" : "files-node is-dir"}>
 				<button
 					type="button"
 					className="files-node-chev"
+					aria-expanded={isOpen}
 					aria-label={isOpen ? `Collapse ${name}` : `Expand ${name}`}
 					onClick={(event) => {
 						event.stopPropagation();
-						toggleFolder(root.path);
+						toggleFolder(key);
 					}}
 				>
 					<Icon path={isOpen ? CHEVRON_DOWN : CHEVRON_RIGHT} />
@@ -314,65 +359,85 @@ function RootNode({
 					type="button"
 					className="files-node-btn"
 					aria-current={isSelected ? "true" : undefined}
-					onClick={() => openFolder(root.path)}
+					onClick={() => openFolder(key, { switchPhoneView: !twoPanes, focusHeader: !twoPanes })}
 				>
 					<Icon path={FOLDER_ICON} className="icon files-node-icon" />
 					<span className="files-node-name">{name}</span>
 				</button>
 			</div>
-			{isOpen && <DirChildren dirPath={root.path} depth={1} expanded={expanded} dirs={dirs} selection={selection} filter={filter} />}
+			{isOpen && <DirChildren dirPath={key} root={root} depth={1} expanded={expanded} dirs={dirs} selection={selection} filter={filter} twoPanes={twoPanes} />}
 		</li>
 	);
 }
 
 function DirChildren({
 	dirPath,
+	root,
 	depth,
 	expanded,
 	dirs,
 	selection,
 	filter,
+	twoPanes,
 }: {
 	dirPath: string;
+	root: BrowseRoot;
 	depth: number;
 	expanded: Record<string, true>;
 	dirs: Record<string, DirState>;
 	selection?: { kind: "dir" | "file"; path: string };
 	filter: string;
+	twoPanes: boolean;
 }) {
 	const dir = dirs[trimSlash(dirPath)];
-	if (!dir || (dir.status === "loading" && dir.entries.length === 0)) {
-		return <p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>Loading…</p>;
+	if (!dir) return null;
+	if (dir.status === "loading" && dir.entries.length === 0) {
+		return (
+			<p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>
+				Loading…
+			</p>
+		);
 	}
 	if (dir.status === "error" && dir.entries.length === 0) {
-		return <p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>Can't open: {dir.error}</p>;
+		return (
+			<p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>
+				Can't open: {dir.error}
+			</p>
+		);
 	}
 	const query = filter.trim();
 	const visible = query
-		? dir.entries.filter((entry) => (entry.kind === "directory" ? subtreeMatches(entry.path, entry.name, dirs, query) : matchesFileFilter(entry.name, entry.path, query)))
+		? dir.entries.filter((entry) =>
+				entry.kind === "directory"
+					? subtreeMatches(entry.path, entry.name, root, dirs, query)
+					: matchesFileFilter(entry.name, relativeToRoot(entry.path, root), query),
+			)
 		: dir.entries;
 
 	if (visible.length === 0) {
 		if (query) return null;
-		return <p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>Empty folder</p>;
+		return (
+			<p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>
+				Empty folder
+			</p>
+		);
 	}
 
 	return (
-		<ul className="files-tree-list files-tree-children" role="group">
+		<ul className="files-tree-list files-tree-children">
 			{visible.map((entry) => {
 				const entryPath = trimSlash(entry.path);
 				if (entry.kind === "directory") {
-					const isOpen = Boolean(expanded[entryPath]) || Boolean(query);
+					const autoOpenForMatch = query !== "" && hasLoadedDescendantMatch(entryPath, root, dirs, query);
+					const isOpen = Boolean(expanded[entryPath]) || autoOpenForMatch;
 					const isSelected = selection?.kind === "dir" && trimSlash(selection.path) === entryPath;
 					return (
-						<li key={entryPath} role="treeitem" aria-expanded={isOpen} aria-selected={isSelected}>
-							<div
-								className={isSelected ? "files-node is-dir is-active" : "files-node is-dir"}
-								style={{ paddingLeft: `${depth * 14 + 6}px` }}
-							>
+						<li key={entryPath}>
+							<div className={isSelected ? "files-node is-dir is-active" : "files-node is-dir"} style={{ paddingLeft: `${depth * 14 + 6}px` }}>
 								<button
 									type="button"
 									className="files-node-chev"
+									aria-expanded={isOpen}
 									aria-label={isOpen ? `Collapse ${entry.name}` : `Expand ${entry.name}`}
 									onClick={(event) => {
 										event.stopPropagation();
@@ -385,29 +450,26 @@ function DirChildren({
 									type="button"
 									className="files-node-btn"
 									aria-current={isSelected ? "true" : undefined}
-									onClick={() => openFolder(entryPath)}
+									onClick={() => openFolder(entryPath, { switchPhoneView: !twoPanes, focusHeader: !twoPanes })}
 								>
 									<Icon path={FOLDER_ICON} className="icon files-node-icon" />
 									<span className="files-node-name">{entry.name}</span>
 								</button>
 							</div>
-							{isOpen && <DirChildren dirPath={entryPath} depth={depth + 1} expanded={expanded} dirs={dirs} selection={selection} filter={filter} />}
+							{isOpen && <DirChildren dirPath={entryPath} root={root} depth={depth + 1} expanded={expanded} dirs={dirs} selection={selection} filter={filter} twoPanes={twoPanes} />}
 						</li>
 					);
 				}
 				const isSelected = selection?.kind === "file" && trimSlash(selection.path) === entryPath;
-				const isMedia = MEDIA_RE.test(entry.name);
+				const isMedia = mediaKind(entry.name) !== undefined;
 				return (
-					<li key={entryPath} role="treeitem" aria-selected={isSelected}>
-						<div
-							className={isSelected ? "files-node is-file is-active" : "files-node is-file"}
-							style={{ paddingLeft: `${depth * 14 + 24}px` }}
-						>
+					<li key={entryPath}>
+						<div className={isSelected ? "files-node is-file is-active" : "files-node is-file"} style={{ paddingLeft: `${depth * 14 + 24}px` }}>
 							<button
 								type="button"
 								className="files-node-btn"
 								aria-current={isSelected ? "true" : undefined}
-								onClick={() => void openFile(entryPath, { size: entry.size, modified: entry.mtimeMs })}
+								onClick={() => void openFile(entryPath, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: !twoPanes })}
 							>
 								<Icon path={isMedia ? IMAGE_ICON : FILE_ICON} className="icon files-node-icon" />
 								<span className="files-node-name">{entry.name}</span>
@@ -416,7 +478,11 @@ function DirChildren({
 					</li>
 				);
 			})}
-			{dir.more && !query && <li className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 24}px` }}>… more not shown</li>}
+			{dir.more && !query && (
+				<li className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 24}px` }}>
+					… more not shown
+				</li>
+			)}
 		</ul>
 	);
 }
@@ -440,7 +506,7 @@ function DirectoryView({
 	const folderCount = entries.filter((e) => e.kind === "directory").length;
 	const fileCount = entries.length - folderCount;
 	const countSummary =
-		dir?.status === "loading" && entries.length === 0
+		!dir || (dir.status === "loading" && entries.length === 0)
 			? "Loading…"
 			: entries.length === 0
 				? "0 items"
@@ -459,22 +525,36 @@ function DirectoryView({
 						<button type="button" id="files-back" className="ghost files-back" onClick={backToFolders}>
 							Folders
 						</button>
-						<nav className="files-crumbs" aria-label="Folder path">
+						<nav
+							id="files-path"
+							className="files-crumbs"
+							aria-label="Folder path"
+							tabIndex={-1}
+							ref={(el) => {
+								filesPath.current = el;
+							}}
+						>
 							{crumbs.segments.length === 1 && crumbs.parentDisplay && (
 								<>
 									<span className="files-crumb-dim">{crumbs.parentDisplay}</span>
-									<span className="files-crumb-sep" aria-hidden="true">/</span>
+									<span className="files-crumb-sep" aria-hidden="true">
+										/
+									</span>
 								</>
 							)}
 							{crumbs.segments.map((seg, i) => {
 								const last = i === crumbs.segments.length - 1;
 								return (
 									<Fragment key={seg.path}>
-										{i > 0 && <span className="files-crumb-sep" aria-hidden="true">/</span>}
+										{i > 0 && (
+											<span className="files-crumb-sep" aria-hidden="true">
+												/
+											</span>
+										)}
 										{last ? (
 											<span className="files-crumb-leaf">{seg.label}</span>
 										) : (
-											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path)}>
+											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path, { focusHeader: true })}>
 												{seg.label}
 											</button>
 										)}
@@ -485,11 +565,11 @@ function DirectoryView({
 					</div>
 					<div className="files-view-actions">
 						{parent && (
-							<button type="button" className="action-pill" onClick={() => openFolder(parent)}>
+							<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
 								‹ Up
 							</button>
 						)}
-						<CopyButton text={path} label="Copy path" />
+						<CopyButton text={crumbs.root && trimSlash(path) === rootKey(crumbs.root) ? crumbs.root.path : path} label="Copy path" />
 					</div>
 				</div>
 				<p className="files-facts">
@@ -513,7 +593,7 @@ function DirectoryView({
 						<p className="files-alone-copy">{dir.error}</p>
 						<div className="files-alone-actions">
 							{parent && (
-								<button type="button" className="action-pill" onClick={() => openFolder(parent)}>
+								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
 									Back to parent
 								</button>
 							)}
@@ -533,7 +613,7 @@ function DirectoryView({
 						</p>
 						<div className="files-alone-actions">
 							{parent && (
-								<button type="button" className="action-pill" onClick={() => openFolder(parent)}>
+								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
 									Back to {crumbs.segments.at(-2)?.label ?? "parent"}
 								</button>
 							)}
@@ -571,7 +651,7 @@ function DirectoryView({
 									<button
 										type="button"
 										className="text-button files-readme-open"
-										onClick={() => void openFile(readme.filePath)}
+										onClick={() => void openFile(readme.filePath, undefined, { focusHeader: true })}
 									>
 										Open full file ›
 									</button>
@@ -590,30 +670,27 @@ function DirectoryView({
 
 function DirRow({ entry }: { entry: BrowseEntry }) {
 	const isDir = entry.kind === "directory";
-	const isMedia = !isDir && MEDIA_RE.test(entry.name);
+	const isMedia = !isDir && mediaKind(entry.name) !== undefined;
 	const modified = entry.mtimeMs !== undefined ? when(entry.mtimeMs) : "—";
 	const size = !isDir && entry.size !== undefined ? sizeLabel(entry.size) : "—";
 	const open = () => {
-		if (isDir) openFolder(entry.path);
-		else void openFile(entry.path, { size: entry.size, modified: entry.mtimeMs });
+		if (isDir) openFolder(entry.path, { focusHeader: true });
+		else void openFile(entry.path, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: true });
 	};
 	return (
-		<tr
-			className="files-dir-row"
-			tabIndex={0}
-			onClick={open}
-			onKeyDown={(event) => {
-				if (event.key === "Enter" || event.key === " ") {
-					event.preventDefault();
-					open();
-				}
-			}}
-		>
+		<tr className="files-dir-row" onClick={open}>
 			<td>
-				<span className={isDir ? "files-dir-name is-dir" : "files-dir-name"}>
+				<button
+					type="button"
+					className={isDir ? "files-dir-btn is-dir" : "files-dir-btn"}
+					onClick={(event) => {
+						event.stopPropagation();
+						open();
+					}}
+				>
 					<Icon path={isDir ? FOLDER_ICON : isMedia ? IMAGE_ICON : FILE_ICON} className="icon files-node-icon" />
 					<span className="files-dir-label">{entry.name}</span>
-				</span>
+				</button>
 			</td>
 			<td className="files-dir-meta">{modified}</td>
 			<td className="num files-dir-size">{size}</td>
@@ -647,8 +724,12 @@ function FileReaderView({
 	};
 
 	const { modified, size } = fileFacts(facts);
-	const lineCount = body.kind === "text" ? countLines(body.text) : undefined;
-	const tableInfo = body.kind === "text" && mode === "table" && !source ? csvSummary(path, body.text) : undefined;
+	const textContent = body.kind === "text" ? body.text : undefined;
+	const lineCount = useMemo(() => (textContent !== undefined ? countLines(textContent) : undefined), [textContent]);
+	const tableInfo = useMemo(
+		() => (textContent !== undefined && mode === "table" && !source ? csvSummary(path, textContent) : undefined),
+		[textContent, mode, source, path],
+	);
 	const typeLabel =
 		body.kind === "media"
 			? (path.split(".").at(-1)?.toUpperCase() ?? body.media.toUpperCase())
@@ -677,11 +758,15 @@ function FileReaderView({
 								const last = i === crumbs.segments.length - 1;
 								return (
 									<Fragment key={seg.path}>
-										{i > 0 && <span className="files-crumb-sep" aria-hidden="true">/</span>}
+										{i > 0 && (
+											<span className="files-crumb-sep" aria-hidden="true">
+												/
+											</span>
+										)}
 										{last ? (
 											<span className="files-crumb-leaf">{seg.label}</span>
 										) : (
-											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path)}>
+											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path, { focusHeader: true })}>
 												{seg.label}
 											</button>
 										)}
@@ -714,7 +799,7 @@ function FileReaderView({
 							</button>
 						)}
 						<CopyButton text={path} label="Copy path" />
-						{body.kind === "text" && <CopyButton text={body.text} label="Copy" icon={COPY} />}
+						{body.kind === "text" && <CopyButton text={body.text} label="Copy file" icon={COPY} />}
 						{body.kind === "media" && (
 							<a className="action-pill" href={`/file?path=${encodeURIComponent(body.path)}`} target="_blank" rel="noopener">
 								<Icon path={EXTERNAL_ICON} />
@@ -798,7 +883,10 @@ function CopyButton({ text, label, icon }: { text: string; label: string; icon?:
 	useEffect(() => () => clearTimeout(timer.current), []);
 	const run = async () => {
 		const ok = await copyToClipboard(text);
-		if (!ok) return;
+		if (!ok) {
+			toast("error", "Could not copy to clipboard.");
+			return;
+		}
 		setCopied(true);
 		clearTimeout(timer.current);
 		timer.current = setTimeout(() => setCopied(false), COPIED_MS);

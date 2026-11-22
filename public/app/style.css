@@ -940,8 +940,38 @@ body[data-tab="agent-page"] {
 	font: var(--type-control);
 	flex: none;
 	min-height: 0;
-	padding: 6px 10px;
+	padding: 8px 12px;
 	border-radius: var(--radius);
+}
+.files-refresh-notice {
+	flex: none;
+	margin: 10px 16px 0;
+	padding: 8px 12px;
+	border-radius: var(--radius);
+	border: 1px solid var(--badge-fail-border);
+	background: var(--badge-fail-bg);
+	color: var(--text);
+	font: var(--type-hint);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+.files-mobile-machine {
+	margin-bottom: 8px;
+}
+.files-filter-empty {
+	padding: 18px 10px;
+	text-align: center;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+}
+.files-filter-empty p {
+	margin: 0;
+	font: var(--type-hint);
+	color: var(--muted);
 }
 .files-back::before {
 	content: "‹ ";
@@ -1080,21 +1110,29 @@ body[data-tab="agent-page"] {
 .files-dir-row {
 	cursor: pointer;
 }
-.files-dir-row:hover td,
-.files-dir-row:focus-visible td {
+.files-dir-row:hover td {
 	background: var(--surface-2);
 }
-.files-dir-row:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: -2px;
-}
-.files-dir-name {
-	display: flex;
+.files-dir-btn {
+	border: 0;
+	padding: 0;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	color: var(--text);
+	text-align: left;
+	cursor: pointer;
+	width: 100%;
+	min-width: 0;
+	border-radius: 5px;
 }
-.files-dir-name.is-dir {
+.files-dir-btn:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+.files-dir-btn.is-dir {
 	font-weight: 500;
 }
 .files-dir-label {
@@ -1311,6 +1349,15 @@ body[data-tab="agent-page"] {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+.files-body .file-source {
+	padding: 14px 18px 24px;
+	white-space: pre;
+	overflow-x: auto;
+}
+.files-body .file-source.is-wrap {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
 .files-empty-text {
 	padding: 20px 24px;
 }
@@ -1318,6 +1365,10 @@ body[data-tab="agent-page"] {
 @media (min-width: 720px) {
 	.files-shell-wrap {
 		padding: 14px 20px 18px;
+		gap: 10px;
+	}
+	.files-refresh-notice {
+		margin: 0;
 	}
 	.files-shell {
 		grid-template-columns: minmax(232px, 276px) minmax(0, 1fr);
@@ -1338,10 +1389,17 @@ body[data-tab="agent-page"] {
 }
 @media (max-width: 719px) {
 	.files-node {
-		min-height: 40px;
+		min-height: 44px;
+	}
+	.files-node-chev {
+		width: 36px;
+		height: 40px;
 	}
 	.files-node-btn {
-		min-height: 40px;
+		min-height: 44px;
+	}
+	.files-rail-foot {
+		padding-bottom: calc(10px + env(safe-area-inset-bottom));
 	}
 	.files-dir-table td {
 		padding-block: 11px;
@@ -7635,47 +7693,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	margin: 8px -8px 0;
 	padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
 	border-top: 1px solid var(--rule);
-}
-
-/* The folder tree (app.js's `folders`): the tree package's rows, in the page's type a little larger than in the repos. */
-.tree {
-	min-width: 0;
-}
-.folders-tree {
-	--trees-font-family-override: var(--body);
-	--trees-font-size-override: 14px;
-	--trees-bg-override: var(--bg);
-}
-
-/* No tree yet (listing, no machine, no folders) and no file picked: an icon over a muted line, centered (Amp). */
-.tree-state,
-.files-pick {
-	display: grid;
-	justify-items: center;
-	gap: 10px;
-	padding: 18vh 16px 0;
-	text-align: center;
-	color: var(--muted);
-}
-.tree-state p,
-.files-pick p {
-	font: var(--type-text);
-	color: var(--muted);
-	margin: 0;
-}
-.tree-state p {
-	max-width: 46ch;
-}
-.tree-state .icon,
-.files-pick .icon {
-	width: 44px;
-	height: 44px;
-	stroke-width: 1.2;
-	opacity: 0.6;
-}
-/* On a phone the picker never shows: the tree is in its place until a file is picked. */
-.files-view:has(.files-pick) .files-view-head {
-	display: none;
 }
 
 /* Sidebar headings trail off into a rule, like the repo rows under them. */

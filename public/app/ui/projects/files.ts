@@ -1,6 +1,7 @@
 /*
- * Pure helpers for the Files browser (FilesPanel.tsx, folders.ts, FileText.tsx): breadcrumb resolution against mounted
- * roots, language & media detection, README lookup, line counts, and tree filtering.
+ * Pure helpers for the Files browser (FilesPanel.tsx, folders.ts, FileText.tsx): canonical root matching (handling
+ * ~/… roots whose entries come back as absolute paths), breadcrumb resolution, language & media detection, README
+ * lookup, line counts, and tree filtering.
  */
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 
@@ -22,27 +23,34 @@ export function trimSlash(path: string): string {
 	return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
+/** Canonical absolute path for a mounted root (falling back to `root.path` when already absolute). */
+export function rootKey(root: BrowseRoot): string {
+	return trimSlash(root.resolvedPath ?? root.path);
+}
+
 /** A root's short display name, disambiguated with "(2)" if two roots share a basename. */
 export function rootDisplayName(root: BrowseRoot, all: readonly BrowseRoot[]): string {
 	const clean = trimSlash(root.path);
-	const base = clean.split("/").at(-1) || clean;
+	const base = clean === "/" ? "/" : clean.split("/").at(-1) || clean;
 	let seen = 0;
 	for (const other of all) {
 		const otherClean = trimSlash(other.path);
-		const otherBase = otherClean.split("/").at(-1) || otherClean;
+		const otherBase = otherClean === "/" ? "/" : otherClean.split("/").at(-1) || otherClean;
 		if (otherBase === base) {
 			seen += 1;
-			if (other.path === root.path) return seen === 1 ? base : `${base} (${seen})`;
+			if (rootKey(other) === rootKey(root) && other.path === root.path) return seen === 1 ? base : `${base} (${seen})`;
 		}
 	}
 	return base;
 }
 
-/** Parent directory of a root path for display (e.g. "~/code/pi-term" -> "~/code"). */
+/** Parent directory of a root path for display (e.g. "~/code/pi-term" -> "~/code", "/" -> ""). */
 export function parentPathDisplay(path: string): string {
 	const clean = trimSlash(path);
+	if (clean === "/") return "";
 	const idx = clean.lastIndexOf("/");
-	if (idx <= 0) return clean.startsWith("/") ? "/" : "";
+	if (idx < 0) return "";
+	if (idx === 0) return "/";
 	return clean.slice(0, idx);
 }
 
@@ -51,17 +59,35 @@ export function accessLabel(access: string): string {
 	return access === "read-write" ? "Read & write" : "Read only";
 }
 
-/** Find the mounted root that owns `path` (longest matching prefix). */
+function prefixMatches(path: string, rootPrefix: string): boolean {
+	if (path === rootPrefix) return true;
+	if (rootPrefix === "/") return path.startsWith("/");
+	return path.startsWith(`${rootPrefix}/`);
+}
+
+/** Find the mounted root that owns `path` (longest matching prefix against canonical or display path). */
 export function owningRoot(path: string, roots: readonly BrowseRoot[]): BrowseRoot | undefined {
 	const clean = trimSlash(path);
 	let best: BrowseRoot | undefined;
+	let bestLen = -1;
 	for (const root of roots) {
-		const rc = trimSlash(root.path);
-		if (clean === rc || clean.startsWith(`${rc}/`) || (rc === "/" && clean.startsWith("/"))) {
-			if (!best || rc.length > trimSlash(best.path).length) best = root;
+		const canonical = rootKey(root);
+		const display = trimSlash(root.path);
+		for (const candidate of canonical === display ? [canonical] : [canonical, display]) {
+			if (prefixMatches(clean, candidate) && candidate.length > bestLen) {
+				best = root;
+				bestLen = candidate.length;
+			}
 		}
 	}
 	return best;
+}
+
+/** Matched prefix of `root` for `clean` (canonical resolved path or raw display path). */
+function matchedRootPrefix(clean: string, root: BrowseRoot): string {
+	const canonical = rootKey(root);
+	if (prefixMatches(clean, canonical)) return canonical;
+	return trimSlash(root.path);
 }
 
 /** Split `path` into clickable breadcrumb segments starting at its owning root. */
@@ -69,16 +95,16 @@ export function splitBreadcrumbs(path: string, roots: readonly BrowseRoot[]): Pa
 	const clean = trimSlash(path);
 	const root = owningRoot(clean, roots);
 	if (!root) {
-		const name = clean.split("/").at(-1) || clean;
+		const name = clean === "/" ? "/" : clean.split("/").at(-1) || clean;
 		return { rootName: name, parentDisplay: parentPathDisplay(clean), segments: [{ label: name, path: clean }], name };
 	}
-	const rc = trimSlash(root.path);
+	const prefix = matchedRootPrefix(clean, root);
 	const rootName = rootDisplayName(root, roots);
-	const parentDisplay = parentPathDisplay(rc);
-	const segments: BreadcrumbSegment[] = [{ label: rootName, path: rc }];
-	if (clean !== rc) {
-		const rel = rc === "/" ? clean.slice(1) : clean.slice(rc.length + 1);
-		let acc = rc === "/" ? "" : rc;
+	const parentDisplay = parentPathDisplay(root.path);
+	const segments: BreadcrumbSegment[] = [{ label: rootName, path: rootKey(root) }];
+	if (clean !== prefix) {
+		const rel = prefix === "/" ? clean.slice(1) : clean.slice(prefix.length + 1);
+		let acc = prefix === "/" ? "" : prefix;
 		for (const part of rel.split("/").filter(Boolean)) {
 			acc = `${acc}/${part}`;
 			segments.push({ label: part, path: acc });
@@ -92,21 +118,29 @@ export function parentDirOf(path: string, roots: readonly BrowseRoot[]): string 
 	const clean = trimSlash(path);
 	const root = owningRoot(clean, roots);
 	if (!root) return undefined;
-	const rc = trimSlash(root.path);
-	if (clean === rc) return undefined;
+	const prefix = matchedRootPrefix(clean, root);
+	if (clean === prefix) return undefined;
 	const idx = clean.lastIndexOf("/");
-	if (idx < rc.length) return rc;
+	if (idx <= prefix.length) return rootKey(root);
 	return clean.slice(0, idx) || "/";
 }
 
-/** Find a README.md / README.markdown entry in a folder's listing, preferring README.md. */
+/** Path relative to its owning root (e.g. "src/browse.ts"), or the entry name if outside any root. */
+export function relativeToRoot(path: string, root: BrowseRoot): string {
+	const clean = trimSlash(path);
+	const prefix = matchedRootPrefix(clean, root);
+	if (clean === prefix) return "";
+	return prefix === "/" ? clean.slice(1) : clean.slice(prefix.length + 1);
+}
+
+/** Find a Markdown README entry (README.md or README.markdown) in a folder's listing, preferring README.md. */
 export function findReadme(entries: readonly BrowseEntry[]): BrowseEntry | undefined {
 	let fallback: BrowseEntry | undefined;
 	for (const entry of entries) {
 		if (entry.kind === "directory") continue;
 		const lower = entry.name.toLowerCase();
 		if (lower === "readme.md") return entry;
-		if (!fallback && (lower === "readme.markdown" || lower === "readme.txt")) fallback = entry;
+		if (!fallback && lower === "readme.markdown") fallback = entry;
 	}
 	return fallback;
 }
@@ -191,9 +225,42 @@ export function codeLanguage(name: string): { lang: string; label: string } | un
 	return CODE_LANGUAGES[base.slice(dot + 1)];
 }
 
-/** Case-insensitive match against a file/folder name or path. */
-export function matchesFileFilter(name: string, path: string, query: string): boolean {
+/** Case-insensitive match against an entry's name or root-relative path (never against machine ancestor paths). */
+export function matchesFileFilter(name: string, relativePath: string, query: string): boolean {
 	const q = query.trim().toLowerCase();
 	if (!q) return true;
-	return name.toLowerCase().includes(q) || path.toLowerCase().includes(q);
+	return name.toLowerCase().includes(q) || relativePath.toLowerCase().includes(q);
+}
+
+/** Whether any already-loaded descendant inside `dirPath` matches `query` (never implies an unloaded folder is loading). */
+export function hasLoadedDescendantMatch(
+	dirPath: string,
+	root: BrowseRoot,
+	dirs: Record<string, { entries: readonly BrowseEntry[] }>,
+	query: string,
+): boolean {
+	const q = query.trim();
+	if (!q) return false;
+	const dir = dirs[trimSlash(dirPath)];
+	if (!dir) return false;
+	return dir.entries.some((entry) => {
+		const rel = relativeToRoot(entry.path, root);
+		if (matchesFileFilter(entry.name, rel, q)) return true;
+		return entry.kind === "directory" && hasLoadedDescendantMatch(entry.path, root, dirs, q);
+	});
+}
+
+/** Whether a folder node itself matches `query` or has a loaded matching descendant. */
+export function subtreeMatches(
+	dirPath: string,
+	name: string,
+	root: BrowseRoot,
+	dirs: Record<string, { entries: readonly BrowseEntry[] }>,
+	query: string,
+): boolean {
+	const q = query.trim();
+	if (!q) return true;
+	const rel = relativeToRoot(dirPath, root);
+	if (matchesFileFilter(name, rel, q)) return true;
+	return hasLoadedDescendantMatch(dirPath, root, dirs, q);
 }

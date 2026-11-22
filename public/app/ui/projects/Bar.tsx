@@ -99,7 +99,7 @@ export function TreeRefresh() {
 			id="tree-refresh"
 			className="icon-button tree-refresh"
 			aria-label="Refresh folders"
-			title="Reload the folders"
+			title="Refresh folders"
 			ref={(el) => {
 				refreshButton.current = el;
 			}}
