@@ -8442,6 +8442,7 @@ a.side-row > * {
 	place-items: center;
 	min-width: 40px;
 	min-height: 40px;
+	padding: 0;
 	color: var(--muted);
 	background: transparent;
 	border: 0;
