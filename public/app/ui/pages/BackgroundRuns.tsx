@@ -42,6 +42,7 @@ function openRunFlyout(run: Run, now: number, at: Rect): void {
 			</button>
 		</div>,
 		at,
+		{ closeOnMove: true },
 	);
 }
 

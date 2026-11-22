@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { useApp, useConv } from "../../store/hooks.ts";
+import type { Runner } from "../../store/types.ts";
 import { Icon } from "../common/Icon.tsx";
 import { closeMenu, openMenu, type Rect } from "../common/Menu.tsx";
 
@@ -9,7 +10,7 @@ const DEVICE_ICONS: Record<string, string> = {
 	cloud: "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z",
 };
 
-type DeviceEntry = {
+export type DeviceEntry = {
 	id: string;
 	name: string;
 	hostname?: string;
@@ -17,8 +18,30 @@ type DeviceEntry = {
 	label: string;
 };
 
-function openDevicesMenu(devices: readonly DeviceEntry[], at: Rect): void {
-	openMenu(
+/** Derive each machine's display state from the live runners list and socket connection. */
+export function deriveDevices(runners: readonly Runner[], connected: boolean): DeviceEntry[] {
+	const mac = runners.find((runner) => runner.runnerId === "mac");
+	const others = runners.filter((runner) => runner.runnerId !== "mac");
+	const raw = [{ runner: mac, id: "mac", name: "Mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId, name: runner.runnerId === "cloud" ? "Cloud" : runner.hostname }))];
+	return raw.map(({ runner, id, name }) => ({
+		id,
+		name,
+		hostname: runner?.hostname,
+		state: !connected ? "unknown" : runner?.online ? "online" : "offline",
+		label: !connected ? "checking" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep",
+	}));
+}
+
+function useDevices(): DeviceEntry[] {
+	const runners = useConv((c) => c.runners);
+	const connected = useApp((s) => s.session.connected);
+	return deriveDevices(runners, connected);
+}
+
+/** Subscribed flyout content so live connection/runner changes update while the popover is open. */
+function DevicesMenu() {
+	const devices = useDevices();
+	return (
 		<div className="sidebar-flyout" role="presentation">
 			<div className="sidebar-flyout-head">Devices</div>
 			{devices.map((device) => (
@@ -34,29 +57,22 @@ function openDevicesMenu(devices: readonly DeviceEntry[], at: Rect): void {
 					</span>
 				</button>
 			))}
-		</div>,
-		at,
+		</div>
 	);
+}
+
+function openDevicesMenu(at: Rect): void {
+	openMenu(<DevicesMenu />, at, { closeOnMove: true });
 }
 
 /**
  * #devices: docked in the sidebar footer alongside Settings. Shows one live status dot per device (Mac, Cloud, etc.)
- * and opens a crisp popover with every device's full state on click, so multiple devices stay readable in both the
- * expanded sidebar and the 56px icon rail.
+ * and opens a live-subscribed popover with every device's full state on click, so multiple devices stay readable in
+ * both the expanded sidebar and the 56px icon rail.
  */
 export const Devices = memo(function Devices() {
-	const runners = useConv((c) => c.runners);
+	const devices = useDevices();
 	const connected = useApp((s) => s.session.connected);
-	const mac = runners.find((runner) => runner.runnerId === "mac");
-	const others = runners.filter((runner) => runner.runnerId !== "mac");
-	const raw = [{ runner: mac, id: "mac", name: "Mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId, name: runner.runnerId === "cloud" ? "Cloud" : runner.hostname }))];
-	const devices: DeviceEntry[] = raw.map(({ runner, id, name }) => ({
-		id,
-		name,
-		hostname: runner?.hostname,
-		state: !connected ? "unknown" : runner?.online ? "online" : "offline",
-		label: !connected ? "checking" : runner?.online ? "online" : id === "cloud" ? "stopped" : "asleep",
-	}));
 	const primary = devices[0]!;
 	const summary = devices.map((d) => `${d.name} ${d.label}`).join(" · ");
 	const onlineCount = devices.filter((d) => d.state === "online").length;
@@ -72,7 +88,7 @@ export const Devices = memo(function Devices() {
 			title={summary}
 			data-tip={devices.length === 1 ? primary.name : "Devices"}
 			data-tip-sub={devices.length === 1 ? primary.label : summary}
-			onClick={(event) => openDevicesMenu(devices, event.currentTarget.getBoundingClientRect())}
+			onClick={(event) => openDevicesMenu(event.currentTarget.getBoundingClientRect())}
 		>
 			<span className="devices-pill-icon" aria-hidden="true">
 				<Icon path={DEVICE_ICONS.mac} />

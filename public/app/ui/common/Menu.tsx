@@ -18,17 +18,24 @@ export const pointRect = (x: number, y: number): Rect => ({ left: x, right: x, t
 /** What a long press keeps clear of the dimmed page: the message's box, and its corner. */
 export type Spot = { rect: Rect; radius: number };
 
-type MenuState = { content?: ReactNode; at: Rect; focus: "first" | "none"; place: Placement; spot?: Spot; seq: number; placed: number };
-const menu = createStore<MenuState>(() => ({ at: pointRect(0, 0), focus: "none", place: {}, seq: 0, placed: 0 }));
+type MenuState = { content?: ReactNode; at: Rect; focus: "first" | "none"; place: Placement; spot?: Spot; closeOnMove: boolean; opener?: HTMLElement; seq: number; placed: number };
+const menu = createStore<MenuState>(() => ({ at: pointRect(0, 0), focus: "none", place: {}, closeOnMove: false, seq: 0, placed: 0 }));
 
 /**
  * Show `content` (menu rows) at `at`: below it if it fits, else above, kept inside the window (menuPlace.ts, with
  * `align` and `fallback`). `focus: "first"` (the default) puts focus on its first row, as app.js openMenu; a message's
  * menu opened by a tap passes "none". `spot`: a long-pressed message, kept clear while the rest of the page dims (a
- * phone's message menu only; every other menu opens over the page as it is).
+ * phone's message menu only; every other menu opens over the page as it is). `closeOnMove`: close when an external
+ * container scrolls or the window resizes (rail/footer flyouts).
  */
-export function openMenu(content: ReactNode, at: Rect, { focus = "first", spot, ...place }: { focus?: "first" | "none"; spot?: Spot } & Placement = {}): void {
-	menu.setState((m) => ({ content, at, focus, place, spot, seq: m.seq + 1, placed: m.placed + 1 }));
+export function openMenu(
+	content: ReactNode,
+	at: Rect,
+	{ focus = "first", spot, closeOnMove = false, ...place }: { focus?: "first" | "none"; spot?: Spot; closeOnMove?: boolean } & Placement = {},
+): void {
+	const active = typeof document !== "undefined" && typeof HTMLElement !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+	const opener = active && !host?.contains(active) ? active : menu.getState().opener;
+	menu.setState((m) => ({ content, at, focus, place, spot, closeOnMove, opener, seq: m.seq + 1, placed: m.placed + 1 }));
 }
 
 /** Place the open menu again (its rows grew: More reactions). */
@@ -39,12 +46,23 @@ export function placeMenu(at: Rect = menu.getState().at): void {
 /** The host's element, while it is mounted. */
 let host: HTMLDivElement | null = null;
 
+/** Whether the popover menu is currently open (used by the sidebar drawer to defer Escape). */
+export function isMenuOpen(): boolean {
+	if (host) {
+		try {
+			if (host.matches(":popover-open")) return true;
+		} catch {}
+	}
+	return menu.getState().content !== undefined;
+}
+
 export function closeMenu(): void {
 	if (host?.matches(":popover-open")) host.hidePopover();
+	else if (!host) menu.setState({ content: undefined, opener: undefined, closeOnMove: false });
 }
 
 export function MenuHost() {
-	const { content, at, focus, place, spot, seq, placed } = useStore(menu);
+	const { content, at, focus, place, spot, closeOnMove, seq, placed } = useStore(menu);
 	const ref = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const el = ref.current;
@@ -62,20 +80,26 @@ export function MenuHost() {
 		el.style.left = `${left}px`;
 		el.style.top = `${top}px`;
 	}, [placed]);
-	// Closed (a tap outside, Escape, a row's action): its rows go, and their state with them.
+	// Closed (a tap outside, Escape, a row's action): its rows go, and focus returns to its trigger if nothing else took it.
 	useEffect(() => {
 		const el = ref.current;
 		const toggled = (event: Event) => {
-			if ((event as ToggleEvent).newState === "closed") menu.setState({ content: undefined });
+			if ((event as ToggleEvent).newState !== "closed") return;
+			const opener = menu.getState().opener;
+			menu.setState({ content: undefined, opener: undefined, closeOnMove: false });
+			const active = document.activeElement;
+			if (opener?.isConnected && (!active || active === document.body || el?.contains(active))) {
+				opener.focus({ preventScroll: true });
+			}
 		};
 		el?.addEventListener("toggle", toggled);
 		return () => el?.removeEventListener("toggle", toggled);
 	}, []);
-	// A long-pressed message that moves (the chat scrolled as a reply grew, the window turned) would leave the clear spot
-	// and the menu behind: the menu closes instead.
-	const spotted = content !== undefined && spot !== undefined;
+	// A long-pressed message or anchored sidebar flyout that moves on external scroll or resize closes instead of stranding
+	// the popover beside the wrong row. Scrolling inside the menu itself is preserved.
+	const dismissOnMove = content !== undefined && (spot !== undefined || closeOnMove);
 	useEffect(() => {
-		if (!spotted) return;
+		if (!dismissOnMove) return;
 		const moved = (event: Event) => {
 			if (event.target instanceof Node && ref.current?.contains(event.target)) return;
 			closeMenu();
@@ -86,7 +110,7 @@ export function MenuHost() {
 			document.removeEventListener("scroll", moved, true);
 			removeEventListener("resize", moved);
 		};
-	}, [spotted, seq]);
+	}, [dismissOnMove, seq]);
 	// The arrow keys move through its rows, as in the + menu.
 	const keys = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

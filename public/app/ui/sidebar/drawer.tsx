@@ -10,6 +10,7 @@ import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { app } from "../../store/app.ts";
 import { closeDrawer, setSidebar, sidebarPref } from "../../store/persist.ts";
 import { refreshSideLists } from "../../store/queries.ts";
+import { isMenuOpen } from "../common/Menu.tsx";
 
 /** The sidebar's own elements, set by the components that draw them (DOM refs, not the store's). */
 export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | null; toggle: HTMLButtonElement | null; close: HTMLButtonElement | null; expand: HTMLButtonElement | null } = {
@@ -50,6 +51,17 @@ function applySidebar(): void {
 	for (const el of document.querySelectorAll<HTMLElement>(COVERED)) el.inert = covered;
 }
 
+/** Whether a modal dialog or top-layer popover menu is open and should handle Escape before the drawer does. */
+export function hasOpenOverlay(doc: Document = document): boolean {
+	if (doc.querySelector("dialog[open]") || isMenuOpen()) return true;
+	for (const el of doc.querySelectorAll("[popover]")) {
+		try {
+			if (el.matches(":popover-open")) return true;
+		} catch {}
+	}
+	return false;
+}
+
 /**
  * The drawer's page-wide listeners for the sidebar's life, and its focus moves: closing with focus inside it, focus
  * goes back to the toggle; a drawer opening takes it to its close button.
@@ -71,7 +83,10 @@ export function useDrawer(drawer: boolean): void {
 			},
 			{ fireImmediately: true },
 		);
-		const escape = (event: KeyboardEvent) => event.key === "Escape" && !document.querySelector("dialog[open]") && closeDrawer();
+		const escape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || hasOpenOverlay()) return;
+			closeDrawer();
+		};
 		document.addEventListener("keydown", escape);
 		const wide = mediaQuery(MEDIA.wide);
 		// A drawer left open as the screen widens docks, and covers the chat no longer: the state may not change, the covering does.

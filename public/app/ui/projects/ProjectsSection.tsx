@@ -85,7 +85,15 @@ function openProjectFlyout(project: Project, prs: readonly PullRequest[], at: Re
 			)}
 		</div>,
 		at,
+		{ closeOnMove: true },
 	);
+}
+
+/** Expand the sidebar, ensure the Projects list is unfolded, and open the chosen repo's details row. */
+export function revealRepoInSidebar(onExpand: () => void): void {
+	setSidebar(true);
+	setProjectsOpen(true);
+	onExpand();
 }
 
 /** Open a standalone repo's branch, PRs, and expand action in a flyout from the 56px collapsed rail. */
@@ -119,12 +127,12 @@ function openRepoFlyout(name: string, icon: string, subtitle: string, prs: reado
 				label="Show details in sidebar"
 				onClick={() => {
 					closeMenu();
-					setSidebar(true);
-					onExpand();
+					revealRepoInSidebar(onExpand);
 				}}
 			/>
 		</div>,
 		at,
+		{ closeOnMove: true },
 	);
 }
 

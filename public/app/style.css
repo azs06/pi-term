@@ -11120,18 +11120,20 @@ a.setup-chip:hover {
 .sidebar .sidebar-nav {
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 3px;
+	width: 100%;
+	min-width: 0;
 	padding: 2px 0;
 }
 .sidebar .sidebar-nav .nav-row.view-pill {
 	position: relative;
 	flex: 0 0 auto;
 	width: auto;
-	min-width: 34px;
+	min-width: 30px;
 	min-height: 34px;
 	height: 34px;
-	padding: 0 8px;
-	gap: 6px;
+	padding: 0 6px;
+	gap: 5px;
 	justify-content: center;
 	border: 1px solid transparent;
 	border-radius: 8px;
@@ -11151,7 +11153,10 @@ a.setup-chip:hover {
 }
 .sidebar .sidebar-nav .view-pill .view-pill-label {
 	display: none;
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 .sidebar .sidebar-nav .view-pill:hover {
@@ -11159,12 +11164,14 @@ a.setup-chip:hover {
 	color: var(--sidebar-ink);
 }
 .sidebar .sidebar-nav .view-pill[aria-current="page"] {
-	flex: 1 1 auto;
-	padding: 0 10px;
+	flex: 1 1 0;
+	min-width: 0;
+	padding: 0 8px;
 	background: var(--sidebar-sel);
 	border-color: var(--sidebar-sel-border);
 	color: var(--sidebar-ink);
 	font-weight: 600;
+	overflow: hidden;
 }
 .sidebar .sidebar-nav .view-pill[aria-current="page"] .view-pill-label {
 	display: inline;
@@ -11194,11 +11201,12 @@ a.setup-chip:hover {
 }
 .sidebar .view-pill[aria-current="page"] .nav-hint {
 	position: static;
+	flex: none;
 	min-width: 18px;
 	height: 18px;
 	padding: 0 5px;
 	font: 600 11px/18px var(--body);
-	margin-left: 2px;
+	margin-left: 1px;
 }
 
 /* Section headings: fixed 28px height in both expanded and collapsed states so avatars never shift vertically on collapse. */
