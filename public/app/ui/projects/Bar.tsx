@@ -6,6 +6,8 @@ import { useApp, useShallow, useTab } from "../../store/hooks.ts";
 import { queryClient } from "../../store/queries.ts";
 import { goToProject, refetchProjects, sessionsQuery } from "./data.ts";
 import { listedProjects, type Project, type Projects, projectsQuery, type Session } from "../../store/projects.ts";
+import { Icon } from "../common/Icon.tsx";
+import { FOLDER_ICON, MORE_ICON, REFRESH_ICON } from "../common/icons.ts";
 import { loadTree, refreshButton } from "./folders.ts";
 import { openProjectMenu } from "./menu.tsx";
 
@@ -77,7 +79,7 @@ export function ProjectChip() {
 			: "This chat works in a project";
 	return (
 		<button type="button" id="project-chip" className="chip project-chip" hidden={!target} aria-label="Open project" title={title} data-project={target?.id} onClick={() => target && goToProject(target.id)}>
-			<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z" /></svg><span id="project-chip-name">{name}</span>
+			<Icon path={FOLDER_ICON} size={16} /><span id="project-chip-name">{name}</span>
 		</button>
 	);
 }
@@ -86,7 +88,7 @@ export function ProjectChip() {
 export function BarProjectMore() {
 	return (
 		<button type="button" id="bar-project-more" className="icon-button bar-project-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
+			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
 }
@@ -105,7 +107,7 @@ export function TreeRefresh() {
 			}}
 			onClick={() => void loadTree()}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9M15.5 4v3h-3" /></svg>
+			<Icon path={REFRESH_ICON} size={20} />
 			<span className="tree-refresh-label">Refresh</span>
 		</button>
 	);

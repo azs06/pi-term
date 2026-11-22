@@ -6,6 +6,7 @@ import { createContext, type FormEvent, type ReactNode, useContext, useEffect, u
 import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine, mainLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
+import { CHECK_ICON as TICK, CHEVRON_RIGHT_ICON as CHEVRON, EXTERNAL_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { handoff, integrationsOpen } from "./boot.ts";
 import { signIn } from "./Connectors.tsx";
@@ -15,9 +16,6 @@ import { type IntegrationNotice, type Plugin, type PluginField, type PluginsAnsw
 /** How a tool may run, in the user's words: a read runs unasked unless set to ask; a write always asks. */
 const TOOL_SETTING_WORDS: Record<string, string> = { auto: "Runs unasked", ask: "Asks first", off: "Off" };
 const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
-const CHEVRON = "M8 5l5 5-5 5";
-const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
-const TICK = "M4.5 10.5l3.5 3.5L15.5 6";
 
 /** What the dialog hands its integration parts: the last list, and what happens on its page. */
 export type IntegrationsShared = {

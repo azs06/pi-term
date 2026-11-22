@@ -25,6 +25,7 @@ import type {
 	UserItem,
 } from "../../store/types.ts";
 import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
+import { BELL_ICON as BELL, REPEAT_ICON as REPEAT } from "../common/icons.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
@@ -553,10 +554,6 @@ function Line({ item }: { item: LineItem }) {
 	return <li className={`item ${item.kind}`}>{item.text}</li>;
 }
 
-/** The bell (a reminder) and repeat (a scheduled job) signs, as Today draws them (pages/TodayPage.tsx). */
-const BELL = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
-const REPEAT = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
-
 /**
  * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line,
  * its label and the first line of its text; a tap shows the rest.
@@ -691,7 +688,7 @@ function CopyButton({ text }: { text: string }) {
 		setState(copied ? "copied" : "failed");
 	};
 	return (
-		<button type="button" className="memory-icon message-action message-copy" title="Copy" aria-label="Copy message" data-state={state === "idle" ? undefined : state} onClick={(event) => void onClick(event)}>
+		<button type="button" className="icon-button message-action message-copy" title="Copy" aria-label="Copy message" data-state={state === "idle" ? undefined : state} onClick={(event) => void onClick(event)}>
 			<Icon path={state === "copied" ? CHECK : COPY} size={20} />
 			<span className="message-copy-status" aria-live="polite">
 				{state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy, text selected" : ""}

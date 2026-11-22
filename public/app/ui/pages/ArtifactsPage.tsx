@@ -7,6 +7,7 @@ import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
+import { EXTERNAL_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, TRASH_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
@@ -32,12 +33,6 @@ const ARTIFACT_KINDS: [Kind, string][] = [
 	["page", "Pages"],
 	["file", "Files"],
 ];
-const FILE_ICON = "M7.5 10.5l5-5a2.1 2.1 0 0 1 3 3l-6 6a3.5 3.5 0 0 1-5-5l5.5-5.5";
-const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
-const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
-const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
-const LOCK_ICON = "M5.5 9h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1ZM7 9V6.5a3 3 0 0 1 6 0V9";
-const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
 
 /** Open a link in a new tab, without handing the page to it (the ⋯ menu's Open rows). */
 function openTab(url: string): void {
@@ -267,7 +262,7 @@ function FileTile({ name }: { name: string }) {
 	const ext = extension(name);
 	return (
 		<span className="tile-file">
-			<Icon path={FILE_ICON} />
+			<Icon path={PAPERCLIP_ICON} />
 			{ext && <span className="tile-ext">.{ext}</span>}
 		</span>
 	);

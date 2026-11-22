@@ -9,7 +9,8 @@ import { refreshSideLists } from "../../store/queries.ts";
 import { goTo, showTab } from "../../store/route.ts";
 import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
-import { BrandMark } from "../common/Icon.tsx";
+import { BrandMark, Icon } from "../common/Icon.tsx";
+import { CHEVRON_DOWN_ICON, CLOSE_ICON } from "../common/icons.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { ArtifactsCount, galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
@@ -95,9 +96,7 @@ export function Sidebar() {
 							onClick={expandRail}
 						>
 							<BrandMark />
-							<svg className="icon sidebar-expand-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-								<path d={PANEL_ICON} />
-							</svg>
+							<Icon path={PANEL_ICON} size={18} className="icon sidebar-expand-icon" />
 						</button>
 					) : (
 						<span className="sidebar-title">
@@ -116,7 +115,7 @@ export function Sidebar() {
 						ref={(el) => void (drawerEls.close = el)}
 						onClick={() => setSidebar(false)}
 					>
-						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={wide ? PANEL_ICON : "M5 5l10 10M15 5L5 15"} /></svg>
+						<Icon path={wide ? PANEL_ICON : CLOSE_ICON} size={20} />
 					</button>
 				</div>
 				<SidebarLists />
@@ -195,7 +194,7 @@ function Agents() {
 			<div className="agents-head">
 				<button type="button" id="agents-toggle" className="nav-row agents-toggle" aria-expanded={agentsOpen} aria-controls="agent-list" onClick={() => setAgentsOpen(!agentsOpen)}>
 					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M7 9.5a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM2.5 16c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5M14 10.5a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5ZM12.6 12.4c.4-.2.9-.3 1.4-.3 2 0 3.5 1.6 3.5 3.9" /></svg><span>Agents</span>
-					<svg className="icon agents-chevron" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
+					<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
 				</button>
 				{/* Dedicated agents: New agent, a compact + beside the heading (stays visible in the collapsed rail too). */}
 				<NewAgentButton />

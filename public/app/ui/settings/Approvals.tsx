@@ -7,11 +7,11 @@ import { type FormEvent, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
+import { PLUS_ICON } from "../common/icons.ts";
 import { type BranchRules, branchRulesQuery, grantsQuery, patternList } from "./types.ts";
 
 /** The patterns every repo without its own rules uses, until the server says. */
 const DEFAULTS = ["main", "master", "dev", "develop", "release/*"];
-const PLUS_ICON = "M10 4.5v11M4.5 10h11";
 
 export function ApprovalsSection({ open }: { open: boolean }) {
 	return (

@@ -6,6 +6,7 @@ import { useApp } from "../../store/hooks.ts";
 import { api, queryClient } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
+import { CLOSE_ICON } from "../common/icons.ts";
 import { closeTrash, local, shownProject, trashChanged, trashQuery, useLocal } from "./data.ts";
 import { type Project, projectsQuery, type TrashedFile } from "../../store/projects.ts";
 import { ProjectButton, TRASH_ICON } from "./parts.tsx";
@@ -33,7 +34,7 @@ export function ProjectTrashDialog() {
 			<header className="panel-head">
 				<h2 id="project-trash-title">Recently deleted</h2>
 				<button type="button" id="project-trash-close" className="icon-button" aria-label="Close" title="Close" onClick={closeTrash}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+					<Icon path={CLOSE_ICON} size={20} />
 				</button>
 			</header>
 			<div className="modal-body">{project && <Trash project={project} deleted={deleted} />}</div>

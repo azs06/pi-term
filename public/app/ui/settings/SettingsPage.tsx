@@ -19,7 +19,8 @@ import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
 import { useMainName } from "../agents/main.ts";
-import { StatusDot } from "../common/Icon.tsx";
+import { Icon, StatusDot } from "../common/Icon.tsx";
+import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
@@ -42,11 +43,7 @@ const THEME_OPTIONS: [Theme, string][] = [
 	["light", "Light"],
 	["dark", "Dark"],
 ];
-const CHEVRON = (
-	<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-		<path d="M8 5l5 5-5 5" />
-	</svg>
-);
+const CHEVRON = <Icon path={CHEVRON_RIGHT_ICON} size={16} />;
 
 /** Focus `el`, a heading or a row, once it is drawn (without scrolling the page to it). */
 const focusSoon = (find: () => HTMLElement | null | undefined) => requestAnimationFrame(() => find()?.focus({ preventScroll: true }));

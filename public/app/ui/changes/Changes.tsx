@@ -10,10 +10,9 @@ import { baseName, type ChangedFile, type ChangeScope, changesQuery, closeChange
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { closePage, useRoute } from "../../store/route.ts";
 import { Dialog } from "../common/Dialog.tsx";
+import { Icon } from "../common/Icon.tsx";
+import { BACK_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON } from "../common/icons.ts";
 import { diffNote, drawPatch } from "../projects/patch.ts";
-
-const CLOSE_ICON = "M5 5l10 10M15 5L5 15";
-const BACK_ICON = "M12.5 4.5L7 10l5.5 5.5";
 
 /** Docked beside a coding session's chat on a wide screen: body[data-changes], which style.css makes room for. */
 export function ChangesPanel() {
@@ -77,7 +76,7 @@ function ChangesView({ session, back = false, onClose }: { session: number; back
 			<header className="changes-head">
 				{back && (
 					<button type="button" className="icon-button" aria-label="Back to the chat" title="Back to the chat" onClick={onClose}>
-						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={BACK_ICON} /></svg>
+						<Icon path={BACK_ICON} size={20} />
 					</button>
 				)}
 				<h2 className="changes-title">Changes</h2>
@@ -89,7 +88,7 @@ function ChangesView({ session, back = false, onClose }: { session: number; back
 				)}
 				{!back && (
 					<button type="button" className="icon-button" aria-label="Close the changes" title="Close" onClick={onClose}>
-						<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d={CLOSE_ICON} /></svg>
+						<Icon path={CLOSE_ICON} size={18} />
 					</button>
 				)}
 			</header>
@@ -146,7 +145,7 @@ function FileRow({ session, scope, file, open, onToggle }: { session: number; sc
 	return (
 		<li className="changes-file">
 			<button type="button" className="changes-row" aria-expanded={open} title={file.path} onClick={onToggle}>
-				<svg className="icon changes-chevron" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 5.5l4.5 4.5L8 14.5" /></svg>
+				<Icon path={CHEVRON_RIGHT_ICON} size={14} className="icon changes-chevron" />
 				<span className="changes-name">
 					<b>{name}</b>
 					{folder && <span className="changes-folder">{folder}</span>}

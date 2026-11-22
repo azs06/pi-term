@@ -8,6 +8,8 @@ import { patch } from "../../store/app.ts";
 import { useApp } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
+import { Icon } from "../common/Icon.tsx";
+import { BACK_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON, SEARCH_ICON } from "../common/icons.ts";
 import { goToProject, plural, refreshGit } from "./data.ts";
 import { type Project, projectsQuery, type SheetRepo, type SheetRepos } from "../../store/projects.ts";
 
@@ -81,11 +83,11 @@ export function ProjectSheet() {
 		<Dialog open={open} onClose={closeSheet} closeOnBackdrop id="project-sheet" className="sheet modal project-sheet" aria-labelledby="project-sheet-title">
 			<header className="panel-head">
 				<button type="button" id="project-sheet-back" className="icon-button" aria-label="Back" title="Back" hidden={pane === "pick"} onClick={() => setPane("pick")}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
+					<Icon path={BACK_ICON} size={20} />
 				</button>
 				<h2 id="project-sheet-title">{title}</h2>
 				<button type="button" id="project-sheet-close" className="icon-button" aria-label="Close" title="Close" onClick={closeSheet}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+					<Icon path={CLOSE_ICON} size={20} />
 				</button>
 			</header>
 			<div id="project-sheet-pick" className="settings-card" hidden={pane !== "pick"}>
@@ -102,7 +104,7 @@ export function ProjectSheet() {
 					}}
 				>
 					<span className="setting-text"><span>From GitHub</span><small>A repo the PiTerm App can reach</small></span>
-					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>
+					<Icon path={CHEVRON_RIGHT_ICON} size={16} />
 				</button>
 				<button
 					type="button"
@@ -115,12 +117,12 @@ export function ProjectSheet() {
 					}}
 				>
 					<span className="setting-text"><span>New folder</span><small>Documents, PDFs, images: kept in your storage</small></span>
-					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>
+					<Icon path={CHEVRON_RIGHT_ICON} size={16} />
 				</button>
 			</div>
 			<div id="project-sheet-github" className="project-sheet-github" hidden={pane !== "github"}>
 				<div className="repo-search">
-					<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM17 17l-3.8-3.8" /></svg>
+					<Icon path={SEARCH_ICON} size={18} />
 					<label className="visually-hidden" htmlFor="project-repo-filter">Search repos</label>
 					<input
 						id="project-repo-filter"

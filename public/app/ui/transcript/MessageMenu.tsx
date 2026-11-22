@@ -13,7 +13,7 @@ import { send } from "../../store/connection.ts";
 import { commit } from "../../store/conversation.ts";
 import type { AssistantItem, Outgoing, UserItem } from "../../store/types.ts";
 import { closeMenu, openMenu, placeMenu, pointRect, type Rect } from "../common/Menu.tsx";
-import { IconButton } from "../common/Icon.tsx";
+import { Icon, IconButton } from "../common/Icon.tsx";
 import { actionsFor, copyText, editedDraft } from "./actions.ts";
 import { copyToClipboard } from "./codeBlocks.ts";
 import { COPY, EDIT, SMILE_PLUS } from "./text.ts";
@@ -118,9 +118,7 @@ function MessageMenu({ item, at }: { item: MenuItem; at: Rect }) {
 				</>
 			)}
 			<button type="button" className="menu-row" onClick={() => void copy()}>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-					<path d={COPY} />
-				</svg>
+				<Icon path={COPY} size={20} />
 				<span>Copy</span>
 			</button>
 			{editable && item.kind === "user" && (
@@ -133,9 +131,7 @@ function MessageMenu({ item, at }: { item: MenuItem; at: Rect }) {
 						editAsNew(item);
 					}}
 				>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-						<path d={EDIT} />
-					</svg>
+					<Icon path={EDIT} size={20} />
 					<span>Edit and resend</span>
 				</button>
 			)}

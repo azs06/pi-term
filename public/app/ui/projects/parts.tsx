@@ -8,14 +8,19 @@ import { failed, refreshGit } from "./data.ts";
 import { ChangedTree } from "./trees.tsx";
 import type { Git, GithubRepo, Project, PullRequest, Repo } from "../../store/projects.ts";
 
-// A folder and a repo: one drawing each wherever a project shows (common/Icon.tsx), the @ picker too.
+// A folder, repo, and shared action icons from the canonical registry.
 export { FOLDER_ICON, GITHUB_ICON, projectIcon, REPO_ICON } from "../common/Icon.tsx";
-export const FILE_ICON = "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4";
-export const DOWNLOAD_ICON = "M10 3.5V13M6 9l4 4 4-4M4 16.5h12";
-export const UPLOAD_ICON = "M10 13V3.5M6 7.5l4-4 4 4M4 16.5h12";
-export const NEXT_ICON = "M8 5l5 5-5 5";
-export const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
-export const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
+export {
+	CHEVRON_DOWN_ICON as DOWN_ICON,
+	CHEVRON_RIGHT_ICON as NEXT_ICON,
+	DOWNLOAD_ICON,
+	EXTERNAL_ICON,
+	FILE_ICON,
+	MORE_ICON,
+	TRASH_ICON,
+	UPLOAD_ICON,
+} from "../common/icons.ts";
+import { CHEVRON_DOWN_ICON as DOWN_ICON, EXTERNAL_ICON } from "../common/icons.ts";
 
 /** A sidebar row of Projects (state.js projectRows): an added project with what it took in, or a clone, or a repo with PRs. */
 export type ProjectRowOf = { key: string; project?: Project; repo?: Repo; ghProject?: GithubRepo };
@@ -239,9 +244,6 @@ export function CardHead({ title, count, note, children }: { title: string; coun
 	);
 }
 
-/** A chevron pointing down: a row that unfolds in place (it turns up once open). */
-export const DOWN_ICON = "M5 8l5 5 5-5";
-
 /**
  * On a phone, a folded card's row: its name, a summary and a down chevron; a tap unfolds the card under it, in place
  * (`controls`: the id of what it unfolds).
@@ -255,9 +257,6 @@ export function FoldToggle({ open, title, summary, controls, disabled, onToggle 
 		</button>
 	);
 }
-
-/** A link that leaves the app: a box with an arrow out of its corner. */
-export const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
 
 /**
  * A session's PR, as the PR list draws one (its icon, its number and state in words, the merged one in ink: green is

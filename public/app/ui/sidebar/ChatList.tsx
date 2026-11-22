@@ -7,6 +7,7 @@ import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { api, qk } from "../../store/queries.ts";
 import { Icon, StatusDot } from "../common/Icon.tsx";
+import { MORE_ICON, PENCIL_ICON, PIN_ICON, TRASH_ICON } from "../common/icons.ts";
 import { RUN_TONE, RUN_WORDS, type RunState, runState } from "../transcript/live.ts";
 import { closeMenu, MenuRow, openMenu, pointRect, type Rect } from "../common/Menu.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
@@ -15,11 +16,6 @@ import { chatSummary, summaryInputs } from "../../store/unread.ts";
 
 /** How many threads the list shows before "Show all". */
 const THREADS_SHOWN = 8;
-
-const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
-const PIN_ICON = "M7.5 3.5h5l-.6 4.3 2.6 2.7h-9l2.6-2.7ZM10 10.5v6";
-const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
-const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
 
 /** A search's hit (GET /conversations?q=): a chat whose words match, with the words around the match. */
 type Hit = { conversationId: number; title: string; snippet: string };

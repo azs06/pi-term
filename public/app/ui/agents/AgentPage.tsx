@@ -202,19 +202,19 @@ export function AgentPage() {
 }
 
 /**
- * Overview | Configure: clean underline tab strip above the agent's sections (the URL is replaced, focus stays on the
- * tab button). Keeps the top header dedicated to identity and actions.
+ * Overview | Configure: unified segmented pill tab control above the agent's sections (matching Settings, Memory,
+ * Artifacts, Usage, Files, and Changes; the URL is replaced and focus stays on the tab button).
  */
 export function Tabs({ tab, name, pick }: { tab: Tab; name: string; pick: (to: Tab) => void }) {
 	return (
-		<nav className="agent-tab-strip" aria-label={`${name}: overview or configure`}>
+		<nav className="segmented agent-tabs" aria-label={`${name}: overview or configure`}>
 			{(
 				[
 					["profile", "Overview"],
 					["configure", "Configure"],
 				] as const
 			).map(([to, label]) => (
-				<button key={to} type="button" className="agent-tab-link" aria-current={tab === to ? "page" : undefined} onClick={() => pick(to)}>
+				<button key={to} type="button" aria-current={tab === to ? "page" : undefined} onClick={() => pick(to)}>
 					{label}
 				</button>
 			))}

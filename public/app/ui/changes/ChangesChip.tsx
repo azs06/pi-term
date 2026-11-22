@@ -8,9 +8,10 @@ import { useEffect, useRef } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { changesQuery, closeChangesPanel, openChanges, refreshChanges, totals } from "../../store/changes.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
+import { Icon } from "../common/Icon.tsx";
+import { CHANGES_ICON } from "../common/icons.ts";
 
-/** The icon of a file's changes: a page with a plus over a minus. */
-export const CHANGES_ICON = "M5.5 2.5h6l3.5 3.5v11.5h-9.5Z M10 6.5v4 M8 8.5h4 M8 13.5h4";
+export { CHANGES_ICON };
 
 export function ChangesChip() {
 	const tab = useTab();
@@ -38,7 +39,7 @@ export function ChangesChip() {
 				title={`${files} changed on ${data.branch}: ${open ? "hide" : "show"} the changes`}
 				onClick={() => (open ? closeChangesPanel() : openChanges(session))}
 			>
-				<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d={CHANGES_ICON} /></svg>
+				<Icon path={CHANGES_ICON} size={16} />
 				<span className="changes-added">+{added}</span>
 				<span className="changes-removed">−{removed}</span>
 				<span className="visually-hidden">lines, in {files}</span>

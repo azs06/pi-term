@@ -5,6 +5,8 @@
 import { useEffect, useState } from "react";
 import { authHeaders } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
+import { Icon } from "../common/Icon.tsx";
+import { CLOSE_ICON, DOWNLOAD_ICON } from "../common/icons.ts";
 import { local, useLocal } from "./data.ts";
 import { FileText } from "./FileText.tsx";
 import { type Kind, viewerKind } from "./viewing.ts";
@@ -27,10 +29,10 @@ export function Viewer() {
 				<h2 id="viewer-title">{shown?.name}</h2>
 				<span className="viewer-actions">
 					<a id="viewer-download" className="icon-button" href={shown?.url} download={shown?.name ?? true} aria-label="Download" title="Download">
-						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 3.5v9M6 8.5l4 4 4-4M4 16h12" /></svg>
+						<Icon path={DOWNLOAD_ICON} size={20} />
 					</a>
 					<button type="button" id="viewer-close" className="icon-button" aria-label="Close" title="Close" onClick={closeViewer}>
-						<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+						<Icon path={CLOSE_ICON} size={20} />
 					</button>
 				</span>
 			</header>

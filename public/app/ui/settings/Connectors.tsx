@@ -4,13 +4,13 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
+import { PLUS_ICON } from "../common/icons.ts";
 import { connectorsOpen, handoff } from "./boot.ts";
 import { CopyRow } from "./CopyRow.tsx";
 import { type Connector, type ConnectorNote, type ConnectorTool, connectorsQuery, suggestedName } from "./types.ts";
 
 const TOKEN_NOTE = "Leave it empty to sign in instead, where the server offers that. A token is encrypted before it is stored, and never shown again.";
 const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
-const PLUS_ICON = "M10 4.5v11M4.5 10h11";
 const OFF_NOTE = 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
 
 /** List the connectors again (app.js loadConnectors); a failure is the list's own line. */

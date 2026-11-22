@@ -12,6 +12,8 @@ import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
+import { Icon } from "../common/Icon.tsx";
+import { BACK_ICON, FOLDER_ICON, LINK_ICON, PLUS_ICON } from "../common/icons.ts";
 import { drawerEls, PANEL_ICON, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
@@ -43,7 +45,7 @@ export function SidebarToggle() {
 			ref={(el) => void (drawerEls.toggle = el)}
 			onClick={toggleSidebar}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={PANEL_ICON} /></svg>
+			<Icon path={PANEL_ICON} size={20} />
 		</button>
 	);
 }
@@ -61,7 +63,7 @@ export function BarNewChat() {
 	if (!newChatInBar({ tab, threads, kind })) return null;
 	return (
 		<button type="button" id="bar-new-chat" className="icon-button bar-new-chat" aria-label={`New chat with ${main}`} title={`New chat with ${main}`} onClick={() => newChat()}>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+			<Icon path={PLUS_ICON} size={20} />
 		</button>
 	);
 }
@@ -88,7 +90,7 @@ export function ChatBack() {
 				drawerEls.toggle?.focus();
 			}}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
+			<Icon path={BACK_ICON} size={20} />
 		</button>
 	);
 }
@@ -140,7 +142,7 @@ export function ChatMore() {
 			title={session ? "Changes, pull request, project" : "Pin, mark as unread, delete"}
 			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect())}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={MORE_ICON} /></svg>
+			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
 }
@@ -172,9 +174,6 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 		at,
 	);
 }
-
-const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
-const LINK_ICON = "M8.5 11.5l3-3M7 9.5l-1.5 1.5a2.5 2.5 0 0 0 3.5 3.5L10.5 13M13 10.5l1.5-1.5A2.5 2.5 0 0 0 11 5.5L9.5 7";
 
 const VIEW_TITLES: Partial<Record<string, string>> = { files: "Files", today: "Today", artifacts: "Artifacts", memory: "Memory", usage: "Usage" };
 
@@ -249,7 +248,7 @@ export function PageBack() {
 	if (!label) return null;
 	return (
 		<button type="button" id="page-back" className="icon-button page-back" aria-label={label} title={label} onClick={back}>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
+			<Icon path={BACK_ICON} size={20} />
 		</button>
 	);
 }

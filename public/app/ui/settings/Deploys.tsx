@@ -6,7 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ago } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { type CheckTone, StatusIcon } from "../common/Icon.tsx";
+import { type CheckTone, Icon, StatusIcon } from "../common/Icon.tsx";
+import { REFRESH_ICON } from "../common/icons.ts";
 import { type DeployBuild, deploysQuery, type DeploysAnswer } from "./types.ts";
 
 export const STATE_WORDS: Record<DeployBuild["state"], string> = { queued: "Queued", in_progress: "Deploying", success: "Deployed", failed: "Failed", cancelled: "Cancelled", none: "No build" };
@@ -150,9 +151,7 @@ export function DeploySection({ open }: { open: boolean }) {
 					Deployment
 				</h2>
 				<button type="button" className="deploy-check" aria-label="Check deploys again" title="Check again" disabled={checking || !open} aria-busy={checking || undefined} onClick={() => void checkAgain()}>
-					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-						<path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5" />
-					</svg>
+					<Icon path={REFRESH_ICON} size={16} />
 				</button>
 			</div>
 			<div className="settings-card">

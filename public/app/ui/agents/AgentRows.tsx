@@ -8,6 +8,7 @@ import { useRoute } from "../../store/route.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
 import { Avatar, type DotTone, Icon, StatusDot } from "../common/Icon.tsx";
+import { PLUS_ICON } from "../common/icons.ts";
 import { faceExpression, RUN_TONE, rowRun, runWords } from "../transcript/live.ts";
 import { pointRect } from "../common/Menu.tsx";
 import { AgentMeta } from "../sidebar/MainRow.tsx";
@@ -30,7 +31,7 @@ export function NewAgentButton() {
 				openNewAgent();
 			}}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+			<Icon path={PLUS_ICON} />
 		</button>
 	);
 }

@@ -11,6 +11,7 @@ import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer, setProjectFolded, setProjectsOpen, setSidebar } from "../../store/persist.ts";
 import { goTo } from "../../store/route.ts";
 import { Icon } from "../common/Icon.tsx";
+import { CHEVRON_DOWN_ICON, PLUS_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { goToProject, plural } from "./data.ts";
 import { type GithubRepo, gitQuery, type Project, projectsQuery, type PullRequest, type Repo } from "../../store/projects.ts";
@@ -177,9 +178,7 @@ export function ProjectsSection() {
 						<div className="agents-head projects-head">
 							<button type="button" id="projects-toggle" className="nav-row agents-toggle projects-toggle" aria-expanded={projectsOpen} aria-controls="project-list" onClick={() => setProjectsOpen(!projectsOpen)}>
 								<span>Projects</span>
-								<svg className="icon agents-chevron" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-									<path d="M6 8l4 4 4-4" />
-								</svg>
+								<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
 							</button>
 							{/* Add project, a + beside the heading (stays visible in the collapsed rail too). */}
 							{canAdd && (
@@ -195,9 +194,7 @@ export function ProjectsSection() {
 										patch("ui", { projectSheet: true });
 									}}
 								>
-									<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-										<path d="M10 4.5v11M4.5 10h11" />
-									</svg>
+									<Icon path={PLUS_ICON} />
 								</button>
 							)}
 						</div>
@@ -363,9 +360,7 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 					title={folded ? "Show sessions" : "Hide sessions"}
 					onClick={() => setProjectFolded(id, !folded)}
 				>
-					<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-						<path d="M6 8l4 4 4-4" />
-					</svg>
+					<Icon path={CHEVRON_DOWN_ICON} size={16} />
 				</button>
 			)}
 			{sessions.length > 0 && (

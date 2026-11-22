@@ -10,7 +10,8 @@ import { useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
-import { Avatar, Icon, projectIcon, StatusDot } from "../common/Icon.tsx";
+import { Avatar, FOLDER_ICON, Icon, projectIcon, StatusDot } from "../common/Icon.tsx";
+import { FILE_ICON } from "../common/icons.ts";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { mainRun, rowRun } from "../transcript/live.ts";
 import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, mainCandidate, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
@@ -18,11 +19,10 @@ import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, mainCandidate, MAX
 const ICONS: Record<Section, string> = {
 	Agents: "M10 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4.5 16.5a5.5 5.5 0 0 1 11 0",
 	Chats: "M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3h0A1.5 1.5 0 0 1 4 11.5Z",
-	Projects: "M3.5 6A1.5 1.5 0 0 1 5 4.5h3l1.5 2h5.5A1.5 1.5 0 0 1 16.5 8v6.5A1.5 1.5 0 0 1 15 16H5a1.5 1.5 0 0 1-1.5-1.5Z",
+	Projects: FOLDER_ICON,
 	Artifacts: "M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z",
-	Files: "M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4",
+	Files: FILE_ICON,
 };
-const FOLDER_ICON = ICONS.Projects;
 
 const BROWSE_STALE_MS = 30_000;
 

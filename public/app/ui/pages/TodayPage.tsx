@@ -7,6 +7,17 @@ import { notify } from "../../store/conversation.ts";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Icon, StatusDot, StatusIcon } from "../common/Icon.tsx";
+import {
+	BELL_ICON,
+	CHEVRON_RIGHT_ICON as CHEVRON_ICON,
+	CLOSE_ICON as CANCEL_ICON,
+	EXTERNAL_ICON as OUT_ICON,
+	PAUSE_ICON,
+	PLAY_ICON as RUN_ICON,
+	PLUS_ICON,
+	REPEAT_ICON,
+	RUN_NOW_ICON,
+} from "../common/icons.ts";
 import { outcomeTone, recentDays, type RecentRow } from "./recent.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
@@ -30,15 +41,6 @@ const todayQuery = {
 		return { reminders, jobs, inbox };
 	},
 };
-
-const BELL_ICON = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
-const REPEAT_ICON = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
-/** Resume: the play mark, as the sidebar's Resume has it. */
-const RUN_ICON = "M7 5.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L7.9 4.7a.6.6 0 0 0-.9.5Z";
-/** Run now: play to a bar (skip ahead to a run now), unlike Resume's plain play mark, so no glyph means two verbs. */
-const RUN_NOW_ICON = "M5 5.2v9.6a.6.6 0 0 0 .9.5l7-4.8a.6.6 0 0 0 0-1l-7-4.8a.6.6 0 0 0-.9.5ZM15.5 5v10";
-const PAUSE_ICON = "M7 5v10M13 5v10";
-const CANCEL_ICON = "M6 6l8 8M14 6l-8 8";
 
 /** The lists again, once something on them changed. */
 const reloadToday = () => queryClient.invalidateQueries({ queryKey: qk.today });
@@ -203,8 +205,6 @@ function Row({ time, quiet = false, paused = false, main, sub, columns, job, zon
 	);
 }
 
-const CHEVRON_ICON = "M7.5 5l5 5-5 5";
-
 /**
  * A job's title as the button that opens its details: the title in one span (so it wraps as one run of words, and
  * underlines whole on hover), then the chevron. It names the panel it opens only while that panel is there.
@@ -276,9 +276,6 @@ function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefin
 		</Row>
 	);
 }
-
-const PLUS_ICON = "M10 4.5v11M4.5 10h11";
-const OUT_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
 
 /** Where an event or an item opens: its coding session's chat when it has one, else its page on GitHub. */
 function Opens({ session, url, label }: { session?: number; url?: string; label: string }) {
