@@ -8345,8 +8345,18 @@ a.side-row > * {
 	display: grid;
 	gap: 30px;
 }
-.settings-body > section {
+.settings-body > section,
+.settings-general-main,
+.settings-general-rail,
+.settings-general-main > section,
+.settings-general-rail > section {
 	min-width: 0;
+}
+.settings-general-main,
+.settings-general-rail {
+	display: grid;
+	gap: 24px;
+	align-content: start;
 }
 /*
  * A section's name over its card, on every page that has sections (Settings, Today, Usage): the section size of the
@@ -8395,10 +8405,12 @@ a.side-row > * {
 /* One section at a time (the URL names it, SettingsPage sets it): the token sits on General, or on a phone on its own
    page from the Agent rows. Each stays drawn while hidden, so what was typed in one is kept on coming back to it. */
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
+.settings[data-page="general"] .settings-general-rail > :not([data-page~="general"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
 .settings[data-page="integration"] .settings-body > :not([data-page="integration"]),
-.settings[data-page="token"] .settings-body > :not([data-page~="token"]) {
+.settings[data-page="token"] .settings-body > :not([data-page~="token"]),
+.settings[data-page="token"] .settings-general-rail > :not([data-page~="token"]) {
 	display: none;
 }
 /* A row that opens a page: its name, what it holds, and a chevron. */
@@ -8710,6 +8722,7 @@ label.setting {
 	display: grid;
 	gap: 14px;
 	padding: 14px;
+	max-width: 640px;
 }
 .connector-form label {
 	font: var(--type-label);
@@ -13047,7 +13060,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	--page-gap: 56px;
 	--page-max: 1200px;
 	--page-rail: 300px;
-	--settings-max: 740px;
 	--measure-prose: 72ch;
 	--card-pad-y: 18px;
 	--card-pad-x: 20px;
@@ -13144,9 +13156,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
 	}
-	/* Settings' column is capped at --settings-max (left-aligned at --col-start): line the section switcher up with its right edge. */
-	body[data-tab="settings"] .bar {
-		padding-right: max(var(--page-x), 100% - var(--col-start) - var(--settings-max));
+	/* Full-width pages (Files, Artifacts): align the bar's title and actions to the page's --page-x edges. */
+	body:is([data-tab="files"], [data-tab="artifacts"]) .bar {
+		padding-left: var(--page-x);
+		padding-right: var(--page-x);
 	}
 	/* Keep the section switcher from sliding over the title if a side panel squeezes the bar. */
 	body[data-tab="settings"] .bar .page-actions {
@@ -13439,11 +13452,37 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
-/* Settings: left-aligned at --col-start and capped at --settings-max, with headings above their cards so controls stay
-   close to their labels while denser Connectors and Approvals rows keep full card width. */
+/* Settings: uses the shared 1200px column; on General, where a rail fits beside the lead (1116px, matching Today,
+   Usage and Project), This device and Deployment stay on the left while This browser and the status legend sit in a
+   300px right rail. Connectors and Approvals use the full column width while keeping forms at a comfortable measure. */
+#settings {
+	container: settings / inline-size;
+}
 #settings .settings-body {
-	max-width: var(--settings-max);
+	grid-template-columns: minmax(0, 1fr);
 	gap: 24px;
+}
+@container settings (min-width: 1116px) {
+	.settings[data-page="general"] .settings-body {
+		grid-template-columns: minmax(0, 1fr) var(--page-rail);
+		column-gap: var(--page-gap);
+		align-items: start;
+	}
+	.settings-general-rail {
+		position: sticky;
+		top: 0;
+	}
+	.settings-general-rail .setting {
+		flex-wrap: wrap;
+		gap: 10px 12px;
+	}
+	.settings-general-rail .dot-legend {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 12px;
+	}
+}
+#settings .setup-steps {
+	max-width: 760px;
 }
 .settings-sec-head {
 	display: flex;
