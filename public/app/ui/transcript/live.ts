@@ -1,7 +1,7 @@
 /*
  * What the chat's tail says while it is busy (ChatView's Working row).
  */
-import { holdsChat, MAIN_CONVERSATION, mainLabel } from "../../state.js";
+import { holdsChat, MAIN_CONVERSATION, mainLabel, toolGroupSummary } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
 import type { FaceExpression } from "../common/faces.ts";
 
@@ -227,8 +227,11 @@ export function groupLabel(summary: string, active: boolean, calls: number): str
 	return calls === 1 ? "1 tool call" : `${calls} tool calls`;
 }
 
-/** A transcript row as the thinking folds below read it. */
-export type RowKind = { id: string; kind: string | undefined; live?: boolean };
+/** A transcript row as the trace/thinking folds below read it. */
+export type RowKind = { id: string; kind: string | undefined; live?: boolean; active?: boolean };
+
+/** Kinds that start a fresh turn boundary (not part of the preceding turn's work). */
+const TURN_BOUNDARIES = new Set(["user", "report", "agent-message", "brief", "divider", "job", "capture", "ticker", "github", "plugin"]);
 
 /**
  * One "Thinking ›" per turn: a finished turn's thoughts (between two of the user's messages) are drawn as its first
@@ -253,6 +256,56 @@ export function thinkingFolds(rows: readonly RowKind[], busy: boolean): { merged
 	}
 	if (!busy) close();
 	return { merged, hidden };
+}
+
+/**
+ * One trace rail per contiguous run of settled thinking and tool bursts in a finished turn: the run's first row draws a
+ * single fold holding all of its thoughts and tool calls in order, and the later rows in that run are hidden. The last
+ * turn while `busy` stays unmerged so live thinking and running tool bursts never jump under the reader; an active tool
+ * burst or live thinking row also breaks any run so live work always stays visible.
+ */
+export function turnTraces(rows: readonly RowKind[], busy: boolean): { merged: Map<string, string[]>; hidden: Set<string> } {
+	const merged = new Map<string, string[]>();
+	const hidden = new Set<string>();
+	let runs: string[][] = [];
+	let current: string[] = [];
+	const flushRun = () => {
+		if (current.length > 1) runs.push(current);
+		current = [];
+	};
+	const closeTurn = () => {
+		flushRun();
+		for (const run of runs) {
+			merged.set(run[0] as string, run);
+			for (const id of run.slice(1)) hidden.add(id);
+		}
+		runs = [];
+	};
+	for (const row of rows) {
+		if (row.kind !== undefined && TURN_BOUNDARIES.has(row.kind)) {
+			closeTurn();
+		} else if ((row.kind === "thinking" && !row.live) || (row.kind === "tools" && !row.active)) {
+			current.push(row.id);
+		} else {
+			flushRun();
+		}
+	}
+	if (!busy) closeTurn();
+	return { merged, hidden };
+}
+
+/**
+ * A merged turn trace's one-line summary: "Thinking" for thoughts alone, else the combined tool summary (with
+ * "Thought · " prefixed when the trace also includes thinking), and the failed count separated so only it takes the
+ * danger colour.
+ */
+export function traceSummary(hasThinking: boolean, tools: readonly { name: string; status?: string; isError?: boolean }[]): { words: string; state: string } {
+	if (tools.length === 0) return { words: "Thinking", state: "" };
+	const failed = tools.filter((tool) => tool.status === "done" && tool.isError).length;
+	const parts = summaryParts(toolGroupSummary(tools, false), failed);
+	if (!hasThinking) return parts;
+	const lower = /^[A-Z][a-z]/.test(parts.words) ? `${parts.words.charAt(0).toLowerCase()}${parts.words.slice(1)}` : parts.words;
+	return { words: `Thought · ${lower}`, state: parts.state };
 }
 
 /** Which waiting card is open in a stack: the one the user opened while it still waits, else the first. */

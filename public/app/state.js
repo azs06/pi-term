@@ -352,6 +352,10 @@ export function transcript(state) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
 			items.push({ kind: "brief", id: entry.id, title: briefRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
+		} else if (entry.kind === "pi.user" && notesRequestFor(userText(message)) !== undefined) {
+			// pi-term asking Main to update a project's notes (src/agent-do.ts): not the user's words, so a folded card.
+			const text = userText(message);
+			items.push({ kind: "brief", id: entry.id, title: notesRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
 		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
 			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
 			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)) });
@@ -668,6 +672,27 @@ const BRIEF_REQUEST_PREFIX = "[pi-term, not the user: the user asked for ";
 export function briefRequestTitle(text) {
 	const name = briefRequestFor(text) ?? "an agent";
 	return String(text).startsWith(`${BRIEF_REQUEST_PREFIX}a fresh brief`) ? `Brief refresh asked for ${name}` : `Brief asked for ${name}`;
+}
+
+/** How every project-notes update request starts (src/agent-do.ts). */
+const NOTES_REQUEST_PREFIX = "[pi-term, not the user: the user asked, from its project page, for the notes on their project ";
+
+/**
+ * The project a notes-update request to Main is for (src/agent-do.ts: "[pi-term, not the user: the user asked, from its
+ * project page, for the notes on their project <name> to be brought up to date]"), or undefined for any other message.
+ * @param {string} text
+ */
+export function notesRequestFor(text) {
+	const match = /^\[pi-term, not the user: the user asked, from its project page, for the notes on their project (.+?) to be brought up to date\]/.exec(String(text ?? ""));
+	return match?.[1];
+}
+
+/**
+ * A project-notes update request's card title and sidebar preview ("a project" when a preview is cut before the name ends).
+ * @param {string} text
+ */
+export function notesRequestTitle(text) {
+	return `Notes update asked for ${notesRequestFor(text) ?? "a project"}`;
 }
 
 /**
@@ -1990,23 +2015,42 @@ export function unreadOf(mark, row) {
 	return Math.max(1, mark.n);
 }
 
+/** Strip inline and leading block Markdown markers from a one-line sidebar preview. */
+function plainPreview(text) {
+	return String(text ?? "")
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/`([^`]+)`/g, "$1")
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/__([^_]+)__/g, "$1")
+		.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, "$1$2")
+		.replace(/~~([^~]+)~~/g, "$1")
+		.replace(/^\s*(?:#{1,6}\s+|>\s+)+/gm, "")
+		.replace(/^\*{2,}|\*{2,}$/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
 /** A row's preview line: the last thing said, "You: " before the user's own, "<name>: " before another agent's. */
 export function previewText(last) {
 	if (!last?.text) return "";
-	if (last.agent?.name) return `${last.agent.name}: ${last.text}`;
+	if (last.agent?.name) return `${last.agent.name}: ${plainPreview(last.text)}`;
 	// One the server summed up before it told messages apart: the header is still in its text.
 	const sent = last.from === "user" ? agentMessageFor(last.text) : undefined;
-	if (sent) return `${sent.name}: ${sent.text}`;
+	if (sent) return `${sent.name}: ${plainPreview(sent.text)}`;
 	// pi-term asking Main for an agent's brief is in Main's chat as a user message, but isn't the user's words.
 	if (last.from === "user" && last.text.startsWith(BRIEF_REQUEST_PREFIX)) return briefRequestTitle(last.text);
+	// pi-term asking Main to update a project's notes isn't the user's words either.
+	if (last.from === "user" && last.text.startsWith(NOTES_REQUEST_PREFIX)) return notesRequestTitle(last.text);
 	// An agent's scheduled check is pi-term's input, not the user's.
 	if (last.from === "user" && last.text.startsWith(TICK_INPUT_PREFIX)) return tickDivider(last.text);
 	// A message the user tagged this agent in from another chat: their words, without the header (cut short or not).
 	if (last.from === "user" && last.text.startsWith(MENTION_HEADER_PREFIX)) {
 		const end = last.text.indexOf("]");
-		return `You: ${end >= 0 ? last.text.slice(end + 1).trim() : "…"}`;
+		return `You: ${end >= 0 ? plainPreview(last.text.slice(end + 1)) : "…"}`;
 	}
-	return last.from === "user" ? `You: ${last.text}` : last.text;
+	const clean = plainPreview(last.text);
+	return last.from === "user" ? `You: ${clean}` : clean;
 }
 
 /* ---------- Dedicated agents (docs/threads.md §18.8) ---------- */

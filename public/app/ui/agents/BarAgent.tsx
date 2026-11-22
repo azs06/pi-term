@@ -21,6 +21,8 @@ export function BarAgent() {
 	const agent = tab === "agent" ? shown : undefined;
 	const details = agent?.agent as SummaryAgent | undefined;
 	const line = agent ? agentStatusLine(details) : "";
+	const limit = details && !details.paused && typeof details.dailyUsd === "number" && details.dailyUsd > 0 ? details.dailyUsd : undefined;
+	const pct = limit !== undefined ? Math.min(100, Math.max(0, Math.round(((details?.today?.usd ?? 0) / limit) * 100))) : undefined;
 	const expression = useChatFace(details);
 	// Main's own chat shows its face (agents/main.ts), in its run's state; any other chat with no agent keeps the M.
 	const mainShown = useConv((c) => c.focusId === MAIN_CONVERSATION);
@@ -57,7 +59,12 @@ export function BarAgent() {
 			<span className="bar-agent-text">
 				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : mainName}</span>
 				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>
-					{line}
+					{pct !== undefined && (
+						<span className="bar-agent-meter" aria-hidden="true">
+							<span className="bar-agent-meter-fill" style={{ width: `${pct}%` }} />
+						</span>
+					)}
+					<span className="bar-agent-status-text">{line}</span>
 				</span>
 			</span>
 		</span>

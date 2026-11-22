@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { marked } from "marked";
 import { describe, expect, it } from "vitest";
-import { liveBlocks, markdown, notesMarkdown } from "../../public/app/lib/markdown.ts";
+import { liveBlocks, markdown, notesMarkdown, shortUrlLabel } from "../../public/app/lib/markdown.ts";
 import { createSanitizer } from "../../public/app/lib/purify.ts";
 
 // Marked, then the sanitizer, then `enhance`, as the app draws a reply, run over jsdom (DOMPurify's own server-side DOM).
@@ -139,5 +139,29 @@ describe("Markdown", () => {
 			expect(elements(html).map((element) => element.localName)).toEqual(["p", "img"]);
 			expect(attributes(html).sort()).toEqual(html.includes("alt=") ? ["alt", "src"] : ["src"]);
 		}
+	});
+
+	it("shortens bare external URLs into identity-preserving chips while leaving authored links alone", () => {
+		expect(shortUrlLabel("https://www.reddit.com/comments/1y2d2zv")).toBe("reddit.com/comments/1y2d2zv");
+		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer")).toBe("weworkremotely.com/…/open-train-ai-full-stack…");
+		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/elvoro-ai-creative-engineer-social-media")).toBe("weworkremotely.com/…/elvoro-ai-creative-engin…");
+		expect(shortUrlLabel("https://example.com/")).toBe("example.com");
+
+		const html = markdown(
+			`Check https://www.reddit.com/comments/1y2d2zv and [full docs](https://www.reddit.com/comments/1y2d2zv) and https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer`,
+		);
+		const links = elements(html).filter((element) => element.localName === "a") as HTMLAnchorElement[];
+		expect(links).toHaveLength(3);
+		expect(links[0]?.className).toBe("bare-link");
+		expect(links[0]?.textContent).toBe("reddit.com/comments/1y2d2zv");
+		expect(links[0]?.getAttribute("title")).toBe("https://www.reddit.com/comments/1y2d2zv");
+		expect(links[0]?.getAttribute("href")).toBe("https://www.reddit.com/comments/1y2d2zv");
+		// Authored Markdown link keeps its own label and no bare-link class.
+		expect(links[1]?.className).toBe("");
+		expect(links[1]?.textContent).toBe("full docs");
+		// Long job URL keeps its unique slug and full href in title.
+		expect(links[2]?.className).toBe("bare-link");
+		expect(links[2]?.textContent).toContain("open-train-ai");
+		expect(links[2]?.getAttribute("title")).toBe("https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer");
 	});
 });

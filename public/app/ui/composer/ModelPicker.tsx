@@ -30,31 +30,26 @@ function options(choices: Choice[], current: string, path: Path): Option[] {
 	});
 }
 
-/** The select's font and side padding, read once per header (getComputedStyle), not on every fit. */
-let measured: { bare: boolean; font: string; padding: number } | undefined;
 let canvas: HTMLCanvasElement | undefined;
 /** A computed font-stretch as the canvas names it (it takes keywords only). */
 const STRETCHES: Record<string, CanvasFontStretch> = { "62.5%": "extra-condensed", "75%": "condensed", "87.5%": "semi-condensed", "100%": "normal", "112.5%": "semi-expanded" };
 
 /**
  * A select is as wide as its longest option: sized to the chosen one instead, so the chevron sits just after its name.
- * Runs when the options or the choice change, and once the fonts are in; never on a render that changed none.
+ * Reads the current computed font and padding each time so breakpoint and font-load changes never leave a stale,
+ * truncated width behind.
  */
 function fitModel(select: HTMLSelectElement | null): void {
 	if (!select) return;
-	// A bare header's picker is the small line under the chat's name: a font of its own (style.css body[data-thread]).
-	const bare = document.body.hasAttribute("data-thread");
-	if (measured?.bare !== bare) {
-		const computed = getComputedStyle(select);
-		measured = { bare, font: `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`, padding: parseFloat(computed.paddingLeft) + parseFloat(computed.paddingRight) };
-	}
+	const computed = getComputedStyle(select);
+	const padding = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.paddingRight) || 0);
 	const context = (canvas ??= document.createElement("canvas")).getContext("2d");
 	if (!context) return;
-	context.font = measured.font;
+	context.font = `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`;
 	// The model's name is in the narrowed mono (style.css): measured as narrow as it is drawn.
-	context.fontStretch = STRETCHES[getComputedStyle(select).fontStretch] ?? "normal";
+	context.fontStretch = STRETCHES[computed.fontStretch] ?? "normal";
 	const text = select.selectedOptions[0]?.textContent ?? "";
-	select.style.width = `${Math.ceil(context.measureText(text).width + measured.padding) + 2}px`;
+	select.style.width = `${Math.ceil(context.measureText(text).width + padding) + 8}px`;
 }
 
 /**
@@ -101,9 +96,11 @@ export function ModelPicker() {
 		const refit = () => live && fitModel(ref.current);
 		void document.fonts?.ready.then(refit);
 		document.fonts?.addEventListener("loadingdone", refit);
+		window.addEventListener("resize", refit);
 		return () => {
 			live = false;
 			document.fonts?.removeEventListener("loadingdone", refit);
+			window.removeEventListener("resize", refit);
 		};
 	}, []);
 
