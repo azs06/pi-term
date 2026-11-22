@@ -1,8 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { memo, useState } from "react";
+import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
+import { useApp } from "../../store/hooks.ts";
 import { api, qk, sideListsReady } from "../../store/queries.ts";
 import { SideHeading, SideRow } from "../common/Icon.tsx";
+import { closeMenu, openMenu, type Rect } from "../common/Menu.tsx";
 
 /** A helper running in the background (GET /helpers): what it was asked, where, since when. */
 type Run = { id: string; title: string; task: string; machine: boolean; startedAt: number; deliverTo?: number };
@@ -25,16 +28,37 @@ function elapsed(since: number, now: number): string {
 	return minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+function openRunFlyout(run: Run, now: number, at: Rect): void {
+	openMenu(
+		<div className="sidebar-flyout" role="presentation">
+			<div className="sidebar-flyout-head">
+				<span>{run.title}</span>
+				<span className="sidebar-flyout-meta">
+					{run.machine ? "Mac" : "cloud"} · {elapsed(run.startedAt, now)}
+				</span>
+			</div>
+			<button type="button" className="menu-row sidebar-flyout-note" role="menuitem" onClick={closeMenu}>
+				<span>{run.task}</span>
+			</button>
+		</div>,
+		at,
+		{ closeOnMove: true },
+	);
+}
+
 /** #background: what the agent runs in the background, in the sidebar. */
 export function BackgroundRuns() {
 	const { data: runs = [] } = useQuery(helpersQuery);
+	const wide = useMediaQuery(MEDIA.wide);
+	const sidebarOpen = useApp((s) => s.prefs.sidebarOpen);
+	const rail = wide && !sidebarOpen;
 	return (
 		<section id="background" className="sidebar-section runs" aria-label="Running in the background" hidden={!runs.length}>
 			{runs.length ? (
 				<>
 					<SideHeading text="Background" count={`${runs.length} running`} />
 					{runs.map((run) => (
-						<RunRow key={run.id} run={run} />
+						<RunRow key={run.id} run={run} rail={rail} />
 					))}
 				</>
 			) : null}
@@ -42,15 +66,16 @@ export function BackgroundRuns() {
 	);
 }
 
-const RunRow = memo(function RunRow({ run }: { run: Run }) {
+const RunRow = memo(function RunRow({ run, rail }: { run: Run; rail: boolean }) {
 	const [open, setOpen] = useState(() => runOpen.has(run.id));
 	// The elapsed time moves on while the sidebar is open.
 	const now = useNow(30_000);
 	return (
 		<details
 			className="git-repo run"
-			open={open}
+			open={rail ? false : open}
 			onToggle={(event) => {
+				if (rail) return;
 				const isOpen = event.currentTarget.open;
 				if (isOpen) runOpen.add(run.id);
 				else runOpen.delete(run.id);
@@ -61,6 +86,13 @@ const RunRow = memo(function RunRow({ run }: { run: Run }) {
 				as="summary"
 				name={run.title}
 				title={run.task}
+				data-tip={run.title}
+				data-tip-sub={`${run.machine ? "Mac" : "cloud"} · ${elapsed(run.startedAt, now)}`}
+				onClick={(event) => {
+					if (!rail) return;
+					event.preventDefault();
+					openRunFlyout(run, now, event.currentTarget.getBoundingClientRect());
+				}}
 				details={[
 					["run-where", run.machine ? "Mac" : "cloud"],
 					["run-time", elapsed(run.startedAt, now)],

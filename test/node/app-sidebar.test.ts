@@ -8,12 +8,16 @@ import type { Summary } from "../../public/app/store/types.ts";
 beforeAll(() => {
 	const list = { matches: true, addEventListener() {}, removeEventListener() {} };
 	Object.assign(globalThis, {
-		document: { visibilityState: "visible", querySelector: () => null, addEventListener() {}, removeEventListener() {} },
+		document: { visibilityState: "visible", querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} },
 		matchMedia: () => list,
 	});
 });
 
 const { chatSummary, summaryInputs, trackUnread, holdUnread, heldUnread } = await import("../../public/app/store/unread.ts");
+const { closeMenu, openMenu, pointRect } = await import("../../public/app/ui/common/Menu.tsx");
+const { hasOpenOverlay } = await import("../../public/app/ui/sidebar/drawer.tsx");
+const { deriveDevices } = await import("../../public/app/ui/sidebar/Devices.tsx");
+const { revealRepoInSidebar } = await import("../../public/app/ui/projects/ProjectsSection.tsx");
 
 const row = (id: number, entryId: number, from: "user" | "assistant" = "assistant"): Summary => ({ id, kind: "thread", title: `t${id}`, updatedAt: entryId, pinned: false, busy: false, last: { text: "hi", at: entryId, from, entryId } });
 
@@ -69,4 +73,46 @@ it("draws the chat shown from its own transcript: live words, busy, and no badge
 	expect(main.unread).toBe(0);
 	// Another chat is the server's row as it is.
 	expect(chatSummary(9, inputs, { id: 9, title: "new", kind: "thread" })).toMatchObject({ id: 9, title: "new", unread: 0 });
+});
+
+it("unfolds Projects and expands the sidebar when revealing a repo from the collapsed rail", () => {
+	app.setState((s) => ({ prefs: { ...s.prefs, sidebarOpen: false, projectsOpen: false } }));
+	let expanded = false;
+	revealRepoInSidebar(() => {
+		expanded = true;
+	});
+	expect(app.getState().prefs.sidebarOpen).toBe(true);
+	expect(app.getState().prefs.projectsOpen).toBe(true);
+	expect(expanded).toBe(true);
+});
+
+it("defers drawer Escape while a popover menu or dialog is open", () => {
+	closeMenu();
+	expect(hasOpenOverlay()).toBe(false);
+	openMenu("devices", pointRect(0, 0), { closeOnMove: true });
+	expect(hasOpenOverlay()).toBe(true);
+	closeMenu();
+	expect(hasOpenOverlay()).toBe(false);
+	const fakeDoc = {
+		querySelector: (selector: string) => (selector === "dialog[open]" ? {} : null),
+		querySelectorAll: () => [],
+	} as unknown as Document;
+	expect(hasOpenOverlay(fakeDoc)).toBe(true);
+});
+
+it("derives live device states across Mac, Cloud, and connection transitions", () => {
+	const runners = [
+		{ runnerId: "mac", hostname: "MacBook-Pro", online: true, models: [] },
+		{ runnerId: "cloud", hostname: "cloud-1", online: false, models: [] },
+	];
+	expect(deriveDevices(runners, true)).toEqual([
+		{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online" },
+		{ id: "cloud", name: "Cloud", hostname: "cloud-1", state: "offline", label: "stopped" },
+	]);
+	// Disconnecting switches every runner to checking, and an absent Mac reads as asleep once connected.
+	expect(deriveDevices(runners, false).map((d) => [d.id, d.state, d.label])).toEqual([
+		["mac", "unknown", "checking"],
+		["cloud", "unknown", "checking"],
+	]);
+	expect(deriveDevices([], true)).toEqual([{ id: "mac", name: "Mac", hostname: undefined, state: "offline", label: "asleep" }]);
 });

@@ -56,6 +56,8 @@ export function MainRow() {
 	// With the threads under it, "The main chat" is the row marked, not Main's own; on Main's page (#a/main), its row is.
 	const { chat } = useRoute();
 	const marked = (!threadsOn && tab === "agent" && focusId === MAIN_CONVERSATION) || (tab === "agent-page" && chat.kind === "agent-page" && chat.main === true);
+	const tone = run && RUN_TONE[run];
+	const tipSub = run ? RUN_WORDS[run] : main.unread > 0 ? `${main.unread} unread` : relativeTime(main.last?.at, now) || undefined;
 	return (
 		<div className="agent-item" data-agent="main">
 			{/* The main chat: the one with memory. Its preview is its last message; the dot shows it working. */}
@@ -64,7 +66,9 @@ export function MainRow() {
 				id="nav-agent"
 				className="agent-row"
 				aria-current={marked ? "page" : undefined}
-				title={`${name}: your agent, with memory across conversations`}
+				title={`${name}: ${run ? RUN_WORDS[run] : "your agent, with memory across conversations"}`}
+				data-tip={name}
+				data-tip-sub={tipSub}
 				// A right-click (or a long press on Android) opens its menu where the pointer is, as an agent's row does.
 				onContextMenu={(event) => {
 					event.preventDefault();
@@ -78,14 +82,22 @@ export function MainRow() {
 					showTab("agent");
 				}}
 			>
-				{/* Its face when it wears one (Settings), looking as its state says, as an agent's row does; else its M. */}
-				<Avatar agent={tile} expression={faceExpression(run)} />
+				{/* Its face when it wears one (Settings), with corner status/unread badges that survive into the 56px icon rail. */}
+				<span className="agent-avatar-wrap">
+					<Avatar agent={tile} expression={faceExpression(run)} />
+					{tone && <StatusDot tone={tone} className="status-dot avatar-status" />}
+					{tone !== "working" && main.unread > 0 && (
+						<span className="avatar-unread" aria-hidden="true">
+							{main.unread > 99 ? "99+" : String(main.unread)}
+						</span>
+					)}
+				</span>
 				<span className="agent-text">
 					<span className="agent-name">{name}</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else its last message. */}
 					<span id="agent-main-preview" className="agent-preview">{run ? RUN_WORDS[run] : previewText(main.last) || "Your agent, with memory"}</span>
 				</span>
-				<AgentMeta id="agent-main" at={main.last?.at} now={now} unread={main.unread} tone={run && RUN_TONE[run]} />
+				<AgentMeta id="agent-main" at={main.last?.at} now={now} unread={main.unread} tone={tone} />
 			</button>
 			{/* Experimental: a new thread with Main, on the model in the picker. */}
 			<button

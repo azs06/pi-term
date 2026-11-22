@@ -1,5 +1,5 @@
 import { memo, type MouseEvent, useMemo } from "react";
-import { agentPreview, agentRows } from "../../state.js";
+import { agentPreview, agentRows, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { goToChat } from "../../store/chat.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
@@ -7,7 +7,7 @@ import { closeDrawer } from "../../store/persist.ts";
 import { useRoute } from "../../store/route.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
-import { Avatar, type DotTone, Icon } from "../common/Icon.tsx";
+import { Avatar, type DotTone, Icon, StatusDot } from "../common/Icon.tsx";
 import { faceExpression, RUN_TONE, rowRun, runWords } from "../transcript/live.ts";
 import { pointRect } from "../common/Menu.tsx";
 import { AgentMeta } from "../sidebar/MainRow.tsx";
@@ -15,7 +15,7 @@ import { type AgentRowState, MORE_ICON } from "./agents.ts";
 import { openAgentMenu } from "./AgentMenu.tsx";
 import { openNewAgent } from "./sheet.ts";
 
-/** #new-agent: New agent, the + beside the Agents heading (as Slack's "Bots +"). */
+/** #new-agent: New agent, the + beside the Agents heading (and centered in the collapsed icon rail). */
 export function NewAgentButton() {
 	return (
 		<button
@@ -24,6 +24,7 @@ export function NewAgentButton() {
 			className="icon-button agent-add"
 			aria-label="New agent"
 			title="New agent"
+			data-tip="New agent"
 			onClick={() => {
 				closeDrawer();
 				openNewAgent();
@@ -67,6 +68,8 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 		closeDrawer();
 		goToChat(row.id);
 	};
+	const now = useNow(60_000);
+	const tipSub = words ?? (row.unread > 0 ? `${row.unread} unread` : relativeTime(row.last?.at, now) || undefined);
 	return (
 		<div className="agent-item" data-agent={agent.id} data-state={rowState}>
 			<a
@@ -74,6 +77,8 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 				href={`#c/${row.id}`}
 				aria-current={current ? "page" : undefined}
 				title={words ? `${agent.name}: ${words}` : agent.name}
+				data-tip={agent.name}
+				data-tip-sub={tipSub}
 				onClick={open}
 				// A right-click (or a long press on Android) on the row opens the same menu where the pointer is.
 				onContextMenu={(event) => {
@@ -81,7 +86,15 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 					openAgentMenu(menu, pointRect(event.clientX, event.clientY));
 				}}
 			>
-				<Avatar agent={agent} expression={faceExpression(run)} />
+				<span className="agent-avatar-wrap">
+					<Avatar agent={agent} expression={faceExpression(run)} />
+					{tone && <StatusDot tone={tone} className="status-dot avatar-status" />}
+					{tone !== "working" && row.unread > 0 && (
+						<span className="avatar-unread" aria-hidden="true">
+							{row.unread > 99 ? "99+" : String(row.unread)}
+						</span>
+					)}
+				</span>
 				<span className="agent-text">
 					<span className="agent-name">{agent.name}</span>
 					{/* Its state in words while it has one (the dot at the far edge beside it), else what it last said. */}
