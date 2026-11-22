@@ -14,6 +14,17 @@ import { toast } from "../../lib/toast.ts";
 import { sizeLabel } from "../../state.js";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { FOLDER_ICON, Icon } from "../common/Icon.tsx";
+import {
+	BACK_ICON,
+	CHEVRON_DOWN_ICON as CHEVRON_DOWN,
+	CHEVRON_RIGHT_ICON as CHEVRON_RIGHT,
+	DEVICE_ICON,
+	EXTERNAL_ICON,
+	FILE_ICON,
+	IMAGE_ICON,
+	SEARCH_ICON,
+	WRAP_ICON,
+} from "../common/icons.ts";
 import { PageHead } from "../pages/PageHead.tsx";
 import { when } from "../pages/when.ts";
 import { COPIED_MS, copyToClipboard } from "../transcript/codeBlocks.ts";
@@ -53,15 +64,6 @@ import {
 	treeList,
 } from "./folders.ts";
 import { fileFacts, textMode } from "./viewing.ts";
-
-const CHEVRON_RIGHT = "M8 5l5 5-5 5";
-const CHEVRON_DOWN = "M5 8l5 5 5-5";
-const FILE_ICON = "M5.5 3h6l3.5 3.5v9A1.5 1.5 0 0 1 13.5 17h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4";
-const IMAGE_ICON = "M3.5 5.5A1.5 1.5 0 0 1 5 4h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16H5a1.5 1.5 0 0 1-1.5-1.5ZM7.5 8.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM4.5 14l3.5-3.5 2.5 2.5 2-2 3 3";
-const SEARCH_ICON = "M13.5 13.5L17 17M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z";
-const WRAP_ICON = "M3.5 5.5h13M3.5 10h10a2.75 2.75 0 0 1 0 5.5h-3M12 13.5l-2 2 2 2M3.5 15.5h3";
-const DEVICE_ICON = "M3 5.5A1.5 1.5 0 0 1 4.5 4h11A1.5 1.5 0 0 1 17 5.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 12.5ZM2 16h16";
-const EXTERNAL_ICON = "M11 4.5h4.5V9M15.5 4.5l-6 6M14 11.5v3a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 4 14.5v-7A1.5 1.5 0 0 1 5.5 6h3";
 
 /** #files: the agent's folders and a file/directory viewer. */
 export function FilesPanel() {
@@ -523,6 +525,7 @@ function DirectoryView({
 				<div className="files-view-head-top">
 					<div className="files-view-lead">
 						<button type="button" id="files-back" className="ghost files-back" onClick={backToFolders}>
+							<Icon path={BACK_ICON} size={14} />
 							Folders
 						</button>
 						<nav
@@ -566,7 +569,7 @@ function DirectoryView({
 					<div className="files-view-actions">
 						{parent && (
 							<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
-								‹ Up
+								<Icon path={BACK_ICON} size={14} /> Up
 							</button>
 						)}
 						<CopyButton text={crumbs.root && trimSlash(path) === rootKey(crumbs.root) ? crumbs.root.path : path} label="Copy path" />
@@ -653,7 +656,7 @@ function DirectoryView({
 										className="text-button files-readme-open"
 										onClick={() => void openFile(readme.filePath, undefined, { focusHeader: true })}
 									>
-										Open full file ›
+										Open full file <Icon path={CHEVRON_RIGHT} size={14} />
 									</button>
 								</div>
 								<div className="files-readme-body">
@@ -743,6 +746,7 @@ function FileReaderView({
 				<div className="files-view-head-top">
 					<div className="files-view-lead">
 						<button type="button" id="files-back" className="ghost files-back" onClick={backToFolders}>
+							<Icon path={BACK_ICON} size={14} />
 							Folders
 						</button>
 						<nav

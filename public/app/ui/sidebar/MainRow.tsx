@@ -11,6 +11,7 @@ import { openMainMenu } from "../agents/AgentMenu.tsx";
 import { useMainName, useMainRow, useMainTile } from "../agents/main.ts";
 import { pointRect } from "../common/Menu.tsx";
 import { Avatar, type DotTone, Icon, StatusDot } from "../common/Icon.tsx";
+import { PLUS_ICON } from "../common/icons.ts";
 import { faceExpression, RUN_TONE, RUN_WORDS } from "../transcript/live.ts";
 
 /** One row's unread count, as its badge shows it (app.js setUnread). */
@@ -114,7 +115,7 @@ export function MainRow() {
 					newChat();
 				}}
 			>
-				<svg className="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+				<Icon path={PLUS_ICON} size={15} />
 			</button>
 			{/* Its menu, as an agent's row has: only what applies to Main (Edit). */}
 			<button

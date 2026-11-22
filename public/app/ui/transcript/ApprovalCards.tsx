@@ -16,6 +16,7 @@ import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, que
 import type { Approval, Tile } from "../../store/types.ts";
 import { useMainTile } from "../agents/main.ts";
 import { Avatar, Icon, IconButton, pictureTile, StatusDot } from "../common/Icon.tsx";
+import { EXTERNAL_ICON } from "../common/icons.ts";
 import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
 import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
@@ -110,8 +111,8 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 						{lead.quote.url && (
 							<>
 								{" "}
-								<a href={lead.quote.url} target="_blank" rel="noopener noreferrer" title="Open it">
-									↗
+								<a className="approval-quote-link" href={lead.quote.url} target="_blank" rel="noopener noreferrer" title="Open original" aria-label="Open original">
+									<Icon path={EXTERNAL_ICON} size={13} />
 								</a>
 							</>
 						)}

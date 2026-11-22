@@ -20,6 +20,7 @@ import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject, showTab } from "../../store/route.ts";
 import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
+import { MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SEND_ICON, VIEW_ICON } from "../common/icons.ts";
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
@@ -34,11 +35,6 @@ import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
 import { FilesTree } from "./trees.tsx";
-
-const PLUS_ICON = "M10 4.5v11M4.5 10h11";
-const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
-const REFRESH_ICON = "M4.5 10a5.5 5.5 0 0 1 9.4-3.9L15.5 7.5M15.5 4.5v3h-3M15.5 10a5.5 5.5 0 0 1-9.4 3.9L4.5 12.5M4.5 15.5v-3h3";
-const VIEW_ICON = "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5ZM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z";
 
 /** On a phone: the page's cards unfolded. */
 type Fold = "instructions" | "files" | "notes";
@@ -60,7 +56,7 @@ export function ProjectPage() {
 	const wide = useMediaQuery(MEDIA.wide);
 	const more = (
 		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
+			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
 	return (
@@ -468,9 +464,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 				/>
 				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
 				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : "Start a session"} disabled={starting} aria-busy={starting || undefined} onClick={() => void start()}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-						<path d="M10 16V4.5M5 9l5-5 5 5" />
-					</svg>
+					<Icon path={SEND_ICON} size={20} />
 				</button>
 			</div>
 			{error && (

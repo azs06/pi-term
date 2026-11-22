@@ -9,6 +9,8 @@ import { send } from "../../store/connection.ts";
 import { current } from "../../store/conversation.ts";
 import { useApp, useConnected, useConv, useShallow, useShownAgent, useTab } from "../../store/hooks.ts";
 import type { Tab } from "../../store/types.ts";
+import { Icon } from "../common/Icon.tsx";
+import { CLOSE_ICON, MIC_ICON, PLUS_ICON, QUEUE_ICON, SEND_ICON } from "../common/icons.ts";
 import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
 import { taskWaitsOnYou } from "../transcript/live.ts";
 import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
@@ -122,7 +124,7 @@ const Tray = memo(function Tray() {
 				<figure key={`f${file.id}`} className="file-chip">
 					<span>{`${file.name} · ${sizeLabel(file.size)}`}</span>
 					<button type="button" title="Remove" aria-label={`Remove ${file.name}`} onClick={() => dropFile(index)}>
-						×
+						<Icon path={CLOSE_ICON} size={12} />
 					</button>
 				</figure>
 			))}
@@ -130,7 +132,7 @@ const Tray = memo(function Tray() {
 				<figure key={`p${index}`}>
 					<img src={photo.url} alt={`Photo ${index + 1}`} />
 					<button type="button" title="Remove" aria-label={`Remove photo ${index + 1}`} onClick={() => dropPhoto(index)}>
-						×
+						<Icon path={CLOSE_ICON} size={12} />
 					</button>
 				</figure>
 			))}
@@ -293,8 +295,8 @@ const Actions = memo(function Actions() {
 		<div className="actions">
 			{/* Its disabled state is set by what uses it (attaching, a note, compacting), and its expanded state by the menu. */}
 			<button type="button" id="add" className="round add" popoverTarget="add-menu" aria-haspopup="menu" aria-controls="add-menu" aria-expanded="false" aria-label="Add" title="Photos, files, a note, compact memory" ref={addButton}>
-				<svg className="icon icon-open" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
-				<svg className="icon icon-close" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" /></svg>
+				<Icon path={PLUS_ICON} size={20} className="icon icon-open" />
+				<Icon path={CLOSE_ICON} size={20} className="icon icon-close" />
 			</button>
 			{/* What the chat holds and has cost, beside the +: a quiet line that opens over the composer. */}
 			<Meter />
@@ -303,7 +305,7 @@ const Actions = memo(function Actions() {
 			<ModelPicker />
 			<Voice hidden={busy || !voiceSupported} primary={!something} />
 			<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 5.5h10M4 10h10M4 14.5h5M14.5 12.5v5M12 15l2.5 2.5L17 15" /></svg>
+				<Icon path={QUEUE_ICON} size={20} />
 			</button>
 			<button
 				type="submit"
@@ -314,7 +316,7 @@ const Actions = memo(function Actions() {
 				hidden={!something && (busy || voiceSupported)}
 				disabled={!busy && !something}
 			>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 16V4.5M5 9l5-5 5 5" /></svg>
+				<Icon path={SEND_ICON} size={20} />
 			</button>
 			<button type="button" id="stop" className="round primary" aria-label="Stop" title="Stop the current task" hidden={!busy} onClick={() => send({ type: "abort" })}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor" stroke="none" /></svg>
@@ -388,7 +390,7 @@ function Voice({ hidden, primary }: { hidden: boolean; primary: boolean }) {
 			disabled={saving}
 			onClick={() => void onClick()}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3ZM5 9.5a5 5 0 0 0 10 0M10 14.5V17" /></svg>
+			<Icon path={MIC_ICON} size={20} />
 			<span id="voice-label" className="voice-label">{label.text}</span>
 		</button>
 	);

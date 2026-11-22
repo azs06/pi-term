@@ -21,6 +21,8 @@ import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
+import { Icon } from "../common/Icon.tsx";
+import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
@@ -380,7 +382,7 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 						<span>Schedule</span>
 						{onEditSchedule && (
 							<button type="button" className="link-button agent-metric-edit" onClick={onEditSchedule}>
-								Edit →
+								Edit <Icon path={CHEVRON_RIGHT_ICON} size={13} />
 							</button>
 						)}
 					</div>
@@ -447,7 +449,7 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 					</span>
 					<span className="agent-glance-val">
 						<span className="agent-glance-mono">{modelText}</span>
-						<span className="agent-glance-chev" aria-hidden="true">›</span>
+						<Icon path={CHEVRON_RIGHT_ICON} size={16} className="icon agent-glance-chev" />
 					</span>
 				</button>
 
@@ -458,7 +460,7 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 					</span>
 					<span className="agent-glance-val">
 						<span>{record.fixedBrief ? "View brief" : "Edit brief"}</span>
-						<span className="agent-glance-chev" aria-hidden="true">›</span>
+						<Icon path={CHEVRON_RIGHT_ICON} size={16} className="icon agent-glance-chev" />
 					</span>
 				</button>
 
@@ -480,7 +482,7 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 						) : (
 							<span>None</span>
 						)}
-						<span className="agent-glance-chev" aria-hidden="true">›</span>
+						<Icon path={CHEVRON_RIGHT_ICON} size={16} className="icon agent-glance-chev" />
 					</span>
 				</button>
 			</div>
@@ -736,7 +738,7 @@ function GrantRow({ id, kind, label }: { id: string; kind: string; label: string
 			<span>{label}</span>
 			<button
 				type="button"
-				className="ghost"
+				className="ghost danger"
 				aria-label={`Revoke: ${label}`}
 				disabled={revoking}
 				onClick={async () => {

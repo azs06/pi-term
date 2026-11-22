@@ -16,13 +16,7 @@ import { agentsQuery, api, type AgentRecord, queryClient, qk } from "../../store
 import type { Summary } from "../../store/types.ts";
 import { heldUnread, holdUnread, trackUnread } from "../../store/unread.ts";
 
-export const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
-export const PIN_ICON = "M7.5 3.5h5l-.6 4.3 2.6 2.7h-9l2.6-2.7ZM10 10.5v6";
-export const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
-export const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
-export const PAUSE_ICON = "M7.5 5v10M12.5 5v10";
-export const RESUME_ICON = "M7 5l8 5-8 5Z";
-export const BELL_ICON = "M6 8a4 4 0 0 1 8 0v3l1.5 2.5h-11L6 11ZM8.5 15.5a1.5 1.5 0 0 0 3 0";
+export { BELL_ICON, MORE_ICON, PAUSE_ICON, PENCIL_ICON, PIN_ICON, PLAY_ICON as RESUME_ICON, TRASH_ICON } from "../common/icons.ts";
 
 type Model = { provider: string; modelId: string };
 type Schedule = { every?: number; daily?: string; days?: number[] } | null;

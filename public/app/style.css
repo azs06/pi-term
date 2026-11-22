@@ -351,7 +351,7 @@ body {
 	margin-right: -8px;
 }
 .view-title {
-	font: 600 16px/1.2 var(--body);
+	font: 600 17px/1.2 var(--body);
 	margin: 0;
 	white-space: nowrap;
 	overflow: hidden;
@@ -396,16 +396,22 @@ body[data-tab="agent-page"] .bar {
 	}
 }
 
-/* Line icons, drawn in the text color at the weight of the type. */
+/* Line icons, drawn in the text color at the weight of the type. `--icon-size` lets <Icon size={…} /> work cleanly. */
 .icon {
 	flex: none;
-	width: 20px;
-	height: 20px;
+	width: var(--icon-size, 20px);
+	height: var(--icon-size, 20px);
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 1.5;
 	stroke-linecap: round;
 	stroke-linejoin: round;
+}
+.icon.icon-dots {
+	stroke-width: 2.5;
+}
+.icon.icon-sm {
+	stroke-width: 1.75;
 }
 /*
  * A check's, a review's or a build's state (common/Icon.tsx StatusIcon): the one place green means "passed" rather than
@@ -930,6 +936,9 @@ body[data-tab="agent-page"] {
 	flex: 1 1 200px;
 }
 .files-back {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 	font: var(--type-control);
 	flex: none;
 	min-height: 0;
@@ -965,9 +974,6 @@ body[data-tab="agent-page"] {
 	margin: 0;
 	font: var(--type-hint);
 	color: var(--muted);
-}
-.files-back::before {
-	content: "‹ ";
 }
 .files-crumbs {
 	display: flex;
@@ -1140,6 +1146,7 @@ body[data-tab="agent-page"] {
 }
 .files-dir-size {
 	font: 400 12px/1.3 var(--mono);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 }
 .files-dir-more {
@@ -1174,11 +1181,19 @@ body[data-tab="agent-page"] {
 	color: var(--text);
 }
 .files-readme-open {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
 	font: 500 12.5px/1.2 var(--body);
 	color: var(--muted);
 }
 .files-readme-open:hover {
 	color: var(--text);
+}
+@media (pointer: coarse) {
+	.files-readme-open {
+		min-height: 44px;
+	}
 }
 .files-readme-body {
 	padding: 18px 20px 22px;
@@ -1357,7 +1372,7 @@ body[data-tab="agent-page"] {
 
 @media (min-width: 720px) {
 	.files-shell-wrap {
-		padding: 14px 20px 18px;
+		padding: 16px var(--page-x) 20px;
 		gap: 10px;
 	}
 	.files-refresh-notice {
@@ -2139,15 +2154,12 @@ a.side-row.session-link[aria-current="page"] {
 	height: 18px;
 	stroke-width: 2;
 }
-/* The page's ⋯ (and the phone bar's): a solid, outlined button, its dots heavier than the line icons'. */
+/* The page's ⋯ (and the phone bar's): a solid, outlined button; dot weight comes from .icon.icon-dots. */
 .project-head-more {
 	min-width: var(--control-h);
 	min-height: var(--control-h);
 	border: 1px solid var(--rule);
 	color: var(--text);
-}
-:is(.project-head-more, .bar-project-more, .project-file-more) .icon {
-	stroke-width: 2.75;
 }
 .project-grid {
 	display: grid;
@@ -2422,7 +2434,7 @@ a.side-row.session-link[aria-current="page"] {
 }
 .text-button:disabled {
 	cursor: default;
-	opacity: 0.55;
+	opacity: 0.45;
 }
 @media (hover: hover) {
 	.text-button:hover:not(:disabled),
@@ -2442,7 +2454,7 @@ a.side-row.session-link[aria-current="page"] {
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
-	min-height: max(30px, var(--control-h-row));
+	min-height: max(32px, var(--control-h-row));
 	padding: 0 11px;
 	margin-inline: 0;
 	border: 1px solid var(--pill-border);
@@ -2451,7 +2463,7 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--text);
 	font: 500 13px/1 var(--body);
 	text-decoration: none;
-	box-shadow: 0 1px 1px rgb(16 18 20 / 0.03);
+	box-shadow: var(--shadow-xs);
 	white-space: nowrap;
 	cursor: pointer;
 }
@@ -2461,7 +2473,7 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--ink-2);
 }
 .action-pill:disabled {
-	opacity: 0.6;
+	opacity: 0.45;
 	cursor: default;
 }
 @media (hover: hover) {
@@ -2517,7 +2529,7 @@ a.side-row.session-link[aria-current="page"] {
 	height: 40px;
 }
 .session-start:disabled {
-	opacity: 0.5;
+	opacity: 0.45;
 }
 .project-edit-actions {
 	display: flex;
@@ -3250,6 +3262,11 @@ textarea.project-notes-field {
 .changes-collapse:hover {
 	color: var(--text);
 }
+@media (pointer: coarse) {
+	.changes-collapse {
+		min-height: 44px;
+	}
+}
 .changes-where {
 	flex: 1 1 100%;
 	min-width: 0;
@@ -3457,6 +3474,8 @@ textarea.project-notes-field {
 	place-items: center;
 	width: 32px;
 	height: 32px;
+	min-width: 0;
+	min-height: 0;
 	padding: 0;
 	margin-left: -6px;
 	flex: none;
@@ -3581,6 +3600,11 @@ textarea.project-notes-field {
 .approval-quote-head a {
 	color: var(--live);
 	text-decoration: none;
+}
+.approval-quote-link {
+	display: inline-flex;
+	align-items: center;
+	vertical-align: -2px;
 }
 .approval-quote blockquote {
 	font: var(--type-text);
@@ -4023,6 +4047,14 @@ textarea.project-notes-field {
 	text-decoration: underline;
 	text-underline-offset: 3px;
 	cursor: pointer;
+}
+@media (pointer: coarse) {
+	.ticker-fold,
+	.ticker-close {
+		min-width: 44px;
+		height: 44px;
+		margin-block: -10px;
+	}
 }
 .ticker-error {
 	margin: 0;
@@ -5564,6 +5596,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	position: absolute;
 	top: -6px;
 	right: -6px;
+	z-index: 1;
 	width: 24px;
 	height: 24px;
 	border-radius: var(--radius);
@@ -5580,6 +5613,19 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .tray {
 	padding-top: 6px;
+}
+@media (pointer: coarse) {
+	.tray {
+		padding-top: 16px;
+		padding-right: 16px;
+		margin-top: -10px;
+		gap: 16px;
+	}
+	.tray button::after {
+		content: "";
+		position: absolute;
+		inset: -10px;
+	}
 }
 .tray .file-chip {
 	font: var(--type-code);
@@ -5822,10 +5868,31 @@ button {
 	min-height: 44px;
 }
 
-button.primary {
+button:where(.ghost) {
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 14px;
+	border: 1px solid var(--pill-border);
+	border-radius: var(--radius);
+	background: var(--card-bg);
+	color: var(--text);
+	font: 500 14px/1 var(--body);
+	box-shadow: var(--shadow-xs);
+}
+button:where(.ghost:hover:not(:disabled)) {
+	background: var(--pill-bg);
+	border-color: var(--pill-border-hover);
+}
+
+button:where(.primary) {
 	background: var(--text);
 	color: var(--bg);
-	border-color: var(--text);
+	border: 1px solid var(--text);
+}
+button:where(.primary:not(.round)) {
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 14px;
+	font: 500 14px/1 var(--body);
+	box-shadow: var(--shadow-xs);
 }
 
 button:disabled {
@@ -6119,7 +6186,7 @@ button:disabled {
 
 /* Context budget overview card */
 .memory-overview {
-	padding: 18px 20px;
+	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--card-bg);
 	border: 1px solid var(--card-border);
 	border-radius: var(--radius-lg);
@@ -6160,6 +6227,7 @@ button:disabled {
 .memory-budget-sub {
 	margin-top: 3px;
 	font: semi-condensed 400 12px/1.2 var(--mono);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 }
 .memory-budget-figure.is-over .memory-budget-sub {
@@ -6269,6 +6337,7 @@ button:disabled {
 }
 .memory-view-tabs .memory-tab-count {
 	font: semi-condensed 400 12px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 }
 
@@ -6289,7 +6358,7 @@ button:disabled {
 	color: var(--muted);
 }
 .memory-empty-card {
-	padding: 20px;
+	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--card-bg);
 	border: 1px solid var(--card-border);
 	border-radius: var(--radius-lg);
@@ -6342,6 +6411,7 @@ button:disabled {
 }
 .memory-pill-count {
 	font: semi-condensed 400 11.5px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
 	opacity: 0.78;
 }
 
@@ -6401,8 +6471,8 @@ button:disabled {
 	flex: none;
 }
 .memory-act-correct {
-	min-height: 28px;
-	padding: 0 9px;
+	min-height: 30px;
+	padding: 0 10px;
 	font: 500 12.5px/1 var(--body);
 }
 .memory-act-correct .icon {
@@ -6410,12 +6480,12 @@ button:disabled {
 	height: 13px;
 }
 .memory-act-forget {
-	min-height: 28px;
-	padding: 0 9px;
-	border: 1px solid transparent;
+	min-height: 30px;
+	padding: 0 10px;
+	border: 1px solid var(--badge-fail-border);
 	border-radius: var(--radius);
 	background: transparent;
-	color: var(--muted);
+	color: var(--danger);
 	font: 500 12.5px/1 var(--body);
 	cursor: pointer;
 	transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
@@ -6424,7 +6494,7 @@ button:disabled {
 	.memory-act-forget:hover:not(:disabled) {
 		color: var(--danger);
 		background: var(--badge-fail-bg);
-		border-color: var(--badge-fail-border);
+		border-color: var(--danger);
 	}
 }
 .memory-prose {
@@ -6495,7 +6565,7 @@ button:disabled {
 	.memory-act-correct,
 	.memory-act-forget,
 	.memory-source-pill {
-		min-height: 36px;
+		min-height: 44px;
 	}
 }
 /* Tool row ⋯ button: quietly visible at rest so call/result actions stay discoverable. */
@@ -6509,9 +6579,6 @@ button:disabled {
 .memory-entry-more:focus-visible,
 .memory-item-main:focus-within > .memory-entry-more {
 	opacity: 1;
-}
-.memory-entry-more .icon {
-	stroke-width: 2.75;
 }
 
 /* Recent verbatim exchanges */
@@ -6596,6 +6663,7 @@ button:disabled {
 	flex-wrap: wrap;
 	gap: 5px 7px;
 	font: var(--type-hint);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 }
 .memory-tool-chip {
@@ -6641,7 +6709,7 @@ button:disabled {
 }
 .memory-role {
 	font: 600 11px/1.2 var(--body);
-	letter-spacing: 0.04em;
+	letter-spacing: 0.05em;
 	text-transform: uppercase;
 	color: var(--muted);
 }
@@ -6798,9 +6866,12 @@ button.danger {
 	color: var(--danger);
 	border-color: var(--danger);
 }
-button.primary.danger {
-	background: var(--danger);
-	color: var(--bg);
+@media (hover: hover) {
+	button.danger:not(.menu-row):hover:not(:disabled) {
+		color: var(--danger);
+		border-color: var(--danger);
+		background: var(--badge-fail-bg);
+	}
 }
 /* Token dialog (only before Cloudflare Access is set up) */
 /*
@@ -6975,7 +7046,7 @@ button.primary.danger {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 12px 16px;
-	padding: 16px 18px;
+	padding: var(--card-pad-y) var(--card-pad-x);
 	border-radius: var(--radius-lg);
 	background: var(--side-raised);
 	box-shadow: inset 0 0 0 1px var(--side-edge);
@@ -7030,6 +7101,7 @@ button.primary.danger {
 }
 .today-next-when {
 	font: 600 15px/1.4 var(--body);
+	font-variant-numeric: tabular-nums;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
@@ -7167,13 +7239,13 @@ button.primary.danger {
 }
 /* Row actions as crisp tinted pill buttons; the running block's Pause keeps its own contrast on graphite. */
 :is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
-	min-height: max(30px, var(--control-h-row));
-	padding: 0 10px;
+	min-height: max(32px, var(--control-h-row));
+	padding: 0 11px;
 	border-color: var(--pill-border);
 	background: var(--pill-bg);
 	color: var(--text);
 	font: 500 13px/1 var(--body);
-	box-shadow: 0 1px 1px rgb(16 18 20 / 0.03);
+	box-shadow: var(--shadow-xs);
 }
 :is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) {
 	color: var(--text);
@@ -7253,16 +7325,16 @@ button.primary.danger {
 .today-link {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
-	min-height: max(30px, var(--control-h-row));
-	padding: 0 10px;
+	gap: 6px;
+	min-height: max(32px, var(--control-h-row));
+	padding: 0 11px;
 	border: 1px solid var(--pill-border);
 	border-radius: var(--radius);
 	background: var(--pill-bg);
 	color: var(--text);
 	font: 500 13px/1 var(--body);
 	text-decoration: none;
-	box-shadow: 0 1px 1px rgb(16 18 20 / 0.03);
+	box-shadow: var(--shadow-xs);
 	white-space: nowrap;
 }
 .today-link:hover {
@@ -7298,7 +7370,7 @@ button.primary.danger {
 .today-fold > details > .today-list {
 	padding-left: 24px;
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	.today-fold > details > summary {
 		grid-template-columns: 64px minmax(0, 1fr);
 		column-gap: 10px;
@@ -7370,7 +7442,7 @@ button.primary.danger {
 	}
 }
 /* A phone: the title is a finger's 44px tall to tap, as the actions beside it are. */
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	.today-open {
 		min-height: 44px;
 		align-items: center;
@@ -7391,7 +7463,7 @@ button.primary.danger {
 	color: var(--side-muted);
 }
 /* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	.today-now {
 		padding: 16px;
 	}
@@ -7724,6 +7796,7 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 /* A heading's count sits past its rule, at the far edge. */
 .sidebar-heading .sidebar-count {
 	font: var(--type-hint);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 	order: 2;
 }
@@ -7838,6 +7911,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 }
 .artifact-meta {
 	font: var(--type-hint);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 }
 .artifact-hint {
@@ -7944,7 +8018,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	margin: 0;
 	padding: 0;
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	.artifact-grid {
 		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 		gap: 12px;
@@ -8184,7 +8258,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	font-stretch: 85%;
 	color: var(--muted);
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	.artifact-preview > :is(.preview-md, .preview-table, .preview-code, .tile-window) {
 		margin: 0 12px;
 		height: calc(100% - 36px);
@@ -8252,10 +8326,16 @@ a.side-row > * {
 }
 /* A destructive one (Remove, Sign out, Forget): the outline in red words, its edge a tint of them; the dialog it opens
    asks before anything goes. */
-.setting > button.danger,
-.setting > button.danger:hover:not(:disabled) {
+.setting > button.danger {
 	color: var(--danger);
-	border-color: color-mix(in srgb, var(--danger) 40%, var(--rule));
+	border-color: var(--danger);
+}
+@media (hover: hover) {
+	.setting > button.danger:hover:not(:disabled) {
+		color: var(--danger);
+		border-color: var(--danger);
+		background: var(--badge-fail-bg);
+	}
 }
 /*
  * Settings: a page in the chat's place, one section at a time in one column. On a phone General's Agent rows open the
@@ -8265,8 +8345,18 @@ a.side-row > * {
 	display: grid;
 	gap: 30px;
 }
-.settings-body > section {
+.settings-body > section,
+.settings-general-main,
+.settings-general-rail,
+.settings-general-main > section,
+.settings-general-rail > section {
 	min-width: 0;
+}
+.settings-general-main,
+.settings-general-rail {
+	display: grid;
+	gap: 24px;
+	align-content: start;
 }
 /*
  * A section's name over its card, on every page that has sections (Settings, Today, Usage): the section size of the
@@ -8315,10 +8405,12 @@ a.side-row > * {
 /* One section at a time (the URL names it, SettingsPage sets it): the token sits on General, or on a phone on its own
    page from the Agent rows. Each stays drawn while hidden, so what was typed in one is kept on coming back to it. */
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
+.settings[data-page="general"] .settings-general-rail > :not([data-page~="general"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
 .settings[data-page="integration"] .settings-body > :not([data-page="integration"]),
-.settings[data-page="token"] .settings-body > :not([data-page~="token"]) {
+.settings[data-page="token"] .settings-body > :not([data-page~="token"]),
+.settings[data-page="token"] .settings-general-rail > :not([data-page~="token"]) {
 	display: none;
 }
 /* A row that opens a page: its name, what it holds, and a chevron. */
@@ -8362,6 +8454,7 @@ a.side-row > * {
 	place-items: center;
 	min-width: 40px;
 	min-height: 40px;
+	padding: 0;
 	color: var(--muted);
 	background: transparent;
 	border: 0;
@@ -8629,6 +8722,7 @@ label.setting {
 	display: grid;
 	gap: 14px;
 	padding: 14px;
+	max-width: 640px;
 }
 .connector-form label {
 	font: var(--type-label);
@@ -9441,7 +9535,7 @@ a.integration-out:hover {
 .usage-section {
 	min-width: 0;
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	.usage-figures {
 		gap: 10px 28px;
 	}
@@ -9690,10 +9784,19 @@ body[data-thread] .chat-status {
 	gap: 8px;
 	margin-top: 16px;
 }
+.chat-delete .chat-delete-actions .ghost {
+	background: transparent;
+	border-color: var(--edge);
+	box-shadow: none;
+}
 .chat-delete .danger-button {
 	background: var(--danger);
 	border-color: var(--danger);
 	color: var(--on-danger);
+	font-weight: 600;
+}
+.chat-delete .danger-button:hover:not(:disabled) {
+	opacity: 0.9;
 }
 
 /*
@@ -10160,10 +10263,6 @@ a.agent-row {
 .bar-agent-status[data-over] {
 	color: var(--danger);
 }
-/* Heavier dots than other ⋯: it is the agent's menu, on its row. */
-.agent-row-more svg {
-	stroke-width: 2.5;
-}
 /* A scheduled agent's next check, after its chat: as quiet as a notice between its messages. */
 .agent-next {
 	max-width: 720px;
@@ -10228,14 +10327,23 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-field-action {
 	margin-left: auto;
 }
-/* Its tabs on a phone: under the bar, as wide as the page. */
+/* Its tabs: compact segmented control on desktop, full width on a phone. */
 .agent-form > nav.segmented.agent-tabs {
-	display: flex;
-	width: 100%;
+	display: inline-flex;
+	width: fit-content;
 	box-sizing: border-box;
 }
 .agent-form > nav.segmented.agent-tabs > button {
-	flex: 1;
+	padding-inline: 14px;
+}
+@media (max-width: 640px) {
+	.agent-form > nav.segmented.agent-tabs {
+		display: flex;
+		width: 100%;
+	}
+	.agent-form > nav.segmented.agent-tabs > button {
+		flex: 1;
+	}
 }
 /* Delete, last, on a rule as Settings' rows are. */
 .agent-delete {
@@ -10312,6 +10420,11 @@ body:not([data-tab="agent"]) .agent-next {
 }
 .agent-form select {
 	background: var(--bg);
+}
+/* Keep short single-line fields (Model, Timezone) well-proportioned inside the 1200px Agent column. */
+.agent-sec > .agent-field > :is(input[type="text"], select),
+.agent-runs .agent-field > :is(input[type="text"], select) {
+	max-width: 420px;
 }
 .agent-form textarea {
 	max-height: none;
@@ -10470,6 +10583,7 @@ body:not([data-tab="agent"]) .agent-next {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 12px;
+	max-width: 420px;
 }
 .agent-nolimit {
 	min-height: 28px;
@@ -10628,7 +10742,7 @@ body:not([data-tab="agent"]) .agent-next {
 	border: 1px solid var(--side-ink);
 }
 .save-pill > button:disabled {
-	opacity: 0.6;
+	opacity: 0.45;
 }
 .save-pill > button:focus-visible {
 	outline: 2px solid var(--side-ink);
@@ -11445,7 +11559,7 @@ a.setup-chip:hover {
 	color: var(--sidebar-ink-soft);
 }
 .sidebar .git-name {
-	font: 450 13.5px/1.3 var(--body);
+	font: 500 13.5px/1.3 var(--body);
 	color: var(--sidebar-ink);
 }
 .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
@@ -11923,7 +12037,7 @@ button.primary,
 }
 button.primary:hover:not(:disabled),
 #voice.primary:not(.recording):hover {
-	background: color-mix(in srgb, var(--primary) 80%, transparent);
+	opacity: 0.9;
 }
 .project-chip,
 .temp-toggle,
@@ -12085,7 +12199,7 @@ body:has(#mention-menu) .starters {
 	.sheet.modal[open] {
 		background: var(--surface);
 		border: 1px solid var(--modal-edge);
-		border-radius: 14px;
+		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-xl);
 	}
 	.modal :is(.settings-card, .trash-cards > .project-file) {
@@ -12919,7 +13033,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	font: 400 14.5px/1.35 var(--body);
 	background: var(--bg);
 	border: 1px solid var(--edge);
-	border-radius: 10px;
+	border-radius: var(--radius);
 }
 .approval-folded:hover {
 	border-color: var(--text);
@@ -12952,8 +13066,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	--page-gap: 56px;
 	--page-max: 1200px;
 	--page-rail: 300px;
-	--settings-max: 740px;
 	--measure-prose: 72ch;
+	--card-pad-y: 18px;
+	--card-pad-x: 20px;
+	--section-gap: 20px;
 	/* The column's edges, for what lines up with it from outside the page (the header's title and actions, the docked
 	   approval bar): its start is the page's own left padding, its end that plus the lead, as measured in a box as wide
 	   as the page (each is resolved where it is used, against that element's containing block). */
@@ -13046,9 +13162,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
 	}
-	/* Settings' column is capped at --settings-max (left-aligned at --col-start): line the section switcher up with its right edge. */
-	body[data-tab="settings"] .bar {
-		padding-right: max(var(--page-x), 100% - var(--col-start) - var(--settings-max));
+	/* Full-width pages (Files, Artifacts): align the bar's title and actions to the page's --page-x edges. */
+	body:is([data-tab="files"], [data-tab="artifacts"]) .bar {
+		padding-left: var(--page-x);
+		padding-right: var(--page-x);
 	}
 	/* Keep the section switcher from sliding over the title if a side panel squeezes the bar. */
 	body[data-tab="settings"] .bar .page-actions {
@@ -13130,6 +13247,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--danger);
 	border-color: var(--danger);
 }
+@media (hover: hover) {
+	:is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger:hover:not(:disabled) {
+		color: var(--danger);
+		border-color: var(--danger);
+		background: var(--badge-fail-bg);
+	}
+}
 :is(.page-actions, .page-view) button.ghost.page-icon-button {
 	display: inline-grid;
 	place-items: center;
@@ -13177,10 +13301,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.bar .tree-refresh .tree-refresh-label {
 		display: inline;
 	}
-	.bar .tree-refresh:hover,
-	:is(.page-actions, .project-page) .project-head-more:hover {
+	.bar .tree-refresh:hover {
 		background: var(--pill-bg);
 		border-color: var(--pill-border-hover);
+	}
+	:is(.page-actions, .project-page) .project-head-more:hover {
+		background: var(--pill-bg);
+		border-color: var(--edge);
 	}
 	.bar .tree-refresh .icon,
 	.page-actions .project-head-more .icon {
@@ -13225,7 +13352,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 .page-view > section + section {
-	margin-top: 30px;
+	margin-top: 24px;
 }
 
 /* A project's page: one column. Its coding sessions and instructions, then the agent's notes (what it knows of where the
@@ -13331,11 +13458,37 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
-/* Settings: left-aligned at --col-start and capped at --settings-max, with headings above their cards so controls stay
-   close to their labels while denser Connectors and Approvals rows keep full card width. */
+/* Settings: uses the shared 1200px column; on General, where a rail fits beside the lead (1116px, matching Today,
+   Usage and Project), This device and Deployment stay on the left while This browser and the status legend sit in a
+   300px right rail. Connectors and Approvals use the full column width while keeping forms at a comfortable measure. */
+#settings {
+	container: settings / inline-size;
+}
 #settings .settings-body {
-	max-width: var(--settings-max);
-	gap: 28px;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 24px;
+}
+@container settings (min-width: 1116px) {
+	.settings[data-page="general"] .settings-body {
+		grid-template-columns: minmax(0, 1fr) var(--page-rail);
+		column-gap: var(--page-gap);
+		align-items: start;
+	}
+	.settings-general-rail {
+		position: sticky;
+		top: 0;
+	}
+	.settings-general-rail .setting {
+		flex-wrap: wrap;
+		gap: 10px 12px;
+	}
+	.settings-general-rail .dot-legend {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 12px;
+	}
+}
+#settings .setup-steps {
+	max-width: 760px;
 }
 .settings-sec-head {
 	display: flex;
@@ -13390,7 +13543,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	outline: none;
 }
 #artifacts .artifact-preview {
-	border-radius: 9px 9px 0 0;
+	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
 	background: var(--surface-2);
 	border-bottom: 1px solid var(--rule);
 }
@@ -13405,7 +13558,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	font: 400 13px/1.45 var(--body);
 	color: var(--muted);
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	#artifacts .artifact-grid {
 		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 		gap: 12px;
@@ -13470,7 +13623,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	border: 1px solid var(--card-border);
 	border-radius: var(--radius-lg);
 	box-shadow: var(--card-shadow);
-	padding: 0 18px;
+	padding: 0 var(--card-pad-x);
 	overflow: visible;
 }
 :is(.memory-page, .settings) .settings-card > :not([hidden]) {
@@ -13485,14 +13638,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 /* Today sections as crisp cards on the canvas (nested day groups inside Recent stay flat inside Recent's card). */
 .today-main,
 .today-schedule {
-	gap: 18px;
+	gap: var(--section-gap);
 }
 .today-next,
 .today-schedule > .today-day,
 .today-attention,
 .today-recent,
 .today-side {
-	padding: 18px 20px;
+	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--card-bg);
 	border: 1px solid var(--card-border);
 	border-radius: var(--radius-lg);
@@ -13500,13 +13653,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 /* Usage blocks as crisp cards on the canvas, with picked-bar stroke and scroll mask matching --card-bg. */
 .usage-column,
-#usage-body {
-	gap: 18px;
+#usage-body,
+#usage-rail {
+	gap: var(--section-gap);
 }
 .usage-figures,
 .usage-figure-chart,
 .usage-section {
-	padding: 18px 20px;
+	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--card-bg);
 	border: 1px solid var(--card-border);
 	border-radius: var(--radius-lg);
@@ -13528,14 +13682,24 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 /* Agent page sections as crisp cards on the canvas. */
 .agent-form {
-	gap: 18px;
+	gap: var(--section-gap);
 }
 .agent-sec {
-	padding: 18px 20px;
+	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--card-bg);
 	border: 1px solid var(--card-border);
 	border-radius: var(--radius-lg);
 	box-shadow: var(--card-shadow);
+}
+.agent-form .agent-grant button.ghost {
+	min-height: max(32px, var(--control-h-row));
+	padding: 0 11px;
+	font: 500 13px/1 var(--body);
+}
+@media (max-width: 640px) {
+	.agent-form .agent-grant button.ghost {
+		min-height: 44px;
+	}
 }
 .settings .settings-card > .setting {
 	min-height: 0;
@@ -13547,9 +13711,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .settings .settings-card + .settings-card {
 	margin-top: 16px;
 }
-.settings .setting-text small {
-	font: 400 13.5px/1.45 var(--body);
-}
 .memory-page .memory-section {
 	margin-top: 24px;
 }
@@ -13557,13 +13718,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 /* A project's page on a computer: crisp white cards on the soft canvas. */
 @media (min-width: 720px) {
 	.project-grid {
-		gap: 18px;
+		gap: var(--section-gap);
 	}
 	.project-grid:has(> .project-side) > .project-col {
-		gap: 18px;
+		gap: var(--section-gap);
 	}
 	.project-page .project-card {
-		padding: 18px 20px;
+		padding: var(--card-pad-y) var(--card-pad-x);
 		background: var(--card-bg);
 		border: 1px solid var(--card-border);
 		border-radius: var(--radius-lg);
@@ -13575,7 +13736,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	.project-page #project-notes.project-card {
 		border-left: 1px solid var(--card-border);
-		padding: 18px 20px;
+		padding: var(--card-pad-y) var(--card-pad-x);
 	}
 	/* Instructions' own Add or Edit is the section head's here; the phone's under its text is not drawn. */
 	.project-page .project-phone-edit {
@@ -13661,9 +13822,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 /* Clickable card rows fill edge-to-edge on hover without clipping focus rings on the card. */
 .settings .settings-card > a.setting-link,
 .settings .settings-card > button.setting-link {
-	width: calc(100% + 36px);
-	margin-inline: -18px;
-	padding-inline: 18px;
+	width: calc(100% + 2 * var(--card-pad-x));
+	margin-inline: calc(-1 * var(--card-pad-x));
+	padding-inline: var(--card-pad-x);
 }
 .settings .settings-card > a.setting-link:first-child,
 .settings .settings-card > button.setting-link:first-child {
@@ -14209,7 +14370,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-status {
 		flex: 0 1 auto;
 		min-width: 0;
-		font: 400 13px/1.25 var(--body);
+		font: semi-condensed 400 12px/1.25 var(--mono);
+		font-variant-numeric: tabular-nums;
 	}
 
 	/* A page over the chat: the same bar, its title at the bar's size, its Back and Close 44px. */
@@ -14451,53 +14613,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	flex: none;
 }
 
-/* Underline tab strip (Overview | Configure) above the agent form. */
-.agent-tab-strip {
-	display: flex;
-	align-items: center;
-	gap: 22px;
-	border-bottom: 1px solid var(--rule);
-	margin: -4px 0 2px;
-	padding: 0 2px;
-}
-.agent-tab-link {
-	appearance: none;
-	position: relative;
-	padding: 8px 0 10px;
-	min-height: 36px;
-	border: 0;
-	border-radius: 0;
-	background: transparent;
-	color: var(--muted);
-	font: 500 14px/1.2 var(--body);
-	cursor: pointer;
-	transition: color 120ms ease;
-}
-@media (hover: hover) {
-	.agent-tab-link:hover {
-		color: var(--text);
-	}
-}
-.agent-tab-link[aria-current="page"] {
-	color: var(--text);
-	font-weight: 600;
-}
-.agent-tab-link[aria-current="page"]::after {
-	content: "";
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: -1px;
-	height: 2px;
-	border-radius: 2px 2px 0 0;
-	background: var(--text);
-}
-.agent-tab-link:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
-	border-radius: 4px;
-}
-
 /* Soft inset fills across the agent form while keeping the 3:1 --edge control border. */
 .agent-form input[type="text"],
 .agent-form input[type="time"],
@@ -14541,7 +14656,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 
 /* Unified Identity Hero card. */
 .agent-hero-card {
-	padding: 20px;
+	padding: var(--card-pad-y) var(--card-pad-x);
 }
 .agent-hero {
 	display: flex;
@@ -14555,13 +14670,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 .avatar-button-hero {
 	position: relative;
-	border-radius: 14px;
+	border-radius: var(--radius-lg);
 }
 .agent-form .agent-tile.agent-tile-hero {
 	width: 56px;
 	height: 56px;
 	min-height: 56px;
-	border-radius: 14px;
+	border-radius: var(--radius-lg);
 	font-size: 24px;
 }
 .agent-form .agent-tile.agent-tile-hero[data-emoji] {
@@ -14651,6 +14766,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 .agent-hero-count {
 	font: var(--type-hint);
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
 }
 
@@ -14662,8 +14778,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 .agent-eyebrow {
 	margin: 0 0 0 2px;
-	font: 600 11.5px/1.2 var(--body);
-	letter-spacing: 0.06em;
+	font: 600 11px/1.2 var(--body);
+	letter-spacing: 0.05em;
 	text-transform: uppercase;
 	color: var(--muted);
 }
@@ -14706,6 +14822,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	font-weight: 600;
 }
 .agent-metric-edit {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
 	font: 500 12.5px/1.2 var(--body);
 	color: var(--text);
 	opacity: 0.8;
@@ -14722,13 +14841,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	display: flex;
 	align-items: baseline;
 	gap: 6px;
-	font: 600 18px/1.2 var(--mono);
+	font: semi-condensed 600 18px/1.2 var(--mono);
 	font-variant-numeric: tabular-nums;
 	letter-spacing: -0.02em;
 	color: var(--text);
 }
 .agent-metric-val small {
-	font: 400 12.5px/1.2 var(--mono);
+	font: semi-condensed 400 12.5px/1.2 var(--mono);
 	color: var(--muted);
 }
 .agent-metric-schedule {
@@ -14798,7 +14917,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	justify-content: space-between;
 	gap: 14px;
 	width: 100%;
-	padding: 13px 16px;
+	padding: 13px var(--card-pad-x);
 	border: 0;
 	border-radius: 0;
 	background: transparent;
@@ -14875,8 +14994,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 .agent-glance-chev {
 	flex: none;
-	font-size: 16px;
-	line-height: 1;
 	color: var(--muted);
 }
 
@@ -14927,7 +15044,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 @media (pointer: coarse) {
-	.agent-tab-link,
 	.agent-metric-edit,
 	.agent-form input[type="text"].agent-hero-name {
 		min-height: 44px;

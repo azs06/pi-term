@@ -22,7 +22,7 @@ export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | nul
 };
 
 /** The sidebar's panel button: in the bar while it is shut, in its own head while it is docked open. */
-export const PANEL_ICON = "M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12";
+export { PANEL_ICON } from "../common/icons.ts";
 
 const isOpen = (): boolean => app.getState().prefs.sidebarOpen;
 

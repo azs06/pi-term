@@ -9,6 +9,8 @@ import { MEDIA, mediaQuery } from "../../lib/media.ts";
 import { authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { closePage, replaceUrl, useRoute } from "../../store/route.ts";
 import { Dialog } from "../common/Dialog.tsx";
+import { Icon } from "../common/Icon.tsx";
+import { BACK_ICON, CLOSE_ICON } from "../common/icons.ts";
 import { gitQuery } from "../../store/projects.ts";
 import { diffHash } from "./parts.tsx";
 import { diffNote, drawPatch } from "./patch.ts";
@@ -82,13 +84,14 @@ export function DiffDialog() {
 		<Dialog open={open} onClose={() => closePage("diff")} id="diff" className="diff" aria-labelledby="diff-title" data-view={view}>
 			<header className="diff-head">
 				<button type="button" className="ghost files-back diff-back" onClick={() => setView("files")}>
+					<Icon path={BACK_ICON} size={14} />
 					Files
 				</button>
 				<h2 id="diff-title" className="diff-title">
 					{on?.path}
 				</h2>
 				<button type="button" className="icon-button diff-close" aria-label="Close" title="Close" onClick={(event) => event.currentTarget.closest("dialog")?.close()}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+					<Icon path={CLOSE_ICON} size={20} />
 				</button>
 			</header>
 			<div className="diff-panes">

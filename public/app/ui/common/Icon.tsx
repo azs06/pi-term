@@ -1,29 +1,26 @@
-import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
+import type { ComponentPropsWithoutRef, CSSProperties, ReactNode, Ref } from "react";
 import { avatarText, emojiAvatar } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
 import type { DotTone } from "./dots.ts";
 import { type FaceExpression, type FaceId, faceInner, faceOf } from "./faces.ts";
+import { FOLDER_ICON, GITHUB_ICON, MORE_ICON, REPO_ICON } from "./icons.ts";
 
-/** A project that is a folder, wherever a project shows (the sidebar, its page, the @ picker). */
-export const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
-/** A repo cloned on a machine, whatever its host: GitHub's book with its bookmark. */
-export const REPO_ICON = "M5 3.5h10v13H5A1.5 1.5 0 0 1 3.5 15V5A1.5 1.5 0 0 1 5 3.5ZM3.5 15A1.5 1.5 0 0 1 5 13.5h10M7 3.5v6l1.5-1 1.5 1v-6";
-/**
- * A project or repo on GitHub: GitHub's mark (Primer's mark-github octicon). Unlike the others it is a filled shape on
- * a 16 grid, so `Icon` draws it filled, padded to the stroke icons' size.
- */
-export const GITHUB_ICON =
-	"M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z";
+export { FOLDER_ICON, GITHUB_ICON, REPO_ICON };
 
 /**
- * The app's one icon shape: a 20×20 stroke path (style.css .icon). `size` sets width and height; none leaves them to
- * the stylesheet (app.js iconSvg). GitHub's mark is the one filled shape (`.icon-filled`), on its own 16 grid padded
- * to sit as large as the stroke icons do.
+ * The app's one icon shape: a 20×20 stroke path (style.css .icon). `size` sets `--icon-size` (plus width/height
+ * attributes) so explicit sizes aren't clobbered by `.icon`'s 20px default while specific CSS rules can still
+ * override dimensions. GitHub's mark is the one filled shape (`.icon-filled`), on its own 16 grid padded to sit as
+ * large as the stroke icons do; three-dot menus (`MORE_ICON`) take `.icon-dots` for uniform dot weight.
  */
 export function Icon({ path, size, className = "icon" }: { path: string; size?: number; className?: string }) {
 	const filled = path === GITHUB_ICON;
+	const dots = path === MORE_ICON;
+	const small = size !== undefined && size <= 14 && !filled && !dots;
+	const cls = [className, filled && "icon-filled", dots && "icon-dots", small && "icon-sm"].filter(Boolean).join(" ");
+	const style = size !== undefined ? ({ "--icon-size": `${size}px` } as CSSProperties) : undefined;
 	return (
-		<svg className={filled ? `${className} icon-filled` : className} viewBox={filled ? "-2.25 -2.25 20.5 20.5" : "0 0 20 20"} width={size} height={size} aria-hidden="true">
+		<svg className={cls} viewBox={filled ? "-2.25 -2.25 20.5 20.5" : "0 0 20 20"} width={size} height={size} style={style} aria-hidden="true">
 			<path d={path} />
 		</svg>
 	);
@@ -73,11 +70,11 @@ export function StatusDot({ tone, className = "status-dot" }: { tone: DotTone; c
 	return <span className={className} data-tone={tone} aria-hidden="true"></span>;
 }
 
-/** A small square button holding one icon, named for screen readers and on hover (app.js memoryIcon). */
-export function IconButton({ label, path, className = "", ref, ...rest }: { label: string; path: string; className?: string; ref?: Ref<HTMLButtonElement> } & Omit<ComponentPropsWithoutRef<"button">, "className" | "children">) {
+/** A small square button holding one icon, named for screen readers and on hover. */
+export function IconButton({ label, path, size = 20, className = "", ref, ...rest }: { label: string; path: string; size?: number; className?: string; ref?: Ref<HTMLButtonElement> } & Omit<ComponentPropsWithoutRef<"button">, "className" | "children">) {
 	return (
-		<button type="button" className={`memory-icon ${className}`.trim()} title={label} aria-label={label} ref={ref} {...rest}>
-			<Icon path={path} size={20} />
+		<button type="button" className={`icon-button ${className}`.trim()} title={label} aria-label={label} ref={ref} {...rest}>
+			<Icon path={path} size={size} />
 		</button>
 	);
 }
@@ -132,9 +129,7 @@ export function SideRow({
 			{children}
 			{icon !== undefined && (
 				<span className="git-icon">
-					<svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-						<path d={icon} />
-					</svg>
+					<Icon path={icon} />
 				</span>
 			)}
 			<span className="git-name">{name}</span>

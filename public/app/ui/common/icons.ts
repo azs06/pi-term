@@ -1,0 +1,64 @@
+/*
+ * Canonical 20×20 stroke-1.5 SVG icon paths shared across every page and component.
+ * Keeping every path in one place ensures the same action or concept draws the same shape everywhere.
+ */
+
+/** A project or directory folder. */
+export const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
+/** A repo cloned on a machine, whatever its host: GitHub's book with its bookmark. */
+export const REPO_ICON = "M5 3.5h10v13H5A1.5 1.5 0 0 1 3.5 15V5A1.5 1.5 0 0 1 5 3.5ZM3.5 15A1.5 1.5 0 0 1 5 13.5h10M7 3.5v6l1.5-1 1.5 1v-6";
+/**
+ * A project or repo on GitHub: GitHub's mark (Primer's mark-github octicon). Unlike the others it is a filled shape on
+ * a 16 grid, so `Icon` draws it filled, padded to the stroke icons' size.
+ */
+export const GITHUB_ICON =
+	"M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z";
+
+/** Navigation & disclosure. */
+export const BACK_ICON = "M12.5 4.5L7 10l5.5 5.5";
+export const CHEVRON_RIGHT_ICON = "M8 5l5 5-5 5";
+export const CHEVRON_DOWN_ICON = "M5 8l5 5 5-5";
+export const PANEL_ICON = "M5 4h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 4v12";
+
+/** Common actions. */
+export const PLUS_ICON = "M10 4.5v11M4.5 10h11";
+export const CLOSE_ICON = "M5 5l10 10M15 5L5 15";
+export const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
+export const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
+export const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
+export const PIN_ICON = "M7.5 3.5h5l-.6 4.3 2.6 2.7h-9l2.6-2.7ZM10 10.5v6";
+export const COPY_ICON = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
+export const CHECK_ICON = "M4.5 10.5l3.5 3.5 7.5-8";
+export const SEARCH_ICON = "M13.5 13.5L17 17M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z";
+export const REFRESH_ICON = "M15.5 10a5.5 5.5 0 1 1-1.6-3.9M15.5 4v3h-3";
+export const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
+export const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
+export const DOWNLOAD_ICON = "M10 3.5V13M6 9l4 4 4-4M4 16.5h12";
+export const UPLOAD_ICON = "M10 13V3.5M6 7.5l4-4 4 4M4 16.5h12";
+export const SEND_ICON = "M10 16V4.5M5 9l5-5 5 5";
+
+/** Files, media & composer. */
+export const FILE_ICON = "M5.5 3h6l3.5 3.5v9A1.5 1.5 0 0 1 13.5 17h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4";
+export const IMAGE_ICON = "M3.5 5.5A1.5 1.5 0 0 1 5 4h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16H5a1.5 1.5 0 0 1-1.5-1.5ZM7.5 8.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM4.5 14l3.5-3.5 2.5 2.5 2-2 3 3";
+export const CAMERA_ICON = "M4 7h2.5l1.5-2h4l1.5 2H16a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1ZM10 13.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z";
+export const PAPERCLIP_ICON = "M15.5 9.5l-5.8 5.8a3.5 3.5 0 0 1-5-5L11 4a2.3 2.3 0 0 1 3.3 3.3l-6.2 6.2a1.2 1.2 0 0 1-1.7-1.7L12 6.2";
+export const NOTE_ICON = "M11.5 4.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M14 3.5l2.5 2.5-6 6H8V9.5Z";
+export const COMPACT_ICON = "M10 2.5v5M7.5 5L10 7.5 12.5 5M10 17.5v-5M7.5 15l2.5-2.5 2.5 2.5M4 10h12";
+export const WRAP_ICON = "M3.5 5.5h13M3.5 10h10a2.75 2.75 0 0 1 0 5.5h-3M12 13.5l-2 2 2 2M3.5 15.5h3";
+export const QUEUE_ICON = "M4 5.5h10M4 10h10M4 14.5h5M14.5 12.5v5M12 15l2.5 2.5L17 15";
+export const MIC_ICON = "M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3ZM5 9.5a5 5 0 0 0 10 0M10 14.5V17";
+export const TEMP_ICON = "M6 3.5h8M6 16.5h8M7 3.5v2.3c0 1.6 1.1 2.7 3 4.2 1.9-1.5 3-2.6 3-4.2V3.5M7 16.5v-2.3c0-1.6 1.1-2.7 3-4.2 1.9 1.5 3 2.6 3 4.2v2.3";
+export const CHANGES_ICON = "M5.5 2.5h6l3.5 3.5v11.5h-9.5Z M10 6.5v4 M8 8.5h4 M8 13.5h4";
+
+/** Scheduling, status & tools. */
+export const BELL_ICON = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
+export const REPEAT_ICON = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
+export const PLAY_ICON = "M7 5.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L7.9 4.7a.6.6 0 0 0-.9.5Z";
+export const RUN_NOW_ICON = "M5 5.2v9.6a.6.6 0 0 0 .9.5l7-4.8a.6.6 0 0 0 0-1l-7-4.8a.6.6 0 0 0-.9.5ZM15.5 5v10";
+export const PAUSE_ICON = "M7 5v10M13 5v10";
+export const CLOUD_ICON = "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z";
+export const DEVICE_ICON = "M3 5.5A1.5 1.5 0 0 1 4.5 4h11A1.5 1.5 0 0 1 17 5.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 12.5ZM2 16h16";
+export const TOOL_ICON = "M12.5 4.5a3 3 0 0 0-3.9 3.9L4.5 12.5a1.4 1.4 0 0 0 2 2l4.1-4.1a3 3 0 0 0 3.9-3.9l-1.9 1.9-1.6-.4-.4-1.6Z";
+export const LOCK_ICON = "M5.5 9h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1ZM7 9V6.5a3 3 0 0 1 6 0V9";
+export const VIEW_ICON = "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5ZM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z";
+export const SMILE_PLUS_ICON = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1.6 1.7 4 1.7 5.6 0M16 1.8v4.4M13.8 4h4.4";

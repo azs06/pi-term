@@ -19,7 +19,8 @@ import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
 import { useMainName } from "../agents/main.ts";
-import { StatusDot } from "../common/Icon.tsx";
+import { Icon, StatusDot } from "../common/Icon.tsx";
+import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
@@ -42,11 +43,7 @@ const THEME_OPTIONS: [Theme, string][] = [
 	["light", "Light"],
 	["dark", "Dark"],
 ];
-const CHEVRON = (
-	<svg className="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-		<path d="M8 5l5 5-5 5" />
-	</svg>
-);
+const CHEVRON = <Icon path={CHEVRON_RIGHT_ICON} size={16} />;
 
 /** Focus `el`, a heading or a row, once it is drawn (without scrolling the page to it). */
 const focusSoon = (find: () => HTMLElement | null | undefined) => requestAnimationFrame(() => find()?.focus({ preventScroll: true }));
@@ -173,114 +170,118 @@ export function SettingsPage() {
 						openIntegration,
 					}}
 				>
-					<section data-page="general" aria-labelledby="device-title">
-						<h2 id="device-title" className="settings-head">
-							This device
-						</h2>
-						<div className="settings-card">
-							<div className="setting theme-setting">
-								<span className="setting-text" aria-hidden="true">
-									<span>Theme</span>
-									<small>Match your system, or pick light or dark</small>
-								</span>
-								<fieldset id="theme" className="theme-picker">
-									<legend className="visually-hidden">Theme</legend>
-									{THEME_OPTIONS.map(([value, label]) => (
-										<label key={value} className="theme-option">
-											<input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)} />
-											<span>{label}</span>
-										</label>
-									))}
-								</fieldset>
-							</div>
-							<AlertsRow />
-							<ExperimentalRow />
-						</div>
-					</section>
-					{/* On a phone, the Agent rows open the sections a wider screen picks in the header (PhoneSettings.dc.html). */}
-					{!twoPanes && (
-						<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
-							<h2 id="agent-title" className="settings-head">
-								Agent
+					<div className="settings-general-main" data-page="general">
+						<section data-page="general" aria-labelledby="device-title">
+							<h2 id="device-title" className="settings-head">
+								This device
 							</h2>
-							<div id="settings-agent" className="settings-card">
-								<button type="button" className="setting setting-link" data-page="connectors" onClick={() => goTo(settingsHash("connectors"))}>
-									<span className="setting-text">Connectors</span>
-									<span id="settings-connectors-count" className="setting-value">
-										{count > 0 ? String(count) : ""}
+							<div className="settings-card">
+								<div className="setting theme-setting">
+									<span className="setting-text" aria-hidden="true">
+										<span>Theme</span>
+										<small>Match your system, or pick light or dark</small>
 									</span>
-									{CHEVRON}
-								</button>
-								<button type="button" className="setting setting-link" data-page="approvals" onClick={() => goTo(settingsHash("approvals"))}>
-									<span className="setting-text">Approvals</span>
-									{CHEVRON}
-								</button>
-								<button type="button" id="settings-token-row" className="setting setting-link" data-page="token" hidden={!hasToken} onClick={() => goTo(settingsHash("token"))}>
-									<span className="setting-text">Access token</span>
-									<span className="setting-value">Saved</span>
-									{CHEVRON}
-								</button>
+									<fieldset id="theme" className="theme-picker">
+										<legend className="visually-hidden">Theme</legend>
+										{THEME_OPTIONS.map(([value, label]) => (
+											<label key={value} className="theme-option">
+												<input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)} />
+												<span>{label}</span>
+											</label>
+										))}
+									</fieldset>
+								</div>
+								<AlertsRow />
+								<ExperimentalRow />
 							</div>
 						</section>
-					)}
-					<DeploySection open={ready} />
-					{/* General on a wider screen; a section of its own on a phone. */}
-					<section id="setting-token" data-page={twoPanes ? "general" : "token"} aria-labelledby="browser-title" hidden={!hasToken}>
-						<h2 id="browser-title" className="settings-head">
-							This browser
-						</h2>
-						<div className="settings-card">
-							<div className="setting">
-								<span className="setting-text">
-									<span>Access token</span>
-									<small>Saved here; Forget signs this browser out</small>
-								</span>
-								{/* Forgetting the token asks for it again, as on a browser that never had it. */}
-								<button
-									type="button"
-									id="token-forget"
-									className="danger"
-									onClick={() =>
-										askToConfirm({
-											title: "Forget the access token?",
-											body: "This browser signs out of PiTerm. To use it here again, you'll need the token.",
-											action: "Forget",
-											run: () => {
-												writeToken(undefined);
-												location.reload();
-											},
-										})
-									}
-								>
-									Forget
-								</button>
+						{/* On a phone, the Agent rows open the sections a wider screen picks in the header (PhoneSettings.dc.html). */}
+						{!twoPanes && (
+							<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
+								<h2 id="agent-title" className="settings-head">
+									Agent
+								</h2>
+								<div id="settings-agent" className="settings-card">
+									<button type="button" className="setting setting-link" data-page="connectors" onClick={() => goTo(settingsHash("connectors"))}>
+										<span className="setting-text">Connectors</span>
+										<span id="settings-connectors-count" className="setting-value">
+											{count > 0 ? String(count) : ""}
+										</span>
+										{CHEVRON}
+									</button>
+									<button type="button" className="setting setting-link" data-page="approvals" onClick={() => goTo(settingsHash("approvals"))}>
+										<span className="setting-text">Approvals</span>
+										{CHEVRON}
+									</button>
+									<button type="button" id="settings-token-row" className="setting setting-link" data-page="token" hidden={!hasToken} onClick={() => goTo(settingsHash("token"))}>
+										<span className="setting-text">Access token</span>
+										<span className="setting-value">Saved</span>
+										{CHEVRON}
+									</button>
+								</div>
+							</section>
+						)}
+						<DeploySection open={ready} />
+					</div>
+					<aside className="settings-general-rail" data-page={twoPanes ? "general" : "general token"} aria-label="Browser and status reference">
+						{/* General on a wider screen; a section of its own on a phone. */}
+						<section id="setting-token" data-page={twoPanes ? "general" : "token"} aria-labelledby="browser-title" hidden={!hasToken}>
+							<h2 id="browser-title" className="settings-head">
+								This browser
+							</h2>
+							<div className="settings-card">
+								<div className="setting">
+									<span className="setting-text">
+										<span>Access token</span>
+										<small>Saved here; Forget signs this browser out</small>
+									</span>
+									{/* Forgetting the token asks for it again, as on a browser that never had it. */}
+									<button
+										type="button"
+										id="token-forget"
+										className="danger"
+										onClick={() =>
+											askToConfirm({
+												title: "Forget the access token?",
+												body: "This browser signs out of PiTerm. To use it here again, you'll need the token.",
+												action: "Forget",
+												run: () => {
+													writeToken(undefined);
+													location.reload();
+												},
+											})
+										}
+									>
+										Forget
+									</button>
+								</div>
 							</div>
-						</div>
-					</section>
-					{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
-					<section data-page="general" aria-labelledby="dots-title">
-						<h2 id="dots-title" className="settings-head">
-							What the status dot means
-						</h2>
-						<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
-						<div className="settings-card">
-							<ul className="dot-legend">
-								{/* dots.ts: the words the face picker says too; ready, with no dot, last. */}
-								{LEGEND.map((key) => {
-									const tone = STATE_TONE[key];
-									return (
-										<li key={key}>
-											{tone ? <StatusDot tone={tone} /> : <span className="dot-legend-none" aria-hidden="true"></span>}
-											<span className="dot-legend-text">
-												<span className="dot-legend-name">{STATE_WORDS[key].name}</span>
-												<small>{key === "paused" ? pausedMeans(main) : STATE_WORDS[key].means}</small>
-											</span>
-										</li>
-									);
-								})}
-							</ul>
-						</div>
-					</section>
+						</section>
+						{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
+						<section data-page="general" aria-labelledby="dots-title">
+							<h2 id="dots-title" className="settings-head">
+								What the status dot means
+							</h2>
+							<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
+							<div className="settings-card">
+								<ul className="dot-legend">
+									{/* dots.ts: the words the face picker says too; ready, with no dot, last. */}
+									{LEGEND.map((key) => {
+										const tone = STATE_TONE[key];
+										return (
+											<li key={key}>
+												{tone ? <StatusDot tone={tone} /> : <span className="dot-legend-none" aria-hidden="true"></span>}
+												<span className="dot-legend-text">
+													<span className="dot-legend-name">{STATE_WORDS[key].name}</span>
+													<small>{key === "paused" ? pausedMeans(main) : STATE_WORDS[key].means}</small>
+												</span>
+											</li>
+										);
+									})}
+								</ul>
+							</div>
+						</section>
+					</aside>
 					{/* Built into PiTerm (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the
 					     list names one: a build with none looks as if there were no such group. */}
 					<IntegrationsGroup />

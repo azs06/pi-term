@@ -13,6 +13,7 @@ import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
+import { CHEVRON_RIGHT_ICON as CHEVRON_ICON, MORE_ICON, PENCIL_ICON, SEARCH_ICON, TOOL_ICON, TRASH_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
 import {
@@ -45,13 +46,6 @@ type SourceFilter = "all" | SourceKind;
 
 const DEFAULT_BUDGET = 32_000;
 const DEFAULT_FLOOR = 24_000;
-
-const MORE_ICON = "M5 10h.01M10 10h.01M15 10h.01";
-const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
-const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
-const CHEVRON_ICON = "M8 5l5 5-5 5";
-const TOOL_ICON = "M12.5 4.5a3 3 0 0 0-3.9 3.9L4.5 12.5a1.4 1.4 0 0 0 2 2l4.1-4.1a3 3 0 0 0 3.9-3.9l-1.9 1.9-1.6-.4-.4-1.6Z";
-const SEARCH_ICON = "M13.5 13.5L17 17M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z";
 
 const SOURCE_LABELS: readonly [SourceKind, string][] = [
 	["you", "You"],
@@ -187,9 +181,9 @@ export function MemoryPage() {
 					{viewTab !== "recent" && (
 						<section className="memory-section" aria-labelledby="memory-summaries-title">
 							<div className="memory-section-head">
-								<h3 id="memory-summaries-title" className="settings-head">
+								<h2 id="memory-summaries-title" className="settings-head">
 									Compressed memory
-								</h3>
+								</h2>
 								<span className="memory-section-sub">Distilled from older history · newest first</span>
 							</div>
 							{summaries.length ? (
@@ -213,9 +207,9 @@ export function MemoryPage() {
 					{viewTab !== "summaries" && (
 						<section className="memory-section" aria-labelledby="memory-recent-title">
 							<div className="memory-section-head">
-								<h3 id="memory-recent-title" className="settings-head">
+								<h2 id="memory-recent-title" className="settings-head">
 									Recent · Word for word
-								</h3>
+								</h2>
 								<span className="memory-section-sub">Kept verbatim until compacted · newest first</span>
 							</div>
 							{availableSources.length > 1 && (
