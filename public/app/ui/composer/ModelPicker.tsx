@@ -52,8 +52,8 @@ function fitModel(select: HTMLSelectElement | null): void {
 }
 
 /**
- * #model-wrap: the model picker in the composer's tool row, shown while connected, but not on a coding session whose PR is merged or
- * closed (the bar says so instead: ChatStatus). A pick asks the server to answer on that model.
+ * #model-wrap: the model picker in the composer's tool row, shown while connected, but not on a coding session whose PR is
+ * merged or closed. A pick asks the server to answer on that model.
  */
 export function ModelPicker() {
 	const { agent, choices: offered, runners } = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners })));

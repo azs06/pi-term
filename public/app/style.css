@@ -324,12 +324,12 @@ body {
 	outline-offset: 2px;
 }
 
-/* The top bar: the menu on the left, the model picker in the middle, and the connection only while it is lost on the
-   right (ChatGPT's and Claude's apps). On Files, Today and the other pages: the page's name in the picker's place. */
+/* The top bar: the menu on the left, the agent in the middle, and the connection only while it is lost on the
+   right (ChatGPT's and Claude's apps). On Files, Today and the other pages: the page's name in the agent's place. */
 .bar {
 	display: grid;
 	/* Equal sides, so the middle stays centred whatever each side holds; when the middle is too wide for that, the sides
-	   still keep their buttons and the middle gives way (an agent's name, its day and the model grew over the menu). */
+	   still keep their buttons and the middle gives way (an agent's name and its day grew over the menu). */
 	grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
 	align-items: center;
 	gap: 8px;
@@ -359,14 +359,6 @@ body {
 }
 .bar .chat-back,
 .bar .tree-refresh,
-body[data-tab="files"] .model,
-body[data-tab="today"] .model,
-body[data-tab="artifacts"] .model,
-body[data-tab="memory"] .model,
-body[data-tab="usage"] .model,
-body[data-tab="project"] .model,
-body[data-tab="settings"] .model,
-body[data-tab="agent-page"] .model,
 body[data-tab="files"] .project-chip,
 body[data-tab="today"] .project-chip,
 body[data-tab="artifacts"] .project-chip,
@@ -394,7 +386,7 @@ body[data-tab="settings"] .bar,
 body[data-tab="agent-page"] .bar {
 	border-bottom: 1px solid var(--rule);
 }
-/* Beside the docked sidebar the picker sits at the chat's left edge (ChatGPT on a computer). */
+/* Beside the docked sidebar the agent sits at the chat's left edge (ChatGPT on a computer). */
 @media (min-width: 960px) {
 	.bar {
 		display: flex;
@@ -568,7 +560,7 @@ body[data-tab="agent-page"] {
 	overflow: hidden;
 	padding: 4px 10px;
 	/* Its name's column may be 0 wide, so the least the bar's side keeps for it is the folder (.bar's min-content
-	   sides): the name gives way to the picker, and shows whole (up to 10em) when there is room. */
+	   sides): the name gives way to the agent, and shows whole (up to 10em) when there is room. */
 	display: inline-grid;
 	grid-template-columns: auto minmax(0, max-content);
 }
@@ -600,7 +592,7 @@ body[data-tab="agent-page"] {
 .model {
 	position: relative;
 	display: flex;
-	flex: 0 1 auto;
+	flex: 0 100 auto;
 	min-width: 0;
 }
 .model select {
@@ -609,7 +601,6 @@ body[data-tab="agent-page"] {
 	appearance: none;
 	min-width: 0;
 	max-width: 100%;
-	height: 32px;
 	min-height: 32px;
 	overflow: hidden;
 	color: var(--muted);
@@ -5474,7 +5465,10 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	cursor: pointer;
 	list-style: none;
 	width: fit-content;
+	max-width: 100%;
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .meter summary:hover,
 .meter[open] summary {
@@ -5741,6 +5735,7 @@ textarea::placeholder {
 /* +, the microphone, Queue, Stop and Send: one size, round, one stroke; only their colors differ. */
 .round {
 	display: inline-grid;
+	flex: none;
 	place-items: center;
 	width: 40px;
 	height: 40px;
@@ -9578,7 +9573,7 @@ a.integration-out:hover {
 	}
 }
 
-/* The thread on screen, named in the bar beside the model: muted, cut to fit. On a phone, under the picker. */
+/* The thread on screen, named in the bar after the agent: muted, cut to fit. On a phone, under it. */
 .chat-title {
 	font: 400 14px/1.2 var(--body);
 	color: var(--muted);
@@ -9590,7 +9585,7 @@ a.integration-out:hover {
 	white-space: nowrap;
 }
 @media (max-width: 959px) {
-	/* The agent and the model on one line, the thread's title centered under them. */
+	/* The agent on one line, the thread's title centered under it. */
 	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) {
 		flex-wrap: wrap;
 		justify-content: center;
@@ -9610,9 +9605,8 @@ a.integration-out:hover {
 
 /*
  * The bare header on a thread or a coding session (state.js threadHeader, sidebar/Bar.tsx useBareHeader), as Claude
- * Code's mobile app has it: Back, the chat's name over a small line, and ⋯ for the rest (ChatMore). The line is the
- * model picker, plain and muted, and on a session its branch and PR (ChatStatus), which takes the picker's place once
- * the PR is merged or closed. Nothing of the main chat's bar comes with it: Main's tile and day, the project chip (Open
+ * Code's mobile app has it: Back, the chat's name over a small line, and ⋯ for the rest (ChatMore). On a session the
+ * line is its branch and PR (ChatStatus); the model picker is in the composer. Nothing of the main chat's bar comes with it: Main's tile and day, the project chip (Open
  * project is in ⋯), the temporary chat's toggle. The connection chip stays: it says the page is off the line. On a
  * computer the menu stays too, to close or open the docked sidebar; on a phone Back takes its place, and a swipe still
  * opens the drawer.
@@ -9645,7 +9639,7 @@ body[data-thread][data-tab="agent"] .bar-center {
 	row-gap: 0;
 }
 body[data-thread][data-tab="agent"] .bar-center .chat-title {
-	/* First, over the line: the picker comes before it in the bar. */
+	/* First, over the line. */
 	order: -1;
 	flex: 1 0 100%;
 	max-width: 100%;
@@ -9925,7 +9919,7 @@ body[data-thread] .chat-status {
 	background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 
-/* The bar: the agent the chat is with (its tile and name) before the model picker; only on the chat. */
+/* The bar: the agent the chat is with (its tile and name); only on the chat. */
 .bar-agent {
 	display: flex;
 	align-items: center;
@@ -9949,7 +9943,7 @@ body[data-thread] .chat-status {
 body:not([data-tab="agent"]) .bar-agent {
 	display: none;
 }
-/* Main's name is four letters: it never gives way to the model's line beside it (a phone showed "Ma…"). */
+/* Main's name is four letters: it never gives way to what sits beside it (a phone showed "Ma…"). */
 .bar-agent:not([data-agent]) {
 	flex-shrink: 0;
 }
@@ -14182,8 +14176,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 
 	/*
 	 * On the chat the title is the agent's name with its day beside it (the model picker is in the composer). The name
-	 * lets a tap through, Main's and an agent's alike (kept from when the picker sat under it). An agent's menu stays a
-	 * key press away on its name, and a tap away on its drawer row's ⋯ (44px).
+	 * opens the agent's menu on a tap, as it does on a computer.
 	 */
 	body[data-tab="agent"]:not([data-thread]) .bar-center {
 		flex-direction: column;
@@ -14193,25 +14186,15 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		padding-left: 4px;
 	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent {
-		position: relative;
-		z-index: 1;
 		max-width: 100%;
 		padding-left: 0;
 	}
-	body[data-tab="agent"]:not([data-thread]) .bar-agent {
-		pointer-events: none;
-	}
-	/* An agent's name is a button (its focus ring needs the room): its padding keeps the words in line with the model's. */
+	/* An agent's name is a button (its focus ring needs the room): its padding keeps the words in line with the day's. */
 	body[data-tab="agent"]:not([data-thread]) .bar-agent[data-agent] {
 		padding-left: 6px;
 	}
-	/* A thread's bare header: its model in the machine's mono too, under the name, and the same one 44px target: the
-	   model's box reaches up under the title (which takes no tap: renaming is in its sidebar row), and the bar keeps the
-	   chat's 56px. */
-	body[data-thread] .bar .chat-title {
-		position: relative;
-		z-index: 1;
-		pointer-events: none;
+	body[data-tab="agent"]:not([data-thread]) .bar-agent[role="button"] {
+		min-height: 44px;
 	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
 		display: flex;
