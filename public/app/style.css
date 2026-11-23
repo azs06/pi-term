@@ -1,12 +1,12 @@
 /*
  * PiTerm's one look, light and dark. Ink on white (or near-black), a warm alabaster / dark graphite sidebar: the
  * machine's surface, which also carries the approval card's header. Five colours carry meaning and nothing else:
- *   amber  your turn: an agent waits on your answer (a chat merely ready has no dot), and the one primary action;
+ *   amber  your turn: an agent waits on your answer (a chat merely ready has no dot), and its approval action;
  *          amber on white is under 3:1, so an amber mark sits on graphite or carries an ink edge
  *   green  an agent is working, and only that
  *   red    failed
- *   brand  ultramarine cobalt — Send when ready, links, checked switches, selected theme icon
- *   ink    focus rings, selection, Stop: never amber
+ *   brand  ultramarine cobalt — Send when ready, reply/approval/integration links, checked switches
+ *   ink    focus rings, selection, Stop
  * Martian Mono is for what the machine produced (times, amounts, paths, commands, ids, models, code); everything else
  * is Geist.
  */
@@ -8932,9 +8932,9 @@ a.integration-out {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	color: var(--brand, var(--text));
+	color: var(--brand);
 	text-decoration: underline;
-	text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+	text-decoration-color: color-mix(in srgb, currentColor 70%, transparent);
 	text-underline-offset: 3px;
 }
 .integration-warn a {
@@ -12019,9 +12019,9 @@ body[data-mac="offline"] #sidebar-toggle::after {
 
 /*
  * The accent (--brand, ultramarine cobalt), where it is used, and only here: Send when there is something to send,
- * links in a reply or integration card, a switch that is on, and the chosen theme icon. Focus rings stay ink through
- * --focus, and the sidebar keeps neutral ink so status dots stay primary. A task running is still green (--live)
- * alone: Stop stays ink, and Send, while a task runs, is the outlined Steer.
+ * reply/approval/integration links, and a switch that is on. Focus rings stay ink through --focus, and the sidebar
+ * keeps neutral ink so status dots stay primary. A task running is still green (--live) alone: Stop stays ink, and
+ * Send, while a task runs, is the outlined Steer.
  */
 .nav-row[aria-current="page"] .icon {
 	color: var(--text);
@@ -12033,23 +12033,19 @@ body[data-mac="offline"] #sidebar-toggle::after {
 }
 #send.primary:not(:disabled):hover {
 	background: color-mix(in srgb, var(--brand) 85%, var(--bg));
+	opacity: 1;
 }
 .body a {
 	color: var(--brand);
-	text-decoration-color: color-mix(in srgb, var(--brand) 45%, transparent);
+	text-decoration-color: color-mix(in srgb, var(--brand) 70%, transparent);
 }
 .body a:hover {
 	text-decoration-color: currentColor;
 }
-/* A switch that is on: its track and knob as the switch's own rules draw them, from these two tokens. */
+/* A switch that is on: its track and knob read --primary and --on-primary, mapped here to the brand pair. */
 .switch:checked {
 	--primary: var(--brand);
-	--knob-on: var(--on-brand);
-}
-/* In the theme tray the chosen one's icon (a phone shows them); its word stays the text's color, which the accent on the
-   dark tray's lifted tab would put under 4.5:1. */
-.theme-option:has(:checked) .icon {
-	color: var(--brand);
+	--on-primary: var(--on-brand);
 }
 .agent-avatar {
 	border-radius: var(--radius);
@@ -12173,8 +12169,13 @@ button.primary:hover:not(:disabled),
 }
 /* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
    Main's Deny is, not alarms. */
-:is(.approval-links a, .approval-quote-head a) {
+.approval :is(.approval-links a, .approval-quote-head a) {
 	color: var(--brand);
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, var(--brand) 70%, transparent);
+}
+.approval :is(.approval-links a, .approval-quote-head a):hover {
+	text-decoration-color: currentColor;
 }
 .approval-agent .approval-deny {
 	color: var(--text);
@@ -12356,10 +12357,10 @@ body:has(#mention-menu) .starters {
 }
 
 /*
- * Switch: off, a knob of the card's colour with a fine edge on a mid-grey track; on, the primary track with its knob in
- * the primary's text colour. The knob only moves and the track only darkens or lightens, so off never reads as disabled
- * (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and the cards, and the knob
- * 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
+ * Switch: off, a knob of the card's colour with a fine edge on a mid-grey track; on, the brand track with its knob in
+ * --on-brand (via --primary / --on-primary). The knob only moves and the track only darkens or lightens, so off never
+ * reads as disabled (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and
+ * the cards, and the knob 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
  */
 .switch {
 	background: light-dark(#848c96, #666d77);
@@ -12397,14 +12398,6 @@ body:has(#mention-menu) .starters {
 	background: var(--surface-2);
 	padding: 1px 5px;
 	border-radius: 4px;
-}
-/* Links in a reply are ink, underlined: the accent is for your turn, not for links. */
-.body a {
-	color: var(--text);
-	text-decoration-color: var(--edge);
-}
-.body a:hover {
-	text-decoration-color: currentColor;
 }
 /* Bare external URLs (lib/markdown.ts enhance): quiet monospace chips keeping host + path identity without wrapping walls of URL. */
 .body a.bare-link {
@@ -13292,10 +13285,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.waitbar .waitbar-review {
 		min-height: 44px;
 	}
-}
-.approval :is(.approval-links a, .approval-quote-head a) {
-	color: var(--text);
-	text-decoration: underline;
 }
 .approval-warn {
 	color: var(--text);
