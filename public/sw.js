@@ -7,8 +7,13 @@
 
 /** Where the app's hashed files are kept. */
 const CODE_CACHE = "pi-term-code-v1";
-/** A build's file not asked for in this long is from a build since replaced: it goes, the next time a file is fetched. */
-const CODE_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * A build's file not asked for in this long is from a build since replaced: it goes, swept once each time the worker
+ * starts and fetches a file it hadn't kept (a new build). Builds ship often, so a week, not more.
+ */
+const CODE_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+/** Whether this run of the worker has swept already. */
+let swept = false;
 /** The same names src/app-shell.ts caches for good. Source maps are left to the browser. */
 const HASHED = /^\/app\/(?:chunks\/)?[^/]+-[A-Z0-9]{8}\.(?:js|css)$/;
 
@@ -23,17 +28,31 @@ self.addEventListener("fetch", (event) => {
 	event.respondWith(codeFile(request, event));
 });
 
-/** A hashed file: kept, else fetched and kept (only a good, whole answer; never a login page or an error). */
+/**
+ * A hashed file: kept, else fetched and kept (only a good, whole answer; never a login page or an error). Cache Storage
+ * failing (full, or blocked) never keeps the app from loading: the file comes from the network as without the worker.
+ */
 async function codeFile(request, event) {
-	const cache = await caches.open(CODE_CACHE);
-	const kept = await cache.match(request);
+	let cache;
+	let kept;
+	try {
+		cache = await caches.open(CODE_CACHE);
+		kept = await cache.match(request);
+	} catch {
+		return fetch(request);
+	}
 	if (kept) {
-		event.waitUntil(touch(cache, request, kept));
+		event.waitUntil(touch(cache, request, kept).catch(() => {}));
 		return kept;
 	}
 	const response = await fetch(request);
 	if (response.ok && response.type === "basic" && !response.redirected) {
-		event.waitUntil(cache.put(request, stamped(response.clone())).then(() => sweep(cache)));
+		event.waitUntil(
+			cache
+				.put(request, stamped(response.clone()))
+				.then(() => sweep(cache))
+				.catch(() => {}),
+		);
 	}
 	return response;
 }
@@ -54,6 +73,8 @@ async function touch(cache, request, kept) {
 
 /** Files of builds since replaced: not asked for in CODE_KEPT_MS. */
 async function sweep(cache) {
+	if (swept) return;
+	swept = true;
 	const now = Date.now();
 	for (const request of await cache.keys()) {
 		const kept = await cache.match(request);

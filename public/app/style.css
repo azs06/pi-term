@@ -15371,6 +15371,11 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 
 @media (prefers-reduced-motion: reduce) {
+	/* Reduced motion turns every animation off (above), the fade-in too: shown at once instead. */
+	.chat-skeleton,
+	.chat-syncing {
+		opacity: 1;
+	}
 	.skeleton-block {
 		animation: none;
 		background: var(--surface-2);

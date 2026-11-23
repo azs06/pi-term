@@ -40,8 +40,9 @@ export function publishOutbox(): void {
 
 /** Whether the socket waits for a token: one refused stops its retries until another is entered. */
 let halted = false;
-/** The check at load asked again, while it found no answer (recheck). */
+/** The check at load asked again, while it found no answer (recheck); `checks` counts the chains, so an old one stops. */
 let rechecking: ReturnType<typeof setTimeout> | undefined;
+let checks = 0;
 
 /**
  * Check the credential, then connect (app.js start): a refused token asks for another; offline, it tries again soon.
@@ -52,6 +53,7 @@ export async function start({ early = false } = {}): Promise<void> {
 	halted = false;
 	// This check stands in for the one at load still retrying offline: one chain of them, not two.
 	clearTimeout(rechecking);
+	const chain = ++checks;
 	if (early) connect();
 	const who = await checkWho();
 	if (who === "refused") {
@@ -61,7 +63,7 @@ export async function start({ early = false } = {}): Promise<void> {
 	}
 	if (who === "offline") {
 		// The socket retries on its own (its close handler); only the check is asked again.
-		if (early) rechecking = setTimeout(recheck, 3000);
+		if (early) rechecking = setTimeout(() => void recheck(chain), 3000);
 		else setTimeout(start, 3000);
 		return;
 	}
@@ -69,10 +71,12 @@ export async function start({ early = false } = {}): Promise<void> {
 }
 
 /** The check again after it failed offline at load, the socket already trying on its own. */
-async function recheck(): Promise<void> {
-	if (halted) return;
+async function recheck(chain: number): Promise<void> {
+	if (halted || chain !== checks) return;
 	const who = await checkWho();
-	if (who === "offline") rechecking = setTimeout(recheck, 3000);
+	// A start since took over the checking.
+	if (chain !== checks) return;
+	if (who === "offline") rechecking = setTimeout(() => void recheck(chain), 3000);
 	else if (who === "refused") {
 		halted = true;
 		socket?.close();
@@ -195,6 +199,13 @@ function onFrame(message: Frame): void {
 	// The chat shown, as the server has it: drawn in this task, with loadedFocus, so no frame shows it loaded with the rows
 	// of before (the chat's empty state, or what was kept of it) still drawn.
 	const loaded = message.type === "snapshot" && inFocus(current(), message);
+	// A partial snapshot (its newest entries; the whole follows in the next frame) of a chat already drawn whole, on a
+	// reconnect or from what was kept of it (store/seen.ts): dropped, so the chat isn't cut to its tail and drawn again.
+	if (loaded && message.partial === true) {
+		const session = app.getState().session;
+		const whole = (session.loadedFocus === current().focusId && !session.partial) || shownFromSeen() === current().focusId;
+		if (whole) return;
+	}
 	if (message.type === "ack" && message.requestId) {
 		protocol.outbox.delete(message.requestId);
 		publishOutbox();

@@ -197,7 +197,9 @@ export function openChat(target: ChatTarget): void {
 	// An agent's chat is named as its row is until its `opened` says so (a new one may not be listed yet: its record is).
 	const agent = agentByConversation(id);
 	// The chat left, as it stands, for coming back to; the one opened, as it was last seen here, until its snapshot comes.
-	keepSeen(current(), app.getState().session.loadedFocus, current().focus.kind === "temp");
+	// Not one drawn from its newest entries only, its whole snapshot still to come: a whole copy kept before stays.
+	const session = app.getState().session;
+	if (!session.partial) keepSeen(current(), session.loadedFocus, current().focus.kind === "temp");
 	const seen = recallSeen(id);
 	commit(
 		(state) => {

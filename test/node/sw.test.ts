@@ -113,8 +113,7 @@ describe("a tapped notification", () => {
 
 describe("the app's code", () => {
 	/** A Cache Storage of one cache, by URL. */
-	function fakeCaches() {
-		const store = new Map<string, Response>();
+	function fakeCaches(store = new Map<string, Response>()) {
 		const cache = {
 			match: async (request: Request) => store.get(request.url)?.clone(),
 			put: async (request: Request, response: Response) => void store.set(request.url, response),
@@ -124,9 +123,10 @@ describe("the app's code", () => {
 		return { store, caches: { open: async () => cache } };
 	}
 
-	function loadFetching(answer: (request: Request) => Response) {
+	/** The worker started afresh, over `kept` (the cache an earlier run of it left) if given. */
+	function loadFetching(answer: (request: Request) => Response, kept?: Map<string, Response>) {
 		const listeners: Record<string, (event: unknown) => void> = {};
-		const { store, caches } = fakeCaches();
+		const { store, caches } = fakeCaches(kept);
 		const fetched: string[] = [];
 		const fetch = async (request: Request) => {
 			fetched.push(request.url);
@@ -171,6 +171,17 @@ describe("the app's code", () => {
 		expect(worker.fetched).toEqual([]);
 	});
 
+	it("loads the file from the network when Cache Storage fails", async () => {
+		vi.useRealTimers();
+		const listeners: Record<string, (event: unknown) => void> = {};
+		const self = { location: { origin: ORIGIN }, clients: { claim: async () => {} }, registration: {}, skipWaiting() {}, addEventListener: (type: string, listener: (event: unknown) => void) => (listeners[type] = listener) };
+		const caches = { open: async () => Promise.reject(new Error("quota")) };
+		runInNewContext(SOURCE, { self, URL, Headers, Response, Request, caches, fetch: async () => basic("net"), Date, setTimeout, clearTimeout });
+		let answered: Promise<Response> | undefined;
+		listeners.fetch({ request: new Request(`${ORIGIN}/app/main-ABCD1234.js`), respondWith: (p: Promise<Response>) => (answered = p), waitUntil() {} });
+		expect(await (await answered)?.text()).toBe("net");
+	});
+
 	it("never keeps an error or a redirected answer (a login page)", async () => {
 		vi.useRealTimers();
 		let status = 500;
@@ -187,13 +198,19 @@ describe("the app's code", () => {
 		expect(redirected.store.size).toBe(0);
 	});
 
-	it("drops a replaced build's files not asked for in a month, when a new one is fetched", async () => {
+	it("drops a replaced build's files not asked for in a week, once, when a new one is fetched", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
-		const worker = loadFetching(() => basic("code"));
 		vi.setSystemTime(new Date("2026-01-01"));
-		await worker.get("/app/main-OLD00001.js");
-		vi.setSystemTime(new Date("2026-02-15"));
+		const before = loadFetching(() => basic("code"));
+		await before.get("/app/main-OLD00001.js");
+		// The worker started again after the next deploy.
+		vi.setSystemTime(new Date("2026-01-10"));
+		const worker = loadFetching(() => basic("code"), before.store);
 		await worker.get("/app/main-NEW00002.js");
 		expect([...worker.store.keys()]).toEqual([`${ORIGIN}/app/main-NEW00002.js`]);
+		// Swept once a run of the worker: a later new file sweeps nothing more.
+		vi.setSystemTime(new Date("2026-01-30"));
+		await worker.get("/app/main-NEW00003.js");
+		expect(worker.store.size).toBe(2);
 	});
 });
