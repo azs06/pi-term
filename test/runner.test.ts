@@ -244,6 +244,7 @@ it("tells the model which folders it may use, and starts tools in one", async ()
 	expect(seen.system).not.toContain("~/x");
 	expect(seen.system).toContain("permission_denied");
 	expect(seen.system).toContain("Change existing files with edit");
+	expect(seen.system).toContain("Tool calls in one reply run at the same time");
 });
 
 it("puts the newest copy of the user's standing instructions into every request", async () => {

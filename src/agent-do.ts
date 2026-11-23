@@ -509,6 +509,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 		`Your tools (read, write, edit, bash) run on one machine per task: ${where} when it is awake, otherwise a cloud machine. Once a task goes to the cloud machine, this chat's later runs stay there even after the computer wakes, until you call stay_on_cloud with stay=false (or a day passes without using it, three at most). Each tool result notes where it ran.`,
 		`On the user's computer: ${accessText(mac?.access)}`,
 		`Read files with read (offset and limit for part of a long one; grep in bash to find where), not cat, head or sed: bash keeps only the end of long output. Change existing files with edit, which fails when its text doesn't match, where sed -i or a script can silently change nothing or too much; write is for new files. Use bash to run things, to search, and for git.`,
+		`Tool calls in one reply run at the same time: a call that needs another's result (a file it creates, say) goes in your next reply.`,
 	];
 	if (cloud !== undefined) {
 		lines.push(
