@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { emptyState, reduce, transcript } from "../../public/app/state.js";
 import { cardRuns as foldRuns, cardWhen, reportMask, RUN_MIN, runDigest, runRange as range } from "../../public/app/ui/transcript/cards.ts";
 
 type Row = { id: string; kind: string; title?: string };
@@ -30,15 +31,21 @@ it("leaves fewer than RUN_MIN reports, reminders and other cards as they are, an
 	expect(cardRuns([{ id: "u1", kind: "user" }, job("j1"), job("j2"), job("j3")]).merged.get("j1")).toEqual(["j1", "j2", "j3"]);
 });
 
-it("says when a card came: the time alone today, the day and time before", () => {
+it("always includes the date on every card, including today, and adds the year when it differs", () => {
 	const now = new Date(2026, 10, 22, 12, 0).getTime();
 	const today = new Date(2026, 10, 22, 8, 0).getTime();
 	const before = new Date(2026, 10, 19, 9, 30).getTime();
-	const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-	const day = (at: number) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
-	expect(cardWhen(today, now)).toBe(clock(today));
-	expect(cardWhen(before, now)).toBe(`${day(before)} ${clock(before)}`);
+	const lastYear = new Date(2025, 10, 19, 9, 30).getTime();
+	const clock = (at: number, locale?: string) => new Date(at).toLocaleTimeString(locale ? [locale] : [], { hour: "2-digit", minute: "2-digit" });
+	const day = (at: number, year: boolean, locale?: string) =>
+		new Date(at).toLocaleDateString(locale ? [locale] : [], { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
+	expect(cardWhen(today, now)).toBe(`${day(today, false)} ${clock(today)}`);
+	expect(cardWhen(before, now)).toBe(`${day(before, false)} ${clock(before)}`);
+	expect(cardWhen(lastYear, now)).toBe(`${day(lastYear, true)} ${clock(lastYear)}`);
+	expect(cardWhen(today, now, "en-GB")).toBe(`${day(today, false, "en-GB")} ${clock(today, "en-GB")}`);
 	expect(cardWhen(undefined, now)).toBe("");
+	expect(cardWhen(0, now)).toBe("");
+	expect(cardWhen(Number.NaN, now)).toBe("");
 });
 
 it("marks which rows are reports, one character a row", () => {
@@ -78,4 +85,30 @@ it("sums up a run: how many, each job once with its count in first-seen order, a
 	expect(digest.range).toBe(range([at(19), at(21)]));
 	expect(digest.mix).toBe("Top news brief at 8am ×3, Email the Remote jobs digest · latest: Floods close the N1");
 	expect(runDigest([{ text: "" }, { text: "" }, { text: "" }]).mix).toBe("Scheduled job ×3");
+});
+
+it("carries timestamps on brief and project-notes cards so their dates show too", () => {
+	const at = new Date(2026, 10, 23, 8, 0).getTime();
+	const state = reduce(emptyState(), {
+		type: "snapshot",
+		snapshot: {
+			entries: [
+				{
+					id: 1,
+					kind: "pi.user",
+					model: [{ role: "user", content: "[pi-term, not the user: the user asked for a brief for their new agent Scout (a1b2c), from the New agent form]\n\nWrite a brief.", timestamp: at }],
+				},
+				{
+					id: 2,
+					kind: "pi.user",
+					model: [{ role: "user", content: "[pi-term, not the user: the user asked, from its project page, for the notes on their project pi-term to be brought up to date]\n\nUpdate notes.", timestamp: at + 60_000 }],
+				},
+			],
+		},
+	});
+	const items = transcript(state);
+	expect(items).toMatchObject([
+		{ kind: "brief", id: 1, at },
+		{ kind: "brief", id: 2, at: at + 60_000 },
+	]);
 });

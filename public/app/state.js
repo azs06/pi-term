@@ -351,12 +351,12 @@ export function transcript(state) {
 		} else if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
-			items.push({ kind: "brief", id: entry.id, title: briefRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim() });
+			items.push({ kind: "brief", id: entry.id, title: briefRequestTitle(text), text: text.slice(text.indexOf("]") + 1).trim(), ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (entry.kind === "pi.user" && notesRequestMatch(userText(message)) !== undefined) {
 			// pi-term asking Main to update a project's notes (src/agent-do.ts): not the user's words, so a folded card.
 			const text = userText(message);
 			const matched = notesRequestMatch(text);
-			items.push({ kind: "brief", id: entry.id, title: `Notes update asked for ${matched.name}`, text: matched.body });
+			items.push({ kind: "brief", id: entry.id, title: `Notes update asked for ${matched.name}`, text: matched.body, ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
 			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
 			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)) });
