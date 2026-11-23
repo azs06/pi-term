@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { report, signal } from "../../evals/lib/report.ts";
 import { answered, called, type Check, maxCalls, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, type RunContext } from "../../evals/lib/scenario.ts";
 import { harnessErrors, renderTrajectory, tallyErrors, type Trajectory, TrajectoryBuilder } from "../../evals/lib/trajectory.ts";
+import { searchPages, startEvalWeb } from "../../evals/lib/web.ts";
 import { loadScenarios } from "../../evals/run.ts";
+import { evalWeb } from "../../src/web/extension.ts";
 
 /** The events of one model step, as /client streams them: the tools start before the step's message ends. */
 function step(builder: TrajectoryBuilder, text: string, calls: { id: string; name: string; args: Record<string, unknown>; result: string; isError?: boolean }[], extra: Record<string, unknown> = {}): void {
@@ -154,5 +156,46 @@ describe("eval scenarios", () => {
 			expect(scenario.turns.length, `${scenario.id} turns`).toBeGreaterThan(0);
 			expect(scenario.checks.length, `${scenario.id} checks`).toBeGreaterThan(0);
 		}
+	});
+});
+
+describe("eval web", () => {
+	const pages = [
+		{ url: "https://a.example/2025", title: "Premier League top scorers 2025/26 final", description: "Final standings", text: "old" },
+		{ url: "https://a.example/2026", title: "Premier League top scorers 2026/27", description: "After matchweek 12", text: "new", keywords: "golden boot goals" },
+		{ url: "https://b.example/rice", title: "How to cook rice", description: "Water and heat", text: "rice" },
+	];
+	it("finds pages by the query's words, best first, ties in the scenario's order", () => {
+		expect(searchPages(pages, "who is the premier league top scorer right now", 5).map((p) => p.url)).toEqual(["https://a.example/2025", "https://a.example/2026"]);
+		expect(searchPages(pages, "premier league golden boot 2026/27", 1).map((p) => p.url)).toEqual(["https://a.example/2026"]);
+		expect(searchPages(pages, "the latest of what is", 5)).toEqual([]);
+	});
+
+	it("serves a run's agent only its own pages", async () => {
+		const web = await startEvalWeb(0);
+		try {
+			web.set("e001", pages);
+			const get = async (path: string) => (await fetch(`${web.url}${path}`)).json() as Promise<any>;
+			expect((await get("/search?agent=e001&q=rice&limit=5")).items).toEqual([{ title: "How to cook rice", url: "https://b.example/rice", description: "Water and heat" }]);
+			expect((await get("/search?agent=e002&q=rice&limit=5")).items).toEqual([]);
+			expect((await get(`/page?agent=e001&url=${encodeURIComponent("https://www.b.example/rice/")}`)).markdown).toBe("rice");
+			expect((await fetch(`${web.url}/page?agent=e001&url=https://nowhere.example`)).status).toBe(404);
+		} finally {
+			web.close();
+		}
+	});
+
+	it("is taken by the Worker only from a loopback address", async () => {
+		expect(evalWeb(undefined, "root")).toBeUndefined();
+		expect(evalWeb("https://evil.example", "root")).toBeUndefined();
+		expect(evalWeb("http://127.0.0.1.evil.example:9", "root")).toBeUndefined();
+		const asked: string[] = [];
+		const access = evalWeb("http://127.0.0.1:9", "e001", (async (input: RequestInfo | URL) => {
+			asked.push(String(input));
+			return Response.json(String(input).includes("/search") ? { items: [{ title: "T", url: "https://x.example", description: "D" }] } : { markdown: "page" });
+		}) as typeof fetch)!;
+		expect(await access.search!("top scorer", 3)).toEqual([{ title: "T", url: "https://x.example", description: "D" }]);
+		expect(await access.fetchPage("https://x.example")).toEqual({ markdown: "page", via: "eval" });
+		expect(asked[0]).toBe("http://127.0.0.1:9/search?agent=e001&q=top+scorer&limit=3");
 	});
 });

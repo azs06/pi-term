@@ -4,6 +4,7 @@
  * what they can't decide.
  */
 import type { ToolCall, Trajectory } from "./trajectory.ts";
+import type { WebPage } from "./web.ts";
 
 /** What a check sees: the run, and the machine as the agent left it. */
 export type RunContext = {
@@ -46,6 +47,11 @@ export type Scenario = {
 	readonly files?: Readonly<Record<string, string>>;
 	/** Standing instructions (workspace/pi-term/USER.md). */
 	readonly userMd?: string;
+	/**
+	 * The web as this run's agent finds it: web_search searches these pages (best match first, ties in this order) and
+	 * web_fetch reads them. None: every search comes back empty. Invent the facts, so only reading gives the answer.
+	 */
+	readonly web?: readonly WebPage[];
 	readonly setup?: (context: SetupContext) => void | Promise<void>;
 	/** The user's messages, sent one after another, each once the last was answered. */
 	readonly turns: readonly string[];

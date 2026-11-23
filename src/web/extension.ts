@@ -126,6 +126,26 @@ export function deepseekSearch(key: string, fetcher: typeof fetch = fetch): WebA
 	};
 }
 
+/**
+ * The evals' web (evals/lib/web.ts): searches and pages come from a server on this computer that holds a scenario's
+ * own pages, so a question about something current has one right answer. Undefined unless `base` is a loopback
+ * address: set anywhere else, EVAL_WEB_URL would hand the agent's reading to whoever serves that address.
+ */
+export function evalWeb(base: string | undefined, agent: string, fetcher: typeof fetch = fetch): WebAccess | undefined {
+	const url = base === undefined ? undefined : httpUrl(base);
+	if (url === undefined || url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")) return undefined;
+	const ask = async (path: string, params: Record<string, string>, signal?: AbortSignal) => {
+		const response = await fetcher(`${url.origin}${path}?${new URLSearchParams({ agent, ...params })}`, { signal });
+		const body = (await response.json()) as { items?: SearchResult[]; markdown?: string; error?: string };
+		if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
+		return body;
+	};
+	return {
+		search: async (query, limit, signal) => (await ask("/search", { q: query, limit: String(limit) }, signal)).items ?? [],
+		fetchPage: async (page, signal) => ({ markdown: (await ask("/page", { url: page }, signal)).markdown ?? "", via: "eval" }),
+	};
+}
+
 /** The first search, and the next when it throws; the last error is the one reported. */
 export function searchWithFallback(searches: readonly NonNullable<WebAccess["search"]>[]): WebAccess["search"] {
 	if (searches.length <= 1) return searches[0];

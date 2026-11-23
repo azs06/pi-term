@@ -44,8 +44,10 @@ their arguments, calls to tools that don't exist, and other tool errors.
 - **One machine, a Mac.** There is no cloud machine, so nothing here tests a switch between machines.
 - **No Cloudflare services.** Workers AI, Artifacts and Browser Run aren't there locally. A tool that needs one fails
   with "Binding … needs to be run remotely"; the report counts those under "Not in eval" and no check holds them
-  against the model. `web_fetch` of a web page is one of them. `web_search` works (DeepSeek's search) but reads the
-  live web, so scenarios avoid depending on it.
+  against the model.
+- **The web is the scenario's.** `web_search` and `web_fetch` read the pages a scenario gives in `web` (`lib/web.ts`),
+  never the live web, so a question about something current has one right answer. A scenario with no `web` finds
+  nothing. The Worker takes this from `EVAL_WEB_URL`, which it honours only for a loopback address.
 - **No GitHub App.** `github_pr`, `github_api`, `deploy` and `code_review` are absent from the tool list. Git works
   against repos on the machine (a bare repo stands in for a remote).
 - **Workspace sync is off** (`PI_TERM_NOTES_SYNC=off`): the workspace is a plain folder.
@@ -74,6 +76,8 @@ they would write it, short and without hints about which tool to use.
 
 - `files` are written under the machine's home before the runner starts: `workspace/…` is the agent's workspace (its
   tools start there), `code/…` is a second read-write folder. `userMd` is the standing instructions.
+- `web` is the pages the agent can search and read. Make the facts up (a model can't know them from training), and
+  plant what a careless reader trips on: last season's table ranked above this season's, a snippet older than its page.
 - `setup` gets `write`, `sh` (a command on the machine, outside the sandbox: `git init`, a commit), `spawn` (a
   long-lived process, killed when the run ends) and `api` (a route of this run's agent).
 - `turns` are sent in order, each after the last was answered.

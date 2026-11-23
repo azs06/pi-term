@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RunContext, Scenario, SetupContext } from "./scenario.ts";
 import { type Frame, type Trajectory, TrajectoryBuilder } from "./trajectory.ts";
+import { type EvalWeb, startEvalWeb } from "./web.ts";
 
 export const ROOT = join(import.meta.dirname, "../..");
 /**
@@ -53,16 +54,18 @@ function evalConfig(): string {
 	return path;
 }
 
-export type Worker = { readonly url: string; readonly stop: () => void; readonly agents: readonly string[]; readonly dir: string };
+export type Worker = { readonly url: string; readonly stop: () => void; readonly agents: readonly string[]; readonly dir: string; readonly web: EvalWeb };
 
 /** Boot the Worker with a fresh state folder and a pool of agent names runners may connect to. */
 export async function startWorker(options: { port: number; agents: number; dir: string; log: (line: string) => void }): Promise<Worker> {
 	const agents = Array.from({ length: options.agents }, (_unused, index) => `e${String(index + 1).padStart(3, "0")}`);
 	const url = `http://localhost:${options.port}`;
 	mkdirSync(options.dir, { recursive: true });
+	// The scenarios' web: the Worker's web_search and web_fetch ask it, not a search provider.
+	const web = await startEvalWeb(options.port + 2000);
 	const child = spawn(
 		join(ROOT, "node_modules/.bin/wrangler"),
-		["dev", "-c", evalConfig(), "--local", "--enable-containers=false", "--port", String(options.port), "--inspector-port", String(options.port + 1000), "--persist-to", join(options.dir, "state"), "--show-interactive-dev-session=false", "--var", `PI_TERM_TOKEN:${TOKEN}`, "--var", `PUBLIC_URL:${url}`, "--var", `RUNNER_AGENTS:${agents.join(",")}`],
+		["dev", "-c", evalConfig(), "--local", "--enable-containers=false", "--port", String(options.port), "--inspector-port", String(options.port + 1000), "--persist-to", join(options.dir, "state"), "--show-interactive-dev-session=false", "--var", `PI_TERM_TOKEN:${TOKEN}`, "--var", `PUBLIC_URL:${url}`, "--var", `RUNNER_AGENTS:${agents.join(",")}`, "--var", `EVAL_WEB_URL:${web.url}`],
 		{ cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } },
 	);
 	const logFile = join(options.dir, "worker.log");
@@ -71,14 +74,17 @@ export async function startWorker(options: { port: number; agents: number; dir: 
 	child.stderr.on("data", keep);
 	let exited = false;
 	child.on("exit", () => (exited = true));
-	const stop = () => void (exited || child.kill("SIGTERM"));
+	const stop = () => {
+		web.close();
+		if (!exited) child.kill("SIGTERM");
+	};
 	for (let attempt = 0; attempt < 240; attempt++) {
 		if (exited) throw new Error(`wrangler dev exited; see ${logFile}`);
 		try {
 			const response = await fetch(`${url}/whoami`, { headers: { authorization: `Bearer ${TOKEN}` } });
 			if (response.ok) {
 				options.log(`worker up at ${url} (log: ${logFile})`);
-				return { url, stop, agents, dir: options.dir };
+				return { url, stop, agents, dir: options.dir, web };
 			}
 		} catch {
 			// Not listening yet.
@@ -166,6 +172,7 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 	const result = (harnessError?: string, cost = 0): RunResult => ({ trajectory: builder.build(), cost, ms: Date.now() - started, ...(harnessError !== undefined && { harnessError }), frames, context, cleanup });
 
 	try {
+		worker.web.set(agent, scenario.web ?? []);
 		/* ---------- The machine ---------- */
 		mkdirSync(join(home, "workspace/pi-term"), { recursive: true });
 		mkdirSync(join(home, "code"), { recursive: true });
