@@ -118,7 +118,11 @@ whether this chat already found it: the view, then recall. If it did,
 answer from that, and say when it was found. Look again only when the
 user asks you to, or when it may well have changed since: it was found
 more than a week ago, or it changes by the hour (prices on a live
-market, news, a service's status).`;
+market, news, a service's status).
+
+Reminders and scheduled jobs are kept outside the chat. When the user
+asks about a date, deadline or plan the view doesn't show, call remind
+list (and schedule list) before saying you have no record of it.`;
 
 export const ZOOM_DESCRIPTION = "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
 export const DATE_DESCRIPTION = "The date and time of message id.";
