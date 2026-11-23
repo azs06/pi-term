@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { MAIN_CONVERSATION, mainLabel, type SummaryAgent } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
-import { setDraftText } from "../../store/chat.ts";
+import { retryChat, setDraftText } from "../../store/chat.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
@@ -29,8 +29,12 @@ export function ChatView() {
 	const all = useTranscriptIds();
 	// The newest reply, while it is the chat's last word: its actions always show (a string, so only a change re-renders).
 	const lastReply = useConv((c) => lastReplyId(c.ids, c.items));
-	const scroller = useStickToBottom(tab, epoch);
-	const tail = useTail(all, epoch, scroller.ref);
+	const scroller = useStickToBottom(tab, epoch, () => tail.geometry);
+	const loading = useChatLoading();
+	// Whether the rows are the server's whole copy of the chat: not while drawn from what was kept, or from a partial
+	// snapshot, nor after the server said it couldn't send it (the loaders stop then; the rows are still not its copy).
+	const whole = useApp((s) => s.session.loadedFocus === s.conv.focusId && !s.session.partial);
+	const tail = useTail(all, epoch, scroller, !whole);
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
 	// Track which transcript row currently holds focus so settling a turn never unmounts an open tool or thinking fold the reader is in.
@@ -42,7 +46,7 @@ export function ChatView() {
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
 	return (
-		<div id="scroller" className="scroller" role="region" aria-label="Chat" hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
+		<div id="scroller" className="scroller" role="region" aria-label="Chat" aria-busy={loading !== undefined} hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
 			{tail.hidden > 0 && (
 				<button type="button" id="show-earlier" className="show-earlier" onClick={tail.showMore}>
 					Show earlier messages ({tail.hidden})
@@ -68,10 +72,109 @@ export function ChatView() {
 				{ids.map((id, i) => (traces.hidden.has(id) || runs.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} trace={traces.merged.get(id)} run={runs.merged.get(id)} />))}
 				<Working />
 			</ol>
+			{loading === "first" && <Skeleton />}
+			<Failed />
 			<Empty />
 			<AgentNext />
 		</div>
 	);
+}
+
+/**
+ * Whether the chat shown is still on its way: its snapshot not in yet (a chat with nothing yet asked of the server, a
+ * new chat, has none to wait for). "first" while nothing of it is drawn, a chat not seen before on this page; "stale"
+ * while it is drawn as it was last seen here (store/seen.ts), or from its newest entries only (a partial snapshot), the
+ * whole of the server's copy still to come. Not while the token is asked for, nor once the server said it couldn't send
+ * the chat (useChatFailed): nothing comes until asked again.
+ */
+export function useChatLoading(): "first" | "stale" | undefined {
+	return useApp((s) => {
+		if (s.conv.focusId === PENDING_CHAT || s.session.tokenAsk || s.session.attachFailed === s.conv.focusId) return undefined;
+		if (s.session.loadedFocus === s.conv.focusId) return s.session.partial ? "stale" : undefined;
+		return s.conv.hasItems ? "stale" : "first";
+	});
+}
+
+/** Whether the server couldn't send the chat shown (store/connection.ts): its snapshot won't come unless asked again. */
+export function useChatFailed(): boolean {
+	return useApp((s) => s.session.attachFailed !== undefined && s.session.attachFailed === s.conv.focusId);
+}
+
+/** Rows of the skeleton: yours (a bubble on the right, its width) or a reply's lines (each one's width). */
+const SKELETON: readonly (number | readonly number[])[] = [62, [92, 84, 58], 44, [88, 70], 54, [90, 76, 40]];
+
+/**
+ * A chat opened for the first time on this page, until its snapshot comes: placeholder rows shaped like the
+ * transcript's (your bubbles on the right, replies' lines on the left), in grey and still, so the wait reads as loading, not
+ * as an empty chat. It fades in after a moment (style.css), so a quick answer draws no flash of it. Offline, a line under
+ * it says what it waits for, after a moment more. Hidden from screen readers, whom ChatAnnounce tells instead.
+ */
+function Skeleton() {
+	const offline = useApp((s) => !s.session.connected);
+	return (
+		<div className="chat-skeleton" aria-hidden="true">
+			{SKELETON.map((row, i) =>
+				typeof row === "number" ? (
+					<div key={i} className="skeleton-block skeleton-mine" style={{ width: `${row}%` }} />
+				) : (
+					<div key={i} className="skeleton-reply">
+						{row.map((width, j) => (
+							<div key={j} className="skeleton-block skeleton-line" style={{ width: `${width}%` }} />
+						))}
+					</div>
+				),
+			)}
+			{offline && <p className="skeleton-offline">Waiting for the connection…</p>}
+		</div>
+	);
+}
+
+/**
+ * The chat the server couldn't send (useChatFailed): said plainly where its rows would be, or under those drawn from
+ * what was kept, with a way to ask again.
+ */
+function Failed() {
+	const failed = useChatFailed();
+	if (!failed) return null;
+	// The app's one error line (common/Guard.tsx): a box with the words and its ghost buttons.
+	return (
+		<div className="guard chat-failed" role="alert">
+			<p>This chat couldn't be loaded.</p>
+			<button type="button" className="ghost" onClick={retryChat}>
+				Try again
+			</button>
+			<button type="button" className="ghost" onClick={() => location.reload()}>
+				Reload
+			</button>
+		</div>
+	);
+}
+
+/**
+ * What the chat's loaders show, for a screen reader: one status line, always in the page (outside the chat, which is
+ * busy while it loads), whose words change, so each change is read out once.
+ */
+export function ChatAnnounce() {
+	const tab = useTab();
+	const loading = useChatLoading();
+	const failed = useChatFailed();
+	const offline = useApp((s) => !s.session.connected);
+	const words = tab !== "agent" ? "" : failed ? "This chat couldn't be loaded" : loading === "first" ? (offline ? "Waiting for the connection" : "Loading chat") : loading === "stale" ? "Updating chat" : "";
+	return (
+		<span className="visually-hidden" role="status">
+			{words}
+		</span>
+	);
+}
+
+/**
+ * Under the bar, while the chat shown is drawn as it was last seen here and its fresh copy is on its way: a thin bar
+ * moving across, gone once the snapshot lands. Late by a moment too (style.css), so a quick answer shows none.
+ */
+export function ChatSyncing() {
+	const tab = useTab();
+	const loading = useChatLoading();
+	return tab === "agent" && loading === "stale" ? <span className="chat-syncing" aria-hidden="true" /> : null;
 }
 
 /**
@@ -202,43 +305,64 @@ function useOpenCards(epoch: number): { ref: RefObject<HTMLOListElement | null>;
 	return { ref, open };
 }
 
-function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>) {
-	const kept = useRef<{ epoch: number; anchor: string | null | undefined }>({ epoch, anchor: undefined });
+/**
+ * `stale`: the rows are not yet the server's whole copy of the chat (drawn as last seen here, store/seen.ts, or from a
+ * partial snapshot's newest entries). When the whole comes, what is drawn is decided again (a short chat kept, or a
+ * partial snapshot's few rows, may be a long chat's, and drawn whole it would be the slow open tail.ts is there to
+ * spare), unless the reader asked for earlier rows meanwhile. The rows it brings above stay out of the reader's way:
+ * their place on screen kept unless the chat is pinned to its newest, and the log quiet while they come, as for "Show
+ * earlier messages".
+ *
+ * Render only reads the refs: what the render decided is kept by its commit (a layout effect), so a render React
+ * throws away changes nothing.
+ */
+function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObject<HTMLDivElement | null>; isStuck: () => boolean }, stale: boolean) {
+	/** What the last committed render decided: for which chat, from which row, and whether its rows were the whole. */
+	const kept = useRef<{ epoch: number; anchor: string | null | undefined; stale: boolean; expanded: boolean }>({ epoch, anchor: undefined, stale, expanded: false });
+	/** The scroller as the last commit left it: its rows' height and where the reader was. */
+	const geometry = useRef<{ height: number; top: number } | undefined>(undefined);
+	/** "Show earlier messages" asked: the scroller as it was then. */
+	const asked = useRef<{ height: number; top: number } | undefined>(undefined);
 	const [, redraw] = useState(0);
-	// Another chat: decided afresh.
-	if (kept.current.epoch !== epoch) kept.current = { epoch, anchor: undefined };
+	const same = kept.current.epoch === epoch;
+	// The whole copy has just come, after rows drawn from what was kept or from a partial snapshot.
+	const settling = same && kept.current.stale && !stale;
+	const expanded = same && kept.current.expanded;
+	const base = !same || (settling && !expanded) ? undefined : kept.current.anchor;
 	// Nothing to decide on before its rows come (the snapshot).
-	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, kept.current.anchor);
-	kept.current.anchor = anchor;
+	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, base);
 	const ids = useMemo(() => (from === 0 ? all : all.slice(from)), [all, from]);
-	/** The scroller's height and position when more was asked for: its new rows are above what the reader sees. */
-	const before = useRef<{ height: number; top: number } | undefined>(undefined);
-	useLayoutEffect(() => {
-		const el = scroller.current;
-		if (!before.current || !el) return;
-		el.scrollTop = before.current.top + (el.scrollHeight - before.current.height);
-		before.current = undefined;
-	}, [from, scroller]);
 	/**
 	 * The log is a live region: earlier rows drawn into it would be read out as new messages, all of them. It is quiet
-	 * while they come, and live again two frames on, once the browser has taken them in (the click's effects run in the
-	 * same task as its render, so restoring there would be no quiet at all).
+	 * while they come (from the render that draws them), and live again two frames on, once the browser has taken them
+	 * in (the click's effects run in the same task as its render, so restoring there would be no quiet at all).
 	 */
 	const [quiet, setQuiet] = useState(false);
+	useLayoutEffect(() => {
+		kept.current = { epoch, anchor, stale, expanded };
+		const el = scroller.ref.current;
+		// Rows came above: the scroller moves by what they added (or took away), so what the reader sees stays put. Asked
+		// for, always; brought by the whole snapshot, only for a reader who scrolled up (pinned, the chat pins itself).
+		const was = asked.current ?? (settling && !scroller.isStuck() ? geometry.current : undefined);
+		asked.current = undefined;
+		if (el && was) el.scrollTop = was.top + (el.scrollHeight - was.height);
+		if (el) geometry.current = { height: el.scrollHeight, top: el.scrollTop };
+		if (settling) setQuiet(true);
+	});
 	useEffect(() => {
 		if (!quiet) return;
 		let frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => setQuiet(false))));
 		return () => cancelAnimationFrame(frame);
 	}, [quiet, from]);
 	const showMore = () => {
-		const el = scroller.current;
-		if (el) before.current = { height: el.scrollHeight, top: el.scrollTop };
+		const el = scroller.ref.current;
+		if (el) asked.current = { height: el.scrollHeight, top: el.scrollTop };
 		const to = Math.max(0, from - EARLIER_ROWS);
-		kept.current.anchor = to === 0 ? null : (all[to] ?? null);
+		kept.current = { ...kept.current, anchor: to === 0 ? null : (all[to] ?? null), expanded: true };
 		setQuiet(true);
 		redraw((n) => n + 1);
 	};
-	return { ids, hidden: from, quiet, showMore };
+	return { ids, hidden: from, quiet: quiet || settling, showMore, geometry };
 }
 
 /** Rows that streamed so far: each live row's key is its own, so a reply streamed after one settled can't take it. */
@@ -295,7 +419,9 @@ function Empty() {
 	const hasItems = useConv((c) => c.hasItems);
 	const busy = useConv((c) => c.busy);
 	// Not "nothing here" while the chat's snapshot is still on its way (a chat just opened has no rows until it comes).
-	const loading = useApp((s) => s.session.connected && s.conv.focusId !== PENDING_CHAT && s.session.loadedFocus !== s.conv.focusId);
+	const waiting = useChatLoading() !== undefined;
+	const failed = useChatFailed();
+	const loading = waiting || failed;
 	const kind = useConv((c) => (c.focusId === MAIN_CONVERSATION ? "main" : c.focus.kind === "temp" ? "temp" : c.focus.kind === "agent" ? "agent" : "thread"));
 	// An agent's says its name, under its face when it wears one.
 	const title = useConv((c) => c.focus.title);
@@ -350,7 +476,8 @@ function Empty() {
  * then, and only while pinned. Only growth a frame brought pins it (app.js pinned as it drew each frame): a fold the
  * user opened, or the composer growing as they type, leaves the chat where it is until the next frame grows it.
  */
-function useStickToBottom(tab: string, epoch: number) {
+/** `geometry`: useTail's record of the scroller, kept current here as the reader scrolls. */
+function useStickToBottom(tab: string, epoch: number, geometry: () => RefObject<{ height: number; top: number } | undefined>) {
 	const ref = useRef<HTMLDivElement>(null);
 	const stuck = useRef(true);
 	/** Whether the chat was pinned to its newest message when another view took its place. */
@@ -374,6 +501,13 @@ function useStickToBottom(tab: string, epoch: number) {
 		pin();
 	}, [epoch]);
 
+	// The chat's snapshot drawn (its first rows, or the whole after its newest): pinned, if it was, in the render that drew
+	// them, whatever the frame they came in.
+	const loaded = useApp((s) => (s.session.loadedFocus === s.conv.focusId ? (s.session.partial ? "partial" : "whole") : "no"));
+	useLayoutEffect(() => {
+		if (loaded !== "no") pin();
+	}, [loaded]);
+
 	// A hidden chat can't scroll, so replies that came in meanwhile are below the fold until it is pinned again.
 	useLayoutEffect(() => {
 		const before = shownTab.current;
@@ -386,7 +520,7 @@ function useStickToBottom(tab: string, epoch: number) {
 	}, [tab]);
 
 	// A frame came in: what it drew this frame (the observer's answer comes after layout, this frame) may pin the chat.
-	// Next frame it is over, so a frame that changed no size leaves nothing for a later fold to pin with.
+	// Two frames on it is over, so a frame that changed no size leaves nothing for a later fold to pin with.
 	const framed = useRef(true);
 	useEffect(
 		() =>
@@ -394,7 +528,10 @@ function useStickToBottom(tab: string, epoch: number) {
 				(s) => s.conv.version,
 				() => {
 					framed.current = true;
-					requestAnimationFrame(() => void (framed.current = false));
+					// Over after the next frame's layout. A frame published in a frame's own callback (the usual flush) is drawn
+					// in that frame; one published straight from a socket message (a snapshot, connection.ts) is drawn in the next,
+					// whose callbacks run before its layout: a single frame on would end it before its growth was seen.
+					requestAnimationFrame(() => requestAnimationFrame(() => void (framed.current = false)));
 				},
 			),
 		[],
@@ -419,9 +556,10 @@ function useStickToBottom(tab: string, epoch: number) {
 		if (!el || el.hidden) return;
 		const { scrollTop, scrollHeight, clientHeight } = el;
 		stuck.current = scrollHeight - scrollTop - clientHeight < 80;
+		geometry().current = { height: scrollHeight, top: scrollTop };
 		// Words have gone under the bar: it draws its edge (style.css .scroller[data-scrolled]).
 		el.toggleAttribute("data-scrolled", scrollTop > 2);
 	};
 
-	return { ref, onScroll };
+	return { ref, onScroll, isStuck: () => stuck.current };
 }

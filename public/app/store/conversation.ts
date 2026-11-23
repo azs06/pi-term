@@ -40,8 +40,8 @@ export function commit(change: (state: State) => void, { sync = false } = {}): v
 }
 
 /** One server frame, through the reducer. */
-export function receive(message: Frame): void {
-	commit((s) => void reduce(s, message));
+export function receive(message: Frame, { sync = false } = {}): void {
+	commit((s) => void reduce(s, message), { sync });
 }
 
 /** The State as it is now, not as last published. Read it; change it only through `commit`. */

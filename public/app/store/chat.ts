@@ -34,6 +34,7 @@ import { commit, current } from "./conversation.ts";
 import { closeDrawer } from "./persist.ts";
 import { type End, type Open, PENDING_CHAT, protocol } from "./protocol.ts";
 import { agentRecords } from "./queries.ts";
+import { keepSeen, recallSeen } from "./seen.ts";
 import { applyRoute, here, KNOWN, pushUrl, replaceUrl, showTab } from "./route.ts";
 import type { Attachment, Draft, Frame, Photo, Temp } from "./types.ts";
 
@@ -195,6 +196,11 @@ export function openChat(target: ChatTarget): void {
 	const known = current().conversations.find((c) => c.id === id);
 	// An agent's chat is named as its row is until its `opened` says so (a new one may not be listed yet: its record is).
 	const agent = agentByConversation(id);
+	// The chat left, as it stands, for coming back to; the one opened, as it was last seen here, until its snapshot comes.
+	// Not one drawn from its newest entries only, its whole snapshot still to come: a whole copy kept before stays.
+	const session = app.getState().session;
+	if (!session.partial) keepSeen(current(), session.loadedFocus, current().focus.kind === "temp");
+	const seen = recallSeen(id);
 	commit(
 		(state) => {
 			state.focusId = id;
@@ -207,13 +213,30 @@ export function openChat(target: ChatTarget): void {
 							? { kind: "agent", title: agent.name, agentId: agent.id }
 							: { kind: "thread", title: known?.title ?? "" };
 			resetConversation(state);
+			if (seen) Object.assign(state, { entries: [...seen.entries], agent: seen.agent, usage: seen.usage });
+			// Working or not as its sidebar row says, until the snapshot says so itself: a chat mid-run opens with Stop, not Send.
+			state.busy = id !== PENDING_CHAT && (state.summaries.find((row) => row.id === id) as { busy?: boolean } | undefined)?.busy === true;
 		},
 		{ sync: true },
 	);
-	patch("session", { loadedFocus: undefined, epoch: app.getState().session.epoch + 1 });
+	patch("session", { loadedFocus: undefined, partial: false, attachFailed: undefined, epoch: app.getState().session.epoch + 1 });
 	pinToBottom();
 	protocol.lastOpen = crypto.randomUUID();
 	protocol.pendingOpen = { type: "open", conversation: id === PENDING_CHAT ? (target as Exclude<ChatTarget, number>) : id === MAIN_CONVERSATION ? "main" : id, requestId: protocol.lastOpen } satisfies Open;
+	protocol.pendingOpenAt = Date.now();
+	sendRaw(protocol.pendingOpen);
+}
+
+/**
+ * The chat shown asked for again, after the server couldn't send it (session.attachFailed): its rows, whatever is drawn
+ * of them, stay until its snapshot comes. Offline, the `open` waits for the socket (connection.ts resendOnOpen).
+ */
+export function retryChat(): void {
+	const id = current().focusId;
+	if (id === PENDING_CHAT) return;
+	patch("session", { attachFailed: undefined });
+	protocol.lastOpen = crypto.randomUUID();
+	protocol.pendingOpen = { type: "open", conversation: id === MAIN_CONVERSATION ? "main" : id, requestId: protocol.lastOpen } satisfies Open;
 	protocol.pendingOpenAt = Date.now();
 	sendRaw(protocol.pendingOpen);
 }

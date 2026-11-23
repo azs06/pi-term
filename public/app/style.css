@@ -15292,3 +15292,108 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		min-height: 52px;
 	}
 }
+
+/* ---------- Loading (ChatView.tsx Skeleton, ChatSyncing; the cold-start splash is index.html's own) ---------- */
+
+/* A chat opened for the first time, until its snapshot comes: rows shaped like the transcript's, in grey and still, as
+   a project's page waits (.project-skeleton: no shimmer to sit through). In after a moment, so a quick answer draws no
+   flash of it. */
+.chat-skeleton {
+	max-width: 720px;
+	margin: 0 auto;
+	padding-top: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 22px;
+	opacity: 0;
+	animation: skeleton-in 0.2s ease-out 0.15s forwards;
+}
+.skeleton-reply {
+	display: flex;
+	flex-direction: column;
+	gap: 9px;
+}
+.skeleton-block {
+	border-radius: 6px;
+	background: var(--surface-2);
+}
+.skeleton-mine {
+	align-self: flex-end;
+	max-width: min(85%, 560px);
+	height: 42px;
+	border-radius: 14px;
+}
+.skeleton-line {
+	height: 12px;
+}
+@keyframes skeleton-in {
+	to {
+		opacity: 1;
+	}
+}
+
+/* A chat drawn as it was last seen here, its fresh copy on its way: a thin bar moving along the header's foot. In ink,
+   as the cold-start splash's bar: green is for an agent at work (the status dot, "Working"), not the page loading. */
+.chat-syncing {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 2px;
+	overflow: hidden;
+	pointer-events: none;
+	opacity: 0;
+	animation: skeleton-in 0.2s ease-out 0.2s forwards;
+}
+.chat-syncing::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	width: 35%;
+	background: var(--text);
+	animation: chat-syncing 1.1s ease-in-out infinite;
+}
+@keyframes chat-syncing {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(300%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	/* Reduced motion turns every animation off (above), the fade-in too: shown at once instead. */
+	.chat-skeleton,
+	.chat-syncing {
+		opacity: 1;
+	}
+	/* Still there, so the wait still shows: a steady bar, dimmed, instead of one moving. */
+	.chat-syncing::after {
+		animation: none;
+		width: 100%;
+		opacity: 0.5;
+	}
+}
+
+/* The skeleton offline: what it waits for, a moment after it shows (a quick reconnect says nothing). */
+.skeleton-offline {
+	margin: 4px 0 0;
+	text-align: center;
+	font: var(--type-hint);
+	color: var(--muted);
+	opacity: 0;
+	animation: skeleton-in 0.2s ease-out 2s forwards;
+}
+/* A chat the server couldn't send: the app's error line (.guard), where its rows would be (or under those kept), in
+   the transcript's column. */
+.guard.chat-failed {
+	width: 100%;
+	max-width: 720px;
+	margin: 16px auto 0;
+}
+@media (prefers-reduced-motion: reduce) {
+	.skeleton-offline {
+		opacity: 1;
+	}
+}
