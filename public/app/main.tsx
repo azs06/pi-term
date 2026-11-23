@@ -33,7 +33,7 @@ installRouter();
 // Before the first route: a sign-in's return names Settings' page (#settings/connectors…), so the first route shows it.
 signInReturn();
 applyRoute();
-void start();
+void start({ early: true });
 setupPush();
 installNotificationTaps();
 // The agents' records: a new agent's chat is named from them before its row is listed.

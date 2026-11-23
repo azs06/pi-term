@@ -30,7 +30,7 @@ import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, Si
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
-import { ChatView } from "./transcript/ChatView.tsx";
+import { ChatSyncing, ChatView } from "./transcript/ChatView.tsx";
 import { Notices } from "./transcript/Notices.tsx";
 import { Tickers } from "./transcript/Tickers.tsx";
 
@@ -172,6 +172,8 @@ export function App() {
 						{/* On a phone, with threads on: New chat with Main, last, under the thumb (the docked sidebar has Main's +). */}
 						<BarNewChat />
 					</div>
+					{/* A chat drawn as it was last seen, its fresh copy on its way: a thin bar along the header's foot. */}
+					<ChatSyncing />
 				</header>
 			</Guard>
 

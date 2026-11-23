@@ -2,11 +2,12 @@
  * The socket to the agent (/client) and the steps each frame takes before and after the reducer. The socket, its
  * backoff and its timers stay here, never in the store; `session.connected` and `session.unsent` are what the UI sees.
  */
-import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, settleEnd, urlFocus } from "../state.js";
+import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, resetConversation, settleEnd, urlFocus } from "../state.js";
 import { app, patch } from "./app.ts";
 import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened, recallEnds, releaseHeld, returnHeld, settledEnd, swapDraft } from "./chat.ts";
 import { commit, current, receive } from "./conversation.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
+import { forgetSeen, shownFromSeen, snapshotCame } from "./seen.ts";
 import { type ApiError, invalidateFor, queryClient, refreshSideLists } from "./queries.ts";
 import { token, writeToken } from "./token.ts";
 import type { Frame, Outgoing } from "./types.ts";
@@ -37,16 +38,59 @@ export function publishOutbox(): void {
 	keepUnsent();
 }
 
-/** Check the credential, then connect (app.js start): a refused token asks for another; offline, it tries again soon. */
-export async function start(): Promise<void> {
+/** Whether the socket waits for a token: one refused stops its retries until another is entered. */
+let halted = false;
+/** The check at load asked again, while it found no answer (recheck). */
+let rechecking: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Check the credential, then connect (app.js start): a refused token asks for another; offline, it tries again soon.
+ * At page load (`early`) the socket opens alongside the check, not after it: one round trip less before the chat's
+ * snapshot comes, the longest wait for a page on a phone. The check still decides: a refused token closes the socket.
+ */
+export async function start({ early = false } = {}): Promise<void> {
+	halted = false;
+	// This check stands in for the one at load still retrying offline: one chain of them, not two.
+	clearTimeout(rechecking);
+	if (early) connect();
+	const who = await checkWho();
+	if (who === "refused") {
+		halted = true;
+		socket?.close();
+		return patch("session", { tokenAsk: { refused: Boolean(token()) } });
+	}
+	if (who === "offline") {
+		// The socket retries on its own (its close handler); only the check is asked again.
+		if (early) rechecking = setTimeout(recheck, 3000);
+		else setTimeout(start, 3000);
+		return;
+	}
+	if (!early) connect();
+}
+
+/** The check again after it failed offline at load, the socket already trying on its own. */
+async function recheck(): Promise<void> {
+	if (halted) return;
+	const who = await checkWho();
+	if (who === "offline") rechecking = setTimeout(recheck, 3000);
+	else if (who === "refused") {
+		halted = true;
+		socket?.close();
+		patch("session", { tokenAsk: { refused: Boolean(token()) } });
+	}
+}
+
+/**
+ * GET /whoami with the token: refused (401), offline (no answer), or ok, with the addresses it names kept. Online but
+ * redirected, the Access session expired, and a reload goes to its login.
+ */
+async function checkWho(): Promise<"ok" | "refused" | "offline"> {
 	const bearer = token();
 	const response = await fetch("/whoami", { headers: bearer ? { authorization: `Bearer ${bearer}` } : {}, redirect: "manual" }).catch(() => undefined);
-	if (response?.status === 401) return patch("session", { tokenAsk: { refused: Boolean(bearer) } });
+	if (response?.status === 401) return "refused";
 	if (response === undefined || response.type === "opaqueredirect") {
-		// Offline: try again soon. Online but redirected: the Access session expired; a reload goes to its login.
-		if (navigator.onLine && response?.type === "opaqueredirect") return location.reload();
-		setTimeout(start, 3000);
-		return;
+		if (navigator.onLine && response?.type === "opaqueredirect") location.reload();
+		return "offline";
 	}
 	const who = (await response.json().catch(() => ({}))) as { appsUrl?: string; formerUrls?: Record<string, string> };
 	// What was refused before the token was entered (GET /agents at load, a list opened meanwhile) is asked again with it.
@@ -57,17 +101,23 @@ export async function start(): Promise<void> {
 	const urls = who.formerUrls ?? {};
 	const sameUrls = Object.keys(urls).length === Object.keys(formerUrls).length && Object.entries(urls).every(([from, to]) => formerUrls[from] === to);
 	if (appsUrl !== (who.appsUrl ?? undefined) || !sameUrls) patch("session", { appsUrl: who.appsUrl ?? undefined, formerUrls: sameUrls ? formerUrls : urls });
-	connect();
+	return "ok";
 }
 
 /** The token dialog's answer: kept in this browser, and tried. */
 export function submitToken(value: string): void {
 	writeToken(value.trim());
+	// Another token may be another account: nothing of the chats seen with the last one is drawn again.
+	forgetSeen();
 	patch("session", { tokenAsk: undefined });
 	void start();
 }
 
 function connect(): void {
+	// A refused token: no socket until another is entered (a retry queued before the check answered included).
+	if (halted) return;
+	// One socket at a time: one still opening or open is the one (start runs again on a reconnect's recheck).
+	if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
 	// The chat shown, so the server streams it from the start (docs/threads.md §4.1), not the main chat first.
 	const inUrl = urlFocus(current().focusId);
 	const focus = inUrl > MAIN_CONVERSATION ? `?c=${inUrl}` : "";
@@ -96,11 +146,16 @@ function connect(): void {
 	});
 	ws.addEventListener("message", (event) => onFrame(JSON.parse(event.data as string) as Frame));
 	ws.addEventListener("close", () => {
+		// A socket closed after another took its place (one closed on a refused token, then a new token entered): the
+		// newer one's state is not this one's to change.
+		if (socket !== ws) return;
 		const wasConnected = connected;
 		connected = false;
 		keepCutOff();
 		patch("session", { connected: false });
 		// Repeated failures to get in at all may mean the credential was refused; recheck it before retrying.
+		// A refused token waits for another (submitToken starts again).
+		if (halted) return;
 		const retry = !wasConnected && backoff >= 4000 ? start : connect;
 		setTimeout(retry, backoff);
 		backoff = Math.min(backoff * 2, 15000);
@@ -129,8 +184,17 @@ function onFrame(message: Frame): void {
 		// server's grace period.
 		if (!accepted && message.kind === "temp" && message.conversationId !== undefined && message.conversationId !== protocol.temp?.id) sendRaw(askEnd(message.conversationId));
 		if (!accepted) return;
+		// Another chat than the one asked for (it was deleted, or a new chat wasn't made): what was drawn from its last
+		// visit (store/seen.ts) goes now, not when the snapshot of the one shown instead comes.
+		const asked = current().focusId;
+		if (to !== asked && shownFromSeen() === asked) {
+			forgetSeen(asked);
+			commit(resetConversation, { sync: true });
+		}
 	}
-	if (message.type === "snapshot" && inFocus(current(), message)) patch("session", { loadedFocus: current().focusId });
+	// The chat shown, as the server has it: drawn in this task, with loadedFocus, so no frame shows it loaded with the rows
+	// of before (the chat's empty state, or what was kept of it) still drawn.
+	const loaded = message.type === "snapshot" && inFocus(current(), message);
 	if (message.type === "ack" && message.requestId) {
 		protocol.outbox.delete(message.requestId);
 		publishOutbox();
@@ -150,7 +214,11 @@ function onFrame(message: Frame): void {
 		const key = message.requestId;
 		commit((s) => dropReaction(s, key));
 	}
-	receive(message);
+	receive(message, { sync: loaded });
+	if (loaded) {
+		snapshotCame();
+		patch("session", { loadedFocus: current().focusId });
+	}
 	// The chats as the server lists them now: drafts kept for ones deleted since go.
 	if (message.type === "summaries") pruneDrafts();
 	if (message.type === "opened") opened(message);

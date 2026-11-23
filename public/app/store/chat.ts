@@ -34,6 +34,7 @@ import { commit, current } from "./conversation.ts";
 import { closeDrawer } from "./persist.ts";
 import { type End, type Open, PENDING_CHAT, protocol } from "./protocol.ts";
 import { agentRecords } from "./queries.ts";
+import { keepSeen, recallSeen } from "./seen.ts";
 import { applyRoute, here, KNOWN, pushUrl, replaceUrl, showTab } from "./route.ts";
 import type { Attachment, Draft, Frame, Photo, Temp } from "./types.ts";
 
@@ -195,6 +196,9 @@ export function openChat(target: ChatTarget): void {
 	const known = current().conversations.find((c) => c.id === id);
 	// An agent's chat is named as its row is until its `opened` says so (a new one may not be listed yet: its record is).
 	const agent = agentByConversation(id);
+	// The chat left, as it stands, for coming back to; the one opened, as it was last seen here, until its snapshot comes.
+	keepSeen(current(), app.getState().session.loadedFocus, current().focus.kind === "temp");
+	const seen = recallSeen(id);
 	commit(
 		(state) => {
 			state.focusId = id;
@@ -207,6 +211,7 @@ export function openChat(target: ChatTarget): void {
 							? { kind: "agent", title: agent.name, agentId: agent.id }
 							: { kind: "thread", title: known?.title ?? "" };
 			resetConversation(state);
+			if (seen) Object.assign(state, { entries: [...seen.entries], agent: seen.agent, usage: seen.usage });
 		},
 		{ sync: true },
 	);

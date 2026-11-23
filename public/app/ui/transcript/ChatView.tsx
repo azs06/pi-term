@@ -30,7 +30,8 @@ export function ChatView() {
 	// The newest reply, while it is the chat's last word: its actions always show (a string, so only a change re-renders).
 	const lastReply = useConv((c) => lastReplyId(c.ids, c.items));
 	const scroller = useStickToBottom(tab, epoch);
-	const tail = useTail(all, epoch, scroller.ref);
+	const loading = useChatLoading();
+	const tail = useTail(all, epoch, scroller.ref, loading === "stale");
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
 	// Track which transcript row currently holds focus so settling a turn never unmounts an open tool or thinking fold the reader is in.
@@ -42,7 +43,7 @@ export function ChatView() {
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
 	return (
-		<div id="scroller" className="scroller" role="region" aria-label="Chat" hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
+		<div id="scroller" className="scroller" role="region" aria-label="Chat" aria-busy={loading !== undefined} hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
 			{tail.hidden > 0 && (
 				<button type="button" id="show-earlier" className="show-earlier" onClick={tail.showMore}>
 					Show earlier messages ({tail.hidden})
@@ -68,10 +69,64 @@ export function ChatView() {
 				{ids.map((id, i) => (traces.hidden.has(id) || runs.hidden.has(id) ? null : <Row key={keys[i]} id={id} last={id === lastReply} trace={traces.merged.get(id)} run={runs.merged.get(id)} />))}
 				<Working />
 			</ol>
+			{loading === "first" && <Skeleton />}
 			<Empty />
 			<AgentNext />
 		</div>
 	);
+}
+
+/**
+ * Whether the chat shown is still on its way: its snapshot not in yet (a chat with nothing yet asked of the server, a
+ * new chat, has none to wait for). "first" while nothing of it is drawn, a chat not seen before on this page; "stale"
+ * while it is drawn as it was last seen here (store/seen.ts), the server's own copy still to come. Not while the token
+ * is asked for: nothing comes until it is entered.
+ */
+export function useChatLoading(): "first" | "stale" | undefined {
+	return useApp((s) => {
+		if (s.conv.focusId === PENDING_CHAT || s.session.loadedFocus === s.conv.focusId || s.session.tokenAsk) return undefined;
+		return s.conv.hasItems ? "stale" : "first";
+	});
+}
+
+/** Rows of the skeleton: yours (a bubble on the right, its width) or a reply's lines (each one's width). */
+const SKELETON: readonly (number | readonly number[])[] = [62, [92, 84, 58], 44, [88, 70], 54, [90, 76, 40]];
+
+/**
+ * A chat opened for the first time on this page, until its snapshot comes: placeholder rows shaped like the
+ * transcript's (your bubbles on the right, replies' lines on the left), shimmering, so the wait reads as loading, not
+ * as an empty chat. It fades in after a moment (style.css), so a quick answer draws no flash of it. Hidden from
+ * screen readers, who are told once that the chat is loading.
+ */
+function Skeleton() {
+	return (
+		<div className="chat-skeleton">
+			<span className="visually-hidden" role="status">
+				Loading chat
+			</span>
+			{SKELETON.map((row, i) =>
+				typeof row === "number" ? (
+					<div key={i} className="skeleton-block skeleton-mine" style={{ width: `${row}%` }} aria-hidden="true" />
+				) : (
+					<div key={i} className="skeleton-reply" aria-hidden="true">
+						{row.map((width, j) => (
+							<div key={j} className="skeleton-block skeleton-line" style={{ width: `${width}%` }} />
+						))}
+					</div>
+				),
+			)}
+		</div>
+	);
+}
+
+/**
+ * Under the bar, while the chat shown is drawn as it was last seen here and its fresh copy is on its way: a thin bar
+ * moving across, gone once the snapshot lands. Late by a moment too (style.css), so a quick answer shows none.
+ */
+export function ChatSyncing() {
+	const tab = useTab();
+	const loading = useChatLoading();
+	return tab === "agent" && loading === "stale" ? <span className="chat-syncing" role="progressbar" aria-label="Updating chat" /> : null;
 }
 
 /**
@@ -202,11 +257,16 @@ function useOpenCards(epoch: number): { ref: RefObject<HTMLOListElement | null>;
 	return { ref, open };
 }
 
-function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>) {
-	const kept = useRef<{ epoch: number; anchor: string | null | undefined }>({ epoch, anchor: undefined });
+/**
+ * `stale`: the rows are the chat as last seen here (store/seen.ts), not yet the server's. What is drawn is decided again
+ * once its snapshot comes: a short chat kept may have grown long since, and drawn whole it would be the slow open
+ * tail.ts is there to spare.
+ */
+function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>, stale: boolean) {
+	const kept = useRef<{ epoch: number; anchor: string | null | undefined; stale: boolean }>({ epoch, anchor: undefined, stale });
 	const [, redraw] = useState(0);
-	// Another chat: decided afresh.
-	if (kept.current.epoch !== epoch) kept.current = { epoch, anchor: undefined };
+	// Another chat, or the one shown now as the server has it after being drawn from what was kept: decided afresh.
+	if (kept.current.epoch !== epoch || (kept.current.stale && !stale)) kept.current = { epoch, anchor: undefined, stale };
 	// Nothing to decide on before its rows come (the snapshot).
 	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, kept.current.anchor);
 	kept.current.anchor = anchor;
@@ -295,7 +355,7 @@ function Empty() {
 	const hasItems = useConv((c) => c.hasItems);
 	const busy = useConv((c) => c.busy);
 	// Not "nothing here" while the chat's snapshot is still on its way (a chat just opened has no rows until it comes).
-	const loading = useApp((s) => s.session.connected && s.conv.focusId !== PENDING_CHAT && s.session.loadedFocus !== s.conv.focusId);
+	const loading = useChatLoading() !== undefined;
 	const kind = useConv((c) => (c.focusId === MAIN_CONVERSATION ? "main" : c.focus.kind === "temp" ? "temp" : c.focus.kind === "agent" ? "agent" : "thread"));
 	// An agent's says its name, under its face when it wears one.
 	const title = useConv((c) => c.focus.title);
