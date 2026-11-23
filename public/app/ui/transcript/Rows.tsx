@@ -25,7 +25,8 @@ import type {
 	UserItem,
 } from "../../store/types.ts";
 import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
-import { BELL_ICON as BELL, REPEAT_ICON as REPEAT } from "../common/icons.ts";
+import { ASKED_ICON, BELL_ICON as BELL, GITHUB_ICON, LINK_ICON, NOTE_ICON, REFRESH_ICON, REPEAT_ICON as REPEAT } from "../common/icons.ts";
+import { cardWhen, runDigest } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
@@ -36,10 +37,12 @@ import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 /**
  * One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). `trace`: on a
  * settled work run's first row, the ids of all the thinking and tool rows it holds in order (live.ts turnTraces).
+ * `run`: on the first of several job reports in a row, all of their ids in order (cards.ts cardRuns).
  */
-export const Row = memo(function Row({ id, last = false, trace }: { id: string; last?: boolean; trace?: string }) {
+export const Row = memo(function Row({ id, last = false, trace, run }: { id: string; last?: boolean; trace?: string; run?: string }) {
 	const item = useTranscriptItem(id);
 	if (trace && (item?.kind === "thinking" || item?.kind === "tools")) return <Trace ids={trace} />;
+	if (run && item?.kind === "job") return <CardRun ids={run} />;
 	return item ? <Item item={item} last={last} /> : null;
 });
 
@@ -74,7 +77,7 @@ function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 		case "brief":
 		case "github":
 		case "plugin":
-			return <Card item={item} />;
+			return <Card item={item} own />;
 		case "error":
 			return <ErrorRow item={item} />;
 	}
@@ -554,24 +557,79 @@ function Line({ item }: { item: LineItem }) {
 	return <li className={`item ${item.kind}`}>{item.text}</li>;
 }
 
+/** A card's mark by what it is: the bell or repeat sign Today draws before a job, not an emoji. */
+function cardIcon(item: CardItem | LinkCardItem): string {
+	switch (item.kind) {
+		case "job":
+			return item.title === "Reminder" ? BELL : REPEAT;
+		case "brief":
+			return ASKED_ICON;
+		case "capture":
+			return NOTE_ICON;
+		case "ticker":
+			return REFRESH_ICON;
+		case "github":
+			return GITHUB_ICON;
+		case "plugin":
+			return LINK_ICON;
+	}
+}
+
 /**
- * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line,
- * its label and the first line of its text; a tap shows the rest.
+ * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line:
+ * its mark, its label, the first line of its text and, on the right, when it came (the day too, if not today). A tap
+ * shows the rest. `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus
+ * there holds off a run forming around it (ChatView.tsx useCardRuns).
  */
-function Card({ item }: { item: CardItem | LinkCardItem }) {
-	const when = item.at ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: boolean }) {
+	const when = cardWhen(item.at);
 	const title = item.kind === "capture" ? "Note" : item.title;
 	return (
-		<li className={`item ${item.kind}`}>
+		<li className={`item ${item.kind}`} data-row-id={own ? String(item.id) : undefined}>
 			<details className="card">
 				<summary>
-					{/* A job's report (a reminder's among them): the bell or repeat sign Today draws before its label, not an emoji. */}
-					{item.kind === "job" && <Icon path={item.title === "Reminder" ? BELL : REPEAT} size={14} className="icon card-icon" />}
-					<span className="item-label">{`${title}${when ? ` · ${when}` : ""}`}</span>
+					<Icon path={cardIcon(item)} size={14} className="icon card-icon" />
+					{title && <span className="item-label">{title}</span>}
 					<span className="card-peek">{peek(item.text)}</span>
+					{when && item.at && (
+						<time className="card-when" dateTime={new Date(item.at).toISOString()}>
+							{when}
+						</time>
+					)}
 				</summary>
 				{/* Names and quoted words come from GitHub, an integration or a ticker's web source, and a note is the user's own words: plain text. */}
 				{item.kind === "job" ? <JobBody text={item.text} /> : <CardBody item={item} />}
+			</details>
+		</li>
+	);
+}
+
+/**
+ * Job reports that came one after another, as one fold between messages (cards.ts cardRuns): how many and the days they
+ * span, and under it which jobs ran and the newest one's first line. Open, each report is its own card, as it would be
+ * on its own.
+ */
+function CardRun({ ids }: { ids: string }) {
+	const list = useMemo(() => ids.split(" "), [ids]);
+	const items = useConv(useShallow((c) => list.map((id) => c.items.get(id))));
+	const reports = items.filter((item): item is CardItem => item?.kind === "job");
+	const digest = runDigest(reports);
+	return (
+		<li className="item card-run">
+			<details className="card-run-fold">
+				<summary>
+					<span className="card-run-head">
+						<Icon path={REPEAT} size={14} className="icon card-icon" />
+						<span className="card-run-title">{digest.title}</span>
+						{digest.range && <span className="card-run-range">{digest.range}</span>}
+					</span>
+					<span className="card-run-mix">{digest.mix}</span>
+				</summary>
+				<ol className="card-run-rows">
+					{reports.map((item) => (
+						<Card key={String(item.id)} item={item} />
+					))}
+				</ol>
 			</details>
 		</li>
 	);
@@ -581,27 +639,20 @@ function JobBody({ text }: { text: string }) {
 	return <HtmlBody html={useMarkdown(text)} />;
 }
 
+/** A card's plain text, and its one link (GitHub's page, an integration's) as a button under it, apart from the words. */
 function CardBody({ item }: { item: CardItem | LinkCardItem }) {
 	const url = "url" in item ? item.url : "";
+	// The server keeps an integration's link only when it goes to one of that integration's own hosts.
+	const link = item.kind === "github" && url.startsWith("https://github.com/") ? "Open on GitHub" : item.kind === "plugin" && url.startsWith("https://") ? "Open" : "";
 	return (
 		<div className="body">
-			{item.text}
-			{item.kind === "github" && url.startsWith("https://github.com/") && (
-				<>
-					{" "}
-					<a className="github-link" href={url} target="_blank" rel="noopener noreferrer">
-						Open on GitHub
+			<p className="card-text">{item.text}</p>
+			{link && (
+				<p className="card-actions">
+					<a className="card-action" href={url} target="_blank" rel="noopener noreferrer">
+						{link}
 					</a>
-				</>
-			)}
-			{/* The server keeps an integration's link only when it goes to one of that integration's own hosts. */}
-			{item.kind === "plugin" && url.startsWith("https://") && (
-				<>
-					{" "}
-					<a className="github-link" href={url} target="_blank" rel="noopener noreferrer">
-						Open
-					</a>
-				</>
+				</p>
 			)}
 		</div>
 	);

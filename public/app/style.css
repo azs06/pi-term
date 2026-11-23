@@ -5356,9 +5356,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	padding-left: 12px;
 }
 
-.item.github .github-link {
-	white-space: nowrap;
-}
 
 .empty {
 	max-width: 520px;
@@ -12653,35 +12650,48 @@ body[data-thread] .bar-agent-next {
 	}
 }
 
-/* A scheduled job's report, a brief/notes request, a note, a GitHub event: quiet tinted inset card with a crisp chevron.
-   Green is only ever "working", so neither the surface nor the label takes it. */
+/* A scheduled job's report, a reminder, a note, a ticker, a GitHub event, an integration's notice: a flat row between
+   hairlines (its mark, its label, the first line of its text, when it came on the right, a chevron), no box; cards one
+   after another share one hairline. Open, the whole text sits under the label. Green is only ever "working", so neither
+   the row nor the label takes it. */
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) {
 	border-left: 0;
 	padding: 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card {
-	background: var(--surface-2);
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
-	padding: 9px 12px;
+.item:is(.job, .capture, .ticker, .github, .plugin) {
+	margin: 10px 0;
+	border-top: 1px solid var(--rule);
+	border-bottom: 1px solid var(--rule);
+}
+.item:is(.job, .capture, .ticker, .github, .plugin):has(+ .item:is(.job, .capture, .ticker, .github, .plugin)) {
+	margin-bottom: 0;
+}
+.item:is(.job, .capture, .ticker, .github, .plugin) + .item:is(.job, .capture, .ticker, .github, .plugin) {
+	margin-top: 0;
+	border-top: 0;
 }
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary {
 	align-items: center;
+	gap: 10px;
+	min-height: 44px;
 }
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary::after {
 	content: "›";
+	flex: none;
+	margin-left: 0;
 	font-size: 15px;
 	line-height: 1;
+	color: var(--muted);
 	transition: transform 0.15s;
 }
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] > summary::after {
 	content: "›";
 	transform: rotate(90deg);
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card .body {
-	margin-top: 8px;
-	padding-top: 8px;
-	border-top: 1px solid var(--rule);
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+	border-radius: 4px;
 }
 .item.job .item-label,
 .item.brief .item-label,
@@ -12690,13 +12700,243 @@ body[data-thread] .bar-agent-next {
 .item.github .item-label,
 .item.plugin .item-label {
 	color: var(--text);
-	font-weight: 500;
+	font: 500 14px/1.45 var(--body);
 	letter-spacing: 0;
+}
+/* Open, the first line keeps its room (hidden, not gone), so the time on the right stays where it was. */
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
+	display: block;
+	visibility: hidden;
 }
 .item .card > summary > .card-icon {
 	flex: none;
 	align-self: center;
 	color: var(--muted);
+}
+.card-when {
+	flex: none;
+	font: var(--type-hint);
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+}
+
+/* pi-term's request to Main: no row of its own, a quiet line hung off the reply it brought. */
+.item.brief {
+	margin: 10px 0 -6px;
+}
+.item.brief > details.card > summary {
+	min-height: 32px;
+	gap: 8px;
+	font-size: 13px;
+}
+.item.brief .item-label {
+	font: 500 13px/1.45 var(--body);
+	color: var(--ink-2);
+}
+
+/* Open: the text lines up with the label, at the size of a card, with the gaps between its blocks closed up. */
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > .body {
+	margin: 0;
+	padding: 2px 0 16px 24px;
+	border-top: 0;
+	max-width: 68ch;
+	font-size: 14px;
+	line-height: 1.55;
+}
+.item.brief > details.card > .body {
+	padding-left: 22px;
+	color: var(--ink-2);
+}
+/* Only the body's own blocks, at no more weight than .body p: lists and quotes inside keep their own gaps. */
+:where(.item:is(.job, .brief, .capture, .ticker, .github, .plugin)) .body > :is(p, ul, ol, blockquote, table) {
+	margin: 0.6em 0;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body > :first-child {
+	margin-top: 0;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body > :last-child {
+	margin-bottom: 0;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body :is(ul, ol) {
+	padding-left: 1.25em;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body li {
+	margin: 0.5em 0;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body :is(h1, h2, h3, h4, h5, h6) {
+	margin: 1.1em 0 0.4em;
+	font-size: 14px;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body hr {
+	margin: 1em 0;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a:not(.bare-link, .card-action) {
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+}
+/* A long address stays one chip on one line, cut short (its whole address is its title), rather than wrapping. */
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a.bare-link {
+	display: inline-block;
+	vertical-align: bottom;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	overflow-wrap: normal;
+	/* 34ch, or less on a narrow phone. Not a percentage: one counts as no cap when the chat's width is worked out, so a
+	   long address would widen the chat past the screen. */
+	max-width: min(34ch, 62vw);
+	font-size: 11.5px;
+	/* The arrow sits in its own padding, so a cut-short address never clips it. */
+	position: relative;
+	padding-right: 20px;
+}
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a.bare-link::after {
+	position: absolute;
+	right: 6px;
+	top: 0;
+}
+.body > .card-text {
+	margin: 0;
+}
+/* A card's one link (GitHub's page, an integration's) as a small button under its words. */
+.body > .card-actions {
+	margin: 12px 0 0;
+}
+.body a.card-action {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 32px;
+	padding: 0 12px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	color: var(--text);
+	font: 500 13px/1 var(--body);
+	text-decoration: none;
+	white-space: nowrap;
+}
+.body a.card-action::after {
+	content: "↗";
+	font-size: 12px;
+	color: var(--muted);
+}
+.body a.card-action:hover {
+	border-color: var(--edge);
+}
+
+/* Job reports one after another, folded into one bar between messages (Rows.tsx CardRun): how many and the days they
+   span, then which jobs ran and the newest one's first line. Open, its reports are rows under a hairline. */
+.item.card-run {
+	padding: 0;
+	margin: 12px 0;
+}
+.card-run-fold {
+	border: 1px solid var(--rule);
+	border-radius: var(--radius-lg);
+}
+.card-run-fold > summary {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 10px 14px;
+	min-height: 44px;
+	cursor: pointer;
+	list-style: none;
+}
+.card-run-fold > summary::-webkit-details-marker {
+	display: none;
+}
+.card-run-fold > summary:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+	border-radius: var(--radius-lg);
+}
+.card-run-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.card-run-head > .card-icon {
+	flex: none;
+	color: var(--muted);
+}
+.card-run-head::after {
+	content: "›";
+	flex: none;
+	font-size: 15px;
+	line-height: 1;
+	color: var(--muted);
+	transition: transform 0.15s;
+}
+.card-run-fold[open] .card-run-head > .card-icon {
+	flex: none;
+	color: var(--muted);
+}
+.card-run-head::after {
+	transform: rotate(90deg);
+}
+.card-run-title {
+	flex: 1;
+	min-width: 0;
+	font: 500 14px/1.45 var(--body);
+	color: var(--text);
+}
+.card-run-range {
+	flex: none;
+	font: semi-condensed 400 12px/1.3 var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+}
+.card-run-mix {
+	padding-left: 22px;
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.card-run-fold[open] .card-run-mix {
+	display: none;
+}
+.card-run-rows {
+	list-style: none;
+	margin: 0;
+	padding: 0 14px;
+	border-top: 1px solid var(--rule);
+}
+.card-run-rows > .item.job {
+	margin: 0;
+	border-top: 0;
+	border-bottom: 0;
+}
+.card-run-rows > .item.job + .item.job {
+	border-top: 1px solid var(--rule);
+}
+
+/* A finger needs 44px: the request's quiet line and a card's button keep their size, their target grows. */
+@media (pointer: coarse) {
+	.item.brief > details.card > summary {
+		min-height: 44px;
+	}
+	.item.brief {
+		margin-bottom: -12px;
+	}
+	.body a.card-action {
+		min-height: 44px;
+	}
+}
+
+/* A phone has no room for the first line beside the label and the time: the label takes it. */
+@media (max-width: 640px) {
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card:not([open]) .card-peek {
+		display: none;
+	}
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .item-label {
+		flex: 1 1 auto;
+	}
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
+		display: none;
+	}
 }
 
 /* Scheduled agent's next check at the end of its chat: centered hairline divider in the machine's mono. */
