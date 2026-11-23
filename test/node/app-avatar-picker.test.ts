@@ -40,12 +40,20 @@ describe("the picker", () => {
 		expect(closed).toContain('aria-expanded="false"');
 	});
 
-	it("leaves the Paused preview out on Main's own page: Main is never paused", () => {
+	it("leaves the Paused and Failed previews out on Main's own page: Main is never paused or scheduled", () => {
 		const agent = renderToStaticMarkup(createElement(AvatarPicker, { tile: { name: "Reader", face: "fox" }, colors: true, open: true, onOpen: () => {}, onPick: () => {} }));
 		expect(agent).toContain(">Paused<");
+		expect(agent).toContain(">Failed<");
+		expect(agent).toContain('data-count="5"');
+		expect(agent).toContain('data-face="ember"');
+		expect(agent).toContain('data-face="kero"');
+		expect(agent).toContain('data-face="cub"');
+		expect(agent).toContain('data-face="shroom"');
 		const main = renderToStaticMarkup(createElement(AvatarPicker, { tile: { name: "Jarvis", face: "fox" }, colors: false, main: true, open: true, onOpen: () => {}, onPick: () => {} }));
 		expect(main).not.toContain(">Paused<");
+		expect(main).not.toContain(">Failed<");
 		expect(main).not.toContain("paused it");
+		expect(main).toContain('data-count="3"');
 	});
 });
 

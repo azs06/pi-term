@@ -15,11 +15,11 @@ type Kind = "faces" | "letter" | "emoji";
 
 /**
  * The tile beside an agent's (or Main's) name, as a button: it opens the picker, anchored to it (a popover; on a phone
- * a bottom sheet), with three tabs: Faces (the eight characters and how the one picked looks in each state), Letter
+ * a bottom sheet), with three tabs: Faces (the twelve characters and how the one picked looks in each state), Letter
  * (its letters on its colour) and Emoji (a few dozen, or any one typed or pasted). It opens on the kind the tile is
  * made of now. A pick changes the page's fields at once (the Save pill says "Face changed"); the picker stays open to
  * compare, and closes on Done, Escape or a click outside it, the focus back on the tile. `colors`: the letter's colours
- * are offered (an agent's; Main's tile has none). `main`: Main's own (it is never paused: no Paused preview).
+ * are offered (an agent's; Main's tile has none). `main`: Main's own (it is never paused and has no scheduled-run failure).
  */
 export function AvatarPicker({ tile, colors, main = false, hero = false, error, open, onOpen, onPick }: { tile: TileFields; colors: boolean; main?: boolean; hero?: boolean; error?: string; open: boolean; onOpen: (open: boolean) => void; onPick: (pick: TilePick) => void }) {
 	const name = tile.name.trim() || (main ? "Main" : "this agent");
@@ -114,13 +114,13 @@ export function AvatarPicker({ tile, colors, main = false, hero = false, error, 
 	);
 }
 
-/** The eight characters, the one worn pressed; under them how the one worn looks with what it is doing, on the page's surface. */
+/** The twelve characters, the one worn pressed; under them how the one worn looks with what it is doing, on the page's surface. */
 function FacesTab({ tile, name, main, onPick }: { tile: TileFields; name: string; main: boolean; onPick: (pick: TilePick) => void }) {
 	const face = faceOf(tile);
 	const mainName = useMainName();
 	const Name = name[0]!.toUpperCase() + name.slice(1);
-	// Main is never paused: its preview has no Paused.
-	const shown = FACE_EXPRESSIONS.filter((expression) => !(main && expression === "asleep"));
+	// Main is never paused and has no scheduled-run failure: its preview shows Ready, Working and Your turn.
+	const shown = FACE_EXPRESSIONS.filter((expression) => !(main && (expression === "asleep" || expression === "failed")));
 	return (
 		<div className="avatar-tab">
 			<p className="face-note">{face ? `${Name} wears ${FACES[face].name} in the sidebar, in its chat and on approval cards.` : `A face for ${name} to wear in the sidebar, in its chat and on approval cards.`}</p>
@@ -136,18 +136,20 @@ function FacesTab({ tile, name, main, onPick }: { tile: TileFields; name: string
 					<div className="face-preview" role="group" aria-label={`How ${FACES[face].name} looks with what ${name} is doing`} data-count={shown.length}>
 						{shown.map((expression) => (
 							<div key={expression} className="face-state" data-expression={expression}>
-								<span className="face-state-art">
+								<span className="face-state-art" data-expression={expression}>
 									<FaceArt face={face} expression={expression} />
 								</span>
-								<span className="face-state-word">
-									{expression !== "ready" && <StatusDot tone={EXPRESSION_TONE[expression]} />}
-									{EXPRESSION_WORDS[expression].state}
-								</span>
-								<small>{expression === "asleep" ? pausedMeans(mainName) : EXPRESSION_WORDS[expression].means}</small>
+								<div className="face-state-copy">
+									<span className="face-state-word">
+										{expression !== "ready" && <StatusDot tone={EXPRESSION_TONE[expression]} />}
+										{EXPRESSION_WORDS[expression].state}
+									</span>
+									<small>{expression === "asleep" ? pausedMeans(mainName) : EXPRESSION_WORDS[expression].means}</small>
+								</div>
 							</div>
 						))}
 					</div>
-					<small className="face-quiet">Faces never move on their own. The dot and its words still say what it is doing.</small>
+					<small className="face-quiet">Faces move subtly with state and keep still if your device reduces motion. The dot and its words still say what it is doing.</small>
 				</>
 			)}
 		</div>
@@ -245,6 +247,6 @@ function EmojiTab({ tile, onPick }: { tile: TileFields; onPick: (pick: TilePick)
 }
 
 /** The dot beside each expression's word in the preview, as the sidebar puts it beside that state. */
-const EXPRESSION_TONE: Record<Exclude<FaceExpression, "ready">, "working" | "turn" | "idle"> = { working: "working", turn: "turn", asleep: "idle" };
+const EXPRESSION_TONE: Record<Exclude<FaceExpression, "ready">, "working" | "turn" | "failed" | "idle"> = { working: "working", turn: "turn", failed: "failed", asleep: "idle" };
 
 export type { FaceId };

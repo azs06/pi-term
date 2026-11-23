@@ -76,10 +76,10 @@ export const AGENT_NAME_CHARS = 60;
 /** The avatar tile's colours, by name (the app draws each from its own tokens, in light and dark); "" is the plain tile. */
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"] as const;
 /**
- * The faces an agent may wear instead of its letter tile (public/app/ui/common/faces.ts draws each, in four expressions):
+ * The faces an agent may wear instead of its letter tile (public/app/ui/common/faces.ts draws each, in five expressions):
  * illustrated characters, by id. None is the letter tile.
  */
-export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof"] as const;
+export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof", "ember", "kero", "cub", "shroom"] as const;
 export type AgentFace = (typeof AGENT_FACES)[number];
 
 /** A face as it was stored: one a later build no longer draws (or anything else) reads as none, the letter tile. */

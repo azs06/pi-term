@@ -249,7 +249,7 @@ function AgentHead({ sheet }: { sheet: Sheet }) {
 	return (
 		<PageHead
 			shown
-			lead={<Avatar agent={record ?? sheet.fields} expression={faceExpression(run)} className="agent-avatar page-face" />}
+			lead={<Avatar key={`agent:${id || "new"}`} agent={record ?? sheet.fields} expression={faceExpression(run)} className="agent-avatar page-face" />}
 			summary={
 				words && run ? (
 					<span className="page-state agent-head-pill" data-tone={RUN_TONE[run]}>
@@ -282,7 +282,7 @@ function MainHead() {
 	return (
 		<PageHead
 			shown
-			lead={<Avatar agent={tile} expression={faceExpression(run)} className="agent-avatar page-face" />}
+			lead={<Avatar key="main" agent={tile} expression={faceExpression(run)} className="agent-avatar page-face" />}
 			summary={
 				words && run ? (
 					<span className="page-state agent-head-pill" data-tone={RUN_TONE[run]}>

@@ -338,13 +338,17 @@ it("opens the card the user picked while it waits, else the first", () => {
 });
 
 describe("an agent's face follows its state, as its dot and words do", () => {
-	it("looks at its work while working, up while waiting on you, shuts its eyes when it can't run, else looks at you", () => {
+	it("looks aside while working, at you while waiting on you, sheepish when failed, shuts its eyes when it can't run, else smiles", () => {
 		expect(faceExpression(runState({ waiting: false, busy: true }))).toBe("working");
 		expect(faceExpression(runState({ waiting: true, busy: true }))).toBe("turn");
 		expect(faceExpression(runState({ waiting: false, busy: false, paused: true }))).toBe("asleep");
 		expect(faceExpression(runState({ waiting: false, busy: false, over: true }))).toBe("asleep");
-		// A failed run says so in red, with its words: the face doesn't act it out.
-		expect(faceExpression(runState({ waiting: false, busy: false, failed: true }))).toBe("ready");
+		expect(faceExpression(runState({ waiting: false, busy: false, failed: true }))).toBe("failed");
+		// A stale failure never overrides an active run, an approval wait, paused, or over-limit.
+		expect(faceExpression(runState({ waiting: false, busy: true, failed: true }))).toBe("working");
+		expect(faceExpression(runState({ waiting: true, busy: false, failed: true }))).toBe("turn");
+		expect(faceExpression(runState({ waiting: false, busy: false, paused: true, failed: true }))).toBe("asleep");
+		expect(faceExpression(runState({ waiting: false, busy: false, over: true, failed: true }))).toBe("asleep");
 		expect(faceExpression(undefined)).toBe("ready");
 		// Every state has one, and the two rings' states (paused, stopped) are the asleep ones.
 		for (const state of Object.keys(RUN_WORDS) as (keyof typeof RUN_WORDS)[]) expect(RUN_FACE[state] === "asleep").toBe(RUN_TONE[state] === "idle" || RUN_TONE[state] === "stopped");

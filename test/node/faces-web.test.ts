@@ -12,14 +12,18 @@ describe("agent faces", () => {
 		expect(AGENT_FACES).toEqual([...SERVER_FACES]);
 	});
 
-	it("draws each face in four expressions that differ, on one tile and body, with nothing outside its 64×64 grid", () => {
+	it("draws each face in five expressions that differ, on one tile and body, with semantic animation layers inside its 64×64 grid", () => {
 		for (const id of FACE_IDS) {
 			const drawn = FACE_EXPRESSIONS.map((expression) => faceInner(id, expression));
-			expect(new Set(drawn).size).toBe(4);
+			expect(new Set(drawn).size).toBe(5);
 			for (const markup of drawn) {
 				// Its own rounded dark tile first, the same in every expression.
 				expect(markup.startsWith('<rect width="64" height="64" rx="15" fill="')).toBe(true);
 				expect(markup.slice(0, 60)).toBe(drawn[0]!.slice(0, 60));
+				// Five semantic SVG groups so CSS can animate features without moving the tile.
+				for (const layer of ["f-top", "f-body", "f-eyes", "f-mouth", "f-fx"]) {
+					expect(markup).toContain(`<g class="${layer}">`);
+				}
 				// Plain shapes only: no script, no link out, no id to clash with another tile on the page.
 				expect(markup).not.toMatch(/<script|href|\bid=|on[a-z]+=|url\(/i);
 			}
@@ -31,10 +35,17 @@ describe("agent faces", () => {
 		expect(faceLabel("fox")).toBe("Fox, teal with pointed ears");
 		for (const id of FACE_IDS) expect(FACES[id].name.length).toBeGreaterThan(0);
 		expect(EXPRESSION_WORDS.turn.state).toBe("Your turn");
+		expect(EXPRESSION_WORDS.failed.state).toBe("Failed");
 	});
 
 	it("says each expression as Settings' legend of the status dot says that state, word for word", () => {
-		for (const [expression, key] of [["ready", "ready"], ["working", "working"], ["turn", "turn"], ["asleep", "paused"]] as const) {
+		for (const [expression, key] of [
+			["ready", "ready"],
+			["working", "working"],
+			["turn", "turn"],
+			["failed", "failed"],
+			["asleep", "paused"],
+		] as const) {
 			expect(EXPRESSION_WORDS[expression]).toEqual({ state: STATE_WORDS[key].name, means: STATE_WORDS[key].means });
 		}
 		// Amber is only an agent waiting on you; ready has no dot.
