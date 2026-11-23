@@ -138,7 +138,15 @@ export function screenshotExtension() {
 			try {
 				const ran = await api.env.exec(screenshotCommand(url, width, height, dir), { timeout: 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
 				if (!ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
-				if (ran.value.exitCode !== 0) return out(`Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`, true);
+				const said = `Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`;
+				// The runner's sandbox keeps the browser from loading (Chrome in /Applications on the Mac): nothing the agent tries changes that.
+				if (ran.value.exitCode !== 0 && /blocked by sandbox/.test(errors)) {
+					return out(
+						`Screenshots can't be taken on this machine: its sandbox keeps the browser from starting. Retrying won't help, nor will installing a browser or starting a server, and the browser tool can't reach this machine's localhost or files. Tell the user, and don't describe the page as if you saw it.\n\n${said}`,
+						true,
+					);
+				}
+				if (ran.value.exitCode !== 0) return out(said, true);
 				const read = await api.env.readBinaryFile(`${dir}/shot.png`, context);
 				if (!read.ok) return out(`Could not read the screenshot: ${read.error.message}`, true);
 				if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`The screenshot is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB; try a smaller viewport.`, true);

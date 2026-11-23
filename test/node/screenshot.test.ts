@@ -54,6 +54,11 @@ describe("the screenshot tool", () => {
 		expect(failed.isError).toBe(true);
 		expect(failed.content[0].text).toContain("ERR_CONNECTION_REFUSED");
 		expect(refused.commands[1]).toMatch(/^rm -rf /);
+		// Blocked by the machine's sandbox: said plainly that it can't work there, with the browser's own words after it.
+		const blocked = await run({ url: "http://localhost/" }, machine(5, "the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)").env);
+		expect(blocked.content[0].text).toMatch(/^Screenshots can't be taken on this machine: .*Retrying won't help/);
+		expect(blocked.content[0].text).toContain("Could not take the screenshot (exit 5): the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)");
+		expect(failed.content[0].text).not.toContain("can't be taken");
 		const huge = await run({ url: "http://localhost/" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env);
 		expect(huge.content[0].text).toContain("smaller viewport");
 	});
