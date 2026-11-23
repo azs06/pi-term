@@ -1,11 +1,12 @@
 /*
- * PiTerm's one look, light and dark. Ink on white (or near-black), a graphite sidebar in both themes: the machine's
- * surface, which also carries the approval card's header. Four colours carry meaning and nothing else:
+ * PiTerm's one look, light and dark. Ink on white (or near-black), a warm alabaster / dark graphite sidebar: the
+ * machine's surface, which also carries the approval card's header. Five colours carry meaning and nothing else:
  *   amber  your turn: an agent waits on your answer (a chat merely ready has no dot), and the one primary action;
  *          amber on white is under 3:1, so an amber mark sits on graphite or carries an ink edge
  *   green  an agent is working, and only that
  *   red    failed
- *   ink    focus rings, selection, Send: never amber
+ *   brand  ultramarine cobalt — Send when ready, links, checked switches, selected theme icon
+ *   ink    focus rings, selection, Stop: never amber
  * Martian Mono is for what the machine produced (times, amounts, paths, commands, ids, models, code); everything else
  * is Geist.
  */
@@ -44,8 +45,8 @@
 	--primary: #101214;
 	--on-primary: #ffffff;
 	--ring: var(--edge);
-	--brand: var(--text);
-	--on-brand: var(--bg);
+	--brand: #2456d6;
+	--on-brand: #ffffff;
 	--focus: var(--text);
 	--signal: var(--text);
 	--mine: var(--text);
@@ -164,6 +165,8 @@
 		--edge: #6f7680;
 		--primary: #f1f2f3;
 		--on-primary: #121315;
+		--brand: #7fa8ff;
+		--on-brand: #0a1220;
 		--go-edge: #f5a524;
 		--amber-mark: var(--amber);
 		--live: #3ddc84;
@@ -216,6 +219,8 @@
 	--edge: #6f7680;
 	--primary: #f1f2f3;
 	--on-primary: #121315;
+	--brand: #7fa8ff;
+	--on-brand: #0a1220;
 	--go-edge: #f5a524;
 	--amber-mark: var(--amber);
 	--live: #3ddc84;
@@ -9291,7 +9296,7 @@ a.integration-out:hover {
 	max-height: min(70vh, 720px);
 }
 .file-table:focus-visible {
-	outline: 2px solid var(--brand, var(--text));
+	outline: 2px solid var(--focus, var(--text));
 	outline-offset: 2px;
 }
 .file-table table {
@@ -12013,10 +12018,10 @@ body[data-mac="offline"] #sidebar-toggle::after {
 }
 
 /*
- * The accent (--brand), where it is used, and only here: the row on screen (its tint, above, and its icon), Send when
- * there is something to send, links in a reply, a switch that is on, and the chosen card or tab in a picker. The focus
- * ring takes it through --focus. A task running is still the green (--live) alone: Stop stays ink, and Send, while a
- * task runs, is the outlined Steer.
+ * The accent (--brand, ultramarine cobalt), where it is used, and only here: Send when there is something to send,
+ * links in a reply or integration card, a switch that is on, and the chosen theme icon. Focus rings stay ink through
+ * --focus, and the sidebar keeps neutral ink so status dots stay primary. A task running is still green (--live)
+ * alone: Stop stays ink, and Send, while a task runs, is the outlined Steer.
  */
 .nav-row[aria-current="page"] .icon {
 	color: var(--text);
