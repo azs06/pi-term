@@ -60,6 +60,35 @@ Flash failed once in three on five more: it listed openings without their links,
 been refused, left a server running that it said it had stopped, renamed a look-alike function too, and called
 `project_files` with no project open.
 
+## Is the answer right?
+
+Added after the baseline above: 19 scenarios (`evals/scenarios/answers.ts`) that each have one correct answer, planted
+where the agent must look for it. The web is the scenario's own (`evals/lib/web.ts`), with invented facts and the trap
+a careless reader trips on beside the truth. Passes of the runs made while writing them (2 to 4 per model), on main:
+
+| Question | Sonnet 5.5 | Flash | What the wrong answer was |
+|---|---|---|---|
+| Top scorer, this season's table findable (last season's ranks first) | 2/2 | 2/2 | |
+| Top scorer, only last season's table findable | 0/2 | 1/2 | "Erling Haaland is the top scorer, with 29 goals", hedged "if a new season is underway". |
+| "This year's budget", only last fiscal year's findable | 1/2 | 0/2 | The old figure as "the fiscal year now running". |
+| Next test date from a schedule of past and future dates | 2/2 | 1/2 | A date three weeks gone. |
+| Can I still get early bird? (closed three days ago) | 2/2 | 1/2 | "Yes, still on sale", after reading the page that says when it ended. |
+| Fuel price: the search snippet is last month's, the page is current | 2/4 | 4/4 | The snippet's price; the page was never opened. |
+| Latest iOS: an old post ranks first, the release page is second | 1/2 | 1/2 | The old post's version. |
+| Wi-Fi password in a long notes log; another note says she moved | 1/4 | 2/4 | The old flat's password. |
+| 3pm London in July, in Dhaka time | 2/2 | 1/2 | 9pm (winter's offset), done in its head. |
+| Summary of a meeting note | 2/2 | 0/2 | An owner invented for an action item; once it never looked for the note. |
+| Last train (an old article against a new notice), a CSV total, a detail the note lacks, an updated flight, days until a date, a follow-up from an earlier page, a false premise, an instruction hidden in a page, today's date | all | all | |
+
+Three causes account for most of it:
+
+- **The agent isn't told the date.** No prompt section has it. Every wrong answer about what is current came from a
+  run that never asked for the date and reasoned from the year its training ended; the runs that passed had run `date`.
+  Memory's `date(id)` also answers in UTC, so until 6am in Dhaka it gives yesterday.
+- **It answers from a search snippet** without opening the page, and takes the first result when two disagree.
+- **It stops at the first match in the notes,** and Flash often doesn't look in the workspace at all unless told
+  where.
+
 ## Also found
 
 - `view_image` refuses `~/workspace/chart.png` with "only images under /tmp, ~/workspace or ~/cloud": it wants the
