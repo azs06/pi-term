@@ -53,6 +53,14 @@ export function localDay(at: number, timeZone: string): string {
 	return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** The zone's calendar day of `at` with its weekday, for prompts: "Saturday 2026-10-10". */
+export function localDate(at: number, timeZone: string): string {
+	const day = localDay(at, timeZone);
+	return `${DAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]} ${day}`;
+}
+
 /** `at` as the zone's wall clock, for messages: "2026-10-10 09:00". */
 export function localTime(at: number, timeZone: string): string {
 	const { hour, minute } = localParts(at, timeZone);

@@ -10,7 +10,7 @@ import { AGENT_BRIEF_CHARS, AGENT_NOTES_CHARS, BRIEF_ASK_MS, BRIEF_CHANGED, NOTE
 import { agentsExtension } from "../src/agents/extension.ts";
 import { agentProfileText, askMainDeadlineKey, askMainLimits, memoryReaderExtension } from "../src/agents/profile.ts";
 import { scoutKey } from "../src/agents/scouts.ts";
-import { localDay } from "../src/jobs/schedule.ts";
+import { localDate, localDay } from "../src/jobs/schedule.ts";
 import { FORGOTTEN, forgetShown, needle } from "../src/memory/erase.ts";
 import { memoryExtension, mergeSystemMessages } from "../src/memory/extension.ts";
 
@@ -131,6 +131,7 @@ describe("the agent-profile section", () => {
 		const stub = agent("memory-profile");
 		const made = await make(stub, { extensions: ["web"], tools: ["web_fetch"] });
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
+		const temp = (await call(stub, "/conversations", "POST", { kind: "temp" })).body.id as number;
 		const asked: Record<string, Seen> = {};
 		const answer = (who: string) => async (context: unknown) => {
 			asked[who] = seen(context);
@@ -143,6 +144,8 @@ describe("the agent-profile section", () => {
 		await ask(stub, undefined, "hello");
 		faux.setResponses([answer("thread")]);
 		await ask(stub, thread, "hello");
+		faux.setResponses([answer("temp")]);
+		await ask(stub, temp, "hello");
 
 		const profile = asked.agent.sections.agent_profile;
 		expect(profile).toContain("You are Reddit scout, one of the user's dedicated agents");
@@ -166,6 +169,13 @@ describe("the agent-profile section", () => {
 		expect(asked.main.tools).toEqual(expect.arrayContaining(["recall", "zoom", "forget", "agents"]));
 		expect(asked.thread.tools).not.toContain("agents");
 		expect(asked.thread.tools).not.toContain("recall");
+
+		// Today's date (TIMEZONE, Asia/Dhaka in tests) is every chat's, last (src/today.ts).
+		const days = [localDate(Date.now() - 60_000, "Asia/Dhaka"), localDate(Date.now(), "Asia/Dhaka")];
+		for (const who of ["main", "thread", "temp", "agent"]) {
+			expect(Object.keys(asked[who].sections).at(-1)).toBe("today");
+			expect(days.some((day) => asked[who].sections.today!.startsWith(`<today>\nToday is ${day} (Asia/Dhaka).`))).toBe(true);
+		}
 	});
 });
 

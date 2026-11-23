@@ -116,6 +116,7 @@ import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
+import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
@@ -1209,6 +1210,8 @@ export class AgentDO extends DurableObject<Env> {
 							(conversationId, hosts) => this.readIn(String(conversationId), hosts),
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
+			// Today's date, last in every chat's prompt (src/today.ts).
+			const today = todayExtension(timeZone);
 			this.agentCaps = new AgentCaps({
 				kv: ctx.storage.kv,
 				agents: this.agents,
@@ -1274,6 +1277,7 @@ export class AgentDO extends DurableObject<Env> {
 						// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
 						agentCapsTools,
 						...this.agentPlugins(parent),
+						today,
 					],
 				});
 			};
@@ -1504,6 +1508,7 @@ export class AgentDO extends DurableObject<Env> {
 				const more = () => this.mainPlugins().flatMap((extension) => extension.tools ?? []);
 				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
+			mainChat.push(today);
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
 			const builtIn = [...mainChat, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
@@ -1623,7 +1628,8 @@ export class AgentDO extends DurableObject<Env> {
 					// An agent's profile, notes and ask_main (src/agents/profile.ts), its messages to other agents
 					// (src/agents/messages.ts), and its limits (src/agents/caps.ts), come with every agent, last.
 					// A coding session's project section and notes come right after where its tools run, as in the main chat.
-					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : [])],
+					// Today's date is last in every chat's.
+					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : []), today],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
@@ -1651,6 +1657,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(scout ? [] : [jobAgentReads]),
 						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
 						jobRun,
+						today,
 					],
 				});
 			};
