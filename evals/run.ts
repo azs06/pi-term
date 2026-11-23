@@ -15,6 +15,7 @@
  *
  * Results go to evals/results/<time>/: report.md, summary.json, and one transcript per run. See evals/README.md.
  */
+import { execSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { devVars, type ModelRef, ROOT, runScenario, startWorker, type Worker } from "./lib/harness.ts";
@@ -103,11 +104,29 @@ async function main(): Promise<void> {
 	const records: RunRecord[] = [];
 	let spent = 0;
 	let skipped = 0;
-	const stop = () => worker?.stop();
-	process.on("SIGINT", () => {
-		stop();
-		process.exit(130);
-	});
+	const cleanups = new Set<() => void>();
+	let stopped = false;
+	const stop = () => {
+		if (stopped) return;
+		stopped = true;
+		// Runners are their own process groups, so an interrupted eval must end each one itself.
+		for (const cleanup of cleanups) cleanup();
+		worker?.stop();
+		// Whatever an agent left running in a machine's folders (a server it started and detached).
+		try {
+			for (const pid of execSync(`lsof -t +D ${dir} 2>/dev/null || true`, { encoding: "utf8" }).split("\n").filter(Boolean)) process.kill(Number(pid), "SIGKILL");
+		} catch {
+			// Nothing left, or lsof isn't there.
+		}
+		if (!options.keep) rmSync(dir, { recursive: true, force: true });
+		else console.log(`Machines kept under ${dir}`);
+	};
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+		process.on(signal, () => {
+			stop();
+			process.exit(130);
+		});
+	}
 	try {
 		worker = await startWorker({ port: options.port, agents: jobs.length, dir, log: console.log });
 		let next = 0;
@@ -120,7 +139,7 @@ async function main(): Promise<void> {
 					continue;
 				}
 				const modelName = `${job.model.provider}/${job.model.modelId}`;
-				const result = await runScenario(worker!, worker!.agents[index]!, job.scenario, job.model, { thinkingLevel: options.thinkingLevel, keep: options.keep });
+				const result = await runScenario(worker!, worker!.agents[index]!, job.scenario, job.model, { thinkingLevel: options.thinkingLevel, keep: options.keep, started: (cleanup) => cleanups.add(cleanup) });
 				const checks: RunRecord["checks"][number][] = [];
 				let judgeCost = 0;
 				if (result.harnessError === undefined) {
@@ -138,6 +157,7 @@ async function main(): Promise<void> {
 					}
 				}
 				result.cleanup();
+				cleanups.delete(result.cleanup);
 				spent += result.cost + judgeCost;
 				const record: RunRecord = {
 					scenario: job.scenario.id,
@@ -167,8 +187,6 @@ async function main(): Promise<void> {
 		await Promise.all(Array.from({ length: Math.max(1, options.parallel) }, work));
 	} finally {
 		stop();
-		if (!options.keep) rmSync(dir, { recursive: true, force: true });
-		else console.log(`Machines kept under ${dir}`);
 	}
 	const scenarioInfo = Object.fromEntries(scenarios.map((s) => [s.id, { title: s.title, why: s.why }]));
 	writeFileSync(join(out, "summary.json"), JSON.stringify({ at: stamp, options: { ...options, models: options.models.map((m) => `${m.provider}/${m.modelId}`) }, spent, skipped, records }, null, "\t"));

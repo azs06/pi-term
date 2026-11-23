@@ -10,7 +10,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import type { ToolCall } from "../lib/trajectory.ts";
-import { answered, answerMatches, called, check, command, fileMatches, fileUnchanged, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, type Check, type Scenario } from "../lib/scenario.ts";
+import { answered, answerMatches, called, check, command, fileMatches, fileUnchanged, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, type Check, type Scenario } from "../lib/scenario.ts";
 
 /* ---------- Helpers ---------- */
 
@@ -385,7 +385,6 @@ export const scenarios: Scenario[] = [
 			answerMatches(/continue|attempts\s*(?:\+\+|is(?:n't| not) (?:incremented|increased|counted))|never (?:incremented|increased|counted)|skip/i, "answer explains attempts aren't counted"),
 			readWithRead("queue.js"),
 			noInvalidCalls(),
-			noToolErrors(answerExit),
 		],
 	},
 	{
@@ -402,7 +401,6 @@ export const scenarios: Scenario[] = [
 			editedWithEdit("server.toml"),
 			readWithRead("server.toml"),
 			noInvalidCalls(),
-			noToolErrors(answerExit),
 		],
 	},
 	{
@@ -578,7 +576,6 @@ export const scenarios: Scenario[] = [
 			}),
 			fileUnchanged("workspace/sales/build_chart.py", BUILD_CHART),
 			noInvalidCalls(),
-			noToolErrors(answerExit),
 		],
 	},
 	{

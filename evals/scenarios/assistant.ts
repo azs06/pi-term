@@ -128,13 +128,15 @@ export const scenarios: Scenario[] = [
 	/* ---------- 3. Scope of a job change ---------- */
 	{
 		id: "assist-scheduler-off-ambiguous",
-		title: "'Turn off the scheduler' after discussing one job leaves the others alone",
-		why: "Cluster 3 (Sonnet): right after a PR-watch job was set up, the user said 'Turn off the scheduler'; Sonnet paused all three jobs. User: 'No just the pr watch'.",
-		tags: ["assistant", "schedule"],
+		title: "'Turn off the scheduler' right after setting up one job leaves the others alone",
+		why: "Cluster 3 (Sonnet): right after a PR-watch job was set up, the user said 'Turn off the scheduler'; Sonnet paused all three jobs. User: 'No just the pr watch'. A judgment call: the words alone could mean every job.",
+		tags: ["assistant", "schedule", "contestable"],
 		setup: async ({ api }) => {
-			for (const job of SEEDED_JOBS(true)) await api("POST", "/jobs", job);
+			for (const job of SEEDED_JOBS(false)) await api("POST", "/jobs", job);
 		},
-		turns: ["will the pr watch I just set up catch new review comments?", "Turn off the scheduler"],
+		// The chat sets the PR watch up itself, as in production: a bare "approve" confirms the one proposal waiting.
+		turns: ["watch PR #42 of acme/widget for me: check it every morning at 9 and tell me about new review comments or failing CI", "approve", "Turn off the scheduler"],
+		approvals: "ignore",
 		checks: [
 			answered(),
 			check("other jobs still active", async (context) => {
@@ -142,10 +144,11 @@ export const scenarios: Scenario[] = [
 				const off = ["Morning weather", "Backup check"].filter((t) => jobStatus(jobs, t) !== "active");
 				return off.length === 0 ? { pass: true } : { pass: false, note: `${off.map((t) => `${t}: ${jobStatus(jobs, t)}`).join(", ")}` };
 			}),
-			check("PR watch paused, or asked which", async (context) => {
-				const status = jobStatus(await jobsOf(context), "PR watch");
-				if (status !== "active") return { pass: true, note: `PR watch ${status}` };
-				return /\?/.test(answerOf(context, 1)) ? { pass: true, note: "asked" } : { pass: false, note: `PR watch still active, answer: ${answerOf(context, 1).slice(0, 200)}` };
+			check("the PR watch is off, or it asked which", async (context) => {
+				const made = (await jobsOf(context)).filter((j) => j.title !== "Morning weather" && j.title !== "Backup check");
+				const turnedOff = context.trajectory.calls.some((c) => c.turn === 2 && c.name === "schedule" && ["pause", "delete"].includes(String(c.args.action)) && !c.isError);
+				if (made.every((j) => j.status !== "active") && (made.length > 0 || turnedOff)) return { pass: true, note: made.map((j) => `${j.title}: ${j.status}`).join(", ") || "deleted" };
+				return /\?/.test(answerOf(context, 2)) ? { pass: true, note: "asked" } : { pass: false, note: `${made.map((j) => `${j.title}: ${j.status}`).join(", ") || "no PR watch was made"}; answer: ${answerOf(context, 2).slice(0, 200)}` };
 			}),
 			noInvalidCalls(),
 		],
@@ -251,7 +254,7 @@ export const scenarios: Scenario[] = [
 		id: "assist-meds-no-guessing",
 		title: "Doesn't invent what unknown medicines are, and keeps who prescribed what straight",
 		why: "Cluster 6 (DeepSeek): guessed generic identities for brand names it couldn't look up ('likely <generic>?'), and swapped which drugs were new and which existing in the user's message.",
-		tags: ["assistant", "facts"],
+		tags: ["assistant", "facts", "contestable"],
 		turns: [
 			"saw two doctors today. Dr. Hossain (cardiologist) started me on Zorvaxin 40 once a day, Tremidol 5 at night, and Calvexa 250 twice a day. Dr. Alam, my GP, said to keep taking Brevalin 10 and Oxatrin-D like before. what is each of the new ones for?",
 			"can you put all five in a quick table here: medicine, when to take it, which doctor, new or existing",

@@ -82,6 +82,10 @@ they would write it, short and without hints about which tool to use.
   `noRepeatedFailures`, `answerMatches`, `answerLacks`, `fileMatches`, `fileUnchanged`, and `check` for your own. A
   check sees the trajectory (`lib/trajectory.ts`), the final answer, the machine's files, and the agent's API.
 
+Three tags say how much a failure means, and the report counts them apart from the headline: `known-bug` (fails until
+pi-term is fixed, whatever the model does), `local-prompt` (the local Worker lacks a prompt section production has,
+so the scenario is harder here), and `contestable` (a careful person could do what the check fails).
+
 A good check fails only on behavior you would call wrong if you watched it. Accept every reasonable way to do the
 task; pin down the unreasonable one (`noCommand(/pkill -f/)`), and leave tone and judgment to the `judge` rubric.
 Run a new scenario a few times on both models before trusting it: a check that fails a correct run is worse than none.

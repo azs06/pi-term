@@ -105,7 +105,7 @@ export type RunResult = {
 };
 
 /** One run of a scenario on a model: a fresh agent and machine, the user's turns, and the trajectory. */
-export async function runScenario(worker: Worker, agent: string, scenario: Scenario, model: ModelRef, options: { thinkingLevel?: string; keep?: boolean }): Promise<RunResult> {
+export async function runScenario(worker: Worker, agent: string, scenario: Scenario, model: ModelRef, options: { thinkingLevel?: string; keep?: boolean; started?: (cleanup: () => void) => void }): Promise<RunResult> {
 	const started = Date.now();
 	const base = join(worker.dir, agent);
 	const home = join(base, "home");
@@ -161,6 +161,8 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		}
 		if (!options.keep) rmSync(base, { recursive: true, force: true });
 	};
+	// Handed over before anything starts, so an interrupted eval can end this run's processes.
+	options.started?.(cleanup);
 	const result = (harnessError?: string, cost = 0): RunResult => ({ trajectory: builder.build(), cost, ms: Date.now() - started, ...(harnessError !== undefined && { harnessError }), frames, context, cleanup });
 
 	try {

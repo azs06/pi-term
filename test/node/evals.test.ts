@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { report } from "../../evals/lib/report.ts";
+import { report, signal } from "../../evals/lib/report.ts";
 import { answered, called, type Check, maxCalls, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, type RunContext } from "../../evals/lib/scenario.ts";
 import { harnessErrors, renderTrajectory, tallyErrors, type Trajectory, TrajectoryBuilder } from "../../evals/lib/trajectory.ts";
 import { loadScenarios } from "../../evals/run.ts";
@@ -108,6 +108,23 @@ describe("eval checks", () => {
 });
 
 describe("eval report", () => {
+	it("counts a known bug and a weaker signal apart from the headline", () => {
+		const base = { title: "T", steps: 1, toolCalls: 0, tools: [], cost: 0, judgeCost: 0, ms: 1, errors: tallyErrors(sample()), model: "deepseek/deepseek-flash", run: 1, checks: [] };
+		const text = report(
+			[
+				{ ...base, scenario: "a", tags: ["shell"], pass: true },
+				{ ...base, scenario: "b", tags: ["known-bug"], pass: false },
+				{ ...base, scenario: "c", tags: ["local-prompt"], pass: false },
+				{ ...base, scenario: "d", tags: ["contestable"], pass: true },
+			],
+			{},
+			{ spent: 0, skipped: 0, budget: 1 },
+		);
+		expect(text).toContain("| deepseek-flash | 1/1 | 1/2 | 0/1 |");
+		expect(text).toContain("| b (known bug) | ✗ 0/1 |");
+		expect(signal(["assistant"])).toBe("core");
+	});
+
 	it("gives a pass rate per scenario and model and lists what failed", () => {
 		const errors = tallyErrors(sample());
 		const base = { title: "T", tags: [], steps: 1, toolCalls: 2, tools: ["bash"], cost: 0.01, judgeCost: 0, ms: 5000, errors };
@@ -121,7 +138,7 @@ describe("eval report", () => {
 			{ spent: 0.03, skipped: 0, budget: 3 },
 		);
 		expect(text).toContain("| a | ~ 1/2 | harness error |");
-		expect(text).toContain("| claude-sonnet-5-5 | 1/2 |");
+		expect(text).toContain("| claude-sonnet-5-5 | 1/2 | – | – |");
 		expect(text).toContain("✗ no tool errors: bash failed");
 		expect(text).toContain("Guards against: it happened");
 	});

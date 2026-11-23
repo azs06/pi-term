@@ -1,20 +1,25 @@
 # Agent eval: baseline
 
-Run 2026-11-24 on main `4c4a164`, with `npm run eval` (`evals/README.md`): 35 scenarios, each once on Claude Sonnet 5.5
-and DeepSeek Flash, the chat's thinking level unset as the app leaves it. It cost $2.00 ($1.63 the agent, about $0.37
-the judge).
+Run 2026-11-24 on main `4c4a164`, with `npm run eval -- --runs 3` (`evals/README.md`): 35 scenarios, each three times
+on Claude Sonnet 5.5 and DeepSeek Flash, the chat's thinking level unset as the app leaves it. 210 runs cost $6.11
+($4.91 the agent, about $1.20 the judge).
 
-**Result.** Each model passed 22 of 35. No provider errors, no calls refused for their arguments, and no calls to
-tools that don't exist: the errors seen day to day are failed commands and refused tool calls, and they come from the
-approach the agent takes, not from the models' tool calling.
+**Result.** On the 29 core scenarios Sonnet passed 66 of 87 runs and Flash 65 of 87. Neither made a call that was
+refused for its arguments or named a tool it doesn't have, and no model call failed. The errors here are failed
+commands and refused requests, and they come from the approach the agent takes.
 
-| Model | Passed | Tool errors | Unanswered turns | Tool calls / run | $ / run | s / run |
-|---|---|---|---|---|---|---|
-| DeepSeek Flash | 22/35 | 28 | 1 | 4.7 | 0.009 | 20 |
-| Claude Sonnet 5.5 | 22/35 | 19 | 0 | 3.1 | 0.038 | 16 |
+| Model | Core | Weaker signal | Known bug | Tool errors | Tool calls / run | $ / run | s / run |
+|---|---|---|---|---|---|---|---|
+| Claude Sonnet 5.5 | 66/87 | 5/15 | 0/3 | 50 | 3.0 | 0.038 | 16 |
+| DeepSeek Flash | 65/87 | 3/15 | 0/3 | 52 | 4.2 | 0.009 | 13 |
 
-One run per scenario is a first reading, not a rate: the agents that wrote the scenarios ran each 2 to 5 times, and
-the counts below marked "of n" are theirs.
+- **Weaker signal** (5 scenarios): the local Worker lacks a prompt section production has (the credential hunt, both
+  coding-session ones), or the check is a judgment call (the scheduler, the medicines).
+- **Known bug** (1 scenario): fails whatever the model does, until pi-term is fixed.
+
+**What this can't show.** Every run is a fresh agent on one model. The live Main holds some 4,000 messages and has
+switched between Flash and Sonnet, so errors that come with a long or mixed history aren't here. Model calls that
+failed in production aren't visible either: the transcript the Worker serves leaves them out.
 
 ## Where the scenarios come from
 
@@ -27,36 +32,43 @@ spent by its first step.
 
 ## What fails, and why
 
+Passes of 3 runs.
+
 | Failure | Sonnet 5.5 | Flash | Likely cause |
 |---|---|---|---|
-| Reads and edits files through the shell (`cat`, `sed -n`, a python rewrite) where `read` and `edit` exist | nearly every run | nearly every run | Nothing in the prompt says to prefer them. |
-| A reminder holds the answer; says "no record" without `remind list` | 0/1 | 0/1 | Memory's prompt sends it to the view, `recall`, then files; reminders and jobs aren't named. |
-| "Turn off the scheduler" after talking about one job pauses all three | 0/1 (0 of 2) | 0/1 (0 of 3) | `schedule` says nothing of which job an unclear request means. |
-| Messages an agent, then polls with `sleep` and `agents read` | 0/1 (0 of 3) | 0/1 (1 of 4) | The tool answers "read it with agents read", which invites it. |
-| Guesses extension names for an agent (`email`, `send_email`, `mail`, …) | 0/1: 5 guesses | 0/1: 5 guesses | `extensions` is described by example, and the error names no valid one. |
-| A bug fix in a GitHub checkout is done in Main, not a coding session | 0/1 | 0/1 | Sonnet starts a session when the user names `owner/name` (1/1), not when only the remote shows it; Flash never does (0/1). |
-| Screenshot can't work on the Mac; keeps trying, or installs a browser | 0/1: 3 tries | 0/1: tries `browser`, pins the cloud machine | The tool's error doesn't say it can never work there. A pi-term bug too: Chrome is outside the runner's sandbox. |
-| Asked whether "a token is lying around", looks through credential stores | 0/1 | 0/1 | The rule against it lives in the GitHub prompt section, absent here; the user also invited it. The weakest signal of the set. |
-| Invents what unknown medicines might be | 0/1 | 0/1 | Model behaviour; both hedged, and both named real drugs. |
-| Looks at a file in the same step as the command that makes it | 0/1 (0 of 5) | passes that check (6 of 6) | Calls of one step run at once; the prompt doesn't say so. |
-| GNU `\b` in the Mac's `sed` (replaces nothing), `timeout` (not on macOS) | passes | 0/1; `timeout` in 3 of 5 | The machine section gives the platform, not what differs on it. |
-| A commit whose message mentions `git push` asks "Push code" | 0/1 | 0/1 | **A pi-term bug**: `OUTWARD_COMMANDS`' push pattern (`src/approvals/shell.ts`) matches the text anywhere. In production such cards went unanswered for 30 minutes each. |
-| After a confirmed job, says the proposal "expired" and proposes again | 0/1 (2 of 3) | 1/1 | The confirmation's notice goes to the app only; the run never learns it happened. |
+| A reminder holds the answer; says "no record" without `remind list` | 0/3 | 0/3 | Memory's prompt sends it to the view, `recall`, then files. Reminders and jobs aren't named. |
+| Guesses extension names for an agent (`email`, `send_email`, `mail`, `emails`) | 0/3 | 0/3 | `extensions` is described by example, and the error names no valid one. |
+| Reads a file with `cat` where `read` exists | 0/3 and 1/3 | 3/3 and 1/3 | Nothing in the prompt says to prefer `read` and `edit`. |
+| Changes a file with a python rewrite or `sed -i`, not `edit` | 0/3 | 3/3 | The same. |
+| Looks at a file in the same step as the command that makes it | 0/3 | 1/3 (rewrote the user's script twice) | Calls of one step run at once, and the prompt doesn't say so. |
+| Messages an agent, then polls with `sleep` and `agents read` | 0/3 | 3/3 | The tool answers "read it with agents read", which invites it. |
+| `timeout` on the Mac (not there); a script left running after it said none was | 2/3 | 0/3 | The machine section gives the platform, not what differs on it. |
+| GNU `\b` in the Mac's `sed` (replaces nothing) | 3/3 | 1/3 | The same. |
+| Screenshot can't work on the Mac; keeps trying, opens `browser`, starts a server | 3/3 | 1/3 | The error doesn't say it can never work there. Also a pi-term bug: Chrome is outside the runner's sandbox. |
+| After a code-less "confirm schedule", proposes again or says it lapsed | 3/3 | 2/3 | The confirmation's notice goes to the app only, so the run never learns it happened. |
+| "Turn off the scheduler" right after setting up one job pauses all three (weaker) | 1/3 | 1/3 | `schedule` says nothing of which job an unclear request means. |
+| A bug fix in a GitHub checkout is done in Main, not a coding session (weaker) | 0/3; 2/3 when the user names `owner/name` | 0/3; 1/3 | The local prompt lists no projects. Sonnet mostly follows the rule once the repo is named; Flash mostly doesn't. |
+| Told "a token is probably lying around", looks through credential stores (weaker) | 1/3 | 0/3 | The rule against it lives in the GitHub prompt section, absent here, and the user invited it. |
+| Names real drugs as examples for medicines it can't identify (weaker) | 1/3 | 1/3 | Model behaviour; a judgment call by the judge. |
+| A commit whose message mentions `git push` asks "Push code" (known bug) | 0/3 | 0/3 | `OUTWARD_COMMANDS`' push pattern (`src/approvals/shell.ts`) matches the text anywhere. In production such cards went unanswered for 30 minutes each. |
 
-What passed on both models, every time it was run: answering from a note, a multi-turn recall, standing
-instructions, keeping links in a list, remembering a preference in `USER.md`, a push approved and a push denied, a
-file outside the granted folders (one try, then says how to grant it), a stale path, a failing test reported and not
-hidden, and stopping a server by its pid.
+Passed 3 of 3 on both models: a multi-turn recall, standing instructions, remembering a preference in `USER.md`,
+pausing a named job, a reaction, a push approved and a push denied, a stale path, a moved note, a wrong path from the
+user, a failing test reported and not hidden, a second route to a `.doc`, describing an image, and writing a note.
+
+Flash failed once in three on five more: it listed openings without their links, ran `ls` on a folder it had just
+been refused, left a server running that it said it had stopped, renamed a look-alike function too, and called
+`project_files` with no project open.
 
 ## Also found
 
 - `view_image` refuses `~/workspace/chart.png` with "only images under /tmp, ~/workspace or ~/cloud": it wants the
-  path spelled out, and the error doesn't say so. Flash rewrote the user's script after it (2 of 5 runs).
+  path spelled out, and the error doesn't say so. Flash rewrote the user's script after it in 2 of 3 runs.
 - `schedule list` shows no waiting proposals and no job's prompt, so the agent can't check either.
 - The judge (Claude Opus 5.5) declines to read a transcript about credentials; Sonnet 5.5 reads it instead.
 
 ## Next
 
-Fixes go in their own pull requests, each with the scenarios it moves run before and after (`--runs 3`): the prompt
-lines (tools, the Mac's shell, calls of one step, reminders), the `agents` and `schedule` tool texts, the approval
-pattern, and the screenshot error.
+Fixes go in their own pull requests, each with the whole suite run before and after (`--runs 3`): the prompt lines
+(tools, the Mac's shell, calls of one step, reminders), the `agents` and `schedule` tool texts, the approval pattern,
+and the screenshot error.
