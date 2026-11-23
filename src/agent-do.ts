@@ -2764,7 +2764,10 @@ export class AgentDO extends DurableObject<Env> {
 			if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the request is in its chat for its next turn.`;
 			return `Asked ${current.name}: ${said} ${back}`;
 		}
-		const where = from.id === "main" ? "It will answer in its own chat; read it with agents read." : "It answers in its own chat, which you can't read; if it messages you back, that comes in here.";
+		const where =
+			from.id === "main"
+				? "It answers in its own chat, in a run of its own: don't wait, sleep or poll for it in this turn. End your turn now, saying in a line that you asked it. Its answer comes in here, as its message after your turn, only if your message asked it to send the answer back; otherwise it stays in its chat (agents read, in a later turn), so don't tell the user you'll pass it on."
+				: "It answers in its own chat, which you can't read; if it messages you back, that comes in here.";
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;
