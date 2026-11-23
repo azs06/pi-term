@@ -7,34 +7,42 @@ import { peek } from "./text.ts";
 /** How many job reports in a row it takes to fold them into one run. */
 export const RUN_MIN = 3;
 
-/** A transcript row as cardRuns reads it: a report is a "job" whose title isn't "Reminder". */
-export type CardRow = { id: string; kind: string | undefined; title?: string };
-
 /** A job's report, not a reminder: a reminder is a nudge meant to be seen, so it never folds away. */
-function isReport(row: CardRow): boolean {
-	return row.kind === "job" && row.title !== "Reminder";
+export function isReport(item: { kind: string; title?: string } | undefined): boolean {
+	return item?.kind === "job" && item.title !== "Reminder";
 }
 
 /**
- * Each stretch of RUN_MIN or more job reports with nothing between them: its first row draws the run (holding all of
- * their ids in order) and the later rows aren't drawn. Anything else (a message, a reminder, a note, pi-term's request
- * to Main) ends a stretch.
+ * Which rows are job reports, one character a row ("r" a report, "." anything else): a string, cheap to build on every
+ * frame of a streaming reply and equal while nothing that folds has changed, so the runs are worked out again only then.
  */
-export function cardRuns(rows: readonly CardRow[]): { merged: Map<string, string[]>; hidden: Set<string> } {
+export function reportMask(ids: readonly string[], get: (id: string) => { kind: string; title?: string } | undefined): string {
+	let mask = "";
+	for (const id of ids) mask += isReport(get(id)) ? "r" : ".";
+	return mask;
+}
+
+/**
+ * Each stretch of RUN_MIN or more job reports with nothing between them (`mask`, reportMask's, for `ids`): its first
+ * row draws the run (holding all of their ids in order) and the later rows aren't drawn. Anything else (a message, a
+ * reminder, a note, pi-term's request to Main) ends a stretch. A stretch holding an id in `pinned` (a report on its
+ * own the reader has open or is in) waits, so it never closes and vanishes under them; it folds once they leave it.
+ */
+export function cardRuns(ids: readonly string[], mask: string, pinned?: ReadonlySet<string>): { merged: Map<string, string[]>; hidden: Set<string> } {
 	const merged = new Map<string, string[]>();
 	const hidden = new Set<string>();
 	let current: string[] = [];
 	const flush = () => {
-		if (current.length >= RUN_MIN) {
+		if (current.length >= RUN_MIN && !(pinned && current.some((id) => pinned.has(id)))) {
 			merged.set(current[0] as string, current);
 			for (const id of current.slice(1)) hidden.add(id);
 		}
 		current = [];
 	};
-	for (const row of rows) {
-		if (isReport(row)) current.push(row.id);
+	ids.forEach((id, i) => {
+		if (mask[i] === "r") current.push(id);
 		else flush();
-	}
+	});
 	flush();
 	return { merged, hidden };
 }
@@ -48,17 +56,18 @@ export function cardWhen(at: number | undefined, now = Date.now()): string {
 	return new Date(at).toDateString() === new Date(now).toDateString() ? clock(at) : `${day(at)} ${clock(at)}`;
 }
 
-/** The days a run spans: "21 Nov", "19–21 Nov", or "30 Nov – 2 Dec" across months. "" with no times. */
-export function runRange(times: readonly (number | undefined)[]): string {
+/**
+ * The days a run spans in the reader's own way of writing a range ("19–21 Nov", "Nov 19 – 21"), the year too when it
+ * runs across one. "" with no times.
+ */
+export function runRange(times: readonly (number | undefined)[], locale?: string): string {
 	const known = times.filter((at): at is number => typeof at === "number" && at > 0);
 	if (known.length === 0) return "";
 	const first = new Date(Math.min(...known));
 	const last = new Date(Math.max(...known));
-	if (first.toDateString() === last.toDateString()) return day(first.getTime());
-	if (first.getMonth() === last.getMonth() && first.getFullYear() === last.getFullYear()) {
-		return `${first.getDate()}–${day(last.getTime())}`;
-	}
-	return `${day(first.getTime())} – ${day(last.getTime())}`;
+	const years = first.getFullYear() !== last.getFullYear();
+	const format = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", ...(years ? { year: "numeric" } : {}) });
+	return first.toDateString() === last.toDateString() ? format.format(first) : format.formatRange(first, last);
 }
 
 /**

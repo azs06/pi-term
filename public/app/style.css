@@ -12895,6 +12895,19 @@ body[data-thread] .bar-agent-next {
 	border-top: 1px solid var(--rule);
 }
 
+/* A finger needs 44px: the request's quiet line and a card's button keep their size, their target grows. */
+@media (pointer: coarse) {
+	.item.brief > details.card > summary {
+		min-height: 44px;
+	}
+	.item.brief {
+		margin-bottom: -12px;
+	}
+	.body a.card-action {
+		min-height: 44px;
+	}
+}
+
 /* A phone has no room for the first line beside the label and the time: the label takes it. */
 @media (max-width: 640px) {
 	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card:not([open]) .card-peek {

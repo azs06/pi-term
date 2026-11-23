@@ -12,7 +12,7 @@ import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
-import { cardRuns } from "./cards.ts";
+import { cardRuns, reportMask } from "./cards.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -37,7 +37,8 @@ export function ChatView() {
 	const [focusedRow, setFocusedRow] = useState<string | undefined>(undefined);
 	useEffect(() => setFocusedRow(undefined), [epoch]);
 	const traces = useTurnTraces(ids, focusedRow);
-	const runs = useCardRuns(ids);
+	const openCards = useOpenCards(epoch);
+	const runs = useCardRuns(ids, focusedRow, openCards.open);
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
 	return (
@@ -53,6 +54,7 @@ export function ChatView() {
 				data-run={run}
 				aria-live={tail.quiet ? "off" : "polite"}
 				aria-relevant="additions"
+				ref={openCards.ref}
 				{...logPressHandlers}
 				onFocus={(event) => {
 					const rowId = event.target instanceof Element ? (event.target.closest<HTMLElement>("[data-row-id]")?.dataset.rowId ?? undefined) : undefined;
@@ -143,29 +145,59 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
 
 /**
  * One fold per stretch of scheduled job reports that came one after another (cards.ts cardRuns): its first row draws
- * the run, holding them all, and the later rows aren't drawn. Read as a string of the runs, so a reply streaming in
- * re-renders nothing here. A run whose first row is above the rows drawn (tail.ts) keeps its rows as they are.
+ * the run, holding them all, and the later rows aren't drawn. The store is read as one character a row (cards.ts
+ * reportMask), so a reply streaming in neither re-renders nor re-works anything here. A stretch with a report the reader
+ * has open or is in (`focusedRow`, `open`) waits to fold until they leave it, and a run whose first row is above the
+ * rows drawn (tail.ts) keeps its rows as they are.
  */
-function useCardRuns(shown: readonly string[]): { merged: Map<string, string>; hidden: Set<string> } {
-	const signature = useConv((c) => {
-		const rows = c.ids.map((id) => {
-			const item = c.items.get(id);
-			return { id, kind: item?.kind, title: item?.kind === "job" ? item.title : undefined };
-		});
-		const { merged } = cardRuns(rows);
-		return JSON.stringify([...merged.values()]);
-	});
+function useCardRuns(shown: readonly string[], focusedRow: string | undefined, open: ReadonlySet<string>): { merged: Map<string, string>; hidden: Set<string> } {
+	const all = useTranscriptIds();
+	const mask = useConv((c) => reportMask(c.ids, (id) => c.items.get(id)));
 	return useMemo(() => {
+		const pinned = new Set(open);
+		if (focusedRow !== undefined) pinned.add(focusedRow);
+		const runs = cardRuns(all, mask, pinned);
 		const visible = new Set(shown);
 		const merged = new Map<string, string>();
 		const hidden = new Set<string>();
-		for (const run of JSON.parse(signature) as string[][]) {
+		for (const run of runs.merged.values()) {
 			if (!visible.has(run[0] as string)) continue;
 			merged.set(run[0] as string, run.join(" "));
 			for (const id of run.slice(1)) hidden.add(id);
 		}
 		return { merged, hidden };
-	}, [signature, shown]);
+	}, [all, mask, shown, focusedRow, open]);
+}
+
+/**
+ * The job reports on their own the reader has open (their row's data-row-id), seen by the log's toggle events: a
+ * <details> toggle doesn't bubble, so it is caught on its way down. A report inside a run has no row id of its own and
+ * isn't counted: its run is folded already. Forgotten when another chat opens.
+ */
+function useOpenCards(epoch: number): { ref: RefObject<HTMLOListElement | null>; open: ReadonlySet<string> } {
+	const ref = useRef<HTMLOListElement>(null);
+	const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+	useEffect(() => setOpen(new Set()), [epoch]);
+	useEffect(() => {
+		const log = ref.current;
+		if (!log) return;
+		const onToggle = (event: Event) => {
+			const fold = event.target;
+			if (!(fold instanceof HTMLDetailsElement) || !fold.classList.contains("card")) return;
+			const id = fold.closest<HTMLElement>(".item.job[data-row-id]")?.dataset.rowId;
+			if (id === undefined) return;
+			setOpen((was) => {
+				if (fold.open === was.has(id)) return was;
+				const next = new Set(was);
+				if (fold.open) next.add(id);
+				else next.delete(id);
+				return next;
+			});
+		};
+		log.addEventListener("toggle", onToggle, true);
+		return () => log.removeEventListener("toggle", onToggle, true);
+	}, []);
+	return { ref, open };
 }
 
 function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>) {

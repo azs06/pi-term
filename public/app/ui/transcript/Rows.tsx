@@ -77,7 +77,7 @@ function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 		case "brief":
 		case "github":
 		case "plugin":
-			return <Card item={item} />;
+			return <Card item={item} own />;
 		case "error":
 			return <ErrorRow item={item} />;
 	}
@@ -578,13 +578,14 @@ function cardIcon(item: CardItem | LinkCardItem): string {
 /**
  * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line:
  * its mark, its label, the first line of its text and, on the right, when it came (the day too, if not today). A tap
- * shows the rest.
+ * shows the rest. `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus
+ * there holds off a run forming around it (ChatView.tsx useCardRuns).
  */
-function Card({ item }: { item: CardItem | LinkCardItem }) {
+function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: boolean }) {
 	const when = cardWhen(item.at);
 	const title = item.kind === "capture" ? "Note" : item.title;
 	return (
-		<li className={`item ${item.kind}`}>
+		<li className={`item ${item.kind}`} data-row-id={own ? String(item.id) : undefined}>
 			<details className="card">
 				<summary>
 					<Icon path={cardIcon(item)} size={14} className="icon card-icon" />

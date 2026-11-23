@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { cardRuns, cardWhen, RUN_MIN, runDigest, runRange } from "../../public/app/ui/transcript/cards.ts";
+import { cardRuns as foldRuns, cardWhen, reportMask, RUN_MIN, runDigest, runRange as range } from "../../public/app/ui/transcript/cards.ts";
+
+type Row = { id: string; kind: string; title?: string };
+const cardRuns = (rows: Row[], pinned?: Set<string>) => {
+	const byId = new Map(rows.map((r) => [r.id, r]));
+	const ids = rows.map((r) => r.id);
+	return foldRuns(ids, reportMask(ids, (id) => byId.get(id)), pinned);
+};
 
 const job = (id: string, title = "Top news brief at 8am") => ({ id, kind: "job", title });
 
@@ -34,12 +41,28 @@ it("says when a card came: the time alone today, the day and time before", () =>
 	expect(cardWhen(undefined, now)).toBe("");
 });
 
-it("spans a run's days: one day, days in a month, and across months", () => {
-	const at = (m: number, d: number) => new Date(2026, m, d, 8).getTime();
-	const day = (t: number) => new Date(t).toLocaleDateString([], { day: "numeric", month: "short" });
-	expect(runRange([at(10, 21), at(10, 21)])).toBe(day(at(10, 21)));
-	expect(runRange([at(10, 21), at(10, 19), undefined])).toBe(`19–${day(at(10, 21))}`);
-	expect(runRange([at(10, 30), at(11, 2)])).toBe(`${day(at(10, 30))} – ${day(at(11, 2))}`);
+it("marks which rows are reports, one character a row", () => {
+	const rows = new Map<string, Row>([["a", { id: "a", kind: "assistant" }], ["j", job("j")], ["r", job("r", "Reminder")]]);
+	expect(reportMask(["a", "j", "r", "missing"], (id) => rows.get(id))).toBe(".r..");
+});
+
+it("holds off a run while one of its reports is open or in focus, and folds it once the reader leaves", () => {
+	const rows = [job("j1"), job("j2"), job("j3"), { id: "u1", kind: "user" }, job("j4"), job("j5"), job("j6")];
+	const held = cardRuns(rows, new Set(["j2"]));
+	expect(held.merged).toEqual(new Map([["j4", ["j4", "j5", "j6"]]]));
+	expect(held.hidden.has("j2")).toBe(false);
+	expect(cardRuns(rows, new Set()).merged.size).toBe(2);
+});
+
+it("spans a run's days in the locale's own way, with the year across one", () => {
+	const at = (y: number, m: number, d: number) => new Date(y, m, d, 8).getTime();
+	// ICU spaces a range with thin spaces: compared as plain ones.
+	const runRange = (times: (number | undefined)[], locale?: string) => range(times, locale).replace(/\s/g, " ");
+	expect(runRange([at(2026, 10, 21), at(2026, 10, 21)], "en-GB")).toBe("21 Nov");
+	expect(runRange([at(2026, 10, 21), at(2026, 10, 19), undefined], "en-GB")).toBe("19 – 21 Nov");
+	expect(runRange([at(2026, 10, 19), at(2026, 10, 21)], "en-US")).toBe("Nov 19 – 21");
+	expect(runRange([at(2026, 10, 30), at(2026, 11, 2)], "en-GB")).toBe("30 Nov – 2 Dec");
+	expect(runRange([at(2025, 10, 19), at(2026, 10, 19)], "en-GB")).toBe("19 Nov 2025 – 19 Nov 2026");
 	expect(runRange([undefined])).toBe("");
 });
 
@@ -52,7 +75,7 @@ it("sums up a run: how many, each job once with its count in first-seen order, a
 		{ title: "Top news brief at 8am", text: "## Floods close the N1\n\nMore.", at: at(21) },
 	]);
 	expect(digest.title).toBe("4 scheduled runs");
-	expect(digest.range).toBe(runRange([at(19), at(21)]));
+	expect(digest.range).toBe(range([at(19), at(21)]));
 	expect(digest.mix).toBe("Top news brief at 8am ×3, Email the Remote jobs digest · latest: Floods close the N1");
 	expect(runDigest([{ text: "" }, { text: "" }, { text: "" }]).mix).toBe("Scheduled job ×3");
 });
