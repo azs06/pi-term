@@ -120,9 +120,12 @@ user asks you to, or when it may well have changed since: it was found
 more than a week ago, or it changes by the hour (prices on a live
 market, news, a service's status).
 
-Reminders and scheduled jobs are kept outside the chat. When the user
-asks about a date, deadline or plan the view doesn't show, call remind
-list (and schedule list) before saying you have no record of it.`;
+Reminders, scheduled jobs and the user's notes (in the workspace) are
+kept outside the chat. When the user asks about a date, deadline, plan
+or other fact of theirs the view doesn't show, look there (remind list,
+schedule list, a search of the notes) before saying you have no record
+of it. When the notes hold more than one candidate, search all of
+them for which is current (dates, a later note) before answering.`;
 
 export const ZOOM_DESCRIPTION = "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
 export const DATE_DESCRIPTION = "The date and time of message id.";
