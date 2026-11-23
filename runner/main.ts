@@ -72,6 +72,12 @@ const media = new MediaSync(
 	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
 	(path, mode) => access.check(path, mode),
 );
+/**
+ * PI_TERM_NOTES_SYNC=off: the workspace is a plain folder, never synced. For a runner whose agent has no workspace repo
+ * to give (the evals' throwaway agents, evals/): each sync would wait 15 s for credentials that never come, with every
+ * tool call waiting behind it.
+ */
+const syncNotes = process.env.PI_TERM_NOTES_SYNC !== "off";
 const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped);
 const instructions = new InstructionsWatch(notesDir, access, log);
 const skills = new SkillsWatch(notesDir, access, log);
@@ -151,9 +157,9 @@ function connect(): void {
 	};
 	sendCurrent = send;
 	const server = new RunnerServer(send, access, {
-		beforeCall: () => notes.ready(),
+		beforeCall: () => (syncNotes ? notes.ready() : Promise.resolve()),
 		afterChange: () => {
-			notes.touched();
+			if (syncNotes) notes.touched();
 			instructions.check(send);
 			skills.check(send);
 		},
@@ -215,7 +221,7 @@ function connect(): void {
 				checks: true,
 			};
 		};
-		notes.connected();
+		if (syncNotes) notes.connected();
 		send(hello(access.summary));
 		instructions.reset();
 		instructions.check(send);
