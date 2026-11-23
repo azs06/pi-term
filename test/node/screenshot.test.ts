@@ -107,6 +107,10 @@ describe("the view_image tool", () => {
 		expect(imageType(Buffer.from("GIF89a"))).toBe("image/gif");
 	});
 
+	it("runs after the calls before it in the same reply, so an image a command there makes exists by then", () => {
+		expect((screenshotExtension() as any).tools[1].executionMode).toBe("sequential");
+	});
+
 	it("takes ~ and relative paths as the machine resolves them, and checks what they resolve to", async () => {
 		const home = machine(0);
 		expect((await view({ path: "~/workspace/chart.png" }, home.env)).content[0].text).toBe("/Users/soikat/workspace/chart.png:");

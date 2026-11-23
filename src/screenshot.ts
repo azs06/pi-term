@@ -161,6 +161,8 @@ export function screenshotExtension() {
 		description:
 			"Look at an image file on the machine (png, jpg, gif or webp, up to 5 MB), such as a screenshot or chart you saved. `read` refuses images; this shows the picture to you. Only under /tmp, ~/workspace or ~/cloud.",
 		parameters: Type.Object({ path: Type.String({ description: "Path of the image, e.g. /tmp/shot.png or ~/workspace/chart.png" }) }),
+		// The image is usually what a command in the same reply makes: its round runs in call order, so it exists by then.
+		executionMode: "sequential",
 		async execute(args, api, context) {
 			const out = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 			if (api.env === undefined) return out("No machine is available to read the image on.");
