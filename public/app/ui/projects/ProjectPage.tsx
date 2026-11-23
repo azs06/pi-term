@@ -20,6 +20,7 @@ import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject, showTab } from "../../store/route.ts";
 import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
+import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SEND_ICON, VIEW_ICON } from "../common/icons.ts";
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
@@ -601,7 +602,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 					)}
 				</CardHead>
 				<div className="project-card-body" id="project-instructions-body">
-					{saved ? <p className="project-instructions-text">{saved}</p> : <p className="project-hint">None yet: how the agent should work in this project.</p>}
+					{saved ? <div className="body project-instructions-text" dangerouslySetInnerHTML={{ __html: notesMarkdown(saved) }}></div> : <p className="project-hint">None yet: how the agent should work in this project.</p>}
 					{hint}
 					{/* On a phone the row's head is the toggle: its Add or Edit is here, under what it changes. */}
 					<TextButton
@@ -624,7 +625,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 			{toggle}
 			<CardHead title="Instructions" />
 			<div className="project-card-body" id="project-instructions-body">
-				<textarea
+				<MarkdownEditor
 					ref={field}
 					className="project-instructions"
 					id={`project-instructions-${id}`}
@@ -945,7 +946,7 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 				<FoldToggle open title="Agent's notes" summary="" controls="project-notes-body" disabled onToggle={onFold} />
 				<CardHead title="Agent's notes" note={updated} />
 				<div className="project-card-body" id="project-notes-body">
-					<textarea
+					<MarkdownEditor
 						ref={field}
 						className="project-instructions project-notes-field"
 						rows={14}

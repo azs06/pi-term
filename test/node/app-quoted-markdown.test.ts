@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import { act, createElement, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { quotedMarkdown } from "../../public/app/lib/markdown.ts";
+import { receive } from "../../public/app/store/conversation.ts";
+import { enterEdit, linkEdit, MarkdownEditor, prefixEdit, wrapEdit } from "../../public/app/ui/common/MarkdownEditor.tsx";
+import { Row } from "../../public/app/ui/transcript/Rows.tsx";
+
+// Words the app quotes rather than trusts (an agent's report or message, a thought, a card's text) were drawn as plain
+// text, so an agent's `**bold**` and `- ` lists showed as written. They are drawn from their Markdown now, with nothing
+// in them that reaches out: no raw HTML, no images, and a link only to one of the integration's own hosts.
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const REPORT = [
+	"Done. I search **AI / LLM** and **forward deployed** roles.",
+	"",
+	"How it changes each day:",
+	"- **Searches:** rotate across all three lanes.",
+	"- **Labelling:** each job is tagged **Full-stack**, **AI** or **FDE**.",
+].join("\n");
+
+function elements(html: string): Element[] {
+	const template = document.createElement("template");
+	template.innerHTML = html;
+	return [...template.content.querySelectorAll("*")];
+}
+
+describe("quoted Markdown", () => {
+	it("draws bold, lists and headings, never their marks", () => {
+		const html = quotedMarkdown(`${REPORT}\n\n## Next\nline one\nline two`);
+		const tags = elements(html).map((el) => el.localName);
+		expect(tags).toContain("strong");
+		expect(tags).toContain("ul");
+		expect(tags).toContain("h2");
+		// A single line break stays one, as the plain text kept it.
+		expect(tags).toContain("br");
+		expect(html).not.toContain("**");
+	});
+
+	it("shows raw HTML as written and an image as its words, loading nothing", () => {
+		const html = quotedMarkdown(`<b>hi</b> <img src="https://evil.example/x.png"> ![chart](https://evil.example/c.png) <span class="file-share" data-file-id="x"><button>Share</button></span>`);
+		const tags = elements(html).map((el) => el.localName);
+		for (const tag of ["b", "img", "span", "button"]) expect(tags, tag).not.toContain(tag);
+		expect(html).toContain("&lt;b&gt;hi&lt;/b&gt;");
+		expect(html).toContain("chart");
+	});
+
+	it("keeps a link live only to the hosts given, the rest as its words", () => {
+		const text = "See [the thread](https://news.ycombinator.com/item?id=1), [a blog](https://blog.example.com/x), https://news.ycombinator.com/item?id=2, [js](javascript:alert(1)) and [ported](https://news.ycombinator.com:8443/x).";
+		const links = elements(quotedMarkdown(text, ["news.ycombinator.com"])).filter((el) => el.localName === "a");
+		expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://news.ycombinator.com/item?id=1", "https://news.ycombinator.com/item?id=2"]);
+		for (const a of links) expect(a.getAttribute("target")).toBe("_blank");
+		const none = quotedMarkdown(text);
+		expect(elements(none).filter((el) => el.localName === "a")).toEqual([]);
+		expect(none).toContain("the thread");
+		expect(none).toContain("a blog");
+	});
+});
+
+describe("quoted words in the transcript", () => {
+	let host: HTMLDivElement;
+	let root: Root;
+	beforeEach(() => {
+		host = document.createElement("div");
+		document.body.appendChild(host);
+		root = createRoot(host);
+	});
+	afterEach(() => {
+		act(() => root.unmount());
+		host.remove();
+	});
+
+	it("draws an agent's report card, a note and a thought from their Markdown", () => {
+		receive(
+			{
+				type: "snapshot",
+				snapshot: {
+					entries: [
+						{ id: 1, kind: "pt.mention-answer", data: { name: "Remote jobs", agentId: "a1", text: REPORT, at: Date.now() } },
+						{ id: 2, kind: "pt.capture", data: { text: "Buy **milk**\n- eggs", at: Date.now() } },
+					],
+				},
+			},
+			{ sync: true },
+		);
+		act(() => root.render(createElement("ol", null, createElement(Row, { id: "1" }), createElement(Row, { id: "2" }))));
+		const body = host.querySelector(".item.report .report-body");
+		expect(body?.querySelectorAll("li")).toHaveLength(2);
+		expect(body?.querySelector("strong")?.textContent).toBe("AI / LLM");
+		expect(body?.textContent).not.toContain("**");
+		expect(host.querySelector(".item.report .report-name")?.textContent).toBe("Remote jobs");
+		expect(host.querySelector(".item.report .report-title")?.textContent).toBe("Remote jobs answered");
+		const note = host.querySelector(".item.capture .card-text");
+		expect(note?.querySelector("strong")?.textContent).toBe("milk");
+		expect(note?.querySelector("li")?.textContent).toBe("eggs");
+	});
+});
+
+describe("the Markdown field's edits", () => {
+	it("wraps the selection, takes the marks off again, and offers a placeholder with none", () => {
+		expect(wrapEdit("a word here", 2, 6, "**", "bold")).toEqual({ from: 2, to: 6, text: "**word**", start: 4, end: 8 });
+		expect(wrapEdit("a **word** here", 4, 8, "**", "bold")).toEqual({ from: 2, to: 10, text: "word", start: 2, end: 6 });
+		expect(wrapEdit("ab", 1, 1, "_", "italic")).toEqual({ from: 1, to: 1, text: "_italic_", start: 2, end: 8 });
+	});
+
+	it("gives each selected line a list marker, numbers counting up, and takes them off when all have one", () => {
+		expect(prefixEdit("one\ntwo", 0, 7, "- ").text).toBe("- one\n- two");
+		expect(prefixEdit("- one\n- two", 0, 11, "- ").text).toBe("one\ntwo");
+		expect(prefixEdit("one\ntwo\nthree", 0, 13, "numbered").text).toBe("1. one\n2. two\n3. three");
+		expect(prefixEdit("- one\n- two", 0, 11, "numbered").text).toBe("1. one\n2. two");
+		// Only the lines the selection touches.
+		expect(prefixEdit("keep\nthis\nkeep", 6, 6, "> ")).toMatchObject({ from: 5, to: 9, text: "> this" });
+	});
+
+	it("carries a list on at Enter, and ends it on an empty item", () => {
+		expect(enterEdit("- one", 5, 5)).toEqual({ from: 5, to: 5, text: "\n- ", start: 8, end: 8 });
+		expect(enterEdit("1. one", 6, 6)?.text).toBe("\n2. ");
+		expect(enterEdit("  - [x] done", 12, 12)?.text).toBe("\n  - [ ] ");
+		expect(enterEdit("- one\n- ", 8, 8)).toEqual({ from: 6, to: 8, text: "", start: 6, end: 6 });
+		expect(enterEdit("plain", 5, 5)).toBeUndefined();
+	});
+
+	it("makes a link of the selection, or of a selected address", () => {
+		expect(linkEdit("see docs", 4, 8)).toEqual({ from: 4, to: 8, text: "[docs](url)", start: 11, end: 14 });
+		expect(linkEdit("https://x.dev", 0, 13)).toEqual({ from: 0, to: 13, text: "[](https://x.dev)", start: 1, end: 1 });
+	});
+});
+
+describe("the Markdown field", () => {
+	let host: HTMLDivElement;
+	let root: Root;
+	beforeEach(() => {
+		host = document.createElement("div");
+		document.body.appendChild(host);
+		root = createRoot(host);
+	});
+	afterEach(() => {
+		act(() => root.unmount());
+		host.remove();
+	});
+
+	function Field({ start }: { start: string }) {
+		const [value, setValue] = useState(start);
+		return createElement(MarkdownEditor, { value, "aria-label": "Notes", onChange: (event) => setValue(event.currentTarget.value) });
+	}
+
+	it("previews what it holds as its page draws it, and keeps the field for Save to read", () => {
+		act(() => root.render(createElement(Field, { start: "Some **bold** words\n- an item" })));
+		const [write, preview] = [...host.querySelectorAll<HTMLButtonElement>(".md-editor-tab")];
+		act(() => preview?.click());
+		expect(host.querySelector(".md-editor-preview strong")?.textContent).toBe("bold");
+		expect(host.querySelector(".md-editor-preview li")?.textContent).toBe("an item");
+		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.hidden).toBe(true);
+		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Some **bold** words\n- an item");
+		act(() => write?.click());
+		expect(host.querySelector(".md-editor-preview")).toBeNull();
+		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.hidden).toBe(false);
+	});
+
+	it("bolds the selection with the toolbar and with ⌘B / Ctrl+B, as typing would change it", () => {
+		act(() => root.render(createElement(Field, { start: "make this bold" })));
+		const field = host.querySelector("textarea") as HTMLTextAreaElement;
+		field.setSelectionRange(5, 9);
+		act(() => host.querySelector<HTMLButtonElement>('.md-editor-tool[aria-label="Bold"]')?.click());
+		expect(field.value).toBe("make **this** bold");
+		expect([field.selectionStart, field.selectionEnd]).toEqual([7, 11]);
+		act(() => {
+			field.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true }));
+		});
+		expect(field.value).toBe("make this bold");
+	});
+});

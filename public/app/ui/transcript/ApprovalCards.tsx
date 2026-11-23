@@ -16,6 +16,7 @@ import { agentsQuery, type AgentRecord, api, type ApiError, authHeaders, qk, que
 import type { Approval, Tile } from "../../store/types.ts";
 import { useMainTile } from "../agents/main.ts";
 import { Avatar, Icon, IconButton, pictureTile, StatusDot } from "../common/Icon.tsx";
+import { Quoted } from "../common/Quoted.tsx";
 import { EXTERNAL_ICON } from "../common/icons.ts";
 import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
 import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
@@ -504,7 +505,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 				</div>
 				<details className="agent-proposal-brief">
 					<summary>{`Brief from ${mainLabel()} (what it will know)`}</summary>
-					<p>{shown.brief ?? ""}</p>
+					<Quoted className="body agent-proposal-brief-text" text={shown.brief ?? ""} />
 				</details>
 			</>
 		);

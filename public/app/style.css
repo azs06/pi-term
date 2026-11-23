@@ -2501,7 +2501,6 @@ a.side-row.session-link[aria-current="page"] {
 }
 .project-instructions-text {
 	margin: 0;
-	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 /* The instructions and a new session's task grow with what is typed (no grip in the corner); past their cap they scroll. */
@@ -3758,11 +3757,9 @@ textarea.project-notes-field {
 .agent-proposal-brief {
 	font: var(--type-hint);
 }
-.agent-proposal-brief p {
+.agent-proposal-brief-text {
 	margin: 8px 0 0;
 	color: var(--muted);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
 	max-height: 14em;
 	overflow-y: auto;
 }
@@ -4208,7 +4205,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	border-radius: var(--radius-lg);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 /* On a phone it fills the column (Phone.dc.html). */
@@ -4222,26 +4218,32 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 
 /*
- * An agent's message to Main: a card, its tile, "Scout answered" and Open chat over its words, then its chips (the
- * Apps SDK's app name over its result). Its words are plain text; only links to its integrations' hosts are links.
+ * An agent's message to Main: a card on the page's card surface. Its head is the agent's tile, "Scout answered" (the
+ * name in ink, the verb muted), when it came and Open chat as a pill; a hairline under it; then its words as quoted
+ * Markdown (common/Quoted.tsx) at the chat's reading size, and the chips for what its integrations read.
  */
 .item.report {
 	padding-top: 16px;
 }
 .report-card {
-	max-width: min(100%, 600px);
+	max-width: min(100%, 640px);
 	box-sizing: border-box;
-	background: var(--surface);
-	border: 1px solid var(--rule);
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
 	border-radius: var(--radius-lg);
-	padding: 12px 14px;
+	box-shadow: var(--card-shadow);
+	overflow: hidden;
 }
 .report-head {
 	display: flex;
 	align-items: center;
-	flex-wrap: wrap;
-	gap: 6px 8px;
+	gap: 10px;
 	min-width: 0;
+	padding: 10px 12px 10px 14px;
+	border-bottom: 1px solid var(--rule);
+}
+.report-head[data-openable] {
+	cursor: pointer;
 }
 .report-head .card-when {
 	margin-left: 0;
@@ -4249,77 +4251,121 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .report-meta {
 	display: inline-flex;
 	align-items: center;
-	flex-wrap: wrap;
-	gap: 6px 8px;
+	gap: 8px;
 	flex: none;
 	margin-left: auto;
-	max-width: 100%;
 }
 .report-meta:empty {
 	display: none;
 }
 .report-tile {
-	width: 22px;
-	height: 22px;
-	border-radius: 6px;
-	font-size: 12px;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	font-size: 14px;
 }
 .report-title {
-	flex: 1 1 14ch;
-	min-width: min(14ch, 100%);
+	flex: 1 1 auto;
+	min-width: 0;
 	font: var(--type-label);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.report-open {
-	flex: none;
-	font: var(--type-hint);
+.report-name {
 	font-weight: 600;
-	color: var(--mine);
+	color: var(--text);
+}
+.report-verb {
+	color: var(--muted);
+}
+.report-open {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+	padding: 3px 6px 3px 10px;
+	border: 1px solid var(--pill-border);
+	border-radius: 999px;
+	background: var(--pill-bg);
+	font: 500 12.5px/1.35 var(--body);
+	color: var(--text);
 	text-decoration: none;
+	white-space: nowrap;
+}
+.report-open .icon {
+	color: var(--muted);
+}
+.report-open:hover,
+.report-head[data-openable]:hover .report-open {
+	background: var(--pill-bg-hover);
+	border-color: var(--pill-border-hover);
+}
+.report-open:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 .report-body {
-	margin-top: 8px;
-	font: var(--type-text);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+	padding: 12px 16px 14px;
+	font: 400 15px/1.6 var(--reading);
+	color: var(--text);
 }
-.report-body a {
-	color: var(--mine);
+.report-body a:not(.bare-link) {
+	text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 .report-sources {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
-	margin-top: 10px;
+	padding: 0 16px 14px;
 }
 .report-source {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 	max-width: 100%;
 	box-sizing: border-box;
 	padding: 4px 10px;
-	border: 1px solid var(--rule);
+	border: 1px solid var(--card-border);
 	border-radius: 999px;
+	background: var(--pill-bg);
 	font: var(--type-hint);
 	color: var(--muted);
 	text-decoration: none;
+}
+.report-source > span {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.report-source .icon {
+	flex: none;
+}
 .report-source:hover {
 	color: var(--text);
-	border-color: var(--muted);
+	border-color: var(--pill-border-hover);
 }
-/* On a phone it fills the column, as an agent's message did. */
+/* On a phone it fills the column, as an agent's message did; the name gives way to the time and Open chat. */
 @media (max-width: 640px) {
 	.report-card {
 		max-width: none;
 	}
+	.report-body {
+		padding-inline: 14px;
+	}
+	.report-sources {
+		padding-inline: 14px;
+	}
 }
-/* Main's message to an agent, opened: what it sent, as written, then Open chat. */
-.item.agent-ask .body {
+/* Main's message to an agent, opened: what it sent, its Markdown drawn, then Open chat. */
+.item.agent-ask .ask-why {
+	margin: 0;
 	white-space: pre-wrap;
+}
+.item.agent-ask .ask-open {
+	margin: 8px 0 0;
 }
 .item.agent-ask .ask-state:empty {
 	display: none;
@@ -4943,6 +4989,42 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	border-top: 1px solid var(--rule);
 }
 
+/*
+ * Quoted Markdown (common/Quoted.tsx: a report, an agent's message, a thought, a card's or a memory's text): a reply's
+ * type in the room of a card or a bubble, so its blocks sit closer and its headings stay near the text's size.
+ */
+.quoted > :first-child {
+	margin-top: 0;
+}
+.quoted > :last-child {
+	margin-bottom: 0;
+}
+.quoted :is(p, ul, ol, blockquote, pre, table) {
+	margin-block: 0.6em;
+}
+.quoted :is(ul, ol) {
+	padding-left: 1.3em;
+}
+.quoted li {
+	margin-block: 0.25em;
+}
+.quoted :is(h1, h2, h3, h4, h5, h6) {
+	margin: 1em 0 0.35em;
+	font-size: 1em;
+}
+.quoted h1 {
+	font-size: 1.15em;
+}
+.quoted h2 {
+	font-size: 1.07em;
+}
+.quoted strong {
+	font-weight: 600;
+}
+.quoted hr {
+	margin: 1em 0;
+}
+
 /* Its summary line is its own height (44px on a touch screen): no row padding on top of it. */
 .item.thinking {
 	padding: 2px 0;
@@ -5002,7 +5084,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 /* Live only while it is the newest row (the tail follows it); a message that thinks and then writes hands the live mark
    to the dot at the end of its words. */
 .item.thinking .body {
-	white-space: pre-wrap;
 	margin-top: 8px;
 	font-style: italic;
 }
@@ -6594,13 +6675,12 @@ button:disabled {
 	justify-items: start;
 	min-width: 0;
 }
-.memory-clamp > p {
+.memory-clamp > .quoted {
 	justify-self: stretch;
 }
-.memory-clamp > p[data-clamped] {
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: var(--lines, 4);
+/* Cut to its lines by height: its Markdown is blocks (paragraphs, lists), which a line clamp counts unreliably. */
+.memory-clamp > .quoted[data-clamped] {
+	max-height: calc(var(--lines, 4) * 1lh);
 	overflow: hidden;
 }
 .memory-clamp > .memory-show {
@@ -6999,9 +7079,6 @@ button.danger {
 .item.capture {
 	border-left: 2px solid var(--rule);
 	padding-left: 12px;
-}
-.item.capture .body {
-	white-space: pre-wrap;
 }
 
 /* Today, Artifacts and Memory: one scrolling page each in the chat's place, its content in the chat's column, in
@@ -12498,7 +12575,6 @@ body:has(#mention-menu) .starters {
 	font-size: 14.5px;
 	line-height: 1.55;
 	font-style: italic;
-	white-space: pre-wrap;
 	margin: 0;
 }
 .trace-tools {
@@ -15620,5 +15696,172 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 @media (prefers-reduced-motion: reduce) {
 	.skeleton-offline {
 		opacity: 1;
+	}
+}
+
+/*
+ * A Markdown field (common/MarkdownEditor.tsx: an agent's brief and notes, a project's instructions and notes): one
+ * framed control, its bar (Write and Preview, then the formatting buttons) over the borderless textarea or the preview,
+ * and a quiet line of the syntax under it. The frame takes the field's edge, hover and focus.
+ */
+.md-editor {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	width: 100%;
+	border: 1px solid var(--edge);
+	border-radius: var(--radius);
+	background: var(--card-bg);
+	transition: border-color 120ms ease, background-color 120ms ease;
+}
+.agent-form .md-editor {
+	background: var(--surface-2);
+}
+@media (hover: hover) {
+	.md-editor:hover:not([data-disabled]) {
+		border-color: var(--text);
+	}
+}
+.md-editor:focus-within {
+	border-color: var(--focus);
+	background: var(--card-bg);
+}
+.md-editor:has(> .md-editor-panel > [aria-invalid="true"]) {
+	border-color: var(--danger);
+}
+.md-editor[data-disabled] {
+	opacity: 0.6;
+}
+.md-editor:has(.project-notes-field) {
+	max-width: var(--measure-prose);
+}
+.md-editor-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+	padding: 4px;
+	border-bottom: 1px solid var(--rule);
+}
+.md-editor-tabs {
+	display: inline-flex;
+	flex: none;
+	gap: 2px;
+	padding: 2px;
+	border-radius: calc(var(--radius) - 1px);
+	background: var(--seg-track);
+	border: 1px solid var(--seg-track-border);
+}
+.md-editor-tab {
+	min-height: 26px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: calc(var(--radius) - 3px);
+	background: transparent;
+	font: 500 12.5px/1 var(--body);
+	color: var(--muted);
+	cursor: pointer;
+}
+.md-editor-tab:hover {
+	color: var(--text);
+}
+.md-editor-tab[aria-selected="true"] {
+	background: var(--seg-thumb);
+	box-shadow: var(--seg-thumb-shadow);
+	color: var(--text);
+}
+.md-editor-tools {
+	display: flex;
+	align-items: center;
+	gap: 1px;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.md-editor-tool {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: calc(var(--radius) - 2px);
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+.md-editor-tool:hover {
+	background: var(--pill-bg-hover);
+	color: var(--text);
+}
+.md-editor-panel {
+	display: grid;
+	min-width: 0;
+}
+.md-editor > .md-editor-panel > textarea.md-editor-input {
+	display: block;
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	padding: 10px 12px;
+	border: 0;
+	border-radius: 0 0 var(--radius) var(--radius);
+	background: transparent;
+	font: var(--type-text);
+	line-height: 1.55;
+	color: var(--text);
+	tab-size: 4;
+	outline: none;
+	box-shadow: none;
+}
+.md-editor > .md-editor-panel > textarea.md-editor-input[hidden] {
+	display: none;
+}
+.md-editor-preview {
+	min-height: calc(5lh + 20px);
+	max-height: 50vh;
+	overflow: auto;
+	padding: 10px 12px;
+	font: var(--type-text);
+	font-family: var(--reading);
+	line-height: 1.55;
+}
+.md-editor-preview > :first-child {
+	margin-top: 0;
+}
+.md-editor-preview > :last-child {
+	margin-bottom: 0;
+}
+.md-editor-preview :is(h1, h2, h3, h4) {
+	font: var(--type-label);
+	font-weight: 600;
+	margin: 12px 0 4px;
+}
+.md-editor-empty {
+	margin: 0;
+	color: var(--muted);
+}
+.md-editor-foot {
+	margin: 0;
+	padding: 0 12px 7px;
+	font: 400 11.5px/1.4 var(--body);
+	color: var(--muted);
+}
+.md-editor-foot code {
+	font: semi-condensed 10.5px/1.4 var(--mono);
+	padding: 1px 4px;
+	border-radius: 4px;
+	background: var(--pill-bg);
+}
+/* On a touch screen the buttons are a finger's size; those that don't fit the bar scroll sideways. */
+@media (pointer: coarse) {
+	.md-editor-tool {
+		width: 36px;
+		height: 36px;
+	}
+	.md-editor-tab {
+		min-height: 32px;
 	}
 }
