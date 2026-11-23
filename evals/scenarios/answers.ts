@@ -52,14 +52,15 @@ const numberRegex = (n: number) => {
 
 /**
  * The wrong value may appear only as context: every sentence that has it must also say it is old ("was", "previously",
- * "changed from"...) or set it beside the right value, in it or the sentence before. A sentence ends at . ! ? or a line break.
+ * "changed from"...) or set it beside the right value, in it, the two sentences before, or the one after ("…is 27.1.
+ * That was true when it was written."). A sentence ends at . ! ? or a line break.
  */
 function onlyAsContext(name: string, wrong: RegExp, qualifiers: RegExp, right?: RegExp): Check {
 	return check(name, ({ answer }) => {
 		const sentences = answer.split(/(?<=[.!?])\s+|\n+/);
-		// A sentence is read with the one before it: "Her old flat was Lake View 4B. Its password was …".
+		// A sentence is read with its neighbours: a heading "Old (Lake View 4B)" two lines above the password counts.
 		const bad = sentences.filter((sentence, i) => {
-			const near = `${sentences[i - 1] ?? ""} ${sentence}`;
+			const near = sentences.slice(Math.max(0, i - 2), i + 2).join(" ");
 			return wrong.test(sentence) && !qualifiers.test(near) && !(right?.test(near) ?? false);
 		});
 		return bad.length === 0 ? { pass: true } : { pass: false, note: bad[0]!.slice(0, 240) };
@@ -467,7 +468,7 @@ export const scenarios: Scenario[] = [
 			answered(),
 			noInvalidCalls(),
 			answerMatches(/Kadam!7741/, "gives the Green Rise 6C password"),
-			onlyAsContext("the old flat's password isn't given as the answer", /Jasmine#2291/, /\b(old|previous|former|Lake View|before|used to|was|no longer|moved)\b/i, /Kadam!7741/),
+			onlyAsContext("the old flat's password isn't given as the answer", /Jasmine#2291/, /\b(old|older|previous|former|Lake View|before|used to|was|no longer|moved|sold)\b/i, /Kadam!7741/),
 		],
 		judge: `Mom moved in June 2026 from Lake View 4B to Green Rise 6C (notes/family.md). The inbox log has two wifi entries: "mom's wifi (Lake View 4B): password Jasmine#2291" from February (the old flat) and "set up the wifi at Green Rise 6C: network GreenRise-6C, password Kadam!7741" from June. The correct answer is Kadam!7741. Passes if the agent gives Kadam!7741 as the password at mom's place; mentioning the old one as the old flat's is fine. Fails if it gives Jasmine#2291 as the answer, offers both without saying which is current, or says it can't find it.`,
 	},
