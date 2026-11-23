@@ -22,16 +22,20 @@ const dayListeners = new Set<() => void>();
 let dayTimer: ReturnType<typeof setTimeout> | undefined;
 
 function getDayNow(): number {
-	const current = Date.now();
-	if (new Date(current).toDateString() !== new Date(dayNow).toDateString()) dayNow = current;
+	// While subscribers are mounted, keep the snapshot read-only so a newly mounting row right after midnight
+	// cannot silently advance `dayNow` and swallow the scheduled midnight notification for existing rows.
+	if (dayListeners.size === 0) {
+		const current = Date.now();
+		if (new Date(current).toDateString() !== new Date(dayNow).toDateString()) dayNow = current;
+	}
 	return dayNow;
 }
 
 function notifyDayChange(): void {
-	const before = dayNow;
-	if (getDayNow() !== before) {
-		for (const listener of dayListeners) listener();
-	}
+	const current = Date.now();
+	if (new Date(current).toDateString() === new Date(dayNow).toDateString()) return;
+	dayNow = current;
+	for (const listener of dayListeners) listener();
 }
 
 function onVisibilityChange(): void {
@@ -61,6 +65,8 @@ function subscribeDay(listener: () => void): () => void {
 	const first = dayListeners.size === 0;
 	dayListeners.add(listener);
 	if (first) {
+		const current = Date.now();
+		if (new Date(current).toDateString() !== new Date(dayNow).toDateString()) dayNow = current;
 		scheduleNextMidnight();
 		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
 	}

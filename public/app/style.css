@@ -4246,6 +4246,18 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .report-head .card-when {
 	margin-left: 0;
 }
+.report-meta {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 8px;
+	flex: none;
+	margin-left: auto;
+	max-width: 100%;
+}
+.report-meta:empty {
+	display: none;
+}
 .report-tile {
 	width: 22px;
 	height: 22px;
@@ -4253,8 +4265,8 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	font-size: 12px;
 }
 .report-title {
-	flex: 1 1 10ch;
-	min-width: min(10ch, 100%);
+	flex: 1 1 14ch;
+	min-width: min(14ch, 100%);
 	font: var(--type-label);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -12970,28 +12982,38 @@ body[data-thread] .bar-agent-next {
 	}
 }
 
-/* A phone has no room for the first line beside the label and the time: the label takes it and may wrap to two lines so
-   fixed prefixes like "Notes update asked for …" keep the distinguishing name visible beside the date pill. */
+/* On phones, hide the preview and place the date pill on a second row under the title so even long titles beside
+   past-year dates (e.g. "Notes update asked for Inventory Platform") stay completely readable without crowding. */
 @media (max-width: 640px) {
 	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary {
-		padding: 6px 0;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		column-gap: 8px;
+		row-gap: 4px;
+		padding: 8px 0;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card:not([open]) .card-peek {
-		display: none;
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .card-icon {
+		grid-column: 1;
+		grid-row: 1;
 	}
 	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .item-label {
-		flex: 1 1 auto;
+		grid-column: 2;
+		grid-row: 1;
 		white-space: normal;
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		-webkit-box-orient: vertical;
 		overflow-wrap: anywhere;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] > summary > .item-label {
-		display: block;
-		-webkit-line-clamp: unset;
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary::after {
+		grid-column: 3;
+		grid-row: 1 / -1;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .card-when {
+		grid-column: 2;
+		grid-row: 2;
+		justify-self: start;
+		margin-left: 0;
+	}
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card .card-peek {
 		display: none;
 	}
 	.card-run-range {

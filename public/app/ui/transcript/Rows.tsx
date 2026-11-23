@@ -241,11 +241,13 @@ function Report({ item }: { item: ReportItem }) {
 				<header className="report-head" data-openable={item.chat !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "report-open")}>
 					<Avatar agent={item.tile ?? { name: item.name }} className="agent-avatar agent-tile report-tile" />
 					<span className="report-title">{item.answers ? `${item.name} answered` : `From ${item.name}`}</span>
-					<CardTime at={item.at} />
-					{/* Its chat, while the agent is there (transcript's followAgents). */}
-					<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined}>
-						Open chat
-					</a>
+					<span className="report-meta">
+						<CardTime at={item.at} />
+						{/* Its chat, while the agent is there (transcript's followAgents). */}
+						<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined}>
+							Open chat
+						</a>
+					</span>
 				</header>
 				<div className="report-body">
 					{pieces.map((piece, i) =>
@@ -582,8 +584,10 @@ function CardTime({ at }: { at?: number }) {
 	const now = useDayNow();
 	const when = cardWhen(at, now);
 	if (!when || !validTimestamp(at)) return null;
+	// HTML's datetime syntax allows >4-digit years but forbids the leading "+" that Date#toISOString adds.
+	const dateTime = new Date(at).toISOString().replace(/^\+/, "");
 	return (
-		<time className="card-when" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>
+		<time className="card-when" dateTime={dateTime} title={new Date(at).toLocaleString()}>
 			{when}
 		</time>
 	);
