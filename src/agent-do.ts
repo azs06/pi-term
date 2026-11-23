@@ -1728,7 +1728,7 @@ export class AgentDO extends DurableObject<Env> {
 				context,
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
-			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, pluginSource: (name) => this.plugins?.sourceOf(name) });
+			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);

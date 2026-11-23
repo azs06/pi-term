@@ -4,6 +4,7 @@ import type { Api, AssistantMessage, Context, Message, Model, Models, ThinkingLe
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages, type LogKind } from "./log.ts";
 import { COMPACT, compactRequest } from "./prompts.ts";
+import { localTime } from "../jobs/schedule.ts";
 import { MemoryStore } from "./store.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
 
@@ -35,7 +36,17 @@ export type MemoryOptions = {
 	readonly lastTryReasoning?: ThinkingLevel;
 	/** The integration a tool is from, by its name: its results are logged as a count, not kept (src/memory/log.ts). */
 	readonly pluginSource?: (toolName: string) => string | undefined;
+	/** The zone `date` answers in: the deployment's (TIMEZONE); UTC if unset. */
+	readonly timeZone?: string;
 };
+
+/**
+ * What `date` answers: the zone's wall clock, which today's date in the prompt is in too (in UTC it was the day before
+ * until 6am in Dhaka), and the zone's name.
+ */
+export function messageDate(at: number, timeZone: string): string {
+	return `${localTime(at, timeZone)} (${timeZone})`;
+}
 
 export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	node: 512,
@@ -460,7 +471,7 @@ export class Memory {
 
 	date(id: number): string {
 		const message = Number.isInteger(id) ? this.store.message(id) : undefined;
-		return message ? new Date(message.date).toISOString() : `No message ${id}.`;
+		return message ? messageDate(message.date, this.options.timeZone ?? "UTC") : `No message ${id}.`;
 	}
 
 	/**

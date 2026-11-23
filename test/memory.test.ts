@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import type { MemoryOptions } from "../src/memory/memory.ts";
+import { type MemoryOptions, messageDate } from "../src/memory/memory.ts";
 
 type Msg = { role: string; content: unknown; sections?: Record<string, string> };
 
@@ -81,11 +81,18 @@ it("gives every step of a run the identical view, and logs tool calls and result
 	const [, step1, step2] = requests;
 	expect(viewOf(step1)).toBe(viewOf(step2)); // byte-identical within the run: the prefix stays cached
 	expect(step2.map((m) => m.role)).toEqual(["system", "user", "assistant", "toolResult"]);
-	expect(textOf(step2[3])).toMatch(/\d{4}-\d{2}-\d{2}T/); // date(0) answered from the log
+	// date(0) answered from the log, in the user's zone (TIMEZONE, Asia/Dhaka in tests)
+	expect(textOf(step2[3])).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} \(Asia\/Dhaka\)/);
 
 	const memory = (await (await stub.fetch("https://agent/memory?view")).json()) as { view: string; messages: number };
 	expect(memory.messages).toBe(6); // user, talk, user, tool, echo, talk
 	expect(memory.view).toContain('|tool: date {"id":0}');
+});
+
+it("dates a message in the user's zone: 01:30 in Dhaka is the next day, though still the day before in UTC", () => {
+	const at = Date.UTC(2026, 10, 23, 19, 30);
+	expect(messageDate(at, "Asia/Dhaka")).toBe("2026-11-24 01:30 (Asia/Dhaka)");
+	expect(messageDate(at, "UTC")).toBe("2026-11-23 19:30 (UTC)");
 });
 
 it("sends a folded view in two blocks, the settled one unchanged from turn to turn until the next fold", async () => {
