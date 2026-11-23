@@ -158,6 +158,9 @@ describe("agents read", () => {
 		await ask(stub, undefined, "read main");
 		expect(results[0]).toContain(`Reddit scout (id ${made.id}): Find app ideas on r/SaaS`);
 		expect(results[0]).toContain("active; faux/chat; tools web");
+		// What each extension an agent can be given brings, so Main doesn't guess from a name.
+		expect(results[0]).toMatch(/The extensions an agent can have here, with their tools: coding-tools \(read, write, edit, bash[^)]*\); web \(/);
+		expect(results[0]).toContain("files (share_file, shared_files)");
 		expect(results[1]).toContain("the user");
 		expect(results[1]).toContain("anything good today?");
 		expect(results[1]).toContain("Reddit scout");
@@ -244,6 +247,8 @@ describe("propose_agent", () => {
 		// What the deployment can't give is refused at once; a proposal without a brief too.
 		await ask(stub, undefined, "and another");
 		expect(results[1]).toContain("unknown extension email");
+		// The refusal names what can be given here, so the next try isn't another guess.
+		expect(results[1]).toMatch(/an agent can have only coding-tools, web, .*reminders/);
 		await ask(stub, undefined, "and one more");
 		expect(results[2]).toContain("needs a brief");
 		expect(await cards(stub)).toHaveLength(1);

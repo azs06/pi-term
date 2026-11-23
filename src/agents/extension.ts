@@ -4,7 +4,7 @@ import { type Static, Type } from "typebox";
 import { entryText } from "../conversations/conversations.ts";
 import { WatchPlugin } from "../jobs/gate.ts";
 import { MIN_GATED_MINUTES, MIN_UNGATED_MINUTES } from "../jobs/schedule.ts";
-import { AGENT_BRIEF_CHARS, AGENT_PURPOSE_CHARS, type AgentInput, type AgentRecord } from "./agents.ts";
+import { AGENT_BRIEF_CHARS, AGENT_EXTENSIONS, AGENT_PURPOSE_CHARS, type AgentInput, type AgentRecord } from "./agents.ts";
 import { AGENT_NOTICE_KIND, type AgentNoticeData, type Today } from "./caps.ts";
 import { BACKGROUND_REPORT_PREFIX } from "../helpers/background.ts";
 import { type AgentDraft, decidedText } from "./drafts.ts";
@@ -77,6 +77,8 @@ export type AgentsExtensionDeps = {
 	 * Read each turn, as the tool's parameters are.
 	 */
 	readonly watches?: () => boolean;
+	/** The extensions an agent can be given here, each with the tools it brings, for `list`: what an extension is for, without guessing from its name. */
+	readonly offered?: () => readonly { readonly name: string; readonly tools: readonly string[] }[];
 };
 
 /** An agent as `list` shows it. */
@@ -183,7 +185,7 @@ const Parameters = Type.Object({
 	avatar: Type.Optional(Type.String({ maxLength: 16, description: "propose_agent: one emoji or two letters for its tile (default: its name's first letter)" })),
 	purpose: Type.Optional(Type.String({ maxLength: AGENT_PURPOSE_CHARS, description: "propose_agent, propose_edit: what it's for, as the user would say it" })),
 	model: Type.Optional(Type.String({ description: 'propose_agent, propose_edit: "provider/modelId" (propose_agent default: the deployment\'s)' })),
-	extensions: Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: its tools, by extension name (e.g. web, github, connectors, reminders) or integration id; propose_edit: the whole new list" })),
+	extensions: Type.Optional(Type.Array(Type.String(), { description: `propose_agent, propose_edit: its tools, by extension (only ${AGENT_EXTENSIONS.join(", ")}) or integration id; propose_edit: the whole new list` })),
 	connectors: Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: the connector (MCP server) names it may use; propose_edit: the whole new list" })),
 	dailyUsd: Limit("propose_agent, propose_edit: dollars a day it may spend on its own (default 0.50); null for no limit"),
 	runsPerDay: Limit("propose_agent, propose_edit: runs a day it may start without the user: your messages to it count, the user's don't (default 24, at least 1); null for no limit"),
@@ -193,7 +195,7 @@ const Parameters = Type.Object({
 });
 type Args = Static<typeof Parameters>;
 /** `extensions` as a build with no integration added has it: nothing in the prompt for what can't be used. */
-const PlainExtensions = Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: its tools, by extension name (e.g. web, github, connectors, reminders); propose_edit: the whole new list" }));
+const PlainExtensions = Type.Optional(Type.Array(Type.String(), { description: `propose_agent, propose_edit: its tools, by extension (only ${AGENT_EXTENSIONS.join(", ")}); propose_edit: the whole new list` }));
 
 /**
  * The parameters as offered: without watch_plugin while no integration the user added has a watch, without
@@ -375,6 +377,8 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					const integrations = deps.integrations?.() ?? [];
 					const lines = [all.length === 0 ? "The user has no dedicated agents yet." : `The user's agents:\n${all.map((agent) => agentLine(agent, integrations)).join("\n")}`];
 					if (drafts.length > 0) lines.push(`Proposed, not made yet:\n${drafts.map((draft) => draftLine(draft, (id) => deps.live(id)?.name)).join("\n")}`);
+					const offered = deps.offered?.() ?? [];
+					if (offered.length > 0) lines.push(`The extensions an agent can have here, with their tools: ${offered.map((each) => `${each.name} (${each.tools.join(", ") || "no tools of its own"})`).join("; ")}.`);
 					return out(lines.join("\n\n"));
 				}
 				if (args.action === "propose_agent") {

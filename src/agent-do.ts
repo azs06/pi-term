@@ -1486,6 +1486,8 @@ export class AgentDO extends DurableObject<Env> {
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
 					ask: (integration, text, ref) => this.askIntegration(integration, text, ref),
 					watches,
+					// Set once the extensions are built, before any run: what an agent can be given, as checkAgent allows it.
+					offered: () => this.agentOffered().map((name) => ({ name, tools: this.agentOffer?.toolsOf(name) ?? [] })),
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),
