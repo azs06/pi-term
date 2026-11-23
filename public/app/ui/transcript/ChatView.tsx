@@ -434,8 +434,8 @@ function Empty() {
 		<section id="empty" className="empty" hidden={hasItems || busy || loading} data-kind={kind === "agent" ? `agent:${title}` : kind}>
 			{/* Main's empty chat carries PiTerm's mark (the first thing a new install shows), or the face Main wears instead:
 			    one figure over the words, never both. */}
-			{kind === "main" && (pictureTile(mainTile) ? <Avatar agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
-			{kind === "agent" && pictureTile(agent) && <Avatar agent={agent} expression={expression} className="agent-avatar empty-face" />}
+			{kind === "main" && (pictureTile(mainTile) ? <Avatar key="main" agent={mainTile} expression={faceExpression(mainRun)} className="agent-avatar empty-face" /> : <BrandMark className="brand-mark empty-mark" />)}
+			{kind === "agent" && pictureTile(agent) && <Avatar key={`agent:${agent?.id ?? title}`} agent={agent} expression={expression} className="agent-avatar empty-face" />}
 			{/* Who a message here goes to, plainly (live.ts emptyTitle). "Your turn" means only that an agent waits on your
 			    answer (dots.ts), and a chat that is merely ready has no dot. */}
 			<p id="empty-title" className="empty-title">

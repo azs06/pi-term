@@ -100,17 +100,33 @@ function facePhase(seed: string): string {
 	return `-${(Math.abs(hash) % 19) * 0.25}s`;
 }
 
+/** Fallback cleanup for the one-shot failed wince if animationend never fires (e.g., hidden drawer). */
+const FAIL_WINCE_MS = 650;
+
+function prefersReducedMotion(): boolean {
+	return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function Avatar({ agent, expression = "ready", className = "agent-avatar", style, onAnimationEnd, ...rest }: { agent: Tile | undefined; expression?: FaceExpression; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
 	const face = faceOf(agent);
-	// Gate the one-shot failed wince on a real runtime transition into "failed" — never on initial mount or remount.
-	const prevExpression = useRef<FaceExpression>(expression);
+	const identity = `${agent?.name ?? ""}\0${face ?? ""}`;
+	// Gate the one-shot failed wince on a real runtime transition of the *same* agent from an active state into "failed" —
+	// never on initial mount, agent switches in a reused header slot, letter→face loading, or reduced motion.
+	const prev = useRef<{ identity: string; face: FaceId | undefined; expression: FaceExpression }>({ identity, face, expression });
 	const [enteringFailed, setEnteringFailed] = useState(false);
 	useEffect(() => {
-		const prev = prevExpression.current;
-		prevExpression.current = expression;
-		if (expression === "failed" && prev !== "failed") setEnteringFailed(true);
-		else if (expression !== "failed") setEnteringFailed(false);
-	}, [expression]);
+		const was = prev.current;
+		prev.current = { identity, face, expression };
+		const sameFacedAgent = face !== undefined && was.face === face && was.identity === identity;
+		const justFailed = sameFacedAgent && (was.expression === "working" || was.expression === "turn") && expression === "failed";
+		if (justFailed && !prefersReducedMotion()) setEnteringFailed(true);
+		else if (expression !== "failed" || !sameFacedAgent) setEnteringFailed(false);
+	}, [identity, face, expression]);
+	useEffect(() => {
+		if (!enteringFailed) return;
+		const timer = setTimeout(() => setEnteringFailed(false), FAIL_WINCE_MS);
+		return () => clearTimeout(timer);
+	}, [enteringFailed]);
 	if (face) {
 		const phaseStyle = { "--face-phase": facePhase(agent?.name || face), ...style } as CSSProperties;
 		return (
@@ -122,7 +138,7 @@ export function Avatar({ agent, expression = "ready", className = "agent-avatar"
 				data-enter={enteringFailed ? "failed" : undefined}
 				style={phaseStyle}
 				onAnimationEnd={(event) => {
-					if (enteringFailed) setEnteringFailed(false);
+					if (enteringFailed && event.animationName === "face-fail-wince") setEnteringFailed(false);
 					onAnimationEnd?.(event);
 				}}
 				{...rest}

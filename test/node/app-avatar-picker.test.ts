@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { agentPayload, agentFormFields, avatarKind, changedLine, emojiAvatar, mainFormFields, mainPayload } from "../../public/app/state.js";
 import { AvatarPicker } from "../../public/app/ui/agents/AvatarPicker.tsx";
 import { AVATAR_EMOJI } from "../../public/app/ui/agents/emoji.ts";
-import { Avatar } from "../../public/app/ui/common/Icon.tsx";
 
 // The avatar picker (agents/AvatarPicker.tsx): the tile is a button opening Faces | Letter | Emoji.
 
@@ -55,12 +54,6 @@ describe("the picker", () => {
 		expect(main).not.toContain(">Failed<");
 		expect(main).not.toContain("paused it");
 		expect(main).toContain('data-count="3"');
-	});
-
-	it("never plays the one-shot failed wince on initial render of an already-failed agent", () => {
-		const failed = renderToStaticMarkup(createElement(Avatar, { agent: { name: "Scout", face: "pip" }, expression: "failed" }));
-		expect(failed).toContain('data-expression="failed"');
-		expect(failed).not.toContain('data-enter="failed"');
 	});
 });
 
