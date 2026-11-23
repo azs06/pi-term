@@ -96,6 +96,17 @@ it("returns a clear error result when no runner is connected", async () => {
 	expect(seen.toolResult?.isError).toBe(true);
 	expect(text(seen.toolResult)).toContain("offline");
 	expect(seen.system).toContain('with an \\"offline\\" error'); // stable text; the tool error carries the state
+	expect(seen.system).not.toContain("shell tools are BSD's"); // no hello, no platform
+});
+
+it("tells the model what differs in a Mac's shell, and only for a Mac", async () => {
+	for (const [name, platform, said] of [["runner-darwin", "darwin", true], ["runner-linux", "linux", false]] as const) {
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		await connectRunner(stub, (call, send) => send({ type: "result", id: call.id, ok: true, value: { exitCode: 0 } }), undefined, { ...HELLO, platform });
+		const seen = scriptBashRun("true");
+		expect((await ask(stub, "run true")).status).toBe("done");
+		expect(seen.system?.includes("The user's computer is a Mac, so its shell tools are BSD's: there is no timeout command (give bash its timeout parameter"), platform).toBe(said);
+	}
 });
 
 it("fails the in-flight call when the runner disconnects mid-command", async () => {
