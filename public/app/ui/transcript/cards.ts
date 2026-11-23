@@ -47,13 +47,18 @@ export function cardRuns(ids: readonly string[], mask: string, pinned?: Readonly
 	return { merged, hidden };
 }
 
-const day = (at: number) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const day = (at: number, year: boolean, locale?: string) =>
+	new Date(at).toLocaleDateString(locale ? [locale] : [], { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
+const clock = (at: number, locale?: string) => new Date(at).toLocaleTimeString(locale ? [locale] : [], { hour: "2-digit", minute: "2-digit" });
 
-/** When a card came, on its right edge: the time alone today, else the day and time ("19 Nov 08:00"). */
-export function cardWhen(at: number | undefined, now = Date.now()): string {
-	if (!at) return "";
-	return new Date(at).toDateString() === new Date(now).toDateString() ? clock(at) : `${day(at)} ${clock(at)}`;
+/**
+ * When a card came, on its right edge: always the day and time ("23 Nov 08:00"), including today so every card shows
+ * its date, and the year too when it is from another year.
+ */
+export function cardWhen(at: number | undefined, now = Date.now(), locale?: string): string {
+	if (typeof at !== "number" || !Number.isFinite(at) || at <= 0) return "";
+	const otherYear = new Date(at).getFullYear() !== new Date(now).getFullYear();
+	return `${day(at, otherYear, locale)} ${clock(at, locale)}`;
 }
 
 /**

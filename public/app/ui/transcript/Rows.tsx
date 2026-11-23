@@ -577,9 +577,9 @@ function cardIcon(item: CardItem | LinkCardItem): string {
 
 /**
  * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line:
- * its mark, its label, the first line of its text and, on the right, when it came (the day too, if not today). A tap
- * shows the rest. `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus
- * there holds off a run forming around it (ChatView.tsx useCardRuns).
+ * its mark, its label, the first line of its text and, on the right, when it came (always with the date). A tap shows
+ * the rest. `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus there
+ * holds off a run forming around it (ChatView.tsx useCardRuns).
  */
 function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: boolean }) {
 	const when = cardWhen(item.at);
@@ -592,7 +592,7 @@ function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: bool
 					{title && <span className="item-label">{title}</span>}
 					<span className="card-peek">{peek(item.text)}</span>
 					{when && item.at && (
-						<time className="card-when" dateTime={new Date(item.at).toISOString()}>
+						<time className="card-when" dateTime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString()}>
 							{when}
 						</time>
 					)}
