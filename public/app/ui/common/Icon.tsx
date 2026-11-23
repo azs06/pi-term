@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, CSSProperties, ReactNode, Ref } from "react";
+import { type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { avatarText, emojiAvatar } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
 import type { DotTone } from "./dots.ts";
@@ -82,7 +82,8 @@ export function IconButton({ label, path, size = 20, className = "", ref, ...res
 /**
  * An agent's tile: the face it wears (faces.ts), in the expression its state gives it (live.ts faceExpression), else
  * its avatar (or its name's first letter) on its colour (app.js paintAvatar). Decorative either way: its name and its
- * state in words beside the dot say who and how it is, and a face never moves.
+ * state in words beside the dot say who and how it is. Faces animate subtly with state (style.css) and stay still
+ * under prefers-reduced-motion.
  */
 /**
  * Whether a tile is a picture (the face it wears, or an emoji on its tile) rather than letters: a picture shows where a
@@ -92,17 +93,46 @@ export function pictureTile(tile: { face?: unknown; avatar?: unknown } | undefin
 	return faceOf(tile) !== undefined || emojiAvatar(tile?.avatar) !== undefined;
 }
 
-export function Avatar({ agent, expression = "ready", className = "agent-avatar", ...rest }: { agent: Tile | undefined; expression?: FaceExpression; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
+/** Deterministic negative animation phase per agent so multiple sidebar faces never blink or pulse in lockstep. */
+function facePhase(seed: string): string {
+	let hash = 0;
+	for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+	return `-${(Math.abs(hash) % 19) * 0.25}s`;
+}
+
+export function Avatar({ agent, expression = "ready", className = "agent-avatar", style, onAnimationEnd, ...rest }: { agent: Tile | undefined; expression?: FaceExpression; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
 	const face = faceOf(agent);
+	// Gate the one-shot failed wince on a real runtime transition into "failed" — never on initial mount or remount.
+	const prevExpression = useRef<FaceExpression>(expression);
+	const [enteringFailed, setEnteringFailed] = useState(false);
+	useEffect(() => {
+		const prev = prevExpression.current;
+		prevExpression.current = expression;
+		if (expression === "failed" && prev !== "failed") setEnteringFailed(true);
+		else if (expression !== "failed") setEnteringFailed(false);
+	}, [expression]);
 	if (face) {
+		const phaseStyle = { "--face-phase": facePhase(agent?.name || face), ...style } as CSSProperties;
 		return (
-			<span className={`${className} agent-face`} aria-hidden="true" data-face={face} data-expression={expression} {...rest}>
+			<span
+				className={`${className} agent-face`}
+				aria-hidden="true"
+				data-face={face}
+				data-expression={expression}
+				data-enter={enteringFailed ? "failed" : undefined}
+				style={phaseStyle}
+				onAnimationEnd={(event) => {
+					if (enteringFailed) setEnteringFailed(false);
+					onAnimationEnd?.(event);
+				}}
+				{...rest}
+			>
 				<FaceArt face={face} expression={expression} />
 			</span>
 		);
 	}
 	return (
-		<span className={className} aria-hidden="true" data-color={agent?.color || undefined} data-emoji={emojiAvatar(agent?.avatar) ? "" : undefined} {...rest}>
+		<span className={className} aria-hidden="true" data-color={agent?.color || undefined} data-emoji={emojiAvatar(agent?.avatar) ? "" : undefined} style={style} onAnimationEnd={onAnimationEnd} {...rest}>
 			{avatarText(agent)}
 		</span>
 	);

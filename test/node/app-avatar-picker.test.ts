@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { agentPayload, agentFormFields, avatarKind, changedLine, emojiAvatar, mainFormFields, mainPayload } from "../../public/app/state.js";
 import { AvatarPicker } from "../../public/app/ui/agents/AvatarPicker.tsx";
 import { AVATAR_EMOJI } from "../../public/app/ui/agents/emoji.ts";
+import { Avatar } from "../../public/app/ui/common/Icon.tsx";
 
 // The avatar picker (agents/AvatarPicker.tsx): the tile is a button opening Faces | Letter | Emoji.
 
@@ -40,12 +41,26 @@ describe("the picker", () => {
 		expect(closed).toContain('aria-expanded="false"');
 	});
 
-	it("leaves the Paused preview out on Main's own page: Main is never paused", () => {
+	it("leaves the Paused and Failed previews out on Main's own page: Main is never paused or scheduled", () => {
 		const agent = renderToStaticMarkup(createElement(AvatarPicker, { tile: { name: "Reader", face: "fox" }, colors: true, open: true, onOpen: () => {}, onPick: () => {} }));
 		expect(agent).toContain(">Paused<");
+		expect(agent).toContain(">Failed<");
+		expect(agent).toContain('data-count="5"');
+		expect(agent).toContain('data-face="ember"');
+		expect(agent).toContain('data-face="kero"');
+		expect(agent).toContain('data-face="cub"');
+		expect(agent).toContain('data-face="shroom"');
 		const main = renderToStaticMarkup(createElement(AvatarPicker, { tile: { name: "Jarvis", face: "fox" }, colors: false, main: true, open: true, onOpen: () => {}, onPick: () => {} }));
 		expect(main).not.toContain(">Paused<");
+		expect(main).not.toContain(">Failed<");
 		expect(main).not.toContain("paused it");
+		expect(main).toContain('data-count="3"');
+	});
+
+	it("never plays the one-shot failed wince on initial render of an already-failed agent", () => {
+		const failed = renderToStaticMarkup(createElement(Avatar, { agent: { name: "Scout", face: "pip" }, expression: "failed" }));
+		expect(failed).toContain('data-expression="failed"');
+		expect(failed).not.toContain('data-enter="failed"');
 	});
 });
 

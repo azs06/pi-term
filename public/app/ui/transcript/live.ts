@@ -90,11 +90,11 @@ export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your 
 export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "stopped" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "stopped", failed: "failed" };
 
 /**
- * Each state's face (common/faces.ts), for an agent that wears one: working looks at its work, waiting on you looks up,
- * paused or over today's limit (the pause bars or the half-filled ring: it can't run now) has its eyes closed. A failed run, or no state at all,
- * looks at you: the red dot and its words say it failed.
+ * Each state's face (common/faces.ts), for an agent that wears one: working looks up-aside in thought, waiting on you
+ * looks straight at you with raised brows, paused or over today's limit (the pause bars or the half-filled ring: it
+ * can't run now) has its eyes closed, and a failed last run shows a mild sheepish expression beside the red dot.
  */
-export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "ready" };
+export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "failed" };
 
 /** The expression for a chat's run (runState), "ready" with none. */
 export function faceExpression(run: RunState | undefined): FaceExpression {

@@ -14255,8 +14255,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 
 /* ==========================================================================================================================
-   Agent faces (ui/common/faces.ts, Avatar in ui/common/Icon.tsx): an agent may wear one of eight illustrated characters
-   instead of its letter tile. Only the tile itself is styled here; where it sits stays its place's.
+   Agent faces (ui/common/faces.ts, Avatar in ui/common/Icon.tsx): an agent may wear one of twelve illustrated characters
+   instead of its letter tile. Only the tile itself and its inner SVG feature motion are styled here; where it sits stays
+   its place's.
    ========================================================================================================================== */
 /* The face is its own tile: drawn on a 64-grid square whose corners are 23% round, at whatever size its place gives. */
 .agent-avatar.agent-face {
@@ -14269,6 +14270,110 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	display: block;
 	width: 100%;
 	height: 100%;
+}
+/*
+ * Subtle per-feature face animations: keep the rounded tile and silhouette anchored while animating semantic SVG groups
+ * (f-eyes, f-top, f-body, f-dot-1, f-dot-2, f-spark, f-z, f-light). Roster thumbnails, @-mentions and historical cards
+ * stay still; compact sidebar rows only animate active states (working, turn, and a one-shot transition into failed);
+ * larger surfaces (chat header, empty chat, page hero, picker preview) also blink gently when ready and breathe asleep.
+ */
+@media (prefers-reduced-motion: no-preference) {
+	:is(.agent-face, .face-state-art) :is(.f-eyes, .f-top, .f-body, .f-mouth, .f-dot-1, .f-dot-2, .f-dot-3, .f-spark, .f-z, .f-light) {
+		transform-box: fill-box;
+		transform-origin: center;
+	}
+
+	/* Working: staggered thought dots / LED loader dots / sparks / spores pulse softly; antenna/visor light glows gently. */
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-1 {
+		animation: face-dot 1.8s ease-in-out var(--face-phase, 0s) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-2 {
+		animation: face-dot 1.8s ease-in-out calc(var(--face-phase, 0s) + 0.3s) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-3 {
+		animation: face-dot 1.8s ease-in-out calc(var(--face-phase, 0s) + 0.6s) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-light {
+		animation: face-glow 2.2s ease-in-out var(--face-phase, 0s) infinite;
+	}
+
+	/* Your turn: gentle attentive perk on ears/antenna/cap + soft spark pulse. */
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-top {
+		animation: face-perk 5.4s ease-in-out var(--face-phase, 0s) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-spark {
+		animation: face-spark 2.6s ease-in-out var(--face-phase, 0s) infinite;
+	}
+
+	/* Failed: one-shot sympathetic wince only on a live transition into failed (gated by Avatar's data-enter). */
+	.agent-face[data-enter="failed"] .f-eyes {
+		animation: face-fail-wince 0.52s ease-out 1;
+	}
+	.agent-face[data-enter="failed"] .f-top {
+		animation: face-fail-dip 0.52s ease-out 1;
+	}
+
+	/* Larger / featured surfaces: occasional ready & turn blink, slow working gaze drift, cozy asleep breath + Z drift. */
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="ready"] .f-eyes {
+		animation: face-blink 7.2s ease-in-out var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="turn"] .f-eyes {
+		animation: face-blink 6.4s ease-in-out var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="working"] .f-eyes {
+		animation: face-think-drift 3.8s ease-in-out var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="asleep"] .f-body {
+		animation: face-breathe 4s ease-in-out var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="asleep"] .f-z {
+		animation: face-z-drift 3.8s ease-in-out var(--face-phase, 0s) infinite;
+	}
+}
+
+@keyframes face-blink {
+	0%, 92%, 100% { transform: scaleY(1); }
+	95.5% { transform: scaleY(0.12); }
+}
+@keyframes face-dot {
+	0%, 100% { transform: translateY(0) scale(1); opacity: 0.95; }
+	50% { transform: translateY(-1.5px) scale(1.12); opacity: 0.55; }
+}
+@keyframes face-glow {
+	0%, 100% { opacity: 1; transform: scale(1); }
+	50% { opacity: 0.72; transform: scale(1.08); }
+}
+@keyframes face-think-drift {
+	0%, 100% { transform: translate(0, 0); }
+	50% { transform: translate(0.9px, -0.7px); }
+}
+@keyframes face-perk {
+	0%, 82%, 100% { transform: translateY(0); }
+	89% { transform: translateY(-1.8px); }
+	95% { transform: translateY(0); }
+}
+@keyframes face-spark {
+	0%, 100% { transform: scale(1); opacity: 1; }
+	50% { transform: scale(0.76); opacity: 0.55; }
+}
+@keyframes face-fail-wince {
+	0% { transform: scaleY(1) translateY(0); }
+	35% { transform: scaleY(0.55) translateY(1.2px); }
+	70% { transform: scaleY(0.92) translateY(0.4px); }
+	100% { transform: scaleY(1) translateY(0); }
+}
+@keyframes face-fail-dip {
+	0% { transform: translateY(0); }
+	40% { transform: translateY(1.8px); }
+	100% { transform: translateY(0); }
+}
+@keyframes face-breathe {
+	0%, 100% { transform: scale(1); }
+	50% { transform: scale(1.018, 0.986); }
+}
+@keyframes face-z-drift {
+	0%, 100% { transform: translate(0, 0); opacity: 0.95; }
+	55% { transform: translate(0.8px, -2px); opacity: 0.45; }
 }
 /*
  * An emoji on its tile: drawn in the system's emoji font, about six tenths of the tile at every size (the sidebar's
@@ -14335,8 +14440,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 /*
  * The avatar picker (agents/AvatarPicker.tsx): the tile beside the name is a button; it opens a popover anchored to it
  * (a bottom sheet on a phone, as the confirm sheet is) with three tabs, Faces, Letter and Emoji. The faces are the
- * eight as buttons, the one worn with an ink ring (never amber: selection is ink), then how it looks in each state on
- * the page's own surface (its dots the page's, 3:1 on it).
+ * twelve as buttons (six across on desktop, four across on phones), the one worn with an ink ring (never amber:
+ * selection is ink), then how it looks in each state on the page's own surface (its dots the page's, 3:1 on it).
  */
 .avatar-anchor {
 	position: relative;
@@ -14431,7 +14536,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 .face-picks {
 	display: grid;
-	grid-template-columns: repeat(8, minmax(0, 1fr));
+	grid-template-columns: repeat(6, minmax(0, 1fr));
 	gap: 8px;
 }
 .face-pick {
@@ -14439,7 +14544,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	place-items: center;
 	aspect-ratio: 1;
 	min-height: 0;
-	padding: 5px;
+	padding: 6px;
 	border: 1px solid var(--edge);
 	border-radius: 13px;
 	background: var(--bg);
@@ -14449,7 +14554,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	border-color: var(--text);
 }
 .face-pick[aria-pressed="true"] {
-	padding: 4px;
+	padding: 5px;
 	border: 2px solid var(--text);
 }
 .face-pick > svg,
@@ -14458,13 +14563,20 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	width: 100%;
 	height: 100%;
 }
+.face-pick > svg {
+	max-width: 56px;
+	max-height: 56px;
+}
 .face-preview {
 	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 8px;
 }
 .face-preview[data-count="3"] {
 	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.face-preview[data-count="4"] {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 /* Each state on the page's surface, in light and in dark, its words in the page's ink. */
 .face-state {
@@ -14479,8 +14591,16 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--text);
 }
 .face-state-art {
+	display: block;
 	width: 44px;
 	height: 44px;
+	border-radius: 23%;
+	overflow: hidden;
+}
+.face-state-copy {
+	display: grid;
+	gap: 3px;
+	min-width: 0;
 }
 .face-state-word {
 	display: flex;
@@ -14523,7 +14643,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.avatar-kinds > button {
 		min-height: 44px;
 	}
-	/* Four to a row, two even rows of the eight. */
+	/* Four to a row, three even rows of the twelve. */
 	.face-picks {
 		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 10px;
@@ -14534,9 +14654,21 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.face-pick[aria-pressed="true"] {
 		padding: 7px;
 	}
+	/* Compact horizontal state rows on phones so five (or three) states never leave an orphan card. */
 	.face-preview,
-	.face-preview[data-count="3"] {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+	.face-preview[data-count="3"],
+	.face-preview[data-count="4"] {
+		grid-template-columns: 1fr;
+	}
+	.face-state {
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: center;
+		gap: 10px;
+		padding: 8px 10px;
+	}
+	.face-state-art {
+		width: 40px;
+		height: 40px;
 	}
 	.avatar-emoji {
 		grid-template-columns: repeat(6, minmax(0, 1fr));

@@ -2189,7 +2189,7 @@ export const AGENT_COLOR_NAMES = { "": "Plain", orange: "Pink", blue: "Blue", gr
  * The faces an agent may wear instead of its letter tile (the server's AGENT_FACES), by id; ui/common/faces.ts draws
  * them. None ("") is the letter tile.
  */
-export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof"];
+export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof", "ember", "kero", "cub", "shroom"];
 
 /** What the tile shows: the avatar chosen, else the name's first letter. */
 export function avatarText(agent) {
