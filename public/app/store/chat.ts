@@ -215,7 +215,7 @@ export function openChat(target: ChatTarget): void {
 		},
 		{ sync: true },
 	);
-	patch("session", { loadedFocus: undefined, epoch: app.getState().session.epoch + 1 });
+	patch("session", { loadedFocus: undefined, partial: false, epoch: app.getState().session.epoch + 1 });
 	pinToBottom();
 	protocol.lastOpen = crypto.randomUUID();
 	protocol.pendingOpen = { type: "open", conversation: id === PENDING_CHAT ? (target as Exclude<ChatTarget, number>) : id === MAIN_CONVERSATION ? "main" : id, requestId: protocol.lastOpen } satisfies Open;

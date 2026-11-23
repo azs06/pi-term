@@ -112,6 +112,8 @@ export type ServerToClient =
 			readonly conversationId: number;
 			readonly snapshot: AgentEvent & { type: "snapshot" };
 			readonly truncated: number;
+			/** Only the newest entries, sent first so the chat draws without waiting on the rest: the whole snapshot follows. */
+			readonly partial?: true;
 			readonly runners: readonly RunnerStatus[];
 			readonly choices: readonly ModelChoice[];
 			/** The integrations this build has (src/plugins/), by id and name, for the chips of an agent that has one. */
@@ -149,6 +151,13 @@ export const CLIENT_SUBPROTOCOL = "pi-term";
 
 /** Snapshots above this are trimmed from the oldest entries; WebSocket frames have a size limit. */
 const MAX_SNAPSHOT_BYTES = 768 * 1024;
+
+/**
+ * A snapshot above this goes in two frames: first its newest entries, up to about this many bytes, then the whole one.
+ * The app draws only a long chat's newest rows (public/app/ui/transcript/tail.ts), and on a phone the whole snapshot (up
+ * to MAX_SNAPSHOT_BYTES) took seconds to come.
+ */
+export const FIRST_SNAPSHOT_BYTES = 64 * 1024;
 
 const context = BACKGROUND_CONTEXT;
 
@@ -191,6 +200,26 @@ function fitSnapshot(snapshot: AgentEvent & { type: "snapshot" }): { snapshot: A
 	while (drop < entries.length - 1 && size > MAX_SNAPSHOT_BYTES) size -= sizes[drop++];
 	entries = entries.slice(drop);
 	return { snapshot: { ...snapshot, entries }, truncated: drop };
+}
+
+/**
+ * The frames a snapshot goes in: itself when small; else its newest entries that fit FIRST_SNAPSHOT_BYTES (at least the
+ * last), marked partial, with how many older entries it leaves out (`left`), then itself. Everything but the entries (the run, the live reply, the tools) is in both.
+ */
+export function snapshotParts(snapshot: AgentEvent & { type: "snapshot" }, limit = FIRST_SNAPSHOT_BYTES): { snapshot: AgentEvent & { type: "snapshot" }; partial: boolean; left: number }[] {
+	const whole = { snapshot, partial: false, left: 0 };
+	if (bytes(snapshot) <= limit) return [whole];
+	const entries = snapshot.entries;
+	let size = bytes({ ...snapshot, entries: [] });
+	let from = entries.length;
+	while (from > 0) {
+		const next = bytes(entries[from - 1]) + 1;
+		if (from < entries.length && size + next > limit) break;
+		size += next;
+		from--;
+	}
+	if (from === 0) return [whole];
+	return [{ snapshot: { ...snapshot, entries: entries.slice(from) }, partial: true, left: from }, whole];
 }
 
 export class ClientHub {
@@ -658,7 +687,9 @@ export class ClientHub {
 			this.onWatched(conversation.id);
 			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
-			send(socket, { type: "snapshot", conversationId, snapshot, truncated, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+			for (const part of snapshotParts(snapshot)) {
+				send(socket, { type: "snapshot", conversationId, snapshot: part.snapshot, truncated: truncated + part.left, ...(part.partial ? { partial: true as const } : {}), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
 			if (this.owesGlobals.delete(socket)) {

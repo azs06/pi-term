@@ -110,3 +110,90 @@ describe("a tapped notification", () => {
 		expect(worker.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/#c/7`);
 	});
 });
+
+describe("the app's code", () => {
+	/** A Cache Storage of one cache, by URL. */
+	function fakeCaches() {
+		const store = new Map<string, Response>();
+		const cache = {
+			match: async (request: Request) => store.get(request.url)?.clone(),
+			put: async (request: Request, response: Response) => void store.set(request.url, response),
+			keys: async () => [...store.keys()].map((url) => new Request(url)),
+			delete: async (request: Request) => store.delete(request.url),
+		};
+		return { store, caches: { open: async () => cache } };
+	}
+
+	function loadFetching(answer: (request: Request) => Response) {
+		const listeners: Record<string, (event: unknown) => void> = {};
+		const { store, caches } = fakeCaches();
+		const fetched: string[] = [];
+		const fetch = async (request: Request) => {
+			fetched.push(request.url);
+			return answer(request);
+		};
+		const self = { location: { origin: ORIGIN }, clients: { claim: async () => {} }, registration: {}, skipWaiting() {}, addEventListener: (type: string, listener: (event: unknown) => void) => (listeners[type] = listener) };
+		runInNewContext(SOURCE, { self, URL, Headers, Response, Request, caches, fetch, Date, setTimeout, clearTimeout });
+		/** A fetch through the worker: its answer, or undefined when the worker leaves it to the network. */
+		const get = async (path: string, method = "GET") => {
+			let answered: Promise<Response> | undefined;
+			const waits: Promise<unknown>[] = [];
+			listeners.fetch({ request: new Request(`${ORIGIN}${path}`, { method }), respondWith: (p: Promise<Response>) => (answered = p), waitUntil: (p: Promise<unknown>) => waits.push(p) });
+			const response = await answered;
+			await Promise.all(waits);
+			return response;
+		};
+		return { get, fetched, store };
+	}
+
+	/** A same-origin answer, as fetch gives one ("basic"). */
+	const basic = (body: string, init: ResponseInit = {}) => {
+		const response = new Response(body, init);
+		Object.defineProperty(response, "type", { value: "basic" });
+		return response;
+	};
+
+	it("keeps a hashed file and reads it from there next time", async () => {
+		vi.useRealTimers();
+		const worker = loadFetching(() => basic("code"));
+		expect(await (await worker.get("/app/main-ABCD1234.js"))?.text()).toBe("code");
+		expect(await (await worker.get("/app/main-ABCD1234.js"))?.text()).toBe("code");
+		expect(worker.fetched).toHaveLength(1);
+		expect(await (await worker.get("/app/chunks/later-WXYZ9876.js"))?.text()).toBe("code");
+		expect(worker.store.size).toBe(2);
+	});
+
+	it("leaves the page, unhashed files, source maps and other methods to the network", async () => {
+		vi.useRealTimers();
+		const worker = loadFetching(() => basic("x"));
+		for (const path of ["/", "/index.html", "/app/main.js", "/app/main-ABCD1234.js.map", "/sw.js", "/whoami", "/files/a-ABCD1234.js"]) expect(await worker.get(path), path).toBeUndefined();
+		expect(await worker.get("/app/main-ABCD1234.js", "HEAD")).toBeUndefined();
+		expect(worker.fetched).toEqual([]);
+	});
+
+	it("never keeps an error or a redirected answer (a login page)", async () => {
+		vi.useRealTimers();
+		let status = 500;
+		const worker = loadFetching(() => basic("no", { status }));
+		expect((await worker.get("/app/main-ABCD1234.js"))?.status).toBe(500);
+		status = 200;
+		const redirected = loadFetching(() => {
+			const response = basic("login");
+			Object.defineProperty(response, "redirected", { value: true });
+			return response;
+		});
+		await redirected.get("/app/main-ABCD1234.js");
+		expect(worker.store.size).toBe(0);
+		expect(redirected.store.size).toBe(0);
+	});
+
+	it("drops a replaced build's files not asked for in a month, when a new one is fetched", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const worker = loadFetching(() => basic("code"));
+		vi.setSystemTime(new Date("2026-01-01"));
+		await worker.get("/app/main-OLD00001.js");
+		vi.setSystemTime(new Date("2026-02-15"));
+		await worker.get("/app/main-NEW00002.js");
+		expect([...worker.store.keys()]).toEqual([`${ORIGIN}/app/main-NEW00002.js`]);
+	});
+});

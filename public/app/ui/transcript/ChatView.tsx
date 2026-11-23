@@ -79,12 +79,13 @@ export function ChatView() {
 /**
  * Whether the chat shown is still on its way: its snapshot not in yet (a chat with nothing yet asked of the server, a
  * new chat, has none to wait for). "first" while nothing of it is drawn, a chat not seen before on this page; "stale"
- * while it is drawn as it was last seen here (store/seen.ts), the server's own copy still to come. Not while the token
- * is asked for: nothing comes until it is entered.
+ * while it is drawn as it was last seen here (store/seen.ts), or from its newest entries only (a partial snapshot), the
+ * whole of the server's copy still to come. Not while the token is asked for: nothing comes until it is entered.
  */
 export function useChatLoading(): "first" | "stale" | undefined {
 	return useApp((s) => {
-		if (s.conv.focusId === PENDING_CHAT || s.session.loadedFocus === s.conv.focusId || s.session.tokenAsk) return undefined;
+		if (s.conv.focusId === PENDING_CHAT || s.session.tokenAsk) return undefined;
+		if (s.session.loadedFocus === s.conv.focusId) return s.session.partial ? "stale" : undefined;
 		return s.conv.hasItems ? "stale" : "first";
 	});
 }
@@ -258,15 +259,17 @@ function useOpenCards(epoch: number): { ref: RefObject<HTMLOListElement | null>;
 }
 
 /**
- * `stale`: the rows are the chat as last seen here (store/seen.ts), not yet the server's. What is drawn is decided again
- * once its snapshot comes: a short chat kept may have grown long since, and drawn whole it would be the slow open
- * tail.ts is there to spare.
+ * `stale`: the rows are the chat as last seen here (store/seen.ts), or its newest entries only (a partial snapshot), not
+ * yet the whole of the server's. What is drawn is decided again once that comes: a short chat kept, or a partial
+ * snapshot's few rows, may be a long chat's, and drawn whole it would be the slow open tail.ts is there to spare.
  */
 function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>, stale: boolean) {
 	const kept = useRef<{ epoch: number; anchor: string | null | undefined; stale: boolean }>({ epoch, anchor: undefined, stale });
 	const [, redraw] = useState(0);
 	// Another chat, or the one shown now as the server has it after being drawn from what was kept: decided afresh.
 	if (kept.current.epoch !== epoch || (kept.current.stale && !stale)) kept.current = { epoch, anchor: undefined, stale };
+	// A partial snapshot after a chat opened blank: its rows are decided on for now, and again once the whole comes.
+	else if (stale) kept.current.stale = true;
 	// Nothing to decide on before its rows come (the snapshot).
 	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, kept.current.anchor);
 	kept.current.anchor = anchor;

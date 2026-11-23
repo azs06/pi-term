@@ -1,7 +1,66 @@
-/* pi-term's service worker: shows the notifications the agent pushes (src/push/), and a tap opens the app. No caching. */
+/*
+ * pi-term's service worker: shows the notifications the agent pushes (src/push/), and a tap opens the app. It also keeps
+ * the app's code: the files named by their content's hash (/app/…-<HASH>.js|css, scripts/build.ts), which never change
+ * at a name, so a start reads them from here, not the network (a phone's home-screen app loses its HTTP cache often).
+ * The page itself (index.html, which names them) and everything else always come from the network.
+ */
+
+/** Where the app's hashed files are kept. */
+const CODE_CACHE = "pi-term-code-v1";
+/** A build's file not asked for in this long is from a build since replaced: it goes, the next time a file is fetched. */
+const CODE_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+/** The same names src/app-shell.ts caches for good. Source maps are left to the browser. */
+const HASHED = /^\/app\/(?:chunks\/)?[^/]+-[A-Z0-9]{8}\.(?:js|css)$/;
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+self.addEventListener("fetch", (event) => {
+	const request = event.request;
+	if (request.method !== "GET") return;
+	const url = new URL(request.url);
+	if (url.origin !== self.location.origin || !HASHED.test(url.pathname)) return;
+	event.respondWith(codeFile(request, event));
+});
+
+/** A hashed file: kept, else fetched and kept (only a good, whole answer; never a login page or an error). */
+async function codeFile(request, event) {
+	const cache = await caches.open(CODE_CACHE);
+	const kept = await cache.match(request);
+	if (kept) {
+		event.waitUntil(touch(cache, request, kept));
+		return kept;
+	}
+	const response = await fetch(request);
+	if (response.ok && response.type === "basic" && !response.redirected) {
+		event.waitUntil(cache.put(request, stamped(response.clone())).then(() => sweep(cache)));
+	}
+	return response;
+}
+
+/** A copy of an answer with when it was last asked for, which sweep reads. */
+function stamped(response, at = Date.now()) {
+	const headers = new Headers(response.headers);
+	headers.set("x-pi-term-used", String(at));
+	return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** Asked for again: its stamp moved on, at most once a day (each move rewrites the file in the cache). */
+async function touch(cache, request, kept) {
+	const used = Number(kept.headers.get("x-pi-term-used") ?? 0);
+	if (Date.now() - used < 24 * 60 * 60 * 1000) return;
+	await cache.put(request, stamped(kept.clone()));
+}
+
+/** Files of builds since replaced: not asked for in CODE_KEPT_MS. */
+async function sweep(cache) {
+	const now = Date.now();
+	for (const request of await cache.keys()) {
+		const kept = await cache.match(request);
+		const used = Number(kept?.headers.get("x-pi-term-used") ?? 0);
+		if (now - used > CODE_KEPT_MS) await cache.delete(request);
+	}
+}
 
 self.addEventListener("push", (event) => {
 	let message = {};

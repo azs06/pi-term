@@ -217,7 +217,7 @@ function onFrame(message: Frame): void {
 	receive(message, { sync: loaded });
 	if (loaded) {
 		snapshotCame();
-		patch("session", { loadedFocus: current().focusId });
+		patch("session", { loadedFocus: current().focusId, partial: message.partial === true });
 	}
 	// The chats as the server lists them now: drafts kept for ones deleted since go.
 	if (message.type === "summaries") pruneDrafts();
