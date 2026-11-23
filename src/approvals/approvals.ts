@@ -1088,13 +1088,15 @@ export class Approvals {
 			return undefined;
 		}
 		const parked = this.deps.parks?.(conversationId) === true;
+		// The whole call is held: a command's steps before the one that asked (`git commit && git push`) didn't run either.
+		const none = "Nothing in this call ran, not even a command's steps before the one that asked.";
 		return {
 			block:
 				answer === "denied"
-					? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
+					? `The user denied this (${outward.what.toLowerCase()}). ${none} Don't try it another way; ask them what they want instead.`
 					: parked
-						? `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run yet (${outward.what.toLowerCase()}). It still waits in the app: if they approve it later, you'll be told to run it then, on the same machine. ${this.deps.parkedNote?.(runnerId) ?? ""}Then say so and stop; don't retry it.`
-						: `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
+						? `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run yet (${outward.what.toLowerCase()}). ${none} It still waits in the app: if they approve it later, you'll be told to run it then, on the same machine. ${this.deps.parkedNote?.(runnerId) ?? ""}Then say so and stop; don't retry it.`
+						: `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run (${outward.what.toLowerCase()}). ${none} Tell them it's waiting for their OK.`,
 		};
 	}
 
