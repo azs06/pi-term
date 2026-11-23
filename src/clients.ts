@@ -121,7 +121,15 @@ export type ServerToClient =
 	  }
 	| { readonly type: "events"; readonly conversationId: number; readonly events: readonly AgentEvent[] }
 	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[]; readonly choices: readonly ModelChoice[] }
-	| { readonly type: "ack"; readonly conversationId: number; readonly requestId?: string; readonly submissionId?: number }
+	| {
+			readonly type: "ack";
+			readonly conversationId: number;
+			readonly requestId?: string;
+			readonly submissionId?: number;
+			/** A submit's status as acked, and its entry once placed: the app settles its own copy of the message by them. */
+			readonly status?: string;
+			readonly entry?: number;
+	  }
 	/** `attach`: the conversation the socket couldn't be sent (its snapshot won't come; the app offers to try again). */
 	| { readonly type: "error"; readonly requestId?: string; readonly message: string; readonly attach?: number }
 	/** Something the user should know that is not an error of theirs, e.g. a notes sync conflict. */
@@ -495,7 +503,10 @@ export class ClientHub {
 				}
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
 				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId);
-				return send(socket, { type: "ack", conversationId, requestId, submissionId: submission.id as unknown as number });
+				// What became of it, read now: a replayed submit the server already had gets no events to say so.
+				const record = await submission.status(context).catch(() => undefined);
+				const placed = record?.entry === undefined ? {} : { entry: record.entry as unknown as number };
+				return send(socket, { type: "ack", conversationId, requestId, submissionId: submission.id as unknown as number, ...(record && { status: record.status }), ...placed });
 			}
 			if (message.type === "react") {
 				// Outside the main chat no memory logs a reaction for the model, so the entry carries its own line.

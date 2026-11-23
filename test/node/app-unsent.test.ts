@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { app, newDraft, patch } from "../../public/app/store/app.ts";
 import { publishOutbox, send } from "../../public/app/store/connection.ts";
-import { commit, resetBridge } from "../../public/app/store/conversation.ts";
+import { commit, current, resetBridge } from "../../public/app/store/conversation.ts";
 import { releaseHeld } from "../../public/app/store/chat.ts";
 import { PENDING_CHAT, protocol } from "../../public/app/store/protocol.ts";
 import type { Draft } from "../../public/app/store/types.ts";
@@ -238,6 +238,8 @@ it("keeps a message until its ack, and replays it after a reload with the same r
 	expect(app.getState().session.unsent).toBe(1);
 	expect(app.getState().composer.draft.text).toBe("");
 	expect(app.getState().ui.toast).toBeUndefined();
+	// Shown in the chat again until the server places it.
+	expect(current().sending).toEqual([{ requestId, conversationId: 1, text: "while offline", images: [] }]);
 
 	// The ack (store/connection.ts onFrame): out of the outbox, off the device.
 	protocol.outbox.delete(requestId!);
@@ -327,10 +329,14 @@ it("never writes a message sent to a temporary chat on its `opened`, before trac
 	patch("composer", { draft: draftOf({ text: "private, typed at once" }) });
 	submit(false);
 	expect(protocol.heldForChat.get("temp-open")).toHaveLength(1);
+	// Nothing to show while the chat isn't made: no id to name it by.
+	expect(current().sending).toEqual([]);
 	keepUnsent();
 	releaseHeld({ type: "opened", kind: "temp", conversationId: 42, requestId: "temp-open" });
 	expect(protocol.outbox.size).toBe(1);
 	expect([...protocol.outbox.values()][0]?.conversationId).toBe(42);
+	// Shown in the new chat as it is sent there.
+	expect(current().sending).toEqual([expect.objectContaining({ conversationId: 42, text: "private, typed at once" })]);
 	// Not even for a moment: nothing of it was ever set.
 	expect(storage.writes.filter((k) => k.startsWith(OUTBOX_PREFIX))).toEqual([]);
 	expect(storage.writes.some((k) => storage.getItem(k)?.includes("private"))).toBe(false);

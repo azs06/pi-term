@@ -3,14 +3,14 @@
  * draft from the store when it runs (a file uploading lands in the draft it was added to, by key), and the + button
  * and the file pickers through refs the components set.
  */
-import { mainLabel, sizeLabel, tagLine } from "../../state.js";
 import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { focusComposer } from "../../lib/focus.ts";
 import { toast } from "../../lib/toast.ts";
 import { app, pinToBottom } from "../../store/app.ts";
+import { addSending, mainLabel, sizeLabel, tagLine } from "../../state.js";
 import { addToDraft, draftByKey, dropNoteFrom, replaceDraft, setDraftText } from "../../store/chat.ts";
 import { send } from "../../store/connection.ts";
-import { current, notify } from "../../store/conversation.ts";
+import { commit, current, notify } from "../../store/conversation.ts";
 import { authHeaders } from "../../store/queries.ts";
 import type { Attachment, Draft, Mention, Photo } from "../../store/types.ts";
 import { keptMentions } from "./mentions.ts";
@@ -72,7 +72,13 @@ export function submit(steer: boolean): void {
 	// Tags whose "@name" is still in the text; the agents among them get it in their own chats too.
 	const mentions = keptMentions(typed, draft.mentions);
 	const agents = mentions.flatMap((m) => (m.kind === "agent" ? [m.id] : []));
-	send({ type: "submit", text: submitText(typed, draft.attachments, mentions), steer, requestId: crypto.randomUUID(), ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
+	const text = submitText(typed, draft.attachments, mentions);
+	const requestId = crypto.randomUUID();
+	const sent = send({ type: "submit", text, steer, requestId, ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
+	// In the chat at once, not after the round trip to the agent. One held for a new chat not made yet isn't shown.
+	const conversationId = sent?.conversationId;
+	const photos = draft.photos.map((p) => p.url);
+	if (conversationId !== undefined) commit((s) => addSending(s, { requestId, conversationId, text }, photos));
 	replaceDraft({ text: "", photos: [], attachments: [], mentions: [] });
 	pinToBottom();
 }
