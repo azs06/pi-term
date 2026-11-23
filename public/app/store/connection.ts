@@ -242,7 +242,11 @@ function onFrame(message: Frame): void {
 	const kept = keepAnswer(protocol.keeping, message);
 	if (kept !== undefined) return keepAnswered(kept, message);
 	// The chat shown couldn't be sent: no snapshot is coming, so the loaders give way to a line offering to try again.
-	if (message.type === "error" && typeof message.attach === "number" && message.attach === current().focusId) patch("session", { attachFailed: message.attach });
+	// Said on the chat's own line (ChatView Failed), not again in the notices: the server's words go to the console.
+	if (message.type === "error" && typeof message.attach === "number" && message.attach === current().focusId) {
+		console.warn(`PiTerm: ${message.message ?? "could not attach"}`);
+		return patch("session", { attachFailed: message.attach });
+	}
 	// A model the server refused (an agent's is checked first): the picker goes back to the one the chat has.
 	if (message.type === "error") patch("session", { pickerReset: app.getState().session.pickerReset + 1 });
 	if (message.type === "error" && message.requestId) {

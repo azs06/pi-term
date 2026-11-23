@@ -136,13 +136,17 @@ function Skeleton() {
 function Failed() {
 	const failed = useChatFailed();
 	if (!failed) return null;
+	// The app's one error line (common/Guard.tsx): a box with the words and its ghost buttons.
 	return (
-		<section className="chat-failed">
+		<div className="guard chat-failed" role="alert">
 			<p>This chat couldn't be loaded.</p>
-			<button type="button" className="starter" onClick={retryChat}>
+			<button type="button" className="ghost" onClick={retryChat}>
 				Try again
 			</button>
-		</section>
+			<button type="button" className="ghost" onClick={() => location.reload()}>
+				Reload
+			</button>
+		</div>
 	);
 }
 
