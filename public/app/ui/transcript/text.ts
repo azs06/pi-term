@@ -19,3 +19,22 @@ export function peek(text: string): string {
 		.replace(/[*_`]+/g, "")
 		.trim();
 }
+
+/** An error at most this long, on one line, is shown whole: folding it would hide no more than its own head. */
+export const ERROR_WHOLE_MAX = 90;
+/** A head longer than this says too much for the one line it stands on. */
+const ERROR_HEAD_MAX = 60;
+
+/**
+ * A failed reply's error, for its row (Rows.tsx ErrorRow): the clause it starts with, for the one line its fold shows
+ * ("Provider is not configured", of "Provider is not configured: deepseek (also tried: …)"), with the whole of it
+ * inside. None when it is short enough to show whole, or has no head of a fitting length to stand for it: the row then
+ * shows it all, under its label.
+ */
+export function errorHead(text: string): string | undefined {
+	const whole = text.trim();
+	if (whole.length <= ERROR_WHOLE_MAX && !whole.includes("\n")) return undefined;
+	const head = (whole.split(/:\s|\s\(|\n|\.\s/)[0] ?? "").trim().replace(/[.:;,]+$/, "");
+	if (head.length < 4 || head.length > ERROR_HEAD_MAX || head === whole) return undefined;
+	return head;
+}

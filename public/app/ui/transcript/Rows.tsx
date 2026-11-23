@@ -24,7 +24,7 @@ import type {
 	TranscriptItem,
 	UserItem,
 } from "../../store/types.ts";
-import { Avatar, Icon, IconButton } from "../common/Icon.tsx";
+import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
 import { ASKED_ICON, BELL_ICON as BELL, GITHUB_ICON, LINK_ICON, NOTE_ICON, REFRESH_ICON, REPEAT_ICON as REPEAT } from "../common/icons.ts";
 import { cardWhen, runDigest } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
@@ -32,7 +32,7 @@ import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
 import { failureReason, groupLabel, shellCursor, summaryParts, TOOL_STATE_WORDS, type ToolState, toolState, traceSummary, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
-import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
+import { CHECK, CHEVRON_RIGHT, COPY, EDIT, errorHead, peek, SMILE_PLUS } from "./text.ts";
 
 /**
  * One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). `trace`: on a
@@ -658,10 +658,36 @@ function CardBody({ item }: { item: CardItem | LinkCardItem }) {
 	);
 }
 
+/**
+ * A reply that failed: the failed status dot and "Couldn't reply", never the whole error in red. A long error folds to
+ * its first clause on one line, as a finished run of tools does (Trace), the whole inside; a short one, or one with no
+ * clause to stand for it (text.ts errorHead), shows whole under the label.
+ */
 function ErrorRow({ item }: { item: ErrorItem }) {
+	const text = item.text.trim();
+	const head = errorHead(text);
+	const label = (
+		<>
+			<StatusDot tone="failed" />
+			<span className="error-label">Couldn't reply</span>
+		</>
+	);
 	return (
 		<li className="item error">
-			<div className="body">{item.text}</div>
+			{head ? (
+				<details className="trace-fold error-fold">
+					<summary>
+						{label}
+						<span className="error-head">· {head}</span>
+					</summary>
+					<div className="error-text">{text}</div>
+				</details>
+			) : (
+				<>
+					<div className="error-line">{label}</div>
+					<div className="error-text">{text}</div>
+				</>
+			)}
 		</li>
 	);
 }

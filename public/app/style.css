@@ -5283,9 +5283,37 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	background: var(--rule);
 }
 
-.item.error .body {
+/* A failed reply (Rows.tsx ErrorRow): red only in the failed dot. The label in ink, the error itself muted; a long one
+   folds to its first clause like a finished run of tools (.trace-fold), the whole on a rail inside. */
+.error-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+}
+.error-label {
+	font: var(--type-label);
+	color: var(--text);
+}
+.error-fold > summary {
+	gap: 8px;
+}
+.error-fold > summary > .error-head {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.error-text {
 	font: var(--type-code);
-	color: var(--danger);
+	color: var(--muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.error-fold > .error-text {
+	margin: 4px 0 8px 2px;
+	padding: 2px 0 2px 14px;
+	border-left: 2px solid var(--rule);
 }
 
 /* A scheduled job's report: pi-term speaking on its own, set off with a rule in the live color. */
