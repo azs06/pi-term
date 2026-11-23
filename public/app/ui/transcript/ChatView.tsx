@@ -105,7 +105,7 @@ const SKELETON: readonly (number | readonly number[])[] = [62, [92, 84, 58], 44,
 
 /**
  * A chat opened for the first time on this page, until its snapshot comes: placeholder rows shaped like the
- * transcript's (your bubbles on the right, replies' lines on the left), shimmering, so the wait reads as loading, not
+ * transcript's (your bubbles on the right, replies' lines on the left), in grey and still, so the wait reads as loading, not
  * as an empty chat. It fades in after a moment (style.css), so a quick answer draws no flash of it. Offline, a line under
  * it says what it waits for, after a moment more. Hidden from screen readers, whom ChatAnnounce tells instead.
  */
