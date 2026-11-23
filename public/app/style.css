@@ -12733,10 +12733,6 @@ body[data-thread] .bar-agent-next {
 	font: 500 13px/1.45 var(--body);
 	color: var(--ink-2);
 }
-.item.brief > details.card > .body {
-	padding-left: 22px;
-	color: var(--ink-2);
-}
 
 /* Open: the text lines up with the label, at the size of a card, with the gaps between its blocks closed up. */
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > .body {
@@ -12747,7 +12743,12 @@ body[data-thread] .bar-agent-next {
 	font-size: 14px;
 	line-height: 1.55;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body :is(p, ul, ol, blockquote, table) {
+.item.brief > details.card > .body {
+	padding-left: 22px;
+	color: var(--ink-2);
+}
+/* Only the body's own blocks, at no more weight than .body p: lists and quotes inside keep their own gaps. */
+:where(.item:is(.job, .brief, .capture, .ticker, .github, .plugin)) .body > :is(p, ul, ol, blockquote, table) {
 	margin: 0.6em 0;
 }
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body > :first-child {
@@ -12781,15 +12782,24 @@ body[data-thread] .bar-agent-next {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	overflow-wrap: normal;
-	/* A fixed cap, not 100%: a percentage would let the chip's full length widen the chat on a phone. */
-	max-width: 34ch;
+	/* 34ch, or less on a narrow phone. Not a percentage: one counts as no cap when the chat's width is worked out, so a
+	   long address would widen the chat past the screen. */
+	max-width: min(34ch, 62vw);
 	font-size: 11.5px;
+	/* The arrow sits in its own padding, so a cut-short address never clips it. */
+	position: relative;
+	padding-right: 20px;
 }
-.card-text {
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a.bare-link::after {
+	position: absolute;
+	right: 6px;
+	top: 0;
+}
+.body > .card-text {
 	margin: 0;
 }
 /* A card's one link (GitHub's page, an integration's) as a small button under its words. */
-.card-actions {
+.body > .card-actions {
 	margin: 12px 0 0;
 }
 .body a.card-action {
@@ -12846,6 +12856,10 @@ body[data-thread] .bar-agent-next {
 	align-items: center;
 	gap: 8px;
 }
+.card-run-head > .card-icon {
+	flex: none;
+	color: var(--muted);
+}
 .card-run-head::after {
 	content: "›";
 	flex: none;
@@ -12854,7 +12868,11 @@ body[data-thread] .bar-agent-next {
 	color: var(--muted);
 	transition: transform 0.15s;
 }
-.card-run-fold[open] .card-run-head::after {
+.card-run-fold[open] .card-run-head > .card-icon {
+	flex: none;
+	color: var(--muted);
+}
+.card-run-head::after {
 	transform: rotate(90deg);
 }
 .card-run-title {

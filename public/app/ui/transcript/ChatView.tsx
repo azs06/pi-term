@@ -12,7 +12,7 @@ import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
-import { cardRuns, reportMask } from "./cards.ts";
+import { cardRuns, reportMask, RUN_MIN } from "./cards.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, tailOf } from "./tail.ts";
 
@@ -147,8 +147,8 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
  * One fold per stretch of scheduled job reports that came one after another (cards.ts cardRuns): its first row draws
  * the run, holding them all, and the later rows aren't drawn. The store is read as one character a row (cards.ts
  * reportMask), so a reply streaming in neither re-renders nor re-works anything here. A stretch with a report the reader
- * has open or is in (`focusedRow`, `open`) waits to fold until they leave it, and a run whose first row is above the
- * rows drawn (tail.ts) keeps its rows as they are.
+ * has open or is in (`focusedRow`, `open`) waits to fold until they leave it. Of a run reaching above the rows drawn
+ * (tail.ts), the part drawn folds, if it is long enough.
  */
 function useCardRuns(shown: readonly string[], focusedRow: string | undefined, open: ReadonlySet<string>): { merged: Map<string, string>; hidden: Set<string> } {
 	const all = useTranscriptIds();
@@ -160,10 +160,12 @@ function useCardRuns(shown: readonly string[], focusedRow: string | undefined, o
 		const visible = new Set(shown);
 		const merged = new Map<string, string>();
 		const hidden = new Set<string>();
+		// A run reaching above the rows drawn (tail.ts) folds the part that is drawn, held by its first drawn row.
 		for (const run of runs.merged.values()) {
-			if (!visible.has(run[0] as string)) continue;
-			merged.set(run[0] as string, run.join(" "));
-			for (const id of run.slice(1)) hidden.add(id);
+			const drawn = run.filter((id) => visible.has(id));
+			if (drawn.length < RUN_MIN) continue;
+			merged.set(drawn[0] as string, drawn.join(" "));
+			for (const id of drawn.slice(1)) hidden.add(id);
 		}
 		return { merged, hidden };
 	}, [all, mask, shown, focusedRow, open]);
