@@ -122,9 +122,14 @@ describe("scheduled jobs", () => {
 				proposal = JSON.stringify((context.messages as { role: string; content: unknown }[]).findLast((m) => m.role === "toolResult")?.content);
 				return fauxAssistantMessage("Send the code to confirm.");
 			},
-			fauxAssistantMessage("Scheduled."),
+			fauxAssistantMessage([fauxToolCall("schedule", { action: "list" })], { stopReason: "toolUse" }),
+			(context) => {
+				listed = JSON.stringify((context.messages as { role: string; content: unknown }[]).findLast((m) => m.role === "toolResult")?.content);
+				return fauxAssistantMessage("It still waits for you.");
+			},
 			fauxAssistantMessage("Scheduled."),
 		]);
+		let listed = "";
 		const asked = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text: "watch the status page" }) });
 		await call(stub, `/wait?submission=${asked.body.submissionId}`);
 		const code = proposal.match(/confirm schedule ([a-z0-9]{6})/)?.[1];
@@ -134,6 +139,10 @@ describe("scheduled jobs", () => {
 		const wrong = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text: "confirm schedule zzzzzz" }) });
 		await call(stub, `/wait?submission=${wrong.body.submissionId}`);
 		expect((await call(stub, "/jobs")).body.jobs).toHaveLength(0);
+		// The proposal still waits, and list says so with its code: the agent doesn't take it for lapsed and propose again.
+		expect(listed).toContain("No scheduled jobs.");
+		expect(listed).toContain(`proposing it again makes a second one):\\n${code}: \\"Status page\\"`);
+		expect(listed).toContain("can be confirmed until");
 
 		const confirmed = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text: `confirm schedule ${code}` }) });
 		await call(stub, `/wait?submission=${confirmed.body.submissionId}`);
