@@ -57,6 +57,7 @@ export type ReportItem = Base & {
 	sources: { source: string; title: string; figure?: string; url: string }[];
 	chat?: number;
 	tile?: Tile;
+	at?: number;
 };
 export type AgentMessageItem = Base & { kind: "agent-message"; name: string; agentId: string; text: string; chat?: number; tile?: Tile };
 export type CardItem = Base & { kind: "job" | "ticker" | "capture" | "brief"; title?: string; text: string; at?: number };
