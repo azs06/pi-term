@@ -51,7 +51,8 @@
 			opacity: 0;
 			animation: boot-in 0.2s ease-out 0.15s forwards;
 		}
-		/* Still here long after (the app's code didn't load): a way to try again, as a plain link (no script). */
+		/* Still here long after (the app's code didn't load): a way to try again. Shown by the inline script below, not by
+		   an animation, which reduced motion turns off; hidden till then, so the link can't be reached by keyboard. */
 		.boot-stuck {
 			position: absolute;
 			bottom: calc(48px + env(safe-area-inset-bottom));
@@ -61,8 +62,12 @@
 			text-align: center;
 			font: 14px/1.4 system-ui, sans-serif;
 			color: var(--boot-muted);
+			visibility: hidden;
 			opacity: 0;
-			animation: boot-in 0.3s ease-out 12s forwards;
+		}
+		.boot[data-stuck] .boot-stuck {
+			visibility: visible;
+			animation: boot-in 0.3s ease-out forwards;
 		}
 		.boot-stuck a {
 			color: var(--boot-ink);
@@ -128,7 +133,8 @@
 		@media (prefers-reduced-motion: reduce) {
 			/* The app's stylesheet stops every animation under reduced motion, these fade-ins too: shown as they would end. */
 			.boot > svg,
-			.boot > .boot-track {
+			.boot > .boot-track,
+			.boot[data-stuck] .boot-stuck {
 				opacity: 1;
 			}
 			.boot-track::after {
@@ -142,8 +148,9 @@
 	<script type="module" src="/app/main.js"></script>
 </head>
 <body data-tab="agent">
-	<!-- The docked sidebar's remembered state and the chosen theme, set before the first paint so neither flickers; and
-	     the fonts switched on once loaded. Inline, so allowed by its hash: after changing it, update
+	<!-- The docked sidebar's remembered state and the chosen theme, set before the first paint so neither flickers; the
+	     fonts switched on once loaded; and the splash's way to try again, if it is still up long after (its Reload reloads
+	     this address, so the chat it names opens again). Inline, so allowed by its hash: after changing it, update
 	     SHELL_SCRIPT_HASHES in src/app-shell.ts (the build refuses a page whose inline script isn't listed there). -->
 	<script>
 		{
@@ -158,6 +165,15 @@
 		try {
 			if (matchMedia("(min-width: 960px)").matches && localStorage.getItem("pi-term.sidebar") !== "closed") document.body.dataset.sidebar = "open";
 		} catch {}
+		setTimeout(() => {
+			const boot = document.querySelector(".boot");
+			if (!boot) return;
+			boot.dataset.stuck = "";
+			boot.querySelector("a")?.addEventListener("click", (event) => {
+				event.preventDefault();
+				location.reload();
+			});
+		}, 12000);
 	</script>
 	<!-- Shown until the app's code has loaded and run: React clears the body's other children as it first draws into it
 	     (scripts and styles stay), so the splash goes by itself. -->

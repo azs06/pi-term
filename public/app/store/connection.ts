@@ -62,11 +62,7 @@ export async function start({ early = false } = {}): Promise<void> {
 	const who = await checkWho(chain);
 	// A start since (a token entered meanwhile) took over: this one's answer is about a token no longer used.
 	if (who === "stale") return;
-	if (who === "refused") {
-		halted = true;
-		socket?.close();
-		return patch("session", { tokenAsk: { refused: Boolean(token()) } });
-	}
+	if (who === "refused") return refuse();
 	if (who === "offline") {
 		// The socket retries on its own (its close handler); only the check is asked again.
 		if (early) rechecking = setTimeout(() => void recheck(chain), 3000);
@@ -76,6 +72,17 @@ export async function start({ early = false } = {}): Promise<void> {
 	if (!early) connect();
 }
 
+/**
+ * The token refused: no socket and no retry (the one the socket's close queued included) until another is entered
+ * (submitToken starts again).
+ */
+function refuse(): void {
+	halted = true;
+	clearTimeout(reconnecting);
+	socket?.close();
+	patch("session", { tokenAsk: { refused: Boolean(token()) } });
+}
+
 /** The check again after it failed offline at load, the socket already trying on its own. */
 async function recheck(chain: number): Promise<void> {
 	if (halted || chain !== checks) return;
@@ -83,11 +90,7 @@ async function recheck(chain: number): Promise<void> {
 	// A start since took over the checking.
 	if (who === "stale") return;
 	if (who === "offline") rechecking = setTimeout(() => void recheck(chain), 3000);
-	else if (who === "refused") {
-		halted = true;
-		socket?.close();
-		patch("session", { tokenAsk: { refused: Boolean(token()) } });
-	}
+	else if (who === "refused") refuse();
 }
 
 /**
@@ -137,7 +140,16 @@ function connect(): void {
 	const focus = inUrl > MAIN_CONVERSATION ? `&c=${inUrl}` : "";
 	const url = `${location.origin.replace(/^http/, "ws")}/client?parts=1${focus}`;
 	const bearer = token();
-	const ws = new WebSocket(url, bearer ? ["pi-term", `bearer.${bearer}`] : ["pi-term"]);
+	let ws: WebSocket;
+	try {
+		ws = new WebSocket(url, bearer ? ["pi-term", `bearer.${bearer}`] : ["pi-term"]);
+	} catch {
+		// The token isn't one a subprotocol can carry (a space, say: "Bearer abc" pasted whole), so no socket can open
+		// with it, and the same one is read again on reload: asked for another.
+		socket = undefined;
+		refuse();
+		return;
+	}
 	socket = ws;
 	ws.addEventListener("open", () => {
 		// One another has taken the place of since (a new token entered while it opened): closed, and nothing of it kept.
@@ -175,7 +187,10 @@ function connect(): void {
 		// A refused token waits for another (submitToken starts again).
 		if (halted) return;
 		const retry = !wasConnected && backoff >= 4000 ? start : connect;
-		reconnecting = setTimeout(retry, backoff);
+		// Refused meanwhile, the try doesn't happen: `start` would clear `halted` without a token entered.
+		reconnecting = setTimeout(() => {
+			if (!halted) void retry();
+		}, backoff);
 		backoff = Math.min(backoff * 2, 15000);
 	});
 }

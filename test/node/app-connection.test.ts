@@ -13,7 +13,12 @@ class FakeSocket {
 	readyState = FakeSocket.CONNECTING;
 	closed = false;
 	private listeners: Record<string, (() => void)[]> = {};
-	constructor(readonly url: string) {
+	constructor(
+		readonly url: string,
+		protocols: string[] = [],
+	) {
+		// As browsers do: a subprotocol must be a token, with no space in it.
+		if (protocols.some((p) => /\s/.test(p))) throw new SyntaxError("invalid subprotocol");
 		FakeSocket.made.push(this);
 	}
 	addEventListener(type: string, listener: () => void) {
@@ -50,11 +55,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 let reload: ReturnType<typeof vi.fn>;
 
+let items: Map<string, string>;
+
 beforeEach(() => {
+	vi.useRealTimers();
 	vi.resetModules();
 	FakeSocket.made = [];
 	reload = vi.fn();
-	const items = new Map<string, string>();
+	items = new Map<string, string>();
 	vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) });
 	vi.stubGlobal("location", { origin: "https://pi.example", hash: "", reload });
 	vi.stubGlobal("navigator", { onLine: true });
@@ -124,4 +132,42 @@ it("doesn't reload for an overtaken check's sign-in redirect, nor keep its addre
 	await settle();
 	expect(reload).not.toHaveBeenCalled();
 	expect(app.getState().session.appsUrl).toBe("https://apps.new");
+});
+
+it("asks for another token when the saved one can't open a socket (a space in it), instead of waiting on nothing", async () => {
+	items.set("pi-term.token", "Bearer abc");
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	const { start } = await import("../../public/app/store/connection.ts");
+	const { app } = await import("../../public/app/store/app.ts");
+	void start({ early: true });
+	expect(FakeSocket.made).toHaveLength(0);
+	expect(app.getState().session.tokenAsk).toEqual({ refused: true });
+	// The check's answer changes nothing of it.
+	calls[0]?.resolve(answer(401));
+	await settle();
+	expect(app.getState().session.tokenAsk).toEqual({ refused: true });
+	expect(FakeSocket.made).toHaveLength(0);
+});
+
+it("lets no try the socket queued before a refusal start the checking again", async () => {
+	vi.useFakeTimers();
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	const { start } = await import("../../public/app/store/connection.ts");
+	const { app } = await import("../../public/app/store/app.ts");
+	void start({ early: true });
+	// The handshake fails again and again, the check still out: by the fourth close, the next try is a fresh start.
+	for (const wait of [500, 1000, 2000]) {
+		FakeSocket.made.at(-1)?.close();
+		await vi.advanceTimersByTimeAsync(wait);
+	}
+	FakeSocket.made.at(-1)?.close();
+	const sockets = FakeSocket.made.length;
+	calls[0]?.resolve(answer(401));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(app.getState().session.tokenAsk).toEqual({ refused: false });
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(fetch).toHaveBeenCalledTimes(1);
+	expect(FakeSocket.made).toHaveLength(sockets);
 });
