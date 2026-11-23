@@ -243,6 +243,7 @@ it("tells the model which folders it may use, and starts tools in one", async ()
 	expect(seen.system).toContain("you may use only ~/notes (read-write), ~/code/pi-term (read-write: your own source code (pi-term: the Worker)systemIgnore/system).");
 	expect(seen.system).not.toContain("~/x");
 	expect(seen.system).toContain("permission_denied");
+	expect(seen.system).toContain("Change existing files with edit");
 });
 
 it("puts the newest copy of the user's standing instructions into every request", async () => {
