@@ -682,6 +682,8 @@ export class ClientHub {
 		if (globals) this.owesGlobals.add(socket);
 		const generation = ++this.attaches;
 		this.attaching.set(socket, { generation, requestId });
+		// The chat the client is shown until an `opened` says otherwise: what a failure names, even after a fallback.
+		const asked = focusOf(socket) as unknown as number;
 		const stale = () => this.attaching.get(socket)?.generation !== generation;
 		try {
 			let conversation: Conversation;
@@ -734,7 +736,7 @@ export class ClientHub {
 			});
 		} catch (error) {
 			if (stale()) return;
-			send(socket, { type: "error", attach: focusOf(socket) as unknown as number, message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });
+			send(socket, { type: "error", attach: asked, message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });
 		}
 	}
 }

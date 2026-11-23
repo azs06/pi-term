@@ -29,9 +29,12 @@ export function ChatView() {
 	const all = useTranscriptIds();
 	// The newest reply, while it is the chat's last word: its actions always show (a string, so only a change re-renders).
 	const lastReply = useConv((c) => lastReplyId(c.ids, c.items));
-	const scroller = useStickToBottom(tab, epoch);
+	const scroller = useStickToBottom(tab, epoch, () => tail.geometry);
 	const loading = useChatLoading();
-	const tail = useTail(all, epoch, scroller.ref, loading === "stale");
+	// Whether the rows are the server's whole copy of the chat: not while drawn from what was kept, or from a partial
+	// snapshot, nor after the server said it couldn't send it (the loaders stop then; the rows are still not its copy).
+	const whole = useApp((s) => s.session.loadedFocus === s.conv.focusId && !s.session.partial);
+	const tail = useTail(all, epoch, scroller, !whole);
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
 	// Track which transcript row currently holds focus so settling a turn never unmounts an open tool or thinking fold the reader is in.
@@ -299,71 +302,63 @@ function useOpenCards(epoch: number): { ref: RefObject<HTMLOListElement | null>;
 }
 
 /**
- * `stale`: the rows are the chat as last seen here (store/seen.ts), or its newest entries only (a partial snapshot), not
- * yet the whole of the server's. When that comes, what is drawn is decided again (a short chat kept, or a partial
- * snapshot's few rows, may be a long chat's, and drawn whole it would be the slow open tail.ts is there to spare),
- * unless the reader asked for earlier rows meanwhile; the rows it brings above stay out of the reader's way (their place
- * on screen kept, the log quiet while they come, as for "Show earlier messages").
+ * `stale`: the rows are not yet the server's whole copy of the chat (drawn as last seen here, store/seen.ts, or from a
+ * partial snapshot's newest entries). When the whole comes, what is drawn is decided again (a short chat kept, or a
+ * partial snapshot's few rows, may be a long chat's, and drawn whole it would be the slow open tail.ts is there to
+ * spare), unless the reader asked for earlier rows meanwhile. The rows it brings above stay out of the reader's way:
+ * their place on screen kept unless the chat is pinned to its newest, and the log quiet while they come, as for "Show
+ * earlier messages".
+ *
+ * Render only reads the refs: what the render decided is kept by its commit (a layout effect), so a render React
+ * throws away changes nothing.
  */
-function useTail(all: readonly string[], epoch: number, scroller: RefObject<HTMLDivElement | null>, stale: boolean) {
+function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObject<HTMLDivElement | null>; isStuck: () => boolean }, stale: boolean) {
+	/** What the last committed render decided: for which chat, from which row, and whether its rows were the whole. */
 	const kept = useRef<{ epoch: number; anchor: string | null | undefined; stale: boolean; expanded: boolean }>({ epoch, anchor: undefined, stale, expanded: false });
-	/** The scroller's height and position before rows came above what the reader sees (asked for, or the whole snapshot's). */
-	const before = useRef<{ height: number; top: number } | undefined>(undefined);
-	/** The whole snapshot came in this render: the log goes quiet once it is drawn (an effect, below). */
-	const settled = useRef(false);
+	/** The scroller as the last commit left it: its rows' height and where the reader was. */
+	const geometry = useRef<{ height: number; top: number } | undefined>(undefined);
+	/** "Show earlier messages" asked: the scroller as it was then. */
+	const asked = useRef<{ height: number; top: number } | undefined>(undefined);
 	const [, redraw] = useState(0);
-	if (kept.current.epoch !== epoch) {
-		// Another chat: decided afresh.
-		kept.current = { epoch, anchor: undefined, stale, expanded: false };
-	} else if (kept.current.stale && !stale) {
-		// The chat as the server has it, after being drawn from what was kept or from its newest entries.
-		kept.current.stale = false;
-		if (!kept.current.expanded) kept.current.anchor = undefined;
-		const el = scroller.current;
-		if (el && !before.current) before.current = { height: el.scrollHeight, top: el.scrollTop };
-		settled.current = true;
-	} else if (stale) {
-		// A partial snapshot after a chat opened blank: its rows are decided on for now, and again once the whole comes.
-		kept.current.stale = true;
-	}
+	const same = kept.current.epoch === epoch;
+	// The whole copy has just come, after rows drawn from what was kept or from a partial snapshot.
+	const settling = same && kept.current.stale && !stale;
+	const expanded = same && kept.current.expanded;
+	const base = !same || (settling && !expanded) ? undefined : kept.current.anchor;
 	// Nothing to decide on before its rows come (the snapshot).
-	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, kept.current.anchor);
-	kept.current.anchor = anchor;
+	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, base);
 	const ids = useMemo(() => (from === 0 ? all : all.slice(from)), [all, from]);
-	// Rows came above: the scroller moves by what they added (or took away), so what the reader sees stays where it was.
-	useLayoutEffect(() => {
-		const el = scroller.current;
-		if (!before.current || !el) return;
-		el.scrollTop = before.current.top + (el.scrollHeight - before.current.height);
-		before.current = undefined;
-	}, [from, all, scroller]);
 	/**
 	 * The log is a live region: earlier rows drawn into it would be read out as new messages, all of them. It is quiet
-	 * while they come, and live again two frames on, once the browser has taken them in (the click's effects run in the
-	 * same task as its render, so restoring there would be no quiet at all).
+	 * while they come (from the render that draws them), and live again two frames on, once the browser has taken them
+	 * in (the click's effects run in the same task as its render, so restoring there would be no quiet at all).
 	 */
 	const [quiet, setQuiet] = useState(false);
+	useLayoutEffect(() => {
+		kept.current = { epoch, anchor, stale, expanded };
+		const el = scroller.ref.current;
+		// Rows came above: the scroller moves by what they added (or took away), so what the reader sees stays put. Asked
+		// for, always; brought by the whole snapshot, only for a reader who scrolled up (pinned, the chat pins itself).
+		const was = asked.current ?? (settling && !scroller.isStuck() ? geometry.current : undefined);
+		asked.current = undefined;
+		if (el && was) el.scrollTop = was.top + (el.scrollHeight - was.height);
+		if (el) geometry.current = { height: el.scrollHeight, top: el.scrollTop };
+		if (settling) setQuiet(true);
+	});
 	useEffect(() => {
 		if (!quiet) return;
 		let frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => setQuiet(false))));
 		return () => cancelAnimationFrame(frame);
 	}, [quiet, from]);
-	useEffect(() => {
-		if (!settled.current) return;
-		settled.current = false;
-		setQuiet(true);
-	});
 	const showMore = () => {
-		const el = scroller.current;
-		if (el) before.current = { height: el.scrollHeight, top: el.scrollTop };
+		const el = scroller.ref.current;
+		if (el) asked.current = { height: el.scrollHeight, top: el.scrollTop };
 		const to = Math.max(0, from - EARLIER_ROWS);
-		kept.current.anchor = to === 0 ? null : (all[to] ?? null);
-		kept.current.expanded = true;
+		kept.current = { ...kept.current, anchor: to === 0 ? null : (all[to] ?? null), expanded: true };
 		setQuiet(true);
 		redraw((n) => n + 1);
 	};
-	// Quiet from the render the whole snapshot is drawn in, not only from the effect after it.
-	return { ids, hidden: from, quiet: quiet || settled.current, showMore };
+	return { ids, hidden: from, quiet: quiet || settling, showMore, geometry };
 }
 
 /** Rows that streamed so far: each live row's key is its own, so a reply streamed after one settled can't take it. */
@@ -477,7 +472,8 @@ function Empty() {
  * then, and only while pinned. Only growth a frame brought pins it (app.js pinned as it drew each frame): a fold the
  * user opened, or the composer growing as they type, leaves the chat where it is until the next frame grows it.
  */
-function useStickToBottom(tab: string, epoch: number) {
+/** `geometry`: useTail's record of the scroller, kept current here as the reader scrolls. */
+function useStickToBottom(tab: string, epoch: number, geometry: () => RefObject<{ height: number; top: number } | undefined>) {
 	const ref = useRef<HTMLDivElement>(null);
 	const stuck = useRef(true);
 	/** Whether the chat was pinned to its newest message when another view took its place. */
@@ -556,9 +552,10 @@ function useStickToBottom(tab: string, epoch: number) {
 		if (!el || el.hidden) return;
 		const { scrollTop, scrollHeight, clientHeight } = el;
 		stuck.current = scrollHeight - scrollTop - clientHeight < 80;
+		geometry().current = { height: scrollHeight, top: scrollTop };
 		// Words have gone under the bar: it draws its edge (style.css .scroller[data-scrolled]).
 		el.toggleAttribute("data-scrolled", scrollTop > 2);
 	};
 
-	return { ref, onScroll };
+	return { ref, onScroll, isStuck: () => stuck.current };
 }

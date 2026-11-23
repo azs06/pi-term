@@ -59,9 +59,9 @@ export async function start({ early = false } = {}): Promise<void> {
 	clearTimeout(reconnecting);
 	const chain = ++checks;
 	if (early) connect();
-	const who = await checkWho();
+	const who = await checkWho(chain);
 	// A start since (a token entered meanwhile) took over: this one's answer is about a token no longer used.
-	if (chain !== checks) return;
+	if (who === "stale") return;
 	if (who === "refused") {
 		halted = true;
 		socket?.close();
@@ -79,9 +79,9 @@ export async function start({ early = false } = {}): Promise<void> {
 /** The check again after it failed offline at load, the socket already trying on its own. */
 async function recheck(chain: number): Promise<void> {
 	if (halted || chain !== checks) return;
-	const who = await checkWho();
+	const who = await checkWho(chain);
 	// A start since took over the checking.
-	if (chain !== checks) return;
+	if (who === "stale") return;
 	if (who === "offline") rechecking = setTimeout(() => void recheck(chain), 3000);
 	else if (who === "refused") {
 		halted = true;
@@ -92,17 +92,20 @@ async function recheck(chain: number): Promise<void> {
 
 /**
  * GET /whoami with the token: refused (401), offline (no answer), or ok, with the addresses it names kept. Online but
- * redirected, the Access session expired, and a reload goes to its login.
+ * redirected, the Access session expired, and a reload goes to its login. "stale" once a later start took over (`chain`
+ * is no longer the latest): then it changes nothing, its answer being about a token no longer used.
  */
-async function checkWho(): Promise<"ok" | "refused" | "offline"> {
+async function checkWho(chain: number): Promise<"ok" | "refused" | "offline" | "stale"> {
 	const bearer = token();
 	const response = await fetch("/whoami", { headers: bearer ? { authorization: `Bearer ${bearer}` } : {}, redirect: "manual" }).catch(() => undefined);
+	if (chain !== checks) return "stale";
 	if (response?.status === 401) return "refused";
 	if (response === undefined || response.type === "opaqueredirect") {
 		if (navigator.onLine && response?.type === "opaqueredirect") location.reload();
 		return "offline";
 	}
 	const who = (await response.json().catch(() => ({}))) as { appsUrl?: string; formerUrls?: Record<string, string> };
+	if (chain !== checks) return "stale";
 	// What was refused before the token was entered (GET /agents at load, a list opened meanwhile) is asked again with it.
 	void queryClient.resetQueries({ predicate: (query) => query.state.status === "error" && (query.state.error as ApiError | null)?.status === 401 });
 	// Set only when they changed: new addresses draw every reply's HTML again (lib/markdown.ts), and start() runs again
@@ -241,6 +244,11 @@ function onFrame(message: Frame): void {
 	}
 	// The chats as the server lists them now: drafts kept for ones deleted since go.
 	if (message.type === "summaries") pruneDrafts();
+	// A chat still opening is working or not as its row says (chat.ts openChat), until its snapshot says so itself.
+	if (message.type === "summaries" && app.getState().session.loadedFocus !== current().focusId) {
+		const row = current().summaries.find((r) => r.id === current().focusId) as { busy?: boolean } | undefined;
+		if (row && current().busy !== (row.busy === true)) commit((s) => void (s.busy = row.busy === true));
+	}
 	if (message.type === "opened") opened(message);
 	invalidateFor(message);
 }

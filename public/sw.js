@@ -9,7 +9,7 @@
 const CODE_CACHE = "pi-term-code-v1";
 /**
  * A build's file not asked for in this long is from a build since replaced: it goes, swept once each time the worker
- * starts and fetches a file it hadn't kept (a new build). Builds ship often, so a week, not more.
+ * starts, on the first code file it serves. Builds ship often, so a week, not more.
  */
 const CODE_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 /** Whether this run of the worker has swept already. */
@@ -42,7 +42,12 @@ async function codeFile(request, event) {
 		return fetch(request);
 	}
 	if (kept) {
-		event.waitUntil(touch(cache, request, kept).catch(() => {}));
+		// A worker started after a deploy may serve only files it kept: it sweeps the replaced build's on a hit too.
+		event.waitUntil(
+			touch(cache, request, kept)
+				.then(() => sweep(cache))
+				.catch(() => {}),
+		);
 		return kept;
 	}
 	const response = await fetch(request);

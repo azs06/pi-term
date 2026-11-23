@@ -29,7 +29,9 @@ export function Composer() {
 	const temporary = useConv((c) => c.focus.kind === "temp");
 	const onSubmit = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		submit(current().busy);
+		// Steered only into a run the chat's own snapshot shows: before it, `busy` is the sidebar row's word (chat.ts
+		// openChat), and a message sent on that alone would steer a run that may have ended.
+		submit(current().busy && app.getState().session.loadedFocus === current().focusId);
 	};
 	return (
 		// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).

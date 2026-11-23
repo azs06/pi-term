@@ -171,6 +171,21 @@ describe("the app's code", () => {
 		expect(worker.fetched).toEqual([]);
 	});
 
+	it("sweeps a replaced build's files on a hit too, once a run of the worker", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-03-01"));
+		const before = loadFetching(() => basic("code"));
+		await before.get("/app/main-OLD00001.js");
+		await before.get("/app/main-NEW00002.js");
+		// Ten days on, the worker started again, and the current build's file read from what was kept.
+		vi.setSystemTime(new Date("2026-03-11"));
+		const worker = loadFetching(() => basic("code"), before.store);
+		before.store.set(`${ORIGIN}/app/main-NEW00002.js`, basic("code", { headers: { "x-pi-term-used": String(Date.now()) } }));
+		await worker.get("/app/main-NEW00002.js");
+		expect([...worker.store.keys()]).toEqual([`${ORIGIN}/app/main-NEW00002.js`]);
+		expect(worker.fetched).toEqual([]);
+	});
+
 	it("loads the file from the network when Cache Storage fails", async () => {
 		vi.useRealTimers();
 		const listeners: Record<string, (event: unknown) => void> = {};
