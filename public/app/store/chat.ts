@@ -214,13 +214,29 @@ export function openChat(target: ChatTarget): void {
 							: { kind: "thread", title: known?.title ?? "" };
 			resetConversation(state);
 			if (seen) Object.assign(state, { entries: [...seen.entries], agent: seen.agent, usage: seen.usage });
+			// Working or not as its sidebar row says, until the snapshot says so itself: a chat mid-run opens with Stop, not Send.
+			state.busy = id !== PENDING_CHAT && (state.summaries.find((row) => row.id === id) as { busy?: boolean } | undefined)?.busy === true;
 		},
 		{ sync: true },
 	);
-	patch("session", { loadedFocus: undefined, partial: false, epoch: app.getState().session.epoch + 1 });
+	patch("session", { loadedFocus: undefined, partial: false, attachFailed: undefined, epoch: app.getState().session.epoch + 1 });
 	pinToBottom();
 	protocol.lastOpen = crypto.randomUUID();
 	protocol.pendingOpen = { type: "open", conversation: id === PENDING_CHAT ? (target as Exclude<ChatTarget, number>) : id === MAIN_CONVERSATION ? "main" : id, requestId: protocol.lastOpen } satisfies Open;
+	protocol.pendingOpenAt = Date.now();
+	sendRaw(protocol.pendingOpen);
+}
+
+/**
+ * The chat shown asked for again, after the server couldn't send it (session.attachFailed): its rows, whatever is drawn
+ * of them, stay until its snapshot comes. Offline, the `open` waits for the socket (connection.ts resendOnOpen).
+ */
+export function retryChat(): void {
+	const id = current().focusId;
+	if (id === PENDING_CHAT) return;
+	patch("session", { attachFailed: undefined });
+	protocol.lastOpen = crypto.randomUUID();
+	protocol.pendingOpen = { type: "open", conversation: id === MAIN_CONVERSATION ? "main" : id, requestId: protocol.lastOpen } satisfies Open;
 	protocol.pendingOpenAt = Date.now();
 	sendRaw(protocol.pendingOpen);
 }

@@ -55,6 +55,8 @@ export type SessionSlice = {
 	loadedFocus?: number;
 	/** That chat drawn from its newest entries only (a partial snapshot): the whole one is on its way. */
 	partial?: boolean;
+	/** The chat the server couldn't send (an `error` naming it as `attach`): its snapshot won't come unless asked again. */
+	attachFailed?: number;
 	/** The temporary chat, while there is one (store/chat.ts). */
 	temp?: Temp;
 	/** A keep sent and not yet answered: the chat stays temporary until its ack. */

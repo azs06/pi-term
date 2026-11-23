@@ -22,8 +22,8 @@ beforeEach(() => {
 });
 
 /** A client socket that records every message and can wait for one matching a predicate. */
-async function openClient(stub: DurableObjectStub) {
-	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+async function openClient(stub: DurableObjectStub, query = "") {
+	const response = await stub.fetch(`https://agent/client${query}`, { headers: { upgrade: "websocket" } });
 	const socket = response.webSocket!;
 	socket.accept();
 	const received: ServerToClient[] = [];
@@ -74,6 +74,32 @@ it("streams a run to a connected client, and a late joiner gets it in its snapsh
 	expect(kinds).toContain("pi.user");
 	expect(kinds).toContain("pi.assistant");
 	expect(JSON.stringify(snapshot)).toContain("Hello there, streamed.");
+});
+
+it("sends a large snapshot newest entries first, then whole, only to a client that asks (?parts=1)", async () => {
+	faux.setResponses([fauxAssistantMessage("Short answer.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-parts"));
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "submit", text: `long ${"words ".repeat(14_000)}`, requestId: "big" });
+	await client.next(hasEvent("run_end"));
+
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+	const parts = await openClient(stub, "?parts=1");
+	await parts.next((m) => m.type === "snapshot" && m.partial !== true);
+	await settle();
+	const [first, second, ...rest] = parts.received.filter((m) => m.type === "snapshot");
+	expect(rest).toEqual([]);
+	expect(first).toMatchObject({ partial: true });
+	expect(second?.type === "snapshot" && second.partial).toBeUndefined();
+	const entries = (m: ServerToClient | undefined) => (m?.type === "snapshot" ? m.snapshot.entries.length : 0);
+	expect(entries(first)).toBeLessThan(entries(second));
+	expect(first?.type === "snapshot" && first.truncated).toBe(entries(second) - entries(first));
+
+	const plain = await openClient(stub);
+	await plain.next((m) => m.type === "snapshot");
+	await settle();
+	expect(plain.received.filter((m) => m.type === "snapshot").map((m) => m.type === "snapshot" && m.partial)).toEqual([undefined]);
 });
 
 it("reports bad requests as errors without dropping the socket", async () => {

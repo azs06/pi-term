@@ -52,3 +52,12 @@ export function forgetSeen(id?: number): void {
 	else seen.delete(id);
 	if (id === undefined || id === shown) shown = undefined;
 }
+
+/**
+ * Whether the chat shown is drawn whole already, so a partial snapshot of it (its newest entries, the whole following)
+ * would only cut it to its tail and draw it again: its whole snapshot is in (a reconnect), or it is drawn from what was
+ * kept of it.
+ */
+export function drawnWhole(focusId: number, session: { loadedFocus?: number; partial?: boolean }): boolean {
+	return (session.loadedFocus === focusId && !session.partial) || shown === focusId;
+}

@@ -30,7 +30,7 @@ import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, Si
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
-import { ChatSyncing, ChatView } from "./transcript/ChatView.tsx";
+import { ChatAnnounce, ChatSyncing, ChatView } from "./transcript/ChatView.tsx";
 import { Notices } from "./transcript/Notices.tsx";
 import { Tickers } from "./transcript/Tickers.tsx";
 
@@ -116,7 +116,8 @@ function LoadParts() {
 	const changes = usePageOpen("changes");
 	// A coding session's Changes panel, kept open from before on this device.
 	const panel = useApp((s) => s.prefs.changesOpen && s.conv.focus.kind === "session");
-	const drawn = useApp((s) => s.session.loadedFocus !== undefined);
+	// Not while a long chat's whole snapshot is still coming after its newest entries: that comes first on a phone.
+	const drawn = useApp((s) => s.session.loadedFocus !== undefined && !s.session.partial);
 	const needed = tab || sheet || viewer || diff || changes || panel;
 	useEffect(() => {
 		if (needed) loadParts();
@@ -174,6 +175,7 @@ export function App() {
 					</div>
 					{/* A chat drawn as it was last seen, its fresh copy on its way: a thin bar along the header's foot. */}
 					<ChatSyncing />
+					<ChatAnnounce />
 				</header>
 			</Guard>
 

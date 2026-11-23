@@ -122,7 +122,8 @@ export type ServerToClient =
 	| { readonly type: "events"; readonly conversationId: number; readonly events: readonly AgentEvent[] }
 	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[]; readonly choices: readonly ModelChoice[] }
 	| { readonly type: "ack"; readonly conversationId: number; readonly requestId?: string; readonly submissionId?: number }
-	| { readonly type: "error"; readonly requestId?: string; readonly message: string }
+	/** `attach`: the conversation the socket couldn't be sent (its snapshot won't come; the app offers to try again). */
+	| { readonly type: "error"; readonly requestId?: string; readonly message: string; readonly attach?: number }
 	/** Something the user should know that is not an error of theirs, e.g. a notes sync conflict. */
 	| { readonly type: "notice"; readonly message: string }
 	/** Outward actions waiting for the user's approval (src/approvals/), sent on attach and whenever the list changes. */
@@ -173,7 +174,23 @@ export function mentionedAgents(mentions: unknown): { agents: string[]; over: nu
 }
 
 /** What a client socket keeps across hibernation: the conversation it watches. None means the main chat. */
-type ClientAttachment = { readonly focus: ConversationId };
+type ClientAttachment = {
+	readonly focus?: ConversationId;
+	/** The client takes a large snapshot in two frames (snapshotParts): the web app says so (`?parts=1`); the CLI doesn't. */
+	readonly parts?: true;
+};
+
+/** Keep what the socket watches (none: the main chat), and whatever else it said on connecting. */
+function setFocus(socket: WebSocket, focus: ConversationId | undefined): void {
+	const parts = (socket.deserializeAttachment() as ClientAttachment | null)?.parts;
+	const attachment: ClientAttachment = { ...(focus === undefined ? {} : { focus }), ...(parts ? { parts } : {}) };
+	socket.serializeAttachment(Object.keys(attachment).length === 0 ? null : attachment);
+}
+
+/** Whether the socket takes a large snapshot in two frames. */
+function takesParts(socket: WebSocket): boolean {
+	return (socket.deserializeAttachment() as ClientAttachment | null)?.parts === true;
+}
 
 /** The conversation a socket watches. */
 function focusOf(socket: WebSocket): ConversationId {
@@ -248,9 +265,11 @@ export class ClientHub {
 		const [client, server] = Object.values(new WebSocketPair());
 		this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
 		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
-		const asked = Number(new URL(request.url).searchParams.get("c") ?? "");
+		const params = new URL(request.url).searchParams;
+		const asked = Number(params.get("c") ?? "");
 		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
-		if (focus !== undefined) server.serializeAttachment({ focus: focus as ConversationId } satisfies ClientAttachment);
+		const attachment: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}) };
+		if (Object.keys(attachment).length > 0) server.serializeAttachment(attachment);
 		void this.attach(server, { announce: focus !== undefined });
 		// Browsers fail the handshake unless the server picks one of the subprotocols they offered.
 		const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
@@ -565,7 +584,7 @@ export class ClientHub {
 			const requestId = this.streams.has(socket) ? undefined : this.attaching.get(socket)?.requestId;
 			if (why !== null) send(socket, { type: "error", message: why });
 			this.unwatch(socket);
-			socket.serializeAttachment(null);
+			setFocus(socket, undefined);
 			void this.attach(socket, { announce: true, requestId, globals: false }).catch((error: unknown) => console.warn(`attach after delete failed: ${String(error)}`));
 		}
 	}
@@ -646,7 +665,7 @@ export class ClientHub {
 		this.attaching.set(socket, { generation: ++this.attaches });
 		const before = focusOf(socket);
 		const main = opened.conversation.id === ROOT_CONVERSATION_ID;
-		socket.serializeAttachment(main ? null : ({ focus: opened.conversation.id } satisfies ClientAttachment));
+		setFocus(socket, main ? undefined : opened.conversation.id);
 		if (before !== opened.conversation.id && !this.focused(before)) this.onUnwatched(before);
 		await this.attach(socket, { announce: true, requestId, globals: false });
 	}
@@ -672,7 +691,7 @@ export class ClientHub {
 				if (stale()) return;
 				if (focusOf(socket) === ROOT_CONVERSATION_ID) throw error;
 				send(socket, { type: "error", message: `that chat is gone (${error instanceof Error ? error.message : String(error)}); showing the main chat` });
-				socket.serializeAttachment(null);
+				setFocus(socket, undefined);
 				conversation = await this.resolve(ROOT_CONVERSATION_ID);
 				announce = true;
 			}
@@ -687,7 +706,7 @@ export class ClientHub {
 			this.onWatched(conversation.id);
 			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
-			for (const part of snapshotParts(snapshot)) {
+			for (const part of takesParts(socket) ? snapshotParts(snapshot) : [{ snapshot, partial: false, left: 0 }]) {
 				send(socket, { type: "snapshot", conversationId, snapshot: part.snapshot, truncated: truncated + part.left, ...(part.partial ? { partial: true as const } : {}), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
@@ -715,7 +734,7 @@ export class ClientHub {
 			});
 		} catch (error) {
 			if (stale()) return;
-			send(socket, { type: "error", message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });
+			send(socket, { type: "error", attach: focusOf(socket) as unknown as number, message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });
 		}
 	}
 }

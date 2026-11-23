@@ -46,7 +46,7 @@ async function codeFile(request, event) {
 		return kept;
 	}
 	const response = await fetch(request);
-	if (response.ok && response.type === "basic" && !response.redirected) {
+	if (response.ok && response.type === "basic" && !response.redirected && isCode(request, response)) {
 		event.waitUntil(
 			cache
 				.put(request, stamped(response.clone()))
@@ -55,6 +55,12 @@ async function codeFile(request, event) {
 		);
 	}
 	return response;
+}
+
+/** An answer that is what its name says: script for .js, a stylesheet for .css (not a sign-in page served as 200). */
+function isCode(request, response) {
+	const type = response.headers.get("content-type") ?? "";
+	return new URL(request.url).pathname.endsWith(".css") ? type.startsWith("text/css") : /^(?:text|application)\/javascript/.test(type);
 }
 
 /** A copy of an answer with when it was last asked for, which sweep reads. */

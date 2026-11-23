@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { emptyState } from "../../public/app/state.js";
-import { forgetSeen, keepSeen, recallSeen, SEEN_CHATS, shownFromSeen, snapshotCame } from "../../public/app/store/seen.ts";
+import { drawnWhole, forgetSeen, keepSeen, recallSeen, SEEN_CHATS, shownFromSeen, snapshotCame } from "../../public/app/store/seen.ts";
 import type { State } from "../../public/app/store/types.ts";
 
 const chat = (focusId: number, entries: unknown[] = [{ id: 1, kind: "message" }]): State => ({ ...(emptyState() as State), focusId, entries: entries as State["entries"] });
@@ -44,4 +44,19 @@ it("forgets one chat, and stops naming it as shown from what was kept", () => {
 	forgetSeen(4);
 	expect(shownFromSeen()).toBeUndefined();
 	expect(recallSeen(4)).toBeUndefined();
+});
+
+it("calls a chat drawn whole once its whole snapshot is in, or while it is drawn from what was kept", () => {
+	// Opened afresh: nothing drawn yet, so a partial snapshot is welcome.
+	expect(drawnWhole(5, {})).toBe(false);
+	// Its partial in: the whole is still to come.
+	expect(drawnWhole(5, { loadedFocus: 5, partial: true })).toBe(false);
+	// Its whole in: a reconnect's partial would cut it.
+	expect(drawnWhole(5, { loadedFocus: 5, partial: false })).toBe(true);
+	// Another chat's state says nothing of this one.
+	expect(drawnWhole(5, { loadedFocus: 4 })).toBe(false);
+	// Drawn from what was kept.
+	keepSeen(chat(5), 5, false);
+	recallSeen(5);
+	expect(drawnWhole(5, {})).toBe(true);
 });

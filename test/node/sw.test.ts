@@ -148,7 +148,7 @@ describe("the app's code", () => {
 
 	/** A same-origin answer, as fetch gives one ("basic"). */
 	const basic = (body: string, init: ResponseInit = {}) => {
-		const response = new Response(body, init);
+		const response = new Response(body, { ...init, headers: { "content-type": "text/javascript; charset=utf-8", ...(init.headers as Record<string, string> | undefined) } });
 		Object.defineProperty(response, "type", { value: "basic" });
 		return response;
 	};
@@ -182,7 +182,7 @@ describe("the app's code", () => {
 		expect(await (await answered)?.text()).toBe("net");
 	});
 
-	it("never keeps an error or a redirected answer (a login page)", async () => {
+	it("never keeps an error, a redirected answer or a page in a code file's place (a login page)", async () => {
 		vi.useRealTimers();
 		let status = 500;
 		const worker = loadFetching(() => basic("no", { status }));
@@ -194,8 +194,16 @@ describe("the app's code", () => {
 			return response;
 		});
 		await redirected.get("/app/main-ABCD1234.js");
+		// A sign-in page answered as 200 at a code file's name.
+		const page = loadFetching(() => basic("<html>", { headers: { "content-type": "text/html" } }));
+		await page.get("/app/main-ABCD1234.js");
+		// A stylesheet is kept as one.
+		const css = loadFetching(() => basic("a{}", { headers: { "content-type": "text/css" } }));
+		await css.get("/app/style-ABCD1234.css");
 		expect(worker.store.size).toBe(0);
 		expect(redirected.store.size).toBe(0);
+		expect(page.store.size).toBe(0);
+		expect(css.store.size).toBe(1);
 	});
 
 	it("drops a replaced build's files not asked for in a week, once, when a new one is fetched", async () => {

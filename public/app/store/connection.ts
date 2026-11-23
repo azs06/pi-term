@@ -7,7 +7,7 @@ import { app, patch } from "./app.ts";
 import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened, recallEnds, releaseHeld, returnHeld, settledEnd, swapDraft } from "./chat.ts";
 import { commit, current, receive } from "./conversation.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
-import { forgetSeen, shownFromSeen, snapshotCame } from "./seen.ts";
+import { drawnWhole, forgetSeen, shownFromSeen, snapshotCame } from "./seen.ts";
 import { type ApiError, invalidateFor, queryClient, refreshSideLists } from "./queries.ts";
 import { token, writeToken } from "./token.ts";
 import type { Frame, Outgoing } from "./types.ts";
@@ -43,6 +43,8 @@ let halted = false;
 /** The check at load asked again, while it found no answer (recheck); `checks` counts the chains, so an old one stops. */
 let rechecking: ReturnType<typeof setTimeout> | undefined;
 let checks = 0;
+/** The socket's next try after it closed (its close handler). */
+let reconnecting: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Check the credential, then connect (app.js start): a refused token asks for another; offline, it tries again soon.
@@ -53,9 +55,13 @@ export async function start({ early = false } = {}): Promise<void> {
 	halted = false;
 	// This check stands in for the one at load still retrying offline: one chain of them, not two.
 	clearTimeout(rechecking);
+	// And for the socket's own next try: this start connects once the check answers (or now, at load).
+	clearTimeout(reconnecting);
 	const chain = ++checks;
 	if (early) connect();
 	const who = await checkWho();
+	// A start since (a token entered meanwhile) took over: this one's answer is about a token no longer used.
+	if (chain !== checks) return;
 	if (who === "refused") {
 		halted = true;
 		socket?.close();
@@ -64,7 +70,7 @@ export async function start({ early = false } = {}): Promise<void> {
 	if (who === "offline") {
 		// The socket retries on its own (its close handler); only the check is asked again.
 		if (early) rechecking = setTimeout(() => void recheck(chain), 3000);
-		else setTimeout(start, 3000);
+		else rechecking = setTimeout(start, 3000);
 		return;
 	}
 	if (!early) connect();
@@ -124,12 +130,15 @@ function connect(): void {
 	if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
 	// The chat shown, so the server streams it from the start (docs/threads.md §4.1), not the main chat first.
 	const inUrl = urlFocus(current().focusId);
-	const focus = inUrl > MAIN_CONVERSATION ? `?c=${inUrl}` : "";
-	const url = `${location.origin.replace(/^http/, "ws")}/client${focus}`;
+	// `parts`: a large snapshot may come in two frames, its newest entries first (src/clients.ts snapshotParts).
+	const focus = inUrl > MAIN_CONVERSATION ? `&c=${inUrl}` : "";
+	const url = `${location.origin.replace(/^http/, "ws")}/client?parts=1${focus}`;
 	const bearer = token();
 	const ws = new WebSocket(url, bearer ? ["pi-term", `bearer.${bearer}`] : ["pi-term"]);
 	socket = ws;
 	ws.addEventListener("open", () => {
+		// One another has taken the place of since (a new token entered while it opened): closed, and nothing of it kept.
+		if (socket !== ws) return ws.close();
 		connected = true;
 		backoff = 500;
 		// A chat picked while offline is in the URL above; one picked during the handshake (after the URL was built), or a
@@ -148,7 +157,9 @@ function connect(): void {
 		patch("session", { connected: true });
 		refreshSideLists();
 	});
-	ws.addEventListener("message", (event) => onFrame(JSON.parse(event.data as string) as Frame));
+	ws.addEventListener("message", (event) => {
+		if (socket === ws) onFrame(JSON.parse(event.data as string) as Frame);
+	});
 	ws.addEventListener("close", () => {
 		// A socket closed after another took its place (one closed on a refused token, then a new token entered): the
 		// newer one's state is not this one's to change.
@@ -161,7 +172,7 @@ function connect(): void {
 		// A refused token waits for another (submitToken starts again).
 		if (halted) return;
 		const retry = !wasConnected && backoff >= 4000 ? start : connect;
-		setTimeout(retry, backoff);
+		reconnecting = setTimeout(retry, backoff);
 		backoff = Math.min(backoff * 2, 15000);
 	});
 }
@@ -201,11 +212,7 @@ function onFrame(message: Frame): void {
 	const loaded = message.type === "snapshot" && inFocus(current(), message);
 	// A partial snapshot (its newest entries; the whole follows in the next frame) of a chat already drawn whole, on a
 	// reconnect or from what was kept of it (store/seen.ts): dropped, so the chat isn't cut to its tail and drawn again.
-	if (loaded && message.partial === true) {
-		const session = app.getState().session;
-		const whole = (session.loadedFocus === current().focusId && !session.partial) || shownFromSeen() === current().focusId;
-		if (whole) return;
-	}
+	if (loaded && message.partial === true && drawnWhole(current().focusId, app.getState().session)) return;
 	if (message.type === "ack" && message.requestId) {
 		protocol.outbox.delete(message.requestId);
 		publishOutbox();
@@ -216,6 +223,8 @@ function onFrame(message: Frame): void {
 	// A keep answered: only now is the temporary chat a thread on this page, or still temporary if refused.
 	const kept = keepAnswer(protocol.keeping, message);
 	if (kept !== undefined) return keepAnswered(kept, message);
+	// The chat shown couldn't be sent: no snapshot is coming, so the loaders give way to a line offering to try again.
+	if (message.type === "error" && typeof message.attach === "number" && message.attach === current().focusId) patch("session", { attachFailed: message.attach });
 	// A model the server refused (an agent's is checked first): the picker goes back to the one the chat has.
 	if (message.type === "error") patch("session", { pickerReset: app.getState().session.pickerReset + 1 });
 	if (message.type === "error" && message.requestId) {
@@ -228,7 +237,7 @@ function onFrame(message: Frame): void {
 	receive(message, { sync: loaded });
 	if (loaded) {
 		snapshotCame();
-		patch("session", { loadedFocus: current().focusId, partial: message.partial === true });
+		patch("session", { loadedFocus: current().focusId, partial: message.partial === true, attachFailed: undefined });
 	}
 	// The chats as the server lists them now: drafts kept for ones deleted since go.
 	if (message.type === "summaries") pruneDrafts();

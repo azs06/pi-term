@@ -15387,3 +15387,28 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		opacity: 0.5;
 	}
 }
+
+/* The skeleton offline: what it waits for, a moment after it shows (a quick reconnect says nothing). */
+.skeleton-offline {
+	margin: 4px 0 0;
+	text-align: center;
+	color: var(--muted);
+	font-size: 13px;
+	opacity: 0;
+	animation: skeleton-in 0.2s ease-out 2s forwards;
+}
+/* A chat the server couldn't send: one line and a way to ask again, where its rows would be (or under those kept). */
+.chat-failed {
+	max-width: 720px;
+	margin: 24px auto 0;
+	text-align: center;
+	color: var(--muted);
+}
+.chat-failed p {
+	margin: 0 0 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.skeleton-offline {
+		opacity: 1;
+	}
+}

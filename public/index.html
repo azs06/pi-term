@@ -43,17 +43,47 @@
 			--boot-bg: #ffffff;
 			--boot-ink: #101214;
 			--boot-track: #e9ebee;
+			--boot-muted: #5c626b;
+		}
+		/* The mark and its bar a moment late, so a start from cache shows no flash of them; the page's ground at once. */
+		.boot > svg,
+		.boot > .boot-track {
+			opacity: 0;
+			animation: boot-in 0.2s ease-out 0.15s forwards;
+		}
+		/* Still here long after (the app's code didn't load): a way to try again, as a plain link (no script). */
+		.boot-stuck {
+			position: absolute;
+			bottom: calc(48px + env(safe-area-inset-bottom));
+			left: 0;
+			right: 0;
+			margin: 0;
+			text-align: center;
+			font: 14px/1.4 system-ui, sans-serif;
+			color: var(--boot-muted);
+			opacity: 0;
+			animation: boot-in 0.3s ease-out 12s forwards;
+		}
+		.boot-stuck a {
+			color: var(--boot-ink);
+		}
+		@keyframes boot-in {
+			to {
+				opacity: 1;
+			}
 		}
 		:root[data-theme="dark"] .boot {
 			--boot-bg: #121315;
 			--boot-ink: #f1f2f3;
 			--boot-track: #26292d;
+			--boot-muted: #a0a6af;
 		}
 		@media (prefers-color-scheme: dark) {
 			:root:not([data-theme="light"]) .boot {
 				--boot-bg: #121315;
 				--boot-ink: #f1f2f3;
 				--boot-track: #26292d;
+				--boot-muted: #a0a6af;
 			}
 		}
 		.boot svg {
@@ -96,6 +126,11 @@
 			}
 		}
 		@media (prefers-reduced-motion: reduce) {
+			/* The app's stylesheet stops every animation under reduced motion, these fade-ins too: shown as they would end. */
+			.boot > svg,
+			.boot > .boot-track {
+				opacity: 1;
+			}
 			.boot-track::after {
 				animation: none;
 				width: 100%;
@@ -129,6 +164,7 @@
 	<div class="boot" role="status" aria-label="Loading PiTerm">
 		<svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" /><path d="M128 168H384M196 168V318M316 168V298Q316 336 352 336H364" /></svg>
 		<div class="boot-track"></div>
+		<p class="boot-stuck">Taking longer than usual. <a href="/">Reload</a></p>
 	</div>
 	<!-- The app (public/app/main.tsx) renders into the body itself: style.css lays out the body's own children. -->
 </body>
