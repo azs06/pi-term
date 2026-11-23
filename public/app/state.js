@@ -344,7 +344,7 @@ export function transcript(state) {
 		const sent = entry.kind === "pi.user" ? agentMessageFor(userText(message)) : undefined;
 		if (sent !== undefined && main && sent.id !== "main") {
 			// An agent's message to Main, its answer as often as not: a card with its tile, its words and its chips.
-			items.push({ kind: "report", id: entry.id, ...reportOf(sent, reports.get(sent.ref)) });
+			items.push({ kind: "report", id: entry.id, ...reportOf(sent, reports.get(sent.ref)), ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (sent !== undefined) {
 			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, so "from <name>".
 			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
@@ -368,7 +368,8 @@ export function transcript(state) {
 		} else if (entry.kind === "pt.mention-answer" && typeof entry.data?.text === "string") {
 			// An agent the user tagged here answered in its own chat (src/agents/mentions.ts): its words, shown as its.
 			const sent = { name: String(entry.data.name ?? "Agent"), id: String(entry.data.agentId ?? ""), text: entry.data.text };
-			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }) });
+			const at = typeof entry.data.at === "number" ? entry.data.at : typeof message?.timestamp === "number" ? message.timestamp : undefined;
+			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }), ...(at !== undefined && { at }) });
 			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
 		}
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);

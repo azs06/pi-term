@@ -4239,8 +4239,12 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .report-head {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	flex-wrap: wrap;
+	gap: 6px 8px;
 	min-width: 0;
+}
+.report-head .card-when {
+	margin-left: 0;
 }
 .report-tile {
 	width: 22px;
@@ -4249,8 +4253,8 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	font-size: 12px;
 }
 .report-title {
-	flex: 1;
-	min-width: 0;
+	flex: 1 1 10ch;
+	min-width: min(10ch, 100%);
 	font: var(--type-label);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -12888,7 +12892,8 @@ body[data-thread] .bar-agent-next {
 .card-run-head {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	flex-wrap: wrap;
+	gap: 4px 8px;
 }
 .card-run-head > .card-icon {
 	flex: none;
@@ -12910,8 +12915,8 @@ body[data-thread] .bar-agent-next {
 	transform: rotate(90deg);
 }
 .card-run-title {
-	flex: 1;
-	min-width: 0;
+	flex: 1 1 12ch;
+	min-width: min(12ch, 100%);
 	font: 500 14px/1.45 var(--body);
 	color: var(--text);
 }
@@ -12965,16 +12970,33 @@ body[data-thread] .bar-agent-next {
 	}
 }
 
-/* A phone has no room for the first line beside the label and the time: the label takes it. */
+/* A phone has no room for the first line beside the label and the time: the label takes it and may wrap to two lines so
+   fixed prefixes like "Notes update asked for …" keep the distinguishing name visible beside the date pill. */
 @media (max-width: 640px) {
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary {
+		padding: 6px 0;
+	}
 	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card:not([open]) .card-peek {
 		display: none;
 	}
 	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .item-label {
 		flex: 1 1 auto;
+		white-space: normal;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow-wrap: anywhere;
+	}
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] > summary > .item-label {
+		display: block;
+		-webkit-line-clamp: unset;
 	}
 	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
 		display: none;
+	}
+	.card-run-range {
+		white-space: normal;
+		max-width: 100%;
 	}
 }
 

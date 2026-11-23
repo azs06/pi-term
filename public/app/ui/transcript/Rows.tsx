@@ -6,6 +6,7 @@
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
+import { useDayNow } from "../../lib/time.ts";
 import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
 	AgentAskItem,
@@ -26,7 +27,7 @@ import type {
 } from "../../store/types.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
 import { ASKED_ICON, BELL_ICON as BELL, GITHUB_ICON, LINK_ICON, NOTE_ICON, REFRESH_ICON, REPEAT_ICON as REPEAT } from "../common/icons.ts";
-import { cardWhen, runDigest } from "./cards.ts";
+import { cardWhen, runDigest, validTimestamp } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
@@ -240,6 +241,7 @@ function Report({ item }: { item: ReportItem }) {
 				<header className="report-head" data-openable={item.chat !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "report-open")}>
 					<Avatar agent={item.tile ?? { name: item.name }} className="agent-avatar agent-tile report-tile" />
 					<span className="report-title">{item.answers ? `${item.name} answered` : `From ${item.name}`}</span>
+					<CardTime at={item.at} />
 					{/* Its chat, while the agent is there (transcript's followAgents). */}
 					<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined}>
 						Open chat
@@ -575,6 +577,18 @@ function cardIcon(item: CardItem | LinkCardItem): string {
 	}
 }
 
+/** A card's date/time pill: updates on local day/year rollover via one shared timer and ignores invalid timestamps. */
+function CardTime({ at }: { at?: number }) {
+	const now = useDayNow();
+	const when = cardWhen(at, now);
+	if (!when || !validTimestamp(at)) return null;
+	return (
+		<time className="card-when" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>
+			{when}
+		</time>
+	);
+}
+
 /**
  * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line:
  * its mark, its label, the first line of its text and, on the right, when it came (always with the date). A tap shows
@@ -582,7 +596,6 @@ function cardIcon(item: CardItem | LinkCardItem): string {
  * holds off a run forming around it (ChatView.tsx useCardRuns).
  */
 function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: boolean }) {
-	const when = cardWhen(item.at);
 	const title = item.kind === "capture" ? "Note" : item.title;
 	return (
 		<li className={`item ${item.kind}`} data-row-id={own ? String(item.id) : undefined}>
@@ -591,11 +604,7 @@ function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: bool
 					<Icon path={cardIcon(item)} size={14} className="icon card-icon" />
 					{title && <span className="item-label">{title}</span>}
 					<span className="card-peek">{peek(item.text)}</span>
-					{when && item.at && (
-						<time className="card-when" dateTime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString()}>
-							{when}
-						</time>
-					)}
+					<CardTime at={item.at} />
 				</summary>
 				{/* Names and quoted words come from GitHub, an integration or a ticker's web source, and a note is the user's own words: plain text. */}
 				{item.kind === "job" ? <JobBody text={item.text} /> : <CardBody item={item} />}
@@ -612,8 +621,9 @@ function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: bool
 function CardRun({ ids }: { ids: string }) {
 	const list = useMemo(() => ids.split(" "), [ids]);
 	const items = useConv(useShallow((c) => list.map((id) => c.items.get(id))));
+	const now = useDayNow();
 	const reports = items.filter((item): item is CardItem => item?.kind === "job");
-	const digest = runDigest(reports);
+	const digest = runDigest(reports, now);
 	return (
 		<li className="item card-run">
 			<details className="card-run-fold">
