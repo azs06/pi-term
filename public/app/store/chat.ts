@@ -6,6 +6,7 @@
  */
 import { flushSync } from "react-dom";
 import {
+	addSending,
 	chatHash,
 	chatNavigation,
 	focusHash,
@@ -24,6 +25,7 @@ import {
 	tempHasMessages,
 	tempLeave,
 	dropSavedNote,
+	forgetSending,
 	urlFollowsOpened,
 } from "../state.js";
 import { composerInput, focusComposer } from "../lib/focus.ts";
@@ -135,7 +137,15 @@ export function releaseHeld(message: Frame): void {
 	// `opened` is taken), so the device never keeps those messages as ones to replay (store/unsent.ts).
 	if (temp !== undefined && message.kind === "temp" && message.requestId === temp.request && message.requestId === protocol.lastOpen && message.conversationId !== undefined) setTemp({ ...temp, id: message.conversationId });
 	protocol.heldForChat.delete(message.requestId);
-	for (const m of held) send({ ...m, conversationId: message.conversationId });
+	for (const m of held) {
+		const sent = send({ ...m, conversationId: message.conversationId });
+		// Shown in the new chat at once, as a message to a chat already made is (ui/composer/compose.ts submit).
+		if (sent?.type !== "submit") continue;
+		const { requestId, conversationId, text } = sent;
+		if (typeof requestId !== "string" || typeof conversationId !== "number" || typeof text !== "string") continue;
+		const images = Array.isArray(sent.images) ? (sent.images as { data: string; mimeType: string }[]).map((p) => `data:${p.mimeType};base64,${p.data}`) : [];
+		commit((s) => addSending(s, { requestId, conversationId, text }, images));
+	}
 }
 
 /**
@@ -454,6 +464,8 @@ export function endTemp(): void {
 	// Messages sent offline would otherwise be replayed into it on reconnect, within its grace period.
 	for (const [requestId, message] of protocol.outbox) if (message.conversationId === ended.id) protocol.outbox.delete(requestId);
 	publishOutbox();
+	const endedId = ended.id;
+	commit((s) => forgetSending(s, (id) => id === endedId));
 	// Not the outbox, which those submissions just left: kept apart and sent until answered. Offline, the grace period
 	// would end it, but only once no tab shows it; a replay of one already ended is refused, and that settles it too.
 	sendRaw(askEnd(ended.id));
@@ -517,6 +529,7 @@ export function discardTempDraft(id: number): void {
 	protocol.drafts.delete(was);
 	for (const [requestId, message] of protocol.outbox) if (message.conversationId === was) protocol.outbox.delete(requestId);
 	publishOutbox();
+	commit((s) => forgetSending(s, (id) => id === was));
 	if (protocol.temp !== undefined) protocol.heldForChat.delete(protocol.temp.request);
 }
 

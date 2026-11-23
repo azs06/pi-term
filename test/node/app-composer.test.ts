@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { app, newDraft, patch } from "../../public/app/store/app.ts";
-import { resetBridge } from "../../public/app/store/conversation.ts";
+import { current, flush, resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
 import { clock, composerPlaceholder, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
 
@@ -43,6 +43,16 @@ it("sends the draft to the chat shown, empties it and pins the chat to the botto
 	// The same draft (an upload still on its way lands in it), emptied.
 	expect(app.getState().composer.draft).toMatchObject({ key, text: "", photos: [], attachments: [] });
 	expect(app.getState().ui.stick).toBe(stick + 1);
+});
+
+it("shows a sent message in the chat at once, before the server places it", () => {
+	patch("composer", { draft: { ...app.getState().composer.draft, text: "top assists?", photos: [{ url: "data:image/jpeg;base64,AA", mimeType: "image/jpeg", data: "AA" }] } });
+	submit(false);
+	const [sent] = [...protocol.outbox.values()];
+	expect(current().sending).toEqual([{ requestId: sent?.requestId, conversationId: 1, text: "top assists?", images: ["data:image/jpeg;base64,AA"] }]);
+	flush();
+	const { ids, items } = app.getState().conv;
+	expect(items.get(ids.at(-1) as string)).toMatchObject({ kind: "user", text: "top assists?", images: ["data:image/jpeg;base64,AA"], sending: true });
 });
 
 it("sends nothing for an empty draft, and no images field without photos", () => {

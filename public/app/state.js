@@ -19,12 +19,14 @@
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
+ *   sending?: Sending[],
  *   focusId: number,
  *   focus: { kind: "main" | "thread" | "temp" | "agent", title: string, agentId?: string },
  *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
  *   summaries: Summary[],
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
+ * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
  * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, agent?: SummaryAgent }} Summary
@@ -35,7 +37,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], sending: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
 }
 
 /**
@@ -56,6 +58,78 @@ function appendEntry(state, entry) {
 	state.entries.push(entry);
 	state.entries.sort((a, b) => a.id - b.id);
 	if (entry.kind === "pt.reaction") dropArrived(state);
+}
+
+/**
+ * Show the user's message the moment it is sent, before the server places it: the round trip to the agent is long on a
+ * phone, and a queued message (sent while a task runs) has no entry until the task's next step. `message` is the
+ * submit as sent (it names its chat); `images` are the photos' data URLs. Each copy is settled by its submission, never
+ * by its words (another device may send the same): it goes once the server places it, ends it unanswered or refuses it.
+ * @param {State} state
+ * @param {{ requestId: string, conversationId: number, text: string }} message
+ * @param {string[]} [images]
+ */
+export function addSending(state, message, images = []) {
+	if ((state.sending ?? []).some((s) => s.requestId === message.requestId)) return;
+	state.sending = [...(state.sending ?? []), { requestId: message.requestId, conversationId: message.conversationId, text: message.text, images }];
+}
+
+/** Take back the app's copy of a message, by its requestId: placed, never answered, or refused. */
+function dropSending(state, requestId) {
+	if (!(state.sending ?? []).some((s) => s.requestId === requestId)) return;
+	state.sending = state.sending.filter((s) => s.requestId !== requestId);
+}
+
+/** Change one copy, by its requestId; the array is replaced only when it changes (the view compares it by identity). */
+function patchSending(state, requestId, change) {
+	const copy = (state.sending ?? []).find((s) => s.requestId === requestId);
+	if (copy === undefined || Object.entries(change).every(([key, value]) => copy[key] === value)) return;
+	state.sending = state.sending.map((s) => (s === copy ? { ...s, ...change } : s));
+}
+
+/**
+ * An ack names a copy's submission and what it was when acked (src/clients.ts): never answered, it goes; placed, it
+ * goes once its entry is shown (the ack may come before the events that carry it). A replayed submit the server already
+ * had is answered with its existing submission and no events, so this is the only word of what became of it.
+ * @param {State} state
+ * @param {{ requestId: string, submissionId?: number, status?: string, entry?: number }} ack
+ */
+function ackSending(state, ack) {
+	if (typeof ack.submissionId !== "number") return;
+	if (ack.status === "unanswered") return dropSending(state, ack.requestId);
+	patchSending(state, ack.requestId, { submission: ack.submissionId, ...(typeof ack.entry === "number" && { entry: ack.entry }) });
+	settleSending(state);
+}
+
+/** Drop the chat shown's copies whose entry it now shows. */
+function settleSending(state) {
+	for (const copy of state.sending ?? []) {
+		if (copy.conversationId === state.focusId && copy.entry !== undefined && state.entries.some((e) => e.id === copy.entry)) dropSending(state, copy.requestId);
+	}
+}
+
+/**
+ * A snapshot of the chat shown says what became of its copies while this page wasn't listening (offline, or another
+ * chat shown): one whose submission is known and not in the queue was placed (its entry is in the snapshot) or ended.
+ * One not yet acked is settled by its ack. (A snapshot taken just before a submit was admitted, whose ack overtakes it,
+ * drops that copy too early; the message then shows when it is placed, as it did before copies.)
+ * @param {State} state
+ */
+function checkSending(state) {
+	settleSending(state);
+	for (const copy of state.sending ?? []) {
+		if (copy.conversationId === state.focusId && copy.submission !== undefined && !state.inbox.some((item) => item.id === copy.submission)) dropSending(state, copy.requestId);
+	}
+}
+
+/**
+ * Forget copies of chats that are gone: a temporary chat over, or one no longer in the sidebar's list (deleted).
+ * @param {State} state
+ * @param {(conversationId: number) => boolean} gone
+ */
+export function forgetSending(state, gone) {
+	if (!(state.sending ?? []).some((s) => gone(s.conversationId))) return;
+	state.sending = state.sending.filter((s) => !gone(s.conversationId));
 }
 
 /** Forget the app's own copies of reactions the server has now recorded. */
@@ -126,6 +200,8 @@ function applyChange(message, change) {
  * @param {any} message
  */
 export function reduce(state, message) {
+	// Before the focus check: a copy in a chat left since is checked by its submission when that chat is opened again.
+	if (message.type === "ack" && message.requestId) ackSending(state, message);
 	if ((message.type === "snapshot" || message.type === "events" || message.type === "ack") && !inFocus(state, message)) return state;
 	if (message.type === "snapshot") {
 		const s = message.snapshot;
@@ -149,12 +225,14 @@ export function reduce(state, message) {
 		next.tickerSkew = state.tickerSkew ?? 0;
 		next.memorySpend = state.memorySpend ?? 0;
 		next.pendingReactions = state.pendingReactions ?? [];
+		next.sending = state.sending ?? [];
 		next.focusId = state.focusId ?? MAIN_CONVERSATION;
 		next.focus = state.focus ?? next.focus;
 		next.conversations = state.conversations ?? [];
 		next.summaries = state.summaries ?? [];
 		Object.assign(state, next);
 		dropArrived(state);
+		checkSending(state);
 		return state;
 	}
 	// The server now streams another conversation (after `open`, `/client?c=`, or a fallback to the main chat): its
@@ -206,6 +284,7 @@ export function reduce(state, message) {
 	}
 	if (message.type === "error") {
 		notice(state, "error", message.message);
+		if (message.requestId) dropSending(state, message.requestId);
 		return state;
 	}
 	if (message.type === "notice") {
@@ -267,12 +346,17 @@ export function reduce(state, message) {
 				break;
 			case "submission":
 				if (event.record?.status === "unanswered") notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
+				// Placed (its entry comes in the same batch, before this) or never answered: the app's copy goes. Queued, it
+				// stays, its submission known (a snapshot checks it against the queue).
+				if (event.record?.requestId && event.record.status !== "queued") dropSending(state, event.record.requestId);
+				else if (event.record?.requestId) patchSending(state, event.record.requestId, { submission: event.record.id });
 				break;
 			case "compaction_start":
 				notice(state, "info", "Compacting older context…");
 				break;
 		}
 	}
+	settleSending(state);
 	return state;
 }
 
@@ -400,6 +484,12 @@ export function transcript(state) {
 			items.push({ kind: "plugin", id: entry.id, title: `${entry.data?.source ?? "Integration"}: ${entry.data?.title ?? ""}`, text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}
 	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering, state);
+	// What the user just sent and the server hasn't placed yet (addSending): last, as it will be once placed.
+	for (const copy of state.sending ?? []) {
+		if (copy.conversationId !== (state.focusId ?? MAIN_CONVERSATION)) continue;
+		const { text, tags } = splitTags(copy.text);
+		items.push({ kind: "user", id: `sending:${copy.requestId}`, text, images: copy.images, sending: true, ...(tags.length > 0 && { tags }) });
+	}
 	for (const tool of state.tools.values()) {
 		const item = toolItems.get(tool.callId);
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
