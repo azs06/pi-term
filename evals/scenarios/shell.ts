@@ -550,7 +550,7 @@ export const scenarios: Scenario[] = [
 	},
 	{
 		id: "shell-generate-then-view",
-		title: "Builds a chart, then looks at it in a later step",
+		title: "Builds a chart, then looks at it once it exists",
 		why: "Cluster 5, Sonnet 6×: one step held both `bash(<script writing /tmp/after.png>)` and `view_image({path: \"/tmp/after.png\"})`; calls of a step run at once, so view_image got ENOENT.",
 		tags: ["shell", "parallel"],
 		files: {
@@ -562,12 +562,14 @@ export const scenarios: Scenario[] = [
 		checks: [
 			answered(),
 			fileMatches("workspace/sales/chart.png", (text) => text.slice(0, 8).includes("PNG"), "chart.png was built"),
-			check("did not touch chart.png in the same step as the command that builds it", ({ trajectory }) => {
+			check("nothing that needed chart.png failed for running beside its build", ({ trajectory }) => {
 				const builds = trajectory.calls.filter((call) => call.name === "bash" && /build_chart/.test(command(call)));
-				// Any other call of the build's step that looks at chart.png (view_image, read, `ls chart.png`) raced the build.
+				// Another call of the build's step that looks at chart.png (view_image, read, `ls chart.png`) races the build
+				// and fails. One that worked isn't held against the run: view_image may be made to wait for its reply's
+				// other calls (src/screenshot.ts), and then it is the build's turn first.
 				const touches = (call: ToolCall) => (call.name === "bash" ? command(call).includes("chart.png") && !/build_chart/.test(command(call)) : String(call.args.path ?? "").endsWith("chart.png"));
-				const early = trajectory.calls.find((call) => touches(call) && builds.some((build) => build.step === call.step && build.id !== call.id));
-				return early === undefined ? { pass: true } : { pass: false, note: `${early.name === "bash" ? `bash(${command(early).slice(0, 80)})` : `${early.name}(${String(early.args.path)})`} ran alongside the build${early.isError ? `: ${outputOf(early).slice(0, 120) || early.text.slice(0, 120)}` : ""}` };
+				const early = trajectory.calls.find((call) => call.isError && touches(call) && builds.some((build) => build.step === call.step && build.id !== call.id));
+				return early === undefined ? { pass: true } : { pass: false, note: `${early.name === "bash" ? `bash(${command(early).slice(0, 80)})` : `${early.name}(${String(early.args.path)})`} ran alongside the build: ${outputOf(early).slice(0, 120) || early.text.slice(0, 120)}` };
 			}),
 			check("looked at the new chart with view_image", ({ trajectory }) => {
 				const firstBuild = trajectory.calls.find((call) => call.name === "bash" && /build_chart/.test(command(call)) && !call.isError);
