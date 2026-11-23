@@ -10,7 +10,7 @@ import { localDate } from "./jobs/schedule.ts";
  * a cache still warm at the zone's midnight misses from this section on (on Claude the whole prompt, one block).
  */
 export function todayText(at: number, timeZone: string): string {
-	return `Today is ${localDate(at, timeZone)} (${timeZone}). Your own sense of the date comes from when your training ended, so "now", "latest", "current" and "this year" mean as of today: check a source's date against today before calling what it says current, and if nothing newer can be found, say what period your answer is from and that nothing newer was found. Do date and time-zone arithmetic with a tool, not in your head.`;
+	return `Today is ${localDate(at, timeZone)} (${timeZone}). Your own sense of the date comes from when your training ended, so "now", "latest", "current" and "this year" mean as of today: check a source's date against today before calling what it says current, and if nothing newer can be found, say what period your answer is from and that nothing newer was found.`;
 }
 
 export const TODAY_EXTENSION = "today";
