@@ -664,7 +664,8 @@ function CardBody({ item }: { item: CardItem | LinkCardItem }) {
  * clause to stand for it (text.ts errorHead), shows whole under the label.
  */
 function ErrorRow({ item }: { item: ErrorItem }) {
-	const text = item.text.trim();
+	// The error as it came, its whitespace kept (a stack's indent): only the head is trimmed.
+	const text = item.text;
 	const head = errorHead(text);
 	const label = (
 		<>

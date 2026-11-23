@@ -5311,9 +5311,11 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	overflow-wrap: anywhere;
 }
 .error-fold > .error-text {
-	margin: 4px 0 8px 2px;
-	padding: 2px 0 2px 14px;
-	border-left: 2px solid var(--rule);
+	margin-block: 4px 8px;
+	margin-inline-start: 2px;
+	padding-block: 2px;
+	padding-inline-start: 14px;
+	border-inline-start: 2px solid var(--rule);
 }
 
 /* A scheduled job's report: pi-term speaking on its own, set off with a rule in the live color. */

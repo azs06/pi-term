@@ -23,4 +23,7 @@ it("shows a long error whole when no clause of a fitting length stands for it", 
 	expect(errorHead(`${"word ".repeat(16)}: ${"more ".repeat(20)}`)).toBeUndefined();
 	// A head too short to say anything.
 	expect(errorHead(`E: ${"detail ".repeat(20)}`)).toBeUndefined();
+	// A JSON body, whose first clause is data.
+	expect(errorHead(`{"error": {"type": "overloaded", "message": "${"busy ".repeat(20)}"}}`)).toBeUndefined();
+	expect(errorHead(`[{"code": 500, "detail": "${"down ".repeat(20)}"}]`)).toBeUndefined();
 });

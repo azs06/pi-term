@@ -36,5 +36,7 @@ export function errorHead(text: string): string | undefined {
 	if (whole.length <= ERROR_WHOLE_MAX && !whole.includes("\n")) return undefined;
 	const head = (whole.split(/:\s|\s\(|\n|\.\s/)[0] ?? "").trim().replace(/[.:;,]+$/, "");
 	if (head.length < 4 || head.length > ERROR_HEAD_MAX || head === whole) return undefined;
+	// Data, not words (a JSON body's `{"error"`): nothing a head could say.
+	if (/^[[{"'<]/.test(head)) return undefined;
 	return head;
 }
