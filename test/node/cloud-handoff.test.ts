@@ -1,11 +1,11 @@
 // The hand-off script (src/cloud/handoff.ts), run against throwaway repositories with this machine's bash and git: what
 // it finds, what it carries into the hand-off folder, and that the README's commands restore it in a fresh clone.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { handoffFailures, handoffScript, handoffSummary, parseHandoff, toCarry } from "../../src/cloud/handoff.ts";
+import { handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "../../src/cloud/handoff.ts";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always", ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] }).toString();
@@ -36,6 +36,16 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function handoff(dest?: string, max?: number, total?: number) {
 	const out = execFileSync("bash", ["-c", handoffScript({ home, tmp, ...(dest === undefined ? {} : { dest }), ...(max === undefined ? {} : { max }), ...(total === undefined ? {} : { total }) })], { env }).toString();
 	return parseHandoff(out);
+}
+
+/** The README's patch and untracked steps for one repository folder, run as written in `work`. */
+function restore(readme: string, folder: string, work: string) {
+	const steps = readme
+		.split("\n")
+		.filter((line) => line.includes(`/${folder}/`) && /^ {4}(git apply|tar -xzf)/.test(line) && !line.includes("stash-"))
+		.map((line) => line.trim().replace(/\s+#.*$/, ""));
+	for (const step of steps) execFileSync("bash", ["-c", step], { cwd: work, env });
+	return steps;
 }
 
 /** A clone under ~/cloud with a commit no remote has, a staged and an unstaged change, an untracked file, an ignored one, node_modules and a stash. */
@@ -78,11 +88,11 @@ it("finds what only the cloud machine has: unpushed, uncommitted, untracked and 
 	expect(byPath["/home dir/cloud/me/app"]).toMatchObject({ branch: "main", commits: 1, dirty: true, untracked: 1, stashes: 1, remotes: 1 });
 	expect(byPath["/home dir/cloud/clean"]).toMatchObject({ commits: 0, dirty: false, untracked: 0, stashes: 0 });
 	expect(byPath["/tmp/my scratch"]).toMatchObject({ commits: 1, remotes: 0 });
-	expect(found.files).toEqual({ count: 1, bytes: 6 }); // notes.md; not the cache, not the mirror
+	expect(found.files).toEqual({ count: 1, bytes: 6, names: [join(home, "cloud", "notes.md")] }); // not the cache, not the mirror
 	expect(toCarry(found)).toBe(true);
 	expect(handoffSummary(found, home)).toBe(
 		"2 repositories with work found only there (~/cloud/me/app: 1 commit on no remote branch, uncommitted changes, 1 untracked file, 1 stash; " +
-			`${join(tmp, "my scratch")}: 1 commit on no remote branch) and 1 other file under ~/cloud (1 MB at most)`,
+			`${join(tmp, "my scratch")}: 1 commit on no remote branch) and 1 other file under ~/cloud (1 MB at most: ~/cloud/notes.md)`,
 	);
 	// Only looking writes nothing.
 	expect(existsSync(join(home, "workspace"))).toBe(false);
@@ -100,12 +110,14 @@ it("has nothing to carry when every clone is pushed and clean and ~/cloud holds 
 it("carries it into the hand-off folder, and the README's commands restore it in a fresh clone", () => {
 	busyClone();
 	writeFileSync(join(home, "cloud", "notes.md"), "notes\n");
-	const dest = join(home, "workspace", "pi-term", "handoff", "2026-11-24T10-00-00Z");
+	const dest = join(home, "workspace", "pi-term", "handoff", "2026-11-24T10-00-00-000Z-1-7");
 	const found = handoff(dest);
 	expect(handoffFailures(found)).toEqual([]);
 	expect(found.folder).toBe(dest);
 	const [folder] = readdirSync(dest).filter((name) => name.startsWith("cloud-me_app"));
-	expect(readdirSync(join(dest, folder!)).sort()).toEqual(["repo.bundle", "stash-0.patch", "uncommitted.patch", "untracked.tar.gz"]);
+	expect(readdirSync(join(dest, folder!)).sort()).toEqual(["repo.bundle", "staged.patch", "stash-0.patch", "unstaged.patch", "untracked.tar.gz"]);
+	// Every file of the folder is named, for the caller to check the sync carried each.
+	expect([...found.written!].sort()).toEqual(["README.md", "SKIPPED.txt", "cloud-files.tar.gz", ...["repo.bundle", "staged.patch", "stash-0.patch", "unstaged.patch", "untracked.tar.gz"].map((file) => `${folder}/${file}`)].sort());
 	const readme = readFileSync(join(dest, "README.md"), "utf8");
 	expect(readme).toContain(`## ${join(home, "cloud", "me", "app")}`);
 	expect(readme).toContain("Branch main;");
@@ -124,15 +136,17 @@ it("carries it into the hand-off folder, and the README's commands restore it in
 	expect(fetches).toHaveLength(2);
 	for (const step of fetches) execFileSync("bash", ["-c", step], { cwd: mac, env });
 	expect(git(mac, "log", "--format=%s", "-1", "refs/remotes/handoff/main").trim()).toBe("local work");
-	// The patch applies on the bundle's commit: the staged and unstaged changes, then the untracked file.
+	// The patches apply on the bundle's commit, as the README says: the staged changes, the unstaged ones, then the
+	// untracked file; the index ends as it was.
 	const work = join(root, "work");
 	git(root, "clone", "-q", origin, work);
 	git(work, "fetch", "-q", join(dest, folder!, "repo.bundle"), "refs/heads/*:refs/remotes/handoff/*");
 	git(work, "switch", "-q", "-c", "main2", "handoff/main");
-	git(work, "apply", "--index", join(dest, folder!, "uncommitted.patch"));
-	execFileSync("tar", ["-xzf", join(dest, folder!, "untracked.tar.gz")], { cwd: work });
+	restore(readme, folder!, work);
 	expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("a\nchanged\n");
 	expect(readFileSync(join(work, "c.txt"), "utf8")).toBe("staged\n");
+	expect(git(work, "diff", "--cached", "--name-only").trim()).toBe("c.txt");
+	expect(git(work, "diff", "--name-only").trim()).toBe("a.txt");
 	expect(readFileSync(join(work, "new file.txt"), "utf8")).toBe("untracked\n");
 	expect(existsSync(join(work, "debug.log"))).toBe(false); // ignored: never carried
 	expect(existsSync(join(work, "node_modules"))).toBe(false);
@@ -224,4 +238,87 @@ it("says a run cut off has not finished, so nothing counts as carried", () => {
 	expect(cut.done).toBe(false);
 	expect(toCarry(cut)).toBe(true);
 	expect(handoffFailures(cut)).toEqual(["the hand-off did not finish in time"]);
+});
+
+it("carries a change staged and then undone in the working copy: the index and the files each as they were", () => {
+	const repo = join(home, "cloud", "undone");
+	git(root, "clone", "-q", origin, repo);
+	writeFileSync(join(repo, "a.txt"), "a\nstaged only\n");
+	git(repo, "add", "a.txt");
+	writeFileSync(join(repo, "a.txt"), "a\n"); // the working copy is back to HEAD's; the index keeps the change
+	const dest = join(home, "workspace", "pi-term", "handoff", "undone");
+	const found = handoff(dest);
+	expect(found.repos[0]).toMatchObject({ dirty: true, commits: 0 });
+	expect(handoffFailures(found)).toEqual([]);
+	const folder = found.repos[0]!.saved!;
+	expect(readdirSync(join(dest, folder)).sort()).toEqual(["staged.patch", "unstaged.patch"]);
+	const work = join(root, "work");
+	git(root, "clone", "-q", origin, work);
+	expect(restore(readFileSync(join(dest, "README.md"), "utf8"), folder, work)).toHaveLength(2);
+	expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("a\n");
+	expect(git(work, "show", ":a.txt")).toBe("a\nstaged only\n");
+});
+
+it("carries a repository with no commit yet: what is staged, and later edits to it", () => {
+	const repo = join(home, "cloud", "fresh");
+	mkdirSync(repo, { recursive: true });
+	git(repo, "init", "-q");
+	writeFileSync(join(repo, "x.txt"), "first\n");
+	git(repo, "add", "x.txt");
+	writeFileSync(join(repo, "x.txt"), "first\nedited after\n");
+	const dest = join(home, "workspace", "pi-term", "handoff", "fresh");
+	const found = handoff(dest);
+	expect(found.repos[0]).toMatchObject({ dirty: true, commits: 0, untracked: 0 });
+	expect(handoffFailures(found)).toEqual([]);
+	const folder = found.repos[0]!.saved!;
+	const work = join(root, "fresh-again");
+	mkdirSync(work);
+	git(work, "init", "-q");
+	restore(readFileSync(join(dest, "README.md"), "utf8"), folder, work);
+	expect(git(work, "show", ":x.txt")).toBe("first\n");
+	expect(readFileSync(join(work, "x.txt"), "utf8")).toBe("first\nedited after\n");
+});
+
+it("carries files whose names hold a line break, untracked in a repository and elsewhere under ~/cloud", () => {
+	const repo = join(home, "cloud", "odd");
+	git(root, "clone", "-q", origin, repo);
+	writeFileSync(join(repo, "two\nlines.txt"), "u\n");
+	writeFileSync(join(home, "cloud", "line\nbreak.md"), "n\n");
+	writeFileSync(join(home, "cloud", "plain.md"), "p\n");
+	const dest = join(home, "workspace", "pi-term", "handoff", "odd");
+	const found = handoff(dest);
+	expect(handoffFailures(found)).toEqual([]);
+	expect(found.repos[0]).toMatchObject({ untracked: 1 });
+	expect(found.files).toMatchObject({ count: 2, saved: true });
+	const unpacked = join(root, "unpacked");
+	mkdirSync(join(unpacked, "repo"), { recursive: true });
+	execFileSync("tar", ["-xzf", join(dest, found.repos[0]!.saved!, "untracked.tar.gz")], { cwd: join(unpacked, "repo") });
+	expect(readFileSync(join(unpacked, "repo", "two\nlines.txt"), "utf8")).toBe("u\n");
+	execFileSync("tar", ["-xzf", join(dest, "cloud-files.tar.gz"), "-C", unpacked]);
+	expect(readFileSync(join(unpacked, "line\nbreak.md"), "utf8")).toBe("n\n");
+	expect(readFileSync(join(unpacked, "plain.md"), "utf8")).toBe("p\n");
+});
+
+it.skipIf(process.getuid?.() === 0)("fails when a folder under ~/cloud can't be read, rather than taking it for empty", () => {
+	busyClone();
+	const locked = join(home, "cloud", "locked");
+	mkdirSync(join(locked, "inside"), { recursive: true });
+	writeFileSync(join(locked, "inside", "work.md"), "w\n");
+	chmodSync(locked, 0o000);
+	try {
+		const looked = handoff();
+		expect(toCarry(looked)).toBe(true);
+		expect(looked.errors.some((error) => error.startsWith(`${join(home, "cloud")}: some of it could not be read`))).toBe(true);
+		const dest = join(home, "workspace", "pi-term", "handoff", "locked");
+		expect(handoffFailures(handoff(dest)).some((failure) => failure.includes("could not be read"))).toBe(true);
+	} finally {
+		chmodSync(locked, 0o755);
+	}
+});
+
+it("names each hand-off folder for its card's time, to the millisecond, and for whose move it is", () => {
+	const at = Date.UTC(2026, 10, 24, 10, 0, 0, 123);
+	expect(handoffName(at, "7-cloud-release:42")).toBe("2026-11-24T10-00-00-123Z-7-cloud-release-42");
+	expect(handoffName(at, "8-cloud-release:42")).not.toBe(handoffName(at, "7-cloud-release:42"));
+	expect(handoffName(at + 1, "7-cloud-release:42")).not.toBe(handoffName(at, "7-cloud-release:42"));
 });
