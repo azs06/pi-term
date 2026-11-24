@@ -90,15 +90,86 @@ describe("the screenshot tool", () => {
 		expect(blocked.commands[1]).toMatch(/^rm -rf /);
 	});
 
-	it("looks for the runner's own browser first, and only on a Mac", () => {
-		const command = screenshotCommand("http://localhost/", 390, 844, "/tmp/d");
-		const find = command.split("\n")[0];
-		const runnerBrowser = `"$HOME/${RUNNER_BROWSER_DIR}/current/chrome-headless-shell"`;
-		expect(find.indexOf(runnerBrowser)).toBeGreaterThan(0);
-		expect(find.indexOf(runnerBrowser)).toBeLessThan(find.indexOf("command -v chromium"));
-		expect(find.indexOf("command -v chromium")).toBeLessThan(find.indexOf("/Applications/Google Chrome.app"));
-		expect(find).toMatch(/^browser=\$\(\{ \[ "\$\(uname -s\)" = Darwin \] && \[ -x "\$HOME\//);
-		expect(find).toContain(`exit ${NOT_SET_UP_ON_MAC}; }; echo "no Chromium or Chrome on this machine" >&2; exit 3; }`);
+	// The whole command, on a machine made up of stubs: `uname` says which system it is (so each branch runs on any
+	// machine), and a `chromium` on PATH that works and leaves a mark when it runs.
+	const fakeMachine = (system: "Darwin" | "Linux") => {
+		const home = mkdtempSync(`${tmpdir()}/pi-term-screenshot-home-`);
+		mkdirSync(`${home}/bin`);
+		const stub = (name: string, body: string) => {
+			writeFileSync(`${home}/bin/${name}`, `#!/bin/sh\n${body}\n`);
+			chmodSync(`${home}/bin/${name}`, 0o755);
+		};
+		stub("uname", `echo ${system}`);
+		stub("chromium", `echo "$0" >> "${home}/ran"; echo "chromium ran" >&2; exit 1`);
+		const shot = () => {
+			const started = Date.now();
+			const ran = spawnSync("bash", ["-c", screenshotCommand("http://localhost/", 390, 844, `${home}/shot`)], {
+				env: { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}` },
+				encoding: "utf8",
+				timeout: 20_000,
+			});
+			return { ...ran, took: Date.now() - started, ran: existsSync(`${home}/ran`) ? readFileSync(`${home}/ran`, "utf8").trim().split("\n") : [] };
+		};
+		/** The runner's own browser, as install.sh leaves it; this one fails as it starts, saying it ran. */
+		const runnerBrowser = () => {
+			const current = `${home}/${RUNNER_BROWSER_DIR}/current`;
+			mkdirSync(current, { recursive: true });
+			writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\necho "$0" >> "${home}/ran"; echo "runner browser ran: $*" >&2\nexit 1\n`);
+			chmodSync(`${current}/chrome-headless-shell`, 0o755);
+			return `${current}/chrome-headless-shell`;
+		};
+		return { home, shot, runnerBrowser, done: () => rmSync(home, { recursive: true, force: true }) };
+	};
+
+	it("on a Mac without the runner's browser (never set up, or turned off), fails at once and runs no other browser", () => {
+		const mac = fakeMachine("Darwin");
+		try {
+			const ran = mac.shot();
+			expect(ran.status).toBe(NOT_SET_UP_ON_MAC);
+			expect(ran.ran).toEqual([]);
+			expect(ran.stderr).toContain("no browser on this Mac");
+			expect(ran.took).toBeLessThan(5_000);
+		} finally {
+			mac.done();
+		}
+	});
+
+	it("on a Mac, runs the runner's browser, and fails fast when it can't start", () => {
+		const mac = fakeMachine("Darwin");
+		try {
+			const exe = mac.runnerBrowser();
+			const ran = mac.shot();
+			expect(ran.ran).toEqual([exe]);
+			expect(ran.took).toBeLessThan(5_000);
+			expect(ran.status).toBe(process.platform === "darwin" ? NOT_SET_UP_ON_MAC : 5);
+			expect(ran.stderr).toMatch(/the browser quit as it started \(exit code 1\): runner browser ran: --headless=new --no-sandbox/);
+		} finally {
+			mac.done();
+		}
+	});
+
+	it("elsewhere (the cloud machine), finds Chromium on PATH and never the runner's browser", () => {
+		const linux = fakeMachine("Linux");
+		try {
+			linux.runnerBrowser();
+			const ran = linux.shot();
+			expect(ran.ran).toEqual([`${linux.home}/bin/chromium`]);
+			expect(ran.stderr).toContain("chromium ran");
+		} finally {
+			linux.done();
+		}
+		const bare = fakeMachine("Linux");
+		try {
+			rmSync(`${bare.home}/bin/chromium`);
+			// Only the stubs on PATH (GitHub's runners have Chrome in /usr/bin), and no browser among them.
+			const ran = spawnSync("/bin/bash", ["-c", screenshotCommand("http://localhost/", 390, 844, `${bare.home}/shot`)], {
+				env: { HOME: bare.home, PATH: `${bare.home}/bin` },
+				encoding: "utf8",
+			});
+			expect({ status: ran.status, stderr: ran.stderr.trim() }).toEqual({ status: 3, stderr: "no Chromium or Chrome on this machine" });
+		} finally {
+			bare.done();
+		}
 	});
 
 	it("fails at once when the browser dies as it starts, with what it said", () => {
@@ -113,24 +184,6 @@ describe("the screenshot tool", () => {
 			expect(ran.stderr).toContain("the browser quit as it started (SIGABRT): Library not loaded (blocked by sandbox)");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
-		}
-	});
-
-	// The whole command, with a home folder holding a runner browser that can't start: found before any other, and fast.
-	it.runIf(process.platform === "darwin")("on a Mac, runs the runner's browser before any other, and fails fast when it can't start", () => {
-		const home = mkdtempSync(`${tmpdir()}/pi-term-screenshot-home-`);
-		try {
-			const current = `${home}/${RUNNER_BROWSER_DIR}/current`;
-			mkdirSync(current, { recursive: true });
-			writeFileSync(`${current}/chrome-headless-shell`, "#!/bin/sh\necho \"runner browser ran: $*\" >&2\nexit 1\n");
-			chmodSync(`${current}/chrome-headless-shell`, 0o755);
-			const started = Date.now();
-			const ran = spawnSync("bash", ["-c", screenshotCommand("http://localhost/", 390, 844, `${home}/shot`)], { env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 20_000 });
-			expect(Date.now() - started).toBeLessThan(5_000);
-			expect(ran.status).toBe(NOT_SET_UP_ON_MAC);
-			expect(ran.stderr).toMatch(/the browser quit as it started \(exit code 1\): runner browser ran: --headless=new --no-sandbox/);
-		} finally {
-			rmSync(home, { recursive: true, force: true });
 		}
 	});
 
@@ -179,14 +232,18 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 		const port = (server.address() as { port: number }).port;
 		const dir = mkdtempSync(`${tmpdir()}/pi-term-screenshot-test-`);
 		try {
+			// On a Mac the command runs only the runner's browser: here, one in a throwaway home that hands over to this one.
+			const current = `${dir}/home/${RUNNER_BROWSER_DIR}/current`;
+			mkdirSync(current, { recursive: true });
+			writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' "$@"\n`, { mode: 0o755 });
 			// Async: the page's server runs in this process, so the shell must not block it.
-			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, dir)]);
+			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, `${dir}/shot`)], { env: { ...process.env, HOME: `${dir}/home` } });
 			// What the script said on its way out, so a failure names its reason (no browser port, no connection) and not just a code.
 			let said = "";
 			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
 			const code = await new Promise((resolve) => shell.on("exit", resolve));
 			expect({ code, said: code === 0 ? "" : said.trim() }).toEqual({ code: 0, said: "" });
-			const png = new Uint8Array(readFileSync(`${dir}/shot.png`));
+			const png = new Uint8Array(readFileSync(`${dir}/shot/shot.png`));
 			// PNG header: width and height at bytes 16-23.
 			const view = new DataView(png.buffer, png.byteOffset);
 			expect([view.getUint32(16), view.getUint32(20)]).toEqual([390, 844]);

@@ -5,9 +5,9 @@ import { RUNNER_BROWSER_DIR } from "./runner/protocol.ts";
 /**
  * Screenshots on the run's machine (tracker rank 24): headless Chromium opens a page, usually the agent's own dev
  * server on localhost, and the picture comes back to the model. The cloud image ships Chromium (cloud/Dockerfile); on
- * the Mac it uses the headless browser the runner's install offers (runner/install.sh --browser), else Chromium or
- * Google Chrome, which the runner's sandbox usually can't load. This complements the `browser` tool (Browser Run),
- * which can't reach a machine's localhost.
+ * the Mac it uses only the headless browser the runner's install offers (runner/install.sh --browser), and says
+ * screenshots aren't set up when it isn't there. This complements the `browser` tool (Browser Run), which can't reach
+ * a machine's localhost.
  */
 
 export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
@@ -40,12 +40,16 @@ export function isAllowedPageUrl(url: string): boolean {
 	return SAFE_FILE_PATH.test(path) && !/[\\\0]/.test(path) && !path.split("/").includes("..");
 }
 
-/** On a Mac, the runner's own headless browser comes first (double-quoted for the shell, so $HOME expands). */
+/**
+ * On a Mac, the runner's own headless browser and nothing else (double-quoted for the shell, so $HOME expands): Chrome
+ * in /Applications can't load inside the runner's sandbox, and a browser found anywhere else would take screenshots
+ * after the user said no (install.sh --no-browser removes this one).
+ */
 const RUNNER_BROWSER = `"$HOME/${RUNNER_BROWSER_DIR}/current/chrome-headless-shell"`;
-/** Where to find a browser: the cloud image's Chromium, other Linux names, then Chrome on a Mac. */
-const BROWSERS = ["chromium", "chromium-browser", "google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
+/** Elsewhere (the cloud machine, Linux), the first of these on PATH: the cloud image's Chromium, then other names. */
+const BROWSERS = ["chromium", "chromium-browser", "google-chrome"];
 
-/** The exit code for a Mac with no browser the runner's sandbox can start: none found, or it quit as it started. */
+/** The exit code for a Mac where the runner's browser isn't there, or quit as it started. */
 export const NOT_SET_UP_ON_MAC = 4;
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -124,10 +128,13 @@ export function notSetUpOnMac(details: string): string {
 
 /** The shell command: a throwaway profile and output folder, so a Chrome the user has open is never touched. */
 export function screenshotCommand(url: string, width: number, height: number, dir: string): string {
-	const mac = `[ "$(uname -s)" = Darwin ]`;
-	const find = [`{ ${mac} && [ -x ${RUNNER_BROWSER} ] && echo ${RUNNER_BROWSER}; }`, ...BROWSERS.map((b) => (b.startsWith("/") ? `{ [ -x ${quote(b)} ] && echo ${quote(b)}; }` : `command -v ${b}`))].join(" || ");
 	return [
-		`browser=$(${find}) || { ${mac} && { echo "no browser on this Mac" >&2; exit ${NOT_SET_UP_ON_MAC}; }; echo "no Chromium or Chrome on this machine" >&2; exit 3; }`,
+		`if [ "$(uname -s)" = Darwin ]; then`,
+		`	browser=${RUNNER_BROWSER}`,
+		`	[ -x "$browser" ] || { echo "no browser on this Mac (the runner's isn't installed)" >&2; exit ${NOT_SET_UP_ON_MAC}; }`,
+		`else`,
+		`	browser=$(${BROWSERS.map((b) => `command -v ${b}`).join(" || ")}) || { echo "no Chromium or Chrome on this machine" >&2; exit 3; }`,
+		`fi`,
 		`mkdir -p ${quote(dir)}`,
 		`node --input-type=module -e ${quote(SHOT_SCRIPT)} "$browser" ${quote(url)} ${width} ${height} ${quote(dir)}`,
 	].join("\n");
