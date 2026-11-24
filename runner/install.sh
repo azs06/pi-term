@@ -143,6 +143,7 @@ case "$BROWSER_CHOICE" in
 		echo no > "$BROWSER_CHOICE_FILE"
 		if [ -e "$BROWSER_DIR" ]; then
 			rm -rf "$BROWSER_DIR"
+			rmdir "$(dirname "$BROWSER_DIR")" 2>/dev/null || true
 			echo "removed the screenshot browser ($BROWSER_DIR)"
 		fi
 		;;

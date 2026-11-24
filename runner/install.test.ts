@@ -107,10 +107,20 @@ describe("install.sh's screenshot browser", () => {
 		install(["--browser"]);
 		const ran = install(["--no-browser"]);
 		expect(ran.output).toContain("removed the screenshot browser");
-		expect(existsSync(browser())).toBe(false);
+		expect(existsSync(dirname(browser()))).toBe(false);
 		expect(choice()).toBe("no");
 		expect(install().output).not.toContain("--browser");
 		expect(downloads()).toBe(1);
+	});
+
+	it("uninstall.sh deletes the browser and keeps the answer, so installing again brings it back", () => {
+		install(["--browser"]);
+		const ran = spawnSync("bash", [join(import.meta.dirname, "uninstall.sh")], { env, encoding: "utf8", timeout: 20_000 });
+		expect(ran.status).toBe(0);
+		expect(existsSync(join(home, ".local/share/pi-term"))).toBe(false);
+		expect(choice()).toBe("yes");
+		install();
+		expect(existsSync(join(browser(), "current/chrome-headless-shell"))).toBe(true);
 	});
 
 	it("takes PI_TERM_BROWSER like the flags, a flag winning, and refuses anything else", () => {
