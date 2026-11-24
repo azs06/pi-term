@@ -188,7 +188,16 @@ it("fails a repository whose files are over what the workspace sync carries, and
 	const found = handoff(dest, 100);
 	const failures = handoffFailures(found);
 	expect(failures.some((failure) => failure.includes("over the 0 MB the workspace sync carries"))).toBe(true);
-	expect(readdirSync(dest).some((name) => name.startsWith("cloud-me_app"))).toBe(false);
+	expect(existsSync(dest)).toBe(false); // nothing else to carry, so no folder at all
+});
+
+it("writes no folder when there is nothing to carry", () => {
+	git(root, "clone", "-q", origin, join(home, "cloud", "clean"));
+	const dest = join(home, "workspace", "pi-term", "handoff", "empty");
+	const found = handoff(dest);
+	expect(handoffFailures(found)).toEqual([]);
+	expect(found.folder).toBeUndefined();
+	expect(existsSync(dest)).toBe(false);
 });
 
 it("can be run again into the same folder: it is replaced whole", () => {

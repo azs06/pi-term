@@ -551,14 +551,27 @@ export function forgetInPluginApprovals(kv: SyncKvStorage, erase: (text: string)
  * An approval's notification: what is asked, by which agent when one asked (§18.7), then the start of what it is
  * about, which the app shows whole. A card that leads with the words going out (an integration's post) says what the
  * agent wants in its own words ("Scout wants to reply to @alice") and shows those words, not its arguments. A wake is a
- * question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all.
+ * question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all; so is a move off it
+ * ("Move this chat to your Mac?").
  */
 export function approvalNotice(added: Pick<Approval, "what" | "detail" | "kind" | "lead">, agentName: string | undefined): { readonly title: string; readonly body: string } {
 	const wake = added.kind === "cloud-wake";
 	// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
 	const told = added.lead?.text ?? added.detail;
 	const shown = told.length > 500 ? `${told.slice(0, 500)}… (the app shows all of it)` : told;
-	const title = wake ? `☁ ${added.what}` : agentName === undefined ? `Approve? ${added.what}` : added.lead !== undefined ? `${agentName} wants to ${added.lead.short}` : `${agentName} wants to: ${added.what}`;
+	// A card that asks a question already ("Move this chat to your Mac?") is its own title.
+	const asks = added.what.endsWith("?");
+	const title = wake
+		? `☁ ${added.what}`
+		: asks
+			? agentName === undefined
+				? added.what
+				: `${agentName}: ${added.what}`
+			: agentName === undefined
+				? `Approve? ${added.what}`
+				: added.lead !== undefined
+					? `${agentName} wants to ${added.lead.short}`
+					: `${agentName} wants to: ${added.what}`;
 	return { title, body: `${shown}\n\n${wake ? "Approve or deny it in the app." : "Approve or deny it in the app."}` };
 }
 
@@ -958,6 +971,17 @@ export class Approvals {
 			clearTimeout(timer);
 			set.delete(wake);
 		}
+	}
+
+	/**
+	 * A call of this conversation asked on `runnerId` that may still run there: unanswered (parked too), or approved late
+	 * and not yet run again. Moving the chat off that machine would strand it (src/agent-do.ts `releaseCloud`).
+	 */
+	waitingOn(conversationId: string, runnerId: string): { readonly what: string } | undefined {
+		const asked = this.pending().find((approval) => approval.conversationId === conversationId && approval.runnerId === runnerId);
+		if (asked !== undefined) return asked;
+		for (const [, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) if (resume.until > this.now() && resume.runnerId === runnerId) return resume;
+		return undefined;
 	}
 
 	/** The stored record of `id`, asked or decided, until it is pruned. */

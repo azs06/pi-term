@@ -234,6 +234,21 @@ describe("answers that outlast the wait", () => {
 		});
 	});
 
+	it("says which of a chat's calls asked on a machine may still run there: unanswered, parked, or approved late and not yet rerun", async () => {
+		await setup("waiting-on", async (approvals, kv, clock) => {
+			const push = "cd ~/cloud/app && git push origin pi/a";
+			overdue(kv, "1", "1", clock.now, push, { kind: "push", runnerId: "cloud" });
+			await approvals.ask("1", "1", "Push code", push, BACKGROUND_CONTEXT, asked(push, { kind: "push", runnerId: "cloud" }));
+			expect(approvals.waitingOn("1", "cloud")?.what).toBe("Push code"); // parked
+			expect(approvals.waitingOn("1", "mac")).toBeUndefined();
+			expect(approvals.waitingOn("2", "cloud")).toBeUndefined(); // another chat's
+			approvals.decide("1", true);
+			expect(approvals.waitingOn("1", "cloud")?.what).toBe("Push code"); // approved late: its rerun runs there
+			expect(await approvals.ask("2", "1", "Push code", push, BACKGROUND_CONTEXT, asked(push, { kind: "push", runnerId: "cloud" }))).toBe("approved");
+			expect(approvals.waitingOn("1", "cloud")).toBeUndefined(); // rerun: nothing waits
+		});
+	});
+
 	it("matches a late approval to its rerun exactly, and only for a while", async () => {
 		await setup("parked-window", async (approvals, kv, clock) => {
 			overdue(kv, "1", "1", clock.now);

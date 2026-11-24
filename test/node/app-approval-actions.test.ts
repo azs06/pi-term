@@ -176,6 +176,8 @@ describe("off the chat, a waiting card docks as one bar", () => {
 		expect(waitLine(inbox, [])).toEqual({ turn: true, words: "Inbox is waiting for your approval to send an email" });
 		expect(waitLine(inbox, [], 1).words).toBe("Inbox is waiting for your approval to send an email, and 1 more");
 		expect(waitLine(card({ what: "Send an email" }), []).words).toBe("Main is waiting for your approval to send an email");
+		// A card that asks a question reads as what it asks (src/agent-do.ts releaseCloud).
+		expect(waitLine(card({ what: "Move this chat to your Mac?" }), []).words).toBe("Main is waiting for your approval to move this chat to your Mac");
 		expect(waitLine(card({ kind: "agent", agent: { name: "Forecast" } }), []).words).toBe("Main is waiting for your approval to make a new agent, Forecast");
 		expect(waitLine(card({ kind: "agent", edit: { agentId: "a1", name: "Scout" } }), [scout]).words).toBe("Main is waiting for your approval to change Scout's settings");
 		expect(waitLine(card({ kind: "cloud-wake" }), []).words).toBe("Main is waiting for your approval to wake the cloud machine again");

@@ -21,8 +21,8 @@
  *
  * Without `dest` it only looks (the inventory an approval card summarises). Its output is one record per line, fields
  * separated by tabs: `repo <path> <branch> <commits> <dirty 0|1> <untracked> <stashes> <remotes>`, `saved <path>
- * <folder>`, `failed <path> <why>`, `files <count> <bytes>`, `files-saved`, `files-failed <why>`, `handoff <folder>`,
- * then `done`. A run cut off (the caller's time limit) never says `done`.
+ * <folder>`, `failed <path> <why>`, `files <count> <bytes>`, `files-saved`, `files-failed <why>`, `handoff <folder>`
+ * (or `nothing`, when there was nothing to carry: no folder is written), then `done`. A run cut off (the caller's time limit) never says `done`.
  */
 
 import { quote } from "./workspace.ts";
@@ -136,7 +136,9 @@ export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE
 		`  rm -f "$stage/.err"`,
 		`fi`,
 		`rm -f "$flist"`,
-		`if [ -n "$stage" ]; then`,
+		// Nothing carried, nothing written: no folder.
+		`[ -n "$stage" ] && [ -z "$(ls "$stage" | grep -v -x README.md)" ] && { out nothing; stage_done=1; }`,
+		`if [ -n "$stage" ] && [ -z "\${stage_done:-}" ]; then`,
 		`  { printf 'Not carried (never work, or kept elsewhere):\\n'; for p in .cache .go .local projects .tmp-repos; do [ -e "$CLOUD/$p" ] && printf '%s\\n' "$CLOUD/$p"; done; printf '%s\\n' "node_modules folders, files a repository's .gitignore ignores, pi-term's own files (.pi-term-*), processes that were running"; } > "$stage/SKIPPED.txt"`,
 		`  mkdir -p "$(dirname "$DEST")" && rm -rf "$DEST.partial" && cp -R "$stage" "$DEST.partial" && rm -rf "$DEST" && mv "$DEST.partial" "$DEST" && out handoff "$DEST" || out failed "$DEST" "could not write the hand-off folder"`,
 		`fi`,
@@ -204,12 +206,14 @@ export function toCarry(found: Handoff): boolean {
 /** What failed in a hand-off, one item each; none when everything to carry was carried. */
 export function handoffFailures(found: Handoff): string[] {
 	if (!found.done) return ["the hand-off did not finish in time"];
-	return [
+	const failures = [
 		...found.errors,
 		...found.repos.filter((repo) => repo.failed !== undefined || (hasWork(repo) && repo.saved === undefined)).map((repo) => `${repo.path}: ${repo.failed ?? "not carried"}`),
 		...(found.files.count > 0 && found.files.saved !== true ? [`${found.files.count} other files under ~/cloud: ${found.files.failed ?? "not carried"}`] : []),
-		...(found.folder === undefined ? ["the hand-off folder was not written"] : []),
 	];
+	// Something was carried, so its folder must be there.
+	if (failures.length === 0 && toCarry(found) && found.folder === undefined) failures.push("the hand-off folder was not written");
+	return failures;
 }
 
 /** A repository's work, as a card or notice says it: "3 unpushed commits, uncommitted changes". */
