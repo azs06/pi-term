@@ -6,7 +6,7 @@
  * handlers installContentHandlers sets up, wherever the HTML is (a reply, a file, a project's or an agent's notes).
  */
 import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObject, type TokensList } from "marked";
-import { setupChip } from "../state.js";
+import { linkTo, setupChip } from "../state.js";
 import { app } from "../store/app.ts";
 import { authHeaders } from "../store/queries.ts";
 import { Lru } from "./lru.ts";
@@ -36,6 +36,32 @@ const notesMarked = new Marked(doubleTildes, {
 	},
 });
 
+/** The hosts a quoted text's links may go to while quotedMarked draws it (quotedMarkdown sets them around each draw). */
+let quotedHosts: readonly string[] = [];
+
+const escapeHtml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+/**
+ * Words the app quotes rather than trusts (an agent's report or message, a thought, a card's text): their Markdown's
+ * formatting (bold, lists, headings, code) and nothing that reaches out. HTML shows as written, an image as its alt
+ * text, and a link is live only to one of `quotedHosts` (state.js linkTo: an integration's own host); any other is its
+ * words. A single line break stays one, as the plain text these were drawn as kept it.
+ */
+const quotedMarked = new Marked(doubleTildes, {
+	breaks: true,
+	renderer: {
+		html: ({ text }: { text: string }) => escapeHtml(text),
+		image: ({ text }: { text: string }) => escapeHtml(text),
+		// The address linkTo checked, as it parsed it: never the spelling written, which a page resolves against its own
+		// address (`https:host` is a path on this site), so what is checked is what is followed.
+		link(this: { parser: { parseInline: (tokens: Token[]) => string } }, { href, tokens }: { href: string; tokens: Token[] }) {
+			const to = linkTo(href, quotedHosts) as string | undefined;
+			const words = this.parser.parseInline(tokens);
+			return to === undefined ? words : `<a href="${escapeHtml(to)}">${words}</a>`;
+		},
+	},
+} as Parameters<Marked["use"]>[0]);
+
 /** lib/purify.ts's sanitizer, made on first use: it needs the page's window. */
 let sanitizer: ((html: string) => string) | undefined;
 
@@ -48,6 +74,8 @@ function sanitize(html: string): string {
 /** Finished messages by their text (the same words draw the same HTML): the most recent 500. */
 const markdownCache = new Lru<string, string>(500);
 const notesCache = new Lru<string, string>(50);
+const instructionsCache = new Lru<string, string>(50);
+const quotedCache = new Lru<string, string>(300);
 
 /**
  * A streaming reply's finished blocks by their Markdown and the reference definitions in force (a `[docs]` drawn before
@@ -105,6 +133,21 @@ function drawBlocks(blocks: Token | Token[], links: TokensList["links"]): string
 	return enhance(sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
 }
 
+/** A project's instructions: as notes, with a single line break kept, as the plain text they were shown as kept it. */
+const instructionsMarked = new Marked(doubleTildes, {
+	breaks: true,
+	renderer: { html: ({ text }: { text: string }) => escapeHtml(text) },
+});
+
+export function instructionsMarkdown(text: string): string {
+	let html = instructionsCache.get(text);
+	if (html === undefined) {
+		html = enhance(sanitize(instructionsMarked.parse(text) as string));
+		instructionsCache.set(text, html);
+	}
+	return html;
+}
+
 /** Notes and briefs: as markdown(), with HTML shown as written. */
 export function notesMarkdown(text: string): string {
 	let html = notesCache.get(text);
@@ -115,12 +158,34 @@ export function notesMarkdown(text: string): string {
 	return html;
 }
 
+/**
+ * Quoted words (quotedMarked): their formatting drawn, no raw HTML, no images, and links only to `hosts`. Cached by the
+ * words and the hosts, unless `live` (still streaming).
+ */
+export function quotedMarkdown(text: string, hosts: readonly string[] = [], { live = false } = {}): string {
+	const key = `${hosts.join(" ")}\0${text}`;
+	// Words still streaming (a thought) are drawn afresh: each prefix cached would push finished ones out.
+	let html = live ? undefined : quotedCache.get(key);
+	if (html === undefined) {
+		quotedHosts = hosts;
+		try {
+			html = enhance(sanitize(quotedMarked.parse(text) as string), { controls: false });
+		} finally {
+			quotedHosts = [];
+		}
+		if (!live) quotedCache.set(key, html);
+	}
+	return html;
+}
+
 // The addresses come from /whoami, before the socket's first frame; any HTML drawn before is drawn again with them.
 app.subscribe(
 	(s) => [s.session.appsUrl, s.session.formerUrls] as const,
 	() => {
 		markdownCache.clear();
 		notesCache.clear();
+		instructionsCache.clear();
+		quotedCache.clear();
 		blockCache.clear();
 	},
 	{ equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
@@ -258,7 +323,7 @@ function isBareUrlLink(link: Element, rawHref: string, href: string): boolean {
  * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones,
  * and a link to another site opens in a new tab (opensInNewTab).
  */
-export function enhance(html: string): string {
+export function enhance(html: string, { controls = true }: { controls?: boolean } = {}): string {
 	const template = document.createElement("template");
 	template.innerHTML = html;
 	const images = template.content.querySelectorAll("img[src]");
@@ -268,7 +333,8 @@ export function enhance(html: string): string {
 	for (const img of images) img.setAttribute("src", atCurrentAddress(img.getAttribute("src") ?? ""));
 	for (const link of links) {
 		const rawHref = link.getAttribute("href") ?? "";
-		const href = atCurrentAddress(rawHref);
+		// A quoted link is the address linkTo checked, left as it is: moved to a current address it could go elsewhere.
+		const href = controls ? atCurrentAddress(rawHref) : rawHref;
 		link.setAttribute("href", href);
 		if (!opensInNewTab(href)) continue;
 		link.setAttribute("target", "_blank");
@@ -279,6 +345,8 @@ export function enhance(html: string): string {
 			link.textContent = shortUrlLabel(href);
 		}
 	}
+	// Quoted words get no controls: no machine media, setup chips, app or share buttons (quotedMarkdown).
+	if (!controls) return template.innerHTML;
 	for (const img of images) {
 		const src = img.getAttribute("src") ?? "";
 		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?") && !src.startsWith("/files/"));

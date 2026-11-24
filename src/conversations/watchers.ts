@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, LiveDoc, type ModelRef, watchEvents } from "@earendil-works/pi-durable";
-import { type Conversations, shortTitle } from "./conversations.ts";
+import { type Conversations, plainText, shortTitle } from "./conversations.ts";
 
 /**
  * What a thread needs done after each run, which nothing else does for it (docs/threads.md §3.2): the main chat has
@@ -42,7 +42,8 @@ const TITLE_PROMPT =
 /** A model's title, cleaned: its first line without quotes, markup, or a final period. */
 export function cleanTitle(text: string): string {
 	const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-	return shortTitle(line.replace(/^(title:\s*)/i, "").replace(/^[#*\s"'“”‘’`]+|[*\s"'“”‘’`]+$/g, "").replace(/[.。]$/, ""));
+	// Markdown the model wrote anyway (`**Trip** plans`, a link) as its words.
+	return shortTitle(plainText(line.replace(/^(title:\s*)/i, "")).replace(/^[#*\s"'“”‘’`]+|[*\s"'“”‘’`]+$/g, "").replace(/[.。]$/, ""));
 }
 
 /** The run whose answer `onAnswer` hands on: its inputs when its end was seen, and the entries its end covers. */

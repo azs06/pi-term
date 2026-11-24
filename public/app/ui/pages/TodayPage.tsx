@@ -25,6 +25,8 @@ import { askMain } from "./ask.ts";
 import { PageHead } from "./PageHead.tsx";
 import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
 import { KeepWords } from "../common/KeepWords.tsx";
+import { Quoted } from "../common/Quoted.tsx";
+import { plainWords } from "../../lib/plain.ts";
 
 type Capture = { text: string; at: number };
 /** Each list as GET /reminders, /jobs and /capture answered it; one that failed is missing. */
@@ -237,7 +239,7 @@ function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: st
 			{reason && (
 				<section>
 					<h3>Why it paused</h3>
-					<p>{reason}</p>
+					<Quoted className="body today-detail-text" text={reason} />
 				</section>
 			)}
 			{report && job.last && (
@@ -245,13 +247,14 @@ function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: st
 					<h3>
 						{job.last.outcome === "reported" ? "Last report" : `Last run (${job.last.outcome})`}, {when(job.last.at, zone, now)}
 					</h3>
-					<p className={job.last.outcome === "failed" ? "failed" : undefined}>{report}</p>
+					{/* Its report as the chat's card draws it: its Markdown, never `**` and `- `. */}
+					<Quoted className={job.last.outcome === "failed" ? "body today-detail-text failed" : "body today-detail-text"} text={report} />
 				</section>
 			)}
 			{prompt && (
 				<section>
 					<h3>What it asks each run</h3>
-					<p>{prompt}</p>
+					<Quoted className="body today-detail-text" text={prompt} />
 				</section>
 			)}
 		</div>
@@ -315,7 +318,7 @@ function NeedsAttention({ items }: { items: readonly AttentionItem[] }) {
 							<span>
 								<KeepWords text={item.title} />
 							</span>
-							<small>{item.repo ? `${item.repo} · ${item.text}` : item.text}</small>
+							<small>{item.repo ? `${item.repo} · ${plainWords(item.text)}` : plainWords(item.text)}</small>
 						</div>
 						<span className="today-last"></span>
 						<div className="today-actions">
@@ -343,7 +346,8 @@ function EventRow({ event, zone }: { event: ActivityEvent; zone: string | undefi
 					{tone ? <StatusIcon tone={tone} /> : <span className="check-icon" aria-hidden="true"></span>}
 					<KeepWords text={event.title} />
 				</span>
-				<small>{event.text}</small>
+				{/* A job's whole report, or a review's words: their Markdown as words, in the row's two lines. */}
+				<small>{plainWords(event.text)}</small>
 			</div>
 			<span className="today-last"></span>
 			<div className="today-actions">

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { memo, useState } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { plainWords } from "../../lib/plain.ts";
 import { useNow } from "../../lib/time.ts";
 import { useApp } from "../../store/hooks.ts";
 import { api, qk, sideListsReady } from "../../store/queries.ts";
@@ -38,7 +39,7 @@ function openRunFlyout(run: Run, now: number, at: Rect): void {
 				</span>
 			</div>
 			<button type="button" className="menu-row sidebar-flyout-note" role="menuitem" onClick={closeMenu}>
-				<span>{run.task}</span>
+				<span>{plainWords(run.task)}</span>
 			</button>
 		</div>,
 		at,
@@ -85,7 +86,7 @@ const RunRow = memo(function RunRow({ run, rail }: { run: Run; rail: boolean }) 
 			<SideRow
 				as="summary"
 				name={run.title}
-				title={run.task}
+				title={plainWords(run.task)}
 				data-tip={run.title}
 				data-tip-sub={`${run.machine ? "Mac" : "cloud"} · ${elapsed(run.startedAt, now)}`}
 				onClick={(event) => {
