@@ -90,7 +90,7 @@ async function settled<T>(call: () => Promise<T>, fallback: T, ms: number): Prom
 export type KeptNotes = { readonly folder: string; readonly files?: number; readonly notKept?: number };
 
 /** The AgentDO's answer to a flush; `nothingToKeep` when the last one found nothing the repo lacks. */
-export type CloudFlush = { ok: boolean; error?: string; kept?: KeptNotes; nothingToKeep?: boolean };
+export type CloudFlush = { ok: boolean; error?: string; kept?: KeptNotes; nothingToKeep?: boolean; missing?: readonly string[] };
 
 /** What the Box asks of the AgentDO. */
 export type AgentStub = {

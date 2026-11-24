@@ -127,8 +127,8 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 		/** Cut this machine off from the repo (a remote that isn't there), or back. */
 		offline: (on: boolean) => sync.configure({ ...frame, remote: on ? join(root, "nowhere.git") : remote }),
 		/** Ask for a flush, as the agent does before the cloud machine is stopped (the last with `keep`), and wait for the answer. */
-		flush: async (id: number, keep?: string) => {
-			sync.configure({ ...frame, sync: true, flush: id, ...(keep !== undefined && { keep }) });
+		flush: async (id: number, keep?: string, expect?: string[]) => {
+			sync.configure({ ...frame, sync: true, flush: id, ...(keep !== undefined && { keep }), ...(expect !== undefined && { expect }) });
 			for (let i = 0; i < 500 && !flushed.some((f) => f.id === id); i++) await new Promise((resolve) => setTimeout(resolve, 10));
 			return flushed.find((f) => f.id === id);
 		},
@@ -345,6 +345,19 @@ it("commits pointers even where an ignore rule covers them", async () => {
 	await mac.sync();
 	expect(tree()).toContain(".media/clip.mp4.json");
 	expect(await mac.flush(1)).toMatchObject({ ok: true });
+});
+
+it("says which files a flush was asked to carry the pushed repo doesn't hold: one an ignore rule left out", async () => {
+	const cloud = machine("cloud");
+	cloud.write(".gitignore", "*.bundle\n");
+	cloud.write("pi-term/handoff/now/README.md", "restore\n");
+	cloud.write("pi-term/handoff/now/app-1/repo.bundle", "bundle\n");
+	const answer = await cloud.flush(1, undefined, ["pi-term/handoff/now/README.md", "pi-term/handoff/now/app-1/repo.bundle"]);
+	expect(answer).toMatchObject({ ok: true, expected: { missing: ["pi-term/handoff/now/app-1/repo.bundle"] } });
+	expect(tree()).toContain("pi-term/handoff/now/README.md");
+	// Without such a rule, all of them.
+	cloud.write(".gitignore", "");
+	expect(await cloud.flush(2, undefined, ["pi-term/handoff/now/README.md", "pi-term/handoff/now/app-1/repo.bundle"])).toMatchObject({ ok: true, expected: { missing: [] } });
 });
 
 it("keeps a video that appears during a sync out of the repo, and anything too large under .media", async () => {
