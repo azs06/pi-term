@@ -499,7 +499,7 @@ describe("which calls need approval", () => {
 		for (const action of ["list", "info", "tree", "read", "log"]) expect(outwardCall({ name: "artifact", arguments: { action, name: "dumps", path: "a.md" } as never })).toBeUndefined();
 	});
 	it("lets everyday work through", () => {
-		for (const command of ["git status", "git -C ~/proj log", "git -c core.pager=cat show", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
+		for (const command of ["git status", "git -C ~/proj log", "git -c core.pager=cat show", "git commit -m push", 'git commit -m "docs: explain git push -u"', 'grep -rn "git push" docs/', "cat >> issues.md <<'EOF'\n`git push -u origin x` got no answer\nEOF", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
 		expect(outwardCall({ name: "read", arguments: { path: "/tmp/x" } })).toBeUndefined();
 		for (const action of ["publish", "list", "delete", "preview", "unshare"]) expect(outwardCall({ name: "app", arguments: { action, name: "meds" } as never })).toBeUndefined();
 	});
@@ -595,7 +595,8 @@ describe("waiting for the user", () => {
 	});
 
 	it.each([
-		["mention-push", 'grep -rn "git push" docs/'],
+		// A mention that still asks: python could run the words (a line of inert commands, `grep "git push"`, shows no card).
+		["mention-push", `python3 -c "print('git push')"`],
 		["dry-run-push", "git push -n origin main"],
 	])("opens no write window for an approved command that doesn't push (%s)", async (name, command) => {
 		main.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);

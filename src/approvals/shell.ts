@@ -94,6 +94,86 @@ export function gitPushes(line: string, depth = 0): GitPush[] {
 	return pushes;
 }
 
+/**
+ * Commands that only read, print or write text, none of which can run what its arguments or its input say: a
+ * `git push` among their words is a mention. Kept short on purpose: `rg` (--pre), `sort` (--compress-program), `find`
+ * (-exec), `xargs`, `env` and every shell and interpreter run things, so a line with one of them still asks.
+ */
+const INERT = new Set(["cd", "echo", "printf", "cat", "tee", "ls", "pwd", "mkdir", "touch", "date", "true", "head", "tail", "wc", "uniq", "tr", "grep", "test", "["]);
+/** git subcommands that record or read, with no option that runs a command of the line's own. */
+const INERT_GIT = new Set(["add", "commit", "status", "log", "diff", "show", "branch", "tag", "rev-parse", "ls-files", "stash", "restore", "switch", "checkout", "mv", "rm"]);
+
+/**
+ * A here-document's text is input, not commands: drop each body, so its lines aren't read as commands. Undefined when
+ * a body could still run something (an unquoted delimiter expands `$(…)` and backticks in it) or never ends.
+ */
+function withoutHereDocs(line: string): string | undefined {
+	if (!line.includes("<<")) return line;
+	const lines = line.split("\n");
+	const kept: string[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const text = lines[i]!;
+		kept.push(text);
+		// `<<<` is a here-string (its word is on the line itself); one here-document a line is all that is read.
+		const starts = [...text.matchAll(/(?<!<)<<(?!<)(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][A-Za-z0-9_]*))/g)];
+		if (starts.length === 0) continue;
+		if (starts.length > 1) return undefined;
+		const [, dash, single, double, bare] = starts[0]!;
+		const quoted = single !== undefined || double !== undefined || starts[0]![0].includes("\\");
+		const delimiter = single ?? double ?? bare!;
+		const end = lines.findIndex((each, at) => at > i && (dash ? each.replace(/^\t+/, "") : each) === delimiter);
+		if (end === -1) return undefined;
+		if (!quoted && /[$`]/.test(lines.slice(i + 1, end).join("\n"))) return undefined;
+		i = end;
+	}
+	return kept.join("\n");
+}
+
+/**
+ * Whether a line that has the words `git push` in it only mentions them: in a commit message, a note it writes, a
+ * search. True only when nothing in the line could run them, read strictly, since no card is shown for it:
+ *
+ * - no command of the line is a push, as `gitPushes` reads it, here-document bodies aside;
+ * - nothing expands: no `$`, backtick or parenthesis outside single quotes, so no `$(git push)`, `$CMD` or subshell;
+ * - every command is one that can't run its arguments or input (INERT, INERT_GIT with no option before the
+ *   subcommand but -C), with no wrapper before it: `echo 'git push' | sh`, `bash -c`, `xargs` and `python -c` all ask;
+ * - no word names a .git folder, where a hook could be written for the line's own commit to run.
+ *
+ * What such a line writes can still be run by a later call, as a file the `write` tool made could: a push through
+ * pi-term's forwarder is refused without an approved command that really pushes (approvals.ts, `pushStarted`).
+ */
+export function onlyMentionsPush(line: string): boolean {
+	const bare = withoutHereDocs(line);
+	if (bare === undefined) return false;
+	for (let i = 0, quote = ""; i < bare.length; i++) {
+		const c = bare[i]!;
+		if (quote === "'") {
+			if (c === "'") quote = "";
+		} else if (c === "\\") i++;
+		else if (c === "$" || c === "`") return false;
+		else if (quote === '"') {
+			if (c === '"') quote = "";
+		} else if (c === "'" || c === '"') quote = c;
+		else if (c === "(" || c === ")") return false;
+	}
+	if (gitPushes(bare).length > 0) return false;
+	// `2>&1` only joins output; left in, its `&` would read as the end of a command.
+	const commands = simpleCommands(bare.replace(/\s\d?>&\d\b/g, " "));
+	return (
+		commands.length > 0 &&
+		commands.every((words) => {
+			// Nothing in or under a .git folder: text written to a hook there runs at the line's own `git commit`.
+			if (words.some((word) => /(?:^|\/)\.git(?:\/|$)/.test(word))) return false;
+			const program = words[0]!;
+			if (INERT.has(program)) return true;
+			if (program !== "git") return false;
+			let at = 1;
+			while (words[at] === "-C" && words[at + 1] !== undefined) at += 2;
+			return INERT_GIT.has(words[at] ?? "");
+		})
+	);
+}
+
 /** Whether a push's arguments ask for a dry run: `--dry-run`, or `-n` alone or among other short options. */
 function dryRun(args: string[]): boolean {
 	for (let i = 0; i < args.length; i++) {
@@ -236,7 +316,8 @@ export function pushProbe(line: string): string | undefined {
 /**
  * git's options before the subcommand, each read exactly one way (a valued option is never also a bare flag, so a long
  * run of them can't backtrack exponentially): -C <dir>, -c <key=value>, --git-dir <dir> and friends, or a bare flag.
- * This pattern asks wherever a push might be (even inside quotes); `gitPushes` decides what really pushes.
+ * This pattern asks wherever a push might be (even inside quotes); `gitPushes` decides what really pushes, and
+ * `onlyMentionsPush` which lines can't push at all.
  */
 export const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)\s+\S+|-(?![Cc]\s)(?!-(?:git-dir|work-tree|namespace|exec-path)\s)\S+))*`;
 

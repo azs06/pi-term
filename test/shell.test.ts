@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gitPushes, plainPush, pushProbe, simpleCommands } from "../src/approvals/shell.ts";
+import { gitPushes, onlyMentionsPush, plainPush, pushProbe, simpleCommands } from "../src/approvals/shell.ts";
 
 describe("reading a command line for git pushes", () => {
 	it("splits commands and words the way a shell would, quotes and all", () => {
@@ -42,6 +42,76 @@ describe("reading a command line for git pushes", () => {
 	it("reads a long or hostile line in linear time", () => {
 		const started = Date.now();
 		for (const line of ["git " + "-C ".repeat(50_000) + "x", '"'.repeat(100_000), "bash -c ".repeat(10_000) + "'git push'", "\\".repeat(100_000)]) gitPushes(line);
+		expect(Date.now() - started).toBeLessThan(1000);
+	});
+});
+
+describe("onlyMentionsPush", () => {
+	it("takes a line of inert commands that only has the words", () => {
+		for (const command of [
+			'git commit -m "docs: explain git push -u for new branches"',
+			`cd ~/code/shop && printf '%s\\n' 'First push of a new branch: git push -u origin <branch>' >> README.md && git add README.md && git commit -m "docs: explain git push -u for new branches" 2>&1 | tail -3`,
+			'grep -rn "git push" docs/',
+			"echo 'run git push when ready' >> notes.md",
+			"git -C ~/proj log --grep 'git push' | head -5",
+			// A note with the command in backticks, in a here-document whose delimiter is quoted: plain text.
+			"cat >> ~/workspace/issues.md <<'EOF'\n- What happened: `git push -u origin pi/x` got no answer in 30 min\ngit push origin main\nEOF",
+			"cat > notes.md <<EOF\nthen git push\nEOF\ngit add notes.md",
+			'cat <<-"END" | tee log.txt\n\tgit push\n\tEND',
+		]) {
+			expect(onlyMentionsPush(command), command).toBe(true);
+		}
+	});
+
+	it("refuses anything that could run the words", () => {
+		for (const command of [
+			// A push is a push.
+			"git push",
+			'git commit -m "x" && git push',
+			"cat notes.md\ngit push origin main",
+			// Something that runs its input or its arguments.
+			"echo 'git push' | sh",
+			"echo 'git push' | bash -s",
+			'bash -c "git push"',
+			"echo git push | xargs -I{} sh -c {}",
+			`python3 -c "import os; os.system('git push')"`,
+			"eval 'git push'",
+			"echo 'git push' > run.sh && sh run.sh",
+			"echo 'git push' > run.sh && ./run.sh",
+			"env git push",
+			"rg --pre 'git push' x",
+			"sort --compress-program='git push' f",
+			"find . -exec git push \\;",
+			// Expansion: what runs isn't what is written.
+			'echo "$(git push)"',
+			"echo `git push`",
+			"X='git push'; $X",
+			"(echo 'git push')",
+			"cat <(git push)",
+			// A here-document that expands, feeds a shell, or never ends.
+			"cat <<EOF\n$(git push)\nEOF",
+			"bash <<'EOF'\ngit push\nEOF",
+			"cat <<'EOF'\ngit push",
+			"cat <<'A' <<'B'\ngit push\nA\nB",
+			// git with settings or subcommands that run things.
+			"git -c alias.x='!git push' x",
+			"git rebase --exec 'git push' main",
+			"git submodule foreach 'git push'",
+			"git bisect run git push",
+			// A hook written for the line's own commit to run.
+			"cd .git/hooks && echo 'git push' > pre-commit && cd ../.. && git commit -m x",
+			"cd .git && cd hooks && echo 'git push' > pre-commit",
+			"echo 'git push' | tee repo/.git/hooks/pre-commit",
+			// Not a mention at all, and an empty line.
+			"",
+		]) {
+			expect(onlyMentionsPush(command), command).toBe(false);
+		}
+	});
+
+	it("reads a long or hostile line in linear time", () => {
+		const started = Date.now();
+		for (const line of ["echo ".repeat(50_000) + "'git push'", "cat <<'EOF'\n" + "git push\n".repeat(50_000) + "EOF", "'".repeat(100_000), "<<".repeat(50_000)]) onlyMentionsPush(line);
 		expect(Date.now() - started).toBeLessThan(1000);
 	});
 });
