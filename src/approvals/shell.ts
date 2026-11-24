@@ -104,8 +104,11 @@ export function gitPushes(line: string, depth = 0): GitPush[] {
  * (-exec), `xargs`, `env` and every shell and interpreter run things, so a line with one of them still asks.
  */
 const INERT = new Set(["cd", "echo", "printf", "cat", "tee", "ls", "pwd", "mkdir", "touch", "date", "true", "head", "tail", "wc", "uniq", "tr", "grep", "test", "["]);
-/** Of those, the ones that write a file: beside git they could write a setting (~/.gitconfig) for that git to run. */
-const WRITERS = new Set(["tee", "mkdir", "touch"]);
+/**
+ * Readers that may run beside git in such a line, with PLAIN_COMPANIONS: named one by one, since a writer there could
+ * write a setting (~/.gitconfig) for that git to run, and some write without a redirect (`tee f`, `uniq in out`).
+ */
+const GIT_LINE_READERS = new Set(["cat", "grep", "wc"]);
 
 /**
  * Whether a line that has the words `git push` in it only mentions them: in a note it writes, a search, a log it reads.
@@ -118,8 +121,8 @@ const WRITERS = new Set(["tee", "mkdir", "touch"]);
  * - every command is one that can't run its arguments or input (INERT), with no wrapper before it: `echo 'git push' |
  *   sh`, `bash -c`, `xargs` and `python -c` all ask;
  * - no word names a .git folder, in any case and anywhere in the word (`>>.git/hooks/…`, `--output=.git/config`);
- * - with git in the line, only what `plainPush` allows beside a push: git reads with `readsOnly` arguments, commands
- *   that don't write, and no redirection, glob or brace. A commit, add, checkout or stash runs the repo's hooks and
+ * - with git in the line, only what `plainPush` allows beside a push: git reads with `readsOnly` arguments, `cd`, output
+ *   filters and a few other readers (GIT_LINE_READERS), and no redirection, glob or brace. A commit, add, checkout or stash runs the repo's hooks and
  *   filters, which can push or run a setting the line just wrote, so a commit message with the words still asks.
  *
  * What such a line writes can still be run by a later call, as a file the `write` tool made could: a push through
@@ -143,7 +146,7 @@ export function onlyMentionsPush(line: string): boolean {
 	const commands = simpleCommands(bare);
 	if (commands.length === 0 || commands.some((words) => words.some((word) => /\.git(?:\/|$)/i.test(word)))) return false;
 	if (!commands.some((words) => words[0] === "git")) return commands.every((words) => INERT.has(words[0]!));
-	return PLAIN_CHARACTERS.test(bare) && commands.every((words) => gitRead(words) || (INERT.has(words[0]!) && !WRITERS.has(words[0]!)));
+	return PLAIN_CHARACTERS.test(bare) && commands.every((words) => gitRead(words) || PLAIN_COMPANIONS.has(words[0]!) || GIT_LINE_READERS.has(words[0]!));
 }
 
 /** Whether a push's arguments ask for a dry run: `--dry-run`, or `-n` alone or among other short options. */

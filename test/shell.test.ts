@@ -118,6 +118,7 @@ describe("onlyMentionsPush", () => {
 			// A setting written for the line's own git to run.
 			"echo '[core] fsmonitor = git push' >> ~/.gitconfig && git status",
 			"echo 'git push' | tee -a ~/.gitconfig && git status",
+			"git log -1 '--format=%x5bcore%x5d%n fsmonitor = git push' | uniq - ~/.gitconfig && git status",
 			"git log -1 '--format=%x5bcore%x5d%n fsmonitor = git push' >&2/../../.gitconfig && git status",
 			"echo 'git push' >> .gi?/hooks/pre-commit && git status",
 			"echo 'git push' >> .gi{t,}/hooks/pre-commit && git status",
