@@ -29,17 +29,23 @@ function localParts(at: number, timeZone: string): Local {
 	return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour"), minute: get("minute") };
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
 /** How far the zone's wall clock is ahead of UTC at `at` (zone offsets are whole minutes). */
 function offsetMs(at: number, timeZone: string): number {
 	const local = localParts(at, timeZone);
 	return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute) - Math.floor(at / 60_000) * 60_000;
 }
 
-/** The UTC instant of a wall-clock time in the zone: in a DST overlap the earlier one; in a gap, just after it. */
+/**
+ * The UTC instant of a wall-clock time in the zone: in a DST overlap the earlier one; in a gap, just after it. The
+ * offsets a day either side are tried too: probing only near the time missed Amman's first midnight on 2021-10-29, when
+ * clocks went back from 01:00 to 00:00 and both probes landed after the change.
+ */
 export function zonedTime(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number {
 	const asUtc = Date.UTC(year, month - 1, day, hour, minute);
 	const first = asUtc - offsetMs(asUtc, timeZone);
-	const candidates = [first, asUtc - offsetMs(first, timeZone)];
+	const candidates = [first, asUtc - offsetMs(first, timeZone), asUtc - offsetMs(asUtc - DAY_MS, timeZone), asUtc - offsetMs(asUtc + DAY_MS, timeZone)];
 	const exact = candidates.filter((at) => {
 		const local = localParts(at, timeZone);
 		return local.year === year && local.month === month && local.day === day && local.hour === hour && local.minute === minute;
@@ -65,6 +71,14 @@ export function localDate(at: number, timeZone: string): string {
 export function localTime(at: number, timeZone: string): string {
 	const { hour, minute } = localParts(at, timeZone);
 	return `${localDay(at, timeZone)} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+/** `at` exactly, as the zone's wall clock with its offset then: "2026-10-10T09:00:05.250+06:00". */
+export function localIso(at: number, timeZone: string): string {
+	const offset = offsetMs(at, timeZone);
+	const minutes = Math.abs(offset) / 60_000;
+	const sign = offset < 0 ? "-" : "+";
+	return `${new Date(at + offset).toISOString().slice(0, 23)}${sign}${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 /** The start of the zone's next calendar day after `at`. */

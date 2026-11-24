@@ -102,7 +102,7 @@ const DateParameters = Type.Object({ id: Type.Integer({ description: "Message id
 const RecallParameters = Type.Object({
 	query: Type.String({ description: 'Words that must all appear, e.g. issues.md push, or "live ticker" as a phrase; empty to list by kind or dates' }),
 	kind: Type.Optional(Type.Union(["user", "talk", "tool", "echo", "note"].map((kind) => Type.Literal(kind)), { description: "Only messages of this kind" })),
-	since: Type.Optional(Type.String({ description: "Only from this date or time on, in the user's time zone as today's date is given: 2026-10-14, or 2026-10-14 09:30" })),
+	since: Type.Optional(Type.String({ description: "Only from this date or time on, in the user's time zone as today's date is given: 2026-10-14, 2026-10-14 09:30, or a time as date gives it" })),
 	until: Type.Optional(Type.String({ description: "Only before this date or time (the same form)" })),
 	older_than: Type.Optional(Type.Integer({ description: "Only messages before this id: the next page of a long result", minimum: 0 })),
 	limit: Type.Optional(Type.Integer({ description: "Messages at most (default 10, at most 30)", minimum: 1, maximum: 30 })),

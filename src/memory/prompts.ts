@@ -128,7 +128,7 @@ of it. When the notes hold more than one candidate, search all of
 them for which is current (dates, a later note) before answering.`;
 
 export const ZOOM_DESCRIPTION = "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
-export const DATE_DESCRIPTION = "The date and time of message id.";
+export const DATE_DESCRIPTION = "The date and time of message id, to the millisecond, in the user's time zone with its offset; recall's since or until takes it as it is.";
 export const RECALL_DESCRIPTION =
 	"Find earlier messages of this chat by their exact words (case ignored), newest first: each as id+1|kind date: the text around the match. All words must appear; \"quoted words\" match as a phrase. Narrow by kind (user, talk, tool, echo, note) and dates; every date is in the user's time zone, as today's date is given; without words, it lists by kind or dates. The run underway is not searched: you already have it.";
 

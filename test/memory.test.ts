@@ -1,3 +1,4 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -82,7 +83,7 @@ it("gives every step of a run the identical view, and logs tool calls and result
 	expect(viewOf(step1)).toBe(viewOf(step2)); // byte-identical within the run: the prefix stays cached
 	expect(step2.map((m) => m.role)).toEqual(["system", "user", "assistant", "toolResult"]);
 	// date(0) answered from the log, in the user's zone (TIMEZONE, Asia/Dhaka in tests)
-	expect(textOf(step2[3])).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} \(Asia\/Dhaka\)/);
+	expect(textOf(step2[3])).toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+06:00/);
 
 	const memory = (await (await stub.fetch("https://agent/memory?view")).json()) as { view: string; messages: number };
 	expect(memory.messages).toBe(6); // user, talk, user, tool, echo, talk
@@ -90,9 +91,40 @@ it("gives every step of a run the identical view, and logs tool calls and result
 });
 
 it("dates a message in the user's zone: 01:30 in Dhaka is the next day, though still the day before in UTC", () => {
-	const at = Date.UTC(2026, 10, 23, 19, 30);
-	expect(messageDate(at, "Asia/Dhaka")).toBe("2026-11-24 01:30 (Asia/Dhaka)");
-	expect(messageDate(at, "UTC")).toBe("2026-11-23 19:30 (UTC)");
+	const at = Date.UTC(2026, 10, 23, 19, 30, 45, 750);
+	expect(messageDate(at, "Asia/Dhaka")).toBe("2026-11-24T01:30:45.750+06:00");
+	expect(messageDate(at, "UTC")).toBe("2026-11-23T19:30:45.750+00:00");
+	expect(messageDate(Date.UTC(2026, 6, 15, 14, 0, 5, 7), "America/New_York")).toBe("2026-07-15T10:00:05.007-04:00");
+	// As it is given, it names the same moment to the millisecond: recall takes it back unchanged.
+	for (const zone of ["Asia/Dhaka", "UTC", "America/New_York", "Asia/Kathmandu"]) expect(recallMoment(messageDate(at, zone), "UTC"), zone).toBe(at);
+	// The second of Amman's two 00:30s on 2021-10-29 too: the offset tells them apart.
+	const second = Date.parse("2021-10-28T22:30:00.250Z");
+	expect(messageDate(second, "Asia/Amman")).toBe("2021-10-29T00:30:00.250+02:00");
+	expect(recallMoment(messageDate(second, "Asia/Amman"), "Asia/Amman")).toBe(second);
+});
+
+it("reads a bare date as the first moment of that day, where midnight comes twice or not at all", () => {
+	// Amman, 2021-10-29: clocks went back from 01:00 to 00:00, so the day began at 21:00Z and its 00:30 came twice.
+	expect(recallMoment("2021-10-29", "Asia/Amman")).toBe(Date.parse("2021-10-28T21:00:00Z"));
+	expect(recallMoment("2021-10-29 00:30", "Asia/Amman")).toBe(Date.parse("2021-10-28T21:30:00Z"));
+	expect(recallMoment("2021-10-30", "Asia/Amman")).toBe(Date.parse("2021-10-29T22:00:00Z"));
+	// Beirut, 2026-03-29: clocks went forward from 00:00 to 01:00, so the day began at its 01:00, 22:00Z.
+	expect(recallMoment("2026-03-29", "Asia/Beirut")).toBe(Date.parse("2026-03-28T22:00:00Z"));
+	expect(recallMoment("2026-03-28", "Asia/Beirut")).toBe(Date.parse("2026-03-27T22:00:00Z"));
+});
+
+it("keeps a bound's seconds and milliseconds, and refuses a field out of range", () => {
+	expect(recallMoment("2026-11-24 09:30:45", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45Z"));
+	expect(recallMoment("2026-11-24 09:30:45.750", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
+	expect(recallMoment("2026-11-24T09:30:45.7", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.700Z"));
+	// Finer than a millisecond is cut to it: stored dates are whole milliseconds.
+	expect(recallMoment("2026-11-24 09:30:45.7509", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
+	expect(recallMoment("2026-11-24T09:30:45.750+06:00", "UTC")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
+	expect(recallMoment("2026-11-24T09:30:45.750-0230", "UTC")).toBe(Date.parse("2026-11-24T12:00:45.750Z"));
+	expect(recallMoment("2026-11-24T03:30:45.750Z", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
+	for (const bad of ["2026-11-24 09:30:60", "2026-11-24 09:30:99", "2026-11-24 09:60", "2026-11-24 24:00", "2026-11-24T24:00Z", "2026-13-01", "2026-01-32", "2026-02-30", "2026-11-24 09:30:45.", "2026-11-24 09:30+06:60", "2026-11-24 09:30+24:00"]) {
+		expect(recallMoment(bad, "Asia/Dhaka"), bad).toBeNaN();
+	}
 });
 
 it("reads recall's since and until in the user's zone, and an exact moment when the text has an offset", () => {
@@ -291,4 +323,53 @@ it("recalls earlier messages by their words, leaving out the run underway, and l
 	const memory = (await (await stub.fetch("https://agent/memory?view")).json()) as { view: string };
 	expect(memory.view).toContain("(recall output: messages already in memory)");
 	expect(memory.view).not.toMatch(/echo: .*0\+1\|user/);
+});
+
+it("finds a message by since and until to the millisecond, by the date it was shown with, and at a midnight that repeats or is skipped", async () => {
+	main.setResponses([reply("Noted.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-recall-bounds"));
+	await ask(stub, "The zebra marker.");
+	const inside = <T,>(fn: (instance: any, state: DurableObjectState) => T) => (runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T) => Promise<T>)(stub, fn);
+	for (let tries = 0; (await inside((_i, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM optchat_messages").one().n)) < 1; tries++) {
+		if (tries > 100) throw new Error("the message was never logged");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	// Message 0 dated `iso`; recall in `timeZone` (the deployment's, Asia/Dhaka in tests, unless given).
+	const dated = (iso: string) => inside((_i, state) => void state.storage.sql.exec("UPDATE optchat_messages SET date = ? WHERE i = 0", Date.parse(iso)));
+	const recall = (filter: { since?: string; until?: string }, timeZone = "Asia/Dhaka") =>
+		inside((instance) => {
+			instance.memory.options = { ...instance.memory.options, timeZone };
+			return instance.memory.recall("zebra", filter) as string;
+		});
+	const found = (result: string) => result.includes("0+1|user");
+
+	// 09:30:20 in Dhaka: on either side of a cutoff seconds or a fraction of one away.
+	await dated("2026-11-24T03:30:20.000Z");
+	expect(found(await recall({ until: "2026-11-24 09:30:45.750" }))).toBe(true);
+	expect(found(await recall({ until: "2026-11-24 09:30:20" }))).toBe(false);
+	expect(found(await recall({ since: "2026-11-24 09:30:20" }))).toBe(true);
+	expect(found(await recall({ since: "2026-11-24 09:30:20.001" }))).toBe(false);
+	expect(await recall({ since: "2026-11-24 09:30:99" })).toContain("Not a date: 2026-11-24 09:30:99.");
+
+	// What date and recall show is taken back as it is: date's to the millisecond, a recall line's to the minute.
+	await dated("2026-11-24T03:30:20.750Z");
+	const shown = await inside((instance) => instance.memory.date(0) as string);
+	expect(shown).toBe("2026-11-24T09:30:20.750+06:00");
+	expect(found(await recall({ since: shown }))).toBe(true);
+	expect(found(await recall({ until: shown }))).toBe(false);
+	const line = (await recall({ since: "2026-11-24" })).match(/0\+1\|user ([^:]+:\d{2}):/)![1];
+	expect(line).toBe("2026-11-24 09:30");
+	expect(recallMoment(line, "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:00Z"));
+
+	// Amman's first 00:30 on 2021-10-29 (21:30Z), before clocks went back an hour: that day's, not the day before's.
+	await dated("2021-10-28T21:30:00Z");
+	expect(found(await recall({ since: "2021-10-29" }, "Asia/Amman"))).toBe(true);
+	expect(found(await recall({ until: "2021-10-29" }, "Asia/Amman"))).toBe(false);
+	// Beirut's 2026-03-29 began at 01:00 (22:00Z): clocks skipped its midnight.
+	await dated("2026-03-28T22:00:00Z");
+	expect(found(await recall({ since: "2026-03-29" }, "Asia/Beirut"))).toBe(true);
+	expect(found(await recall({ until: "2026-03-29" }, "Asia/Beirut"))).toBe(false);
+	await dated("2026-03-28T21:59:59.999Z");
+	expect(found(await recall({ since: "2026-03-29" }, "Asia/Beirut"))).toBe(false);
+	expect(found(await recall({ until: "2026-03-29" }, "Asia/Beirut"))).toBe(true);
 });
