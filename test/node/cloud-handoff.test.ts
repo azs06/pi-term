@@ -322,3 +322,19 @@ it("names each hand-off folder for its card's time, to the millisecond, and for 
 	expect(handoffName(at, "8-cloud-release:42")).not.toBe(handoffName(at, "7-cloud-release:42"));
 	expect(handoffName(at + 1, "7-cloud-release:42")).not.toBe(handoffName(at, "7-cloud-release:42"));
 });
+
+it("never counts or packs a repository's node_modules, even one no .gitignore names", () => {
+	const repo = join(home, "cloud", "deps");
+	git(root, "clone", "-q", origin, repo);
+	mkdirSync(join(repo, "node_modules", "x"), { recursive: true });
+	writeFileSync(join(repo, "node_modules", "x", "i.js"), "x\n");
+	mkdirSync(join(repo, "web", "node_modules", "y"), { recursive: true });
+	writeFileSync(join(repo, "web", "node_modules", "y", "j.js"), "y\n");
+	writeFileSync(join(repo, "web", "app.js"), "app\n");
+	const dest = join(home, "workspace", "pi-term", "handoff", "deps");
+	const found = handoff(dest);
+	expect(found.repos[0]).toMatchObject({ untracked: 1 });
+	expect(handoffFailures(found)).toEqual([]);
+	const listed = execFileSync("tar", ["-tzf", join(dest, found.repos[0]!.saved!, "untracked.tar.gz")]).toString().trim().split("\n");
+	expect(listed).toEqual(["web/app.js"]);
+});

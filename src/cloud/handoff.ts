@@ -76,6 +76,9 @@ export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE
 		// A field never holds a tab or a line break: the caller splits on them.
 		`clean() { printf '%s' "$1" | tr '\\t\\n' '  '; }`,
 		`size() { wc -c < "$1" | tr -d ' '; }`,
+		// Whether a find (its status) failed to walk what it was given: a file that went while it walked (a dev server's,
+		// say) doesn't count; anything else it couldn't read does.
+		`unwalked() { [ "$1" = 0 ] && return 1; [ -s "$work/err" ] || return 0; grep -v 'No such file or directory' "$work/err" | grep -q .; }`,
 		// find -path takes a pattern: a path's own [ ] * ? \\ are escaped.
 		`pattern() { printf '%s' "$1" | sed 's/[][*?\\\\]/\\\\&/g'; }`,
 		// Lists of paths are kept NUL-separated end to end (a file name may hold a line break), in a scratch folder of its own.
@@ -86,8 +89,8 @@ export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE
 		// that can't be read fails the hand-off (its work would pass for nothing); in /tmp, folders of other users (the
 		// system's, the runner's) are passed over, as the agent's work is never in them.
 		`: > "$work/repos"`,
-		`[ -d "$CLOUD" ] && { find "$CLOUD" -mindepth 1 -maxdepth 7 \\( -name node_modules -o -path "$(pattern "$CLOUD")/.cache" -o -path "$(pattern "$CLOUD")/.go" -o -path "$(pattern "$CLOUD")/.local" -o -path "$(pattern "$CLOUD")/.tmp-repos" -o -path "$(pattern "$CLOUD")/projects" \\) -prune -o -name .git -prune -print0 >> "$work/repos" 2>"$work/err" || out failed "$CLOUD" "some of it could not be read ($(clean "$(tail -1 "$work/err")"))"; }`,
-		`[ -d "$TMP_ROOT" ] && { find "$TMP_ROOT" -mindepth 1 -maxdepth 4 \\( -name node_modules -o -name 'pi-term-handoff*' -o -path "$(pattern "$TMP_ROOT")/.git" -o \\( -type d ! -user "$me" \\) \\) -prune -o -name .git -prune -print0 >> "$work/repos" 2>"$work/err" || out failed "$TMP_ROOT" "some of it could not be read ($(clean "$(tail -1 "$work/err")"))"; }`,
+		`[ -d "$CLOUD" ] && { find "$CLOUD" -mindepth 1 -maxdepth 7 \\( -name node_modules -o -path "$(pattern "$CLOUD")/.cache" -o -path "$(pattern "$CLOUD")/.go" -o -path "$(pattern "$CLOUD")/.local" -o -path "$(pattern "$CLOUD")/.tmp-repos" -o -path "$(pattern "$CLOUD")/projects" \\) -prune -o -name .git -prune -print0 >> "$work/repos" 2>"$work/err"; unwalked $? && out failed "$CLOUD" "some of it could not be read ($(clean "$(tail -1 "$work/err")"))"; }`,
+		`[ -d "$TMP_ROOT" ] && { find "$TMP_ROOT" -mindepth 1 -maxdepth 4 \\( -name node_modules -o -name 'pi-term-handoff*' -o -path "$(pattern "$TMP_ROOT")/.git" -o \\( -type d ! -user "$me" \\) \\) -prune -o -name .git -prune -print0 >> "$work/repos" 2>"$work/err"; unwalked $? && out failed "$TMP_ROOT" "some of it could not be read ($(clean "$(tail -1 "$work/err")"))"; }`,
 		`readme="$stage/README.md"; n=0; repos=""`,
 		`[ -n "$stage" ] && { printf '%s\\n\\n' "# Work carried from the cloud machine" "PiTerm copied this from the cloud machine when a chat moved to the user's computer: work that existed only there, from every chat that used the machine. Nothing was pushed. Each section says where a repository was and how to restore it here, in a clone of the same repository (\\\`git clone <remote>\\\` first if there is none). Paths below are as they were on the cloud machine, which uses the same home path: they do not exist here." > "$readme"; }`,
 		`while IFS= read -r -d '' gitdir; do`,
@@ -159,7 +162,7 @@ export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE
 		`: > "$work/files"`,
 		`if [ -d "$CLOUD" ]; then`,
 		`  set -- ; set -f; old_ifs=$IFS; IFS="$tab"; for r in $repos; do case "$r" in "$CLOUD"/*) set -- "$@" -o -path "./$(pattern "\${r#"$CLOUD"/}")";; esac; done; IFS=$old_ifs; set +f`,
-		`  (cd "$CLOUD" && find . -mindepth 1 \\( -name node_modules -o -name '.pi-term-*' -o -path ./.cache -o -path ./.go -o -path ./.local -o -path ./.tmp-repos -o -path ./projects "$@" \\) -prune -o \\( -type f -o -type l \\) -print0) > "$work/files" 2>"$work/err" || out failed "$CLOUD" "some of its files could not be read ($(clean "$(tail -1 "$work/err")"))"`,
+		`  (cd "$CLOUD" && find . -mindepth 1 \\( -name node_modules -o -name '.pi-term-*' -o -path ./.cache -o -path ./.go -o -path ./.local -o -path ./.tmp-repos -o -path ./projects "$@" \\) -prune -o \\( -type f -o -type l \\) -print0) > "$work/files" 2>"$work/err"; unwalked $? && out failed "$CLOUD" "some of its files could not be read ($(clean "$(tail -1 "$work/err")"))"`,
 		`fi`,
 		`count=$(tr -cd '\\0' < "$work/files" | wc -c | tr -d ' '); bytes=0`,
 		`if [ "$count" != 0 ]; then bytes=$( (cd "$CLOUD" && xargs -0 sh -c 'for f in "$@"; do [ -f "$f" ] && [ ! -L "$f" ] && wc -c < "$f"; done; :' sh < "$work/files") | awk '{ s += $1 } END { print s + 0 }'); fi`,

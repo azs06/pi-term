@@ -852,7 +852,7 @@ it("after a failed start, a chat whose work is on the cloud machine waits for it
 	expect(text(results[0])).toContain("The cloud machine could not start (at ");
 	expect(text(results[0])).toContain("container failed to start), and this chat's work is there, so its tools wait for it rather than run on the user's computer");
 	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve a wake');
-	expect(text(results[0])).toContain("stay_on_cloud with stay=false asks them to move this chat there");
+	expect(text(results[0])).toContain("stay_on_cloud with stay=false and then force=true (which asks them) moves this chat there without its cloud work");
 	expect(results.map(text).join("")).toContain("Chats whose work is on the cloud machine wait for it: their machine tools fail until the user approves a wake or moves the chat.");
 	expect(mac.calls).toHaveLength(0);
 	expect((await markOf(stub))?.reason).toBe("container failed to start");
@@ -2011,6 +2011,22 @@ it("a move off the cloud machine holds new cloud calls and waits for those runni
 		await move;
 		expect(await held).toMatchObject({ ok: false, error: { message: expect.stringContaining("this chat moved to the user's computer while this call waited") } });
 		expect(sent).toBe(false);
+		// One that waited for a save first, while the move began, waits for the move too, and is refused the same way.
+		instance.ctx.storage.kv.put("pinned-runner:7", { runnerId: "cloud", run: 1, up: true });
+		let saved!: () => void;
+		instance.savingCloud = new Promise<void>((resolve) => (saved = resolve));
+		let sentAfterSave = false;
+		const behindSave = instance.gateAgentCall(7, async () => ((sentAfterSave = true), { ok: true, value: null }));
+		const moveAfterSave = instance.holdingCloud(30, async () => {
+			instance.savingCloud = undefined;
+			saved();
+			await sleep(20);
+			expect(sentAfterSave).toBe(false); // not running alongside the move
+			instance.ctx.storage.kv.put("pinned-runner:7", { runnerId: "mac", run: 1 });
+		});
+		await moveAfterSave;
+		expect(await behindSave).toMatchObject({ ok: false });
+		expect(sentAfterSave).toBe(false);
 		// One that didn't wait is sent, and recorded where it went.
 		instance.ctx.storage.kv.put("pinned-runner:7", { runnerId: "cloud", run: 1, up: true });
 		expect(await instance.gateAgentCall(7, async () => ({ ok: true, value: null }))).toEqual({ ok: true, value: null });

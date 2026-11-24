@@ -3988,15 +3988,17 @@ export class AgentDO extends DurableObject<Env> {
 			kv.delete(taskKey);
 			expired = true;
 		}
+		// Gone unused for a day while the machine was marked (the task is kept then, but no longer holds the chat there).
+		const idle = expired || (owns && kv.get<CloudTask>(taskKey) !== undefined && this.cloudTask(conversationId) === undefined);
 		const moved = last !== undefined && last !== runnerId;
 		if (moved && runnerId === DEFAULT_RUNNER) {
 			const why =
 				move?.to === DEFAULT_RUNNER
 					? move.why
-					: this.cloudUnavailable() !== undefined
-						? this.unavailableWhy(this.cloudUnavailable()!)
-						: expired
-							? `this chat went ${cloudTaskTiming.idleMs / 3_600_000} hours without using the cloud machine; what it left there (under ~/cloud, /tmp's git repositories) is kept in the cloud machine's saved copy, and is there again if this chat goes back`
+					: idle
+						? `this chat went ${cloudTaskTiming.idleMs / 3_600_000} hours without using the cloud machine; what it left there (under ~/cloud, /tmp's git repositories) is kept in the cloud machine's saved copy, and is there again if this chat goes back`
+						: this.cloudUnavailable() !== undefined
+							? this.unavailableWhy(this.cloudUnavailable()!)
 							: "the computer is awake again";
 			this.switched(conversationId, DEFAULT_RUNNER, why);
 		}
@@ -5159,7 +5161,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * and the two ways out, both the user's.
 	 */
 	private keptText(mark: CloudUnavailable): string {
-		return `The cloud machine could not start (at ${when(mark.at)}: ${mark.reason}), and this chat's work is there, so its tools wait for it rather than run on the user's computer, whose same home path holds other files. Tell the user, with the reason. Two ways out, both theirs: cloud_machine with action "start" asks them to approve a wake (call it once, then wait for their answer); or, if they want to continue on their computer, stay_on_cloud with stay=false asks them to move this chat there, without its cloud work, which can't be copied while the machine is down.`;
+		return `The cloud machine could not start (at ${when(mark.at)}: ${mark.reason}), and this chat's work is there, so its tools wait for it rather than run on the user's computer, whose same home path holds other files. Tell the user, with the reason. Two ways out, both theirs: cloud_machine with action "start" asks them to approve a wake (call it once, then wait for their answer); or, if they want to continue on their computer, stay_on_cloud with stay=false and then force=true (which asks them) moves this chat there without its cloud work, which can't be copied while the machine is down.`;
 	}
 
 	/** cloud_machine status. */
@@ -6755,11 +6757,17 @@ export class AgentDO extends DurableObject<Env> {
 	 * One of the agent's calls on the cloud machine: it waits while ~/cloud is being saved, and a save waits for it; and
 	 * it waits out a move off the machine (`handingOff`), except the hand-off's own script (`handoff`).
 	 */
-	private async gateCloudCall<T>(call: () => Promise<T>, { handoff = false }: { handoff?: boolean } = {}): Promise<T> {
+	private async gateCloudCall<T>(call: () => Promise<T>, { handoff = false, held }: { handoff?: boolean; held?: () => void } = {}): Promise<T> {
 		// A machine whose ~/cloud is still being restored is not ready for the agent's calls.
 		if (this.cloudUnrestored()) await this.readyCloud();
-		if (!handoff) while (this.handingOff !== undefined) await this.handingOff;
-		while (this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
+		// Until neither is under way: a move may begin while a call waits for a save, and the other way round.
+		for (;;) {
+			if (!handoff && this.handingOff !== undefined) {
+				held?.();
+				await this.handingOff;
+			} else if (this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
+			else break;
+		}
 		this.cloudCalls++;
 		try {
 			return await call();
@@ -6774,14 +6782,17 @@ export class AgentDO extends DurableObject<Env> {
 	 * user's computer now).
 	 */
 	private async gateAgentCall(conversationId: ConversationId, call: () => Promise<Settled>): Promise<Settled> {
-		const held = this.handingOff !== undefined;
-		return this.gateCloudCall(async () => {
-			if (held && this.ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId !== CLOUD_RUNNER) {
-				return { ok: false, error: { kind: "exec", code: "shell_unavailable", message: "Not run: this chat moved to the user's computer while this call waited for the move. Call it again; it runs there now." } };
-			}
-			this.dispatched.set(conversationId, CLOUD_RUNNER);
-			return call();
-		});
+		let held = false;
+		return this.gateCloudCall(
+			async () => {
+				if (held && this.ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId !== CLOUD_RUNNER) {
+					return { ok: false, error: { kind: "exec", code: "shell_unavailable", message: "Not run: this chat moved to the user's computer while this call waited for the move. Call it again; it runs there now." } };
+				}
+				this.dispatched.set(conversationId, CLOUD_RUNNER);
+				return call();
+			},
+			{ held: () => (held = true) },
+		);
 	}
 
 	/**
