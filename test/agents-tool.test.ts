@@ -188,8 +188,9 @@ describe("agents message, pause and resume", () => {
 		await ask(stub, undefined, "tell the scout to look at r/startups");
 		await settle(stub);
 		expect(results[0]).toContain("Sent to Reddit scout");
-		// Its answer isn't coming in this turn: Main is told to end it, not to wait or poll.
-		expect(results[0]).toContain("don't wait, sleep or poll for it in this turn. End your turn now");
+		// Its answer isn't coming in this turn: Main is told not to wait or poll, but to finish the rest of the user's request first.
+		expect(results[0]).toContain("don't wait, sleep or poll for it in this turn. Do the rest of what the user asked, then end your turn");
+		expect(results[0]).not.toContain("End your turn now");
 		expect(agentSaw.at(-1)).toContain("[Message from agent Main (main), not from the user · ref ");
 		expect(agentSaw.at(-1)).toContain("Look at r/startups too this week.");
 		const chat = await inside(stub, async (instance) => {
