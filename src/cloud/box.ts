@@ -18,6 +18,19 @@ export const IDLE_STOP_MS = 5 * 60_000;
 /** Stopped after this long whatever the agent says, so a wedged run cannot keep a billed container up indefinitely. */
 export const MAX_LIFETIME_MS = 2 * 60 * 60_000;
 
+/**
+ * When a touch at `now` sets the Box's alarm: the idle stop, but never later than the machine's lifetime, which is a cap
+ * (a run's use, however frequent, doesn't put it off). No start recorded: the idle stop alone.
+ */
+export function idleAlarmAt(now: number, startedAt: number | undefined): number {
+	return startedAt === undefined ? now + IDLE_STOP_MS : Math.min(now + IDLE_STOP_MS, startedAt + MAX_LIFETIME_MS);
+}
+
+/** Whether a machine started at `startedAt` has outlived MAX_LIFETIME_MS: its stop then stands whatever uses it. */
+export function outlived(now: number, startedAt: number | undefined): boolean {
+	return now - (startedAt ?? 0) >= MAX_LIFETIME_MS;
+}
+
 /** A stop waits for the machine's notes to be pushed, asking again this often, at most FLUSH_ATTEMPTS times. */
 const FLUSH_RETRY_MS = 60_000;
 const FLUSH_ATTEMPTS = 5;
@@ -215,13 +228,22 @@ export class Box extends DurableObject<Env> {
 		await this.touch();
 	}
 
-	/** Record use: the idle stop moves to IDLE_STOP_MS from now. */
+	/**
+	 * Record use: the idle stop moves to IDLE_STOP_MS from now, or to the end of the machine's lifetime if that is sooner.
+	 * Past its lifetime, use changes nothing: the stop the alarm makes then (or has under way) stands, and a fresh start
+	 * (which records a new start time first) is what brings the machine back.
+	 */
 	async touch(): Promise<void> {
+		const startedAt = this.ctx.storage.kv.get<number>("started-at");
+		if (this.ctx.container?.running && outlived(Date.now(), startedAt)) {
+			if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+			return;
+		}
 		this.ctx.storage.kv.delete("flush-attempts");
 		this.ctx.storage.kv.delete(STOPPING);
 		// A stop under way sees this and ends where it is (stopIdle).
 		this.ctx.storage.kv.put(TOUCHES, (this.ctx.storage.kv.get<number>(TOUCHES) ?? 0) + 1);
-		await this.ctx.storage.setAlarm(Date.now() + IDLE_STOP_MS);
+		await this.ctx.storage.setAlarm(idleAlarmAt(Date.now(), startedAt));
 	}
 
 	async alarm(): Promise<void> {
@@ -231,12 +253,12 @@ export class Box extends DurableObject<Env> {
 			kv.delete(STOPPING);
 			return;
 		}
-		const startedAt = kv.get<number>("started-at") ?? 0;
+		const startedAt = kv.get<number>("started-at");
 		// A long command sends no tool calls; the agent knows whether a run is still using the machine.
 		const name = kv.get<string>("agent");
 		const agent = name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as AgentStub);
 		// An unreachable agent cannot be using the machine. A stop already under way (cut off) is finished, not reconsidered.
-		if (kv.get(STOPPING) === undefined && Date.now() - startedAt < MAX_LIFETIME_MS && agent !== undefined && (await settled(() => agent.cloudBusy(), false, stopTiming.busyMs))) {
+		if (kv.get(STOPPING) === undefined && !outlived(Date.now(), startedAt) && agent !== undefined && (await settled(() => agent.cloudBusy(), false, stopTiming.busyMs))) {
 			await this.touch();
 			return;
 		}
