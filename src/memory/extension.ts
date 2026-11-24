@@ -13,6 +13,7 @@ import {
 	section,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { localTime } from "../jobs/schedule.ts";
 import { INSTRUCTIONS_FILE, WORKSPACE_FOLDER } from "../runner/protocol.ts";
 import type { LogKind } from "./log.ts";
 import type { Memory } from "./memory.ts";
@@ -101,8 +102,8 @@ const DateParameters = Type.Object({ id: Type.Integer({ description: "Message id
 const RecallParameters = Type.Object({
 	query: Type.String({ description: 'Words that must all appear, e.g. issues.md push, or "live ticker" as a phrase; empty to list by kind or dates' }),
 	kind: Type.Optional(Type.Union(["user", "talk", "tool", "echo", "note"].map((kind) => Type.Literal(kind)), { description: "Only messages of this kind" })),
-	since: Type.Optional(Type.String({ description: "Only from this date or time on (ISO, UTC), e.g. 2026-10-14" })),
-	until: Type.Optional(Type.String({ description: "Only before this date or time (ISO, UTC)" })),
+	since: Type.Optional(Type.String({ description: "Only from this date or time on, in the user's time zone as today's date is given: 2026-10-14, or 2026-10-14 09:30" })),
+	until: Type.Optional(Type.String({ description: "Only before this date or time (the same form)" })),
 	older_than: Type.Optional(Type.Integer({ description: "Only messages before this id: the next page of a long result", minimum: 0 })),
 	limit: Type.Optional(Type.Integer({ description: "Messages at most (default 10, at most 30)", minimum: 1, maximum: 30 })),
 });
@@ -111,10 +112,6 @@ const ForgetParameters = Type.Object({
 	n: Type.Integer({ description: "How many messages from id on (a line's n)", minimum: 1 }),
 });
 
-/** Plain dates for a forget's report. */
-function day(ms: number): string {
-	return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
-}
 
 /**
  * The OptChat memory for the root conversation: prompt, tools, and the request rewrite. Other conversations are untouched,
@@ -184,7 +181,7 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 				const plan = propose(args.id, args.n);
 				const repeated = plan.repeating > 0 ? `, plus ${plan.repeating} later message${plan.repeating === 1 ? "" : "s"} repeating it word for word` : "";
 				const agents = (plan.agentCopies ?? 0) > 0 ? ` Copies in the user's agents (${plan.agentCopies} in their chats, briefs or notes) are erased too, leaving the rest of what they say.` : "";
-				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} from ${day(plan.first)} to ${day(plan.last)} UTC${repeated}.${agents} Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; PiTerm restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
+				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} from ${localTime(plan.first, memory().timeZone)} to ${localTime(plan.last, memory().timeZone)} (${memory().timeZone})${repeated}.${agents} Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; PiTerm restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
 				return { content: [{ type: "text", text }] };
 			} catch (error) {
 				return { content: [{ type: "text", text: `Could not propose that: ${error instanceof Error ? error.message : String(error)}` }], isError: true };

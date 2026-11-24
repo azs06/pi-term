@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { type MemoryOptions, messageDate } from "../src/memory/memory.ts";
+import { type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
 
 type Msg = { role: string; content: unknown; sections?: Record<string, string> };
 
@@ -93,6 +93,19 @@ it("dates a message in the user's zone: 01:30 in Dhaka is the next day, though s
 	const at = Date.UTC(2026, 10, 23, 19, 30);
 	expect(messageDate(at, "Asia/Dhaka")).toBe("2026-11-24 01:30 (Asia/Dhaka)");
 	expect(messageDate(at, "UTC")).toBe("2026-11-23 19:30 (UTC)");
+});
+
+it("reads recall's since and until in the user's zone, and an exact moment when the text has an offset", () => {
+	// Stored dates are moments: the zone only decides which moment a bare date names, so nothing stored changes.
+	expect(recallMoment("2026-11-24", "Asia/Dhaka")).toBe(Date.parse("2026-11-23T18:00:00Z"));
+	expect(recallMoment("2026-11-24", "UTC")).toBe(Date.parse("2026-11-24T00:00:00Z"));
+	expect(recallMoment("2026-11-24 09:30", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:00Z"));
+	expect(recallMoment("2026-11-24T09:30", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:00Z"));
+	// A zone with summer time: the same wall clock is a different offset in July.
+	expect(recallMoment("2026-07-15 15:00", "Europe/London")).toBe(Date.parse("2026-07-15T14:00:00Z"));
+	expect(recallMoment("2026-11-24T09:30Z", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T09:30:00Z"));
+	expect(recallMoment("2026-11-24 09:30+06:00", "UTC")).toBe(Date.parse("2026-11-24T03:30:00Z"));
+	for (const bad of ["Oct 14", "2026-02-30", "2026-11-24 25:00", "2026-11-24 09:61", "", "yesterday"]) expect(recallMoment(bad, "Asia/Dhaka"), bad).toBeNaN();
 });
 
 it("sends a folded view in two blocks, the settled one unchanged from turn to turn until the next fold", async () => {
