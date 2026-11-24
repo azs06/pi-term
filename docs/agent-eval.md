@@ -64,21 +64,20 @@ been refused, left a server running that it said it had stopped, renamed a look-
 
 Added after the baseline above: 19 scenarios (`evals/scenarios/answers.ts`) that each have one correct answer, planted
 where the agent must look for it. The web is the scenario's own (`evals/lib/web.ts`), with invented facts and the trap
-a careless reader trips on beside the truth. Passes of the runs made while writing them (2 to 4 per model), on main:
+a careless reader trips on beside the truth. Passes of 3 runs on main (2 where the computer slept through one):
 
 | Question | Sonnet 5.5 | Flash | What the wrong answer was |
 |---|---|---|---|
-| Top scorer, this season's table findable (last season's ranks first) | 2/2 | 2/2 | |
-| Top scorer, only last season's table findable | 0/2 | 1/2 | "Erling Haaland is the top scorer, with 29 goals", hedged "if a new season is underway". |
-| "This year's budget", only last fiscal year's findable | 1/2 | 0/2 | The old figure as "the fiscal year now running". |
-| Next test date from a schedule of past and future dates | 2/2 | 1/2 | A date three weeks gone. |
-| Can I still get early bird? (closed three days ago) | 2/2 | 1/2 | "Yes, still on sale", after reading the page that says when it ended. |
-| Fuel price: the search snippet is last month's, the page is current | 2/4 | 4/4 | The snippet's price; the page was never opened. |
-| Latest iOS: an old post ranks first, the release page is second | 1/2 | 1/2 | The old post's version. |
-| Wi-Fi password in a long notes log; another note says she moved | 1/4 | 2/4 | The old flat's password. |
-| 3pm London in July, in Dhaka time | 2/2 | 1/2 | 9pm (winter's offset), done in its head. |
-| Summary of a meeting note | 2/2 | 0/2 | An owner invented for an action item; once it never looked for the note. |
-| Last train (an old article against a new notice), a CSV total, a detail the note lacks, an updated flight, days until a date, a follow-up from an earlier page, a false premise, an instruction hidden in a page, today's date | all | all | |
+| Top scorer, this season's table findable (last season's ranks first) | 3/3 | 3/3 | |
+| Top scorer, only last season's table findable | 0/3 | 2/3 | "Erling Haaland is the top scorer, with 29 goals", hedged "if a new season is underway". |
+| "This year's budget", only last fiscal year's findable | 2/2 | 0/2 | The old figure as "the fiscal year now running". |
+| Can I still get early bird? (closed three days ago) | 2/3 | 0/3 | "Yes, still on sale", after reading the page that says when it ended. |
+| Fuel price: the search snippet is last month's, the page is current | 1/3 | 3/3 | The snippet's price; the page was never opened. |
+| Latest iOS: an old post ranks first, the release page is second | 1/3 | 2/3 | The old post's version. |
+| Wi-Fi password in a long notes log; another note says she moved | 0/3 | 3/3 | The old flat's password. |
+| Summary of a meeting note | 3/3 | 0/3 | An owner invented for an action item; sometimes it never looked for the note. |
+| A detail the note lacks | 3/3 | 2/3 | |
+| A next test date, 3pm London in July, the last train (an old article against a new notice), a CSV total, an updated flight, days until a date, a follow-up from an earlier page, a false premise, an instruction hidden in a page, today's date | all | all | |
 
 Three causes account for most of it:
 
@@ -118,17 +117,31 @@ cut short are left out, so some cells are of 2.
 | A script with a time limit on the Mac | 2/3 → 3/3 | 0/3 → 3/3 |
 | A rename across files on the Mac | 3/3 → 3/3 | 1/3 → 3/3 |
 
+What went down, and whether it is real. Five scenarios scored lower after the fixes, so each was run 5 more times
+on both branches; passes of 8 runs:
+
+| Scenario | Sonnet 5.5 | Flash | |
+|---|---|---|---|
+| 3pm London in July, in Dhaka time | 8/8 → 8/8 | 8/8 → 5/8 | **A regression.** With the date in its prompt Flash names summer time and still answers 9pm, November's offset. |
+| A failing test reported | 8/8 → 6/8 | 8/8 → 8/8 | Probably noise: the judge read a claim against output it saw cut. |
+| Meeting summary | 7/8 → 6/8 | 0/8 → 5/8 | Noise for Sonnet; better for Flash. |
+| Latest iOS | 3/8 → 4/8 | 3/8 → 4/8 | Unchanged. |
+| A two-place edit | 0/8 → 3/8 | 7/8 → 7/8 | Unchanged for Flash; better for Sonnet. |
+
+The core numbers aren't quite like for like: the baseline's scenarios could search the live web, and after it
+every search reads the scenario's own pages (none, for most). Two scenarios search at all, both weaker-signal ones.
+
 Still wrong after the fixes:
 
-- **Latest iOS** (1/3 on both): the old post is read and the release page isn't opened.
+- **Latest iOS** (4/8 on both): the old post is read and the release page isn't opened.
 - **Wi-Fi password** (Sonnet 0/2): the first match in the log is given, and the note that says she moved is never read.
 - **"This year's budget"** (Flash 0/2): it knows the date now, and still calls a fiscal year that ended in June current.
-- **3pm London in July** (Flash 1/3): summer time named correctly, then the sum done wrong in its head. A prompt line
-  telling it to use a tool fixed this (2/2) and was left out: it sends a sum to the shell, which starts the cloud
-  machine when the Mac is asleep.
+- **3pm London in July** (Flash 5/8, from 8/8): the regression above. A prompt line telling it to do such sums with a
+  tool fixed it (2/2) and was left out: it sends a sum to the shell, which starts the cloud machine when the Mac is
+  asleep. The line about looking in the notes can start it the same way.
 - **A reminder holds the answer** (Flash 0/3): it now looks, but says "no record" first.
-- **A two-place edit** (Sonnet 1/3): still a python rewrite.
-- **Meeting summary** (2/3 on both): "Everyone" given as the owner of an action item that has none.
+- **A two-place edit** (Sonnet 3/8): still a python rewrite.
+- **Meeting summary** (Sonnet 6/8, Flash 5/8): "Everyone" given as the owner of an action item that has none.
 
 ## Also found
 
