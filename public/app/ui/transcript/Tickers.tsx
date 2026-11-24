@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { EVENTS_SHOWN, pinned, view } from "../../ticker.js";
 import { send } from "../../store/connection.ts";
 import { useConv } from "../../store/hooks.ts";
+import { plainWords } from "../../lib/plain.ts";
 import { Icon } from "../common/Icon.tsx";
 import { useArmed } from "../common/Menu.tsx";
 import { CHEVRON_DOWN, CROSS } from "./text.ts";
@@ -67,7 +68,7 @@ function TickerCard({ card, now }: { card: Card; now: number }) {
 				</button>
 				<StopButton card={card} />
 			</div>
-			<h3 className="ticker-title">{shown.title}</h3>
+			<h3 className="ticker-title">{plainWords(shown.title)}</h3>
 
 			{/* The scoreboard: one row per side, else the headline; a folded card keeps only the headline. */}
 			<div className="ticker-board" hidden={folded && teams}>
@@ -85,28 +86,28 @@ function TickerCard({ card, now }: { card: Card; now: number }) {
 						))}
 					</ul>
 				) : (
-					<p className="ticker-headline">{shown.headline}</p>
+					<p className="ticker-headline">{plainWords(shown.headline)}</p>
 				)}
 			</div>
 			<p className="ticker-summary" hidden={!(folded && teams)}>
-				{shown.headline}
+				{plainWords(shown.headline)}
 			</p>
 			<div className="ticker-more" hidden={folded || !shown.more}>
 				{shown.lines.length > 0 && (
 					<ul className="ticker-lines">
 						{shown.lines.map((line: string, i: number) => (
-							<li key={i}>{line}</li>
+							<li key={i}>{plainWords(line)}</li>
 						))}
 					</ul>
 				)}
-				{shown.note && <p className="ticker-note">{shown.note}</p>}
+				{shown.note && <p className="ticker-note">{plainWords(shown.note)}</p>}
 				{shown.events.length > 0 && (
 					<div className="ticker-latest">
 						<p className="ticker-eyebrow">Latest</p>
 						<ol className="ticker-events">
 							{shown.events.slice(0, every ? undefined : EVENTS_SHOWN).map((event: TickerEvent, i: number) => (
 								<li key={i} className={event.big ? "ticker-big" : undefined}>
-									{event.text}
+									{plainWords(event.text)}
 								</li>
 							))}
 						</ol>

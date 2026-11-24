@@ -119,7 +119,7 @@ import { incomingText, Telegram } from "./telegram.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, mentionAnswerLast, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
+import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, mentionAnswerLast, plainText, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
@@ -5643,7 +5643,8 @@ export class AgentDO extends DurableObject<Env> {
 		const branch = text(body.branch, "branch", 120);
 		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name PiTerm can use.`);
 		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
-		const title = text(body.title, "title", 120) ?? task?.split("\n")[0].slice(0, 60).trim();
+		// No title: the task's first line of words (a task Main wrote may open with "# Fix login" or "**Goal:**").
+		const title = text(body.title, "title", 120) ?? (task === undefined ? undefined : (plainText(task).split("\n").find((line) => line.trim()) ?? "").slice(0, 60).trim() || undefined);
 		// A client's own requestId makes a retried POST start one session and send the task once.
 		const requestId = typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
 		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: body.model as ModelRef | undefined, thinkingLevel: body.thinkingLevel as string | undefined }));

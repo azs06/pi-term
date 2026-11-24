@@ -26,6 +26,7 @@ import { PageHead } from "./PageHead.tsx";
 import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
 import { KeepWords } from "../common/KeepWords.tsx";
 import { Quoted } from "../common/Quoted.tsx";
+import { plainWords } from "../../lib/plain.ts";
 
 type Capture = { text: string; at: number };
 /** Each list as GET /reminders, /jobs and /capture answered it; one that failed is missing. */
@@ -317,7 +318,7 @@ function NeedsAttention({ items }: { items: readonly AttentionItem[] }) {
 							<span>
 								<KeepWords text={item.title} />
 							</span>
-							<small>{item.repo ? `${item.repo} · ${item.text}` : item.text}</small>
+							<small>{item.repo ? `${item.repo} · ${plainWords(item.text)}` : plainWords(item.text)}</small>
 						</div>
 						<span className="today-last"></span>
 						<div className="today-actions">
@@ -345,7 +346,8 @@ function EventRow({ event, zone }: { event: ActivityEvent; zone: string | undefi
 					{tone ? <StatusIcon tone={tone} /> : <span className="check-icon" aria-hidden="true"></span>}
 					<KeepWords text={event.title} />
 				</span>
-				<small>{event.text}</small>
+				{/* A job's whole report, or a review's words: their Markdown as words, in the row's two lines. */}
+				<small>{plainWords(event.text)}</small>
 			</div>
 			<span className="today-last"></span>
 			<div className="today-actions">

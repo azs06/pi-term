@@ -3,6 +3,8 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { instructionsMarkdown, quotedMarkdown } from "../../public/app/lib/markdown.ts";
+import { plainFirstLine, plainWords } from "../../public/app/lib/plain.ts";
+import { peek } from "../../public/app/ui/transcript/text.ts";
 import { receive } from "../../public/app/store/conversation.ts";
 import { enterEdit, linkEdit, MarkdownEditor, prefixEdit, wrapEdit } from "../../public/app/ui/common/MarkdownEditor.tsx";
 import { Row } from "../../public/app/ui/transcript/Rows.tsx";
@@ -77,6 +79,25 @@ describe("quoted Markdown", () => {
 
 	it("keeps a project's instructions' single line breaks", () => {
 		expect(instructionsMarkdown("one\ntwo")).toContain("<br>");
+	});
+});
+
+describe("a line that can't draw Markdown (a preview, a peek, a row's summary)", () => {
+	it("shows its words, never its marks", () => {
+		const words = plainWords(`${REPORT}\n\n## Next\n[the thread](https://x.example) ![chart](c.png) \`npm test\`\n\n\`\`\`ts\nconst a = 1;\n\`\`\``);
+		for (const mark of ["**", "- ", "##", "](", "![", "`"]) expect(words, mark).not.toContain(mark);
+		expect(words).toContain("Searches: rotate");
+		expect(words).toContain("the thread chart npm test");
+	});
+
+	it("keeps what isn't Markdown's: underscores in a name, a lone star, a path's tilde, an ampersand", () => {
+		expect(plainWords("snake_case and __init__.py, 2*3, ~/workspace/a.gif, Tom & Jerry")).toBe("snake_case and init.py, 2*3, ~/workspace/a.gif, Tom & Jerry");
+	});
+
+	it("peeks at a card's first line of words", () => {
+		expect(peek("\n- [ ] **Call** [Ana](https://x.example)\n- more")).toBe("Call Ana");
+		expect(peek("> # Quoted head\nrest")).toBe("Quoted head");
+		expect(plainFirstLine("1) first\n2) second")).toBe("first");
 	});
 });
 

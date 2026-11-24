@@ -504,5 +504,7 @@ describe("thread helpers", () => {
 	it("cleans a model's title", () => {
 		expect(cleanTitle('Title: "Paris trip plans."\nmore')).toBe("Paris trip plans");
 		expect(cleanTitle("**Fixing the build**")).toBe("Fixing the build");
+		// Markdown inside the title, too: its words, never its marks.
+		expect(cleanTitle("Planning the **Kyoto** trip with [Ana](https://x.example)")).toBe("Planning the Kyoto trip with Ana");
 	});
 });
