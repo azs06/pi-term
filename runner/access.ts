@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
 
 /** This checkout (or the image's copy): the file helper runs from it, so its sandbox may read it. */
 const RUNNER_ROOT = resolve(import.meta.dirname, "..");
@@ -96,6 +97,8 @@ const DEFAULT_TOOL_PATHS = [
 	"~/.rustup",
 	"~/.pyenv",
 	"~/.local/bin",
+	// The screenshot tool's headless browser (runner/install.sh --browser): commands run it, and may not change it.
+	`~/${RUNNER_BROWSER_DIR}`,
 ];
 
 /**

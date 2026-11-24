@@ -153,6 +153,12 @@ export const RECOVERED_NOTES = "cloud/recovered-notes";
 
 export type NotesRequest = { readonly type: "notes-request" };
 
+/**
+ * The headless browser a Mac runner's install can download for the screenshot tool (`runner/install.sh --browser`),
+ * relative to the home folder; `current` in it links to the version in use. Commands may read it, not write it.
+ */
+export const RUNNER_BROWSER_DIR = ".local/share/pi-term/browser";
+
 /** The workspace: the folder synced with every machine, relative to the home folder. */
 export const WORKSPACE_FOLDER = "workspace";
 

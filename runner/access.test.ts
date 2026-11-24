@@ -1,11 +1,12 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
+import { type CallFrame, encode, type FromRunner, RUNNER_BROWSER_DIR, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles } from "./media.ts";
@@ -132,6 +133,45 @@ describe("policy", () => {
 		const p = policy({ folders: [], keychain: true });
 		const rule = seatbeltProfile(p).split("\n").find((line) => line.startsWith("(deny file-read* file-write*"))!;
 		for (const path of p.deny) expect(rule.includes(`(subpath "${path}")`)).toBe(path !== keychains);
+	});
+
+	it("lets commands read the screenshot browser's folder but not write it, and keeps it from the file methods", () => {
+		const browser = canonical(join(homedir(), RUNNER_BROWSER_DIR));
+		const p = policy({ folders: [] });
+		expect(p.toolPaths).toContain(browser);
+		const profile = seatbeltProfile(p);
+		expect(profile).toMatch(new RegExp(`\\(allow file-read\\* [^\\n]*\\(subpath "${browser}"\\)`));
+		expect(profile.split("\n").find((line) => line.startsWith("(allow file-write*"))).not.toContain(browser);
+		expect(denial(p, join(browser, "current/chrome-headless-shell"), "read", "cfg")).toContain("outside the folders granted");
+	});
+
+	// For real, in a child with its own home folder (the policy expands ~ when it loads), so the test never touches this
+	// user's browser folder. That home is not under the temp folders, which commands may always write.
+	it.runIf(process.platform === "darwin")("runs commands that can read the screenshot browser's folder and cannot write it", async () => {
+		const home = await mkdtemp(join(homedir(), ".pi-term-browser-test-"));
+		try {
+			const browser = join(home, RUNNER_BROWSER_DIR);
+			await mkdir(browser, { recursive: true });
+			await writeFile(join(browser, "chrome-headless-shell"), "#!/bin/sh\necho ran\n", { mode: 0o755 });
+			const script = `
+				const { AccessControl } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
+				const { writeFileSync } = await import("node:fs");
+				writeFileSync(process.env.HOME + "/.config/pi-term/access.jsonc", JSON.stringify({ folders: [] }));
+				console.log(new AccessControl(process.env.HOME + "/.config/pi-term/access.jsonc", process.env.HOME + "/.config/pi-term").shellPath);`;
+			await mkdir(join(home, ".config/pi-term"), { recursive: true });
+			const env = { ...process.env, HOME: home };
+			const shell = execFileSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8" }).trim();
+			const run = (command: string) => spawnSync(shell, ["-c", command], { cwd: "/", env, encoding: "utf8" });
+			expect(run(`"$HOME/${RUNNER_BROWSER_DIR}/chrome-headless-shell"`)).toMatchObject({ status: 0, stdout: "ran\n" });
+			const write = run(`echo x > "$HOME/${RUNNER_BROWSER_DIR}/planted" || exit 7; touch "$HOME/${RUNNER_BROWSER_DIR}/chrome-headless-shell"`);
+			expect(write.status).toBe(7);
+			expect(write.stderr).toContain("Operation not permitted");
+			expect(run(`rm -f "$HOME/${RUNNER_BROWSER_DIR}/chrome-headless-shell"`).status).not.toBe(0);
+			expect(existsSync(join(browser, "planted"))).toBe(false);
+			expect(existsSync(join(browser, "chrome-headless-shell"))).toBe(true);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
 	});
 
 	it("sets the configured variables for commands", () => {
