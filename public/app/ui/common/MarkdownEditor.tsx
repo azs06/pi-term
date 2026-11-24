@@ -31,6 +31,8 @@ type Edit = { text: string; start: number; end: number; from: number; to: number
 /** Replace `from`..`to` with `text`, then select `start`..`end` (offsets in the new value). */
 function apply(field: HTMLTextAreaElement, { text, from, to, start, end }: Edit): void {
 	field.focus();
+	// Past the field's limit typing would stop: so does a button (the fallback below would let it through).
+	if (field.maxLength >= 0 && field.value.length - (to - from) + text.length > field.maxLength) return;
 	field.setSelectionRange(from, to);
 	// insertText keeps the field's undo; where a browser refuses it, the value is set and React told as typing would.
 	if (typeof document.execCommand !== "function" || !document.execCommand("insertText", false, text)) {
@@ -115,6 +117,22 @@ export function enterEdit(value: string, from: number, to: number): Edit | undef
 	return { from, to, text, start: from + text.length, end: from + text.length };
 }
 
+/**
+ * Arrow keys, Home and End move focus among a group's buttons (the tabs, the toolbar), the group one Tab stop. Returns
+ * the button moved to.
+ */
+function roving(event: KeyboardEvent<HTMLElement>): HTMLButtonElement | undefined {
+	const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+	const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+	if (at < 0) return undefined;
+	const next = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: buttons.length - 1 }[event.key];
+	if (next === undefined) return undefined;
+	event.preventDefault();
+	const button = buttons[(next + buttons.length) % buttons.length];
+	button?.focus();
+	return button;
+}
+
 type Tool = { label: string; keys?: string; path: string; edit: (value: string, from: number, to: number) => Edit };
 
 const TOOLS: Tool[] = [
@@ -140,6 +158,16 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & {
 export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview = "Nothing to preview yet.", disabled, readOnly, ...field }: Props) {
 	const own = useRef<HTMLTextAreaElement | null>(null);
 	const [mode, setMode] = useState<"write" | "preview">("write");
+	// The toolbar's one Tab stop: the button last moved to.
+	const [toolAt, setToolAt] = useState(0);
+	// A field found wrong (Save refused it) shows its text, so the focus sent to it lands: set while rendering, so the
+	// commit that marks it already has the textarea shown.
+	const invalid = field["aria-invalid"] !== undefined && String(field["aria-invalid"]) !== "false";
+	const [wasInvalid, setWasInvalid] = useState(invalid);
+	if (invalid !== wasInvalid) {
+		setWasInvalid(invalid);
+		if (invalid) setMode("write");
+	}
 	const id = useId();
 	const editable = !disabled && !readOnly;
 	const run = (tool: Tool) => {
@@ -170,23 +198,48 @@ export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview 
 		if (next === "write") requestAnimationFrame(() => own.current?.focus());
 	};
 	return (
-		<div className="md-editor" data-mode={mode} data-disabled={disabled ? "true" : undefined}>
+		<div
+			className="md-editor"
+			data-mode={mode}
+			data-disabled={disabled ? "true" : undefined}
+			// In Preview the field's own keys (Escape to cancel) still answer, from wherever focus is in the editor.
+			onKeyDown={(event) => {
+				if (mode === "preview" && event.key === "Escape") onKeyDown?.(event as unknown as KeyboardEvent<HTMLTextAreaElement>);
+			}}
+		>
 			<div className="md-editor-bar">
-				<div className="md-editor-tabs" role="tablist" aria-label="Write or preview">
-					<button type="button" role="tab" id={`${id}-write`} aria-selected={mode === "write"} aria-controls={`${id}-panel`} className="md-editor-tab" onClick={() => show("write")}>
+				<div
+					className="md-editor-tabs"
+					role="tablist"
+					aria-label="Write or preview"
+					onKeyDown={(event) => {
+						const tab = roving(event);
+						if (tab) setMode(tab.id.endsWith("-preview") ? "preview" : "write");
+					}}
+				>
+					<button type="button" role="tab" id={`${id}-write`} aria-selected={mode === "write"} aria-controls={`${id}-panel`} tabIndex={mode === "write" ? 0 : -1} className="md-editor-tab" onClick={() => show("write")}>
 						Write
 					</button>
-					<button type="button" role="tab" id={`${id}-preview`} aria-selected={mode === "preview"} aria-controls={`${id}-panel`} className="md-editor-tab" onClick={() => show("preview")}>
+					<button type="button" role="tab" id={`${id}-preview`} aria-selected={mode === "preview"} aria-controls={`${id}-panel`} tabIndex={mode === "preview" ? 0 : -1} className="md-editor-tab" onClick={() => show("preview")}>
 						Preview
 					</button>
 				</div>
 				{mode === "write" && editable && (
-					<div className="md-editor-tools" role="toolbar" aria-label="Formatting">
-						{TOOLS.map((tool) => (
+					<div
+						className="md-editor-tools"
+						role="toolbar"
+						aria-label="Formatting"
+						onKeyDown={(event) => {
+							const button = roving(event);
+							if (button) setToolAt(TOOLS.findIndex((tool) => tool.label === button.getAttribute("aria-label")));
+						}}
+					>
+						{TOOLS.map((tool, i) => (
 							<button
 								key={tool.label}
 								type="button"
 								className="md-editor-tool"
+								tabIndex={i === toolAt ? 0 : -1}
 								aria-label={tool.label}
 								title={tool.keys ? `${tool.label} (${tool.keys})` : tool.label}
 								// The field keeps focus and its selection: the button acts on it.

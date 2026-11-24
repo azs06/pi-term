@@ -505,7 +505,7 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 				</div>
 				<details className="agent-proposal-brief">
 					<summary>{`Brief from ${mainLabel()} (what it will know)`}</summary>
-					<Quoted className="body agent-proposal-brief-text" text={shown.brief ?? ""} />
+					<ProposalBrief text={shown.brief ?? ""} />
 				</details>
 			</>
 		);
@@ -544,4 +544,20 @@ function learnAgent(agent: AgentRecord): void {
 	queryClient.setQueryData(agentsQuery.queryKey, (old) =>
 		old ? { ...old, agents: old.agents.some((record) => record.id === agent.id) ? old.agents.map((record) => (record.id === agent.id ? agent : record)) : [...old.agents, agent] } : old,);
 	void queryClient.invalidateQueries({ queryKey: qk.agents });
+}
+
+/**
+ * The brief a proposal asks the user to approve: drawn from its Markdown to read, and as written a tap away, since what is
+ * drawn hides a link's address and a reference's definition, and the agent gets the text as written.
+ */
+function ProposalBrief({ text }: { text: string }) {
+	const [written, setWritten] = useState(false);
+	return (
+		<>
+			{written ? <pre className="agent-proposal-brief-text agent-proposal-brief-raw">{text}</pre> : <Quoted className="body agent-proposal-brief-text" text={text} />}
+			<button type="button" className="link-button agent-proposal-brief-toggle" aria-pressed={written} onClick={() => setWritten((was) => !was)}>
+				{written ? "Show formatted" : "Show as written"}
+			</button>
+		</>
+	);
 }

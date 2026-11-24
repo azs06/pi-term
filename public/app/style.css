@@ -3763,6 +3763,15 @@ textarea.project-notes-field {
 	max-height: 14em;
 	overflow-y: auto;
 }
+.agent-proposal-brief-raw {
+	font: var(--type-hint);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.agent-proposal-brief-toggle {
+	margin-top: 6px;
+	font: var(--type-hint);
+}
 /* Live tickers (src/ticker/), pinned under the bar: a scoreboard card each; the chevron folds one to its headline. */
 .tickers {
 	display: grid;

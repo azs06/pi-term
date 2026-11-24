@@ -52,8 +52,12 @@ const quotedMarked = new Marked(doubleTildes, {
 	renderer: {
 		html: ({ text }: { text: string }) => escapeHtml(text),
 		image: ({ text }: { text: string }) => escapeHtml(text),
+		// The address linkTo checked, as it parsed it: never the spelling written, which a page resolves against its own
+		// address (`https:host` is a path on this site), so what is checked is what is followed.
 		link(this: { parser: { parseInline: (tokens: Token[]) => string } }, { href, tokens }: { href: string; tokens: Token[] }) {
-			return linkTo(href, quotedHosts) !== undefined ? false : this.parser.parseInline(tokens);
+			const to = linkTo(href, quotedHosts) as string | undefined;
+			const words = this.parser.parseInline(tokens);
+			return to === undefined ? words : `<a href="${escapeHtml(to)}">${words}</a>`;
 		},
 	},
 } as Parameters<Marked["use"]>[0]);

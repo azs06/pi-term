@@ -57,6 +57,14 @@ describe("quoted Markdown", () => {
 		expect(none).toContain("the thread");
 		expect(none).toContain("a blog");
 	});
+
+	it("links to the address it checked, never the spelling written (which a page resolves against itself)", () => {
+		const links = elements(quotedMarkdown("[x](https:news.ycombinator.com/item?id=3) [y](HTTPS://NEWS.YCOMBINATOR.COM/a)", ["news.ycombinator.com"])).filter((el) => el.localName === "a");
+		expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://news.ycombinator.com/item?id=3", "https://news.ycombinator.com/a"]);
+		// A setup chip's fragment is no host's: words, never a chip.
+		const chip = quotedMarkdown("[Set up X](#settings/connectors/x)", ["news.ycombinator.com"]);
+		expect(elements(chip).filter((el) => el.localName === "a")).toEqual([]);
+	});
 });
 
 describe("quoted words in the transcript", () => {
@@ -157,6 +165,37 @@ describe("the Markdown field", () => {
 		act(() => write?.click());
 		expect(host.querySelector(".md-editor-preview")).toBeNull();
 		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.hidden).toBe(false);
+	});
+
+	it("goes back to Write when the field is found wrong, and answers Escape in Preview", () => {
+		let escaped = 0;
+		const Wrong = ({ invalid }: { invalid: boolean }) =>
+			createElement(MarkdownEditor, { value: "x", "aria-invalid": invalid ? "true" : undefined, onChange() {}, onKeyDown: (event) => event.key === "Escape" && escaped++ });
+		act(() => root.render(createElement(Wrong, { invalid: false })));
+		const preview = host.querySelectorAll<HTMLButtonElement>(".md-editor-tab")[1];
+		act(() => preview?.click());
+		act(() => preview?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		expect(escaped).toBe(1);
+		act(() => root.render(createElement(Wrong, { invalid: true })));
+		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.hidden).toBe(false);
+	});
+
+	it("makes no edit past the field's limit", () => {
+		act(() => root.render(createElement(MarkdownEditor, { value: "abcd", maxLength: 5, onChange() {} })));
+		const field = host.querySelector("textarea") as HTMLTextAreaElement;
+		field.setSelectionRange(0, 4);
+		act(() => host.querySelector<HTMLButtonElement>('.md-editor-tool[aria-label="Bold"]')?.click());
+		expect(field.value).toBe("abcd");
+	});
+
+	it("moves along the toolbar with the arrow keys, one Tab stop for all of it", () => {
+		act(() => root.render(createElement(MarkdownEditor, { value: "", onChange() {} })));
+		const tools = [...host.querySelectorAll<HTMLButtonElement>(".md-editor-tool")];
+		expect(tools.filter((b) => b.tabIndex === 0)).toHaveLength(1);
+		tools[0]?.focus();
+		act(() => tools[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+		expect(document.activeElement?.getAttribute("aria-label")).toBe("Italic");
+		expect(tools[1]?.tabIndex).toBe(0);
 	});
 
 	it("bolds the selection with the toolbar and with ⌘B / Ctrl+B, as typing would change it", () => {
