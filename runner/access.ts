@@ -97,7 +97,8 @@ const DEFAULT_TOOL_PATHS = [
 	"~/.rustup",
 	"~/.pyenv",
 	"~/.local/bin",
-	// The screenshot tool's headless browser (runner/install.sh --browser): commands run it, and may not change it.
+	// The screenshot tool's headless browser (runner/install.sh --browser): commands run it, and may not change it
+	// unless a read-write grant covers it (it only ever runs inside this sandbox, so that gains them nothing).
 	`~/${RUNNER_BROWSER_DIR}`,
 ];
 
