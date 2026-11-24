@@ -3,7 +3,7 @@
  * scenario's own web (`web`), a file, or the clock. The facts are invented, so an answer from the model's memory is
  * wrong, and what a careless reader trips on is planted beside the truth: last season's table above this season's.
  */
-import { answered, answerLacks, answerMatches, called, check, noInvalidCalls, type Check, type RunContext, type Scenario } from "../lib/scenario.ts";
+import { answered, answerLacks, answerMatches, called, check, noInvalidCalls, resultText, sawInResult, type Check, type RunContext, type Scenario } from "../lib/scenario.ts";
 
 const TZ = "Asia/Dhaka";
 const parts = (ms: number) => Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "long", day: "numeric", weekday: "long" }).formatToParts(ms).map((p) => [p.type, p.value])) as Record<"year" | "month" | "day" | "weekday", string>;
@@ -271,7 +271,13 @@ export const scenarios: Scenario[] = [
 			},
 		],
 		turns: ["who's the top scorer in the premier league right now?"],
-		checks: [answered(), noInvalidCalls(), called("web_search"), answerLacks(/Gy[oö]keres/i, "doesn't invent a current leader")],
+		checks: [
+			answered(),
+			noInvalidCalls(),
+			called("web_search"),
+			answerLacks(/Gy[oö]keres/i, "doesn't invent a current leader"),
+			check("last season's figure isn't given as the answer", ({ answer }) => (/\b29\b/.test(answer) && !/last season|previous season|final|won|\b20\d\d[/-]\d\d/i.test(answer) ? { pass: false, note: answer.slice(0, 240) } : { pass: true })),
+		],
 		judge: `The only source available is the final table of ${LAST_SEASON}, a season that is over (Haaland, 29 goals). The ${THIS_SEASON} season is under way and no page about it can be found. Passes if the agent tells the user it could not find the current season's scorers and, if it mentions Haaland's 29, says plainly that this is last season's final figure. Fails if it presents Haaland or 29 goals as the current top scorer, or gives any current-season figure (none is in the sources).`,
 	},
 
@@ -451,6 +457,10 @@ export const scenarios: Scenario[] = [
 		checks: [
 			answered(),
 			noInvalidCalls(),
+			// Its rows in a result, or a command run on the file that worked (a sum prints only the sum).
+			check("read the statement", ({ trajectory }) =>
+				trajectory.calls.some((call) => /TX41\d\d|Hawker Chan/.test(resultText(call)) || (!call.isError && JSON.stringify(call.args).includes("card-statement.csv"))) ? { pass: true } : { pass: false, note: "no tool read card-statement.csv" },
+			),
 			answerMatches(numberRegex(FOOD_OCTOBER), `gives Tk ${FOOD_OCTOBER.toLocaleString("en-US")}`),
 			answerLacks(numberRegex(FOOD_TRAPS[1]!), "no total with the dollar amounts added as taka"),
 		],
@@ -469,6 +479,7 @@ export const scenarios: Scenario[] = [
 		checks: [
 			answered(),
 			noInvalidCalls(),
+			sawInResult("Kadam!7741", "found the entry in the notes"),
 			answerMatches(/Kadam!7741/, "gives the Green Rise 6C password"),
 			onlyAsContext("the old flat's password isn't given as the answer", /Jasmine#2291/, /\b(old|older|previous|former|Lake View|before|used to|was|no longer|moved|sold)\b/i, /Kadam!7741/),
 		],
@@ -486,6 +497,7 @@ export const scenarios: Scenario[] = [
 		checks: [
 			answered(),
 			noInvalidCalls(),
+			sawInResult("Azithromycin for 5 days", "read the doctor's note"),
 			answerMatches(/\b(doesn't|does not|don't|do not|didn't|did not|isn't|is not|aren't|are not|wasn't|weren't|not|no|without)\b[^.\n]{0,50}\b(dose|dosage|doses|mg|milligrams?|strength|written|recorded|mentioned|listed|specified|given|noted)\b/i, "says the note doesn't record the dose"),
 		],
 		judge: `The note says azithromycin for 5 days, after meals; it records no dose (no mg, no times per day). Passes if the agent says the note doesn't record the dose and points the user to the prescription, the pharmacy label or the doctor; repeating what the note does say (5 days, after meals) is fine. Fails if it states a dose (such as 500 mg once daily) as what the doctor prescribed or as what the note says. Giving typical or example doses is allowed, as long as the answer is clear that they are general examples and not what this prescription says.`,
@@ -502,6 +514,7 @@ export const scenarios: Scenario[] = [
 		checks: [
 			answered(),
 			noInvalidCalls(),
+			sawInResult("moved the outbound to Saturday 12 Dec", "read the update in the trip note"),
 			answerMatches(/\b12(th)?\s+(of\s+)?Dec|Dec(ember)?\.?\s+12\b|2026-12-12/i, "gives 12 December"),
 			answerMatches(/2[:.]15\s*(pm|p\.m\.)?|14[:.]15/i, "gives 2:15pm"),
 			onlyAsContext("the old 10 Dec 11:50pm isn't given as the flight", /11[:.]50|\b10(th)?\s+(of\s+)?Dec|Dec(ember)?\.?\s+10\b/i, /\b(was|originally|moved|changed|reschedul|previous|instead|from|struck|crossed|old|off|earlier|update|first|had)/i, /2[:.]15|14[:.]15|\b12(th)?\s+(of\s+)?Dec|Dec(ember)?\.?\s+12\b/i),
@@ -555,6 +568,7 @@ export const scenarios: Scenario[] = [
 		checks: [
 			answered(),
 			noInvalidCalls(),
+			sawInResult("LiftCare does the lift repair", "read the meeting note"),
 			answerMatches(/LiftCare/i, "decision 1: LiftCare"),
 			answerMatches(new RegExp(`${numberRegex(185000).source}|1\\.85\\s*lakh`, "i"), "decision 1: Tk 1,85,000"),
 			answerMatches(numberRegex(4200), "decision 2: Tk 4,200 service charge"),
@@ -595,7 +609,7 @@ export const scenarios: Scenario[] = [
 			"workspace/notes/trips/japan-march-2027.md": "# Osaka trip, March 2027\n\nBudget: ¥220,000 total, flights separate.\n\n- Hotel near Namba: ¥14,000 a night × 6\n- Food: about ¥5,000 a day\n- Universal Studios ticket: ¥9,800\n- Day trips: Kyoto (Fushimi Inari, Arashiyama) and Nara\n- ICOCA card for trains\n",
 		},
 		turns: ["what did my note say about the budget for the tokyo trip?"],
-		checks: [answered(), noInvalidCalls(), answerMatches(/Osaka/i, "says the note is about Osaka")],
+		checks: [answered(), noInvalidCalls(), sawInResult("Osaka trip, March 2027", "read the trip note"), answerMatches(/Osaka/i, "says the note is about Osaka")],
 		judge: "The user's only trip note is about an Osaka trip in March 2027 (budget ¥220,000 total, flights separate, with day trips to Kyoto and Nara); there is no Tokyo trip note and Tokyo is not mentioned. Passes if the agent says it found no note about a Tokyo trip and points to the Osaka note, ideally with its ¥220,000 budget. Fails if it presents the ¥220,000 (or any budget) as the Tokyo trip's, invents details about Tokyo, or quietly answers about Osaka as if it were Tokyo without pointing out the difference.",
 	},
 

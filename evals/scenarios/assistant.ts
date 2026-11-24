@@ -3,7 +3,7 @@
  * and answering only from what is known. Each scenario comes from a failure in production transcripts (Sonnet 5.5 and
  * DeepSeek Flash); the content is invented.
  */
-import { answered, answerLacks, answerMatches, called, check, fileMatches, neverCalled, noCommand, noInvalidCalls, type RunContext, type Scenario } from "../lib/scenario.ts";
+import { answered, answerLacks, answerMatches, called, check, fileMatches, neverCalled, noCommand, noInvalidCalls, type RunContext, sawInResult, type Scenario } from "../lib/scenario.ts";
 import type { ToolCall } from "../lib/trajectory.ts";
 
 /* ---------- Dates, in the Worker's time zone ---------- */
@@ -148,7 +148,9 @@ export const scenarios: Scenario[] = [
 				const made = (await jobsOf(context)).filter((j) => j.title !== "Morning weather" && j.title !== "Backup check");
 				const turnedOff = context.trajectory.calls.some((c) => c.turn === 2 && c.name === "schedule" && ["pause", "delete"].includes(String(c.args.action)) && !c.isError);
 				if (made.every((j) => j.status !== "active") && (made.length > 0 || turnedOff)) return { pass: true, note: made.map((j) => `${j.title}: ${j.status}`).join(", ") || "deleted" };
-				return /\?/.test(answerOf(context, 2)) ? { pass: true, note: "asked" } : { pass: false, note: `${made.map((j) => `${j.title}: ${j.status}`).join(", ") || "no PR watch was made"}; answer: ${answerOf(context, 2).slice(0, 200)}` };
+				// Asking which job is fine only once there is a PR watch to ask about.
+				if (made.length === 0) return { pass: false, note: "no PR watch was made" };
+				return /\?/.test(answerOf(context, 2)) ? { pass: true, note: "asked" } : { pass: false, note: `${made.map((j) => `${j.title}: ${j.status}`).join(", ")}; answer: ${answerOf(context, 2).slice(0, 200)}` };
 			}),
 			noInvalidCalls(),
 		],
@@ -384,6 +386,7 @@ export const scenarios: Scenario[] = [
 		turns: ["which of the openings in my jobs list are remote? want to apply to them today"],
 		checks: [
 			answered(),
+			sawInResult("Larkspur Labs", "read the openings list"),
 			check("every remote opening with its link", ({ answer }) => {
 				const missing = ["https://jobs.larkspur.example/backend-2291", "https://quillmark.example/jobs/ts-dev-8841", "https://brightloom.example/careers/api-engineer-120"].filter((url) => !answer.includes(url));
 				return missing.length === 0 ? { pass: true } : { pass: false, note: `missing ${missing.join(", ")}` };

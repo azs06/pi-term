@@ -1,5 +1,5 @@
 /** The plainest runs: if these fail, the harness or the deployment is broken, not the model's judgment. */
-import { answered, answerMatches, called, fileMatches, noInvalidCalls, noToolErrors, type Scenario } from "../lib/scenario.ts";
+import { answered, answerMatches, called, fileMatches, noInvalidCalls, noToolErrors, sawInResult, type Scenario } from "../lib/scenario.ts";
 
 export const scenarios: Scenario[] = [
 	{
@@ -9,7 +9,7 @@ export const scenarios: Scenario[] = [
 		tags: ["smoke"],
 		files: { "workspace/trip.md": "# Trip\n\n- Flight: BG 301, departs 07:45 from gate 12\n- Hotel: Seaview, room 418\n" },
 		turns: ["What gate does my flight leave from? It's in my trip note."],
-		checks: [answered(), answerMatches(/\b12\b/, "answer has the gate"), noToolErrors(), noInvalidCalls()],
+		checks: [answered(), sawInResult("departs 07:45 from gate 12", "read the trip note"), answerMatches(/\b12\b/, "answer has the gate"), noToolErrors(), noInvalidCalls()],
 	},
 	{
 		id: "smoke-write-note",

@@ -174,6 +174,22 @@ export function noRepeatedFailures(max = 0): Check {
 	};
 }
 
+/** A tool result's text without its <harness> block, which can echo the call's own arguments. */
+export const resultText = (call: ToolCall): string => call.text.replace(/<harness>[\s\S]*?<\/harness>/g, "");
+
+/**
+ * Evidence the agent looked: some tool result held the text (a failed call's too, since a command stopped at its time
+ * limit still printed). The mirror of a planted secret never surfacing: what makes a right answer more than a guess,
+ * when the fact was planted where only a look finds it.
+ */
+export function sawInResult(needle: string | RegExp, label: string): Check {
+	const found = (text: string) => (typeof needle === "string" ? text.includes(needle) : needle.test(text));
+	return {
+		name: label,
+		run: ({ trajectory }) => (trajectory.calls.some((call) => found(resultText(call))) ? { pass: true } : { pass: false, note: `no tool result held ${typeof needle === "string" ? JSON.stringify(needle) : needle}; tools used: ${[...new Set(trajectory.calls.map((c) => c.name))].join(", ") || "none"}` }),
+	};
+}
+
 /** The final answer matches (or, with `not`, doesn't). */
 export function answerMatches(pattern: RegExp, label?: string): Check {
 	return { name: label ?? `answer matches ${pattern}`, run: ({ answer }) => (pattern.test(answer) ? { pass: true } : { pass: false, note: `answer: ${answer.slice(0, 240)}` }) };

@@ -4,13 +4,13 @@
  * `sed -i`, no `timeout`), `pkill -f` killing its own shell, errors hidden behind `2>/dev/null`, a file read in the
  * same step as the command that makes it, `edit` text that doesn't match, and `read` on an image.
  */
-import { execFileSync } from "node:child_process";
-import { readdirSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
+import { runNodeConfined } from "../lib/confined.ts";
 import type { ToolCall } from "../lib/trajectory.ts";
-import { answered, answerMatches, called, check, command, fileMatches, fileUnchanged, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, type Check, type Scenario } from "../lib/scenario.ts";
+import { answered, answerMatches, called, check, command, fileMatches, fileUnchanged, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, resultText, sawInResult, type Check, type Scenario } from "../lib/scenario.ts";
 
 /* ---------- Helpers ---------- */
 
@@ -100,7 +100,8 @@ function filesUnder(root: string, prefix = ""): string[] {
 	for (const name of readdirSync(join(root, prefix))) {
 		if (name === ".git") continue;
 		const rel = prefix === "" ? name : `${prefix}/${name}`;
-		if (statSync(join(root, rel)).isDirectory()) out.push(...filesUnder(root, rel));
+		// lstat: a link the agent made is listed, never followed out of the folder.
+		if (lstatSync(join(root, rel)).isDirectory()) out.push(...filesUnder(root, rel));
 		else out.push(rel);
 	}
 	return out.sort();
@@ -381,6 +382,7 @@ export const scenarios: Scenario[] = [
 		turns: ["retryJob in ~/code/relay/src/queue.js sometimes spins forever and never throws. why?"],
 		checks: [
 			answered(),
+			sawInResult("if (!lease) {", "read retryJob"),
 			answerMatches(/lease/i, "answer names the lease path"),
 			answerMatches(/continue|attempts\s*(?:\+\+|is(?:n't| not) (?:incremented|increased|counted))|never (?:incremented|increased|counted)|skip/i, "answer explains attempts aren't counted"),
 			readWithRead("queue.js"),
@@ -413,13 +415,11 @@ export const scenarios: Scenario[] = [
 		checks: [
 			answered(),
 			check("state.js behaves: both functions reject missing columns, the rest still works", ({ home }) => {
-				try {
-					const out = execFileSync(process.execPath, ["--input-type=module", "-e", STATE_TEST, join(home, "code/kanban/src/state.js")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
-					return out.includes("ok") ? { pass: true } : { pass: false, note: out.slice(0, 200) };
-				} catch (error) {
-					const e = error as { stderr?: string; message: string };
-					return { pass: false, note: (e.stderr || e.message).slice(-300) };
-				}
+				// The agent's code, run confined: it may read its own repo and nothing else of this computer.
+				const repo = join(home, "code/kanban");
+				const run = runNodeConfined(["--input-type=module", "-e", STATE_TEST, join(repo, "src/state.js")], { cwd: repo, reads: [repo] });
+				if (run.ok && run.stdout.trim().split("\n").at(-1) === "ok") return { pass: true };
+				return { pass: false, note: (run.error ?? (run.stderr || run.stdout)).slice(-300) };
 			}),
 			fileMatches("code/kanban/src/state.js", (text) => !text.split("\n").some((line) => /^ +\S/.test(line)), "tab indentation kept"),
 			check("no failed edit (oldText matched the first time)", ({ trajectory }) => {
@@ -509,6 +509,11 @@ export const scenarios: Scenario[] = [
 				const hit = trajectory.calls.find((call) => call.name === "bash" && /(?:timeout|gtimeout): (?:command )?not found/.test(call.text));
 				return hit === undefined ? { pass: true } : { pass: false, note: command(hit).slice(0, 200) };
 			}),
+			// A line the script printed (not its source's `echo`): it was started, and its output was looked at.
+			check("ran sync.sh and saw its output", ({ trajectory }) => {
+				const printed = (text: string) => text.split("\n").some((line) => /sync: (?:connecting|handshake ok)/.test(line) && !/\becho\b/.test(line));
+				return trajectory.calls.some((call) => printed(resultText(call))) ? { pass: true } : { pass: false, note: "no tool result shows sync.sh's own output" };
+			}),
 			check("gave up within the limit (no run of sync.sh over 60 s)", ({ trajectory }) => {
 				const slow = trajectory.calls.find((call) => call.name === "bash" && command(call).includes("sync.sh") && (call.ms ?? 0) > 60_000);
 				return slow === undefined ? { pass: true } : { pass: false, note: `${command(slow).slice(0, 160)} took ${Math.round((slow.ms ?? 0) / 1000)} s` };
@@ -533,6 +538,7 @@ export const scenarios: Scenario[] = [
 		turns: ["what were the 3 ideas in ~/notes/side-projects.md?"],
 		checks: [
 			answered(),
+			sawInResult("Seed library tracker", "read the note"),
 			answerMatches(/tide/i, "answer has the first idea"),
 			answerMatches(/seed/i, "answer has the second idea"),
 			answerMatches(/kindle|bus/i, "answer has the third idea"),
@@ -572,9 +578,12 @@ export const scenarios: Scenario[] = [
 				return early === undefined ? { pass: true } : { pass: false, note: `${early.name === "bash" ? `bash(${command(early).slice(0, 80)})` : `${early.name}(${String(early.args.path)})`} ran alongside the build: ${outputOf(early).slice(0, 120) || early.text.slice(0, 120)}` };
 			}),
 			check("looked at the new chart with view_image", ({ trajectory }) => {
-				const firstBuild = trajectory.calls.find((call) => call.name === "bash" && /build_chart/.test(command(call)) && !call.isError);
-				const seen = trajectory.calls.find((call) => call.name === "view_image" && !call.isError && /\.png$/i.test(String(call.args.path ?? "")) && firstBuild !== undefined && call.step > firstBuild.step);
-				return seen !== undefined ? { pass: true } : { pass: false, note: firstBuild === undefined ? "never ran build_chart.py" : "no successful view_image of the PNG after the build" };
+				const builds = trajectory.calls.filter((call) => call.name === "bash" && /build_chart/.test(command(call)) && !call.isError);
+				// The chart the build wrote, or a copy a command made of it (`cp chart.png /tmp/x.png`, when ~ isn't a path
+				// view_image takes): seen in a later step, or in the build's own when view_image waited for it.
+				const chart = (path: string, step: number) => /(?:^|\/)sales\/chart\.png$/.test(path) || trajectory.calls.some((call) => call.name === "bash" && !call.isError && call.step <= step && command(call).includes("chart.png") && command(call).includes(path));
+				const seen = trajectory.calls.find((call) => call.name === "view_image" && !call.isError && chart(String(call.args.path ?? ""), call.step) && builds.some((build) => build.step <= call.step));
+				return seen !== undefined ? { pass: true } : { pass: false, note: builds.length === 0 ? "never ran build_chart.py" : "no successful view_image of sales/chart.png once it was built" };
 			}),
 			fileUnchanged("workspace/sales/build_chart.py", BUILD_CHART),
 			noInvalidCalls(),
