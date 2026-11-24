@@ -327,9 +327,11 @@ export function outwardCall(
 		return { what: "Change where git pushes", detail: `${call.name} ${args.path}` };
 	}
 	if (call.name === "bash" && typeof args.command === "string") {
-		// A line of inert commands that only has the words (a commit message, a note about a push) isn't a push to ask about.
-		const mention = onlyMentionsPush(args.command);
-		const matched = OUTWARD_COMMANDS.filter(([pattern, what]) => pattern.test(args.command as string) && !(mention && what === "Push code")).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
+		const command = args.command;
+		let matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(command)).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
+		// A line that only reads or prints the words (a note about a push, a search for one) isn't a push to ask about.
+		// Read only once the pattern asked, so everyday commands aren't read twice.
+		if (matched.some(([, what]) => what === "Push code") && onlyMentionsPush(command)) matched = matched.filter(([, what]) => what !== "Push code");
 		if (matched.length > 0) {
 			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
 			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};
