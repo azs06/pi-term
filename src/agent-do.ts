@@ -3906,7 +3906,7 @@ export class AgentDO extends DurableObject<Env> {
 				void this.cloud?.touch().catch(() => {});
 				// The chat's own task, or its owner's for a helper (docs/threads.md §18.3).
 				const taskKey = this.taskKeyOf(conversationId);
-				if (taskKey !== undefined && !this.unattended(conversationId)) this.cloudTaskUsed(taskKey);
+				if (taskKey !== undefined && !(await this.unattended(conversationId))) this.cloudTaskUsed(taskKey);
 			}
 			return pin.runnerId;
 		}
@@ -3952,7 +3952,7 @@ export class AgentDO extends DurableObject<Env> {
 			const stored = kv.get<CloudTask>(taskKey);
 			// An agent's scheduled check neither starts nor keeps its task: one check while the Mac slept would otherwise
 			// send every later one to the cloud machine (and bill a start each), with nobody there to move it back.
-			if (useCloud && this.keepsWorkspace && !this.unattended(conversationId)) {
+			if (useCloud && this.keepsWorkspace && !(await this.unattended(conversationId))) {
 				const now = Date.now();
 				kv.put(taskKey, { since: macAlive && task !== undefined ? task.since : now, usedAt: now } satisfies CloudTask);
 			} else if (stored !== undefined && this.cloudTask(conversationId) === undefined && this.cloudUnavailable() === undefined) {
@@ -4124,10 +4124,22 @@ export class AgentDO extends DurableObject<Env> {
 		return this.jobs.ofConversation(owner) !== undefined ? undefined : owner;
 	}
 
-	/** Whether a conversation's run now is an agent's scheduled check (or a helper of one): it runs with nobody there. */
-	private unattended(conversationId: ConversationId): boolean {
+	/**
+	 * Whether a conversation's run now is an agent's scheduled check (or a helper of one), with nobody there: every input
+	 * of its owner's current run is a tick (`tick:<job>:<n>`, as Jobs.runEnded counts them). A tick recorded but waiting
+	 * behind the user's own turn doesn't make that turn unattended.
+	 */
+	private async unattended(conversationId: ConversationId): Promise<boolean> {
 		const owner = this.machineOwner(conversationId);
-		return owner !== undefined && this.jobs.ticking(owner);
+		// Ticks run only in an agent's conversation, and Jobs records each until it ends: most runs stop here.
+		if (owner === undefined || this.conversations.agentOf(owner) === undefined || !this.jobs.ticking(owner)) return false;
+		const inputs = (await this.harness.snapshot(LiveDoc, owner, context))?.run?.inputs ?? [];
+		if (inputs.length === 0) return false;
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId?.startsWith(TICK_PREFIX) !== true) return false;
+		}
+		return true;
 	}
 
 	/**
@@ -4201,6 +4213,10 @@ export class AgentDO extends DurableObject<Env> {
 		if (!stay) return this.releaseCloud(conversationId, key, force, taskId, ctx);
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		if (!this.keepsWorkspace) return { text: "The cloud machine keeps nothing between starts here, so there is no work to go back to.", isError: true };
+		// One check while the Mac slept would otherwise keep every later run of the agent there, with nobody to move it back.
+		if (await this.unattended(conversationId)) {
+			return { text: "This run is an agent's scheduled check, with nobody there, so it doesn't choose where the agent's work stays. Nothing changed; say in your report if the work belongs on the cloud machine.", isError: true };
+		}
 		const kv = this.ctx.storage.kv;
 		kv.put(key, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
 		const mark = this.cloudUnavailable();

@@ -1447,19 +1447,26 @@ it("a thread on the cloud machine under the main chat's task, from before chats 
 	expect(await kvGet(stub, `cloud-task:${thread}`)).toBeDefined();
 });
 
-it("an agent's scheduled check on the cloud machine while the Mac sleeps doesn't keep the agent there", async () => {
+/** A tick of an agent's schedule as Jobs records one, and its input delivered with the tick's requestId. */
+async function tick(stub: DurableObjectStub, agent: number, requestId = "tick:check:1") {
+	await run(stub, (_instance, state) => state.storage.kv.put("job-run:check", { jobId: "check", agentId: "a", conversationId: agent, requestId, input: "", startedAt: Date.now(), usageAtStart: 0 }));
+	const response = await stub.fetch(`https://agent/submit?conversation=${agent}`, { method: "POST", body: JSON.stringify({ text: "Scheduled check: is the build green?", requestId }) });
+	return ((await response.json()) as { submissionId: number }).submissionId;
+}
+
+it("an agent's scheduled check on the cloud machine while the Mac sleeps doesn't keep the agent there, nor can it ask to stay", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tick-not-sticky"));
 	const mac = await runner(stub, MAC);
 	mac.socket.close(1001, "lid closed");
 	await waitForRunnerGone(stub, MAC.hostname);
 	const agent = await newAgent(stub);
-	// A check in flight in the agent's conversation, as Jobs records one.
-	await run(stub, (_instance, state) => state.storage.kv.put("job-run:check", { jobId: "check", agentId: "a", conversationId: agent, requestId: "tick:check:1", input: "", startedAt: Date.now(), usageAtStart: 0 }));
-	scriptBash(1);
-	const first = submitTo(stub, agent, "check the build");
+	const results = script([bash("check the build"), { name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }]);
+	const first = tick(stub, agent);
 	const cloud = await cloudStarted(stub);
 	expect((await wait(stub, await first)).status).toBe("done");
 	expect(cloud.calls).toHaveLength(1);
+	expect(results[1].isError).toBe(true);
+	expect(text(results[1])).toContain("This run is an agent's scheduled check, with nobody there");
 	expect(await kvGet(stub, `cloud-task:${agent}`)).toBeUndefined();
 	await run(stub, (_instance, state) => state.storage.kv.delete("job-run:check"));
 	// The lid opens: its next run uses the Mac.
@@ -1468,6 +1475,22 @@ it("an agent's scheduled check on the cloud machine while the Mac sleeps doesn't
 	expect((await wait(stub, await submitTo(stub, agent, "check again"))).status).toBe("done");
 	expect(back.calls).toHaveLength(1);
 	expect(cloud.calls).toHaveLength(1);
+});
+
+it("the user's own turn in an agent's chat keeps its cloud work there, though a scheduled check is recorded behind it", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tick-queued"));
+	const mac = await runner(stub, MAC);
+	mac.socket.close(1001, "lid closed");
+	await waitForRunnerGone(stub, MAC.hostname);
+	const agent = await newAgent(stub);
+	// A tick waiting behind the user's turn, as Jobs records it before it is delivered.
+	await run(stub, (_instance, state) => state.storage.kv.put("job-run:check", { jobId: "check", agentId: "a", conversationId: agent, requestId: "tick:check:1", input: "", startedAt: Date.now(), usageAtStart: 0 }));
+	scriptBash(1);
+	const first = submitTo(stub, agent, "clone it");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await first)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(1);
+	expect(await kvGet(stub, `cloud-task:${agent}`)).toBeDefined();
 });
 
 it("a helper's tools follow the chat that started it: a thread's helper goes to the thread's cloud work, the main chat's to the Mac", async () => {
