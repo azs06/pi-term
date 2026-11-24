@@ -396,6 +396,11 @@ describe("which calls need approval", () => {
 		expect(bash("npm publish")).toBe("Publish a package");
 		expect(bash("npx wrangler deploy")).toBe("Deploy or change a hosted service");
 		expect(bash("ssh host uptime")).toBe("Connect to another machine");
+		// The words in a commit message or a here-document still ask: a commit runs the repo's hooks, and a `<<` read
+		// wrongly would hide lines bash runs.
+		for (const command of ['git commit -m "docs: explain git push -u"', "cat >> issues.md <<'EOF'\n`git push -u origin x` got no answer\nEOF", "echo '<<\"x\"' 'git push'\necho `git push`\nx"]) {
+			expect(bash(command), command).toBe("Push code");
+		}
 		const long = `Looks good.${" padding".repeat(200)} And the secret is here at the end.`;
 		expect(outwardCall({ name: "github_comment", arguments: { repo: "azs06/pi-term", number: 76, body: long } as never })).toEqual({ what: "Comment on GitHub", detail: `azs06/pi-term#76:\n\n${long}` });
 		expect(outwardCall({ name: "app", arguments: { action: "share", name: "meds", version: 2 } as never })).toEqual({ what: "Make an app public", detail: "meds v2: anyone with the link can open it, no sign-in" });
@@ -514,7 +519,7 @@ describe("which calls need approval", () => {
 		for (const action of ["list", "info", "tree", "read", "log"]) expect(outwardCall({ name: "artifact", arguments: { action, name: "dumps", path: "a.md" } as never })).toBeUndefined();
 	});
 	it("lets everyday work through", () => {
-		for (const command of ["git status", "git -C ~/proj log", "git -c core.pager=cat show", "git commit -m push", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
+		for (const command of ["git status", "git -C ~/proj log", "git -c core.pager=cat show", "git commit -m push", 'grep -rn "git push" docs/', "git log --grep 'git push' | head -5", "npm test", "curl -s https://example.com", "gh pr view 3", "rg push src", "ls ~/.ssh_config_backup"]) expect(bash(command)).toBeUndefined();
 		expect(outwardCall({ name: "read", arguments: { path: "/tmp/x" } })).toBeUndefined();
 		for (const action of ["publish", "list", "delete", "preview", "unshare"]) expect(outwardCall({ name: "app", arguments: { action, name: "meds" } as never })).toBeUndefined();
 	});
@@ -605,12 +610,15 @@ describe("waiting for the user", () => {
 	it("blocks the call when the user denies it, and tells the agent", async () => {
 		await run("deny", false);
 		expect(text()).toContain("The user denied this (push code)");
+		// A command chained before the push (a commit) is held with it: the agent isn't left thinking it ran.
+		expect(text()).toContain("Nothing in this call ran, not even a command's steps before the one that asked.");
 		expect(await lend("deny", "write")).toMatchObject({ status: 403 });
 		expect(await lend("deny", "read")).toMatchObject({ status: 503 });
 	});
 
 	it.each([
-		["mention-push", 'grep -rn "git push" docs/'],
+		// A mention that still asks: python could run the words (a line of inert commands, `grep "git push"`, shows no card).
+		["mention-push", `python3 -c "print('git push')"`],
 		["dry-run-push", "git push -n origin main"],
 	])("opens no write window for an approved command that doesn't push (%s)", async (name, command) => {
 		main.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);

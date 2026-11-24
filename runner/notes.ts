@@ -163,6 +163,11 @@ export class NotesSync {
 	private periodic: ReturnType<typeof setInterval> | undefined;
 	private retry: ReturnType<typeof setTimeout> | undefined;
 	private retryMs = RETRY_MIN_MS;
+	/**
+	 * Why this machine's workspace is never synced, when it isn't (PI_TERM_NOTES_SYNC=off, runner/main.ts): credentials
+	 * the agent sends start nothing, and a flush is answered at once, as not done, so the agent doesn't wait for it.
+	 */
+	off: string | undefined;
 
 	/** The notes folder (the work tree). */
 	readonly dir: string;
@@ -201,6 +206,7 @@ export class NotesSync {
 
 	/** While connected, also pull now and then. */
 	connected(): void {
+		if (this.off !== undefined) return;
 		clearInterval(this.periodic);
 		this.periodic = setInterval(() => void this.sync("remote"), PERIODIC_MS);
 		this.periodic.unref?.();
@@ -220,6 +226,7 @@ export class NotesSync {
 
 	/** Credentials from the agent. `sync` starts a sync at once, so a tool call right behind it waits for it. */
 	configure(frame: NotesFrame): void {
+		if (this.off !== undefined) return this.unsynced(frame.flush);
 		const { type: _type, sync, flush, keep, expect, ...credentials } = frame;
 		this.credentials = credentials;
 		for (const wake of this.waiting.splice(0)) wake();
@@ -232,7 +239,13 @@ export class NotesSync {
 	 * ahead with what this runner holds, and the keep runs as with `configure`'s.
 	 */
 	keepNow(frame: NotesKeepFrame): void {
+		if (this.off !== undefined) return this.unsynced(frame.flush);
 		void this.flush(frame.flush, frame.keep);
+	}
+
+	/** A flush asked of a machine whose workspace is never synced: nothing here is in the repo, and nothing is kept. */
+	private unsynced(flush: number | undefined): void {
+		if (flush !== undefined) this.send({ type: "notes-flushed", id: flush, ok: false, error: this.off });
 	}
 
 	/**
@@ -309,6 +322,7 @@ export class NotesSync {
 
 	/** Something may have changed in the notes folder: commit and push it soon (no network if nothing changed). */
 	touched(): void {
+		if (this.off !== undefined) return;
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => void this.sync("local"), DEBOUNCE_MS);
 		this.timer.unref?.();
@@ -319,6 +333,7 @@ export class NotesSync {
 	 * push when there was something to commit; "remote" always does.
 	 */
 	sync(mode: "local" | "remote" = "remote"): Promise<void> {
+		if (this.off !== undefined) return Promise.resolve();
 		if (this.running) {
 			this.again = this.again === "remote" || mode === "remote" ? "remote" : "local";
 			return this.running;

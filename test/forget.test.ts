@@ -6,6 +6,7 @@ import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { openRunnerSocket } from "./helpers.ts";
 import { FORGOTTEN } from "../src/memory/erase.ts";
+import { recallMoment } from "../src/memory/memory.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { messageHeader } from "../src/agents/messages.ts";
 import { AGENT_REPORT_KIND } from "../src/agents/reports.ts";
@@ -287,6 +288,10 @@ it("lets the agent only propose a forget, which the user's code confirms", async
 	await ask(stub, "Forget the code I gave you.");
 	const code = proposal.match(/confirm forget ([a-z0-9]{6})/)?.[1];
 	expect(code).toBeDefined();
+	// The span in the user's zone (TIMEZONE, Asia/Dhaka in tests), each time as recall's since and until take it back.
+	const span = proposal.match(/^Proposed: forget 2 messages \(Asia\/Dhaka time\) from (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) to (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\./);
+	expect(span, proposal).not.toBeNull();
+	for (const shown of span!.slice(1)) expect(Math.abs(recallMoment(shown, "Asia/Dhaka") - Date.now()), shown).toBeLessThan(5 * 60_000);
 	expect(await everything(stub)).toContain(SECRET); // proposed only
 
 	main.setResponses([fauxAssistantMessage("Hm.")]);

@@ -73,6 +73,12 @@ const media = new MediaSync(
 	(path, mode) => access.check(path, mode),
 );
 const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped);
+/**
+ * PI_TERM_NOTES_SYNC=off: the workspace is a plain folder, never synced, whatever the agent sends. For a runner whose
+ * workspace must stay its own (the evals' throwaway machines, evals/): a sync would wait for credentials, or push
+ * fixtures into a real notes repo.
+ */
+if (process.env.PI_TERM_NOTES_SYNC === "off") notes.off = "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)";
 const instructions = new InstructionsWatch(notesDir, access, log);
 const skills = new SkillsWatch(notesDir, access, log);
 // pi's own auth file (PI_CODING_AGENT_DIR, else ~/.pi/agent): only its stamp is read here, never its contents.

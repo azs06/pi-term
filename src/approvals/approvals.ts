@@ -5,7 +5,7 @@ import { type ConversationId, defineExtension, hook, section, ToolTask } from "@
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
 import type { CardLead, PluginCall } from "../plugins/types.ts";
-import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
+import { gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code to a remote
@@ -327,7 +327,11 @@ export function outwardCall(
 		return { what: "Change where git pushes", detail: `${call.name} ${args.path}` };
 	}
 	if (call.name === "bash" && typeof args.command === "string") {
-		const matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(args.command as string)).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
+		const command = args.command;
+		let matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(command)).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
+		// A line that only reads or prints the words (a note about a push, a search for one) isn't a push to ask about.
+		// Read only once the pattern asked, so everyday commands aren't read twice.
+		if (matched.some(([, what]) => what === "Push code") && onlyMentionsPush(command)) matched = matched.filter(([, what]) => what !== "Push code");
 		if (matched.length > 0) {
 			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
 			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};
@@ -1132,13 +1136,15 @@ export class Approvals {
 			return undefined;
 		}
 		const parked = this.deps.parks?.(conversationId) === true;
+		// The whole call is held: a command's steps before the one that asked (`git commit && git push`) didn't run either.
+		const none = "Nothing in this call ran, not even a command's steps before the one that asked.";
 		return {
 			block:
 				answer === "denied"
-					? `The user denied this (${outward.what.toLowerCase()}). Don't try it another way; ask them what they want instead.`
+					? `The user denied this (${outward.what.toLowerCase()}). ${none} Don't try it another way; ask them what they want instead.`
 					: parked
-						? `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run yet (${outward.what.toLowerCase()}). It still waits in the app: if they approve it later, you'll be told to run it then, on the same machine. ${this.deps.parkedNote?.(runnerId) ?? ""}Then say so and stop; don't retry it.`
-						: `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run (${outward.what.toLowerCase()}). Tell them it's waiting for their OK.`,
+						? `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run yet (${outward.what.toLowerCase()}). ${none} It still waits in the app: if they approve it later, you'll be told to run it then, on the same machine. ${this.deps.parkedNote?.(runnerId) ?? ""}Then say so and stop; don't retry it.`
+						: `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so this didn't run (${outward.what.toLowerCase()}). ${none} Tell them it's waiting for their OK.`,
 		};
 	}
 

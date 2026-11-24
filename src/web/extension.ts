@@ -53,7 +53,7 @@ export function webExtension(web: WebAccess) {
 	const webSearch = defineTool({
 		name: "web_search",
 		description:
-			"Search the web. Returns titles, URLs, and short descriptions; read a promising result with web_fetch. Use it for anything current or that you are unsure of, and that this chat hasn't already found: what earlier research found is answered from, saying when it was found.",
+			"Search the web. Returns titles, URLs, and short descriptions; read a promising result with web_fetch. A description can be old or partial: open the page before giving a figure, date, price or version from it, and when results disagree, open them and go by the date each figure applies to (not when the page was posted) and the source's authority (the official one over a page quoting it), saying what date your answer is as of. Use it for anything current or that you are unsure of, and that this chat hasn't already found: what earlier research found is answered from, saying when it was found.",
 		parameters: SearchParameters,
 		replay: "safe",
 		async execute(args, _api, context) {
@@ -123,6 +123,28 @@ export function deepseekSearch(key: string, fetcher: typeof fetch = fetch): WebA
 		if (!response.ok) throw new Error(`DeepSeek search failed: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
 		const body = (await response.json()) as { results?: { title: string; url: string; snippet?: string; summary?: string }[] };
 		return (body.results ?? []).map(({ title, url, snippet, summary }) => ({ title, url, description: snippet || summary || "" }));
+	};
+}
+
+/**
+ * The evals' web (evals/lib/web.ts): searches and pages come from a server on this computer that holds a scenario's
+ * own pages, so a question about something current has one right answer. Undefined unless `base` is a loopback
+ * address: set anywhere else, EVAL_WEB_URL would hand the agent's reading to whoever serves that address.
+ */
+export function evalWeb(base: string | undefined, agent: string, fetcher: typeof fetch = fetch): WebAccess | undefined {
+	const url = base === undefined ? undefined : httpUrl(base);
+	if (url === undefined || url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")) return undefined;
+	const ask = async (path: string, params: Record<string, string>, signal?: AbortSignal) => {
+		// Never followed: a redirect could take the agent's reading off this computer. (workerd has no "error".)
+		const response = await fetcher(`${url.origin}${path}?${new URLSearchParams({ agent, ...params })}`, { signal, redirect: "manual" });
+		if (response.status >= 300 && response.status < 400) throw new Error(`the eval web redirected (HTTP ${response.status}); not followed`);
+		const body = (await response.json()) as { items?: SearchResult[]; markdown?: string; error?: string };
+		if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
+		return body;
+	};
+	return {
+		search: async (query, limit, signal) => (await ask("/search", { q: query, limit: String(limit) }, signal)).items ?? [],
+		fetchPage: async (page, signal) => ({ markdown: (await ask("/page", { url: page }, signal)).markdown ?? "", via: "eval" }),
 	};
 }
 

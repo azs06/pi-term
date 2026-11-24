@@ -70,7 +70,7 @@ function draftOf(args: ScheduleArgs): JobDraft | string {
 
 /** The schedule tool's description: `watches`, with watch_plugin (`scheduleExtension`). */
 function scheduleDescription(watches: boolean, dailyCapUsd: number): string {
-	return `Scheduled jobs: prompts you run on your own, on a schedule, in a separate side conversation on a small model, without this chat's memory. Each run ends with a report; only one that has something new reaches this chat. Propose a job when the user asks for something recurring (a morning brief, watching a page, PR, or CI run). ${watches ? "With watch_url, watch_github or watch_plugin (an integration's watch, such as Hacker News's new stories matching a query)" : "With watch_url or watch_github"}, a run happens only when that changed, which costs nothing otherwise: prefer it for "tell me when" requests. Nothing is scheduled until the user confirms the proposal with its code. All jobs together spend at most $${dailyCapUsd.toFixed(2)} a day; at most ${MAX_JOBS} jobs.`;
+	return `Scheduled jobs: prompts you run on your own, on a schedule, in a separate side conversation on a small model, without this chat's memory. Each run ends with a report; only one that has something new reaches this chat. Propose a job when the user asks for something recurring (a morning brief, watching a page, PR, or CI run). ${watches ? "With watch_url, watch_github or watch_plugin (an integration's watch, such as Hacker News's new stories matching a query)" : "With watch_url or watch_github"}, a run happens only when that changed, which costs nothing otherwise: prefer it for "tell me when" requests. Nothing is scheduled until the user confirms the proposal: its Approve button or "confirm schedule <code>", or a plain "approve" or "confirm" while it is the only one waiting. PiTerm schedules it then, before you answer: check with list rather than proposing again. pause, resume and delete act on one job: when the user's words could mean one job or several, act on the one being discussed, or ask. All jobs together spend at most $${dailyCapUsd.toFixed(2)} a day; at most ${MAX_JOBS} jobs.`;
 }
 
 /**
@@ -97,7 +97,9 @@ export function scheduleExtension(jobs: () => Jobs, github: GateDeps["github"], 
 				switch (args.action) {
 					case "list": {
 						const list = all.plain();
-						return text(list.length === 0 ? "No scheduled jobs." : `${list.map((j) => all.summary(j)).join("\n")}\nSpent today: $${all.spentToday().toFixed(4)} of $${dailyCapUsd.toFixed(2)}.`);
+						const waiting = all.proposals();
+						const jobsText = list.length === 0 ? "No scheduled jobs." : `${list.map((j) => all.summary(j)).join("\n")}\nSpent today: $${all.spentToday().toFixed(4)} of $${dailyCapUsd.toFixed(2)}.`;
+						return text(waiting.length === 0 ? jobsText : `${jobsText}\nProposed, not scheduled until the user approves (their Approve button, or their message confirm schedule <code>; you can't approve it, and proposing it again makes a second one):\n${waiting.map((p) => all.proposalLine(p)).join("\n")}`);
 					}
 					case "propose": {
 						const draft = draftOf(args);

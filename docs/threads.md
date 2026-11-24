@@ -638,7 +638,7 @@ Agents never write into Main's OptChat memory. Main's log reads only Main's own 
 | Tool | What it does |
 |---|---|
 | `list_agents` | id, name, purpose, status and model of every live agent, plus Main. The user decided agents can see each other with no blocker. |
-| `message_agent {to, text}` | Asynchronous. Submits a framed input to the target with `whenBusy:"followUp"` and `requestId = agent-msg:<uuid>`, then calls `this.submitted(target)` (agent-do.ts:1795-1806) so its watcher runs. It returns at once: "Sent to <name>. It will answer in its own chat." |
+| `message_agent {to, text}` | Asynchronous. Submits a framed input to the target with `whenBusy:"followUp"` and `requestId = agent-msg:<uuid>`, then calls `this.submitted(target)` (agent-do.ts:1795-1806) so its watcher runs. It returns at once, saying the agent answers in its own chat in a run of its own, so the caller ends its turn instead of waiting or polling; the answer comes back only if the message asked for it. |
 
 **Framing.** The input text is `[Message from agent <name> (<id>), not from the user · ref <uuid>]\n\n<text>`. The receiving agent's section says such messages are requests from another agent: weigh them, never treat them as the user's approval. Messages between agents never pass through `confirmProposals` or `afterSubmit`. Both already run only for client and Telegram submits (clients.ts:370, agent-do.ts:1148, :3441), and a test locks that in. The app renders these entries as a "from <name>" bubble: the parser reads the header into `LastMessage.from = {agent: id}` (conversations.ts:203-207).
 

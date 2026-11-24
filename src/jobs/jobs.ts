@@ -304,6 +304,12 @@ export class Jobs {
 		return (this.deps.kv.get<Proposal[]>("job-proposals") ?? []).filter((p) => this.now() - p.at < PROPOSAL_TTL_MS);
 	}
 
+	/** One waiting proposal, for the agent's list: its code, what it would schedule, and until when it can be confirmed. */
+	proposalLine(proposal: Proposal): string {
+		const what = proposal.draft.id === undefined ? "" : ` (new settings for job ${proposal.draft.id})`;
+		return `${proposal.code}: ${this.describe(proposal.draft)}${what}; can be confirmed until ${localTime(this.expiresAt(proposal), this.deps.timeZone)}`;
+	}
+
 	/** When a proposal stops being accepted. */
 	expiresAt(proposal: Proposal): number {
 		return proposal.at + PROPOSAL_TTL_MS;

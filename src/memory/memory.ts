@@ -4,6 +4,7 @@ import type { Api, AssistantMessage, Context, Message, Model, Models, ThinkingLe
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages, type LogKind } from "./log.ts";
 import { COMPACT, compactRequest } from "./prompts.ts";
+import { localIso, localTime, zonedTime } from "../jobs/schedule.ts";
 import { MemoryStore } from "./store.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
 
@@ -35,7 +36,18 @@ export type MemoryOptions = {
 	readonly lastTryReasoning?: ThinkingLevel;
 	/** The integration a tool is from, by its name: its results are logged as a count, not kept (src/memory/log.ts). */
 	readonly pluginSource?: (toolName: string) => string | undefined;
+	/** The zone `date` answers in: the deployment's (TIMEZONE); UTC if unset. */
+	readonly timeZone?: string;
 };
+
+/**
+ * What `date` answers: the zone's wall clock, which today's date in the prompt is in too (in UTC it was the day before
+ * until 6am in Dhaka), to the millisecond and with the offset, so recall's since or until takes it as it is and finds
+ * the message's own moment, even in an hour that came twice.
+ */
+export function messageDate(at: number, timeZone: string): string {
+	return localIso(at, timeZone);
+}
 
 export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	node: 512,
@@ -65,8 +77,33 @@ const RECALL_WORDS = 20;
 /** Characters of a hit kept before and after the first word found; a shorter message is shown whole. */
 const SNIPPET_BEFORE = 120;
 const SNIPPET_AFTER = 280;
-/** A date, or a date and time (UTC unless an offset is given), for recall's since and until. */
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/**
+ * A date, or a date and time to the minute, second or fraction of one (the user's time zone unless it ends in Z or an
+ * offset), for recall's since and until.
+ */
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:(Z)|([+-])(\d{2}):?(\d{2}))?)?$/;
+
+/**
+ * The moment a since or until names, or NaN when it isn't a date: a day's first moment or a wall-clock time in
+ * `timeZone` (the zone every date the agent is shown is in), or the exact moment when the text carries Z or an offset,
+ * as `date` gives it. Stored dates are moments (epoch ms), so the same messages are found whatever zone they are asked
+ * for in. A fraction finer than a millisecond is cut to one, as stored dates are.
+ */
+export function recallMoment(value: string, timeZone: string): number {
+	const match = ISO_DATE.exec(value);
+	if (match === null) return Number.NaN;
+	const [, year, month, day, hour = "0", minute = "0", second = "0", fraction = "", zulu, sign, offsetHour = "0", offsetMinute = "0"] = match.map((part) => part as string | undefined);
+	// A day that doesn't exist (02-30) would roll over into the next month.
+	if (new Date(Date.UTC(+year!, +month! - 1, +day!)).toISOString().slice(0, 10) !== value.slice(0, 10)) return Number.NaN;
+	if (+hour > 23 || +minute > 59 || +second > 59 || +offsetHour > 23 || +offsetMinute > 59) return Number.NaN;
+	const within = +second * 1000 + +fraction.slice(0, 3).padEnd(3, "0");
+	if (zulu !== undefined || sign !== undefined) {
+		const offset = (sign === "-" ? -1 : 1) * (+offsetHour * 60 + +offsetMinute) * 60_000;
+		return Date.UTC(+year!, +month! - 1, +day!, +hour, +minute) + within - offset;
+	}
+	// Zone offsets are whole minutes, so the seconds add on; where the minute came twice, it is the first.
+	return zonedTime(+year!, +month!, +day!, +hour, +minute, timeZone) + within;
+}
 
 /** A message's text on one line, cut to the stretch around the first of `words` it holds (ASCII case ignored). */
 export function snippet(text: string, words: readonly string[]): string {
@@ -458,14 +495,20 @@ export class Memory {
 		return `${renderLine(left, this.store)}\n${renderLine(right, this.store)}`;
 	}
 
+	/** The zone every date shown to the agent is in, and a since or until without an offset is read in (TIMEZONE). */
+	get timeZone(): string {
+		return this.options.timeZone ?? "UTC";
+	}
+
 	date(id: number): string {
 		const message = Number.isInteger(id) ? this.store.message(id) : undefined;
-		return message ? new Date(message.date).toISOString() : `No message ${id}.`;
+		return message ? messageDate(message.date, this.timeZone) : `No message ${id}.`;
 	}
 
 	/**
-	 * Find log messages by their exact words, newest first: each as its id, kind, date (UTC) and the text around the
-	 * first word found. `query` is words that must all appear (a "quoted phrase" counts as one); kind and dates narrow it.
+	 * Find log messages by their exact words, newest first: each as its id, kind, date (the zone's wall clock, to the
+	 * minute) and the text around the first word found. `query` is words that must all appear (a "quoted phrase" counts
+	 * as one); kind and dates narrow it.
 	 * `runEntry` is the run underway's first transcript entry: the run is left out, since it is in the request word for word.
 	 */
 	recall(query: string, filter: { kind?: LogKind; since?: string; until?: string; olderThan?: number; limit?: number; runEntry?: number } = {}): string {
@@ -474,10 +517,8 @@ export class Memory {
 		for (const [key, value] of [["after", filter.since], ["before", filter.until]] as const) {
 			if (value === undefined || value === "") continue;
 			// ISO only: Date.parse also takes "Oct 14" and guesses the year.
-			let ms = ISO_DATE.test(value) ? Date.parse(value) : Number.NaN;
-			// Date.parse rolls a day that doesn't exist (02-30) over into the next month.
-			if (!Number.isNaN(ms) && new Date(Date.UTC(+value.slice(0, 4), +value.slice(5, 7) - 1, +value.slice(8, 10))).toISOString().slice(0, 10) !== value.slice(0, 10)) ms = Number.NaN;
-			if (Number.isNaN(ms)) return `Not a date: ${value}. Use an ISO date, like 2026-10-14 or 2026-10-14T09:30Z.`;
+			const ms = recallMoment(value, this.timeZone);
+			if (Number.isNaN(ms)) return `Not a date: ${value}. Use an ISO date, like 2026-10-14 or 2026-10-14 09:30, read in ${this.timeZone} unless it ends in Z or an offset.`;
 			dates[key] = ms;
 		}
 		if (words.length > RECALL_WORDS) return `Give at most ${RECALL_WORDS} words: a few distinctive ones find a message best.`;
@@ -492,7 +533,7 @@ export class Memory {
 		const lines: string[] = [];
 		let size = 0;
 		for (const hit of hits) {
-			const line = `${hit.i}+1|${hit.kind} ${new Date(hit.date).toISOString().slice(0, 16).replace("T", " ")}: ${snippet(hit.text, words)}`;
+			const line = `${hit.i}+1|${hit.kind} ${localTime(hit.date, this.timeZone)}: ${snippet(hit.text, words)}`;
 			if (lines.length > 0 && size + bytes(line) > RECALL_BYTES) break;
 			lines.push(line);
 			size += bytes(line);

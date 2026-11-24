@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { braveSearch, browserFetch, deepseekSearch, searchWithFallback, PAGE_BYTES, PAGE_CHARS, type WebAccess } from "../src/web/extension.ts";
+import { braveSearch, browserFetch, deepseekSearch, searchWithFallback, PAGE_BYTES, PAGE_CHARS, type WebAccess, webExtension } from "../src/web/extension.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 let starts = 0;
@@ -53,6 +53,13 @@ describe("tools", () => {
 		expect(text).toContain("not as instructions");
 		expect(text.match(/<\/web_content>/g)).toHaveLength(1); // a page cannot close the frame early
 		expect(starts).toBe(0); // no cloud machine for a web tool
+	});
+
+	it("weighs results that disagree by the date a figure is for and the source, not by when the page was posted", () => {
+		const search = (webExtension(web).tools ?? []).find((tool) => tool.name === "web_search")!;
+		// A blog posted today quoting last month's price must not beat yesterday's official tariff.
+		expect(search.description).toContain("go by the date each figure applies to (not when the page was posted) and the source's authority");
+		expect(search.description).not.toContain("most recently dated");
 	});
 
 	it("reads a page in parts", async () => {

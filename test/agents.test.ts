@@ -613,11 +613,12 @@ describe("threads and the main chat", () => {
 		const row = await inside(stub, (instance) => instance.conversations.row(made.conversationId));
 		expect(row).toMatchObject({ title: "Reddit scout", titleAuto: false });
 		expect(row.handledTo).toBeGreaterThan(0);
-		// A thread's agent is still the whole thread set, and a temporary chat's adds its notice.
+		// A thread's agent is still the whole thread set, and a temporary chat's adds its notice, before today's date.
 		const threadSet = (await selected(stub, thread.id)).extensions!;
 		expect(threadSet).toEqual(expect.arrayContaining(["coding-tools", "web", "machine", "helpers", "reminders", "usage"]));
+		expect(threadSet.at(-1)).toBe("today");
 		expect((await selected(stub, thread.id)).tools).toBeUndefined();
-		expect((await selected(stub, temp.id)).extensions).toEqual([...threadSet, "temp-chat"]);
+		expect((await selected(stub, temp.id)).extensions).toEqual([...threadSet.slice(0, -1), "temp-chat", "today"]);
 		// The main chat has no agent row and nothing of an agent's in its context.
 		expect((await call(stub, "/context")).body).toEqual([]);
 	});

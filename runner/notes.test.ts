@@ -1765,6 +1765,35 @@ it("policy: a cloud stop with a repository of its own is not confirmed, and the 
 	expect(tree()).toEqual(["a.md"]);
 });
 
+it("with sync off, credentials start nothing, and a flush or keep is answered at once as not done", async () => {
+	const dir = join(root, "eval", "workspace");
+	const state = join(root, "eval", "state");
+	mkdirSync(dir, { recursive: true });
+	mkdirSync(state, { recursive: true });
+	writeFileSync(join(dir, "fixture.md"), "planted\n");
+	const config = join(root, "eval", "access.jsonc");
+	writeFileSync(config, JSON.stringify({ folders: [{ path: dir, access: "read-write" }] }));
+	const sent: FromRunner[] = [];
+	const sync = new NotesSync(dir, join(state, "notes.git"), new AccessControl(config, state), (frame) => sent.push(frame), () => {});
+	sync.off = "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)";
+	const frame: NotesFrame = { type: "notes", remote, token: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), author, sync: true };
+	sync.configure(frame);
+	sync.connected();
+	sync.touched();
+	await sync.sync();
+	await sync.ready();
+	sync.configure({ ...frame, flush: 7 });
+	sync.keepNow({ type: "notes-keep", flush: 8, keep: join(root, "eval", "cloud", "recovered-notes", "x") });
+	sync.disconnected();
+	expect(sent).toEqual([
+		{ type: "notes-flushed", id: 7, ok: false, error: "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)" },
+		{ type: "notes-flushed", id: 8, ok: false, error: "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)" },
+	]);
+	// Nothing reached the repo, and no git dir was made.
+	expect(execFileSync("git", ["--git-dir", remote, "rev-list", "--all"], { encoding: "utf8" })).toBe("");
+	expect(existsSync(join(state, "notes.git"))).toBe(false);
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");
