@@ -1,15 +1,19 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
 
 /**
- * install.sh's screenshot-browser choice, run for real in a throwaway home folder. `launchctl` and `npx` are stubs
- * earlier on PATH: launchd is per user, not per home folder, so the real one would restart this Mac's runner.
+ * install.sh's screenshot-browser choice, run for real in a throwaway home folder. `launchctl` and `npm` are stubs
+ * earlier on PATH: launchd is per user, not per home folder, so the real one would restart this Mac's runner, and the
+ * installer `npm ci` puts in place is a stand-in that downloads nothing.
  */
 const INSTALL = join(import.meta.dirname, "install.sh");
+const INSTALLER = join(import.meta.dirname, "browser-installer");
+/** The Chrome build install.sh pins. */
+const BUILD = /^BROWSER_BUILD=(\S+)$/m.exec(readFileSync(INSTALL, "utf8"))?.[1] ?? "";
 
 let home: string;
 let stubs: string;
@@ -23,17 +27,40 @@ beforeEach(() => {
 	writeFileSync(join(home, ".config/pi-term/runner-token"), "token\n");
 	// `print` fails, as for a runner that is not loaded, so the script doesn't wait for one to stop.
 	stub("launchctl", `echo "$*" >> "$HOME/launchctl.log"; [ "$1" = print ] && exit 1; exit 0`);
-	// Like @puppeteer/browsers: installs the version asked for under --path and prints "<browser>@<version> <binary>".
+	// Like `npm ci`, from the lock file in the folder it runs in: puts the installer's command in node_modules/.bin.
 	stub(
-		"npx",
-		`echo "$*" >> "$HOME/npx.log"
-[ -n "\${STUB_FAIL:-}" ] && { echo "network down" >&2; exit 1; }
-while [ "$#" -gt 0 ]; do [ "$1" = --path ] && root="$2"; shift; done
-dir="$root/chrome-headless-shell/mac_arm-$STUB_VERSION/chrome-headless-shell-mac-arm64"
-mkdir -p "$dir" && printf '#!/bin/sh\\n' > "$dir/chrome-headless-shell" && chmod +x "$dir/chrome-headless-shell"
-echo "chrome-headless-shell@$STUB_VERSION $dir/chrome-headless-shell"`,
+		"npm",
+		`echo "$*" >> "$HOME/npm.log"
+[ "$1" = ci ] && [ -s package-lock.json ] || exit 1
+cp package-lock.json "$HOME/npm-ci.lock"
+mkdir -p node_modules/.bin && ln -s "${join(stubs, "browsers")}" node_modules/.bin/browsers`,
 	);
-	env = { HOME: home, PATH: `${stubs}:${dirname(process.execPath)}:/usr/bin:/bin`, STUB_VERSION: "150.0.1" };
+	// Like @puppeteer/browsers: installs the build asked for under --path and prints "<browser>@<build> <binary>"; with
+	// that build's folder already there, prints its binary, or fails as it does when the binary is missing. STUB_BREAK
+	// makes a download end partway (the folder left with no binary), or with a binary that doesn't run.
+	stub(
+		"browsers",
+		`echo "$*" >> "$HOME/download.log"
+[ -n "\${STUB_FAIL:-}" ] && { echo "network down" >&2; exit 1; }
+build="\${2#chrome-headless-shell@}"
+while [ "$#" -gt 0 ]; do [ "$1" = --path ] && root="$2"; shift; done
+dir="$root/chrome-headless-shell/mac_arm-$build/chrome-headless-shell-mac-arm64"
+exe="$dir/chrome-headless-shell"
+if [ -d "$root/chrome-headless-shell/mac_arm-$build" ]; then
+	[ -x "$exe" ] || { echo "IncompleteInstallationError: the browser folder exists but the executable is missing" >&2; exit 1; }
+else
+	mkdir -p "$dir"
+	[ -n "\${STUB_SLOW:-}" ] && { touch "$HOME/downloading"; sleep 20; }
+	case "\${STUB_BREAK:-}" in
+		partial) echo partial > "$dir/ABOUT"; echo "extraction failed" >&2; exit 1 ;;
+		dead) printf '#!/bin/sh\\nexit 1\\n' > "$exe" ;;
+		*) printf '#!/bin/sh\\necho "Google Chrome for Testing %s"\\n' "$build" > "$exe" ;;
+	esac
+	chmod +x "$exe"
+fi
+echo "chrome-headless-shell@$build $exe"`,
+	);
+	env = { HOME: home, PATH: `${stubs}:${dirname(process.execPath)}:/usr/bin:/bin` };
 	const launchctl = spawnSync("bash", ["-c", "command -v launchctl"], { env, encoding: "utf8" }).stdout.trim();
 	if (launchctl !== join(stubs, "launchctl")) throw new Error(`launchctl is not the stub (${launchctl}); refusing to run install.sh`);
 });
@@ -47,9 +74,21 @@ function stub(name: string, body: string) {
 	chmodSync(join(stubs, name), 0o755);
 }
 
-/** Runs install.sh with no terminal (stdin is /dev/null). */
-function install(args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
-	const ran = spawnSync("bash", [INSTALL, ...args], { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 20_000 });
+/**
+ * install.sh as a checkout pinning another Chrome build would have it: a copy in a repo of its own (the installer's
+ * files beside it), for what happens when the pin moves.
+ */
+function pinned(build: string): string {
+	const runner = join(home, `repo-${build}/runner`);
+	mkdirSync(join(runner, "browser-installer"), { recursive: true });
+	writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8").replace(/^BROWSER_BUILD=\S+$/m, `BROWSER_BUILD=${build}`));
+	for (const file of ["package.json", "package-lock.json"]) writeFileSync(join(runner, "browser-installer", file), readFileSync(join(INSTALLER, file)));
+	return join(runner, "install.sh");
+}
+
+/** Runs install.sh (or a `pinned` copy) with no terminal (stdin is /dev/null). */
+function install(args: string[] = [], extra: NodeJS.ProcessEnv = {}, script = INSTALL) {
+	const ran = spawnSync("bash", [script, ...args], { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 20_000 });
 	return { code: ran.status, output: ran.stdout + ran.stderr };
 }
 
@@ -61,7 +100,18 @@ const choice = () => {
 		return undefined;
 	}
 };
-const downloads = () => (existsSync(join(home, "npx.log")) ? readFileSync(join(home, "npx.log"), "utf8").trim().split("\n").length : 0);
+const log = (name: string) => (existsSync(join(home, name)) ? readFileSync(join(home, name), "utf8").trim().split("\n") : []);
+const downloads = () => log("download.log").length;
+/** Where `current` leads, and whether the browser there runs. */
+const current = () => {
+	const link = readlinkSync(join(browser(), "current"));
+	const ran = spawnSync(join(browser(), "current/chrome-headless-shell"), ["--version"], { encoding: "utf8" });
+	return { link, runs: ran.status === 0 };
+};
+const using = (build: string) => ({ link: `chrome-headless-shell/mac_arm-${build}/chrome-headless-shell-mac-arm64`, runs: true });
+/** What is in the browser's folder, dot entries (staging) included. */
+const entries = () => readdirSync(browser()).sort();
+const versions = () => readdirSync(join(browser(), "chrome-headless-shell")).sort();
 
 describe("install.sh's screenshot browser", () => {
 	it("keeps the folder name the screenshot tool and the sandbox use", () => {
@@ -78,29 +128,136 @@ describe("install.sh's screenshot browser", () => {
 		expect(existsSync(browser())).toBe(false);
 	});
 
-	it("--browser installs it and points current at it; a re-run updates it and removes the old version", () => {
-		expect(install(["--browser"]).code).toBe(0);
+	it("pins the Chrome build, and the installer and everything it needs in a version 3 lock file with their hashes", () => {
+		expect(BUILD).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
+		const manifest = JSON.parse(readFileSync(join(INSTALLER, "package.json"), "utf8"));
+		expect(manifest.dependencies).toEqual({ "@puppeteer/browsers": expect.stringMatching(/^\d+\.\d+\.\d+$/) });
+		const lock = JSON.parse(readFileSync(join(INSTALLER, "package-lock.json"), "utf8"));
+		expect(lock.lockfileVersion).toBe(3);
+		expect(lock.packages[""].dependencies).toEqual(manifest.dependencies);
+		expect(lock.packages["node_modules/@puppeteer/browsers"].version).toBe(manifest.dependencies["@puppeteer/browsers"]);
+		const locked = Object.entries(lock.packages as Record<string, { resolved?: string; integrity?: string }>).filter(([path]) => path !== "");
+		expect(locked.length).toBeGreaterThan(1);
+		for (const [path, entry] of locked) {
+			expect({ path, resolved: entry.resolved?.startsWith("https://registry.npmjs.org/"), integrity: entry.integrity?.startsWith("sha512-") }).toEqual({ path, resolved: true, integrity: true });
+		}
+	});
+
+	it("--browser installs the pinned build with the locked installer, and points current at it; a re-run keeps it", () => {
+		const ran = install(["--browser"]);
+		expect(ran.code).toBe(0);
+		expect(ran.output).toContain(`screenshot browser ready: Google Chrome for Testing ${BUILD}`);
 		expect(choice()).toBe("yes");
-		expect(readFileSync(join(home, "npx.log"), "utf8")).toMatch(/^--yes @puppeteer\/browsers@\d+\.\d+\.\d+ install chrome-headless-shell@stable --path /);
-		expect(readlinkSync(join(browser(), "current"))).toBe("chrome-headless-shell/mac_arm-150.0.1/chrome-headless-shell-mac-arm64");
-		const ran = install([], { STUB_VERSION: "151.0.2" });
-		expect(ran.output).toContain("screenshot browser ready: mac_arm-151.0.2");
-		expect(downloads()).toBe(2);
-		expect(readlinkSync(join(browser(), "current"))).toBe("chrome-headless-shell/mac_arm-151.0.2/chrome-headless-shell-mac-arm64");
-		expect(existsSync(join(browser(), "current/chrome-headless-shell"))).toBe(true);
-		expect(existsSync(join(browser(), "chrome-headless-shell/mac_arm-150.0.1"))).toBe(false);
+		expect(log("npm.log")).toEqual(["ci --ignore-scripts --no-audit --no-fund --loglevel=error"]);
+		expect(readFileSync(join(home, "npm-ci.lock"), "utf8")).toBe(readFileSync(join(INSTALLER, "package-lock.json"), "utf8"));
+		expect(log("download.log")).toEqual([expect.stringMatching(new RegExp(`^install chrome-headless-shell@${BUILD.replaceAll(".", "\\.")} --path ${realpathSync(browser())}/\\.staging\\.\\w+/download$`))]);
+		expect(current()).toEqual(using(BUILD));
+		expect(entries()).toEqual(["chrome-headless-shell", "current"]);
+		// Already there and working: nothing to download.
+		expect(install().output).toContain(`screenshot browser ready: Google Chrome for Testing ${BUILD}`);
+		expect(downloads()).toBe(1);
 		// The runner is installed after the browser, so it kept serving during the download.
 		expect(readFileSync(join(home, "launchctl.log"), "utf8")).toContain("bootstrap");
 	});
 
+	it("a new pin downloads that build, switches current to it, and removes the old one", () => {
+		install(["--browser"], {}, pinned("150.0.1.1"));
+		const ran = install([], {}, pinned("151.0.2.2"));
+		expect(ran.output).toContain("screenshot browser ready: Google Chrome for Testing 151.0.2.2");
+		expect(downloads()).toBe(2);
+		expect(current()).toEqual(using("151.0.2.2"));
+		expect(versions()).toEqual(["mac_arm-151.0.2.2"]);
+		expect(entries()).toEqual(["chrome-headless-shell", "current"]);
+	});
+
 	it("a failed download warns, keeps the version it had, and still installs the runner", () => {
-		install(["--browser"]);
-		const ran = install([], { STUB_FAIL: "1", STUB_VERSION: "151.0.2" });
+		install(["--browser"], {}, pinned("150.0.1.1"));
+		const ran = install([], { STUB_FAIL: "1" }, pinned("151.0.2.2"));
 		expect(ran.code).toBe(0);
 		expect(ran.output).toContain("warning: could not install the screenshot browser");
 		expect(ran.output).toContain("installed com.pi-term.runner");
-		expect(readlinkSync(join(browser(), "current"))).toContain("mac_arm-150.0.1");
+		expect(current()).toEqual(using("150.0.1.1"));
+		expect(entries()).toEqual(["chrome-headless-shell", "current"]);
 		expect(choice()).toBe("yes");
+	});
+
+	it("a download that ends partway leaves nothing behind, keeps the version in use, and the next run succeeds", () => {
+		install(["--browser"], {}, pinned("150.0.1.1"));
+		const ran = install([], { STUB_BREAK: "partial" }, pinned("151.0.2.2"));
+		expect(ran.output).toContain("warning: could not install the screenshot browser");
+		expect(current()).toEqual(using("150.0.1.1"));
+		expect(versions()).toEqual(["mac_arm-150.0.1.1"]);
+		expect(entries()).toEqual(["chrome-headless-shell", "current"]);
+		expect(install([], {}, pinned("151.0.2.2")).output).toContain("screenshot browser ready: Google Chrome for Testing 151.0.2.2");
+		expect(current()).toEqual(using("151.0.2.2"));
+	});
+
+	it("a download whose browser doesn't run is not used, and the next run succeeds", () => {
+		install(["--browser"], {}, pinned("150.0.1.1"));
+		const ran = install([], { STUB_BREAK: "dead" }, pinned("151.0.2.2"));
+		expect(ran.output).toContain("the downloaded browser does not run");
+		expect(ran.output).toContain("warning: could not install the screenshot browser");
+		expect(current()).toEqual(using("150.0.1.1"));
+		expect(versions()).toEqual(["mac_arm-150.0.1.1"]);
+		expect(install([], {}, pinned("151.0.2.2")).output).toContain("screenshot browser ready: Google Chrome for Testing 151.0.2.2");
+		expect(current()).toEqual(using("151.0.2.2"));
+	});
+
+	it("replaces a broken copy of the pinned build, whether in use or left by an earlier run", () => {
+		install(["--browser"], {}, pinned("150.0.1.1"));
+		// Left by an interrupted run of an older install.sh, which downloaded straight into the folder.
+		mkdirSync(join(browser(), "chrome-headless-shell/mac_arm-151.0.2.2/chrome-headless-shell-mac-arm64"), { recursive: true });
+		expect(install([], {}, pinned("151.0.2.2")).output).toContain("screenshot browser ready: Google Chrome for Testing 151.0.2.2");
+		expect(current()).toEqual(using("151.0.2.2"));
+		// The one in use stops running: the next run downloads it again.
+		writeFileSync(join(browser(), "current/chrome-headless-shell"), "#!/bin/sh\nexit 1\n");
+		expect(install([], {}, pinned("151.0.2.2")).output).toContain("screenshot browser ready: Google Chrome for Testing 151.0.2.2");
+		expect(current()).toEqual(using("151.0.2.2"));
+		expect(downloads()).toBe(3);
+		expect(entries()).toEqual(["chrome-headless-shell", "current"]);
+	});
+
+	it("an interrupt during the download deletes it and keeps the version in use; a kill's leftovers go next run", async () => {
+		install(["--browser"], {}, pinned("150.0.1.1"));
+		// Its own process group, interrupted as Ctrl-C would: every process in it.
+		const child = spawn("bash", [pinned("151.0.2.2")], { env: { ...env, STUB_SLOW: "1" }, detached: true, stdio: "ignore" });
+		for (let waited = 0; !existsSync(join(home, "downloading")) && waited < 10_000; waited += 50) await new Promise((r) => setTimeout(r, 50));
+		expect(entries().filter((entry) => entry.startsWith(".staging."))).toHaveLength(1);
+		process.kill(-child.pid!, "SIGINT");
+		const code = await new Promise((resolve) => child.on("exit", (status, signal) => resolve(status ?? signal)));
+		expect(code).toBe(130);
+		expect(entries()).toEqual(["chrome-headless-shell", "current"]);
+		expect(current()).toEqual(using("150.0.1.1"));
+		mkdirSync(join(browser(), ".staging.killed/download"), { recursive: true });
+		install([], {}, pinned("150.0.1.1"));
+		expect(entries()).toEqual(["chrome-headless-shell", "current"]);
+	});
+
+	it("never installs through a symlink, and --no-browser removes only the link", () => {
+		const elsewhere = join(home, "elsewhere");
+		mkdirSync(elsewhere);
+		mkdirSync(dirname(browser()), { recursive: true });
+		symlinkSync(elsewhere, browser());
+		const ran = install(["--browser"]);
+		expect(ran.output).toContain(`${browser()} is a symlink or a file`);
+		expect(ran.output).toContain("warning: could not install the screenshot browser");
+		expect(readdirSync(elsewhere)).toEqual([]);
+		expect(downloads()).toBe(0);
+		install(["--no-browser"]);
+		expect(existsSync(browser())).toBe(false);
+		expect(existsSync(elsewhere)).toBe(true);
+		// A symlink above it: the folder would land elsewhere.
+		rmSync(join(home, ".local"), { recursive: true, force: true });
+		mkdirSync(join(elsewhere, "share"), { recursive: true });
+		symlinkSync(elsewhere, join(home, ".local"));
+		expect(install(["--browser"]).output).toContain(`${join(home, ".local")} is a symlink or a file`);
+		expect(readdirSync(join(elsewhere, "share"))).toEqual([]);
+		expect(downloads()).toBe(0);
+		// Nor deletes through one.
+		mkdirSync(join(elsewhere, "share/pi-term/browser"), { recursive: true });
+		expect(install(["--no-browser"]).output).toContain(`warning: left ${browser()} alone`);
+		expect(spawnSync("bash", [join(import.meta.dirname, "uninstall.sh")], { env, encoding: "utf8" }).status).toBe(0);
+		expect(existsSync(join(elsewhere, "share/pi-term/browser"))).toBe(true);
 	});
 
 	it("--no-browser removes it and remembers, so later runs neither ask nor download", () => {
