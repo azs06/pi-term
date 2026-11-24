@@ -72,13 +72,13 @@ const media = new MediaSync(
 	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
 	(path, mode) => access.check(path, mode),
 );
-/**
- * PI_TERM_NOTES_SYNC=off: the workspace is a plain folder, never synced. For a runner whose agent has no workspace repo
- * to give (the evals' throwaway agents, evals/): each sync would wait 15 s for credentials that never come, with every
- * tool call waiting behind it.
- */
-const syncNotes = process.env.PI_TERM_NOTES_SYNC !== "off";
 const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped);
+/**
+ * PI_TERM_NOTES_SYNC=off: the workspace is a plain folder, never synced, whatever the agent sends. For a runner whose
+ * workspace must stay its own (the evals' throwaway machines, evals/): a sync would wait for credentials, or push
+ * fixtures into a real notes repo.
+ */
+if (process.env.PI_TERM_NOTES_SYNC === "off") notes.off = "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)";
 const instructions = new InstructionsWatch(notesDir, access, log);
 const skills = new SkillsWatch(notesDir, access, log);
 // pi's own auth file (PI_CODING_AGENT_DIR, else ~/.pi/agent): only its stamp is read here, never its contents.
@@ -157,9 +157,9 @@ function connect(): void {
 	};
 	sendCurrent = send;
 	const server = new RunnerServer(send, access, {
-		beforeCall: () => (syncNotes ? notes.ready() : Promise.resolve()),
+		beforeCall: () => notes.ready(),
 		afterChange: () => {
-			if (syncNotes) notes.touched();
+			notes.touched();
 			instructions.check(send);
 			skills.check(send);
 		},
@@ -221,7 +221,7 @@ function connect(): void {
 				checks: true,
 			};
 		};
-		if (syncNotes) notes.connected();
+		notes.connected();
 		send(hello(access.summary));
 		instructions.reset();
 		instructions.check(send);
