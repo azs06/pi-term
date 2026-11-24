@@ -69,7 +69,8 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   project. It follows Main's rule with its own state:
   - the Mac when it answers (PR #149's check), otherwise the cloud machine;
   - once its work went to the cloud machine, later runs stay there, under a cloud task of its own (`cloud-task:<id>`), until
-    `stay_on_cloud` with `stay=false` *in that session*, or the usual idle and maximum limits;
+    the user moves it (`stay_on_cloud` with `stay=false` *in that session* asks them, and hands its work off first), or a
+    day unused with nothing on the cloud machine left to carry (README "Cloud machine");
   - a Mac that goes away mid-run hands the run to the cloud machine (PR #149's `leaveMac`).
 - **Where.** When the run's machine is chosen (the env factory), PiTerm prepares the session's checkout there and starts
   the tools in it. The script is idempotent:
@@ -93,7 +94,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   - `project_notes` for its project (it no longer needs the global open key);
   - `github_pr` and `github_comment`. A PR it opens is linked to the session.
   - `code_review`, as every chat with Main has: Claude Opus 5.5 reviews its PR or pushed branch, reading the repo at that change (docs/threads.md §20).
-- `stay_on_cloud` works in a session for that session's own cloud task.
+- `stay_on_cloud` works in a session for that session's own cloud task, as in every lasting chat.
 
 ## 5. Starting and resuming (PR 2)
 

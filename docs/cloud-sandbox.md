@@ -36,12 +36,17 @@ asleep, tools should run on a cloud machine instead, so that:
   named in every tool result (`[cloud]` / `[mac]`), so the model and the user always know where a file was written.
 - The system prompt's machine section stays stable text (prompt caching); it describes both machines and the rule, not
   the current state.
-- A run that started on the cloud keeps the cloud even if the Mac wakes mid-run. The main chat (and its helpers) keeps
-  it for later runs too, while its work is there (`cloud-task` in storage): a follow-up like "push it" must find the
-  clone it made. That ends when the agent calls `stay_on_cloud` with `stay=false` (after pushing, or when the user asks),
-  after 24 h without a cloud tool call, or 72 h after the task went there; on expiry the next tool result says the work
-  may still be on the cloud machine, and `stay=true` goes back. Sticking to it never keeps the box awake between runs:
-  the next run restarts it and restores `~/cloud`. Jobs still choose per run.
+- A run that started on the cloud keeps the cloud even if the Mac wakes mid-run. Every lasting chat (the main chat, a
+  thread, a temporary chat, an agent, a coding session; a helper follows the chat that started it) keeps it for later
+  runs too, while its work is there (`cloud-task`, `cloud-task:<id>` in storage): a follow-up like "push it" must find
+  the clone it made. Only the user ends that (the owner's decision, 2026-11-24): `stay_on_cloud` with `stay=false` asks
+  them with a card, and on approval the hand-off (`src/cloud/handoff.ts`) carries what exists only on the cloud machine
+  into `~/workspace/pi-term/handoff/<time>/` and syncs it before the chat moves (a failure keeps it there; `force=true`
+  asks again and moves without it). Otherwise it ends after 24 h without a cloud tool call, and only if the inventory
+  the last stop recorded (`cloud-inventory`) found nothing to carry; there is no cap since the task went there. A chat's
+  first result on the other machine says why it moved and what is not there; `stay=true` goes back, from the next tool
+  call. Sticking to it never keeps the box awake between runs: the next run restarts it and restores `~/cloud`. Jobs
+  still choose per run.
 - The agent is told when the box starts again with a restored `~/cloud` (and when it was saved), and both the agent
   and the app hear when a save failed, so stale work is never mistaken for current.
 
@@ -178,8 +183,9 @@ parser split off, so tool output must redact tokens (the build will pass them on
   whose caller was cancelled meanwhile still marks it (unless a newer start replaced its credential, or the machine is
   ready after all). `wouldUseCloud` (the one predicate
   `choose` and `machineOf` share) then never picks the cloud machine, for the main chat, threads, agents and jobs
-  alike, and `restartCloud` starts nothing. The main chat's `cloud-task` is dropped (as `stay_on_cloud` stay=false
-  does) with a notice; a run pinned to the cloud is repinned to the Mac once it is online (`leaveCloud`), and its
+  alike, and `restartCloud` starts nothing. Chats' cloud tasks are kept (since 2026-11-24: they go back once it is
+  woken) with a notice; a run pinned to the cloud is repinned to the Mac once it is online (`leaveCloud`, which tells
+  that chat its saved `~/cloud` is kept), and its
   `DeferredExecutionEnv` resolves again at the next call (`moved`), so the move is immediate. With the Mac asleep, both
   envs' offline error is "No machine is available: the cloud machine failed to start at <time> (<reason>) and the
   computer is asleep". Nothing checks it in the background (no alarm, no re-check). The mark goes only when a start
