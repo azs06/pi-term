@@ -99,7 +99,7 @@ import { skillsExtension, storeSkills } from "./skills.ts";
 import { applyForget, FORGOTTEN, type ForgetRequest, planForget, threadConversations } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
-import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
+import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, evalWeb, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
@@ -1129,7 +1129,7 @@ export class AgentDO extends DurableObject<Env> {
 			// APPROVALS=off (wrangler var) turns the check off; it is on by default.
 			const approvals = approvalsWanted === false || env.APPROVALS === "off" ? undefined : this.approvals.extension();
 			this.approvalsOn = approvals !== undefined;
-			const webTools = webExtension(web ?? webAccess(env));
+			const webTools = webExtension(web ?? evalWeb(env.EVAL_WEB_URL, ctx.id.name ?? "root") ?? webAccess(env));
 			// Where the Mac's workspace is, as the agent should name it (a runner may sync another folder than ~/workspace).
 			const workspace = () => {
 				const mac = ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`);
