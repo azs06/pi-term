@@ -1356,7 +1356,8 @@ export class AgentDO extends DurableObject<Env> {
 				projects: () => this.projects,
 			});
 			// A reader answers an agent's question from Main's memory (src/agents/profile.ts): those tools, read-only, and nothing else.
-			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, agentCapsTools] });
+			// Today's date too, last as in every chat: "yesterday" in a question is a date recall is given in the user's zone.
+			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, agentCapsTools, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
 				harness: () => this.harness,

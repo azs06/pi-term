@@ -514,6 +514,10 @@ describe("ask_main", () => {
 		expect(reader!.prompt).not.toContain("<agent_profile>");
 		expect(reader!.sections.memory).toBeUndefined();
 		expect(reader!.text).toContain("[Question from the agent Reddit scout");
+		// Today's date, last, as in every chat: "yesterday" in a question is the user's yesterday (TIMEZONE, Asia/Dhaka in tests).
+		expect(Object.keys(reader!.sections).at(-1)).toBe("today");
+		const days = [localDate(Date.now() - 60_000, "Asia/Dhaka"), localDate(Date.now(), "Asia/Dhaka")];
+		expect(days.some((day) => reader!.sections.today!.startsWith(`<today>\nToday is ${day} (Asia/Dhaka).`))).toBe(true);
 		// recall reads all of Main's messages: the reader's run doesn't cut them.
 		expect(recalled).toContain("ruled out crypto app ideas");
 		expect(answered).toContain("Yes: crypto app ideas, ruled out in May.");
