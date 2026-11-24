@@ -247,16 +247,28 @@ describe("the Artifacts write window", () => {
 		});
 	});
 
-	it("opens on the machine the approved push runs on, not the one guessed when it asked", async () => {
+	it("runs an approved push only on the machine it was asked on; a granted one opens where it runs", async () => {
 		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("agent-push-window-pin")), async (_instance, state) => {
 			const owners: Record<string, string> = { "11": "a1", "21": "a2" };
+			const held: string[] = [];
 			// Asked while the run had no pin and the Mac slept (the cloud machine); the Mac woke before the approval.
-			const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {}, agentOf: (id) => owners[id], machine: async () => "cloud", pin: async () => "mac" });
+			const approvals = new Approvals({
+				kv: state.storage.kv,
+				unattended: () => false,
+				announce: () => {},
+				agentOf: (id) => owners[id],
+				machine: async () => "cloud",
+				pin: async () => "mac",
+				machineName: (id) => (id === "cloud" ? "the cloud machine" : "the user's computer"),
+				approvedOn: async (_conversationId, taskId, runnerId) => void held.push(`${taskId}@${runnerId}`),
+			});
 			const asked = approvals.check(push, api(11, "m1"), BACKGROUND_CONTEXT);
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			approvals.decide("m1", true);
-			expect(await asked).toBeUndefined();
-			expect(await approvals.pushRecentlyApproved("a1", "mac")).toBe(true);
+			// The same path on the other machine holds other files: it doesn't run there, and opens no window.
+			expect((await asked)?.block).toContain("on the cloud machine, but this chat's tools now run on the user's computer, so it didn't run");
+			expect(held).toEqual([]);
+			expect(await approvals.pushRecentlyApproved("a1", "mac")).toBe(false);
 			expect(await approvals.pushRecentlyApproved("a1", "cloud")).toBe(false);
 			// The same for a granted push, which doesn't wait.
 			state.storage.kv.put("approval-grant:a2:push", { kind: "push", at: 1 });
