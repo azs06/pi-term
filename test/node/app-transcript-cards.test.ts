@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { emptyState, reduce, transcript } from "../../public/app/state.js";
-import { cardRuns as foldRuns, cardWhen, reportMask, RUN_MIN, runDigest, runRange as range } from "../../public/app/ui/transcript/cards.ts";
+import { cardRuns as foldRuns, cardWhen, reportMask, RUN_MIN, runDigest, runRange as range, validTimestamp } from "../../public/app/ui/transcript/cards.ts";
 
 type Row = { id: string; kind: string; title?: string };
 const cardRuns = (rows: Row[], pinned?: Set<string>) => {
@@ -45,7 +45,24 @@ it("always includes the date on every card, including today, and adds the year w
 	expect(cardWhen(today, now, "en-GB")).toBe(`${day(today, false, "en-GB")} ${clock(today, "en-GB")}`);
 	expect(cardWhen(undefined, now)).toBe("");
 	expect(cardWhen(0, now)).toBe("");
+	expect(cardWhen(-1, now)).toBe("");
 	expect(cardWhen(Number.NaN, now)).toBe("");
+	expect(cardWhen(Number.POSITIVE_INFINITY, now)).toBe("");
+	expect(cardWhen(8_640_000_000_000_001, now)).toBe("");
+	expect(validTimestamp(8_640_000_000_000_001)).toBe(false);
+	expect(validTimestamp(today)).toBe(true);
+});
+
+it("detects year changes in the displayed locale calendar (e.g. Persian New Year in March)", () => {
+	// March 15, 2026 is Esfand 1404 in fa-IR; March 25, 2026 is Farvardin 1405.
+	const mar15 = new Date(2026, 2, 15, 12, 0).getTime();
+	const mar25 = new Date(2026, 2, 25, 12, 0).getTime();
+	const faYear15 = new Intl.DateTimeFormat("fa-IR", { year: "numeric" }).format(new Date(mar15));
+	const faYear25 = new Intl.DateTimeFormat("fa-IR", { year: "numeric" }).format(new Date(mar25));
+	expect(faYear15).not.toBe(faYear25);
+	expect(cardWhen(mar15, mar25, "fa-IR")).toContain(faYear15);
+	expect(range([mar15, mar25], "fa-IR", mar25)).toContain(faYear15);
+	expect(range([mar15, mar25], "fa-IR", mar25)).toContain(faYear25);
 });
 
 it("marks which rows are reports, one character a row", () => {
@@ -61,33 +78,39 @@ it("holds off a run while one of its reports is open or in focus, and folds it o
 	expect(cardRuns(rows, new Set()).merged.size).toBe(2);
 });
 
-it("spans a run's days in the locale's own way, with the year across one", () => {
+it("spans a run's days in the locale's own way, with the year across years or outside the current year", () => {
 	const at = (y: number, m: number, d: number) => new Date(y, m, d, 8).getTime();
+	const now = at(2026, 10, 23);
 	// ICU spaces a range with thin spaces: compared as plain ones.
-	const runRange = (times: (number | undefined)[], locale?: string) => range(times, locale).replace(/\s/g, " ");
+	const runRange = (times: (number | undefined)[], locale?: string) => range(times, locale, now).replace(/\s/g, " ");
 	expect(runRange([at(2026, 10, 21), at(2026, 10, 21)], "en-GB")).toBe("21 Nov");
 	expect(runRange([at(2026, 10, 21), at(2026, 10, 19), undefined], "en-GB")).toBe("19 – 21 Nov");
 	expect(runRange([at(2026, 10, 19), at(2026, 10, 21)], "en-US")).toBe("Nov 19 – 21");
 	expect(runRange([at(2026, 10, 30), at(2026, 11, 2)], "en-GB")).toBe("30 Nov – 2 Dec");
+	expect(runRange([at(2025, 10, 19), at(2025, 10, 21)], "en-GB")).toBe("19 – 21 Nov 2025");
 	expect(runRange([at(2025, 10, 19), at(2026, 10, 19)], "en-GB")).toBe("19 Nov 2025 – 19 Nov 2026");
-	expect(runRange([undefined])).toBe("");
+	expect(runRange([undefined, Number.POSITIVE_INFINITY, 8_640_000_000_000_001])).toBe("");
 });
 
 it("sums up a run: how many, each job once with its count in first-seen order, and the newest report's first line", () => {
 	const at = (d: number) => new Date(2026, 10, d, 8).getTime();
-	const digest = runDigest([
-		{ title: "Top news brief at 8am", text: "Top news brief, 19 Nov 2026", at: at(19) },
-		{ title: "Email the Remote jobs digest", text: "Sent the digest.", at: at(19) },
-		{ title: "Top news brief at 8am", text: "Top news brief, 20 Nov 2026", at: at(20) },
-		{ title: "Top news brief at 8am", text: "## Floods close the N1\n\nMore.", at: at(21) },
-	]);
+	const now = at(23);
+	const digest = runDigest(
+		[
+			{ title: "Top news brief at 8am", text: "Top news brief, 19 Nov 2026", at: at(19) },
+			{ title: "Email the Remote jobs digest", text: "Sent the digest.", at: at(19) },
+			{ title: "Top news brief at 8am", text: "Top news brief, 20 Nov 2026", at: at(20) },
+			{ title: "Top news brief at 8am", text: "## Floods close the N1\n\nMore.", at: at(21) },
+		],
+		now,
+	);
 	expect(digest.title).toBe("4 scheduled runs");
-	expect(digest.range).toBe(range([at(19), at(21)]));
+	expect(digest.range).toBe(range([at(19), at(21)], undefined, now));
 	expect(digest.mix).toBe("Top news brief at 8am ×3, Email the Remote jobs digest · latest: Floods close the N1");
-	expect(runDigest([{ text: "" }, { text: "" }, { text: "" }]).mix).toBe("Scheduled job ×3");
+	expect(runDigest([{ text: "" }, { text: "" }, { text: "" }], now).mix).toBe("Scheduled job ×3");
 });
 
-it("carries timestamps on brief and project-notes cards so their dates show too", () => {
+it("carries timestamps on brief, project-notes, and agent report cards so their dates show too", () => {
 	const at = new Date(2026, 10, 23, 8, 0).getTime();
 	const state = reduce(emptyState(), {
 		type: "snapshot",
@@ -103,6 +126,16 @@ it("carries timestamps on brief and project-notes cards so their dates show too"
 					kind: "pi.user",
 					model: [{ role: "user", content: "[pi-term, not the user: the user asked, from its project page, for the notes on their project pi-term to be brought up to date]\n\nUpdate notes.", timestamp: at + 60_000 }],
 				},
+				{
+					id: 3,
+					kind: "pi.user",
+					model: [{ role: "user", content: "[Message from agent Scout (a1b2c), not from the user · ref r1]\n\nFound 3 posts.", timestamp: at + 120_000 }],
+				},
+				{
+					id: 4,
+					kind: "pt.mention-answer",
+					data: { name: "Writer", agentId: "a2", text: "Draft ready.", at: at + 180_000 },
+				},
 			],
 		},
 	});
@@ -110,5 +143,7 @@ it("carries timestamps on brief and project-notes cards so their dates show too"
 	expect(items).toMatchObject([
 		{ kind: "brief", id: 1, at },
 		{ kind: "brief", id: 2, at: at + 60_000 },
+		{ kind: "report", id: 3, name: "Scout", at: at + 120_000 },
+		{ kind: "report", id: 4, name: "Writer", at: at + 180_000 },
 	]);
 });

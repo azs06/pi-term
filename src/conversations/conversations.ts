@@ -300,7 +300,8 @@ export function lastOf(entry: EntryRecord): LastMessage | undefined {
 	const said = entryText(entry);
 	// Its header parsed before the line is cut, which would cut the words and keep the header.
 	const sent = from === "user" ? parseMessage(said) : undefined;
-	if (sent !== undefined) return { text: lastLine(sent.body), at, from, entryId, agent: { id: sent.id, name: sent.name } };
+	// Another agent's words are Markdown as often as a reply's: its words, not its marks.
+	if (sent !== undefined) return { text: lastLine(plainText(sent.body)), at, from, entryId, agent: { id: sent.id, name: sent.name } };
 	const text = lastLine(from === "assistant" ? plainText(said) : said);
 	if (text !== "") return { text, at, from, entryId };
 	const photo = from === "user" && Array.isArray(message.content) && message.content.some((part) => part?.type === "image");
@@ -316,9 +317,11 @@ export function mentionAnswerLast(data: MentionAnswerData, entryId: number): Las
 	return text === "" ? undefined : { text, at: data.at || Date.now(), from: "assistant", entryId, agent: { id: data.agentId, name: data.name } };
 }
 
-/** A search hit's words: the match with some of what is around it, on one line. */
-function snippetOf(text: string, query: string): string {
-	const line = text.replace(/\s+/g, " ").trim();
+/** A search hit's words: the match with some of what is around it, on one line, without Markdown's marks. */
+export function snippetOf(text: string, query: string): string {
+	const plain = plainText(text).replace(/\s+/g, " ").trim();
+	// Matched only where formatting hides it (a link's address, a mark): the words as written, so the match shows.
+	const line = plain.toLowerCase().includes(query.toLowerCase()) ? plain : text.replace(/\s+/g, " ").trim();
 	const at = line.toLowerCase().indexOf(query.toLowerCase());
 	const start = Math.max(0, at - 60);
 	const end = Math.min(line.length, (at < 0 ? 0 : at) + query.length + 100);

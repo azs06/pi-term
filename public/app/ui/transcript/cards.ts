@@ -47,31 +47,47 @@ export function cardRuns(ids: readonly string[], mask: string, pinned?: Readonly
 	return { merged, hidden };
 }
 
+/** ECMAScript Date's maximum representable epoch millisecond value (±8.64e15). */
+const MAX_EPOCH_MS = 8_640_000_000_000_000;
+
+/** Whether `at` is a positive epoch timestamp that `new Date(at)` can format without producing Invalid Date. */
+export function validTimestamp(at: unknown): at is number {
+	return typeof at === "number" && Number.isFinite(at) && at > 0 && at <= MAX_EPOCH_MS;
+}
+
+/** The year of `date` in `locale`'s calendar and local time zone, matching the formatter used to display it. */
+function yearIn(date: Date, locale?: string): string {
+	return new Intl.DateTimeFormat(locale, { year: "numeric" }).format(date);
+}
+
 const day = (at: number, year: boolean, locale?: string) =>
 	new Date(at).toLocaleDateString(locale ? [locale] : [], { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
 const clock = (at: number, locale?: string) => new Date(at).toLocaleTimeString(locale ? [locale] : [], { hour: "2-digit", minute: "2-digit" });
 
 /**
  * When a card came, on its right edge: always the day and time ("23 Nov 08:00"), including today so every card shows
- * its date, and the year too when it is from another year.
+ * its date, and the year too when it falls in another calendar year than `now`.
  */
 export function cardWhen(at: number | undefined, now = Date.now(), locale?: string): string {
-	if (typeof at !== "number" || !Number.isFinite(at) || at <= 0) return "";
-	const otherYear = new Date(at).getFullYear() !== new Date(now).getFullYear();
+	if (!validTimestamp(at)) return "";
+	const otherYear = yearIn(new Date(at), locale) !== yearIn(new Date(now), locale);
 	return `${day(at, otherYear, locale)} ${clock(at, locale)}`;
 }
 
 /**
- * The days a run spans in the reader's own way of writing a range ("19–21 Nov", "Nov 19 – 21"), the year too when it
- * runs across one. "" with no times.
+ * The days a run spans in the reader's own way of writing a range ("19–21 Nov", "Nov 19 – 21"), with the year when it
+ * spans across years or falls outside `now`'s year. "" with no valid times.
  */
-export function runRange(times: readonly (number | undefined)[], locale?: string): string {
-	const known = times.filter((at): at is number => typeof at === "number" && at > 0);
+export function runRange(times: readonly (number | undefined)[], locale?: string, now = Date.now()): string {
+	const known = times.filter(validTimestamp);
 	if (known.length === 0) return "";
 	const first = new Date(Math.min(...known));
 	const last = new Date(Math.max(...known));
-	const years = first.getFullYear() !== last.getFullYear();
-	const format = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", ...(years ? { year: "numeric" } : {}) });
+	const currentYear = yearIn(new Date(now), locale);
+	const firstYear = yearIn(first, locale);
+	const lastYear = yearIn(last, locale);
+	const showYear = firstYear !== lastYear || firstYear !== currentYear || lastYear !== currentYear;
+	const format = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", ...(showYear ? { year: "numeric" } : {}) });
 	return first.toDateString() === last.toDateString() ? format.format(first) : format.formatRange(first, last);
 }
 
@@ -79,7 +95,7 @@ export function runRange(times: readonly (number | undefined)[], locale?: string
  * A folded run's two lines: "5 scheduled runs" with the days it spans, and what is in it: each job once with how many
  * times it ran, in the order they first came, then the newest report's first line.
  */
-export function runDigest(reports: readonly { title?: string; text: string; at?: number }[]): { title: string; range: string; mix: string } {
+export function runDigest(reports: readonly { title?: string; text: string; at?: number }[], now = Date.now()): { title: string; range: string; mix: string } {
 	const counts = new Map<string, number>();
 	for (const report of reports) {
 		const title = report.title || "Scheduled job";
@@ -89,7 +105,7 @@ export function runDigest(reports: readonly { title?: string; text: string; at?:
 	const latest = peek(reports.at(-1)?.text ?? "");
 	return {
 		title: `${reports.length} scheduled runs`,
-		range: runRange(reports.map((r) => r.at)),
+		range: runRange(reports.map((r) => r.at), undefined, now),
 		mix: latest ? `${jobs} · latest: ${latest}` : jobs,
 	};
 }

@@ -275,19 +275,23 @@ function onFrame(message: Frame): void {
 /** Messages that act on one conversation: each names the one shown when it was sent, so a replay goes there too. */
 const TARGETED = new Set(["submit", "abort", "react", "configure"]);
 
-/** Send a message, kept until acknowledged when it has a requestId (app.js send). */
-export function send(message: Outgoing): void {
+/**
+ * Send a message, kept until acknowledged when it has a requestId (app.js send). Returns it as sent, naming its chat;
+ * undefined when it waits for a new chat to be made.
+ */
+export function send(message: Outgoing): Outgoing | undefined {
 	const focusId = current().focusId;
 	// A new chat not made yet has no id to name: what is sent to it waits for its `opened`.
 	if (TARGETED.has(message.type) && message.conversationId === undefined && focusId === PENDING_CHAT) {
 		const held = protocol.heldForChat.get(protocol.lastOpen) ?? [];
 		protocol.heldForChat.set(protocol.lastOpen, [...held, message]);
-		return;
+		return undefined;
 	}
 	const sent = TARGETED.has(message.type) && message.conversationId === undefined ? { ...message, conversationId: focusId } : message;
 	if (sent.requestId) protocol.outbox.set(sent.requestId, sent);
 	sendRaw(sent);
 	publishOutbox();
+	return sent;
 }
 
 /* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */

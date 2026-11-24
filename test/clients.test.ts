@@ -60,8 +60,13 @@ it("streams a run to a connected client, and a late joiner gets it in its snapsh
 
 	client.send({ type: "submit", text: "hi", requestId: "c1" });
 	const ack = await client.next((m) => m.type === "ack");
-	expect(ack).toMatchObject({ type: "ack", requestId: "c1", submissionId: expect.any(Number) });
+	// Placed in an idle chat: the ack says so and names its entry (the app takes its own copy off by them).
+	expect(ack).toMatchObject({ type: "ack", requestId: "c1", submissionId: expect.any(Number), status: "placed", entry: expect.any(Number) });
 	await client.next(hasEvent("run_end"));
+	// Replayed after the run (a reconnect): the same submission, now answered, with no events to say so.
+	client.send({ type: "submit", text: "hi", requestId: "c1" });
+	const replayed = await client.next((m) => m.type === "ack" && m !== ack);
+	expect(replayed).toMatchObject({ submissionId: ack.type === "ack" ? ack.submissionId : -1, status: "done", entry: ack.type === "ack" ? ack.entry : -1 });
 
 	const types = client.received.flatMap((m) => (m.type === "events" ? m.events.map((e) => e.type) : []));
 	expect(types).toContain("run_start");

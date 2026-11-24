@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { emptyState, MAIN_CONVERSATION, reduce } from "../../public/app/state.js";
+import { addSending, emptyState, forgetSending, MAIN_CONVERSATION, reduce, transcript } from "../../public/app/state.js";
 
 const snapshot = (conversationId: number | undefined, text: string) => ({
 	type: "snapshot",
@@ -74,4 +74,103 @@ it("follows the conversation the server says it opened, and keeps the chat list"
 	reduce(state, snapshot(1, "main again"));
 	expect(state.agent.model.modelId).toBe("main again");
 	expect(state.focus.kind).toBe("main");
+});
+
+const user = (id: number, text: string) => ({ id, kind: "pi.user", model: [{ role: "user", content: text }] });
+const events = (...list: unknown[]) => ({ type: "events", conversationId: 1, events: list });
+const record = (requestId: string, id: number, status: string, more: object = {}) => ({ type: "submission", record: { id, conversationId: 1, requestId, type: "input", status, ...more } });
+const ack = (requestId: string, submissionId: number, status?: string, entry?: number) => ({ type: "ack", conversationId: 1, requestId, submissionId, ...(status && { status }), ...(entry !== undefined && { entry }) });
+const snapshotWith = (entries: unknown[], inbox: { id: number; mode: string }[] = []) => {
+	const frame = snapshot(1, "hi");
+	frame.snapshot.entries.push(...(entries as never[]));
+	Object.assign(frame.snapshot, { inbox, run: inbox.length > 0 ? {} : undefined });
+	return frame;
+};
+const shown = (state: unknown) => (transcript(state) as { kind: string; text?: string; sending?: boolean }[]).filter((i) => i.kind === "user").map((i) => `${i.text}${i.sending ? " (sending)" : ""}`);
+
+it("shows a sent message at once, and swaps it for its entry when the server places it", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	addSending(state, { requestId: "r1", conversationId: 1, text: "top assists" });
+	expect(shown(state)).toEqual(["hi", "top assists (sending)"]);
+	// The ack may come before the events: the copy stays until its submission says it is placed.
+	reduce(state, ack("r1", 9));
+	expect(shown(state)).toEqual(["hi", "top assists (sending)"]);
+	reduce(state, events({ type: "message_end", entry: user(2, "top assists") }, record("r1", 9, "placed", { entry: 2 })));
+	expect(shown(state)).toEqual(["hi", "top assists"]);
+});
+
+it("keeps a queued message shown until it is placed, and drops one the server refused or never answered", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	addSending(state, { requestId: "r1", conversationId: 1, text: "later" });
+	addSending(state, { requestId: "r2", conversationId: 1, text: "bad" });
+	reduce(state, events(record("r1", 9, "queued")));
+	reduce(state, { type: "error", requestId: "r2", message: "empty message" });
+	expect(shown(state)).toEqual(["hi", "later (sending)"]);
+	reduce(state, events(record("r1", 9, "unanswered", { reason: "aborted" })));
+	expect(state.sending).toEqual([]);
+});
+
+it("settles copies by their submission, never by words another device sent", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	// A photo with no words, and a message whose words another device sends too (with more after them).
+	addSending(state, { requestId: "r1", conversationId: 1, text: "" }, ["data:image/jpeg;base64,AA"]);
+	addSending(state, { requestId: "r2", conversationId: 1, text: "ok" });
+	reduce(state, events({ type: "message_end", entry: user(2, "ok") }, { type: "message_end", entry: user(3, "ok\n\nmore") }, record("other", 5, "placed", { entry: 2 })));
+	expect(shown(state)).toEqual(["hi", "ok", "ok\n\nmore", " (sending)", "ok (sending)"]);
+});
+
+it("keeps a copy the ack says is queued, even when the ack overtakes the events after a snapshot", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	addSending(state, { requestId: "r1", conversationId: 1, text: "queued" });
+	reduce(state, snapshotWith([]));
+	reduce(state, ack("r1", 9, "queued"));
+	reduce(state, events(record("r1", 9, "queued"), { type: "inbox_update", items: [{ id: 9, mode: "followUp" }] }));
+	expect(shown(state)).toEqual(["hi", "queued (sending)"]);
+});
+
+it("takes a copy the ack says is placed off once its entry is shown, not before", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	addSending(state, { requestId: "r1", conversationId: 1, text: "now" });
+	reduce(state, ack("r1", 9, "placed", 2));
+	expect(shown(state)).toEqual(["hi", "now (sending)"]);
+	reduce(state, events({ type: "message_end", entry: user(2, "now") }));
+	expect(shown(state)).toEqual(["hi", "now"]);
+	// Never answered (a replay of one stopped meanwhile): it goes at its ack.
+	addSending(state, { requestId: "r2", conversationId: 1, text: "stopped" });
+	reduce(state, ack("r2", 10, "unanswered"));
+	expect(state.sending).toEqual([]);
+});
+
+it("checks queued copies against the queue when a snapshot comes (a reconnect, or the chat opened again)", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	addSending(state, { requestId: "queued", conversationId: 1, text: "still queued" });
+	addSending(state, { requestId: "aborted", conversationId: 1, text: "aborted elsewhere" });
+	addSending(state, { requestId: "placed", conversationId: 1, text: "placed meanwhile" });
+	reduce(state, ack("queued", 7, "queued"));
+	reduce(state, ack("aborted", 8, "queued"));
+	// Another chat opened, and acks for this one still come: the copies wait for it.
+	reduce(state, { type: "opened", conversationId: 4, kind: "thread", title: "T" });
+	expect(shown(state).filter((text) => text.endsWith("(sending)"))).toEqual([]);
+	expect(state.sending).toHaveLength(3);
+	reduce(state, { type: "opened", conversationId: 1, kind: "main", title: "" });
+	// Meanwhile 8 was aborted (no entry), and the third was placed but its ack lost with the socket.
+	reduce(state, snapshotWith([user(2, "placed meanwhile")], [{ id: 7, mode: "followUp" }]));
+	expect(shown(state)).toEqual(["hi", "placed meanwhile", "still queued (sending)", "placed meanwhile (sending)"]);
+	// Its replay is answered with the submission the server already had, and no events.
+	reduce(state, ack("placed", 9, "placed", 2));
+	expect(shown(state)).toEqual(["hi", "placed meanwhile", "still queued (sending)"]);
+	// Added once, however often it is replayed.
+	addSending(state, { requestId: "queued", conversationId: 1, text: "still queued" });
+	expect(state.sending).toHaveLength(1);
+});
+
+it("forgets the copies of chats that are gone", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	addSending(state, { requestId: "r1", conversationId: 1, text: "main" });
+	addSending(state, { requestId: "r2", conversationId: 6, text: "temp" });
+	const before = state.sending;
+	forgetSending(state, (id: number) => id === 9);
+	expect(state.sending).toBe(before);
+	forgetSending(state, (id: number) => id === 6);
+	expect(state.sending.map((s: { requestId: string }) => s.requestId)).toEqual(["r1"]);
 });

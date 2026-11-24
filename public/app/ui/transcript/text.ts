@@ -1,4 +1,5 @@
 /* What the transcript's rows and the approval cards share: canonical icon paths and a folded card's first line. */
+import { plainFirstLine } from "../../lib/plain.ts";
 export {
 	CHECK_ICON as CHECK,
 	CHEVRON_DOWN_ICON as CHEVRON_DOWN,
@@ -11,13 +12,12 @@ export {
 	SMILE_PLUS_ICON as SMILE_PLUS,
 } from "../common/icons.ts";
 
-/** The first line of some text, without Markdown's marks, for a folded card. */
+/**
+ * The first line of some text, without Markdown's marks, for a folded card: parsed (lib/plain.ts), so a link shows its
+ * words, a list or a heading its text, and `snake_case` keeps its underscore.
+ */
 export function peek(text: string): string {
-	const line = text.split("\n").find((l) => l.trim()) ?? "";
-	return line
-		.replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/, "")
-		.replace(/[*_`]+/g, "")
-		.trim();
+	return plainFirstLine(text);
 }
 
 /** An error at most this long, on one line, is shown whole: folding it would hide no more than its own head. */
