@@ -833,10 +833,11 @@ it("offers cloud_machine with the machine tools only", async () => {
 	expect(seen.web).not.toContain("bash");
 });
 
-it("after a failed start, the task pinned to the cloud moves to the Mac at once, and later runs skip the cloud", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-moves"));
+it("after a failed start, a chat whose work is on the cloud machine waits for it: its tools fail, saying why and the ways out, and never run on the Mac", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-strict"));
 	cloudTiming.startMs = 100;
-	const mac = await runner(stub, MAC);
+	const mac = await runner(stub, MAC_WITH_GIT);
 	faux.setResponses([fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: true })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
 	expect((await wait(stub, await submit(stub, "back to the cloud work"))).status).toBe("done");
 
@@ -844,34 +845,61 @@ it("after a failed start, the task pinned to the cloud moves to the Mac at once,
 	const results = scriptBash(2);
 	expect((await wait(stub, await submit(stub, "push it"))).status).toBe("done");
 	expect(starts).toHaveLength(1);
-	// The one start fails: the machine is marked, and the task's next call runs on the Mac, without its cloud work.
-	expect(results[0].isError).toBe(true);
-	expect(text(results[0])).toContain("Tools use the user's computer (online) instead, from the next call");
-	expect(results.map(text).join("")).toContain("so PiTerm stops using it, and does not try it again by itself");
-	expect(results[1].isError).toBeFalsy();
-	expect(text(results[1])).toContain("on mac");
-	expect(mac.calls).toHaveLength(1);
+	// The one start fails: the machine is marked, and the chat's calls fail rather than reach the Mac's checkout.
+	expect(results.every((result) => result.isError)).toBe(true);
+	expect(text(results[0])).toContain("The cloud machine could not start (at ");
+	expect(text(results[0])).toContain("container failed to start), and this chat's work is there, so its tools wait for it rather than run on the user's computer");
+	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve a wake');
+	expect(text(results[0])).toContain("stay_on_cloud with stay=false asks them to move this chat there");
+	expect(results.map(text).join("")).toContain("Chats whose work is on the cloud machine wait for it: their machine tools fail until the user approves a wake or moves the chat.");
+	expect(mac.calls).toHaveLength(0);
 	expect((await markOf(stub))?.reason).toBe("container failed to start");
 	// Nothing is armed to check it later.
 	expect(await run(stub, (instance) => instance.nextDue())).toBeUndefined();
-	// The chat says, at its first result on the Mac, why it moved and that the saved ~/cloud is kept.
-	expect(text(results[1])).toContain("This chat's tools now run on the user's computer, not the cloud machine: the cloud machine could not start (container failed to start)");
-	expect(text(results[1])).toContain("its ~/cloud as last saved (with /tmp's git repositories) is kept, and comes back when this chat goes back there");
-	expect(text(results[1])).not.toContain("stay_on_cloud with stay=true"); // no way back while it is marked
-	// The task is kept (the owner's decision: only the user's move ends one): once woken, the chat goes back there.
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-task"))).toBeDefined();
 
-	// A new run, and an agent's, go to the Mac without touching the cloud machine; stay_on_cloud stay=true says why.
+	// A new run waits too; stay_on_cloud stay=true and status say why.
 	startError = undefined;
 	const later = script([bash("ls"), { name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, cloudMachine("status")]);
 	expect((await wait(stub, await submit(stub, "and now"))).status).toBe("done");
-	expect(text(later[0])).toContain("on mac");
-	expect(text(later[1])).toContain("PiTerm does not use it until the user approves a wake");
+	expect(later[0].isError).toBe(true);
+	expect(text(later[0])).toContain("this chat's work is there, so its tools wait for it");
+	expect(text(later[1])).toContain("PiTerm does not use it until the user approves a wake: its tools fail until then");
 	expect(text(later[2])).toContain("PiTerm is not using it: its last start failed");
-	expect(text(later[2])).toContain("container failed to start");
-	expect(await run(stub, (instance) => instance.wouldUseCloud(0))).toBe(false);
+	expect(text(later[2])).toContain("This chat's work is there, so its tools wait for it");
+	expect(await run(stub, (instance) => instance.wouldUseCloud(0))).toBe(true);
 	expect(starts).toHaveLength(1);
-	expect(mac.calls).toHaveLength(2);
+	expect(mac.calls).toHaveLength(0);
+
+	// The user's way off without a wake: stay=false can't copy anything now, so it asks nothing; force asks once.
+	const off = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, { name: "stay_on_cloud", args: { stay: false, force: true } as unknown as Record<string, string> }, bash("on the mac")]);
+	const moving = submit(stub, "I'll use my Mac");
+	const leave = await asked(stub, "Move this chat to your Mac, leaving work behind?");
+	expect(leave.detail).toContain("Copying the cloud machine's work failed: the cloud machine can't be reached: its start failed at");
+	expect((await allCards(stub)).some((each) => each.what === "Move this chat to your Mac?")).toBe(false);
+	await answer(stub, leave.id, true);
+	expect((await wait(stub, await moving)).status).toBe("done");
+	expect(text(off[0])).toContain("can't be copied to the computer now: the cloud machine can't be reached");
+	expect(text(off[0])).toContain("So nothing was asked, and this chat stays on the cloud machine.");
+	expect(text(off[1])).toContain("Moved: from your next tool call this chat's tools use the user's computer");
+	expect(mac.calls.map((call) => call.args[0])).toEqual(["on the mac"]);
+	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-task"))).toBeUndefined();
+});
+
+it("after a failed first start, a chat with nothing on the cloud machine uses the Mac once it is awake: no task was kept for it", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-no-task"));
+	cloudTiming.startMs = 100;
+	startError = "no capacity";
+	const first = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
+	expect(first[0].isError).toBe(true);
+	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-task"))).toBeUndefined();
+	const mac = await runner(stub, MAC);
+	const next = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "again"))).status).toBe("done");
+	expect(text(next[0])).toContain("on mac");
+	expect(mac.calls).toHaveLength(1);
+	expect(starts).toHaveLength(1);
 });
 
 it("after a failed start, cloud_machine start asks the user; Approve starts once, clears the mark, and the run goes on there", async () => {
@@ -1637,8 +1665,10 @@ it("an approved move carries the cloud machine's work into the synced workspace 
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, bash("after")]);
 	const run = submit(stub, "I'm at my Mac now: use it");
 	const card = await asked(stub, "Move this chat to your Mac?");
-	expect(card.detail).toContain("First, PiTerm copies 1 repository with work found only there (~/cloud/app: 2 commits on no remote branch, uncommitted changes) into ~/workspace/pi-term/handoff/");
-	expect(card.detail).toContain("synced to your Mac. Nothing is pushed.");
+	expect(card.detail).toContain(
+		"First, PiTerm copies all the work found only on the cloud machine, from every chat that used it, not only this one's, into ~/workspace/pi-term/handoff/<time>/, synced to your Mac: 1 repository with work found only there (~/cloud/app: 2 commits on no remote branch, uncommitted changes).",
+	);
+	expect(card.detail).toContain("Nothing is pushed.");
 	expect(card.detail).toContain("Processes running on the cloud machine (dev servers) don't move.");
 	expect(cloud.answers).toHaveLength(1); // the look, for the card; nothing written yet
 	expect(await kvGet(stub, "cloud-task")).toBeDefined();
@@ -1646,7 +1676,7 @@ it("an approved move carries the cloud machine's work into the synced workspace 
 	expect((await wait(stub, await run)).status).toBe("done");
 
 	expect(cloud.answers).toHaveLength(2);
-	expect(cloud.answers[1]).toMatch(/DEST='\/Users\/test\/workspace\/pi-term\/handoff\/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ'/);
+	expect(cloud.answers[1]).toMatch(/DEST='\/Users\/test\/workspace\/pi-term\/handoff\/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-1-\d+'/);
 	expect(cloud.flushes).toHaveLength(1); // synced before the move
 	expect(text(results[0])).toContain("Moved: from your next tool call this chat's tools use the user's computer; work found only on the cloud machine was carried to ~/workspace/pi-term/handoff/");
 	expect(mac.calls.map((call) => call.args[0])).toEqual(["after"]);
@@ -1660,6 +1690,12 @@ it("an approved move carries the cloud machine's work into the synced workspace 
 	expect((await wait(stub, await submit(stub, "carry on"))).status).toBe("done");
 	expect(mac.calls).toHaveLength(2);
 	expect(text(next[0])).not.toContain("now run on");
+	// The call run again (a restart before its result was kept) gets the move's own result, and does nothing more.
+	const taskId = card.id.slice("cloud-release:".length);
+	const again = await runInDurableObject(stub, (instance: any) => instance.releaseCloud(1, "cloud-task", false, taskId, BACKGROUND_CONTEXT) as Promise<{ text: string; isError?: boolean }>);
+	expect(again.isError).toBeUndefined();
+	expect(again.text).toMatch(/^Moved: from your next tool call this chat's tools use the user's computer; work found only on the cloud machine was carried to/);
+	expect(cloud.answers).toHaveLength(2);
 });
 
 it("a hand-off that fails keeps the chat on the cloud machine; force asks the user again, naming what stays behind, and moves without it", async () => {
@@ -1727,19 +1763,21 @@ it("refuses to ask for a move, with no card, while an approval asked on the clou
 	expect(await kvGet(stub, "cloud-task")).toBeDefined();
 });
 
-it("a chat kept on the cloud machine whose next run finds it unavailable lands on the Mac, told why and that its saved ~/cloud is kept", async () => {
+it("a chat kept on the cloud machine whose next run finds it unavailable waits for it, though the Mac is awake: its tools fail, saying how out", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-unavailable-next-run"));
 	scriptBash(1);
 	const first = submit(stub, "clone it");
-	await cloudStarted(stub);
+	const cloud = await cloudStarted(stub);
 	expect((await wait(stub, await first)).status).toBe("done");
+	cloud.socket.close(1000, "stopped for idleness");
+	await waitForRunnerGone(stub, CLOUD.hostname);
 	const mac = await runner(stub, MAC);
 	await mark(stub, 60_000, "no capacity");
 	const results = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "carry on"))).status).toBe("done");
-	expect(mac.calls).toHaveLength(1);
-	expect(text(results[0])).toContain("This chat's tools now run on the user's computer, not the cloud machine: the cloud machine could not start (no capacity)");
-	expect(text(results[0])).toContain("comes back when this chat goes back there");
+	expect(mac.calls).toHaveLength(0);
+	expect(results[0].isError).toBe(true);
+	expect(text(results[0])).toContain("no capacity), and this chat's work is there, so its tools wait for it");
 	expect(await kvGet(stub, "cloud-task")).toBeDefined();
 });
 
@@ -1754,7 +1792,8 @@ it("an approved move with the cloud machine stopped starts it, hands off, syncs,
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, bash("after")]);
 	const run = submit(stub, "use my Mac");
 	const card = await asked(stub, "Move this chat to your Mac?");
-	expect(card.detail).toContain("First, PiTerm starts the cloud machine if it is stopped (about a minute of machine time)");
+	expect(card.detail).toContain("The cloud machine is stopped, so what it holds can't be listed now. If you approve, PiTerm starts it if it is stopped (about a minute of machine time)");
+	expect(card.detail).toContain("That is the whole machine's work, from every chat that used it, not only this one's.");
 	expect(starts).toHaveLength(1); // nothing started just to ask
 	await answer(stub, card.id, true);
 	const again = await cloudStarted(stub, false, { nth: 2, script: machine });
@@ -1826,4 +1865,46 @@ it("with approvals off, a move still asks with a card: the user's answer is the 
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(text(results[0])).toContain("The user said no: this chat stays on the cloud machine.");
 	expect(await kvGet(stub, "cloud-task")).toBeDefined();
+});
+
+it("a move isn't asked while the cloud machine's saved ~/cloud isn't back on it, and an approved one fails if it isn't by then", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-unrestored"));
+	const { mac } = await onCloudMacAwake(stub, handoffMachine((dest) => `handoff\t${dest}\n`, "files\t0\t0\n"));
+	await run(stub, (_instance, state) => state.storage.kv.put("cloud-restore-incomplete", true));
+	const before = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
+	expect((await wait(stub, await submit(stub, "use my Mac"))).status).toBe("done");
+	expect(text(before[0])).toContain("can't be copied to the computer now: the cloud machine's saved ~/cloud could not be restored on it at its last start");
+	expect((await allCards(stub)).some((each) => each.what?.startsWith("Move this chat"))).toBe(false);
+
+	// Asked while it was back, approved once it wasn't (changes of the last calls set aside): nothing moves.
+	await run(stub, (_instance, state) => {
+		state.storage.kv.delete("cloud-restore-incomplete");
+		state.storage.kv.delete("handoff-failed:1");
+	});
+	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
+	const moving = submit(stub, "use my Mac");
+	const card = await asked(stub, "Move this chat to your Mac?");
+	await run(stub, (_instance, state) => state.storage.kv.put("cloud-deltas-unrestored", ["cloud-delta-1.tgz"]));
+	await answer(stub, card.id, true);
+	expect((await wait(stub, await moving)).status).toBe("done");
+	expect(text(results[0])).toContain("changes from 1 of the last tool calls on the cloud machine are not restored on it yet");
+	expect(text(results[0])).toContain("So this chat stays on the cloud machine");
+	expect(mac.calls).toHaveLength(0);
+	expect(await kvGet(stub, "cloud-task")).toBeDefined();
+});
+
+it("a newer hand-off failure takes back the force card asked about an earlier one", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-force-stale"));
+	await onCloudMacAwake(stub, handoffMachine(() => ""));
+	approvalTiming.waitMs = 300; // nobody answers in time
+	await run(stub, (_instance, state) => state.storage.kv.put("handoff-failed:1", { at: Date.now(), failures: ["/Users/test/cloud/a: too big"] }));
+	script([{ name: "stay_on_cloud", args: { stay: false, force: true } as unknown as Record<string, string> }]);
+	expect((await wait(stub, await submit(stub, "use my Mac anyway"))).status).toBe("done");
+	const stale = await asked(stub, "Move this chat to your Mac, leaving work behind?");
+	expect(stale.detail).toContain("/Users/test/cloud/a: too big");
+	await run(stub, (instance) => instance.handoffFailed(1, ["/Users/test/cloud/b: unreadable"]));
+	expect((await allCards(stub)).some((each) => each.id === stale.id)).toBe(false);
+	expect((await answer(stub, stale.id, true)).status).not.toBe(200);
 });
