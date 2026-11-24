@@ -1,11 +1,12 @@
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { inflateSync } from "node:zlib";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { MAX_SCREENSHOT_BYTES, imageType, isAllowedImagePath, isAllowedPageUrl, screenshotCommand, screenshotExtension } from "../../src/screenshot.ts";
+import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
+import { MAX_SCREENSHOT_BYTES, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, imageType, isAllowedImagePath, isAllowedPageUrl, notSetUpOnMac, screenshotCommand, screenshotExtension } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -72,6 +73,65 @@ describe("the screenshot tool", () => {
 		const { env, commands } = machine(0);
 		await run({ url: "file:///tmp/a/../b%20c.html" }, env);
 		expect(commands[0]).toContain("'file:///tmp/b%20c.html'");
+	});
+
+	it("on a Mac with no browser it can start, says screenshots aren't set up and how the user turns them on", async () => {
+		const blocked = machine(NOT_SET_UP_ON_MAC, "the browser quit as it started (SIGABRT): dyld: Library not loaded (blocked by sandbox)");
+		const result = await run({ url: "http://localhost:5173/" }, blocked.env);
+		expect(result.isError).toBe(true);
+		const text: string = result.content[0].text;
+		expect(text).toBe(notSetUpOnMac("the browser quit as it started (SIGABRT): dyld: Library not loaded (blocked by sandbox)"));
+		expect(text).toMatch(/^Screenshots aren't set up on this Mac/);
+		expect(text).toContain("`./runner/install.sh --browser`");
+		for (const told of ["Don't retry", "don't install or download a browser", "don't start a server", "don't describe the page as if you had seen it"]) expect(text).toContain(told);
+		// The browser's own words stay, for diagnosis.
+		expect(text).toMatch(/Details: .*\(blocked by sandbox\)$/);
+		expect(notSetUpOnMac("")).toMatch(/Details: no output$/);
+		expect(blocked.commands[1]).toMatch(/^rm -rf /);
+	});
+
+	it("looks for the runner's own browser first, and only on a Mac", () => {
+		const command = screenshotCommand("http://localhost/", 390, 844, "/tmp/d");
+		const find = command.split("\n")[0];
+		const runnerBrowser = `"$HOME/${RUNNER_BROWSER_DIR}/current/chrome-headless-shell"`;
+		expect(find.indexOf(runnerBrowser)).toBeGreaterThan(0);
+		expect(find.indexOf(runnerBrowser)).toBeLessThan(find.indexOf("command -v chromium"));
+		expect(find.indexOf("command -v chromium")).toBeLessThan(find.indexOf("/Applications/Google Chrome.app"));
+		expect(find).toMatch(/^browser=\$\(\{ \[ "\$\(uname -s\)" = Darwin \] && \[ -x "\$HOME\//);
+		expect(find).toContain(`exit ${NOT_SET_UP_ON_MAC}; }; echo "no Chromium or Chrome on this machine" >&2; exit 3; }`);
+	});
+
+	it("fails at once when the browser dies as it starts, with what it said", () => {
+		const dir = mkdtempSync(`${tmpdir()}/pi-term-screenshot-test-`);
+		try {
+			const fake = `${dir}/browser`;
+			writeFileSync(fake, "#!/bin/sh\necho 'Library not loaded (blocked by sandbox)' >&2\nkill -ABRT $$\n", { mode: 0o755 });
+			const started = Date.now();
+			const ran = spawnSync(process.execPath, ["--input-type=module", "-e", SHOT_SCRIPT, fake, "http://localhost/", "390", "844", dir], { encoding: "utf8", timeout: 20_000 });
+			expect(Date.now() - started).toBeLessThan(5_000);
+			expect(ran.status).toBe(process.platform === "darwin" ? NOT_SET_UP_ON_MAC : 5);
+			expect(ran.stderr).toContain("the browser quit as it started (SIGABRT): Library not loaded (blocked by sandbox)");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	// The whole command, with a home folder holding a runner browser that can't start: found before any other, and fast.
+	it.runIf(process.platform === "darwin")("on a Mac, runs the runner's browser before any other, and fails fast when it can't start", () => {
+		const home = mkdtempSync(`${tmpdir()}/pi-term-screenshot-home-`);
+		try {
+			const current = `${home}/${RUNNER_BROWSER_DIR}/current`;
+			mkdirSync(current, { recursive: true });
+			writeFileSync(`${current}/chrome-headless-shell`, "#!/bin/sh\necho \"runner browser ran: $*\" >&2\nexit 1\n");
+			chmodSync(`${current}/chrome-headless-shell`, 0o755);
+			const started = Date.now();
+			const ran = spawnSync("bash", ["-c", screenshotCommand("http://localhost/", 390, 844, `${home}/shot`)], { env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 20_000 });
+			expect(Date.now() - started).toBeLessThan(5_000);
+			expect(ran.status).toBe(NOT_SET_UP_ON_MAC);
+			expect(ran.stderr).toMatch(/the browser quit as it started \(exit code 1\): runner browser ran: --headless=new --no-sandbox/);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
 	});
 
 	it("quotes the URL for the shell", () => {
