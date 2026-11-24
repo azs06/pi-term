@@ -155,7 +155,8 @@ export type NotesRequest = { readonly type: "notes-request" };
 
 /**
  * The headless browser a Mac runner's install can download for the screenshot tool (`runner/install.sh --browser`),
- * relative to the home folder; `current` in it links to the version in use. Commands may read it, not write it.
+ * relative to the home folder; `current` in it links to the version in use. Commands may read it while screenshots are
+ * on, and never write it (runner/access.ts).
  */
 export const RUNNER_BROWSER_DIR = ".local/share/pi-term/browser";
 
