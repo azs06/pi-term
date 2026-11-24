@@ -1,7 +1,32 @@
 #!/bin/bash
 # Installs the pi-term runner as a launchd agent: starts at login, restarts if it crashes.
 # Re-run after moving the repo or switching Node versions (the plist pins both paths).
+#
+# Optional: a headless browser for the agent's screenshot tool (Google's chrome-headless-shell, about 105 MB), kept in
+# ~/.local/share/pi-term/browser. The first run asks; the answer is kept in ~/.config/pi-term/screenshot-browser and
+# not asked again. With "yes", every re-run updates it to the current stable version and removes older ones.
+#   --browser       install or update it, and remember that
+#   --no-browser    remove it, and remember that
+#   PI_TERM_BROWSER=yes|no does the same as the flags (a flag wins). With no terminal to ask (a script, CI) and no
+#   answer kept, the browser is skipped and not remembered, so a later run in a terminal still asks.
 set -euo pipefail
+
+BROWSER_CHOICE=""
+for arg in "$@"; do
+	case "$arg" in
+		--browser) BROWSER_CHOICE=yes ;;
+		--no-browser) BROWSER_CHOICE=no ;;
+		*) echo "unknown option: $arg (options: --browser, --no-browser)" >&2; exit 2 ;;
+	esac
+done
+if [ -z "$BROWSER_CHOICE" ]; then
+	case "${PI_TERM_BROWSER:-}" in
+		"") ;;
+		yes | 1 | true) BROWSER_CHOICE=yes ;;
+		no | 0 | false) BROWSER_CHOICE=no ;;
+		*) echo "PI_TERM_BROWSER must be yes or no (got: $PI_TERM_BROWSER)" >&2; exit 2 ;;
+	esac
+fi
 
 LABEL=com.pi-term.runner
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -62,6 +87,72 @@ ACCESS
 	chmod 600 "$ACCESS"
 	echo "wrote $ACCESS (grants ~/workspace only; edit it to grant more)"
 fi
+# The screenshot browser. It lives outside every folder the agent may be granted, and the runner's sandbox lets commands
+# read it but not write it (runner/access.ts); the screenshot tool looks for it at $BROWSER_DIR/current
+# (src/screenshot.ts). Not the user's Chrome: the sandbox can't load Chrome from /Applications, and a throwaway headless
+# build never touches their profile. Done before the runner is restarted, so it keeps serving during the download.
+BROWSER_DIR="$HOME/.local/share/pi-term/browser"
+BROWSER_CHOICE_FILE="$HOME/.config/pi-term/screenshot-browser"
+# Pinned, so a new release of the installer can't change what this does unseen (it needs Node >= 22.12; we require 24).
+BROWSER_INSTALLER="@puppeteer/browsers@3.2.7"
+
+# Downloads the current stable chrome-headless-shell (a no-op when it is already there), points `current` at it, and
+# removes older versions. Returns non-zero on any failure, leaving the previous version and `current` in place.
+install_browser() {
+	local out exe dir root rel keep old
+	mkdir -p "$BROWSER_DIR" || return 1
+	echo "downloading chrome-headless-shell (stable) into $BROWSER_DIR ..."
+	# The installer prints "<browser>@<version> <path to the binary>" last; the path is taken from it rather than built
+	# from folder names, which differ by version and by chip (mac_arm-<v>/…-mac-arm64 or mac-<v>/…-mac-x64).
+	out="$(npm_config_update_notifier=false npx --yes "$BROWSER_INSTALLER" install chrome-headless-shell@stable --path "$BROWSER_DIR")" || return 1
+	exe="${out##*$'\n'}"
+	exe="${exe#* }"
+	[ "$(basename "$exe")" = chrome-headless-shell ] && [ -x "$exe" ] || { echo "the installer gave no browser: $out" >&2; return 1; }
+	dir="$(cd "$(dirname "$exe")" && pwd -P)" || return 1
+	root="$(cd "$BROWSER_DIR" && pwd -P)" || return 1
+	rel="${dir#"$root"/}"
+	case "$rel" in chrome-headless-shell/*/*) ;; *) echo "the browser is not where expected: $dir" >&2; return 1 ;; esac
+	# A relative link, so it still points right if the home folder is renamed; to the folder, so the binary finds the
+	# files next to it.
+	ln -sfn "$rel" "$BROWSER_DIR/current" || return 1
+	keep="${rel#chrome-headless-shell/}"
+	keep="${keep%%/*}"
+	for old in "$root"/chrome-headless-shell/*; do
+		[ -e "$old" ] && [ "$(basename "$old")" != "$keep" ] && { rm -rf "$old" || return 1; }
+	done
+	echo "screenshot browser ready: $keep"
+}
+
+if [ -z "$BROWSER_CHOICE" ] && [ -s "$BROWSER_CHOICE_FILE" ]; then
+	BROWSER_CHOICE="$(cat "$BROWSER_CHOICE_FILE")"
+	case "$BROWSER_CHOICE" in yes | no) ;; *) BROWSER_CHOICE="" ;; esac
+fi
+if [ -z "$BROWSER_CHOICE" ] && [ -t 0 ]; then
+	cat <<ASK
+
+Screenshots (optional): the agent's screenshot tool needs a headless browser on this Mac to look at pages, such as your own dev server.
+This downloads Google's chrome-headless-shell (Chrome for Testing, about 105 MB) into ~/.local/share/pi-term/browser, a folder only the runner uses.
+It never opens a window, and it is not your Chrome: none of your Chrome profile, logins or history is involved.
+ASK
+	read -r -p "Install it? You can change this later with --browser or --no-browser. [y/N] " reply || reply=""
+	case "$reply" in [yY] | [yY][eE][sS]) BROWSER_CHOICE=yes ;; *) BROWSER_CHOICE=no ;; esac
+fi
+case "$BROWSER_CHOICE" in
+	"") echo "screenshot browser: not set up (no terminal to ask); to add it, run: $0 --browser" ;;
+	no)
+		echo no > "$BROWSER_CHOICE_FILE"
+		if [ -e "$BROWSER_DIR" ]; then
+			rm -rf "$BROWSER_DIR"
+			echo "removed the screenshot browser ($BROWSER_DIR)"
+		fi
+		;;
+	yes)
+		echo yes > "$BROWSER_CHOICE_FILE"
+		# A failed download must not stop the runner from being installed.
+		install_browser || echo "warning: could not install the screenshot browser; the runner is installed without it (run this again to retry)" >&2
+		;;
+esac
+
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
