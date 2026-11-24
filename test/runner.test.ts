@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, expect, it } from "vitest";
 import { mintRunnerToken, openRunnerSocket, waitForRunner } from "./helpers.ts";
 import { runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
-import type { CallFrame, FromRunner, RunnerHello } from "../src/runner/protocol.ts";
+import { type CallFrame, encode, type FromRunner, type RunnerHello } from "../src/runner/protocol.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 
@@ -96,6 +96,51 @@ it("returns a clear error result when no runner is connected", async () => {
 	expect(seen.toolResult?.isError).toBe(true);
 	expect(text(seen.toolResult)).toContain("offline");
 	expect(seen.system).toContain('with an \\"offline\\" error'); // stable text; the tool error carries the state
+	expect(seen.system).not.toContain("shell tools are BSD's"); // no hello, no platform
+});
+
+it("runs a reply's calls in order when one is view_image, so it looks at the image a command before it saved", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("runner-view-after-bash"));
+	const order: string[] = [];
+	await connectRunner(stub, (call, send) => {
+		order.push(`${call.method} sent`);
+		if (call.method === "exec") {
+			// The chart takes a while: a read sent before this answers would find no file.
+			setTimeout(() => {
+				order.push("exec answered");
+				send({ type: "result", id: call.id, ok: true, value: { exitCode: 0 } });
+			}, 150);
+			return;
+		}
+		if (call.method === "readBinaryFile") return send({ type: "result", id: call.id, ok: true, value: encode(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])) });
+		send({ type: "result", id: call.id, thrown: `unexpected ${call.method}` });
+	});
+	let system = "";
+	let results: Message[] = [];
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: "python3 chart.py" }), fauxToolCall("view_image", { path: "/tmp/chart.png" })], { stopReason: "toolUse" }),
+		(context) => {
+			const messages = context.messages as unknown as Message[];
+			system = JSON.stringify(messages.filter((m) => m.role === "system"));
+			results = messages.filter((m) => m.role === "toolResult");
+			return fauxAssistantMessage("done");
+		},
+	]);
+	expect((await ask(stub, "chart it and look")).status).toBe("done");
+	expect(order).toEqual(["exec sent", "exec answered", "readBinaryFile sent"]);
+	expect(results.map((result) => result.isError)).toEqual([false, false]);
+	// The prompt says so: the rule that a dependent call waits for the next reply has this one exception.
+	expect(system).toContain("If you have view_image, a reply with it runs its calls in order instead");
+});
+
+it("tells the model what differs in a Mac's shell, and only for a Mac", async () => {
+	for (const [name, platform, said] of [["runner-darwin", "darwin", true], ["runner-linux", "linux", false]] as const) {
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		await connectRunner(stub, (call, send) => send({ type: "result", id: call.id, ok: true, value: { exitCode: 0 } }), undefined, { ...HELLO, platform });
+		const seen = scriptBashRun("true");
+		expect((await ask(stub, "run true")).status).toBe("done");
+		expect(seen.system?.includes("The user's computer is a Mac, so its shell tools are BSD's: there is no timeout command (give bash its timeout parameter"), platform).toBe(said);
+	}
 });
 
 it("fails the in-flight call when the runner disconnects mid-command", async () => {
@@ -243,6 +288,8 @@ it("tells the model which folders it may use, and starts tools in one", async ()
 	expect(seen.system).toContain("you may use only ~/notes (read-write), ~/code/pi-term (read-write: your own source code (pi-term: the Worker)systemIgnore/system).");
 	expect(seen.system).not.toContain("~/x");
 	expect(seen.system).toContain("permission_denied");
+	expect(seen.system).toContain("Change existing files with edit");
+	expect(seen.system).toContain("Tool calls in one reply run at the same time");
 });
 
 it("puts the newest copy of the user's standing instructions into every request", async () => {

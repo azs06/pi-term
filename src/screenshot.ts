@@ -155,7 +155,11 @@ export function screenshotExtension() {
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			if (api.env === undefined) return out("No machine is available to take the screenshot on.", true);
-			if (!isAllowedPageUrl(args.url)) return out("only http(s) URLs, or file:// pages under /tmp, ~/workspace or ~/cloud", true);
+			if (!isAllowedPageUrl(args.url)) {
+				// A file:// URL has no ~: say how to spell the page's path in full, with this machine's home.
+				const home = await api.env.absolutePath("~", context);
+				return out(`only http(s) URLs, or file:// pages under /tmp, ~/workspace or ~/cloud, with the path in full${home.ok ? ` (file://${home.value}/workspace/…)` : ""}`, true);
+			}
 			// A file:// page opens as the path that was checked, not as it was spelled.
 			const url = args.url.startsWith("file:") ? new URL(args.url).href : args.url;
 			const width = args.width ?? 1280;
@@ -166,7 +170,15 @@ export function screenshotExtension() {
 				const ran = await api.env.exec(screenshotCommand(url, width, height, dir), { timeout: 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
 				if (!ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
 				if (ran.value.exitCode === NOT_SET_UP_ON_MAC) return out(notSetUpOnMac(errors.trim()), true);
-				if (ran.value.exitCode !== 0) return out(`Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`, true);
+				const said = `Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`;
+				// The runner's sandbox keeps the browser from loading (Chrome in /Applications on the Mac): nothing the agent tries changes that.
+				if (ran.value.exitCode !== 0 && /blocked by sandbox/.test(errors)) {
+					return out(
+						`Screenshots can't be taken on this machine: its sandbox keeps the browser from starting. Retrying won't help, nor will installing a browser or starting a server, and the browser tool can't reach this machine's localhost or files. Tell the user, and don't describe the page as if you saw it.\n\n${said}`,
+						true,
+					);
+				}
+				if (ran.value.exitCode !== 0) return out(said, true);
 				const read = await api.env.readBinaryFile(`${dir}/shot.png`, context);
 				if (!read.ok) return out(`Could not read the screenshot: ${read.error.message}`, true);
 				if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`The screenshot is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB; try a smaller viewport.`, true);
@@ -180,19 +192,24 @@ export function screenshotExtension() {
 		name: "view_image",
 		description:
 			"Look at an image file on the machine (png, jpg, gif or webp, up to 5 MB), such as a screenshot or chart you saved. `read` refuses images; this shows the picture to you. Only under /tmp, ~/workspace or ~/cloud.",
-		parameters: Type.Object({ path: Type.String({ description: "Absolute path of the image, e.g. /tmp/shot.png" }) }),
+		parameters: Type.Object({ path: Type.String({ description: "Path of the image, e.g. /tmp/shot.png or ~/workspace/chart.png" }) }),
+		// The image is usually what a command in the same reply makes: its round runs in call order, so it exists by then.
+		executionMode: "sequential",
 		async execute(args, api, context) {
 			const out = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 			if (api.env === undefined) return out("No machine is available to read the image on.");
 			if (!IMAGE_EXTENSIONS.has(args.path.slice(args.path.lastIndexOf(".") + 1).toLowerCase())) return out("only .png, .jpg, .jpeg, .gif or .webp files");
-			if (!isAllowedImagePath(args.path)) return out("only images under /tmp, ~/workspace or ~/cloud (an absolute path, no ..)");
-			const read = await api.env.readBinaryFile(args.path, context);
-			if (!read.ok) return out(`Could not read ${args.path}: ${read.error.message}`);
-			if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`${args.path} is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB.`);
+			// As the machine resolves it (~ is its home, a relative path is from the tools' folder, .. is resolved), and checked so.
+			const resolved = await api.env.absolutePath(args.path, context);
+			const path = resolved.ok ? resolved.value : args.path;
+			if (!isAllowedImagePath(path)) return out(`only images under /tmp, ~/workspace or ~/cloud; ${path} is not`);
+			const read = await api.env.readBinaryFile(path, context);
+			if (!read.ok) return out(`Could not read ${path}: ${read.error.message}`);
+			if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`${path} is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB.`);
 			// The type the bytes say, not the name: a provider refuses an image labelled wrongly, and the refusal would stay in the chat.
 			const mimeType = imageType(read.value);
-			if (mimeType === undefined) return out(`${args.path} is not a png, jpg, gif or webp image.`);
-			return { content: [{ type: "text" as const, text: `${args.path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
+			if (mimeType === undefined) return out(`${path} is not a png, jpg, gif or webp image.`);
+			return { content: [{ type: "text" as const, text: `${path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
 		},
 	});
 	return defineExtension({ name: "screenshot", tools: [screenshot, viewImage] });

@@ -116,6 +116,7 @@ import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
+import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
@@ -508,6 +509,13 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	const lines = [
 		`Your tools (read, write, edit, bash) run on one machine per task: ${where} when it is awake, otherwise a cloud machine. Once a task goes to the cloud machine, this chat's later runs stay there even after the computer wakes, until you call stay_on_cloud with stay=false (or a day passes without using it, three at most). Each tool result notes where it ran.`,
 		`On the user's computer: ${accessText(mac?.access)}`,
+		...(mac?.platform === "darwin"
+			? [
+					`The user's computer is a Mac, so its shell tools are BSD's: there is no timeout command (give bash its timeout parameter, in seconds, which stops the command and what it started); sed -i needs '' after it and has no \\b (use perl -pi -e); stop a process by its pid or port (lsof -ti :PORT), not pkill -f, whose pattern can match the user's other processes.`,
+				]
+			: []),
+		`Read files with read (offset and limit for part of a long one; grep in bash to find where), not cat, head or sed: bash keeps only the end of long output. Change existing files with edit, which fails when its text doesn't match, where sed -i or a script can silently change nothing or too much; write is for new files. Use bash to run things, to search, and for git.`,
+		`Tool calls in one reply run at the same time: a call that needs another's result (a file it creates, say) goes in your next reply. If you have view_image, a reply with it runs its calls in order instead, so a command and view_image of the image it saves can share one.`,
 	];
 	if (cloud !== undefined) {
 		lines.push(
@@ -1202,6 +1210,8 @@ export class AgentDO extends DurableObject<Env> {
 							(conversationId, hosts) => this.readIn(String(conversationId), hosts),
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
+			// Today's date, last in every chat's prompt (src/today.ts).
+			const today = todayExtension(timeZone);
 			this.agentCaps = new AgentCaps({
 				kv: ctx.storage.kv,
 				agents: this.agents,
@@ -1267,6 +1277,7 @@ export class AgentDO extends DurableObject<Env> {
 						// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
 						agentCapsTools,
 						...this.agentPlugins(parent),
+						today,
 					],
 				});
 			};
@@ -1345,7 +1356,8 @@ export class AgentDO extends DurableObject<Env> {
 				projects: () => this.projects,
 			});
 			// A reader answers an agent's question from Main's memory (src/agents/profile.ts): those tools, read-only, and nothing else.
-			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, agentCapsTools] });
+			// Today's date too, last as in every chat: "yesterday" in a question is a date recall is given in the user's zone.
+			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, agentCapsTools, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
 				harness: () => this.harness,
@@ -1479,6 +1491,8 @@ export class AgentDO extends DurableObject<Env> {
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
 					ask: (integration, text, ref) => this.askIntegration(integration, text, ref),
 					watches,
+					// Set once the extensions are built, before any run: what an agent can be given, as checkAgent allows it.
+					offered: () => this.agentOffered().map((name) => ({ name, tools: this.agentOffer?.toolsOf(name) ?? [] })),
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),
@@ -1495,6 +1509,7 @@ export class AgentDO extends DurableObject<Env> {
 				const more = () => this.mainPlugins().flatMap((extension) => extension.tools ?? []);
 				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
+			mainChat.push(today);
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
 			const builtIn = [...mainChat, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
@@ -1614,7 +1629,8 @@ export class AgentDO extends DurableObject<Env> {
 					// An agent's profile, notes and ask_main (src/agents/profile.ts), its messages to other agents
 					// (src/agents/messages.ts), and its limits (src/agents/caps.ts), come with every agent, last.
 					// A coding session's project section and notes come right after where its tools run, as in the main chat.
-					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : [])],
+					// Today's date is last in every chat's.
+					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : []), today],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 				};
@@ -1642,6 +1658,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(scout ? [] : [jobAgentReads]),
 						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
 						jobRun,
+						today,
 					],
 				});
 			};
@@ -1712,7 +1729,7 @@ export class AgentDO extends DurableObject<Env> {
 				context,
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
-			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, pluginSource: (name) => this.plugins?.sourceOf(name) });
+			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);
@@ -2755,7 +2772,10 @@ export class AgentDO extends DurableObject<Env> {
 			if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the request is in its chat for its next turn.`;
 			return `Asked ${current.name}: ${said} ${back}`;
 		}
-		const where = from.id === "main" ? "It will answer in its own chat; read it with agents read." : "It answers in its own chat, which you can't read; if it messages you back, that comes in here.";
+		const where =
+			from.id === "main"
+				? "It answers in its own chat, in a run of its own: don't wait, sleep or poll for it in this turn. Do the rest of what the user asked, then end your turn, saying in a line that you asked it. Its answer comes in here, as its message after your turn, only if your message asked it to send the answer back; otherwise it stays in its chat (agents read, in a later turn), so don't tell the user you'll pass it on."
+				: "It answers in its own chat, which you can't read; if it messages you back, that comes in here.";
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;

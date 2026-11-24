@@ -24,7 +24,7 @@ function text(value: string, isError = false) {
 export function remindersExtension(reminders: () => Reminders, timeZone: string, now: () => number = Date.now, chatOf: ChatOf = mainChatOnly) {
 	const remind = defineTool({
 		name: "remind",
-		description: `One-off reminders: at the time, the text appears in this chat and on the user's phone as a notification. No model runs then, so it is free and needs no confirmation; set one whenever the user asks to be reminded of something once. Times are local (${timeZone}). For anything that needs checking or thinking when it fires, or repeats, use schedule instead.`,
+		description: `One-off reminders: at the time, the text appears in this chat and on the user's phone as a notification. No model runs then, so it is free and needs no confirmation; set one whenever the user asks to be reminded of something once. list shows the pending ones: check it before saying you have no record of a date they may have set a reminder for. Times are local (${timeZone}). For anything that needs checking or thinking when it fires, or repeats, use schedule instead.`,
 		parameters: Parameters,
 		async execute(args, api) {
 			const chat = chatOf(api.conversationId);

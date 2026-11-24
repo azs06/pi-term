@@ -118,12 +118,19 @@ whether this chat already found it: the view, then recall. If it did,
 answer from that, and say when it was found. Look again only when the
 user asks you to, or when it may well have changed since: it was found
 more than a week ago, or it changes by the hour (prices on a live
-market, news, a service's status).`;
+market, news, a service's status).
+
+Reminders, scheduled jobs and the user's notes (in the workspace) are
+kept outside the chat. When the user asks about a date, deadline, plan
+or other fact of theirs the view doesn't show, look there (remind list,
+schedule list, a search of the notes) before saying you have no record
+of it. When the notes hold more than one candidate, search all of
+them for which is current (dates, a later note) before answering.`;
 
 export const ZOOM_DESCRIPTION = "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
-export const DATE_DESCRIPTION = "The date and time of message id.";
+export const DATE_DESCRIPTION = "The date and time of message id, to the millisecond, in the user's time zone with its offset; recall's since or until takes it as it is.";
 export const RECALL_DESCRIPTION =
-	"Find earlier messages of this chat by their exact words (case ignored), newest first: each as id+1|kind date: the text around the match. All words must appear; \"quoted words\" match as a phrase. Narrow by kind (user, talk, tool, echo, note) and dates (UTC); without words, it lists by kind or dates. The run underway is not searched: you already have it.";
+	"Find earlier messages of this chat by their exact words (case ignored), newest first: each as id+1|kind date: the text around the match. All words must appear; \"quoted words\" match as a phrase. Narrow by kind (user, talk, tool, echo, note) and dates; every date is in the user's time zone, as today's date is given; without words, it lists by kind or dates. The run underway is not searched: you already have it.";
 
 /**
  * The compactor's first message for one node (spec §4.2): the context, the scale line, and the step, with the stretch

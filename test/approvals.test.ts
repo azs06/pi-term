@@ -595,6 +595,8 @@ describe("waiting for the user", () => {
 	it("blocks the call when the user denies it, and tells the agent", async () => {
 		await run("deny", false);
 		expect(text()).toContain("The user denied this (push code)");
+		// A command chained before the push (a commit) is held with it: the agent isn't left thinking it ran.
+		expect(text()).toContain("Nothing in this call ran, not even a command's steps before the one that asked.");
 		expect(await lend("deny", "write")).toMatchObject({ status: 403 });
 		expect(await lend("deny", "read")).toMatchObject({ status: 503 });
 	});

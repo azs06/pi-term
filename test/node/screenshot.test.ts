@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
@@ -13,15 +14,21 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
 
 function machine(exitCode: number, output = "", bytes: Uint8Array = PNG) {
 	const commands: string[] = [];
+	const read: string[] = [];
 	const env = {
+		// As the runner resolves a path: ~ is its home, a relative path is from the workspace, .. is resolved.
+		absolutePath: async (path: string) => ok(resolve("/Users/soikat/workspace", path.replace(/^~(?=\/|$)/, "/Users/soikat"))),
 		exec: async (command: string, options: { onOutput?: (text: string) => void }) => {
 			commands.push(command);
 			if (commands.length === 1) options.onOutput?.(output);
 			return ok({ exitCode: commands.length === 1 ? exitCode : 0 });
 		},
-		readBinaryFile: async () => ok(bytes),
+		readBinaryFile: async (path: string) => {
+			read.push(path);
+			return ok(bytes);
+		},
 	};
-	return { env, commands };
+	return { env, commands, read };
 }
 
 const tool = () => (screenshotExtension() as any).tools[0];
@@ -41,11 +48,18 @@ describe("the screenshot tool", () => {
 	it("says why it failed, and refuses what it can't do", async () => {
 		expect((await run({ url: "http://localhost/" })).content[0].text).toContain("No machine");
 		expect((await run({ url: "file:///etc/passwd" }, machine(0).env)).content[0].text).toContain("only http(s) URLs");
+		// A file:// URL can't say ~: the refusal spells this machine's home out.
+		expect((await run({ url: "file://~/workspace/site/index.html" }, machine(0).env)).content[0].text).toContain("with the path in full (file:///Users/soikat/workspace/…)");
 		const refused = machine(5, "could not open http://localhost:5999/: net::ERR_CONNECTION_REFUSED");
 		const failed = await run({ url: "http://localhost:5999/" }, refused.env);
 		expect(failed.isError).toBe(true);
 		expect(failed.content[0].text).toContain("ERR_CONNECTION_REFUSED");
 		expect(refused.commands[1]).toMatch(/^rm -rf /);
+		// Blocked by the machine's sandbox: said plainly that it can't work there, with the browser's own words after it.
+		const blocked = await run({ url: "http://localhost/" }, machine(5, "the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)").env);
+		expect(blocked.content[0].text).toMatch(/^Screenshots can't be taken on this machine: .*Retrying won't help/);
+		expect(blocked.content[0].text).toContain("Could not take the screenshot (exit 5): the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)");
+		expect(failed.content[0].text).not.toContain("can't be taken");
 		const huge = await run({ url: "http://localhost/" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env);
 		expect(huge.content[0].text).toContain("smaller viewport");
 	});
@@ -204,6 +218,21 @@ describe("the view_image tool", () => {
 		expect((await view({ path: "/tmp/c.png" }, machine(0, "", jpeg).env)).content[1].mimeType).toBe("image/jpeg");
 		expect(imageType(new Uint8Array([...Buffer.from("RIFF"), 1, 2, 3, 4, ...Buffer.from("WEBPVP8 ")]))).toBe("image/webp");
 		expect(imageType(Buffer.from("GIF89a"))).toBe("image/gif");
+	});
+
+	it("runs after the calls before it in the same reply, so an image a command there makes exists by then", () => {
+		expect((screenshotExtension() as any).tools[1].executionMode).toBe("sequential");
+	});
+
+	it("takes ~ and relative paths as the machine resolves them, and checks what they resolve to", async () => {
+		const home = machine(0);
+		expect((await view({ path: "~/workspace/chart.png" }, home.env)).content[0].text).toBe("/Users/soikat/workspace/chart.png:");
+		expect((await view({ path: "sales/chart.png" }, home.env)).content[0].text).toBe("/Users/soikat/workspace/sales/chart.png:");
+		expect(home.read).toEqual(["/Users/soikat/workspace/chart.png", "/Users/soikat/workspace/sales/chart.png"]);
+		const out = machine(0);
+		expect((await view({ path: "~/.ssh/key.png" }, out.env)).content[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/soikat/.ssh/key.png is not");
+		expect((await view({ path: "/tmp/../etc/x.png" }, out.env)).isError).toBe(true);
+		expect(out.read).toEqual([]);
 	});
 
 	it("refuses other paths, other file types, big files and a missing machine", async () => {

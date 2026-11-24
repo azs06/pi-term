@@ -371,8 +371,9 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	let extensions = current?.extensions;
 	if (given("extensions") || current === undefined) {
 		const names = list(input.extensions ?? fail("choose the agent's tools (extensions)"), "extensions");
+		const known = agentExtensionNames(choices.plugins);
 		for (const each of names) {
-			if (!agentExtensionNames(choices.plugins).includes(each)) fail(`unknown extension ${each}`);
+			if (!known.includes(each)) fail(`unknown extension ${each}: an agent can have only ${known.filter((name) => choices.extensions.has(name)).join(", ")}`);
 			if (!choices.extensions.has(each)) fail(`${each} isn't set up on this deployment`);
 		}
 		const problem = scoutProblem(names, choices.plugins);

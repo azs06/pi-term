@@ -25,6 +25,17 @@ describe("schedule times", () => {
 		expect(new Date(zonedTime(2026, 10, 30, 9, 0, NEW_YORK)).toISOString()).toBe("2026-10-30T13:00:00.000Z");
 		// 02:30 on 2026-03-08 doesn't exist there: it lands just after the gap.
 		expect(new Date(zonedTime(2026, 3, 8, 2, 30, NEW_YORK)).getUTCHours()).toBe(7);
+		// 01:30 on 2026-11-01 comes twice there: the first, still on summer time.
+		expect(new Date(zonedTime(2026, 11, 1, 1, 30, NEW_YORK)).toISOString()).toBe("2026-11-01T05:30:00.000Z");
+	});
+
+	it("starts a day at its first moment where midnight repeats or is skipped", () => {
+		// Amman went back from 01:00 to 00:00 on 2021-10-29: that midnight came at 21:00Z, and again at 22:00Z.
+		expect(new Date(zonedTime(2021, 10, 29, 0, 0, "Asia/Amman")).toISOString()).toBe("2021-10-28T21:00:00.000Z");
+		expect(new Date(nextMidnight(Date.UTC(2021, 9, 28, 12), "Asia/Amman")).toISOString()).toBe("2021-10-28T21:00:00.000Z");
+		// Beirut went forward from 00:00 to 01:00 on 2026-03-29: the day began at 01:00, 22:00Z.
+		expect(new Date(zonedTime(2026, 3, 29, 0, 0, "Asia/Beirut")).toISOString()).toBe("2026-03-28T22:00:00.000Z");
+		expect(localDay(Date.UTC(2026, 2, 28, 22), "Asia/Beirut")).toBe("2026-03-29");
 	});
 
 	it("names the zone's day, time, and next midnight", () => {
