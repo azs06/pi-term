@@ -449,7 +449,7 @@ function machineExtension(
 	keepsCloud: () => boolean,
 	/** A machine tool's call ran there: where this conversation's tools last ran. */
 	ran: (conversationId: ConversationId, runnerId: string) => void,
-	stayOnCloud: (conversationId: ConversationId, stay: boolean) => { text: string; isError?: boolean },
+	stayOnCloud: (conversationId: ConversationId, stay: boolean) => Promise<{ text: string; isError?: boolean }>,
 	changedOnCloud: () => void,
 	/** The cloud machine's mark after a failed wake, for the prompt. */
 	unavailable: () => { at: number; reason: string } | undefined,
@@ -459,11 +459,11 @@ function machineExtension(
 	const stay = defineTool({
 		name: "stay_on_cloud",
 		description:
-			"Whether this chat's later runs use the cloud machine even when the user's computer is awake. A chat whose work went to the cloud machine stays there: set stay=false only when the user asks to continue on their computer, never because the work looks done; set stay=true to go back to work left on the cloud machine. Takes effect from the next run: a run changes machines midway only when its machine goes offline.",
+			"Whether this chat's later runs use the cloud machine even when the user's computer is awake. A chat whose work went to the cloud machine stays there: set stay=false only when the user asks to continue on their computer, never because the work looks done; set stay=true to go back to work left on the cloud machine, which takes effect from your next tool call.",
 		parameters: Type.Object({ stay: Type.Boolean({ description: "true: later runs use the cloud machine; false: the user's computer when it is awake" }) }),
 		replay: "safe",
 		async execute(args, api) {
-			const { text, isError } = stayOnCloud(api.conversationId, args.stay);
+			const { text, isError } = await stayOnCloud(api.conversationId, args.stay);
 			return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 		},
 	});
@@ -542,7 +542,8 @@ function accessText(access: RunnerHello["access"]): string {
  * The machine a run's tools use and the run (its first input) it was chosen for. For the cloud machine: `up`, it came
  * up for this run (a later loss is a crash); `restarted`, the run has had its one restart after a crash; `tried`, when
  * its latest start began. One start a run: a start that fails is not tried again (the machine is marked unavailable),
- * a crash is restarted once.
+ * a crash is restarted once. `rechoose`: the run's next call chooses its machine again (stay_on_cloud stay=true while
+ * the run was on the Mac); until then the pin still says where its tools last ran.
  */
 type Pin = {
 	readonly runnerId: string;
@@ -550,6 +551,7 @@ type Pin = {
 	readonly up?: boolean;
 	readonly restarted?: boolean;
 	readonly tried?: number;
+	readonly rechoose?: true;
 };
 
 /** How a start of the cloud machine ended; `reason` is what the agent is told (no secrets). */
@@ -1716,11 +1718,11 @@ export class AgentDO extends DurableObject<Env> {
 							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
 						}, async (resolved) => {
 							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started
-							// it), or the Mac went away and the run chooses again.
+							// it), or the Mac went away or stay_on_cloud asked for the cloud machine, and the run chooses again.
 							this.leaveCloud(conversationId);
 							if (await this.leaveMac(conversationId)) return true;
 							const pin = ctx.storage.kv.get<Pin>(pinKey(conversationId));
-							return pin !== undefined && resolved instanceof RemoteExecutionEnv && pin.runnerId !== resolved.runnerId;
+							return pin !== undefined && resolved instanceof RemoteExecutionEnv && (pin.rechoose === true || pin.runnerId !== resolved.runnerId);
 						});
 					},
 				},
@@ -3892,7 +3894,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.leaveCloud(conversationId);
 		await this.leaveMac(conversationId, run);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		if (pin !== undefined && pin.run === run) {
+		if (pin !== undefined && pin.run === run && pin.rechoose !== true) {
 			if (pin.runnerId === CLOUD_RUNNER) {
 				void this.cloud?.touch().catch(() => {});
 				// The chat's own task, or its owner's for a helper (docs/threads.md §18.3).
@@ -4012,7 +4014,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async machineOf(conversationId: ConversationId): Promise<string> {
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) {
+		if (pin !== undefined && pin.run === (await this.currentRun(conversationId)) && pin.rechoose !== true) {
 			if (this.cloudUnavailable() !== undefined && pin.runnerId === CLOUD_RUNNER && this.link(DEFAULT_RUNNER)?.alive) return DEFAULT_RUNNER;
 			// The Mac went away: the run's next call moves to the cloud machine (leaveMac).
 			if (pin.runnerId === DEFAULT_RUNNER && this.link(DEFAULT_RUNNER)?.alive !== true && this.wouldUseCloud(conversationId)) return CLOUD_RUNNER;
@@ -4157,7 +4159,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/** The agent's stay_on_cloud: keep (or stop keeping) the chat's later runs on the cloud machine. */
-	private stayOnCloud(conversationId: ConversationId, stay: boolean): { text: string; isError?: boolean } {
+	private async stayOnCloud(conversationId: ConversationId, stay: boolean): Promise<{ text: string; isError?: boolean }> {
 		// Each chat's own task (docs/threads.md §18.3, docs/coding-sessions.md §3); a helper follows the chat it works for.
 		const key = this.taskKeyOf(conversationId);
 		if (key === undefined || this.machineOwner(conversationId) !== conversationId) {
@@ -4171,11 +4173,20 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		if (!this.keepsWorkspace) return { text: "The cloud machine keeps nothing between starts here, so there is no work to go back to.", isError: true };
-		this.ctx.storage.kv.put(key, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
-		this.ctx.storage.kv.put(machineMoveKey(conversationId), { to: CLOUD_RUNNER, why: "stay_on_cloud was called with stay=true" } satisfies MachineMove);
+		const kv = this.ctx.storage.kv;
+		kv.put(key, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
 		const mark = this.cloudUnavailable();
 		if (mark !== undefined) return { text: `Noted, but the cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Until then, tools use the user's computer.` };
-		return { text: "From the next run, tools use the cloud machine, even when the user's computer is awake." };
+		// At once: a run on the Mac chooses again at its next call (DeferredExecutionEnv's `moved`); one that has used no
+		// machine yet chooses then anyway.
+		const pin = kv.get<Pin>(pinKey(conversationId));
+		const current = pin !== undefined && pin.run === (await this.currentRun(conversationId));
+		if (current && pin.runnerId === CLOUD_RUNNER && pin.rechoose !== true) return { text: "This chat's tools already use the cloud machine, and its later runs stay there." };
+		if (current && pin.runnerId === DEFAULT_RUNNER) kv.put(pinKey(conversationId), { ...pin, rechoose: true } satisfies Pin);
+		kv.put(machineMoveKey(conversationId), { to: CLOUD_RUNNER, why: "stay_on_cloud was called with stay=true" } satisfies MachineMove);
+		return {
+			text: `From your next tool call, this chat's tools use the cloud machine (started if needed, about a minute), and its later runs stay there, even while the user's computer is awake. What was made on the computer outside ~/${WORKSPACE_FOLDER} is not there.`,
+		};
 	}
 
 	/** The machine the app's file views read: the cloud machine while the chat's work is there, else the Mac first. */
@@ -4843,7 +4854,7 @@ export class AgentDO extends DurableObject<Env> {
 			);
 		} else if (failed !== undefined) lines.push(`Its last start failed (${when(failed.at)}): ${failed.reason}.`);
 		const pin = kv.get<Pin>(pinKey(conversationId));
-		if (pin !== undefined && pin.run === (await this.currentRun(conversationId))) {
+		if (pin !== undefined && pin.run === (await this.currentRun(conversationId)) && pin.rechoose !== true) {
 			const moving = pin.runnerId === DEFAULT_RUNNER && !macOnline && this.wouldUseCloud(conversationId);
 			lines.push(
 				pin.runnerId === CLOUD_RUNNER

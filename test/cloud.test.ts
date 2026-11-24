@@ -1447,3 +1447,29 @@ it("a late approval of a call asked on the Mac runs that call there once, and th
 	expect(text(next[0])).toContain("This chat's tools now run on the cloud machine, not the user's computer: this chat's work is on the cloud machine.");
 	expect(back.calls).toHaveLength(1);
 });
+
+it("stay_on_cloud stay=true takes effect at the next tool call: a run on the Mac moves there midway, and says why", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-stay-true-now"));
+	const mac = await runner(stub, MAC);
+	const results = script([bash("on the mac"), { name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, bash("on the cloud")]);
+	const submitted = submit(stub, "back to the cloud work, now");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(mac.calls.map((call) => call.args[0])).toEqual(["on the mac"]);
+	expect(cloud.calls.map((call) => call.args[0])).toEqual(["on the cloud"]);
+	expect(text(results[1])).toContain("From your next tool call, this chat's tools use the cloud machine");
+	expect(text(results[2])).toContain("This chat's tools now run on the cloud machine, not the user's computer: stay_on_cloud was called with stay=true.");
+	expect(text(results[2])).toContain("Ran on the cloud machine.");
+});
+
+it("stay_on_cloud stay=true before any tool call: the run's first machine call goes to the cloud machine", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-stay-true-first"));
+	const mac = await runner(stub, MAC);
+	const results = script([{ name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, bash("on the cloud")]);
+	const submitted = submit(stub, "back to the cloud work");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(cloud.calls.map((call) => call.args[0])).toEqual(["on the cloud"]);
+	expect(mac.calls).toHaveLength(0);
+	expect(text(results[1])).toContain("Ran on the cloud machine.");
+});
