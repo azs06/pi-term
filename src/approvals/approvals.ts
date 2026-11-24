@@ -5,7 +5,7 @@ import { type ConversationId, defineExtension, hook, section, ToolTask } from "@
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
 import type { CardLead, PluginCall } from "../plugins/types.ts";
-import { gitPushes, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
+import { gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code to a remote
@@ -327,7 +327,11 @@ export function outwardCall(
 		return { what: "Change where git pushes", detail: `${call.name} ${args.path}` };
 	}
 	if (call.name === "bash" && typeof args.command === "string") {
-		const matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(args.command as string)).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
+		const command = args.command;
+		let matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(command)).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
+		// A line that only reads or prints the words (a note about a push, a search for one) isn't a push to ask about.
+		// Read only once the pattern asked, so everyday commands aren't read twice.
+		if (matched.some(([, what]) => what === "Push code") && onlyMentionsPush(command)) matched = matched.filter(([, what]) => what !== "Push code");
 		if (matched.length > 0) {
 			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
 			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};

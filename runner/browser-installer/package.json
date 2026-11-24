@@ -1,0 +1,9 @@
+{
+	"name": "pi-term-browser-installer",
+	"private": true,
+	"description": "The installer runner/install.sh uses for the screenshot browser: installed from package-lock.json with npm ci --ignore-scripts into a temporary folder, so every dependency is the one locked here.",
+	"license": "ISC",
+	"dependencies": {
+		"@puppeteer/browsers": "3.2.7"
+	}
+}
