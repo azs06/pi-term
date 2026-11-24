@@ -53,7 +53,7 @@ export function webExtension(web: WebAccess) {
 	const webSearch = defineTool({
 		name: "web_search",
 		description:
-			"Search the web. Returns titles, URLs, and short descriptions; read a promising result with web_fetch. A description can be old or partial: open the page before giving a figure, date, price or version from it, and when results disagree, open them and go by the most recently dated, saying what date your answer is as of. Use it for anything current or that you are unsure of, and that this chat hasn't already found: what earlier research found is answered from, saying when it was found.",
+			"Search the web. Returns titles, URLs, and short descriptions; read a promising result with web_fetch. A description can be old or partial: open the page before giving a figure, date, price or version from it, and when results disagree, open them and go by the date each figure applies to (not when the page was posted) and the source's authority (the official one over a page quoting it), saying what date your answer is as of. Use it for anything current or that you are unsure of, and that this chat hasn't already found: what earlier research found is answered from, saying when it was found.",
 		parameters: SearchParameters,
 		replay: "safe",
 		async execute(args, _api, context) {
