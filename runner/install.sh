@@ -6,7 +6,7 @@
 # ~/.local/share/pi-term/browser. The first run asks; the answer is kept in ~/.config/pi-term/screenshot-browser and
 # not asked again. With "yes", every re-run installs the build pinned below if it isn't there and working, and removes
 # other versions.
-#   --browser       install or update it, and remember that
+#   --browser       install it (the build pinned below), and remember that
 #   --no-browser    remove it, and remember that
 #   PI_TERM_BROWSER=yes|no does the same as the flags (a flag wins). With no terminal to ask (a script, CI) and no
 #   answer kept, the browser is skipped and not remembered, so a later run in a terminal still asks.

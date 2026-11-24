@@ -233,11 +233,15 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 		const dir = mkdtempSync(`${tmpdir()}/pi-term-screenshot-test-`);
 		try {
 			// On a Mac the command runs only the runner's browser: here, one in a throwaway home that hands over to this one.
-			const current = `${dir}/home/${RUNNER_BROWSER_DIR}/current`;
-			mkdirSync(current, { recursive: true });
-			writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' "$@"\n`, { mode: 0o755 });
+			let env = process.env;
+			if (process.platform === "darwin") {
+				const current = `${dir}/home/${RUNNER_BROWSER_DIR}/current`;
+				mkdirSync(current, { recursive: true });
+				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' "$@"\n`, { mode: 0o755 });
+				env = { ...process.env, HOME: `${dir}/home` };
+			}
 			// Async: the page's server runs in this process, so the shell must not block it.
-			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, `${dir}/shot`)], { env: { ...process.env, HOME: `${dir}/home` } });
+			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, `${dir}/shot`)], { env });
 			// What the script said on its way out, so a failure names its reason (no browser port, no connection) and not just a code.
 			let said = "";
 			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));

@@ -198,6 +198,30 @@ describe("policy", () => {
 			expect(grant()).toBeUndefined();
 		});
 
+		// The policy as it loads, in a child whose home is `home` (~ expands as the module loads): on every system, unlike the
+		// sandbox tests below.
+		const toolPaths = (): string[] => {
+			const script = `
+				const { policyFrom } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
+				console.log(JSON.stringify(policyFrom('{ "folders": [] }', "/cfg/access.jsonc", process.env.HOME + "/.config/pi-term").toolPaths));`;
+			return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, HOME: home }, encoding: "utf8" }));
+		};
+
+		it("is in the policy's tool paths only when opted in and real, never what a symlink points at", async () => {
+			await installed();
+			expect(toolPaths()).not.toContain(browser);
+			await optIn();
+			expect(toolPaths()).toContain(browser);
+			const target = await elsewhere();
+			const opened = (paths: string[]) => paths.filter((path) => path === browser || path.startsWith(`${browser}/`) || path === target || path.startsWith(`${target}/`));
+			await rm(join(browser, "current"));
+			await symlink(target, join(browser, "current"));
+			expect(opened(toolPaths())).toEqual([]);
+			await rm(browser, { recursive: true });
+			await symlink(target, browser);
+			expect(opened(toolPaths())).toEqual([]);
+		});
+
 		it("is never writable, even inside a read-write grant, nor movable with a folder above it", () => {
 			const p = policy({ folders: [{ path: "~", access: "read-write" }] });
 			const share = canonical(join(homedir(), ".local/share/pi-term"));
