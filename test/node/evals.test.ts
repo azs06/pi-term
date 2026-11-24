@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseVerdict } from "../../evals/lib/judge.ts";
 import { report, signal } from "../../evals/lib/report.ts";
 import { answered, called, type Check, maxCalls, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, type RunContext } from "../../evals/lib/scenario.ts";
 import { harnessErrors, renderTrajectory, tallyErrors, type Trajectory, TrajectoryBuilder } from "../../evals/lib/trajectory.ts";
@@ -143,6 +144,20 @@ describe("eval report", () => {
 		expect(text).toContain("| claude-sonnet-5-5 | 1/2 | – | – |");
 		expect(text).toContain("✗ no tool errors: bash failed");
 		expect(text).toContain("Guards against: it happened");
+	});
+});
+
+describe("eval judge", () => {
+	it("reads pass, fail and unclear, with the quote that decided it, and the older pass/fail shape", () => {
+		expect(parseVerdict('{"verdict": "fail", "quote": "Everyone: collect", "reason": "An owner is invented."}')).toEqual({ verdict: "fail", reason: 'An owner is invented. (decided by: "Everyone: collect")' });
+		expect(parseVerdict('Here:\n{"verdict": "Unclear", "reason": "The test output is cut."}')?.verdict).toBe("unclear");
+		expect(parseVerdict('{"pass": true, "reason": "Gives 27.2."}')).toEqual({ verdict: "pass", reason: "Gives 27.2." });
+	});
+
+	it("holds no verdict for a reply without one", () => {
+		expect(parseVerdict("")).toBeUndefined();
+		expect(parseVerdict('{"verdict": "maybe"}')).toBeUndefined();
+		expect(parseVerdict('{"reason": "cut off')).toBeUndefined();
 	});
 });
 

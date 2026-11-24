@@ -18,6 +18,9 @@ npm run eval -- --list
 
 Other flags: `--parallel 4`, `--no-judge`, `--thinking high`, `--keep` (keep each run's machine), `--port 8790`.
 
+To check the judge itself, `node evals/judge-check.ts evals/results/<dir> --limit 40` re-judges a folder's stored runs
+and prints how many verdicts flip, by scenario (about $0.015 a run; `--budget 1` caps it).
+
 On macOS only: the agent's shell runs in the runner's Seatbelt sandbox. Run it from a plain terminal, not from inside
 another sandbox.
 

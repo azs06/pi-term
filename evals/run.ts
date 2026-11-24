@@ -153,7 +153,7 @@ async function main(): Promise<void> {
 					if (job.scenario.judge !== undefined && options.judge) {
 						const verdict = await judge(keys.ANTHROPIC_API_KEY ?? "", job.scenario.judge, result.trajectory, job.scenario.turns);
 						judgeCost = verdict.cost;
-						checks.push({ name: verdict.declined ? "judge (no verdict)" : "judge", pass: verdict.pass, note: verdict.reason });
+						checks.push({ name: verdict.declined || verdict.unclear ? "judge (no verdict)" : "judge", pass: verdict.pass, note: verdict.reason });
 					}
 				}
 				result.cleanup();

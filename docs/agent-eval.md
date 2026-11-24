@@ -143,6 +143,31 @@ Still wrong after the fixes:
 - **A two-place edit** (Sonnet 3/8): still a python rewrite.
 - **Meeting summary** (Sonnet 6/8, Flash 5/8): "Everyone" given as the owner of an action item that has none.
 
+## The judge
+
+Checked 2026-11-24 for $3.43: how far the verdicts of the judge (Claude Opus 5.5) can be trusted.
+
+- **It gives the same verdict twice.** 100 stored runs judged again: 1 changed (1 of 56 in the answers group).
+- **When it is wrong, it is too strict.** Of about 100 verdicts read against the whole transcript by a second
+  reader (another Claude, not a person), 6 fails looked wrong and no pass did: four from a rubric that was unclear
+  or too strict, one from evidence in the part of a tool result the judge saw cut, one a run it had passed before.
+- **It is right more often than the checks.** Judge and checks disagree on 71 of 624 runs. Where the judge failed a
+  run the checks passed, it was right in 23 of 28 read; where it passed one the checks failed, in 12 of 12 (an
+  early-bird check passed "Yes, still on sale" five times, on the word "not" elsewhere in the answer).
+- **Sonnet 5.5 as the judge** agreed with Opus on 45 of 49 runs, and with the second reader on 46 against Opus's 44,
+  at half the price. Too few runs to switch on.
+
+What changed for it: tool results are cut at 4,000 characters, not 1,500; its reply quotes the words that decided
+it, and may be "unclear", which counts as no verdict; a hedge on an answer that is still clear doesn't fail; the
+early-bird and meeting-summary rubrics say what they mean; the early-bird check catches "still on sale". On 30 of the
+runs read, the changed judge matches the second reader on 27, up from 25, with every run that should fail still
+failing. `node evals/judge-check.ts evals/results/<dir>` judges a results folder again and prints how many verdicts
+change.
+
+On the tables above, judged before these changes: with the wrong fails put right, the answers group on main is 45 of
+55 for each model, not 44, so the gain from the fixes is one run smaller per model; and Sonnet's "a failing test
+reported" after the fixes is 7 of 8, not 6.
+
 ## Also found
 
 - `view_image` refuses `~/workspace/chart.png` with "only images under /tmp, ~/workspace or ~/cloud": it wants the
@@ -153,4 +178,4 @@ Still wrong after the fixes:
 ## Next
 
 The approval pattern for a command that only mentions `git push`, and the Mac's sandbox keeping Chrome from starting:
-each is a security trade-off, waiting for a decision. The judge has not been checked against a person's verdicts.
+each is a security trade-off, waiting for a decision. The judge has been checked by a second model, not yet against a person's verdicts.
