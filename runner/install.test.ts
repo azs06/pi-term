@@ -132,17 +132,21 @@ describe("install.sh's screenshot browser", () => {
 		expect(install(["--browsers"]).code).toBe(2);
 	});
 
-	// BSD script(1) gives the script a terminal. Its input must be a pipe, not Node's socket (hence cat), and it sends EOF
-	// when that ends, so the answer waits for the question; a run that doesn't ask gets its input closed at the end.
+	// BSD script(1) gives the script a terminal. Its input must be a pipe, not Node's socket (hence cat). The answer waits
+	// for the question, and the input stays open until the run is over: script turns its end into an EOF that can reach
+	// the terminal before the answer does.
 	const asked = (answer: string) =>
 		new Promise<string>((resolve) => {
 			const child = spawn("bash", ["-c", 'cat | script -q /dev/null bash "$0"', INSTALL], { env });
 			let output = "";
+			let answered = false;
 			child.stdout.on("data", (chunk) => {
 				output += chunk;
-				if (child.stdin.writableEnded) return;
-				if (output.includes("[y/N]")) child.stdin.end(`${answer}\n`);
-				else if (output.includes("installed com.pi-term.runner")) child.stdin.end();
+				if (!answered && output.includes("[y/N]")) {
+					answered = true;
+					child.stdin.write(`${answer}\n`);
+				}
+				if (output.includes("installed com.pi-term.runner") && !child.stdin.writableEnded) child.stdin.end();
 			});
 			child.on("close", () => resolve(output));
 		});
