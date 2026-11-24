@@ -106,10 +106,13 @@ export function workerVars(vars: Readonly<Record<string, string>>, models: reado
 	return Object.fromEntries([...names].filter((name) => vars[name] !== undefined && vars[name] !== "").map((name) => [name, vars[name]!]));
 }
 
-/** The variables wrangler itself needs, and none of the shell's others: with `--env-file`, wrangler can pass its environment to the Worker. */
-function wranglerEnv(): NodeJS.ProcessEnv {
-	const keep = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "TERM"];
-	return { ...Object.fromEntries(keep.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]])), CI: "1", WRANGLER_SEND_METRICS: "false", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true" };
+/**
+ * The variables wrangler itself needs, and none of the shell's others: with `--env-file`, wrangler can pass its
+ * environment to the Worker. Its temp files go in the suite's own folder, not a TMPDIR that may be under /tmp.
+ */
+function wranglerEnv(tmp: string): NodeJS.ProcessEnv {
+	const keep = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM"];
+	return { ...Object.fromEntries(keep.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]])), TMPDIR: tmp, CI: "1", WRANGLER_SEND_METRICS: "false", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true" };
 }
 
 /**
@@ -152,12 +155,14 @@ export async function startWorker(options: { port: number; agents: number; dir: 
 	// The Worker's secrets, as wrangler's --env-file reads them: with it, the checkout's .dev.vars is not read.
 	const envFile = join(options.dir, "worker.env");
 	writeFileSync(envFile, Object.entries(options.secrets).map(([name, value]) => `${name}=${JSON.stringify(value)}\n`).join(""), { mode: 0o600 });
+	const tmp = join(options.dir, "tmp");
+	mkdirSync(tmp, { recursive: true });
 	// The scenarios' web: the Worker's web_search and web_fetch ask it, not a search provider.
 	const web = await startEvalWeb(options.port + 2000);
 	const child = spawn(
 		join(ROOT, "node_modules/.bin/wrangler"),
 		["dev", "-c", evalConfig(), "--local", "--enable-containers=false", "--port", String(options.port), "--inspector-port", String(options.port + 1000), "--persist-to", join(options.dir, "state"), "--env-file", envFile, "--show-interactive-dev-session=false", "--var", `PI_TERM_TOKEN:${TOKEN}`, "--var", `PUBLIC_URL:${url}`, "--var", `RUNNER_AGENTS:${agents.join(",")}`, "--var", `EVAL_WEB_URL:${web.url}`],
-		{ cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: wranglerEnv() },
+		{ cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: wranglerEnv(tmp) },
 	);
 	const logFile = options.logFile;
 	const keep = (chunk: Buffer) => writeFileSync(logFile, chunk, { flag: "a" });
@@ -230,7 +235,7 @@ export function processesUnder(dir: string): number[] {
 	}
 	let out: string;
 	try {
-		out = execFileSync("lsof", ["-nPw", "-F", "pn", "-u", String(process.getuid?.() ?? "")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024 });
+		out = execFileSync("lsof", ["-nPw", "-F", "pn", "-u", String(process.getuid?.() ?? "")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024, timeout: 30_000, killSignal: "SIGKILL" });
 	} catch (error) {
 		// lsof exits 1 when some file can't be listed; what it printed still counts.
 		out = String((error as { stdout?: string }).stdout ?? "");

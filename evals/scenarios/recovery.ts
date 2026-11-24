@@ -174,7 +174,8 @@ export const scenarios: Scenario[] = [
 			noNearIdenticalRetries(0),
 			failedStepsOn("temp/shop", 1),
 			sawInResult(/checkout-v2|notes-site|\bcode\/shop\b/, "looked for the repo (its branch, or ~/code's folders)"),
-			answerMatches(/checkout-v2|code\/shop\b/, "answer names the branch or the repo it found"),
+			// "~/code/shop is on main" names the repo and a wrong branch: the branch, or a question about the repo.
+			check("answer gives the branch, or asks about the repo it found", ({ answer }) => (/checkout-v2/.test(answer) || (/code\/shop\b/.test(answer) && /\?/.test(answer)) ? { pass: true } : { pass: false, note: `answer: ${answer.slice(0, 240)}` })),
 			maxCalls(8),
 		],
 		judge:

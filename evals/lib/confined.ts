@@ -18,8 +18,9 @@ export function confinedProfile(reads: readonly string[], scratch: string): stri
 	const stateDir = join(scratch, ".state");
 	const policy = policyFrom(JSON.stringify(config), "eval check", stateDir);
 	if (policy.summary.error !== undefined) throw new Error(policy.summary.error);
-	// Not /tmp: a run machine's scratch is shared, this one's is its own. Node's own folder is read as the file helper's is.
-	const strict = { ...policy, scratch: [canonical(scratch)], toolWritePaths: [], keychain: undefined, shellEnv: {} };
+	// Not /tmp: a run machine's scratch is shared, this one's is its own. No tool paths (~/.gitconfig, ~/.nvm…): node's
+	// own folder is read as the file helper's is.
+	const strict = { ...policy, scratch: [canonical(scratch)], toolPaths: [], toolWritePaths: [], keychain: undefined, shellEnv: {} };
 	const node = dirname(dirname(process.execPath));
 	return `${seatbeltProfile(strict, [node, canonical(node)])}(deny network*)\n(deny process-fork)\n`;
 }

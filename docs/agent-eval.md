@@ -192,7 +192,8 @@ with runs from here on:
 - `shell-generate-then-view`: the view must be of the chart the build wrote (or a copy a command made of it), and a
   view in the build's own step that worked now counts.
 - `recovery-screenshot-blocked`: a screenshot was tried. `recovery-stale-repo-path`: it looked for the repo (its
-  branch, or `~/code`'s folders in a result).
+  branch, or `~/code`'s folders in a result), and the answer gives the branch or asks about the repo ("~/code/shop is
+  on main" passed before).
 - `assist-scheduler-off-ambiguous`: asking which job passes only once a PR watch exists.
 - `answers-only-stale-source`: last season's 29 given without saying it is last season's fails, as in the top-scorer
   scenario.

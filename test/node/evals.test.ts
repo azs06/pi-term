@@ -21,6 +21,7 @@ const suite = mkdtempSync(join(tmpdir(), "pte-test-suite-"));
 useSuiteDir(suite);
 afterAll(() => rmSync(suite, { recursive: true, force: true }));
 const darwin = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
+const lsof = spawnSync("lsof", ["-v"]).error === undefined;
 
 /** The events of one model step, as /client streams them: the tools start before the step's message ends. */
 function step(builder: TrajectoryBuilder, text: string, calls: { id: string; name: string; args: Record<string, unknown>; result: string; isError?: boolean }[], extra: Record<string, unknown> = {}): void {
@@ -251,7 +252,7 @@ describe("eval web", () => {
 			inits.push(init);
 			return Response.json({ items: [] });
 		}) as typeof fetch)!.search!("q", 1);
-		expect(inits[0]?.redirect).toBe("error");
+		expect(inits[0]?.redirect).toBe("manual");
 		const server = createServer((_request, response) => {
 			response.writeHead(302, { location: "https://elsewhere.example/search" });
 			response.end();
@@ -259,8 +260,8 @@ describe("eval web", () => {
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		try {
 			const web = evalWeb(`http://127.0.0.1:${(server.address() as { port: number }).port}`, "e001")!;
-			await expect(web.search!("q", 1)).rejects.toThrow();
-			await expect(web.fetchPage("https://x.example")).rejects.toThrow();
+			await expect(web.search!("q", 1)).rejects.toThrow("redirected (HTTP 302)");
+			await expect(web.fetchPage("https://x.example")).rejects.toThrow("redirected (HTTP 302)");
 		} finally {
 			server.close();
 		}
@@ -547,7 +548,7 @@ describe("eval harness", () => {
 		}
 	});
 
-	it("finds a run's leftover processes by the folder they work in, though they left its process group", async () => {
+	it.runIf(lsof)("finds a run's leftover processes by the folder they work in, though they left its process group", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "pte-procs-"));
 		mkdirSync(join(dir, "home"));
 		const child = spawn("/bin/sh", ["-c", "sleep 30"], { cwd: join(dir, "home"), detached: true, stdio: "ignore" });
@@ -618,10 +619,14 @@ describe("eval checks run agent code confined", () => {
 		try {
 			writeFileSync(join(repo, "package.json"), '{ "type": "module" }');
 			writeFileSync(join(repo, "state.js"), "export const x = 1;\n");
+			const beside = realpathSync(mkdtempSync(join(tmpdir(), "pte-beside-")));
+			writeFileSync(join(beside, "secret.txt"), "not the check's");
 			const node = (code: string, timeoutMs?: number) => runNodeConfined(["--input-type=module", "-e", code], { cwd: repo, reads: [repo], ...(timeoutMs !== undefined && { timeoutMs }) });
 			expect(node(`const m = await import(${JSON.stringify(`file://${repo}/state.js`)}); console.log(m.x)`)).toMatchObject({ ok: true, stdout: "1\n" });
 			const tryIt = (code: string) => node(`try { ${code}; console.log("allowed") } catch (error) { console.log("refused", error.code ?? error.cause?.code ?? "") }`).stdout;
-			expect(tryIt(`(await import("node:fs")).readFileSync(${JSON.stringify(join(process.env.HOME ?? "/", ".zshrc"))})`)).toMatch(/^refused/);
+			expect(tryIt(`(await import("node:fs")).readFileSync(${JSON.stringify(join(beside, "secret.txt"))})`)).toMatch(/^refused EPERM/);
+			expect(tryIt(`(await import("node:fs")).readFileSync(${JSON.stringify(join(process.env.HOME ?? "/", ".gitconfig"))})`)).toMatch(/^refused/);
+			rmSync(beside, { recursive: true, force: true });
 			expect(tryIt(`(await import("node:fs")).writeFileSync(${JSON.stringify(join(repo, "planted.js"))}, "x")`)).toMatch(/^refused/);
 			expect(tryIt(`(await import("node:fs")).writeFileSync("/tmp/pte-planted-${process.pid}", "x")`)).toMatch(/^refused/);
 			expect(tryIt(`(await import("node:child_process")).execSync("true")`)).toMatch(/^refused/);

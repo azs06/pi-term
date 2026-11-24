@@ -135,8 +135,9 @@ export function evalWeb(base: string | undefined, agent: string, fetcher: typeof
 	const url = base === undefined ? undefined : httpUrl(base);
 	if (url === undefined || url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")) return undefined;
 	const ask = async (path: string, params: Record<string, string>, signal?: AbortSignal) => {
-		// Never followed: a redirect could take the agent's reading off this computer.
-		const response = await fetcher(`${url.origin}${path}?${new URLSearchParams({ agent, ...params })}`, { signal, redirect: "error" });
+		// Never followed: a redirect could take the agent's reading off this computer. (workerd has no "error".)
+		const response = await fetcher(`${url.origin}${path}?${new URLSearchParams({ agent, ...params })}`, { signal, redirect: "manual" });
+		if (response.status >= 300 && response.status < 400) throw new Error(`the eval web redirected (HTTP ${response.status}); not followed`);
 		const body = (await response.json()) as { items?: SearchResult[]; markdown?: string; error?: string };
 		if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
 		return body;
