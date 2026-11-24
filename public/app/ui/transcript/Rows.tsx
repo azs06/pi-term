@@ -254,7 +254,7 @@ function Report({ item }: { item: ReportItem }) {
 					<span className="report-meta">
 						<CardTime at={item.at} />
 						{/* Its chat, while the agent is there (transcript's followAgents). */}
-						<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined}>
+						<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined} aria-label={`Open ${item.name}'s chat`}>
 							Open chat
 							<Icon path={CHEVRON_RIGHT_ICON} size={14} />
 						</a>

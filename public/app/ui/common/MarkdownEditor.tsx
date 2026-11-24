@@ -33,10 +33,14 @@ function apply(field: HTMLTextAreaElement, { text, from, to, start, end }: Edit)
 	field.focus();
 	// Past the field's limit typing would stop: so does a button (the fallback below would let it through).
 	if (field.maxLength >= 0 && field.value.length - (to - from) + text.length > field.maxLength) return;
+	const value = field.value.slice(0, from) + text + field.value.slice(to);
 	field.setSelectionRange(from, to);
-	// insertText keeps the field's undo; where a browser refuses it, the value is set and React told as typing would.
-	if (typeof document.execCommand !== "function" || !document.execCommand("insertText", false, text)) {
-		const value = field.value.slice(0, from) + text + field.value.slice(to);
+	// insertText keeps the field's undo (delete, for an edit that only takes text away); where a browser refuses it, or
+	// it left the text other than meant, the value is set and React told as typing would.
+	if (from !== to || text !== "") {
+		if (typeof document.execCommand === "function") document.execCommand(text === "" ? "delete" : "insertText", false, text);
+	}
+	if (field.value !== value) {
 		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, value);
 		field.dispatchEvent(new Event("input", { bubbles: true }));
 	}
@@ -62,7 +66,8 @@ export function wrapEdit(value: string, from: number, to: number, mark: string, 
  * one has it already. The whole lines are selected after.
  */
 export function prefixEdit(value: string, from: number, to: number, prefix: string | "numbered"): Edit {
-	const lineStart = value.lastIndexOf("\n", from - 1) + 1;
+	// (lastIndexOf takes -1 as 0: at the start, a break there would be counted as before it.)
+	const lineStart = from === 0 ? 0 : value.lastIndexOf("\n", from - 1) + 1;
 	const nextBreak = value.indexOf("\n", to > from && value[to - 1] === "\n" ? to - 1 : to);
 	const lineEnd = nextBreak === -1 ? value.length : nextBreak;
 	const lines = value.slice(lineStart, lineEnd).split("\n");
@@ -100,7 +105,7 @@ export function linkEdit(value: string, from: number, to: number): Edit {
  */
 export function enterEdit(value: string, from: number, to: number): Edit | undefined {
 	if (from !== to) return undefined;
-	const lineStart = value.lastIndexOf("\n", from - 1) + 1;
+	const lineStart = from === 0 ? 0 : value.lastIndexOf("\n", from - 1) + 1;
 	const lineBreak = value.indexOf("\n", from);
 	const lineEnd = lineBreak === -1 ? value.length : lineBreak;
 	const line = value.slice(lineStart, lineEnd);
@@ -153,9 +158,11 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & {
 	ref?: Ref<HTMLTextAreaElement>;
 	/** What Preview shows with nothing written. */
 	emptyPreview?: string;
+	/** The text as its page draws it once saved (notes by default). */
+	render?: (text: string) => string;
 };
 
-export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview = "Nothing to preview yet.", disabled, readOnly, ...field }: Props) {
+export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview = "Nothing to preview yet.", render = notesMarkdown, disabled, readOnly, ...field }: Props) {
 	const own = useRef<HTMLTextAreaElement | null>(null);
 	const [mode, setMode] = useState<"write" | "preview">("write");
 	// The toolbar's one Tab stop: the button last moved to.
@@ -268,7 +275,7 @@ export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview 
 					onKeyDown={keys}
 				/>
 				{mode === "preview" &&
-					(value.trim() ? <div className="body md-editor-preview" dangerouslySetInnerHTML={{ __html: notesMarkdown(value) }} /> : <p className="md-editor-preview md-editor-empty">{emptyPreview}</p>)}
+					(value.trim() ? <div className="body md-editor-preview" dangerouslySetInnerHTML={{ __html: render(value) }} /> : <p className="md-editor-preview md-editor-empty">{emptyPreview}</p>)}
 			</div>
 			{mode === "write" && editable && (
 				<p className="md-editor-foot" aria-hidden="true">

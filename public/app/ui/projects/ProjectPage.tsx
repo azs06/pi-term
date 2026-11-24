@@ -9,7 +9,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { notesMarkdown } from "../../lib/markdown.ts";
+import { instructionsMarkdown, notesMarkdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
@@ -602,7 +602,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 					)}
 				</CardHead>
 				<div className="project-card-body" id="project-instructions-body">
-					{saved ? <div className="body project-instructions-text" dangerouslySetInnerHTML={{ __html: notesMarkdown(saved) }}></div> : <p className="project-hint">None yet: how the agent should work in this project.</p>}
+					{saved ? <div className="body project-instructions-text" dangerouslySetInnerHTML={{ __html: instructionsMarkdown(saved) }}></div> : <p className="project-hint">None yet: how the agent should work in this project.</p>}
 					{hint}
 					{/* On a phone the row's head is the toggle: its Add or Edit is here, under what it changes. */}
 					<TextButton
@@ -628,6 +628,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 				<MarkdownEditor
 					ref={field}
 					className="project-instructions"
+					render={instructionsMarkdown}
 					id={`project-instructions-${id}`}
 					data-id={id}
 					rows={5}

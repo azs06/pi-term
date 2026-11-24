@@ -2,7 +2,7 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { quotedMarkdown } from "../../public/app/lib/markdown.ts";
+import { instructionsMarkdown, quotedMarkdown } from "../../public/app/lib/markdown.ts";
 import { receive } from "../../public/app/store/conversation.ts";
 import { enterEdit, linkEdit, MarkdownEditor, prefixEdit, wrapEdit } from "../../public/app/ui/common/MarkdownEditor.tsx";
 import { Row } from "../../public/app/ui/transcript/Rows.tsx";
@@ -64,6 +64,19 @@ describe("quoted Markdown", () => {
 		// A setup chip's fragment is no host's: words, never a chip.
 		const chip = quotedMarkdown("[Set up X](#settings/connectors/x)", ["news.ycombinator.com"]);
 		expect(elements(chip).filter((el) => el.localName === "a")).toEqual([]);
+		// A backslash the checker reads as the path's start, and a browser might read as a user's name, is the checked path.
+		for (const text of ["[x](https://good.com\\@evil.com/)", "[x](https://good.com\\\\@evil.com/)", "[x](https://good.com%5C@evil.com/)"]) {
+			for (const link of elements(quotedMarkdown(text, ["good.com"])).filter((el) => el.localName === "a")) expect(new URL(link.getAttribute("href") ?? "").hostname, text).toBe("good.com");
+		}
+	});
+
+	it("draws no share or app control, even for a link to one of the app's own files", () => {
+		const html = quotedMarkdown(`[doc](${location.origin}/files/abcdefghijklmnopqrstuv/doc.pdf)`, [location.hostname]);
+		expect(elements(html).filter((el) => el.matches(".file-share, button"))).toEqual([]);
+	});
+
+	it("keeps a project's instructions' single line breaks", () => {
+		expect(instructionsMarkdown("one\ntwo")).toContain("<br>");
 	});
 });
 
@@ -120,6 +133,8 @@ describe("the Markdown field's edits", () => {
 		expect(prefixEdit("- one\n- two", 0, 11, "numbered").text).toBe("1. one\n2. two");
 		// Only the lines the selection touches.
 		expect(prefixEdit("keep\nthis\nkeep", 6, 6, "> ")).toMatchObject({ from: 5, to: 9, text: "> this" });
+		// At the very start, before a break: that first, empty line.
+		expect(prefixEdit("\nhello", 0, 0, "- ")).toMatchObject({ from: 0, to: 0, text: "- " });
 	});
 
 	it("carries a list on at Enter, and ends it on an empty item", () => {

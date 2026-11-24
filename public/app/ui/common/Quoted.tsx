@@ -17,8 +17,9 @@ export function Quoted({ text, hosts = NO_HOSTS, live = false, className = "body
 	const html = useMemo(() => quotedMarkdown(text, hosts, { live }), [text, hosts, live, appsUrl, formerUrls]);
 	const own = useRef<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
-		if (own.current) enhanceCodeBlocks(own.current);
-	}, [html]);
+		// While it streams, code gets its header but not its colours: the last block may still be growing.
+		if (own.current) enhanceCodeBlocks(own.current, live ? [...own.current.childNodes] : []);
+	}, [html, live]);
 	return (
 		<div
 			{...data}

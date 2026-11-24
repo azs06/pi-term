@@ -606,14 +606,20 @@ function Clamped({ text, lines, className }: { text: string; lines: number; clas
 	const ref = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const [cut, setCut] = useState(false);
+	// Measured once drawn and whenever its size changes (a page shown after being hidden, a wider window).
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (el && !open) setCut(el.scrollHeight > el.clientHeight + 1);
+		if (!el || open) return;
+		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
 	}, [text, open]);
 	return (
 		<div className="memory-clamp">
 			{/* Its Markdown drawn (a reply's bold and lists), never shown as `**` and `- `. */}
-			<Quoted ref={ref} className={`body ${className}`} text={text} data-clamped={open ? undefined : "true"} style={{ "--lines": lines } as CSSProperties} />
+			<Quoted ref={ref} className={`body ${className}`} text={text} data-clamped={open ? undefined : "true"} data-cut={!open && cut ? "true" : undefined} style={{ "--lines": lines } as CSSProperties} />
 			{(cut || open) && (
 				<button type="button" className="text-button memory-show" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
 					{open ? "Show less" : "Show all"}

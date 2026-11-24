@@ -2586,6 +2586,7 @@ textarea.project-notes-field {
 }
 /* (A project's notes are a .body too: two classes, over the reply's own heading sizes.) */
 .project-notes.body :is(h1, h2, h3, h4),
+.project-instructions-text.body :is(h1, h2, h3, h4),
 .agent-markdown :is(h1, h2, h3, h4) {
 	font: var(--type-label);
 	font-weight: 600;
@@ -4251,9 +4252,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	padding: 10px 12px 10px 14px;
 	border-bottom: 1px solid var(--rule);
 }
-.report-head[data-openable] {
-	cursor: pointer;
-}
 .report-head .card-when {
 	margin-left: 0;
 }
@@ -4356,10 +4354,24 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--text);
 	border-color: var(--pill-border-hover);
 }
-/* On a phone it fills the column, as an agent's message did; the name gives way to the time and Open chat. */
+/* On a phone it fills the column, as an agent's message did; the time and Open chat go under the name. */
 @media (max-width: 640px) {
 	.report-card {
 		max-width: none;
+	}
+	.report-head {
+		display: grid;
+		grid-template-columns: 28px minmax(0, 1fr);
+		align-items: center;
+		gap: 4px 10px;
+	}
+	.report-tile {
+		grid-row: 1 / span 2;
+	}
+	.report-meta {
+		grid-column: 2;
+		margin-left: 0;
+		justify-self: start;
 	}
 	.report-body {
 		padding-inline: 14px;
@@ -6691,6 +6703,11 @@ button:disabled {
 .memory-clamp > .quoted[data-clamped] {
 	max-height: calc(var(--lines, 4) * 1lh);
 	overflow: hidden;
+}
+/* Cut mid-block: its last line fades out rather than being sliced. */
+.memory-clamp > .quoted[data-cut] {
+	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent);
+	mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent);
 }
 .memory-clamp > .memory-show {
 	margin-block: 2px -4px;
@@ -15800,6 +15817,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	background: transparent;
 	color: var(--muted);
 	cursor: pointer;
+}
+/* Inside the bar's scroll box, whose edge would clip an outline drawn outside the button. */
+.md-editor-tool:focus-visible {
+	outline-offset: -2px;
 }
 .md-editor-tool:hover {
 	background: var(--pill-bg-hover);

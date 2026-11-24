@@ -132,6 +132,21 @@ function drawBlocks(blocks: Token | Token[], links: TokensList["links"]): string
 	return enhance(sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
 }
 
+/** A project's instructions: as notes, with a single line break kept, as the plain text they were shown as kept it. */
+const instructionsMarked = new Marked(doubleTildes, {
+	breaks: true,
+	renderer: { html: ({ text }: { text: string }) => escapeHtml(text) },
+});
+
+export function instructionsMarkdown(text: string): string {
+	let html = notesCache.get(`\0i${text}`);
+	if (html === undefined) {
+		html = enhance(sanitize(instructionsMarked.parse(text) as string));
+		notesCache.set(`\0i${text}`, html);
+	}
+	return html;
+}
+
 /** Notes and briefs: as markdown(), with HTML shown as written. */
 export function notesMarkdown(text: string): string {
 	let html = notesCache.get(text);
@@ -153,7 +168,7 @@ export function quotedMarkdown(text: string, hosts: readonly string[] = [], { li
 	if (html === undefined) {
 		quotedHosts = hosts;
 		try {
-			html = enhance(sanitize(quotedMarked.parse(text) as string));
+			html = enhance(sanitize(quotedMarked.parse(text) as string), { controls: false });
 		} finally {
 			quotedHosts = [];
 		}
@@ -306,7 +321,7 @@ function isBareUrlLink(link: Element, rawHref: string, href: string): boolean {
  * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones,
  * and a link to another site opens in a new tab (opensInNewTab).
  */
-export function enhance(html: string): string {
+export function enhance(html: string, { controls = true }: { controls?: boolean } = {}): string {
 	const template = document.createElement("template");
 	template.innerHTML = html;
 	const images = template.content.querySelectorAll("img[src]");
@@ -327,6 +342,8 @@ export function enhance(html: string): string {
 			link.textContent = shortUrlLabel(href);
 		}
 	}
+	// Quoted words get no controls: no machine media, setup chips, app or share buttons (quotedMarkdown).
+	if (!controls) return template.innerHTML;
 	for (const img of images) {
 		const src = img.getAttribute("src") ?? "";
 		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?") && !src.startsWith("/files/"));
