@@ -25,6 +25,7 @@ import { askMain } from "./ask.ts";
 import { PageHead } from "./PageHead.tsx";
 import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
 import { KeepWords } from "../common/KeepWords.tsx";
+import { Quoted } from "../common/Quoted.tsx";
 
 type Capture = { text: string; at: number };
 /** Each list as GET /reminders, /jobs and /capture answered it; one that failed is missing. */
@@ -237,7 +238,7 @@ function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: st
 			{reason && (
 				<section>
 					<h3>Why it paused</h3>
-					<p>{reason}</p>
+					<Quoted className="body today-detail-text" text={reason} />
 				</section>
 			)}
 			{report && job.last && (
@@ -245,13 +246,14 @@ function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: st
 					<h3>
 						{job.last.outcome === "reported" ? "Last report" : `Last run (${job.last.outcome})`}, {when(job.last.at, zone, now)}
 					</h3>
-					<p className={job.last.outcome === "failed" ? "failed" : undefined}>{report}</p>
+					{/* Its report as the chat's card draws it: its Markdown, never `**` and `- `. */}
+					<Quoted className={job.last.outcome === "failed" ? "body today-detail-text failed" : "body today-detail-text"} text={report} />
 				</section>
 			)}
 			{prompt && (
 				<section>
 					<h3>What it asks each run</h3>
-					<p>{prompt}</p>
+					<Quoted className="body today-detail-text" text={prompt} />
 				</section>
 			)}
 		</div>

@@ -482,7 +482,9 @@ function SummaryFacts({ clauses }: { clauses: readonly string[] }) {
 		<div className="memory-facts-wrap">
 			<ul className="memory-facts">
 				{shown.map((clause, index) => (
-					<li key={index}>{clause}</li>
+					<li key={index}>
+						<Quoted className="body memory-fact" text={clause} />
+					</li>
 				))}
 			</ul>
 			{(clipped || (open && clauses.length > INITIAL_FACTS + 1)) && (

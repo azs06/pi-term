@@ -7578,13 +7578,11 @@ button.danger {
 	font: 500 13px/1.4 var(--body);
 	color: var(--muted);
 }
-.today-details p {
-	margin: 0;
+.today-details .today-detail-text {
 	font: 400 14.5px/1.55 var(--body);
-	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
-.today-details p.failed {
+.today-details .today-detail-text.failed {
 	color: var(--danger);
 }
 @media (prefers-reduced-motion: reduce) {
