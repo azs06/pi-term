@@ -27,7 +27,6 @@ beforeEach(() => {
 	startHeld = Promise.resolve();
 	cloudTiming.startMs = 5_000;
 	cloudTaskTiming.idleMs = 24 * 3_600_000;
-	cloudTaskTiming.maxMs = 72 * 3_600_000;
 	approvalTiming.waitMs = 30 * 60_000;
 	setAgentDepsFactory(() => {
 		const models = createModels();
@@ -352,7 +351,8 @@ it("keeps a task on the cloud machine when the Mac wakes, for this run and the n
 	expect((await wait(stub, await submit(stub, "push it"))).status).toBe("done");
 	expect(mac.calls).toHaveLength(0);
 	expect(cloud.calls).toHaveLength(3);
-	expect(text(next[0])).toContain("this task stays on the cloud machine");
+	expect(text(next[0])).toContain("this chat stays on the cloud machine");
+	expect(text(next[0])).not.toContain("pushed or no longer needed"); // no invitation to let it go
 
 	// Done with it there: the run that lets go finishes on the cloud machine, and the one after uses the Mac.
 	faux.setResponses([

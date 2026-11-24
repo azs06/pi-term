@@ -457,7 +457,7 @@ function machineExtension(
 	const stay = defineTool({
 		name: "stay_on_cloud",
 		description:
-			"Whether this chat's later runs use the cloud machine even when the user's computer is awake. A task that went to the cloud machine stays there: set stay=false once its work there is pushed or no longer needed, or when the user asks to continue on their computer; set stay=true to go back to work left on the cloud machine. Takes effect from the next run: a run changes machines midway only when its machine goes offline.",
+			"Whether this chat's later runs use the cloud machine even when the user's computer is awake. A chat whose work went to the cloud machine stays there: set stay=false only when the user asks to continue on their computer, never because the work looks done; set stay=true to go back to work left on the cloud machine. Takes effect from the next run: a run changes machines midway only when its machine goes offline.",
 		parameters: Type.Object({ stay: Type.Boolean({ description: "true: later runs use the cloud machine; false: the user's computer when it is awake" }) }),
 		replay: "safe",
 		async execute(args, api) {
@@ -506,7 +506,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 	const where = mac ? `the user's computer "${mac.hostname}" (${mac.platform}, home ${mac.home})` : "the user's computer";
 	const rule = `Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
 	const lines = [
-		`Your tools (read, write, edit, bash) run on one machine per task: ${where} when it is awake, otherwise a cloud machine. Once a task goes to the cloud machine, this chat's later runs stay there even after the computer wakes, until you call stay_on_cloud with stay=false (or a day passes without using it, three at most). Each tool result notes where it ran.`,
+		`Your tools (read, write, edit, bash) run on one machine per task: ${where} when it is awake, otherwise a cloud machine. Once a chat's work goes to the cloud machine, its later runs stay there even after the computer wakes, until the user moves it (or it goes a day unused). Both machines use the same home path, so a path from the other machine looks valid but isn't there. Each tool result notes where it ran.`,
 		`On the user's computer: ${accessText(mac?.access)}`,
 	];
 	if (cloud !== undefined) {
@@ -597,13 +597,13 @@ function when(at: number): string {
 /**
  * The main chat's work is on the cloud machine: its later runs (and its helpers') stay there even when the Mac is awake,
  * so a task never strands what it made there. `since`: when the task went there (the Mac asleep, or stay_on_cloud);
- * a run that stays because of it does not move it, so `cloudTaskTiming.maxMs` really ends it. `usedAt`: its last
- * cloud tool call. Jobs choose per run, as before.
+ * a run that stays because of it does not move it. `usedAt`: its last cloud tool call. Only going unused ends it (the
+ * owner's decision: no cap since `since`). Jobs choose per run, as before.
  */
 type CloudTask = { readonly since: number; readonly usedAt: number };
 const CLOUD_TASK_KEY = "cloud-task";
-/** How long a cloud task lasts unused, and at most. Tests shorten them. */
-export const cloudTaskTiming = { idleMs: 24 * 3_600_000, maxMs: 72 * 3_600_000 };
+/** How long a cloud task lasts unused. Tests shorten it. */
+export const cloudTaskTiming = { idleMs: 24 * 3_600_000 };
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
@@ -3910,7 +3910,7 @@ export class AgentDO extends DurableObject<Env> {
 			} else if (stored !== undefined && !useCloud && this.cloudUnavailable() === undefined) {
 				// It ended: the work may still be there, so say how to go back rather than strand it silently.
 				this.ctx.storage.kv.delete(taskKey);
-				const why = Date.now() - stored.since >= cloudTaskTiming.maxMs ? `${cloudTaskTiming.maxMs / 3_600_000} hours have passed since this chat's work went to the cloud machine` : `the cloud machine went unused for ${cloudTaskTiming.idleMs / 3_600_000} hours`;
+				const why = `the cloud machine went unused for ${cloudTaskTiming.idleMs / 3_600_000} hours`;
 				if (this.cloud !== undefined && this.keepsWorkspace) {
 					this.noticeFor(conversationId, `Tools run on the user's computer again: ${why}. Earlier work from this chat may still be under ~/cloud on the cloud machine; call stay_on_cloud with stay=true to go back there from the next run.`);
 				}
@@ -3928,7 +3928,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (macAlive && up && project !== undefined) {
 				this.machineNotice(`The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`);
 			} else if (macAlive && up) {
-				this.noticeFor(conversationId, `The user's computer is online, but this task stays on the cloud machine, where its work is. Once that work is pushed or no longer needed, or the user asks, call stay_on_cloud with stay=false.`);
+				this.noticeFor(conversationId, `The user's computer is online, but this chat stays on the cloud machine, where its work is. Only the user moves it: if they ask to use their computer, stay_on_cloud with stay=false asks them.`);
 			}
 			// The open project on the machine before the run's first command: a folder is put there now, a repo cloned meanwhile.
 			if (up && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
@@ -4049,7 +4049,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.keepsWorkspace || key === undefined) return undefined;
 		const task = this.ctx.storage.kv.get<CloudTask>(key);
 		const now = Date.now();
-		return task !== undefined && now - task.usedAt < cloudTaskTiming.idleMs && now - task.since < cloudTaskTiming.maxMs ? task : undefined;
+		return task !== undefined && now - task.usedAt < cloudTaskTiming.idleMs ? task : undefined;
 	}
 
 	/** A cloud tool call of the chat's task (or a coding session's); written at most once a minute. */
