@@ -30,6 +30,10 @@ export function signal(tags: readonly string[]): "core" | "weaker" | "known bug"
 	return tags.includes("local-prompt") || tags.includes("contestable") ? "weaker" : "core";
 }
 
+/** The judge read the run and gave no verdict (it declined, or called it unclear): the run stands on its other checks. */
+export const NO_VERDICT = "judge (no verdict)";
+const noVerdict = (record: RunRecord) => record.checks.some((check) => check.name === NO_VERDICT);
+
 const short = (model: string) => model.slice(model.indexOf("/") + 1);
 const sum = (numbers: readonly number[]) => numbers.reduce((a, b) => a + b, 0);
 
@@ -39,7 +43,7 @@ export function report(records: readonly RunRecord[], scenarios: Readonly<Record
 	const of = (scenario: string, model: string) => records.filter((r) => r.scenario === scenario && r.model === model);
 	const lines: string[] = ["# Agent eval", ""];
 
-	lines.push("## By model", "", "| Model | Passed (core) | Weaker signal | Known bugs | Provider errors | Unanswered | Invalid calls | Unknown tool | Tool errors | Not in eval | Tool calls / run | $ / run | s / run |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+	lines.push("## By model", "", "| Model | Passed (core) | Weaker signal | Known bugs | No verdict | Provider errors | Unanswered | Invalid calls | Unknown tool | Tool errors | Not in eval | Tool calls / run | $ / run | s / run |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 	for (const model of models) {
 		const runs = records.filter((r) => r.model === model && r.harnessError === undefined);
 		if (runs.length === 0) continue;
@@ -48,10 +52,15 @@ export function report(records: readonly RunRecord[], scenarios: Readonly<Record
 			const of = runs.filter((r) => signal(r.tags) === kind);
 			return of.length === 0 ? "–" : `${of.filter((r) => r.pass).length}/${of.length}`;
 		};
-		lines.push(`| ${short(model)} | ${passed("core")} | ${passed("weaker")} | ${passed("known bug")} | ${total("providerErrors")} | ${total("unanswered")} | ${total("invalidArgs")} | ${total("unknownTool")} | ${total("toolErrors")} | ${total("unavailable")} | ${(sum(runs.map((r) => r.toolCalls)) / runs.length).toFixed(1)} | ${(sum(runs.map((r) => r.cost)) / runs.length).toFixed(3)} | ${Math.round(sum(runs.map((r) => r.ms)) / runs.length / 1000)} |`);
+		lines.push(`| ${short(model)} | ${passed("core")} | ${passed("weaker")} | ${passed("known bug")} | ${runs.filter(noVerdict).length} | ${total("providerErrors")} | ${total("unanswered")} | ${total("invalidArgs")} | ${total("unknownTool")} | ${total("toolErrors")} | ${total("unavailable")} | ${(sum(runs.map((r) => r.toolCalls)) / runs.length).toFixed(1)} | ${(sum(runs.map((r) => r.cost)) / runs.length).toFixed(3)} | ${Math.round(sum(runs.map((r) => r.ms)) / runs.length / 1000)} |`);
 	}
 
 	lines.push("", "Weaker signal: the local prompt lacks a section production has, or the check is a judgment call. Known bugs fail until pi-term is fixed.");
+	const undecided = records.filter(noVerdict);
+	if (undecided.length > 0) {
+		lines.push("", `No verdict: the judge declined or called the run unclear, so it stands on its other checks (${undecided.filter((r) => r.pass).length} of ${undecided.length} passed on them). More than a few means the judge is avoiding verdicts:`, "");
+		for (const record of undecided) lines.push(`- ${record.scenario} · ${short(record.model)} run ${record.run}: ${(record.checks.find((check) => check.name === NO_VERDICT)?.note ?? "").replace(/\s+/g, " ").slice(0, 300)}`);
+	}
 	lines.push("", "## By scenario", "", `| Scenario | ${models.map(short).join(" | ")} |`, `|---|${models.map(() => "---").join("|")}|`);
 	for (const id of ids) {
 		const cells = models.map((model) => {

@@ -20,7 +20,7 @@ import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { devVars, type ModelRef, ROOT, runScenario, startWorker, type Worker } from "./lib/harness.ts";
 import { judge } from "./lib/judge.ts";
-import { type RunRecord, report } from "./lib/report.ts";
+import { NO_VERDICT, type RunRecord, report } from "./lib/report.ts";
 import type { Scenario } from "./lib/scenario.ts";
 import { renderTrajectory, tallyErrors } from "./lib/trajectory.ts";
 
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
 					if (job.scenario.judge !== undefined && options.judge) {
 						const verdict = await judge(keys.ANTHROPIC_API_KEY ?? "", job.scenario.judge, result.trajectory, job.scenario.turns);
 						judgeCost = verdict.cost;
-						checks.push({ name: verdict.declined || verdict.unclear ? "judge (no verdict)" : "judge", pass: verdict.pass, note: verdict.reason });
+						checks.push({ name: verdict.declined || verdict.unclear ? NO_VERDICT : "judge", pass: verdict.pass, note: verdict.reason });
 					}
 				}
 				result.cleanup();

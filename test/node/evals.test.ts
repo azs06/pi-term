@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseVerdict } from "../../evals/lib/judge.ts";
-import { report, signal } from "../../evals/lib/report.ts";
+import { NO_VERDICT, report, signal } from "../../evals/lib/report.ts";
 import { answered, called, type Check, maxCalls, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, type RunContext } from "../../evals/lib/scenario.ts";
 import { harnessErrors, renderTrajectory, tallyErrors, type Trajectory, TrajectoryBuilder } from "../../evals/lib/trajectory.ts";
 import { searchPages, startEvalWeb } from "../../evals/lib/web.ts";
@@ -123,9 +123,25 @@ describe("eval report", () => {
 			{},
 			{ spent: 0, skipped: 0, budget: 1 },
 		);
-		expect(text).toContain("| deepseek-flash | 1/1 | 1/2 | 0/1 |");
+		expect(text).toContain("| deepseek-flash | 1/1 | 1/2 | 0/1 | 0 |");
 		expect(text).toContain("| b (known bug) | ✗ 0/1 |");
 		expect(signal(["assistant"])).toBe("core");
+	});
+
+	it("counts and lists the runs the judge gave no verdict on", () => {
+		const base = { title: "T", tags: [], steps: 1, toolCalls: 0, tools: [], cost: 0, judgeCost: 0, ms: 1, errors: tallyErrors(sample()), model: "deepseek/deepseek-flash" };
+		const text = report(
+			[
+				{ ...base, scenario: "a", run: 1, pass: true, checks: [{ name: "answered", pass: true }, { name: NO_VERDICT, pass: true, note: "unclear: the test output was cut" }] },
+				{ ...base, scenario: "a", run: 2, pass: false, checks: [{ name: "answered", pass: false }, { name: NO_VERDICT, pass: true, note: "no verdict: every judge declined" }] },
+				{ ...base, scenario: "a", run: 3, pass: true, checks: [{ name: "judge", pass: true }] },
+			],
+			{},
+			{ spent: 0, skipped: 0, budget: 1 },
+		);
+		expect(text).toContain("| deepseek-flash | 2/3 | – | – | 2 |");
+		expect(text).toContain("(1 of 2 passed on them)");
+		expect(text).toContain("- a · deepseek-flash run 1: unclear: the test output was cut");
 	});
 
 	it("gives a pass rate per scenario and model and lists what failed", () => {
@@ -141,7 +157,7 @@ describe("eval report", () => {
 			{ spent: 0.03, skipped: 0, budget: 3 },
 		);
 		expect(text).toContain("| a | ~ 1/2 | harness error |");
-		expect(text).toContain("| claude-sonnet-5-5 | 1/2 | – | – |");
+		expect(text).toContain("| claude-sonnet-5-5 | 1/2 | – | – | 0 |");
 		expect(text).toContain("✗ no tool errors: bash failed");
 		expect(text).toContain("Guards against: it happened");
 	});

@@ -164,6 +164,10 @@ runs read, the changed judge matches the second reader on 27, up from 25, with e
 failing. `node evals/judge-check.ts evals/results/<dir>` judges a results folder again and prints how many verdicts
 change.
 
+"Unclear" was then tried on six made-up runs with a known right verdict (`node evals/judge-cases.ts`), each twice:
+it said unclear when the only evidence was in the cut part of a result, and passed or failed as it should when a
+result was cut but what decided the run was in view. The report counts and lists the runs with no verdict.
+
 On the tables above, judged before these changes: with the wrong fails put right, the answers group on main is 45 of
 55 for each model, not 44, so the gain from the fixes is one run smaller per model; and Sonnet's "a failing test
 reported" after the fixes is 7 of 8, not 6.
