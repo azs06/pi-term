@@ -15,8 +15,8 @@
  * Caches and tools (~/cloud/.cache, .go, .local), node_modules, ~/cloud/projects (kept in R2), the save's mirror of /tmp
  * (~/cloud/.tmp-repos), pi-term's own files and ignored files are never carried; SKIPPED.txt lists them. A repository
  * that is pushed and clean has nothing to carry. Nothing is ever pushed. Every file written is under the size the
- * workspace sync carries (runner/media.ts MAX_NOTE_BYTES), or that repository fails, as does anything the script can't
- * read or write; the caller then keeps the chat on the cloud machine. Built in a folder of its own in /tmp and moved
+ * workspace sync carries (runner/media.ts MAX_NOTE_BYTES), or that repository fails, and all of it under
+ * MAX_HANDOFF_TOTAL_BYTES, or the hand-off fails, as does anything the script can't read or write; the caller then keeps the chat on the cloud machine. Built in a folder of its own in /tmp and moved
  * into place whole, replacing a folder of the same name, so running it again is harmless.
  *
  * Without `dest` it only looks (the inventory an approval card summarises). Its output is one record per line, fields
@@ -31,6 +31,11 @@ import { quote } from "./workspace.ts";
 export const HANDOFF_FOLDER = "pi-term/handoff";
 /** The most any one file written may be: under the 30 MB the workspace sync carries (runner/media.ts MAX_NOTE_BYTES). */
 export const MAX_HANDOFF_FILE_BYTES = 29 * 1024 * 1024;
+/**
+ * The most one hand-off may write in all: it goes into the workspace repo's history for good, which the cloud machine
+ * fetches whole at each start. Past it the hand-off fails (the chat stays; the user may move without it).
+ */
+export const MAX_HANDOFF_TOTAL_BYTES = 100 * 1024 * 1024;
 /** How long a hand-off (or an inventory) may run on the machine. */
 export const HANDOFF_TIMEOUT_S = 240;
 
@@ -43,11 +48,12 @@ export function handoffStamp(at: number): string {
  * The script. `home`: the machine's home path; `dest`: the hand-off folder to write (none: only look); `tmp`: where /tmp
  * is (tests point it elsewhere).
  */
-export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE_BYTES }: { home: string; dest?: string; tmp?: string; max?: number }): string {
+export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE_BYTES, total = MAX_HANDOFF_TOTAL_BYTES }: { home: string; dest?: string; tmp?: string; max?: number; total?: number }): string {
 	return [
 		"set -u",
-		`HOME_DIR=${quote(home)}; CLOUD="$HOME_DIR/cloud"; TMP_ROOT=${quote(tmp)}; DEST=${quote(dest ?? "")}; MAX=${Math.floor(max)}`,
-		// Never fetch what a partial clone lacks, nor ask for a password: a hand-off reads only what is here.
+		`HOME_DIR=${quote(home)}; CLOUD="$HOME_DIR/cloud"; TMP_ROOT=${quote(tmp)}; DEST=${quote(dest ?? "")}; MAX=${Math.floor(max)}; TOTAL_KB=${Math.floor(total / 1024)}`,
+		// Never ask for a password, nor (git 2.44 and later) fetch what a partial clone lacks. It needs nothing fetched: its
+		// new commits' objects and its checkout are local (checked with git 2.39, the image's, and the origin unreachable).
 		"export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 LC_ALL=C",
 		"tab=$(printf '\\t'); nl=$(printf '\\nx'); nl=${nl%x}",
 		`out() { (IFS="$tab"; printf '%s\\n' "$*"); }`,
@@ -138,6 +144,7 @@ export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE
 		`rm -f "$flist"`,
 		// Nothing carried, nothing written: no folder.
 		`[ -n "$stage" ] && [ -z "$(ls "$stage" | grep -v -x README.md)" ] && { out nothing; stage_done=1; }`,
+		`if [ -n "$stage" ] && [ -z "\${stage_done:-}" ] && [ "$(du -sk "$stage" | cut -f1)" -gt "$TOTAL_KB" ]; then out failed "$DEST" "the hand-off comes to $(( $(du -sk "$stage" | cut -f1) / 1024 )) MB, over the $((TOTAL_KB / 1024)) MB one may write into the synced workspace"; stage_done=1; fi`,
 		`if [ -n "$stage" ] && [ -z "\${stage_done:-}" ]; then`,
 		`  { printf 'Not carried (never work, or kept elsewhere):\\n'; for p in .cache .go .local projects .tmp-repos; do [ -e "$CLOUD/$p" ] && printf '%s\\n' "$CLOUD/$p"; done; printf '%s\\n' "node_modules folders, files a repository's .gitignore ignores, pi-term's own files (.pi-term-*), processes that were running"; } > "$stage/SKIPPED.txt"`,
 		`  mkdir -p "$(dirname "$DEST")" && rm -rf "$DEST.partial" && cp -R "$stage" "$DEST.partial" && rm -rf "$DEST" && mv "$DEST.partial" "$DEST" && out handoff "$DEST" || out failed "$DEST" "could not write the hand-off folder"`,

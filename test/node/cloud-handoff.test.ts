@@ -33,8 +33,8 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function handoff(dest?: string, max?: number) {
-	const out = execFileSync("bash", ["-c", handoffScript({ home, tmp, ...(dest === undefined ? {} : { dest }), ...(max === undefined ? {} : { max }) })], { env }).toString();
+function handoff(dest?: string, max?: number, total?: number) {
+	const out = execFileSync("bash", ["-c", handoffScript({ home, tmp, ...(dest === undefined ? {} : { dest }), ...(max === undefined ? {} : { max }), ...(total === undefined ? {} : { total }) })], { env }).toString();
 	return parseHandoff(out);
 }
 
@@ -189,6 +189,15 @@ it("fails a repository whose files are over what the workspace sync carries, and
 	const failures = handoffFailures(found);
 	expect(failures.some((failure) => failure.includes("over the 0 MB the workspace sync carries"))).toBe(true);
 	expect(existsSync(dest)).toBe(false); // nothing else to carry, so no folder at all
+});
+
+it("fails the whole hand-off past the total it may write into the synced workspace, and writes nothing", () => {
+	busyClone();
+	writeFileSync(join(home, "cloud", "data.bin"), Buffer.from(Array.from({ length: 64 * 1024 }, (_, i) => (i * 7919) % 251)));
+	const dest = join(home, "workspace", "pi-term", "handoff", "too-much");
+	const failures = handoffFailures(handoff(dest, undefined, 20 * 1024));
+	expect(failures.some((failure) => failure.includes("one may write into the synced workspace"))).toBe(true);
+	expect(existsSync(dest)).toBe(false);
 });
 
 it("writes no folder when there is nothing to carry", () => {

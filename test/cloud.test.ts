@@ -22,12 +22,15 @@ let startError: string | undefined;
 let startHeld: Promise<void>;
 /** Set to give the agent a workspace repo (a fake one), so the cloud machine's workspace syncs and a hand-off can reach the Mac. */
 let withNotes: boolean;
+/** Set to false for a deployment with approvals off (APPROVALS=off). */
+let approvalsWanted: boolean | undefined;
 
 beforeEach(() => {
 	starts = [];
 	startError = undefined;
 	startHeld = Promise.resolve();
 	withNotes = false;
+	approvalsWanted = undefined;
 	cloudTiming.startMs = 5_000;
 	cloudTaskTiming.idleMs = 24 * 3_600_000;
 	approvalTiming.waitMs = 30 * 60_000;
@@ -47,6 +50,7 @@ beforeEach(() => {
 				},
 				touch: async () => {},
 			},
+			...(approvalsWanted === false && { approvals: false }),
 			...(withNotes && { notes: { credentials: async () => ({ remote: "https://artifacts.example/git/pi-term/notes.git", token: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) } }),
 		};
 	});
@@ -1686,5 +1690,90 @@ it("a chat kept on the cloud machine whose next run finds it unavailable lands o
 	expect(mac.calls).toHaveLength(1);
 	expect(text(results[0])).toContain("This chat's tools now run on the user's computer, not the cloud machine: the cloud machine could not start (no capacity)");
 	expect(text(results[0])).toContain("comes back when this chat goes back there");
+	expect(await kvGet(stub, "cloud-task")).toBeDefined();
+});
+
+it("an approved move with the cloud machine stopped starts it, hands off, syncs, and only then moves", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-stopped"));
+	const machine = handoffMachine((dest) => `${BUSY.split("\n")[0]}\nsaved\t/Users/test/cloud/app\tcloud-app-1\nfiles\t0\t0\nhandoff\t${dest}\n`);
+	const { cloud, mac } = await onCloudMacAwake(stub, machine);
+	cloud.socket.close(1000, "stopped for idleness");
+	await waitForRunnerGone(stub, CLOUD.hostname);
+
+	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, bash("after")]);
+	const run = submit(stub, "use my Mac");
+	const card = await asked(stub, "Move this chat to your Mac?");
+	expect(card.detail).toContain("First, PiTerm starts the cloud machine if it is stopped (about a minute of machine time)");
+	expect(starts).toHaveLength(1); // nothing started just to ask
+	await answer(stub, card.id, true);
+	const again = await cloudStarted(stub, false, { nth: 2, script: machine });
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(again.answers).toHaveLength(1);
+	expect(again.answers[0]).toContain("DEST='/Users/test/workspace/pi-term/handoff/");
+	expect(again.flushes).toHaveLength(1);
+	expect(mac.calls.map((call) => call.args[0])).toEqual(["after"]);
+	expect(text(results[1])).toContain("the user approved moving it off the cloud machine; work found only on the cloud machine was carried to ~/workspace/pi-term/handoff/");
+});
+
+it("a hand-off written but not synced keeps the chat on the cloud machine", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-unsynced"));
+	const { mac } = await onCloudMacAwake(stub, { ...handoffMachine((dest) => `${BUSY.split("\n")[0]}\nsaved\t/Users/test/cloud/app\tcloud-app-1\nfiles\t0\t0\nhandoff\t${dest}\n`), flush: "git push: rejected" });
+	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
+	const run = submit(stub, "use my Mac");
+	await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(text(results[0])).toContain("was written on the cloud machine but could not be synced (git push: rejected)");
+	expect(text(results[0])).toContain("So this chat stays on the cloud machine");
+	expect(mac.calls).toHaveLength(0);
+	expect(await kvGet(stub, "cloud-task")).toBeDefined();
+});
+
+it("a move card approved late has the agent call stay_on_cloud again, which goes through with its hand-off and no second card", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-late"));
+	const { cloud, mac } = await onCloudMacAwake(stub, handoffMachine((dest) => `${BUSY.split("\n")[0]}\nsaved\t/Users/test/cloud/app\tcloud-app-1\nfiles\t0\t0\nhandoff\t${dest}\n`));
+	approvalTiming.waitMs = 300; // nobody answers in time
+	const first = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
+	expect((await wait(stub, await submit(stub, "use my Mac"))).status).toBe("done");
+	expect(text(first[0])).toContain("The request still waits in the app");
+	const card = await asked(stub, "Move this chat to your Mac?");
+	expect(card.parkedAt).toEqual(expect.any(Number));
+	expect(await kvGet(stub, "cloud-task")).toBeDefined();
+
+	let told = "";
+	let rerun = "";
+	faux.setResponses([
+		(context: { messages: unknown[] }) => {
+			told = JSON.stringify((context.messages as Message[]).findLast((m) => m.role === "user")?.content ?? "");
+			return fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: false })], { stopReason: "toolUse" });
+		},
+		fauxAssistantMessage([fauxToolCall("bash", { command: "after" })], { stopReason: "toolUse" }),
+		(context: { messages: unknown[] }) => {
+			rerun = text((context.messages as Message[]).findLast((m) => m.role === "toolResult"));
+			return fauxAssistantMessage("Moved.");
+		},
+	]);
+	expect((await answer(stub, card.id, true)).status).toBe(200);
+	for (let i = 0; i < 300 && rerun === ""; i++) await sleep(10);
+	expect(told).toContain("Call stay_on_cloud with stay=false now: it goes through without asking again");
+	expect((await allCards(stub)).filter((each) => each.what === "Move this chat to your Mac?")).toEqual([]);
+	expect(cloud.answers.filter((command) => !command.includes("DEST=''"))).toHaveLength(1); // the hand-off, once
+	expect(mac.calls.map((call) => call.args[0])).toEqual(["after"]);
+	expect(rerun).toContain("the user approved moving it off the cloud machine");
+	expect(await kvGet(stub, "cloud-task")).toBeUndefined();
+});
+
+it("with approvals off, a move still asks with a card: the user's answer is the only way off the cloud machine", async () => {
+	approvalsWanted = false;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-approvals-off"));
+	await onCloudMacAwake(stub, handoffMachine(() => ""));
+	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
+	const run = submit(stub, "use my Mac");
+	const card = await asked(stub, "Move this chat to your Mac?");
+	await answer(stub, card.id, false);
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(text(results[0])).toContain("The user said no: this chat stays on the cloud machine.");
 	expect(await kvGet(stub, "cloud-task")).toBeDefined();
 });

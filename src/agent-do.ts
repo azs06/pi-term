@@ -3941,7 +3941,8 @@ export class AgentDO extends DurableObject<Env> {
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
 		kv.put(pinKey(conversationId), { runnerId, run, ...(useCloud && { up: false, tried: Date.now() }) } satisfies Pin);
 		// One run on the Mac for a call the user approved late there; the chat's task stays (resumeApproved).
-		if (!useCloud && macOnce) kv.delete(macOnceKey(conversationId));
+		// Spent by the run that chooses next, wherever it goes (a Mac asleep by then asks the call again on the cloud).
+		if (macOnce) kv.delete(macOnceKey(conversationId));
 		// A chat starts and ends its own task; a helper only keeps its owner's in use (pinnedMachine).
 		const taskKey = this.taskKeyOf(conversationId);
 		let expired = false;
@@ -4236,12 +4237,10 @@ export class AgentDO extends DurableObject<Env> {
 		const failed = kv.get<HandoffFailed>(handoffFailedKey(conversationId));
 		if (force && failed === undefined) return { text: "force is only for after a hand-off failed. Call stay_on_cloud with stay=false: it asks the user, and copies the cloud machine's work first.", isError: true };
 		const id = `${force ? "cloud-leave" : "cloud-release"}:${taskId}`;
-		// The hand-off's folder is named for the card, so the call run again (a restart) writes the same one.
-		const at = this.approvals.find(id)?.at ?? Date.now();
 		const cloud = this.link(CLOUD_RUNNER)?.hello ?? kv.get<RunnerHello>(`runner-hello:${CLOUD_RUNNER}`);
 		const home = cloud?.home ?? kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.home ?? "";
-		const folder = `${cloud === undefined ? `${home}/${WORKSPACE_FOLDER}` : workspacePath(cloud)}/${HANDOFF_FOLDER}/${handoffStamp(at)}`;
-		const shown = shownPath(folder, home);
+		const handoffs = `${cloud === undefined ? `${home}/${WORKSPACE_FOLDER}` : workspacePath(cloud)}/${HANDOFF_FOLDER}`;
+		const shown = `${shownPath(handoffs, home)}/<time>`;
 		let detail: string;
 		if (force) {
 			detail = `Copying the cloud machine's work failed: ${failed!.failures.join("; ")}.\nIt isn't lost: it stays in the cloud machine's saved ~/cloud (with /tmp's git repositories), and comes back if this chat goes back to the cloud machine.\nThis chat's later runs will use your Mac without it.`;
@@ -4268,15 +4267,17 @@ export class AgentDO extends DurableObject<Env> {
 		let carried: string;
 		if (force) carried = `nothing was carried (the user approved leaving it behind: ${failed!.failures.join("; ")}); it stays in the cloud machine's saved ~/cloud, and comes back if this chat goes back there`;
 		else {
+			// Named for the card (its stored time), so the call run again after a restart writes the same folder.
+			const folder = `${handoffs}/${handoffStamp(this.approvals.find(id)?.at ?? Date.now())}`;
 			const handed = await this.handOff(folder, ctx.abortSignal);
 			if (handed.failures.length > 0) {
 				kv.put(handoffFailedKey(conversationId), { at: Date.now(), failures: handed.failures } satisfies HandoffFailed);
 				return {
-					text: `The user approved the move, but the cloud machine's work could not all be carried to ${shown}/: ${handed.failures.join("; ")}. So this chat stays on the cloud machine, and nothing of it was lost. Tell the user what couldn't be carried. If they still want to move without it, call stay_on_cloud with stay=false and force=true: it asks them once more.`,
+					text: `The user approved the move, but the cloud machine's work could not all be carried to ${shownPath(folder, home)}/: ${handed.failures.join("; ")}. So this chat stays on the cloud machine, and nothing of it was lost. Tell the user what couldn't be carried. If they still want to move without it, call stay_on_cloud with stay=false and force=true: it asks them once more.`,
 					isError: true,
 				};
 			}
-			carried = handed.folder === undefined ? "nothing on the cloud machine needed carrying" : `work found only on the cloud machine was carried to ${shown}/ (its README.md says how to restore each repository; it arrives on the computer with the workspace sync, within a minute or so)`;
+			carried = handed.folder === undefined ? "nothing on the cloud machine needed carrying" : `work found only on the cloud machine was carried to ${shownPath(handed.folder, home)}/ (its README.md says how to restore each repository; it arrives on the computer with the workspace sync, within a minute or so)`;
 		}
 		// Moved: the task ends, and this run's next call goes to the Mac (DeferredExecutionEnv's `moved`).
 		kv.delete(key);
@@ -4582,6 +4583,7 @@ export class AgentDO extends DurableObject<Env> {
 					lastMachineKey(id),
 					machineMoveKey(id),
 					macOnceKey(id),
+					handoffFailedKey(id),
 				],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
@@ -4731,6 +4733,15 @@ export class AgentDO extends DurableObject<Env> {
 		if (approval.kind === "cloud-wake") {
 			// The start is the agent's to make: its rerun of cloud_machine start goes through once (Approvals' resume).
 			const content = `(The user approved waking the cloud machine in the app, after you had stopped waiting. Call cloud_machine with action "start" now: it starts it once. Then carry on with the task.)`;
+			const asked = await this.harness.conversation(Number(approval.conversationId) as ConversationId, context);
+			if (asked === undefined) throw new Error("the chat that asked for it is gone");
+			await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
+			return void (await this.submitted(asked.id));
+		}
+		if (approval.id.startsWith("cloud-release:") || approval.id.startsWith("cloud-leave:")) {
+			// A move off the cloud machine is the agent's call to make again: it goes through once, with its hand-off.
+			const force = approval.id.startsWith("cloud-leave:");
+			const content = `(The user approved moving this chat to their Mac in the app, after you had stopped waiting. Call stay_on_cloud with stay=false${force ? " and force=true" : ""} now: it goes through without asking again${force ? "" : ", and first carries the cloud machine's work into the synced workspace"}. Then carry on with the task.)`;
 			const asked = await this.harness.conversation(Number(approval.conversationId) as ConversationId, context);
 			if (asked === undefined) throw new Error("the chat that asked for it is gone");
 			await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
