@@ -105,7 +105,7 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, MAX_FAILURES, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
-import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall, RESUME_WINDOW_MS } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
@@ -447,6 +447,8 @@ function machineExtension(
 	pinned: (conversationId: ConversationId) => string | undefined,
 	takeNotices: (conversationId: ConversationId) => { code: string; message: string }[],
 	keepsCloud: () => boolean,
+	/** A machine tool's call ran there: where this conversation's tools last ran. */
+	ran: (conversationId: ConversationId, runnerId: string) => void,
 	stayOnCloud: (conversationId: ConversationId, stay: boolean) => { text: string; isError?: boolean },
 	changedOnCloud: () => void,
 	/** The cloud machine's mark after a failed wake, for the prompt. */
@@ -487,6 +489,7 @@ function machineExtension(
 				afterTool(call, result, api) {
 					const runnerId = pinned(api.conversationId);
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
+					ran(api.conversationId, runnerId);
 					// What the call changed on the cloud machine is kept now, so a crash loses at most the call running then.
 					if (runnerId === CLOUD_RUNNER && call.name !== "read") changedOnCloud();
 					const where = runnerId === CLOUD_RUNNER ? "the cloud machine" : "the user's computer";
@@ -604,6 +607,17 @@ type CloudTask = { readonly since: number; readonly usedAt: number };
 const CLOUD_TASK_KEY = "cloud-task";
 /** How long a cloud task lasts unused. Tests shorten it. */
 export const cloudTaskTiming = { idleMs: 24 * 3_600_000 };
+/** A helper's (advisor's, reviewer's) conversation, by id: the chat it works for, whose cloud task it follows (`machineOwner`). */
+const helperOwnerKey = (conversationId: number) => `helper-owner:${conversationId}`;
+/** Where a conversation's tools last ran, so a run on the other machine says what is not there (`switched`). */
+const lastMachineKey = (conversationId: number) => `machine-last:${conversationId}`;
+/** Why a conversation's next run changes machines, when the change was made outside `choose` (stay_on_cloud). */
+const machineMoveKey = (conversationId: number) => `machine-move:${conversationId}`;
+type MachineMove = { readonly to: string; readonly why: string };
+/** Until when a chat kept on the cloud machine runs once on the Mac, for a call the user approved late there. */
+const macOnceKey = (conversationId: number) => `mac-once:${conversationId}`;
+/** A chat's own notices for its next machine tool result (a coding session's are `session:<id>-notices`). */
+const chatNoticesKey = (conversationId: number) => `chat:${conversationId}-notices`;
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
@@ -1141,14 +1155,15 @@ export class AgentDO extends DurableObject<Env> {
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
-				// Every machine's notices, then this conversation's own (a coding session's checkout).
+				// Every machine's notices, then this conversation's own (its machine, a coding session's checkout).
 				(conversationId) =>
-					(["notes", "machine", `session:${conversationId}`] as const).flatMap((key) => {
+					(["notes", "machine", `chat:${conversationId}`, `session:${conversationId}`] as const).flatMap((key) => {
 						const notices = ctx.storage.kv.get<string[]>(`${key}-notices`) ?? [];
 						if (notices.length > 0) ctx.storage.kv.delete(`${key}-notices`);
-						return notices.map((message) => ({ code: key.startsWith("session:") ? "session" : key, message }));
+						return notices.map((message) => ({ code: key.startsWith("session:") ? "session" : key.startsWith("chat:") ? "machine" : key, message }));
 					}),
 				() => this.keepsWorkspace,
+				(conversationId, runnerId) => this.ranOn(conversationId, runnerId),
 				(conversationId, stay) => this.stayOnCloud(conversationId, stay),
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 				() => this.cloudUnavailable(),
@@ -2595,6 +2610,8 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async attributeHelper(helper: ConversationId, parent: ConversationId, ctx: Context = context): Promise<void> {
 		await this.agentCaps.attribute(helper, parent, ctx);
+		// Its machine follows the chat it works for (a helper's helper, that chat too): `machineOwner`.
+		this.ctx.storage.kv.put(helperOwnerKey(helper as unknown as number), this.ctx.storage.kv.get<number>(helperOwnerKey(parent as unknown as number)) ?? (parent as unknown as number));
 		if (await this.watchWoken(String(parent))) this.ctx.storage.kv.put(watchWokenKey(helper as unknown as number), true);
 		if (await this.untrusted(String(parent))) {
 			this.ctx.storage.kv.put(scoutToldKey(helper as unknown as number), true);
@@ -3878,9 +3895,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (pin !== undefined && pin.run === run) {
 			if (pin.runnerId === CLOUD_RUNNER) {
 				void this.cloud?.touch().catch(() => {});
-				// An agent's cloud use is its own, not the main chat's task (docs/threads.md §18.3).
-				if (this.followsMainMachine(conversationId)) this.cloudTaskUsed();
-				else if (this.conversations.isSession(conversationId)) this.cloudTaskUsed(this.taskKeyOf(conversationId));
+				// The chat's own task, or its owner's for a helper (docs/threads.md §18.3).
+				const taskKey = this.taskKeyOf(conversationId);
+				if (taskKey !== undefined) this.cloudTaskUsed(taskKey);
 			}
 			return pin.runnerId;
 		}
@@ -3896,36 +3913,56 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloudUnavailable() !== undefined && this.link(CLOUD_RUNNER)?.alive) await this.cloudReady();
 		// A Mac that looks connected but is asleep would take the run and hang it: one that doesn't answer is given up on.
 		const macAlive = (await this.link(DEFAULT_RUNNER)?.check()) === true;
-		const task = this.followsMainMachine(conversationId) ? (this.cloudTask() ?? this.projectTask()) : this.cloudTask(conversationId);
+		const kv = this.ctx.storage.kv;
+		// Where this chat's tools last ran, and why a move since was made elsewhere (stay_on_cloud, a late approval).
+		const last = kv.get<string>(lastMachineKey(conversationId));
+		const move = kv.get<MachineMove>(machineMoveKey(conversationId));
+		kv.delete(machineMoveKey(conversationId));
+		const macOnce = this.macOnce(conversationId);
+		const task = this.cloudTask(conversationId) ?? (this.followsMainProject(conversationId) ? this.projectTask() : undefined);
 		const useCloud = this.wouldUseCloud(conversationId);
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
-		this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, ...(useCloud && { up: false, tried: Date.now() }) } satisfies Pin);
-		// Only the main chat (or a coding session, its own) starts or ends its task; a helper follows the main chat.
+		kv.put(pinKey(conversationId), { runnerId, run, ...(useCloud && { up: false, tried: Date.now() }) } satisfies Pin);
+		// One run on the Mac for a call the user approved late there; the chat's task stays (resumeApproved).
+		if (!useCloud && macOnce) kv.delete(macOnceKey(conversationId));
+		// A chat starts and ends its own task; a helper only keeps its owner's in use (pinnedMachine).
 		const taskKey = this.taskKeyOf(conversationId);
-		if (taskKey !== undefined) {
-			const stored = this.ctx.storage.kv.get<CloudTask>(taskKey);
+		let expired = false;
+		if (taskKey !== undefined && this.machineOwner(conversationId) === conversationId) {
+			const stored = kv.get<CloudTask>(taskKey);
 			if (useCloud && this.keepsWorkspace) {
 				const now = Date.now();
-				this.ctx.storage.kv.put(taskKey, { since: macAlive && task !== undefined ? task.since : now, usedAt: now } satisfies CloudTask);
-			} else if (stored !== undefined && !useCloud && this.cloudUnavailable() === undefined) {
-				// It ended: the work may still be there, so say how to go back rather than strand it silently.
-				this.ctx.storage.kv.delete(taskKey);
-				const why = `the cloud machine went unused for ${cloudTaskTiming.idleMs / 3_600_000} hours`;
-				if (this.cloud !== undefined && this.keepsWorkspace) {
-					this.noticeFor(conversationId, `Tools run on the user's computer again: ${why}. Earlier work from this chat may still be under ~/cloud on the cloud machine; call stay_on_cloud with stay=true to go back there from the next run.`);
-				}
+				kv.put(taskKey, { since: macAlive && task !== undefined ? task.since : now, usedAt: now } satisfies CloudTask);
+			} else if (stored !== undefined && this.cloudTask(conversationId) === undefined && this.cloudUnavailable() === undefined) {
+				// Gone unused for a day: the next result says so (switched), and how to go back.
+				kv.delete(taskKey);
+				expired = true;
 			}
+		}
+		const moved = last !== undefined && last !== runnerId;
+		if (moved && runnerId === DEFAULT_RUNNER) {
+			const why =
+				move?.to === DEFAULT_RUNNER
+					? move.why
+					: macOnce
+						? "the call the user approved late was asked there; this chat's work stays on the cloud machine, and its later runs go back there"
+						: expired
+							? `this chat went ${cloudTaskTiming.idleMs / 3_600_000} hours without using the cloud machine`
+							: "the computer is awake again";
+			this.switched(conversationId, DEFAULT_RUNNER, why, macOnce);
 		}
 		if (useCloud) {
 			const started = await this.startCloud(signal);
 			const up = started.up && this.link(CLOUD_RUNNER)?.alive === true;
 			// One start a run: one that failed is not tried again, and the machine is marked unavailable (its notice says
 			// why, and where the task goes now).
-			if (up) this.ctx.storage.kv.put(pinKey(conversationId), { runnerId, run, up: true } satisfies Pin);
+			if (up) kv.put(pinKey(conversationId), { runnerId, run, up: true } satisfies Pin);
 			else this.startFailed(started, signal);
 			// stay_on_cloud stay=false is refused while a project is open, so the notice doesn't offer it then.
-			const project = this.followsMainMachine(conversationId) ? this.projects.opened() : undefined;
-			if (macAlive && up && project !== undefined) {
+			const project = this.followsMainProject(conversationId) ? this.projects.opened() : undefined;
+			if (up && moved) {
+				this.switched(conversationId, CLOUD_RUNNER, !macAlive ? "the computer is asleep or offline" : move?.to === CLOUD_RUNNER ? move.why : project !== undefined ? `the open project "${project.name}" keeps this chat there` : "this chat's work is on the cloud machine");
+			} else if (macAlive && up && project !== undefined) {
 				this.machineNotice(`The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`);
 			} else if (macAlive && up) {
 				this.noticeFor(conversationId, `The user's computer is online, but this chat stays on the cloud machine, where its work is. Only the user moves it: if they ask to use their computer, stay_on_cloud with stay=false asks them.`);
@@ -3934,6 +3971,39 @@ export class AgentDO extends DurableObject<Env> {
 			if (up && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
 		}
 		return runnerId;
+	}
+
+	/**
+	 * A chat's tools now run on the other machine than they last did: its next machine tool result says which, why, what
+	 * is not there, and how to go back. `once`: only this run is on the Mac. Written as where it last ran, so `choose`
+	 * doesn't say it again.
+	 */
+	private switched(conversationId: ConversationId, to: string, why: string, once = false): void {
+		this.ranOn(conversationId, to);
+		const home = `Both machines use the same home path, so a path from the other machine looks valid here but isn't.`;
+		if (to === CLOUD_RUNNER) {
+			return this.noticeFor(
+				conversationId,
+				`This chat's tools now run on the cloud machine, not the user's computer: ${why}. Not here: what earlier runs made on the computer outside ~/${WORKSPACE_FOLDER} (clones, unpushed commits, other files), and processes started there. ${home} ~/${WORKSPACE_FOLDER} is synced (without git history).`,
+			);
+		}
+		const back = once || this.cloudUnavailable() !== undefined || this.cloud === undefined || !this.keepsWorkspace ? "" : " To go back to the cloud machine, call stay_on_cloud with stay=true.";
+		this.noticeFor(
+			conversationId,
+			`This chat's tools now run on the user's computer, not the cloud machine: ${why}. Not here: ~/cloud, clones and files in /tmp, and processes started on the cloud machine (dev servers are not running here). ${home} ~/${WORKSPACE_FOLDER} is synced.${back}`,
+		);
+	}
+
+	/** Where a conversation's tools ran last (a machine tool call's result, or a move just made). */
+	private ranOn(conversationId: ConversationId, runnerId: string): void {
+		const key = lastMachineKey(conversationId);
+		if (this.ctx.storage.kv.get<string>(key) !== runnerId) this.ctx.storage.kv.put(key, runnerId);
+	}
+
+	/** Whether this chat's next run goes to the Mac once, for a call the user approved late there (until it lapses). */
+	private macOnce(conversationId: ConversationId): boolean {
+		const until = this.ctx.storage.kv.get<number>(macOnceKey(conversationId));
+		return until !== undefined && until > Date.now();
 	}
 
 	/**
@@ -3953,17 +4023,17 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Whether a run of this conversation choosing its machine now picks the cloud machine: when the Mac is asleep, or
-	 * the main chat's work is there (helpers too). Never while it is marked unavailable, nor for a job that runs only on
-	 * the Mac (its tools report the Mac offline instead). Jobs choose per run, and so does an agent: its own pin, then the
-	 * Mac if alive, never the main chat's task or open project (docs/threads.md §18.3).
+	 * the chat's work is there (its cloud task: a helper's is its owner's), or the main chat's open project keeps it there.
+	 * Never while it is marked unavailable, nor for a job that runs only on the Mac (its tools report the Mac offline
+	 * instead), nor for a run on the Mac once for a late approval (`macOnce`). Jobs choose per run (docs/threads.md §18.3).
 	 */
 	private wouldUseCloud(conversationId: ConversationId): boolean {
 		if (this.cloud === undefined || this.cloudUnavailable() !== undefined) return false;
 		if (this.jobs.ofConversation(conversationId)?.machine === "mac") return false;
 		if (this.link(DEFAULT_RUNNER)?.alive !== true) return true;
-		if (this.followsMainMachine(conversationId)) return (this.cloudTask() ?? this.projectTask()) !== undefined;
-		// A coding session's work went to the cloud machine: it stays there, as the main chat's does (docs/coding-sessions.md §3).
-		return this.conversations.isSession(conversationId) && this.cloudTask(conversationId) !== undefined;
+		if (this.macOnce(conversationId)) return false;
+		if (this.cloudTask(conversationId) !== undefined) return true;
+		return this.followsMainProject(conversationId) && this.projectTask() !== undefined;
 	}
 
 	/** The cloud machine's mark after a failed wake, if it has one (and there is a cloud machine). */
@@ -3973,14 +4043,24 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * A run pinned to the cloud machine while it is marked unavailable moves to the Mac once the Mac is online, at its
-	 * next call (the run's env resolves again: DeferredExecutionEnv's `moved`). Its cloud work stays behind; the notice
-	 * said so when the mark was set.
+	 * next call (the run's env resolves again: DeferredExecutionEnv's `moved`). Its cloud work stays behind, in the saved
+	 * ~/cloud; the chat's task is kept, so it goes back once the machine is woken. Its next result says so.
 	 */
 	private leaveCloud(conversationId: ConversationId): void {
 		const key = pinKey(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(key);
-		if (pin?.runnerId !== CLOUD_RUNNER || this.cloudUnavailable() === undefined || this.link(DEFAULT_RUNNER)?.alive !== true) return;
+		const mark = this.cloudUnavailable();
+		if (pin?.runnerId !== CLOUD_RUNNER || mark === undefined || this.link(DEFAULT_RUNNER)?.alive !== true) return;
 		this.ctx.storage.kv.put(key, { runnerId: DEFAULT_RUNNER, run: pin.run } satisfies Pin);
+		this.switched(conversationId, DEFAULT_RUNNER, this.unavailableWhy(mark));
+	}
+
+	/** Why a chat left the cloud machine marked unavailable, and what is kept of its work there. */
+	private unavailableWhy(mark: CloudUnavailable): string {
+		const kept = this.keepsWorkspace
+			? `Nothing could be carried over, but its ~/cloud as last saved (with /tmp's git repositories) is kept, and comes back when this chat goes back there`
+			: `What this chat made there is gone`;
+		return `the cloud machine could not start (${mark.reason}), and PiTerm does not use it until the user approves a wake (cloud_machine with action "start" asks them). ${kept}`;
 	}
 
 	/**
@@ -3998,31 +4078,49 @@ export class AgentDO extends DurableObject<Env> {
 		// Calls side by side may all get here: one moves the run, and says so once.
 		if (this.ctx.storage.kv.get<Pin>(key)?.runnerId !== DEFAULT_RUNNER) return true;
 		this.ctx.storage.kv.delete(key);
+		this.ranOn(conversationId, CLOUD_RUNNER);
 		this.noticeFor(
 			conversationId,
-			`The user's computer went offline during this task, so its tools now run on the cloud machine. What this task did on the computer (clones, unpushed commits, files outside ~/${WORKSPACE_FOLDER}) is not here. Redo what the task still needs here, or tell the user if it needs the computer.`,
+			`The user's computer went offline during this task, so its tools now run on the cloud machine. What this task did on the computer (clones, unpushed commits, files outside ~/${WORKSPACE_FOLDER}) is not here. Both machines use the same home path, so a path from the computer looks valid here but isn't. Redo what the task still needs here, or tell the user if it needs the computer.`,
 		);
 		return true;
 	}
 
 	/**
-	 * Whether a conversation's tools go where the main chat's work is: the main chat's, threads' and helpers', not a
-	 * job's, an agent's, or a coding session's (which has a cloud task of its own, `taskKeyOf`).
+	 * The chat whose cloud task a conversation follows: its own for the user's chats (the main chat, a thread, a temporary
+	 * chat, an agent's, a coding session), the chat it works for for a helper (recorded when it is made), none for a
+	 * scheduled job (and its helpers), which chooses per run. A conversation with no record (one from before helpers
+	 * had owners) follows the main chat, as all helpers once did.
 	 */
-	private followsMainMachine(conversationId: ConversationId): boolean {
-		return this.jobs.ofConversation(conversationId) === undefined && this.conversations.agentOf(conversationId) === undefined && !this.conversations.isSession(conversationId);
+	private machineOwner(conversationId: ConversationId): ConversationId | undefined {
+		if (this.jobs.ofConversation(conversationId) !== undefined) return undefined;
+		if (conversationId === ROOT_CONVERSATION_ID || this.conversations.userConversation(conversationId) !== undefined) return conversationId;
+		const owner = this.ctx.storage.kv.get<number>(helperOwnerKey(conversationId)) as ConversationId | undefined;
+		if (owner === undefined) return ROOT_CONVERSATION_ID;
+		return this.jobs.ofConversation(owner) !== undefined ? undefined : owner;
 	}
 
-	/** Where a conversation keeps its cloud task: the main chat's (its helpers and threads follow it), or a coding session's own. */
+	/**
+	 * Whether the main chat's open project keeps a conversation on the cloud machine: the main chat, its threads and
+	 * temporary chats, and their helpers; never an agent's or a coding session's (§18.3, docs/coding-sessions.md §3).
+	 */
+	private followsMainProject(conversationId: ConversationId): boolean {
+		const owner = this.machineOwner(conversationId);
+		if (owner === undefined) return false;
+		const kind = this.conversations.userConversation(owner)?.kind;
+		return kind === "main" || kind === "thread" || kind === "temp";
+	}
+
+	/** Where a conversation keeps its cloud task: the main chat's key, or its own chat's (`cloud-task:<id>`); none for a job. */
 	private taskKeyOf(conversationId: ConversationId): string | undefined {
-		if (conversationId === ROOT_CONVERSATION_ID) return CLOUD_TASK_KEY;
-		return this.conversations.isSession(conversationId) ? `${CLOUD_TASK_KEY}:${conversationId}` : undefined;
+		const owner = this.machineOwner(conversationId);
+		if (owner === undefined) return undefined;
+		return owner === ROOT_CONVERSATION_ID ? CLOUD_TASK_KEY : `${CLOUD_TASK_KEY}:${owner}`;
 	}
 
-	/** Said in a conversation's next tool result that ran on a machine: a coding session's own, else every chat's. */
+	/** Said in a conversation's next tool result that ran on a machine: its own (a coding session's with its checkout's). */
 	private noticeFor(conversationId: ConversationId, notice: string): void {
-		if (!this.conversations.isSession(conversationId)) return this.machineNotice(notice);
-		const key = `session:${conversationId}-notices`;
+		const key = this.conversations.isSession(conversationId) ? `session:${conversationId}-notices` : chatNoticesKey(conversationId);
 		this.ctx.storage.kv.put(key, [...(this.ctx.storage.kv.get<string[]>(key) ?? []), notice].slice(-5));
 	}
 
@@ -4043,7 +4141,7 @@ export class AgentDO extends DurableObject<Env> {
 		return result?.ok && result.value.exitCode === 0 && out.trim() !== "" ? out.trim() : undefined;
 	}
 
-	/** The main chat's cloud task (or a coding session's), while it lasts; none while ~/cloud is not kept (each start would be empty). */
+	/** A chat's cloud task (a helper's owner's), while it lasts; none while ~/cloud is not kept (each start would be empty). */
 	private cloudTask(conversationId: ConversationId = ROOT_CONVERSATION_ID): CloudTask | undefined {
 		const key = this.taskKeyOf(conversationId);
 		if (!this.keepsWorkspace || key === undefined) return undefined;
@@ -4052,7 +4150,7 @@ export class AgentDO extends DurableObject<Env> {
 		return task !== undefined && now - task.usedAt < cloudTaskTiming.idleMs ? task : undefined;
 	}
 
-	/** A cloud tool call of the chat's task (or a coding session's); written at most once a minute. */
+	/** A cloud tool call of a chat's task; written at most once a minute. */
 	private cloudTaskUsed(key = CLOUD_TASK_KEY): void {
 		const task = this.ctx.storage.kv.get<CloudTask>(key);
 		if (task !== undefined && Date.now() - task.usedAt > 60_000) this.ctx.storage.kv.put(key, { ...task, usedAt: Date.now() } satisfies CloudTask);
@@ -4060,10 +4158,12 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** The agent's stay_on_cloud: keep (or stop keeping) the chat's later runs on the cloud machine. */
 	private stayOnCloud(conversationId: ConversationId, stay: boolean): { text: string; isError?: boolean } {
-		// The main chat's task, or a coding session's own (docs/coding-sessions.md §3).
+		// Each chat's own task (docs/threads.md §18.3, docs/coding-sessions.md §3); a helper follows the chat it works for.
 		const key = this.taskKeyOf(conversationId);
-		if (key === undefined) return { text: "Only the main chat or a coding session chooses where its work stays; a helper or job follows the main chat.", isError: true };
-		const project = conversationId === ROOT_CONVERSATION_ID ? this.projects.opened() : undefined;
+		if (key === undefined || this.machineOwner(conversationId) !== conversationId) {
+			return { text: "A helper or a scheduled job doesn't choose where work stays: a helper follows the chat it works for, and a job chooses each run.", isError: true };
+		}
+		const project = this.followsMainProject(conversationId) ? this.projects.opened() : undefined;
 		if (!stay && project !== undefined) return { text: `The project "${project.name}" is open, which keeps this chat on the cloud machine; the user closes it in the app.`, isError: true };
 		if (!stay) {
 			this.ctx.storage.kv.delete(key);
@@ -4072,6 +4172,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		if (!this.keepsWorkspace) return { text: "The cloud machine keeps nothing between starts here, so there is no work to go back to.", isError: true };
 		this.ctx.storage.kv.put(key, { since: Date.now(), usedAt: Date.now() } satisfies CloudTask);
+		this.ctx.storage.kv.put(machineMoveKey(conversationId), { to: CLOUD_RUNNER, why: "stay_on_cloud was called with stay=true" } satisfies MachineMove);
 		const mark = this.cloudUnavailable();
 		if (mark !== undefined) return { text: `Noted, but the cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Until then, tools use the user's computer.` };
 		return { text: "From the next run, tools use the cloud machine, even when the user's computer is awake." };
@@ -4302,9 +4403,14 @@ export class AgentDO extends DurableObject<Env> {
 					agentPushKey(id),
 					`job-conversation:${id}`,
 					unreadMarkKey(id),
-					// A coding session's cloud task and the notices its next tool result would have had.
+					// A chat's cloud task, where its tools last ran and are to go, and the notices its next tool result would have had.
 					`${CLOUD_TASK_KEY}:${id}`,
 					`session:${id}-notices`,
+					chatNoticesKey(id),
+					helperOwnerKey(id),
+					lastMachineKey(id),
+					machineMoveKey(id),
+					macOnceKey(id),
 				],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
@@ -4459,14 +4565,16 @@ export class AgentDO extends DurableObject<Env> {
 			await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
 			return void (await this.submitted(asked.id));
 		}
-		// Where the main chat's work is follows only its own approvals.
-		const main = approval.conversationId === String(ROOT_CONVERSATION_ID);
-		if (main && approval.runnerId === CLOUD_RUNNER && this.cloud !== undefined && this.keepsWorkspace) {
-			const task = this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY);
-			this.ctx.storage.kv.put(CLOUD_TASK_KEY, { since: task !== undefined && this.cloudTask() !== undefined ? task.since : Date.now(), usedAt: Date.now() } satisfies CloudTask);
-		} else if (main && approval.runnerId === DEFAULT_RUNNER && (this.ctx.storage.kv.get<CloudTask>(CLOUD_TASK_KEY)?.since ?? 0) <= approval.at) {
-			// Back to the Mac, unless newer work went to the cloud machine since this was asked.
-			this.ctx.storage.kv.delete(CLOUD_TASK_KEY);
+		// Where a chat's work is follows only its own approvals (a helper's are denied unanswered: `parks`).
+		const asker = Number(approval.conversationId) as ConversationId;
+		const taskKey = this.machineOwner(asker) === asker ? this.taskKeyOf(asker) : undefined;
+		if (taskKey !== undefined && approval.runnerId === CLOUD_RUNNER && this.cloud !== undefined && this.keepsWorkspace) {
+			const task = this.ctx.storage.kv.get<CloudTask>(taskKey);
+			this.ctx.storage.kv.put(taskKey, { since: task !== undefined && this.cloudTask(asker) !== undefined ? task.since : Date.now(), usedAt: Date.now() } satisfies CloudTask);
+		} else if (taskKey !== undefined && approval.runnerId === DEFAULT_RUNNER && this.cloudTask(asker) !== undefined) {
+			// The call goes through only where it was asked: its run uses the Mac once, and the chat stays on the cloud
+			// machine (the owner's decision: only the user's move takes a chat off it).
+			this.ctx.storage.kv.put(macOnceKey(asker), Date.now() + RESUME_WINDOW_MS);
 		}
 		const where =
 			approval.runnerId === CLOUD_RUNNER
@@ -4550,19 +4658,19 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * A start of the cloud machine failed: pi-term stops using it, and starts it again only when the user approves a wake
-	 * (the user's decision; nothing checks it in the background). The main chat's task there ends, as stay_on_cloud
-	 * stay=false ends it; runs pinned there move to the Mac at their next call once it is online (leaveCloud), and no run
-	 * picks it meanwhile (wouldUseCloud). A later failed start only updates when and why.
+	 * (the user's decision; nothing checks it in the background). Chats' tasks there are kept (they go back once it is
+	 * woken); runs pinned there move to the Mac at their next call once it is online (leaveCloud, which says so in each),
+	 * and no run picks it meanwhile (wouldUseCloud). A later failed start only updates when and why.
 	 */
 	private markCloudUnavailable(reason: string): void {
 		const kv = this.ctx.storage.kv;
 		const marked = kv.get<CloudUnavailable>(CLOUD_UNAVAILABLE_KEY) !== undefined;
 		kv.put(CLOUD_UNAVAILABLE_KEY, { at: Date.now(), reason } satisfies CloudUnavailable);
 		if (marked) return;
-		kv.delete(CLOUD_TASK_KEY);
+		// Chats' cloud tasks are kept: once the machine is woken, they go back to it (only the user's move ends one).
 		const project = this.projects.opened();
 		const mac = this.link(DEFAULT_RUNNER)?.alive
-			? `Tools use the user's computer from the next call; what this task left only on the cloud machine (under ~/cloud, unpushed commits) is not there.`
+			? `Tools use the user's computer from the next call (each chat's next result there says what is not); the cloud machine's saved ~/cloud is kept, and chats whose work is there go back once it is woken.`
 			: `The user's computer is asleep, so no machine is available until it wakes.`;
 		this.machineNotice(
 			`The cloud machine failed to start (${reason}), so PiTerm stops using it, and does not try it again by itself. ${mac}${project === undefined ? "" : ` The open project "${project.name}" goes back to the cloud machine once it is up.`} Tell the user, with the reason. If they want it woken, cloud_machine with action "start" asks them to approve one more start: call it once, then wait for their answer.`,
@@ -4748,8 +4856,8 @@ export class AgentDO extends DurableObject<Env> {
 			lines.push(`No tool has run on a machine yet in this run; they would use ${(await this.machineOf(conversationId)) === CLOUD_RUNNER ? "the cloud machine" : "the user's computer"}.`);
 		}
 		const project = this.projects.opened();
-		if (this.followsMainMachine(conversationId) && project !== undefined) lines.push(`The open project "${project.name}" keeps this chat on the cloud machine${mark === undefined ? "" : " once it is up again"}.`);
-		else if (this.followsMainMachine(conversationId) && this.cloudTask() !== undefined) lines.push("This chat's work stays on the cloud machine (stay_on_cloud).");
+		if (this.followsMainProject(conversationId) && project !== undefined) lines.push(`The open project "${project.name}" keeps this chat on the cloud machine${mark === undefined ? "" : " once it is up again"}.`);
+		else if (this.cloudTask(conversationId) !== undefined) lines.push("This chat's work stays on the cloud machine until the user moves it (stay_on_cloud).");
 		lines.push(`The user's computer is ${macOnline ? "online" : "offline (probably asleep)"}.`);
 		return { text: lines.join("\n") };
 	}
