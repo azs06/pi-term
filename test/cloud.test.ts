@@ -1692,7 +1692,8 @@ it("an approved move carries the cloud machine's work into the synced workspace 
 	expect(text(next[0])).not.toContain("now run on");
 	// The call run again (a restart before its result was kept) gets the move's own result, and does nothing more.
 	const taskId = card.id.slice("cloud-release:".length);
-	const again = await runInDurableObject(stub, (instance: any) => instance.releaseCloud(1, "cloud-task", false, taskId, BACKGROUND_CONTEXT) as Promise<{ text: string; isError?: boolean }>);
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any) => Promise<T>) => Promise<T>;
+	const again = await inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.releaseCloud(1, "cloud-task", false, taskId, BACKGROUND_CONTEXT));
 	expect(again.isError).toBeUndefined();
 	expect(again.text).toMatch(/^Moved: from your next tool call this chat's tools use the user's computer; work found only on the cloud machine was carried to/);
 	expect(cloud.answers).toHaveLength(2);
