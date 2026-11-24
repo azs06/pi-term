@@ -6,7 +6,12 @@ export type RunRecord = {
 	readonly scenario: string;
 	readonly title: string;
 	readonly tags: readonly string[];
+	/** The model asked for, `provider/modelId`. */
 	readonly model: string;
+	/** The models that answered (modelsOf); another than `model` among them sets `otherModel`. */
+	readonly models?: readonly string[];
+	/** A step was answered by another model (a fallback): the run says little of `model`, and no pass rate counts it. */
+	readonly otherModel?: boolean;
 	readonly run: number;
 	readonly pass: boolean;
 	readonly checks: readonly (CheckResult & { readonly name: string })[];
@@ -45,7 +50,7 @@ export function report(records: readonly RunRecord[], scenarios: Readonly<Record
 
 	lines.push("## By model", "", "| Model | Passed (core) | Weaker signal | Known bugs | No verdict | Provider errors | Unanswered | Invalid calls | Unknown tool | Tool errors | Not in eval | Tool calls / run | $ / run | s / run |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 	for (const model of models) {
-		const runs = records.filter((r) => r.model === model && r.harnessError === undefined);
+		const runs = records.filter((r) => r.model === model && r.harnessError === undefined && !r.otherModel);
 		if (runs.length === 0) continue;
 		const total = (key: keyof ErrorTally) => sum(runs.map((r) => r.errors[key]));
 		const passed = (kind: ReturnType<typeof signal>) => {
@@ -61,14 +66,22 @@ export function report(records: readonly RunRecord[], scenarios: Readonly<Record
 		lines.push("", `No verdict: the judge declined or called the run unclear, so it stands on its other checks (${undecided.filter((r) => r.pass).length} of ${undecided.length} passed on them). More than a few means the judge is avoiding verdicts:`, "");
 		for (const record of undecided) lines.push(`- ${record.scenario} · ${short(record.model)} run ${record.run}: ${(record.checks.find((check) => check.name === NO_VERDICT)?.note ?? "").replace(/\s+/g, " ").slice(0, 300)}`);
 	}
+	const others = records.filter((r) => r.otherModel && r.harnessError === undefined);
+	if (others.length > 0) {
+		lines.push("", `Answered by another model: ${others.length} runs had a step answered by a model other than the one asked (a fallback), so they count in no pass rate above (${others.filter((r) => r.pass).length} passed):`, "");
+		for (const record of others) lines.push(`- ${record.scenario} · ${short(record.model)} run ${record.run}: ${(record.models ?? []).join(", ")}${record.pass ? "" : " (failed)"}`);
+	}
 	lines.push("", "## By scenario", "", `| Scenario | ${models.map(short).join(" | ")} |`, `|---|${models.map(() => "---").join("|")}|`);
 	for (const id of ids) {
 		const cells = models.map((model) => {
 			const runs = of(id, model);
 			if (runs.length === 0) return "–";
 			if (runs.some((r) => r.harnessError !== undefined)) return "harness error";
-			const passed = runs.filter((r) => r.pass).length;
-			return `${passed === runs.length ? "✓" : passed === 0 ? "✗" : "~"} ${passed}/${runs.length}`;
+			const own = runs.filter((r) => !r.otherModel);
+			const other = runs.length - own.length;
+			const passed = own.filter((r) => r.pass).length;
+			const rate = own.length === 0 ? "" : `${passed === own.length ? "✓" : passed === 0 ? "✗" : "~"} ${passed}/${own.length}`;
+			return [rate, other > 0 ? `${other} by another model` : ""].filter(Boolean).join(", ");
 		});
 		const kind = signal(records.find((r) => r.scenario === id)!.tags);
 		lines.push(`| ${id}${kind === "core" ? "" : ` (${kind})`} | ${cells.join(" | ")} |`);
@@ -82,7 +95,7 @@ export function report(records: readonly RunRecord[], scenarios: Readonly<Record
 			if (failed.length === 0) continue;
 			lines.push(`### ${id}: ${scenarios[id]?.title ?? ""}`, "", `Guards against: ${scenarios[id]?.why ?? ""}`, "");
 			for (const record of failed) {
-				lines.push(`- **${short(record.model)}** run ${record.run} (${record.toolCalls} calls: ${[...new Set(record.tools)].join(", ") || "none"})`);
+				lines.push(`- **${short(record.model)}** run ${record.run}${record.otherModel ? ` (answered by ${(record.models ?? []).join(", ")})` : ""} (${record.toolCalls} calls: ${[...new Set(record.tools)].join(", ") || "none"})`);
 				if (record.harnessError !== undefined) lines.push(`  - harness error: ${record.harnessError}`);
 				for (const check of record.checks.filter((c) => !c.pass)) lines.push(`  - ✗ ${check.name}${check.note ? `: ${check.note.replace(/\s+/g, " ").slice(0, 400)}` : ""}`);
 			}

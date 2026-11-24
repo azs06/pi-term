@@ -189,6 +189,14 @@ export class TrajectoryBuilder {
 	}
 }
 
+/**
+ * The models that answered in a run, as `provider/modelId`, in order of first use. A step another model answered for
+ * the one asked (a fallback) names that model; a step that names none (a failed call) adds nothing.
+ */
+export function modelsOf(trajectory: Trajectory): string[] {
+	return [...new Set(trajectory.steps.filter((step) => step.provider !== "" && step.model !== "").map((step) => `${step.provider}/${step.model}`))];
+}
+
 /** Every error of a run, by kind: what the eval reports whether or not a scenario's checks passed. */
 export type ErrorTally = {
 	/** Provider calls that failed (each retry counts). */

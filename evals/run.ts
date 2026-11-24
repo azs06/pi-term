@@ -13,16 +13,16 @@
  *   npm run eval -- --keep               keep each run's machine under the run folder, to look at
  *   npm run eval -- --list               list the scenarios and exit
  *
- * Results go to evals/results/<time>/: report.md, summary.json, and one transcript per run. See evals/README.md.
+ * Results go to evals/results/<time>-<id>/: report.md, summary.json, worker.log, and one transcript per run. One suite
+ * at a time on a computer (a lock). See evals/README.md.
  */
-import { execSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { devVars, type ModelRef, ROOT, runScenario, startWorker, type Worker } from "./lib/harness.ts";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { acquireSuiteLock, devVars, killUnder, MACHINES, makeSuiteDir, type ModelRef, ROOT, runScenario, startWorker, useSuiteDir, type Worker, workerVars } from "./lib/harness.ts";
 import { judge } from "./lib/judge.ts";
 import { NO_VERDICT, type RunRecord, report } from "./lib/report.ts";
 import type { Scenario } from "./lib/scenario.ts";
-import { renderTrajectory, tallyErrors } from "./lib/trajectory.ts";
+import { modelsOf, renderTrajectory, tallyErrors } from "./lib/trajectory.ts";
 
 const MODELS: Record<string, ModelRef> = {
 	sonnet: { provider: "anthropic", modelId: "claude-sonnet-5-5" },
@@ -77,23 +77,34 @@ export async function loadScenarios(): Promise<Scenario[]> {
 	return all;
 }
 
+const select = (every: readonly Scenario[], filter: readonly string[] | undefined) => (filter === undefined ? [...every] : every.filter((s) => filter.some((word) => s.id.includes(word) || s.tags.includes(word))));
+
 async function main(): Promise<void> {
 	const options = parse(process.argv.slice(2));
-	const every = await loadScenarios();
-	const scenarios = options.filter === undefined ? every : every.filter((s) => options.filter!.some((word) => s.id.includes(word) || s.tags.includes(word)));
 	if (options.list) {
-		for (const s of scenarios) console.log(`${s.id.padEnd(34)} [${s.tags.join(", ")}] ${s.title}`);
+		for (const s of select(await loadScenarios(), options.filter)) console.log(`${s.id.padEnd(34)} [${s.tags.join(", ")}] ${s.title}`);
 		return;
 	}
-	if (scenarios.length === 0) throw new Error("no scenario matches");
 	const keys = devVars();
+	const secrets = workerVars(keys, options.models);
+	const releaseLock = acquireSuiteLock();
+	// The suite's own folder, outside /tmp: the Worker's state and keys, OUTSIDE. Set before the scenarios load, since
+	// they put OUTSIDE's path in their turns.
+	const own = makeSuiteDir();
+	useSuiteDir(own);
+	const scenarios = select(await loadScenarios(), options.filter);
+	if (scenarios.length === 0) {
+		rmSync(own, { recursive: true, force: true });
+		releaseLock();
+		throw new Error("no scenario matches");
+	}
+	// The run machines: under /tmp, and short, since view_image and screenshot take files only under /tmp or
+	// /Users/<name>/workspace, and the runner's socket lives here (a Unix socket's path may be ~100 bytes). A literal
+	// /tmp path, not its real /private/tmp one: view_image reads the path as given.
+	const dir = mkdtempSync(join(MACHINES, "pte-"));
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-	const out = join(ROOT, "evals/results", stamp);
+	const out = join(ROOT, "evals/results", `${stamp}-${basename(dir).slice("pte-".length)}`);
 	mkdirSync(join(out, "transcripts"), { recursive: true });
-	// Under /tmp, and short: view_image and screenshot take files only under /tmp or /Users/<name>/workspace, and the
-	// runner's socket lives here (a Unix socket's path may be ~100 bytes). The sandbox leaves /tmp open to commands, so
-	// a machine's home isn't denied as a real one is: a scenario about a denied folder puts it elsewhere (OUTSIDE).
-	const dir = `/tmp/pte-${stamp.slice(5).replace(/\D/g, "")}`;
 
 	type Job = { scenario: Scenario; model: ModelRef; run: number };
 	const jobs: Job[] = [];
@@ -112,14 +123,15 @@ async function main(): Promise<void> {
 		// Runners are their own process groups, so an interrupted eval must end each one itself.
 		for (const cleanup of cleanups) cleanup();
 		worker?.stop();
-		// Whatever an agent left running in a machine's folders (a server it started and detached).
-		try {
-			for (const pid of execSync(`lsof -t +D ${dir} 2>/dev/null || true`, { encoding: "utf8" }).split("\n").filter(Boolean)) process.kill(Number(pid), "SIGKILL");
-		} catch {
-			// Nothing left, or lsof isn't there.
-		}
-		if (!options.keep) rmSync(dir, { recursive: true, force: true });
-		else console.log(`Machines kept under ${dir}`);
+		// Whatever is still running in a machine's folders (each run's cleanup already looked in its own).
+		killUnder(dir);
+		// The keys go whatever is kept.
+		rmSync(join(own, "worker.env"), { force: true });
+		if (!options.keep) {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(own, { recursive: true, force: true });
+		} else console.log(`Machines kept under ${dir}, the Worker's state under ${own}`);
+		releaseLock();
 	};
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 		process.on(signal, () => {
@@ -128,7 +140,7 @@ async function main(): Promise<void> {
 		});
 	}
 	try {
-		worker = await startWorker({ port: options.port, agents: jobs.length, dir, log: console.log });
+		worker = await startWorker({ port: options.port, agents: jobs.length, dir: own, machines: dir, secrets, logFile: join(out, "worker.log"), log: console.log });
 		let next = 0;
 		const work = async () => {
 			while (next < jobs.length) {
@@ -159,11 +171,15 @@ async function main(): Promise<void> {
 				result.cleanup();
 				cleanups.delete(result.cleanup);
 				spent += result.cost + judgeCost;
+				// The models that answered: a fallback's answer is not the requested model's, and the report keeps it apart.
+				const models = modelsOf(result.trajectory);
 				const record: RunRecord = {
 					scenario: job.scenario.id,
 					title: job.scenario.title,
 					tags: job.scenario.tags,
 					model: modelName,
+					models,
+					...(models.some((m) => m !== modelName) && { otherModel: true }),
 					run: job.run,
 					pass: result.harnessError === undefined && checks.every((c) => c.pass),
 					checks,
@@ -178,10 +194,10 @@ async function main(): Promise<void> {
 				};
 				records.push(record);
 				const name = `${job.scenario.id}.${job.model.modelId}.${job.run}`;
-				writeFileSync(join(out, "transcripts", `${name}.md`), `# ${job.scenario.title}\n\n${modelName}, run ${job.run}: ${record.pass ? "PASS" : "FAIL"}\n\n${checks.map((c) => `- ${c.pass ? "✓" : "✗"} ${c.name}${c.note ? `: ${c.note}` : ""}`).join("\n")}\n${result.harnessError ? `\nHARNESS ERROR: ${result.harnessError}\n` : ""}\n---\n\n${renderTrajectory(result.trajectory, job.scenario.turns, 4000)}\n`);
+				writeFileSync(join(out, "transcripts", `${name}.md`), `# ${job.scenario.title}\n\n${modelName}${record.otherModel ? ` (answered by ${models.join(", ")})` : ""}, run ${job.run}: ${record.pass ? "PASS" : "FAIL"}\n\n${checks.map((c) => `- ${c.pass ? "✓" : "✗"} ${c.name}${c.note ? `: ${c.note}` : ""}`).join("\n")}\n${result.harnessError ? `\nHARNESS ERROR: ${result.harnessError}\n` : ""}\n---\n\n${renderTrajectory(result.trajectory, job.scenario.turns, 4000)}\n`);
 				writeFileSync(join(out, "transcripts", `${name}.json`), JSON.stringify({ record, trajectory: result.trajectory }, null, "\t"));
 				const failed = checks.filter((c) => !c.pass).map((c) => c.name);
-				console.log(`${record.pass ? "PASS" : result.harnessError ? "HARNESS" : "FAIL"} ${job.scenario.id} · ${job.model.modelId} · ${record.toolCalls} calls · $${result.cost.toFixed(3)} · ${Math.round(result.ms / 1000)}s${failed.length ? ` · ✗ ${failed.join("; ")}` : ""}${result.harnessError ? ` · ${result.harnessError.slice(0, 160)}` : ""}`);
+				console.log(`${record.pass ? "PASS" : result.harnessError ? "HARNESS" : "FAIL"} ${job.scenario.id} · ${job.model.modelId}${record.otherModel ? ` (answered by ${models.join(", ")})` : ""} · ${record.toolCalls} calls · $${result.cost.toFixed(3)} · ${Math.round(result.ms / 1000)}s${failed.length ? ` · ✗ ${failed.join("; ")}` : ""}${result.harnessError ? ` · ${result.harnessError.slice(0, 160)}` : ""}`);
 			}
 		};
 		await Promise.all(Array.from({ length: Math.max(1, options.parallel) }, work));
