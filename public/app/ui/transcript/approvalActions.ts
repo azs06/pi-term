@@ -132,7 +132,7 @@ export function waitLine(approval: Approval, summaries: readonly Summary[], more
 					? view.wants
 					: a.ci
 						? `push to ${a.ci.repo}`
-						: lower(String(a.what ?? "").trim());
+						: lower(String(a.what ?? "").trim().replace(/\?$/, "")); // a question ("Move this chat to your Mac?") reads as what it asks
 	return { turn: true, words: `${name} is waiting for your approval${what ? ` to ${what}` : ""}${also}` };
 }
 

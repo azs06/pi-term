@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
-import { type AgentStub, type CloudFlush, type KeptNotes, type StopMark, type StopState, stopIdle, stopTiming } from "../src/cloud/box.ts";
+import { type AgentStub, type CloudFlush, IDLE_STOP_MS, idleAlarmAt, type KeptNotes, MAX_LIFETIME_MS, outlived, type StopMark, type StopState, stopIdle, stopTiming } from "../src/cloud/box.ts";
 import type { Env } from "../src/index.ts";
 import type { NotesFrame, NotesKeepFrame, RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
@@ -305,6 +305,16 @@ function fresh(mark?: StopMark) {
 		},
 	);
 }
+
+it("the Box's lifetime is a cap: use moves the idle stop, never past two hours from the start", () => {
+	const start = 1_000_000;
+	expect(idleAlarmAt(start + 60_000, start)).toBe(start + 60_000 + IDLE_STOP_MS);
+	// Used every minute: the alarm still comes at the lifetime's end, not five minutes after the last use.
+	expect(idleAlarmAt(start + MAX_LIFETIME_MS - 60_000, start)).toBe(start + MAX_LIFETIME_MS);
+	expect(outlived(start + MAX_LIFETIME_MS - 1, start)).toBe(false);
+	expect(outlived(start + MAX_LIFETIME_MS, start)).toBe(true);
+	expect(idleAlarmAt(start, undefined)).toBe(start + IDLE_STOP_MS);
+});
 
 it("the Box stops a machine whose notes are pushed after saving ~/cloud", async () => {
 	const { agent, container, calls } = stopAgent({ ok: true }, { saved: true });

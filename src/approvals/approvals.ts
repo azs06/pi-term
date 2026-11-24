@@ -481,6 +481,14 @@ export type ApprovalDeps = {
 	 * has none yet. Asked only once the call may go, so a denied one costs nothing; its write window opens there.
 	 */
 	readonly pin?: (conversationId: string) => Promise<string | undefined>;
+	/**
+	 * An approved shell call of this run goes ahead on `runnerId` (where it was asked, and where the pin now is): its
+	 * run's tools stay there until the call ends (`released`, from `afterTool`), so it can't run on the other machine.
+	 */
+	readonly approvedOn?: (conversationId: string, taskId: string, runnerId: string) => Promise<void>;
+	readonly released?: (conversationId: string, taskId: string) => void;
+	/** A machine as the agent is told it: "the user's computer", "the cloud machine". */
+	readonly machineName?: (runnerId: string) => string;
 	/** What to add when a call on this machine parks: how to keep its work until the user answers. */
 	readonly parkedNote?: (runnerId: string | undefined) => string;
 	/** What `pushProbe` printed for a plain push, run on its machine without starting one (undefined if it can't tell). */
@@ -555,14 +563,27 @@ export function forgetInPluginApprovals(kv: SyncKvStorage, erase: (text: string)
  * An approval's notification: what is asked, by which agent when one asked (§18.7), then the start of what it is
  * about, which the app shows whole. A card that leads with the words going out (an integration's post) says what the
  * agent wants in its own words ("Scout wants to reply to @alice") and shows those words, not its arguments. A wake is a
- * question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all.
+ * question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all; so is a move off it
+ * ("Move this chat to your Mac?").
  */
 export function approvalNotice(added: Pick<Approval, "what" | "detail" | "kind" | "lead">, agentName: string | undefined): { readonly title: string; readonly body: string } {
 	const wake = added.kind === "cloud-wake";
 	// A notification has room for a few lines only; the app shows all of it (a comment's whole text, say).
 	const told = added.lead?.text ?? added.detail;
 	const shown = told.length > 500 ? `${told.slice(0, 500)}… (the app shows all of it)` : told;
-	const title = wake ? `☁ ${added.what}` : agentName === undefined ? `Approve? ${added.what}` : added.lead !== undefined ? `${agentName} wants to ${added.lead.short}` : `${agentName} wants to: ${added.what}`;
+	// A card that asks a question already ("Move this chat to your Mac?") is its own title.
+	const asks = added.what.endsWith("?");
+	const title = wake
+		? `☁ ${added.what}`
+		: asks
+			? agentName === undefined
+				? added.what
+				: `${agentName}: ${added.what}`
+			: agentName === undefined
+				? `Approve? ${added.what}`
+				: added.lead !== undefined
+					? `${agentName} wants to ${added.lead.short}`
+					: `${agentName} wants to: ${added.what}`;
 	return { title, body: `${shown}\n\n${wake ? "Approve or deny it in the app." : "Approve or deny it in the app."}` };
 }
 
@@ -878,6 +899,11 @@ export class Approvals {
 		return found[1];
 	}
 
+	/** Forget a late approval's rerun: its call may not go through unasked any more (src/agent-do.ts `resumeApproved`). */
+	dropResume(conversationId: string, id: string): void {
+		this.deps.kv.delete(`${RESUME_PREFIX}${conversationId}:${id}`);
+	}
+
 	/** The late approval `resumed` would take for this call, and its key, left in place. */
 	private resumeOf(conversationId: string, call: Asked): [string, Resume] | undefined {
 		for (const [key, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) {
@@ -962,6 +988,17 @@ export class Approvals {
 			clearTimeout(timer);
 			set.delete(wake);
 		}
+	}
+
+	/**
+	 * A call of this conversation asked on `runnerId` that may still run there: unanswered (parked too), or approved late
+	 * and not yet run again. Moving the chat off that machine would strand it (src/agent-do.ts `releaseCloud`).
+	 */
+	waitingOn(conversationId: string, runnerId: string): { readonly what: string } | undefined {
+		const asked = this.pending().find((approval) => approval.conversationId === conversationId && approval.runnerId === runnerId);
+		if (asked !== undefined) return asked;
+		for (const [, resume] of this.deps.kv.list<Resume>({ prefix: `${RESUME_PREFIX}${conversationId}:` })) if (resume.until > this.now() && resume.runnerId === runnerId) return resume;
+		return undefined;
 	}
 
 	/** The stored record of `id`, asked or decided, until it is pruned. */
@@ -1085,9 +1122,16 @@ export class Approvals {
 			return { block: `Approved, but not run: the integration was signed out or signed in again while the card waited, and an approval covers only the sign-in it was given under (${outward.what.toLowerCase()}). Tell the user; ask again only if they still want it.` };
 		}
 		if (answer === "approved") {
-			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken since): the
-			// window opens where it really runs, which the pin decides from now on.
+			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken, or gone, since):
+			// it runs only there. The same path on the other machine holds other files, and the user approved this one.
 			const runsOn = call.name === "bash" ? ((await this.deps.pin?.(conversationId)) ?? runnerId) : runnerId;
+			if (call.name === "bash" && runnerId !== undefined && runsOn !== undefined && runsOn !== runnerId) {
+				const name = (id: string) => this.deps.machineName?.(id) ?? id;
+				return {
+					block: `The user approved this (${outward.what.toLowerCase()}) on ${name(runnerId)}, but this chat's tools now run on ${name(runsOn)}, so it didn't run: the same path there holds other files. Tell the user; if they still want it here, call it again, which asks them again.`,
+				};
+			}
+			if (call.name === "bash" && runsOn !== undefined) await this.deps.approvedOn?.(conversationId, String(api.taskId), runsOn);
 			this.pushStarted(call, String(api.taskId), conversationId, scope, runsOn);
 			return undefined;
 		}
@@ -1123,6 +1167,7 @@ export class Approvals {
 					beforeTool: (call, api, context) => this.check(call, api, context),
 					afterTool: (_call, _result, api) => {
 						this.pushEnded(String(api.taskId));
+						this.deps.released?.(String(api.conversationId), String(api.taskId));
 						return undefined;
 					},
 				}),

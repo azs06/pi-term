@@ -220,7 +220,7 @@ export function sessionHeader(record: SessionRecord, project: { readonly name: s
 		where.length === 0
 			? "Its checkout is made on the machine your first tool call runs on, and your tools start in it."
 			: `Its checkout is ${where.join(", or ")}, whichever machine your first tool call runs on; PiTerm prepares it there (clone, fetch, the branch) and your tools start in it. Work in that folder, not in other clones.`,
-		"A session moves between the user's computer and the cloud machine as the computer sleeps and wakes, and each has its own checkout: commit and push your branch before your turn ends, or the work stays on the machine it was done on. The first tool result on a machine says where its checkout stands.",
+		"A session goes to the cloud machine when the computer sleeps, and stays there after it wakes until the user moves it back; each machine has its own checkout: commit and push your branch before your turn ends, or the work stays on the machine it was done on. The first tool result on a machine says where its checkout stands.",
 	];
 	return lines.join(" ");
 }

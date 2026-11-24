@@ -227,10 +227,10 @@ export class NotesSync {
 	/** Credentials from the agent. `sync` starts a sync at once, so a tool call right behind it waits for it. */
 	configure(frame: NotesFrame): void {
 		if (this.off !== undefined) return this.unsynced(frame.flush);
-		const { type: _type, sync, flush, keep, ...credentials } = frame;
+		const { type: _type, sync, flush, keep, expect, ...credentials } = frame;
 		this.credentials = credentials;
 		for (const wake of this.waiting.splice(0)) wake();
-		if (flush !== undefined) void this.flush(flush, keep);
+		if (flush !== undefined) void this.flush(flush, keep, expect);
 		else if (sync) void this.sync("remote");
 	}
 
@@ -253,7 +253,7 @@ export class NotesSync {
 	 * With `keep` (the last try before a stop), a failure first copies what the repo lacks there (keep); the sync is
 	 * waited for only so long then, since an answer that comes after the agent stopped waiting would keep nothing.
 	 */
-	private async flush(id: number, keep?: string): Promise<void> {
+	private async flush(id: number, keep?: string, expect?: readonly string[]): Promise<void> {
 		const synced = this.sync("remote").then(() => true);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const done = keep === undefined ? await synced : await Promise.race([synced, new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), keepTiming.syncWaitMs)))]);
@@ -286,7 +286,38 @@ export class NotesSync {
 				this.log(`workspace keep failed: ${kept.keepError}`);
 			}
 		}
-		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }), ...kept });
+		// Files the agent needs carried (a hand-off): each must be in the pushed repo as it is here, which a sync that went
+		// well doesn't prove (an ignore rule, or one of the sync's own skips, leaves a file out without an error).
+		let expected: Partial<NotesFlushed> = {};
+		if (expect !== undefined && error === undefined) {
+			try {
+				expected = { expected: { missing: await this.missingFromHead(expect) } };
+			} catch (caught) {
+				error = `could not check what the repo holds: ${caught instanceof Error ? caught.message : String(caught)}`.slice(0, 500);
+			}
+		}
+		this.send({ type: "notes-flushed", id, ok: error === undefined, ...(error !== undefined && { error }), ...kept, ...expected });
+	}
+
+	/** Which of these workspace files the repo's HEAD doesn't hold with the content they have here (or at all). */
+	async missingFromHead(paths: readonly string[]): Promise<string[]> {
+		if (paths.length === 0) return [];
+		const git = this.git(undefined);
+		// The whole tree, read once (ls-tree takes no literal pathspecs): a workspace's notes are not that many.
+		const wanted = new Set(paths);
+		const inHead = new Map<string, string>();
+		for (const entry of (await git(["ls-tree", "-r", "-z", "--full-tree", "HEAD"])).split("\0").filter(Boolean)) {
+			const tab = entry.indexOf("\t");
+			if (wanted.has(entry.slice(tab + 1))) inHead.set(entry.slice(tab + 1), entry.slice(0, tab).split(" ")[2]!);
+		}
+		const missing: string[] = [];
+		for (const path of paths) {
+			const sha = inHead.get(path);
+			const absolute = join(this.dir, path);
+			const stat = lstatSync(absolute, { throwIfNoEntry: false });
+			if (sha === undefined || !stat?.isFile() || (await git(["hash-object", "--no-filters", "--", absolute])).trim() !== sha) missing.push(path);
+		}
+		return missing;
 	}
 
 	/** Something may have changed in the notes folder: commit and push it soon (no network if nothing changed). */

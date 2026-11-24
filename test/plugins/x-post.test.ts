@@ -591,6 +591,9 @@ describe("x_post: the notification", () => {
 		const lead = { text: "Thanks! The DO storage API landed", short: "reply to @alice", change: "Change the reply to @alice: " };
 		const card = { what: "Reply on X as @pi_owner", detail: "text: Thanks! The DO storage API landed\nreply_to: 11", lead };
 		expect(approvalNotice(card, "Scout")).toEqual({ title: "Scout wants to reply to @alice", body: "Thanks! The DO storage API landed\n\nApprove or deny it in the app." });
+		// A card that asks a question already is its own title (a move off the cloud machine).
+		expect(approvalNotice({ what: "Move this chat to your Mac?", detail: "Its later runs will use your Mac." }, undefined).title).toBe("Move this chat to your Mac?");
+		expect(approvalNotice({ what: "Push code", detail: "git push" }, undefined).title).toBe("Approve? Push code");
 		expect(approvalNotice({ ...card, lead: { ...lead, text: "x".repeat(600) } }, "Scout").body).toBe(`${"x".repeat(500)}… (the app shows all of it)\n\nApprove or deny it in the app.`);
 		// Other cards as they were.
 		expect(approvalNotice({ what: "Push code", detail: "git push" }, "Scout")).toEqual({ title: "Scout wants to: Push code", body: "git push\n\nApprove or deny it in the app." });

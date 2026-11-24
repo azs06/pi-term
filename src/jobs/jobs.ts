@@ -810,6 +810,14 @@ export class Jobs {
 		return { outcome: "failed", why: `the run failed (${status.reason})` };
 	}
 
+	/**
+	 * Whether a scheduled check of an agent is recorded in this conversation (its own, the agent's): running, or waiting
+	 * behind the user's turn. Only a first look: which run answers it is read from the run's inputs (AgentDO `unattended`).
+	 */
+	ticking(conversationId: ConversationId): boolean {
+		return this.agentRuns().some((run) => run.conversationId === conversationId);
+	}
+
 	private agentRuns(): ActiveRun[] {
 		return Array.from(this.deps.kv.list<ActiveRun>({ prefix: "job-run:" }), ([, run]) => run).filter((run) => run.agentId !== undefined);
 	}

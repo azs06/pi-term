@@ -714,7 +714,8 @@ describe("review fixes", () => {
 			// The Mac is online, and the main chat's work is on the cloud machine.
 			instance.cloud = {};
 			instance.link = (id: string) => (id === DEFAULT_RUNNER ? { alive: true, check: async () => true } : undefined);
-			instance.cloudTask = () => ({ since: Date.now(), usedAt: Date.now() });
+			// The main chat's task only: each chat now keeps its own (a thread follows it no more).
+			instance.cloudTask = (id = 1) => (id === 1 ? { since: Date.now(), usedAt: Date.now() } : undefined);
 			instance.startCloud = async () => ({ up: true });
 			instance.projectMachineUp = async () => {};
 			return {
@@ -725,7 +726,7 @@ describe("review fixes", () => {
 				threadChoose: await instance.choose(thread.id, undefined, undefined),
 			};
 		});
-		expect(chosen).toEqual({ agentOf: "mac", threadOf: "cloud", mainOf: "cloud", agentChoose: "mac", threadChoose: "cloud" });
+		expect(chosen).toEqual({ agentOf: "mac", threadOf: "mac", mainOf: "cloud", agentChoose: "mac", threadChoose: "mac" });
 	});
 
 	it("keeps an agent's record and conversation on one model when a pill change and an edit cross", async () => {

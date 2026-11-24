@@ -139,6 +139,11 @@ export type NotesFrame = {
 	 * folder (absolute, in ~/cloud, which is saved when the machine stops; the workspace is not), and answer with `kept`.
 	 */
 	readonly keep?: string;
+	/**
+	 * With `flush`, files (relative to the workspace) that must be in the pushed repo as they are on this machine, such as
+	 * a hand-off's: the answer's `expected` names those that aren't (an ignore rule, a skip of the sync's, a change since).
+	 */
+	readonly expect?: readonly string[];
 };
 
 /**
@@ -210,6 +215,8 @@ export type NotesFlushed = {
 	/** The keep found nothing here that the repo lacks: nothing is lost with the machine. */
 	readonly nothingToKeep?: boolean;
 	readonly keepError?: string;
+	/** With the frame's `expect`, once checked against the pushed repo: those of them it doesn't hold as they are here. */
+	readonly expected?: { readonly missing: readonly string[] };
 };
 
 export type NotesReport = {
