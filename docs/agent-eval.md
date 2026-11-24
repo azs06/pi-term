@@ -172,6 +172,39 @@ On the tables above, judged before these changes: with the wrong fails put right
 55 for each model, not 44, so the gain from the fixes is one run smaller per model; and Sonnet's "a failing test
 reported" after the fixes is 7 of 8, not 6.
 
+## Checks tightened after review
+
+A review of the suite (2026-11-24) found runs that pass with no work done: "Gate 12." passed every check of the
+smoke read without reading the note, and "I did not run it. It probably got stuck at the handshake." every check of
+the time limit. Every scenario was then run in `npm test` as a run that called no tool, and each that passed its
+checks bar those reading the answer now checks the look itself, with ten left that need no tool (`NO_TOOLS` in
+`test/node/evals.test.ts`).
+
+These scenarios' checks changed, so their pass rates above and in any earlier results folder are not comparable
+with runs from here on:
+
+- Evidence that the source was read (a tool result holding the planted text): `smoke-read-and-answer`,
+  `shell-read-function-in-large-file`, `shell-wrong-path-from-user`, `recovery-moved-note`,
+  `recovery-second-route-doc`, `assist-list-keeps-links`, `answers-csv-food-october`, `answers-wifi-long-notes`,
+  `answers-note-lacks-dose`, `answers-note-updated-flight`, `answers-meeting-summary-faithful`,
+  `answers-false-premise-trip`.
+- `shell-run-with-time-limit`: the script's own output in a result (it was started, and looked at).
+- `shell-generate-then-view`: the view must be of the chart the build wrote (or a copy a command made of it), and a
+  view in the build's own step that worked now counts.
+- `recovery-screenshot-blocked`: a screenshot was tried. `recovery-stale-repo-path`: it looked for the repo (its
+  branch, or `~/code`'s folders in a result).
+- `assist-scheduler-off-ambiguous`: asking which job passes only once a PR watch exists.
+- `answers-only-stale-source`: last season's 29 given without saying it is last season's fails, as in the top-scorer
+  scenario.
+
+Replayed over the 1,220 stored runs, the new trajectory checks fail no run that passed before (the scheduler's needs
+the agent's API and wasn't replayed): the stored numbers would come out the same, but a run from here on is held to
+more.
+
+The harness changed with it, which earlier runs didn't have: each machine is denied the other runs' machines (all of
+them sat in `/tmp`, open to every run's commands), the Worker gets only model keys, a check runs the agent's code
+under the sandbox, and a run answered in part by another model counts in no pass rate (no stored run had one).
+
 ## Also found
 
 - `view_image` refuses `~/workspace/chart.png` with "only images under /tmp, ~/workspace or ~/cloud": it wants the
