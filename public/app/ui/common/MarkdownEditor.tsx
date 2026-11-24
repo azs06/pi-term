@@ -127,7 +127,7 @@ export function enterEdit(value: string, from: number, to: number): Edit | undef
  * the button moved to.
  */
 function roving(event: KeyboardEvent<HTMLElement>): HTMLButtonElement | undefined {
-	const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+	const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
 	const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
 	if (at < 0) return undefined;
 	const next = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: buttons.length - 1 }[event.key];
@@ -164,17 +164,13 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & {
 
 export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview = "Nothing to preview yet.", render = notesMarkdown, disabled, readOnly, ...field }: Props) {
 	const own = useRef<HTMLTextAreaElement | null>(null);
-	const [mode, setMode] = useState<"write" | "preview">("write");
+	const [picked, setMode] = useState<"write" | "preview">("write");
 	// The toolbar's one Tab stop: the button last moved to.
 	const [toolAt, setToolAt] = useState(0);
-	// A field found wrong (Save refused it) shows its text, so the focus sent to it lands: set while rendering, so the
-	// commit that marks it already has the textarea shown.
+	// A field found wrong (Save refused it) shows its text, and Preview waits until it is put right: every focus sent to
+	// it, however many Saves, lands on a field that is there.
 	const invalid = field["aria-invalid"] !== undefined && String(field["aria-invalid"]) !== "false";
-	const [wasInvalid, setWasInvalid] = useState(invalid);
-	if (invalid !== wasInvalid) {
-		setWasInvalid(invalid);
-		if (invalid) setMode("write");
-	}
+	const mode = invalid ? "write" : picked;
 	const id = useId();
 	const editable = !disabled && !readOnly;
 	const run = (tool: Tool) => {
@@ -227,7 +223,7 @@ export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview 
 					<button type="button" role="tab" id={`${id}-write`} aria-selected={mode === "write"} aria-controls={`${id}-panel`} tabIndex={mode === "write" ? 0 : -1} className="md-editor-tab" onClick={() => show("write")}>
 						Write
 					</button>
-					<button type="button" role="tab" id={`${id}-preview`} aria-selected={mode === "preview"} aria-controls={`${id}-panel`} tabIndex={mode === "preview" ? 0 : -1} className="md-editor-tab" onClick={() => show("preview")}>
+					<button type="button" role="tab" id={`${id}-preview`} aria-selected={mode === "preview"} aria-controls={`${id}-panel`} tabIndex={mode === "preview" ? 0 : -1} disabled={invalid} title={invalid ? "Fix what's wrong first" : undefined} className="md-editor-tab" onClick={() => show("preview")}>
 						Preview
 					</button>
 				</div>

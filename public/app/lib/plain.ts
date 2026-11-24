@@ -39,8 +39,8 @@ function words(tokens: readonly Token[] | undefined): string {
 				out += (token as Tokens.Image).text;
 				continue;
 			case "html":
-				// Raw HTML as the text a browser would show, its tags gone.
-				out += (token as Tokens.HTML).text.replace(/<[^>]*>/g, "");
+				// Raw HTML as written, as quoted text shows it (lib/markdown.ts quotedMarkdown): `<widget>` stays `<widget>`.
+				out += (token as Tokens.HTML).text;
 				continue;
 			case "list":
 				for (const item of (token as Tokens.List).items) out += `${words(item.tokens).trim()}\n`;
@@ -53,9 +53,13 @@ function words(tokens: readonly Token[] | undefined): string {
 			case "escape":
 				out += (token as Tokens.Escape).text;
 				continue;
+			case "text":
+				// Words, where a character reference stands for its character; code (above) keeps its text as written.
+				out += (token as Tokens.Text).tokens ? words((token as Tokens.Text).tokens) : decode((token as Tokens.Text).text);
+				continue;
 			default: {
 				const nested = (token as { tokens?: Token[] }).tokens;
-				const text = nested ? words(nested) : ((token as { text?: string }).text ?? "");
+				const text = nested ? words(nested) : decode((token as { text?: string }).text ?? "");
 				const block = token.type === "paragraph" || token.type === "heading" || token.type === "blockquote";
 				out += block ? `${text.trim()}\n` : text;
 			}
@@ -77,7 +81,7 @@ export function plainLines(text: string): string[] {
 	} catch {
 		return String(text ?? "").split("\n");
 	}
-	return decode(words(tokens))
+	return words(tokens)
 		.split("\n")
 		.map((line) => line.replace(/\s+/g, " ").trim())
 		.filter(Boolean);

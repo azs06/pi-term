@@ -319,7 +319,9 @@ export function mentionAnswerLast(data: MentionAnswerData, entryId: number): Las
 
 /** A search hit's words: the match with some of what is around it, on one line, without Markdown's marks. */
 export function snippetOf(text: string, query: string): string {
-	const line = plainText(text).replace(/\s+/g, " ").trim();
+	const plain = plainText(text).replace(/\s+/g, " ").trim();
+	// Matched only where formatting hides it (a link's address, a mark): the words as written, so the match shows.
+	const line = plain.toLowerCase().includes(query.toLowerCase()) ? plain : text.replace(/\s+/g, " ").trim();
 	const at = line.toLowerCase().indexOf(query.toLowerCase());
 	const start = Math.max(0, at - 60);
 	const end = Math.min(line.length, (at < 0 ? 0 : at) + query.length + 100);

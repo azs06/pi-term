@@ -74,6 +74,7 @@ function sanitize(html: string): string {
 /** Finished messages by their text (the same words draw the same HTML): the most recent 500. */
 const markdownCache = new Lru<string, string>(500);
 const notesCache = new Lru<string, string>(50);
+const instructionsCache = new Lru<string, string>(50);
 const quotedCache = new Lru<string, string>(300);
 
 /**
@@ -139,10 +140,10 @@ const instructionsMarked = new Marked(doubleTildes, {
 });
 
 export function instructionsMarkdown(text: string): string {
-	let html = notesCache.get(`\0i${text}`);
+	let html = instructionsCache.get(text);
 	if (html === undefined) {
 		html = enhance(sanitize(instructionsMarked.parse(text) as string));
-		notesCache.set(`\0i${text}`, html);
+		instructionsCache.set(text, html);
 	}
 	return html;
 }
@@ -183,6 +184,7 @@ app.subscribe(
 	() => {
 		markdownCache.clear();
 		notesCache.clear();
+		instructionsCache.clear();
 		quotedCache.clear();
 		blockCache.clear();
 	},
@@ -331,7 +333,8 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 	for (const img of images) img.setAttribute("src", atCurrentAddress(img.getAttribute("src") ?? ""));
 	for (const link of links) {
 		const rawHref = link.getAttribute("href") ?? "";
-		const href = atCurrentAddress(rawHref);
+		// A quoted link is the address linkTo checked, left as it is: moved to a current address it could go elsewhere.
+		const href = controls ? atCurrentAddress(rawHref) : rawHref;
 		link.setAttribute("href", href);
 		if (!opensInNewTab(href)) continue;
 		link.setAttribute("target", "_blank");

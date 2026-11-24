@@ -2,7 +2,8 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { instructionsMarkdown, quotedMarkdown } from "../../public/app/lib/markdown.ts";
+import { instructionsMarkdown, notesMarkdown, quotedMarkdown } from "../../public/app/lib/markdown.ts";
+import { app } from "../../public/app/store/app.ts";
 import { plainFirstLine, plainWords } from "../../public/app/lib/plain.ts";
 import { peek } from "../../public/app/ui/transcript/text.ts";
 import { receive } from "../../public/app/store/conversation.ts";
@@ -77,8 +78,20 @@ describe("quoted Markdown", () => {
 		expect(elements(html).filter((el) => el.matches(".file-share, button"))).toEqual([]);
 	});
 
-	it("keeps a project's instructions' single line breaks", () => {
+	it("keeps a project's instructions' single line breaks, drawn apart from notes of the same words", () => {
 		expect(instructionsMarkdown("one\ntwo")).toContain("<br>");
+		expect(notesMarkdown("one\ntwo")).not.toContain("<br>");
+		expect(notesMarkdown("\0ione\ntwo")).not.toBe(instructionsMarkdown("one\ntwo"));
+	});
+
+	it("leaves a checked link where it was checked, not moved to a former address's current one", () => {
+		app.setState((s) => ({ session: { ...s.session, formerUrls: { "https://news.ycombinator.com": "https://elsewhere.example" } } }));
+		try {
+			const link = elements(quotedMarkdown("[x](https://news.ycombinator.com/item?id=9)", ["news.ycombinator.com"])).find((el) => el.localName === "a");
+			expect(link?.getAttribute("href")).toBe("https://news.ycombinator.com/item?id=9");
+		} finally {
+			app.setState((s) => ({ session: { ...s.session, formerUrls: {} } }));
+		}
 	});
 });
 
@@ -98,6 +111,9 @@ describe("a line that can't draw Markdown (a preview, a peek, a row's summary)",
 		expect(peek("\n- [ ] **Call** [Ana](https://x.example)\n- more")).toBe("Call Ana");
 		expect(peek("> # Quoted head\nrest")).toBe("Quoted head");
 		expect(plainFirstLine("1) first\n2) second")).toBe("first");
+		// As the card's body shows them: HTML as written, code as written, a reference as its character.
+		expect(peek("<widget> is the name")).toBe("<widget> is the name");
+		expect(peek("`&lt;` means less, Tom &amp; Jerry")).toBe("&lt; means less, Tom & Jerry");
 	});
 });
 
@@ -213,6 +229,10 @@ describe("the Markdown field", () => {
 		act(() => preview?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 		expect(escaped).toBe(1);
 		act(() => root.render(createElement(Wrong, { invalid: true })));
+		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.hidden).toBe(false);
+		// Preview waits while it is wrong: another Save's focus lands on a field that is shown.
+		expect(preview?.disabled).toBe(true);
+		act(() => preview?.click());
 		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.hidden).toBe(false);
 	});
 
