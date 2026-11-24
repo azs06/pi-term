@@ -59,7 +59,7 @@ export function notify(level: Notice["level"], text: string): void {
 
 /* ---------- The flush: rows with stable references ---------- */
 
-type Inputs = { entries: State["entries"]; length: number; summaries: State["summaries"]; reactions: State["pendingReactions"]; choices: State["choices"]; focusId: number; calls: Set<string> };
+type Inputs = { entries: State["entries"]; length: number; summaries: State["summaries"]; reactions: State["pendingReactions"]; sending: State["sending"]; choices: State["choices"]; focusId: number; calls: Set<string> };
 /** What the last flush built its rows from. */
 let inputs: Inputs | undefined;
 let rows = new Map<string, TranscriptItem>();
@@ -101,6 +101,7 @@ export function flush(): void {
 		inputs.length === state.entries.length &&
 		inputs.summaries === state.summaries &&
 		inputs.reactions === state.pendingReactions &&
+		inputs.sending === state.sending &&
 		inputs.choices === state.choices &&
 		inputs.focusId === state.focusId;
 	// A tool that stopped running since last time changes its row too.
@@ -123,7 +124,7 @@ export function flush(): void {
 	}
 	rows = next;
 	if (order.length !== ids.length || order.some((id, i) => id !== ids[i])) ids = order;
-	inputs = { entries: state.entries, length: state.entries.length, summaries: state.summaries, reactions: state.pendingReactions, choices: state.choices, focusId: state.focusId, calls };
+	inputs = { entries: state.entries, length: state.entries.length, summaries: state.summaries, reactions: state.pendingReactions, sending: state.sending, choices: state.choices, focusId: state.focusId, calls };
 
 	const before = app.getState().conv;
 	const view: ConvView = {

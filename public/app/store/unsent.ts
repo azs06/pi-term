@@ -17,11 +17,11 @@
  * back to its chat's draft instead), and anything of the temporary chat (a reload ends it; keeping its words on the
  * device would undo what it is for). Uploaded files are references the server keeps, so a draft keeps those.
  */
-import { heldToDraft, MAIN_CONVERSATION } from "../state.js";
+import { addSending, forgetSending, heldToDraft, MAIN_CONVERSATION } from "../state.js";
 import { safeStorage } from "../lib/storage.ts";
 import { toast } from "../lib/toast.ts";
 import { app, newDraft, patch } from "./app.ts";
-import { current } from "./conversation.ts";
+import { commit, current } from "./conversation.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
 import type { Attachment, Draft, Mention, Outgoing, Summary } from "./types.ts";
 
@@ -359,7 +359,11 @@ function keepSoon(): void {
 /** After a `summaries` frame (never the empty list a page starts with): drafts of chats deleted since go. */
 export function pruneDrafts(): void {
 	const state = current();
-	for (const row of state.summaries) if (protocol.drafts.has(row.id)) kinds.set(row.id, row.kind);
+	// Chats with a message shown as sending (state.js addSending) and not yet placed: theirs go with them too.
+	const copies = new Set((state.sending ?? []).map((copy) => copy.conversationId));
+	for (const row of state.summaries) if (protocol.drafts.has(row.id) || copies.has(row.id)) kinds.set(row.id, row.kind);
+	const goneCopies = goneDrafts(copies, kinds, state.summaries, state.focusId);
+	if (goneCopies.length > 0) commit((s) => forgetSending(s, (id) => goneCopies.includes(id)));
 	const gone = goneDrafts(protocol.drafts.keys(), kinds, state.summaries, state.focusId);
 	if (gone.length === 0) return;
 	for (const id of gone) {
@@ -405,6 +409,9 @@ export function restoreUnsent(now = Date.now()): void {
 		if (protocol.outbox.has(record.message.requestId)) continue;
 		protocol.outbox.set(record.message.requestId, record.message);
 		sentWritten.set(record.message.requestId, record);
+		// Shown in its chat again until the server places it, as it was before the reload (its photos weren't kept).
+		const { requestId, conversationId, text } = record.message;
+		commit((s) => addSending(s, { requestId, conversationId, text }));
 	}
 	for (const record of sent.back) {
 		addBack(drafts, record.message.conversationId, record.message.text);

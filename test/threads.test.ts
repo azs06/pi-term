@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { LiveDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { PURGE_PENDING_KEY } from "../src/conversations/conversations.ts";
+import { PURGE_PENDING_KEY, snippetOf } from "../src/conversations/conversations.ts";
 import { cleanTitle, compactionThreshold } from "../src/conversations/watchers.ts";
 
 // Threads, server side (docs/threads.md): the index, the routes, and what a thread's runs' ends do.
@@ -504,5 +504,15 @@ describe("thread helpers", () => {
 	it("cleans a model's title", () => {
 		expect(cleanTitle('Title: "Paris trip plans."\nmore')).toBe("Paris trip plans");
 		expect(cleanTitle("**Fixing the build**")).toBe("Fixing the build");
+		// Markdown inside the title, too: its words, never its marks.
+		expect(cleanTitle("Planning the **Kyoto** trip with [Ana](https://x.example)")).toBe("Planning the Kyoto trip with Ana");
+	});
+
+	it("cuts a search snippet around the match, in words, or as written where only the formatting held it", () => {
+		const long = `${"Some words before. ".repeat(12)}Then **Kyoto** plans.`;
+		expect(snippetOf(long, "kyoto")).toContain("Then Kyoto plans.");
+		// Only a link's address matches: the snippet is the words as written around it, the match in it.
+		const linked = `${"Some words before. ".repeat(12)}See [the doc](https://docs.example/kyoto-trip).`;
+		expect(snippetOf(linked, "kyoto-trip")).toContain("kyoto-trip");
 	});
 });

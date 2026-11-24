@@ -22,6 +22,7 @@ import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
+import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
@@ -126,16 +127,30 @@ function LongText({ sheet, field, label, limit, rows, placeholder, hint, meta, a
 			</div>
 			{hint && <small>{hint}</small>}
 			{before}
-			<textarea
-				id={id}
-				className="agent-long"
-				data-field={field}
-				rows={rows}
-				placeholder={placeholder}
-				value={value}
-				aria-invalid={error ? "true" : undefined}
-				onChange={(event) => setField(sheet.key, field, event.target.value)}
-			/>
+			{/* The brief and its notes are Markdown: written with Write and Preview; what it's for is plain words. */}
+			{field === "purpose" ? (
+				<textarea
+					id={id}
+					className="agent-long"
+					data-field={field}
+					rows={rows}
+					placeholder={placeholder}
+					value={value}
+					aria-invalid={error ? "true" : undefined}
+					onChange={(event) => setField(sheet.key, field, event.target.value)}
+				/>
+			) : (
+				<MarkdownEditor
+					id={id}
+					className="agent-long"
+					data-field={field}
+					rows={rows}
+					placeholder={placeholder}
+					value={value}
+					aria-invalid={error ? "true" : undefined}
+					onChange={(event) => setField(sheet.key, field, event.target.value)}
+				/>
+			)}
 			{error && (
 				<small className="agent-error" role="alert">
 					{error}

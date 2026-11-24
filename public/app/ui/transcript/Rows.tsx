@@ -4,7 +4,7 @@
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, reportPieces, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
@@ -26,7 +26,8 @@ import type {
 	UserItem,
 } from "../../store/types.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
-import { ASKED_ICON, BELL_ICON as BELL, GITHUB_ICON, LINK_ICON, NOTE_ICON, REFRESH_ICON, REPEAT_ICON as REPEAT } from "../common/icons.ts";
+import { Quoted } from "../common/Quoted.tsx";
+import { ASKED_ICON, BELL_ICON as BELL, CHEVRON_RIGHT_ICON, GITHUB_ICON, LINK_ICON, NOTE_ICON, REFRESH_ICON, REPEAT_ICON as REPEAT } from "../common/icons.ts";
 import { cardWhen, runDigest, validTimestamp } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
@@ -215,56 +216,57 @@ function tagPieces(text: string, tags: UserItem["tags"]): (string | { kind: stri
 }
 
 /**
- * A message from another agent or Main (Main.dc.html): "from <name>" over a bordered bubble, on the left. Plain text:
- * it is another agent's words, which may quote what it read.
+ * A message from another agent or Main (Main.dc.html): "from <name>" over a bordered bubble, on the left. Quoted: it is
+ * another agent's words, which may quote what it read, so its formatting shows and nothing in it is a link.
  */
 function AgentMessage({ item }: { item: AgentMessageItem }) {
 	return (
 		<li className="item agent-message">
 			<span className="from-label">{`from ${item.name}`}</span>
-			<div className="body">{item.text}</div>
+			<Quoted text={item.text} />
 		</li>
 	);
 }
 
 /**
- * An agent's message to Main: its tile, "Scout answered" and Open chat over its words, then chips for what its
- * integrations read that the words cite. Plain text, never Markdown: its words quote what it read, so only a link to
- * one of its integrations' own hosts is a link.
+ * An agent's message to Main: its tile, "Scout answered", when, and Open chat over its words, then chips for what its
+ * integrations read that the words cite. Its words are quoted Markdown (common/Quoted.tsx): their formatting shows, and
+ * since they quote what it read, only a link to one of its integrations' own hosts is a link.
  */
 function Report({ item }: { item: ReportItem }) {
-	const pieces = useMemo(() => reportPieces(item.text, item.hosts), [item.text, item.hosts]);
 	return (
 		<li className="item report">
 			<article className="report-card">
-				{/* Its head opens its chat while the agent is there, not only the small Open chat link in it. */}
+				{/* Its head opens its chat while the agent is there, not only the Open chat link in it. */}
 				<header className="report-head" data-openable={item.chat !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "report-open")}>
 					<Avatar agent={item.tile ?? { name: item.name }} className="agent-avatar agent-tile report-tile" />
-					<span className="report-title">{item.answers ? `${item.name} answered` : `From ${item.name}`}</span>
+					<span className="report-title">
+						{item.answers ? (
+							<>
+								<span className="report-name">{item.name}</span> <span className="report-verb">answered</span>
+							</>
+						) : (
+							<>
+								<span className="report-verb">From</span> <span className="report-name">{item.name}</span>
+							</>
+						)}
+					</span>
 					<span className="report-meta">
 						<CardTime at={item.at} />
 						{/* Its chat, while the agent is there (transcript's followAgents). */}
-						<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined}>
+						<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined} aria-label={`Open ${item.name}'s chat`}>
 							Open chat
+							<Icon path={CHEVRON_RIGHT_ICON} size={14} />
 						</a>
 					</span>
 				</header>
-				<div className="report-body">
-					{pieces.map((piece, i) =>
-						"href" in piece ? (
-							<a key={i} href={piece.href} target="_blank" rel="noopener noreferrer">
-								{piece.text}
-							</a>
-						) : (
-							piece.text
-						),
-					)}
-				</div>
+				<Quoted className="body report-body" text={item.text} hosts={item.hosts} />
 				{item.sources.length > 0 && (
 					<div className="report-sources">
 						{item.sources.map((source, i) => (
-							<a key={i} className="report-source" href={source.url} target="_blank" rel="noopener noreferrer">
-								{[source.source, source.title, source.figure].filter(Boolean).join(" · ")}
+							<a key={i} className="report-source" href={source.url} target="_blank" rel="noopener noreferrer" title={source.url}>
+								<Icon path={LINK_ICON} size={12} />
+								<span>{[source.source, source.title, source.figure].filter(Boolean).join(" · ")}</span>
 							</a>
 						))}
 					</div>
@@ -305,7 +307,7 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 				</summary>
 				<div className="body">
 					{why ? (
-						<>
+						<p className="ask-why">
 							{why.text}
 							{why.setup && (
 								<>
@@ -315,17 +317,17 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 									</a>
 								</>
 							)}
-						</>
+						</p>
 					) : (
-						String(item.args?.text ?? "")
+						// What Main sent, as it wrote it: its formatting drawn, nothing in it a link (it may quote what it read).
+						<Quoted className="ask-sent" text={String(item.args?.text ?? "")} />
 					)}
 					{item.chat !== undefined && (
-						<>
-							{" "}
+						<p className="ask-open">
 							<a className="session-open" href={chatHash(item.chat)}>
 								Open chat
 							</a>
-						</>
+						</p>
 					)}
 				</div>
 			</details>
@@ -383,9 +385,7 @@ function Trace({ ids }: { ids: string }) {
 				<div className="trace-rail">
 					{parts.map((part) =>
 						part.kind === "thinking" ? (
-							<p key={String(part.id)} className="thinking-part">
-								{part.text}
-							</p>
+							<Quoted key={String(part.id)} className="body thinking-part" text={part.text} />
 						) : (
 							<ol key={String(part.id)} className="trace-tools">
 								{part.tools.map((tool) => (
@@ -414,9 +414,7 @@ function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
 				</summary>
 				<div className="body">
 					{parts.map((text, i) => (
-						<p key={i} className="thinking-part">
-							{text}
-						</p>
+						<Quoted key={i} className="thinking-part" text={text} live={item.live} />
 					))}
 				</div>
 			</details>
@@ -610,7 +608,7 @@ function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: bool
 					<span className="card-peek">{peek(item.text)}</span>
 					<CardTime at={item.at} />
 				</summary>
-				{/* Names and quoted words come from GitHub, an integration or a ticker's web source, and a note is the user's own words: plain text. */}
+				{/* Names and quoted words come from GitHub, an integration or a ticker's web source, and a note is the user's own words: quoted, so their formatting shows and nothing in them is a link. */}
 				{item.kind === "job" ? <JobBody text={item.text} /> : <CardBody item={item} />}
 			</details>
 		</li>
@@ -660,7 +658,7 @@ function CardBody({ item }: { item: CardItem | LinkCardItem }) {
 	const link = item.kind === "github" && url.startsWith("https://github.com/") ? "Open on GitHub" : item.kind === "plugin" && url.startsWith("https://") ? "Open" : "";
 	return (
 		<div className="body">
-			<p className="card-text">{item.text}</p>
+			<Quoted className="card-text" text={item.text} />
 			{link && (
 				<p className="card-actions">
 					<a className="card-action" href={url} target="_blank" rel="noopener noreferrer">

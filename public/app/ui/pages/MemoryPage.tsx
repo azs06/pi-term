@@ -13,6 +13,7 @@ import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
+import { Quoted } from "../common/Quoted.tsx";
 import { CHEVRON_RIGHT_ICON as CHEVRON_ICON, MORE_ICON, PENCIL_ICON, SEARCH_ICON, TOOL_ICON, TRASH_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
@@ -481,7 +482,9 @@ function SummaryFacts({ clauses }: { clauses: readonly string[] }) {
 		<div className="memory-facts-wrap">
 			<ul className="memory-facts">
 				{shown.map((clause, index) => (
-					<li key={index}>{clause}</li>
+					<li key={index}>
+						<Quoted className="body memory-fact" text={clause} />
+					</li>
 				))}
 			</ul>
 			{(clipped || (open && clauses.length > INITIAL_FACTS + 1)) && (
@@ -602,18 +605,23 @@ function ToolRow({ item }: { item: ToolItem }) {
 
 /** Text cut to `lines` with Show all when longer; the button sits on the text's last line, taking no row of its own. */
 function Clamped({ text, lines, className }: { text: string; lines: number; className: string }) {
-	const ref = useRef<HTMLParagraphElement>(null);
+	const ref = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const [cut, setCut] = useState(false);
+	// Measured once drawn and whenever its size changes (a page shown after being hidden, a wider window).
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (el && !open) setCut(el.scrollHeight > el.clientHeight + 1);
+		if (!el || open) return;
+		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
 	}, [text, open]);
 	return (
 		<div className="memory-clamp">
-			<p ref={ref} className={className} data-clamped={open ? undefined : "true"} style={{ "--lines": lines } as CSSProperties}>
-				{text}
-			</p>
+			{/* Its Markdown drawn (a reply's bold and lists), never shown as `**` and `- `. */}
+			<Quoted ref={ref} className={`body ${className}`} text={text} data-clamped={open ? undefined : "true"} data-cut={!open && cut ? "true" : undefined} style={{ "--lines": lines } as CSSProperties} />
 			{(cut || open) && (
 				<button type="button" className="text-button memory-show" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
 					{open ? "Show less" : "Show all"}

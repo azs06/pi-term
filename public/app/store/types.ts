@@ -35,8 +35,11 @@ export type Reaction = { emoji: string; user: boolean; agent: boolean };
 export type Tile = { name: string; avatar?: string; color?: string; face?: string };
 
 type Base = { id: string | number };
-/** `tags`: what the message tagged with "@" (state.js splitTags); `via`: the chat a message tagging this agent came from. */
-export type UserItem = Base & { kind: "user"; text: string; images: string[]; reactions?: Reaction[]; tags?: { kind: string; label: string }[]; via?: string };
+/**
+ * `tags`: what the message tagged with "@" (state.js splitTags); `via`: the chat a message tagging this agent came from;
+ * `sending`: the app's own copy of a message just sent, not yet placed by the server (state.js addSending).
+ */
+export type UserItem = Base & { kind: "user"; text: string; images: string[]; reactions?: Reaction[]; tags?: { kind: string; label: string }[]; via?: string; sending?: boolean };
 /** `entry` is set on a settled reply's last text (its reactions' target); a live one has none. */
 export type AssistantItem = Base & { kind: "assistant"; text: string; live: boolean; entry?: number; reactions?: Reaction[] };
 export type ThinkingItem = Base & { kind: "thinking"; text: string; live: boolean };
