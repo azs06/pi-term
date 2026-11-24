@@ -1981,3 +1981,39 @@ it("a move with nothing to carry still syncs the workspace first, and a sync tha
 	expect(mac.calls).toHaveLength(0);
 	expect(await kvGet(stub, "cloud-task")).toBeDefined();
 });
+
+it("a move off the cloud machine holds new cloud calls and waits for those running; a held call of the chat that moved isn't sent there", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-holds"));
+	await run(stub, async (instance) => {
+		// A command still running after the wait: nothing moves.
+		instance.cloudCalls = 1;
+		expect(await instance.holdingCloud(30, async () => "moved")).toBeUndefined();
+		instance.cloudCalls = 0;
+		const order: string[] = [];
+		const moving = instance.holdingCloud(30, async () => {
+			order.push("move");
+			await sleep(30);
+			order.push("moved");
+			return "moved";
+		});
+		const other = instance.gateCloudCall(async () => order.push("another chat's call"));
+		expect(await moving).toBe("moved");
+		await other;
+		expect(order).toEqual(["move", "moved", "another chat's call"]);
+		// The chat that moves: its call waits, then is refused, and was never sent.
+		instance.ctx.storage.kv.put("pinned-runner:7", { runnerId: "cloud", run: 1, up: true });
+		let sent = false;
+		const move = instance.holdingCloud(30, async () => {
+			await sleep(20);
+			instance.ctx.storage.kv.put("pinned-runner:7", { runnerId: "mac", run: 1 });
+		});
+		const held = instance.gateAgentCall(7, async () => ((sent = true), { ok: true, value: null }));
+		await move;
+		expect(await held).toMatchObject({ ok: false, error: { message: expect.stringContaining("this chat moved to the user's computer while this call waited") } });
+		expect(sent).toBe(false);
+		// One that didn't wait is sent, and recorded where it went.
+		instance.ctx.storage.kv.put("pinned-runner:7", { runnerId: "cloud", run: 1, up: true });
+		expect(await instance.gateAgentCall(7, async () => ({ ok: true, value: null }))).toEqual({ ok: true, value: null });
+		expect(instance.dispatched.get(7)).toBe("cloud");
+	});
+});

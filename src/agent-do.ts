@@ -82,7 +82,7 @@ import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayFrame, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { relayProvider } from "./runner/relay-provider.ts";
-import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "./runner/remote-env.ts";
+import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
 import { RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { repoDiff } from "./git-status.ts";
@@ -445,6 +445,7 @@ const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
  */
 function machineExtension(
 	hello: (runnerId: string) => RunnerHello | undefined,
+	/** The machine a conversation's machine tool call just went to (its pin, if no call was recorded). */
 	pinned: (conversationId: ConversationId) => string | undefined,
 	takeNotices: (conversationId: ConversationId) => { code: string; message: string }[],
 	keepsCloud: () => boolean,
@@ -623,6 +624,8 @@ type MachineMove = { readonly to: string; readonly why: string };
 /** A hand-off that failed after the user approved a move: what couldn't be carried, for `force`'s card. */
 const handoffFailedKey = (conversationId: number) => `handoff-failed:${conversationId}`;
 type HandoffFailed = { readonly at: number; readonly failures: readonly string[] };
+/** How long a move off the cloud machine waits for the agent's commands running there to finish before it copies anything. */
+const HANDOFF_DRAIN_MS = 60_000;
 /** A move off the cloud machine that was made: its approval's id and the result the call returned, for the call run again. */
 const cloudMovedKey = (conversationId: number) => `cloud-moved:${conversationId}`;
 type CloudMoved = { readonly id: string; readonly text: string };
@@ -997,6 +1000,13 @@ export class AgentDO extends DurableObject<Env> {
 	 * run: the run doesn't change machines until they end (leaveMac, DeferredExecutionEnv's `moved`).
 	 */
 	private readonly approvedCalls = new Map<ConversationId, Map<string, { readonly runnerId: string; readonly run: number | undefined }>>();
+	/**
+	 * Where each conversation's latest machine call went, so its result says (and a cloud one is saved) by where it ran,
+	 * not by a pin that may have moved since (a move off the cloud machine finishing while it ran).
+	 */
+	private readonly dispatched = new Map<ConversationId, string>();
+	/** A move off the cloud machine under way (its hand-off and the move): the agent's new cloud calls wait for it. */
+	private handingOff: Promise<void> | undefined;
 	/** Readying the cloud machine that connected with this credential stamp (readyCloud). */
 	private readyingCloud: { stamp: number; done: Promise<void> } | undefined;
 	/** The credential stamp whose machine's ~/cloud could not be restored, and why (readyCloud cut it off). */
@@ -1181,7 +1191,7 @@ export class AgentDO extends DurableObject<Env> {
 			const skills = skillsExtension(ctx.storage.kv, [DEFAULT_RUNNER, CLOUD_RUNNER], workspace);
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
-				(conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
+				(conversationId) => this.dispatched.get(conversationId) ?? ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId,
 				// Every machine's notices, then this conversation's own (its machine, a coding session's checkout).
 				(conversationId) =>
 					(["notes", "machine", `chat:${conversationId}`, `session:${conversationId}`] as const).flatMap((key) => {
@@ -1735,8 +1745,15 @@ export class AgentDO extends DurableObject<Env> {
 							const checkout = this.conversations.isSession(conversationId) ? await this.sessionCheckout(conversationId, runnerId) : undefined;
 							const start = checkout ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							const reconnect = runnerId === CLOUD_RUNNER ? (signal: AbortSignal | undefined) => this.restartCloud(conversationId, signal) : undefined;
-							// The agent's calls on the cloud machine and saves of ~/cloud take turns (gateCloudCall).
-							const gate = runnerId === CLOUD_RUNNER ? <T>(call: () => Promise<T>) => this.gateCloudCall(call) : undefined;
+							// The agent's calls on the cloud machine and saves of ~/cloud take turns, and wait out a move off it
+							// (gateAgentCall); each call records where it went, for its result (afterTool).
+							const gate =
+								runnerId === CLOUD_RUNNER
+									? (call: () => Promise<Settled>) => this.gateAgentCall(conversationId, call)
+									: (call: () => Promise<Settled>) => {
+											this.dispatched.set(conversationId, runnerId);
+											return call();
+										};
 							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
 							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
 							const offline = runnerId === CLOUD_RUNNER ? (standard: string) => this.cloudOffline(conversationId, standard) : (standard: string) => this.macOffline(standard);
@@ -3961,6 +3978,7 @@ export class AgentDO extends DurableObject<Env> {
 		const useCloud = this.wouldUseCloud(conversationId);
 		const runnerId = useCloud ? CLOUD_RUNNER : DEFAULT_RUNNER;
 		kv.put(pinKey(conversationId), { runnerId, run, ...(useCloud && { up: false, tried: Date.now() }) } satisfies Pin);
+		this.dispatched.delete(conversationId);
 		// A chat starts and ends its own task; a helper only keeps its owner's in use (pinnedMachine).
 		const taskKey = this.taskKeyOf(conversationId);
 		const owns = taskKey !== undefined && this.machineOwner(conversationId) === conversationId;
@@ -4345,36 +4363,45 @@ export class AgentDO extends DurableObject<Env> {
 		if (force && approved !== undefined && approved !== digest) {
 			return { text: `The user approved moving without other work than what now stays behind (${failed!.failures.join("; ")}), so nothing moved: this chat stays on the cloud machine. Call stay_on_cloud with stay=false and force=true again to ask them about this.`, isError: true };
 		}
-		let carried: string;
-		if (force) carried = `nothing was carried (the user approved leaving it behind: ${failed!.failures.join("; ")}); it stays in the cloud machine's saved ~/cloud, and comes back if this chat goes back there`;
-		else {
-			// Named for the card (its stored time) and this call, so the call run again after a restart writes the same
-			// folder, and no other move shares it.
-			const folder = `${handoffs}/${handoffName(this.approvals.find(id)?.at ?? Date.now(), `${conversationId}-${taskId}`)}`;
-			const handed = await this.handOff(folder, ctx.abortSignal);
-			if (handed.failures.length > 0) {
-				this.handoffFailed(conversationId, handed.failures);
-				return {
-					text: `The user approved the move, but the cloud machine's work could not all be carried to ${shownPath(folder, home)}/: ${handed.failures.join("; ")}. So this chat stays on the cloud machine, and nothing of it was lost. Tell the user what couldn't be carried. If they still want to move without it, call stay_on_cloud with stay=false and force=true: it asks them once more.`,
-					isError: true,
-				};
+		// Nothing writes to the machine while its work is copied, and no call of this chat lands there once it moved.
+		const done = await this.holdingCloud(HANDOFF_DRAIN_MS, async (): Promise<{ text: string; isError?: boolean }> => {
+			let carried: string;
+			if (force) carried = `nothing was carried (the user approved leaving it behind: ${failed!.failures.join("; ")}); it stays in the cloud machine's saved ~/cloud, and comes back if this chat goes back there`;
+			else {
+				// Named for the card (its stored time) and this call, so the call run again after a restart writes the same
+				// folder, and no other move shares it.
+				const folder = `${handoffs}/${handoffName(this.approvals.find(id)?.at ?? Date.now(), `${conversationId}-${taskId}`)}`;
+				const handed = await this.handOff(folder, ctx.abortSignal);
+				if (handed.failures.length > 0) {
+					this.handoffFailed(conversationId, handed.failures);
+					return {
+						text: `The user approved the move, but the cloud machine's work could not all be carried to ${shownPath(folder, home)}/: ${handed.failures.join("; ")}. So this chat stays on the cloud machine, and nothing of it was lost. Tell the user what couldn't be carried. If they still want to move without it, call stay_on_cloud with stay=false and force=true: it asks them once more.`,
+						isError: true,
+					};
+				}
+				carried = handed.folder === undefined ? "nothing on the cloud machine needed carrying" : `work found only on the cloud machine was carried to ${shownPath(handed.folder, home)}/ (its README.md says how to restore each repository; it arrives on the computer with the workspace sync, within a minute or so)`;
 			}
-			carried = handed.folder === undefined ? "nothing on the cloud machine needed carrying" : `work found only on the cloud machine was carried to ${shownPath(handed.folder, home)}/ (its README.md says how to restore each repository; it arrives on the computer with the workspace sync, within a minute or so)`;
-		}
-		// Moved, in one step with nothing awaited, so a restart finds the chat either still on the cloud machine with its
-		// task, or moved with this result kept for the call run again (by the approval's id): the task ends, and this run's
-		// next call goes to the Mac (DeferredExecutionEnv's `moved`).
-		kv.delete(key);
-		kv.delete(handoffFailedKey(conversationId));
-		const why = `the user approved moving it off the cloud machine; ${carried}`;
-		const now = kv.get<Pin>(pinKey(conversationId));
-		if (now !== undefined && now.run === run && now.runnerId === CLOUD_RUNNER) {
-			kv.put(pinKey(conversationId), { runnerId: DEFAULT_RUNNER, run: now.run } satisfies Pin);
-			this.switched(conversationId, DEFAULT_RUNNER, why);
-		} else kv.put(machineMoveKey(conversationId), { to: DEFAULT_RUNNER, why } satisfies MachineMove);
-		const text = `Moved: from your next tool call this chat's tools use the user's computer; ${carried}. ~/cloud, /tmp and processes started on the cloud machine are not on the computer.`;
-		kv.put(cloudMovedKey(conversationId), { id, text } satisfies CloudMoved);
-		return { text };
+			// Moved, in one step with nothing awaited, so a restart finds the chat either still on the cloud machine with its
+			// task, or moved with this result kept for the call run again (by the approval's id): the task ends, and this run's
+			// next call goes to the Mac (DeferredExecutionEnv's `moved`).
+			kv.delete(key);
+			kv.delete(handoffFailedKey(conversationId));
+			const why = `the user approved moving it off the cloud machine; ${carried}`;
+			const now = kv.get<Pin>(pinKey(conversationId));
+			if (now !== undefined && now.run === run && now.runnerId === CLOUD_RUNNER) {
+				kv.put(pinKey(conversationId), { runnerId: DEFAULT_RUNNER, run: now.run } satisfies Pin);
+				this.switched(conversationId, DEFAULT_RUNNER, why);
+			} else kv.put(machineMoveKey(conversationId), { to: DEFAULT_RUNNER, why } satisfies MachineMove);
+			const text = `Moved: from your next tool call this chat's tools use the user's computer; ${carried}. ~/cloud, /tmp and processes started on the cloud machine are not on the computer.`;
+			kv.put(cloudMovedKey(conversationId), { id, text } satisfies CloudMoved);
+			return { text };
+		});
+		return (
+			done ?? {
+				text: `The user approved the move, but a command was still running on the cloud machine after ${HANDOFF_DRAIN_MS / 1000} s, and it could change what is being copied, so nothing moved: this chat stays on the cloud machine. Call stay_on_cloud with stay=false again once it is done (it asks the user again).`,
+				isError: true,
+			}
+		);
 	}
 
 	/**
@@ -4443,7 +4470,7 @@ export class AgentDO extends DurableObject<Env> {
 		const home = this.link(CLOUD_RUNNER)?.hello?.home;
 		if (home === undefined) return { failures: ["the cloud machine did not say where its home is"] };
 		let out = "";
-		const result = await this.gateCloudCall(() => this.cloudShell(home).exec(handoffScript({ home, dest: folder }), { timeout: HANDOFF_TIMEOUT_S, onOutput: (text) => (out += text) }, context)).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		const result = await this.gateCloudCall(() => this.cloudShell(home).exec(handoffScript({ home, dest: folder }), { timeout: HANDOFF_TIMEOUT_S, onOutput: (text) => (out += text) }, context), { handoff: true }).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
 		if (!result.ok) return { failures: [`the hand-off could not run on the cloud machine (${result.error.message})`] };
 		const found = parseHandoff(out);
 		const failures = handoffFailures(found);
@@ -6724,16 +6751,55 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	/** One of the agent's calls on the cloud machine: it waits while ~/cloud is being saved, and a save waits for it. */
-	private async gateCloudCall<T>(call: () => Promise<T>): Promise<T> {
+	/**
+	 * One of the agent's calls on the cloud machine: it waits while ~/cloud is being saved, and a save waits for it; and
+	 * it waits out a move off the machine (`handingOff`), except the hand-off's own script (`handoff`).
+	 */
+	private async gateCloudCall<T>(call: () => Promise<T>, { handoff = false }: { handoff?: boolean } = {}): Promise<T> {
 		// A machine whose ~/cloud is still being restored is not ready for the agent's calls.
 		if (this.cloudUnrestored()) await this.readyCloud();
+		if (!handoff) while (this.handingOff !== undefined) await this.handingOff;
 		while (this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
 		this.cloudCalls++;
 		try {
 			return await call();
 		} finally {
 			if (--this.cloudCalls === 0) for (const done of this.cloudCallsDone.splice(0)) done();
+		}
+	}
+
+	/**
+	 * A machine tool call of a conversation on the cloud machine (gateCloudCall). One that waited out a move off the
+	 * machine and whose chat was the one moved doesn't go there after all: it is refused, to be called again (on the
+	 * user's computer now).
+	 */
+	private async gateAgentCall(conversationId: ConversationId, call: () => Promise<Settled>): Promise<Settled> {
+		const held = this.handingOff !== undefined;
+		return this.gateCloudCall(async () => {
+			if (held && this.ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId !== CLOUD_RUNNER) {
+				return { ok: false, error: { kind: "exec", code: "shell_unavailable", message: "Not run: this chat moved to the user's computer while this call waited for the move. Call it again; it runs there now." } };
+			}
+			this.dispatched.set(conversationId, CLOUD_RUNNER);
+			return call();
+		});
+	}
+
+	/**
+	 * Hold the agent's new calls on the cloud machine, every chat's, and let those running finish (for `maxMs` at most),
+	 * then run `move` (a hand-off and the move off the machine): nothing writes to the machine while its work is looked
+	 * at and copied, and no call of the chat moved lands there after it moved. Undefined if calls were still running.
+	 */
+	private async holdingCloud<T>(maxMs: number, move: () => Promise<T>): Promise<T | undefined> {
+		while (this.handingOff !== undefined) await this.handingOff;
+		let release!: () => void;
+		this.handingOff = new Promise((resolve) => (release = resolve));
+		try {
+			await this.cloudCallsIdle(maxMs);
+			if (this.cloudCalls > 0) return undefined;
+			return await move();
+		} finally {
+			this.handingOff = undefined;
+			release();
 		}
 	}
 

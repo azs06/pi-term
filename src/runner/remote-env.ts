@@ -37,7 +37,7 @@ import {
 /** The cloud machine's runner id (src/cloud/box.ts); it never sleeps, so its silences mean something else. */
 const CLOUD_RUNNER = "cloud";
 
-type Settled =
+export type Settled =
 	| { readonly ok: true; readonly value: unknown }
 	| { readonly ok: false; readonly error: WireError }
 	| { readonly thrown: string };
@@ -273,8 +273,11 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		public cwd: string,
 		private readonly link: () => RunnerLink | undefined,
 		private readonly reconnect?: (signal: AbortSignal | undefined) => Promise<void>,
-		/** Wraps each call: the cloud machine's calls take turns with saves of ~/cloud (src/agent-do.ts). */
-		private readonly gate?: <T>(call: () => Promise<T>) => Promise<T>,
+		/**
+		 * Wraps each call: the cloud machine's calls take turns with saves of ~/cloud and wait out a move off it, and each
+		 * call records where it went (src/agent-do.ts). It may answer for the call instead (a refusal).
+		 */
+		private readonly gate?: (call: () => Promise<Settled>) => Promise<Settled>,
 		/** Variables added to each command's environment, read as it starts: the run's git key (src/runner/git-run.ts). */
 		private readonly execEnv?: () => Promise<Record<string, string> | undefined>,
 		/** The offline error as the agent is told it, given the standard one: why a start failed, and what it can do. */
