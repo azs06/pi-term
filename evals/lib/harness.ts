@@ -283,6 +283,8 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 				setTimeout(() => resolve(undefined), timeoutMs).unref();
 			});
 			if (record === undefined) {
+				// The wait ran far past its own timer: the computer slept or stalled, and the run says nothing of the model.
+				if (Date.now() - turnStarted > timeoutMs + 120_000) return result(`the computer stalled or slept during the run (a ${timeoutMs / 1000} s wait took ${Math.round((Date.now() - turnStarted) / 1000)} s)`);
 				ws.send(JSON.stringify({ type: "abort" }));
 				await sleep(2000);
 				builder.turns.push({ text, status: "timeout", detail: `no answer within ${timeoutMs / 1000} s`, answer: builder.lastText(), ms: Date.now() - turnStarted });

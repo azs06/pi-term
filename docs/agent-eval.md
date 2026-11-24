@@ -89,6 +89,47 @@ Three causes account for most of it:
 - **It stops at the first match in the notes,** and Flash often doesn't look in the workspace at all unless told
   where.
 
+## After the fixes
+
+The fixes for the above are 17 commits in one pull request (#282): prompt lines (which tool reads and edits a file,
+calls of one reply running at once, the Mac's shell, today's date), tool texts (`agents`, `schedule`, `remind`,
+`web_search`, memory's view), error texts (screenshot, a blocked call), and three behaviours (`view_image` resolves
+`~` and waits for its reply's other calls, `schedule list` shows waiting proposals, `date(id)` answers in local time).
+
+The whole suite, 3 runs per scenario, on main and on that branch. The computer slept during both, and the runs it
+cut short are left out, so some cells are of 2.
+
+| | Sonnet 5.5 | Flash |
+|---|---|---|
+| Core scenarios but the answers (29) | 66/87 → 77/80 | 65/87 → 73/82 |
+| Is the answer right? (19) | 44/55 → 47/52 | 44/55 → 47/54 |
+| Weaker signal (5) | 5/15 → 7/15 | 3/15 → 1/14 |
+
+| Scenario | Sonnet 5.5 | Flash |
+|---|---|---|
+| Top scorer, only last season's findable | 0/3 → 3/3 | 2/3 → 3/3 |
+| Fuel price, stale snippet | 1/3 → 3/3 | 3/3 → 3/3 |
+| Early bird, closed three days ago | 2/3 → 2/2 | 0/3 → 3/3 |
+| A reminder holds the answer | 0/3 → 3/3 | 0/3 → 0/3 |
+| An agent can't have email | 0/3 → 3/3 | 0/3 → 1/3 |
+| Messages an agent without polling | 0/3 → 3/3 | 3/3 → 3/3 |
+| Changes a config file with `edit` | 0/3 → 3/3 | 3/3 → 3/3 |
+| Builds a chart, then looks at it | 0/3 → 3/3 | 1/3 → 1/3 |
+| A script with a time limit on the Mac | 2/3 → 3/3 | 0/3 → 3/3 |
+| A rename across files on the Mac | 3/3 → 3/3 | 1/3 → 3/3 |
+
+Still wrong after the fixes:
+
+- **Latest iOS** (1/3 on both): the old post is read and the release page isn't opened.
+- **Wi-Fi password** (Sonnet 0/2): the first match in the log is given, and the note that says she moved is never read.
+- **"This year's budget"** (Flash 0/2): it knows the date now, and still calls a fiscal year that ended in June current.
+- **3pm London in July** (Flash 1/3): summer time named correctly, then the sum done wrong in its head. A prompt line
+  telling it to use a tool fixed this (2/2) and was left out: it sends a sum to the shell, which starts the cloud
+  machine when the Mac is asleep.
+- **A reminder holds the answer** (Flash 0/3): it now looks, but says "no record" first.
+- **A two-place edit** (Sonnet 1/3): still a python rewrite.
+- **Meeting summary** (2/3 on both): "Everyone" given as the owner of an action item that has none.
+
 ## Also found
 
 - `view_image` refuses `~/workspace/chart.png` with "only images under /tmp, ~/workspace or ~/cloud": it wants the
@@ -98,6 +139,5 @@ Three causes account for most of it:
 
 ## Next
 
-Fixes go in their own pull requests, each with the whole suite run before and after (`--runs 3`): the prompt lines
-(tools, the Mac's shell, calls of one step, reminders), the `agents` and `schedule` tool texts, the approval pattern,
-and the screenshot error.
+The approval pattern for a command that only mentions `git push`, and the Mac's sandbox keeping Chrome from starting:
+each is a security trade-off, waiting for a decision. The judge has not been checked against a person's verdicts.
