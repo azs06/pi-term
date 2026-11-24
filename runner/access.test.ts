@@ -1,12 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, scrubbedEnv, seatbeltProfile } from "./access.ts";
+import { type CallFrame, encode, type FromRunner, RUNNER_BROWSER_DIR, type ResultFrame } from "../src/runner/protocol.ts";
+import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, screenshotBrowserGrant, scrubbedEnv, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles } from "./media.ts";
 import { RunnerServer } from "./server.ts";
@@ -132,6 +133,175 @@ describe("policy", () => {
 		const p = policy({ folders: [], keychain: true });
 		const rule = seatbeltProfile(p).split("\n").find((line) => line.startsWith("(deny file-read* file-write*"))!;
 		for (const path of p.deny) expect(rule.includes(`(subpath "${path}")`)).toBe(path !== keychains);
+	});
+
+	describe("the screenshot browser's folder", () => {
+		// A home folder of its own, so these never touch this user's browser folder. Not under the temp folders, which
+		// commands may always write.
+		let home: string;
+		let browser: string;
+		beforeEach(async () => {
+			home = canonical(await mkdtemp(join(homedir(), ".pi-term-browser-test-")));
+			browser = join(home, RUNNER_BROWSER_DIR);
+			await mkdir(join(home, ".config/pi-term"), { recursive: true });
+		});
+		afterEach(async () => {
+			await rm(home, { recursive: true, force: true });
+		});
+		const optIn = (answer = "yes") => writeFile(join(home, ".config/pi-term/screenshot-browser"), `${answer}\n`);
+		const grant = () => screenshotBrowserGrant(home, join(home, ".config/pi-term"));
+		/** An installed browser, as runner/install.sh leaves it: a version folder, and `current` linking to it. */
+		const installed = async () => {
+			const version = join(browser, "chrome-headless-shell/mac_arm-1.0.0/chrome-headless-shell-mac-arm64");
+			await mkdir(version, { recursive: true });
+			await writeFile(join(version, "chrome-headless-shell"), "#!/bin/sh\necho ran\n", { mode: 0o755 });
+			await symlink("chrome-headless-shell/mac_arm-1.0.0/chrome-headless-shell-mac-arm64", join(browser, "current"));
+		};
+		/** A folder no grant covers, with a secret in it. */
+		const elsewhere = async () => {
+			await mkdir(join(home, "elsewhere"));
+			await writeFile(join(home, "elsewhere/secret.txt"), "secret\n");
+			return join(home, "elsewhere");
+		};
+
+		it("is open to commands, read-only, once screenshots are on and it is a real folder", async () => {
+			await installed();
+			expect(grant()).toBeUndefined();
+			await optIn("no");
+			expect(grant()).toBeUndefined();
+			await optIn();
+			expect(grant()).toBe(browser);
+		});
+
+		it("is not opened when it, or a folder above it, is a symlink, or `current` leads out of it", async () => {
+			await optIn();
+			const target = await elsewhere();
+			await mkdir(dirname(browser), { recursive: true });
+			await symlink(target, browser);
+			expect(grant()).toBeUndefined();
+			await rm(browser);
+			await installed();
+			expect(grant()).toBe(browser);
+			await rm(join(browser, "current"));
+			await symlink(target, join(browser, "current"));
+			expect(grant()).toBeUndefined();
+			await rm(join(browser, "current"));
+			await symlink("chrome-headless-shell/missing", join(browser, "current"));
+			expect(grant()).toBeUndefined();
+			// ~/.local moved, and linked back: the folder resolves elsewhere.
+			await rm(join(browser, "current"));
+			await rename(join(home, ".local"), join(home, "moved"));
+			await symlink(join(home, "moved"), join(home, ".local"));
+			expect(grant()).toBeUndefined();
+			await rm(join(home, ".local"));
+			await writeFile(join(home, ".local"), "a file\n");
+			expect(grant()).toBeUndefined();
+		});
+
+		// The policy as it loads, in a child whose home is `home` (~ expands as the module loads): on every system, unlike the
+		// sandbox tests below.
+		const toolPaths = (): string[] => {
+			const script = `
+				const { policyFrom } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
+				console.log(JSON.stringify(policyFrom('{ "folders": [] }', "/cfg/access.jsonc", process.env.HOME + "/.config/pi-term").toolPaths));`;
+			return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, HOME: home }, encoding: "utf8" }));
+		};
+
+		it("is in the policy's tool paths only when opted in and real, never what a symlink points at", async () => {
+			await installed();
+			expect(toolPaths()).not.toContain(browser);
+			await optIn();
+			expect(toolPaths()).toContain(browser);
+			const target = await elsewhere();
+			const opened = (paths: string[]) => paths.filter((path) => path === browser || path.startsWith(`${browser}/`) || path === target || path.startsWith(`${target}/`));
+			await rm(join(browser, "current"));
+			await symlink(target, join(browser, "current"));
+			expect(opened(toolPaths())).toEqual([]);
+			await rm(browser, { recursive: true });
+			await symlink(target, browser);
+			expect(opened(toolPaths())).toEqual([]);
+		});
+
+		it("is never writable, even inside a read-write grant, nor movable with a folder above it", () => {
+			const p = policy({ folders: [{ path: "~", access: "read-write" }] });
+			const share = canonical(join(homedir(), ".local/share/pi-term"));
+			expect(p.readOnly).toEqual([share]);
+			expect(denial(p, join(share, "browser/current"), "write", "cfg")).toContain("read-only");
+			expect(denial(p, join(share, "browser/current"), "read", "cfg")).toBeUndefined();
+			expect(protectedInside(p, join(homedir(), ".local"))).toBe(share);
+			const profile = seatbeltProfile(p);
+			expect(profile).toContain(`(deny file-write* (subpath "${share}"))`);
+			expect(profile).toMatch(new RegExp(`\\(deny file-write\\* [^\\n]*\\(literal "${canonical(join(homedir(), ".local/share"))}"\\)`));
+			expect(policy({ folders: [], toolWritePaths: ["~/.local/share/pi-term/browser"] }).summary.error).toContain("read-only");
+		});
+
+		/** A shell for commands as the runner gives them, from a policy loaded in a child whose home is `home` (~ expands as it loads). */
+		const shell = (config: unknown) => {
+			const script = `
+				const { AccessControl } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
+				const { writeFileSync } = await import("node:fs");
+				writeFileSync(process.env.HOME + "/.config/pi-term/access.jsonc", process.argv[1]);
+				console.log(new AccessControl(process.env.HOME + "/.config/pi-term/access.jsonc", process.env.HOME + "/.config/pi-term").shellPath);`;
+			const env = { ...process.env, HOME: home };
+			const path = execFileSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(config)], { env, encoding: "utf8" }).trim();
+			return (command: string) => spawnSync(path, ["-c", command], { cwd: "/", env, encoding: "utf8" });
+		};
+
+		it.runIf(process.platform === "darwin")("runs commands that can run the browser once screenshots are on, and cannot change it", async () => {
+			await installed();
+			const exe = `"$HOME/${RUNNER_BROWSER_DIR}/current/chrome-headless-shell"`;
+			expect(shell({ folders: [] })(exe).status).not.toBe(0);
+			await optIn();
+			const run = shell({ folders: [] });
+			expect(run(exe)).toMatchObject({ status: 0, stdout: "ran\n" });
+			const write = run(`echo x > "$HOME/${RUNNER_BROWSER_DIR}/planted" || exit 7; touch ${exe}`);
+			expect(write.status).toBe(7);
+			expect(write.stderr).toContain("Operation not permitted");
+			expect(run(`rm -f ${exe}`).status).not.toBe(0);
+			expect(existsSync(join(browser, "planted"))).toBe(false);
+			expect(existsSync(join(browser, "current/chrome-headless-shell"))).toBe(true);
+		});
+
+		it.runIf(process.platform === "darwin")("never lets commands read what a symlinked browser folder points at", async () => {
+			await optIn();
+			await elsewhere();
+			await mkdir(dirname(browser), { recursive: true });
+			await symlink(join(home, "elsewhere"), browser);
+			expect(shell({ folders: [] })(`cat "$HOME/elsewhere/secret.txt"`).stdout).not.toContain("secret");
+			await rm(browser);
+			await mkdir(browser);
+			await symlink(join(home, "elsewhere"), join(browser, "current"));
+			expect(shell({ folders: [] })(`cat "$HOME/elsewhere/secret.txt" "$HOME/${RUNNER_BROWSER_DIR}/current/secret.txt"`).stdout).not.toContain("secret");
+		});
+
+		it.runIf(process.platform === "darwin")("keeps commands granted the whole home folder from redirecting the browser folder", async () => {
+			await optIn();
+			await installed();
+			const run = shell({ folders: [{ path: "~", access: "read-write" }] });
+			expect(run(`cat "$HOME/${RUNNER_BROWSER_DIR}/current/chrome-headless-shell"`).status).toBe(0);
+			for (const command of [
+				`rm -rf "$HOME/${RUNNER_BROWSER_DIR}/current"`,
+				`ln -sfn /etc "$HOME/${RUNNER_BROWSER_DIR}/current"`,
+				`mv "$HOME/${RUNNER_BROWSER_DIR}" "$HOME/moved"`,
+				`rm -rf "$HOME/.local/share/pi-term"`,
+				`mv "$HOME/.local/share/pi-term" "$HOME/moved"`,
+				`mv "$HOME/.local/share" "$HOME/moved"`,
+				`mv "$HOME/.local" "$HOME/moved"`,
+				`rm -rf "$HOME/.local"`,
+			]) {
+				const ran = run(command);
+				expect({ command, status: ran.status === 0 ? 0 : "failed" }).toEqual({ command, status: "failed" });
+				expect(readlinkSync(join(browser, "current"))).toBe("chrome-headless-shell/mac_arm-1.0.0/chrome-headless-shell-mac-arm64");
+			}
+			// Before the browser is there: nothing may be planted where install.sh will put it.
+			await rm(join(home, ".local/share"), { recursive: true });
+			const fresh = shell({ folders: [{ path: "~", access: "read-write" }] });
+			expect(fresh(`mkdir -p "$HOME/.local/share/pi-term" || ln -s /etc "$HOME/.local/share/pi-term"`).status).not.toBe(0);
+			expect(fresh(`ln -s /etc "$HOME/.local/share"`).status).not.toBe(0);
+			expect(existsSync(join(home, ".local/share"))).toBe(false);
+			// The rest of ~/.local stays theirs.
+			expect(fresh(`mkdir -p "$HOME/.local/bin" && touch "$HOME/.local/bin/tool"`).status).toBe(0);
+		});
 	});
 
 	it("sets the configured variables for commands", () => {

@@ -1,6 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
 
 /** This checkout (or the image's copy): the file helper runs from it, so its sandbox may read it. */
 const RUNNER_ROOT = resolve(import.meta.dirname, "..");
@@ -41,6 +42,12 @@ export type AccessPolicy = {
 	readonly grants: readonly Root[];
 	/** Always denied, canonical; beats any grant. */
 	readonly deny: readonly string[];
+	/**
+	 * Never written, even inside a read-write grant, and never moved with a folder above it: the runner's own data (the
+	 * screenshot browser), which the runner trusts when it opens it to commands. Each is canonical up to its parent, but
+	 * not followed itself, so the rule names the entry even if it is a symlink.
+	 */
+	readonly readOnly: readonly string[];
 	/** Read-only paths shell commands need (toolchains, git config), canonical. Not open to the file methods. */
 	readonly toolPaths: readonly string[];
 	/** Read-write paths shell commands need (agent CLIs' sessions and sign-ins), canonical. Not open to the file methods. */
@@ -97,6 +104,40 @@ const DEFAULT_TOOL_PATHS = [
 	"~/.pyenv",
 	"~/.local/bin",
 ];
+
+/**
+ * The runner's own data folder, where runner/install.sh keeps the screenshot browser. No command or file method may
+ * write in it (see `readOnly`); canonical up to its parent, the folder itself not followed.
+ */
+function runnerData(): string {
+	const data = join(home, dirname(RUNNER_BROWSER_DIR));
+	return join(canonical(dirname(data)), basename(data));
+}
+
+/**
+ * The screenshot browser's folder (runner/install.sh --browser), for commands to read and run, or nothing. Only when
+ * screenshots are on (install.sh's answer, kept in the runner's state, which commands can't write) and the folder is
+ * really there: a directory of this user's at exactly its path, whose `current` leads to a folder inside it. Tool paths
+ * are opened at their resolved paths, so a symlink anywhere along the way would open whatever it points at instead.
+ * Never throws: on a machine without it (the cloud), it opens nothing.
+ */
+export function screenshotBrowserGrant(home: string, stateDir: string): string | undefined {
+	try {
+		if (readFileSync(join(stateDir, "screenshot-browser"), "utf8").trim() !== "yes") return undefined;
+		const path = join(realpathSync.native(home), RUNNER_BROWSER_DIR);
+		const stat = lstatSync(path);
+		if (!stat.isDirectory() || stat.uid !== process.getuid?.() || realpathSync.native(path) !== path) return undefined;
+		// A dangling `current` throws here, and opens nothing either.
+		const current = join(path, "current");
+		if (lstatSync(current, { throwIfNoEntry: false })) {
+			const target = realpathSync.native(current);
+			if (!within(target, path) || target === path || !statSync(target).isDirectory()) return undefined;
+		}
+		return path;
+	} catch {
+		return undefined;
+	}
+}
 
 /**
  * System folders commands read: binaries, libraries and the dyld cache (under /System), /etc, time zones, the active
@@ -170,6 +211,7 @@ function denyAll(error: string, stateDir: string): AccessPolicy {
 	return {
 		grants: [],
 		deny: builtInDeny(stateDir).map((path) => canonical(expandHome(path))),
+		readOnly: [runnerData()],
 		toolPaths: [],
 		toolWritePaths: [],
 		shellEnv: {},
@@ -220,11 +262,15 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			return canonical(expanded);
 		};
 		const deny = [...builtInDeny(stateDir), ...strings(config.deny, "deny")].map(absolute);
-		const toolPaths = [...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute);
+		const readOnly = [runnerData()];
+		const browser = screenshotBrowserGrant(home, stateDir);
+		const toolPaths = [...[...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute), ...(browser !== undefined ? [browser] : [])];
 		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map((path) => {
 			const real = absolute(path);
 			const inside = deny.find((denied) => within(real, denied));
 			if (inside !== undefined) throw new Error(`"toolWritePaths": ${path} is protected (${inside}); commands may not write there`);
+			const kept = readOnly.find((root) => within(real, root));
+			if (kept !== undefined) throw new Error(`"toolWritePaths": ${path} is the runner's own and read-only (${kept}); commands may not write there`);
 			return real;
 		});
 		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
@@ -250,6 +296,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		return {
 			grants: folders.map((folder) => folder.root),
 			deny,
+			readOnly,
 			toolPaths,
 			toolWritePaths,
 			keychain: config.keychain === true ? keychains : undefined,
@@ -279,16 +326,17 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 		return `${shown} is outside the folders granted to the agent; the user can add it to ${file}`;
 	}
 	if (mode === "write" && !grants.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
+	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files)`;
 	return undefined;
 }
 
 /**
- * A protected path inside `path`, which moving or deleting `path` would carry out from under its rule (the rules name
- * paths, so after `mv project elsewhere`, `elsewhere/private` would no longer be denied).
+ * A protected or read-only path inside `path`, which moving or deleting `path` would carry out from under its rule (the
+ * rules name paths, so after `mv project elsewhere`, `elsewhere/private` would no longer be denied).
  */
 export function protectedInside(policy: AccessPolicy, path: string): string | undefined {
 	const real = canonical(path);
-	return policy.deny.find((root) => root !== real && within(root, real));
+	return [...policy.deny, ...policy.readOnly].find((root) => root !== real && within(root, real));
 }
 
 /** SBPL string literal. */
@@ -297,8 +345,9 @@ const sb = (path: string) => JSON.stringify(path);
 /**
  * The macOS sandbox profile for shell commands (and, with `extraReads`, for the file helper). Later rules override
  * earlier ones: every read is denied, then system folders, granted folders, tool paths, and the temp dirs are opened,
- * then protected paths are closed again. Writes are denied except in read-write grants and the temp dirs, and a folder
- * holding a protected path cannot itself be moved or deleted. Commands that hand work to a process outside the sandbox
+ * then protected paths are closed again. Writes are denied except in read-write grants and the temp dirs, never allowed
+ * in read-only paths, and a folder holding a protected or read-only path cannot itself be moved or deleted. Commands
+ * that hand work to a process outside the sandbox
  * (AppleScript, `open`, launchd, the keychain CLI) are refused, and the keychain service cannot be reached: reading it
  * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords. `keychain` lifts the
  * keychain rules (claude keeps its sign-in there, and reads it with the CLI).
@@ -323,9 +372,10 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		}
 	}
 	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths, ...policy.scratch];
-	// Folders between a writable root and a protected path inside it: entries may be added to them, but they stay put.
+	// Folders between a writable root and a protected or read-only path inside it: entries may be added to them, but they
+	// stay put.
 	const holders = new Set<string>();
-	for (const denied of policy.deny) {
+	for (const denied of [...policy.deny, ...policy.readOnly]) {
 		for (let dir = dirname(denied); dir !== denied && writable.some((root) => within(dir, root)); dir = dirname(dir)) {
 			holders.add(dir);
 			if (dir === "/") break;
@@ -349,6 +399,7 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		`(allow file-write* ${writable.map((path) => `(subpath ${sb(path)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))`,
 	];
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
+	if (policy.readOnly.length > 0) lines.push(`(deny file-write* ${policy.readOnly.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
 	// Only the keychains' own entry matches: the policy refuses the keychain when another protected path overlaps it.
 	const denied = policy.deny.filter((path) => path !== policy.keychain);
 	if (denied.length > 0) lines.push(`(deny file-read* file-write* ${denied.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
