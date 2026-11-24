@@ -515,7 +515,7 @@ function machineText(mac: RunnerHello | undefined, cloud: RunnerHello | undefine
 				]
 			: []),
 		`Read files with read (offset and limit for part of a long one; grep in bash to find where), not cat, head or sed: bash keeps only the end of long output. Change existing files with edit, which fails when its text doesn't match, where sed -i or a script can silently change nothing or too much; write is for new files. Use bash to run things, to search, and for git.`,
-		`Tool calls in one reply run at the same time: a call that needs another's result (a file it creates, say) goes in your next reply. A reply with view_image runs its calls in order instead, so a command and view_image of the image it saves can share one.`,
+		`Tool calls in one reply run at the same time: a call that needs another's result (a file it creates, say) goes in your next reply. If you have view_image, a reply with it runs its calls in order instead, so a command and view_image of the image it saves can share one.`,
 	];
 	if (cloud !== undefined) {
 		lines.push(

@@ -130,7 +130,7 @@ it("runs a reply's calls in order when one is view_image, so it looks at the ima
 	expect(order).toEqual(["exec sent", "exec answered", "readBinaryFile sent"]);
 	expect(results.map((result) => result.isError)).toEqual([false, false]);
 	// The prompt says so: the rule that a dependent call waits for the next reply has this one exception.
-	expect(system).toContain("A reply with view_image runs its calls in order instead");
+	expect(system).toContain("If you have view_image, a reply with it runs its calls in order instead");
 });
 
 it("tells the model what differs in a Mac's shell, and only for a Mac", async () => {
