@@ -410,7 +410,7 @@ it("keeps a task on the cloud machine when the Mac wakes, for this run and the n
 	expect(cloud.calls).toHaveLength(6);
 });
 
-it("lets a cloud task go after a day unused only when the cloud machine, as it last stopped, held nothing to carry; no cap since it went there", async () => {
+it("lets a cloud task go after a day unused, saying its work there is kept; no cap since it went there", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-task-expiry"));
 	scriptBash(1);
 	const run = submit(stub, "one step");
@@ -418,7 +418,6 @@ it("lets a cloud task go after a day unused only when the cloud machine, as it l
 	expect((await wait(stub, await run)).status).toBe("done");
 	const mac = await runner(stub, MAC);
 	const put = (key: string, value: unknown) => runInDurableObject(stub, (_instance, state) => state.storage.kv.put(key, value));
-	const del = (key: string) => runInDurableObject(stub, (_instance, state) => state.storage.kv.delete(key));
 	const runOnce = async () => {
 		const results = scriptBash(1);
 		expect((await wait(stub, await submit(stub, "later"))).status).toBe("done");
@@ -430,23 +429,12 @@ it("lets a cloud task go after a day unused only when the cloud machine, as it l
 	await runOnce();
 	expect(cloud.calls).toHaveLength(2);
 
-	// A day unused, but the cloud machine held work no hand-off has carried when it last stopped: it stays.
+	// A day unused: it ends, and the first result on the Mac says why, and that the work there is kept.
 	cloudTaskTiming.idleMs = 0;
-	await put("cloud-inventory", { at: Date.now() + 60_000, carry: true, summary: "1 repository with work found only there" });
-	await runOnce();
-	expect(cloud.calls).toHaveLength(3);
-	// Nobody has looked since its last use: it stays too.
-	await del("cloud-inventory");
-	await runOnce();
-	expect(cloud.calls).toHaveLength(4);
-	expect(mac.calls).toHaveLength(0);
-
-	// Looked after its last use, and found nothing to carry: it ends, and the first result on the Mac says why.
-	await put("cloud-inventory", { at: Date.now() + 60_000, carry: false, summary: "" });
 	const results = await runOnce();
 	expect(mac.calls).toHaveLength(1);
-	expect(cloud.calls).toHaveLength(4);
-	expect(text(results[0])).toContain("This chat's tools now run on the user's computer, not the cloud machine: this chat went 0 hours without using the cloud machine, and the cloud machine held nothing that needed carrying when it last stopped.");
+	expect(cloud.calls).toHaveLength(2);
+	expect(text(results[0])).toContain("This chat's tools now run on the user's computer, not the cloud machine: this chat went 0 hours without using the cloud machine; what it left there (under ~/cloud, /tmp's git repositories) is kept in the cloud machine's saved copy, and is there again if this chat goes back.");
 	expect(text(results[0])).toContain("Not here: ~/cloud, clones and files in /tmp, and processes started on the cloud machine");
 	expect(text(results[0])).toContain("call stay_on_cloud with stay=true");
 	expect(await kvGet(stub, "cloud-task")).toBeUndefined();
@@ -1434,6 +1422,54 @@ it("a thread, a temporary chat and an agent each keep their own cloud task after
 	expect(await kvGet(stub, "cloud-task")).toBeUndefined();
 });
 
+it("a thread on the cloud machine under the main chat's task, from before chats had their own, keeps it as its own", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-sticky-carried-over"));
+	const mac = await runner(stub, MAC);
+	mac.socket.close(1001, "lid closed");
+	await waitForRunnerGone(stub, MAC.hostname);
+	const thread = await newChat(stub, "thread");
+	scriptBash(1);
+	const first = submitTo(stub, thread, "clone it");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await first)).status).toBe("done");
+	// As it was stored then: the main chat's task, and for the thread only its last run's pin.
+	await run(stub, (_instance, state) => {
+		state.storage.kv.put("cloud-task", state.storage.kv.get(`cloud-task:${thread}`));
+		state.storage.kv.delete(`cloud-task:${thread}`);
+		state.storage.kv.delete(`machine-last:${thread}`);
+	});
+	const back = await runner(stub, MAC);
+	const results = scriptBash(1);
+	expect((await wait(stub, await submitTo(stub, thread, "push it"))).status).toBe("done");
+	expect(text(results[0])).toContain("Ran on the cloud machine.");
+	expect(cloud.calls).toHaveLength(2);
+	expect(back.calls).toHaveLength(0);
+	expect(await kvGet(stub, `cloud-task:${thread}`)).toBeDefined();
+});
+
+it("an agent's scheduled check on the cloud machine while the Mac sleeps doesn't keep the agent there", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tick-not-sticky"));
+	const mac = await runner(stub, MAC);
+	mac.socket.close(1001, "lid closed");
+	await waitForRunnerGone(stub, MAC.hostname);
+	const agent = await newAgent(stub);
+	// A check in flight in the agent's conversation, as Jobs records one.
+	await run(stub, (_instance, state) => state.storage.kv.put("job-run:check", { jobId: "check", agentId: "a", conversationId: agent, requestId: "tick:check:1", input: "", startedAt: Date.now(), usageAtStart: 0 }));
+	scriptBash(1);
+	const first = submitTo(stub, agent, "check the build");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await first)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(1);
+	expect(await kvGet(stub, `cloud-task:${agent}`)).toBeUndefined();
+	await run(stub, (_instance, state) => state.storage.kv.delete("job-run:check"));
+	// The lid opens: its next run uses the Mac.
+	const back = await runner(stub, MAC);
+	scriptBash(1);
+	expect((await wait(stub, await submitTo(stub, agent, "check again"))).status).toBe("done");
+	expect(back.calls).toHaveLength(1);
+	expect(cloud.calls).toHaveLength(1);
+});
+
 it("a helper's tools follow the chat that started it: a thread's helper goes to the thread's cloud work, the main chat's to the Mac", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-helper-owner"));
 	const thread = await newChat(stub, "thread");
@@ -1666,15 +1702,6 @@ it("refuses to ask for a move, with no card, while an approval asked on the clou
 	expect(text(results[0])).toContain("An approval asked on the cloud machine still waits in this chat");
 	expect((await allCards(stub)).some((each) => each.what === "Move this chat to your Mac?")).toBe(false);
 	expect(await kvGet(stub, "cloud-task")).toBeDefined();
-});
-
-it("records at each stop what the cloud machine holds that a hand-off would carry", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-inventory-at-stop"));
-	await onCloudMacAwake(stub, handoffMachine(() => ""));
-	await runInDurableObject(stub, (instance) => (instance as unknown as { saveCloudWorkspace(): Promise<unknown> }).saveCloudWorkspace());
-	const looked = (await kvGet(stub, "cloud-inventory")) as { at: number; carry: boolean; summary: string };
-	expect(looked.carry).toBe(true);
-	expect(looked.summary).toBe("1 repository with work found only there (~/cloud/app: 2 commits on no remote branch, uncommitted changes)");
 });
 
 it("a chat kept on the cloud machine whose next run finds it unavailable lands on the Mac, told why and that its saved ~/cloud is kept", async () => {

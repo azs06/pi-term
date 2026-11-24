@@ -804,6 +804,11 @@ export class Jobs {
 		return { outcome: "failed", why: `the run failed (${status.reason})` };
 	}
 
+	/** Whether a scheduled check of an agent is in flight in this conversation (its own, the agent's). */
+	ticking(conversationId: ConversationId): boolean {
+		return this.agentRuns().some((run) => run.conversationId === conversationId);
+	}
+
 	private agentRuns(): ActiveRun[] {
 		return Array.from(this.deps.kv.list<ActiveRun>({ prefix: "job-run:" }), ([, run]) => run).filter((run) => run.agentId !== undefined);
 	}

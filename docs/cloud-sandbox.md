@@ -42,8 +42,9 @@ asleep, tools should run on a cloud machine instead, so that:
   the clone it made. Only the user ends that (the owner's decision, 2026-11-24): `stay_on_cloud` with `stay=false` asks
   them with a card, and on approval the hand-off (`src/cloud/handoff.ts`) carries what exists only on the cloud machine
   into `~/workspace/pi-term/handoff/<time>/` and syncs it before the chat moves (a failure keeps it there; `force=true`
-  asks again and moves without it). Otherwise it ends after 24 h without a cloud tool call, and only if the inventory
-  the last stop recorded (`cloud-inventory`) found nothing to carry; there is no cap since the task went there. A chat's
+  asks again and moves without it). Otherwise it ends after 24 h without a cloud tool call of the chat's own (what it left stays in the saved
+  `~/cloud`, and the chat is told); there is no cap since the task went there. An agent's scheduled check neither starts
+  nor keeps its task, so one check while the Mac slept doesn't send every later one to the cloud machine. A chat's
   first result on the other machine says why it moved and what is not there; `stay=true` goes back, from the next tool
   call. Sticking to it never keeps the box awake between runs: the next run restarts it and restores `~/cloud`. Jobs
   still choose per run.

@@ -70,7 +70,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   - the Mac when it answers (PR #149's check), otherwise the cloud machine;
   - once its work went to the cloud machine, later runs stay there, under a cloud task of its own (`cloud-task:<id>`), until
     the user moves it (`stay_on_cloud` with `stay=false` *in that session* asks them, and hands its work off first), or a
-    day unused with nothing on the cloud machine left to carry (README "Cloud machine");
+    day passes without using it (README "Cloud machine");
   - a Mac that goes away mid-run hands the run to the cloud machine (PR #149's `leaveMac`).
 - **Where.** When the run's machine is chosen (the env factory), PiTerm prepares the session's checkout there and starts
   the tools in it. The script is idempotent:
