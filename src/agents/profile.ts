@@ -6,6 +6,7 @@ import { localDay } from "../jobs/schedule.ts";
 import type { Project } from "../projects/projects.ts";
 import { AGENT_NOTES_CHARS, type AgentRecord } from "./agents.ts";
 import { stopBeforeRequest } from "./caps.ts";
+import { shortenOldResults } from "./old-results.ts";
 
 /**
  * A dedicated agent's memory (docs/threads.md §18.4): what it is and what Main told it, in its prompt, and two tools.
@@ -19,6 +20,8 @@ import { stopBeforeRequest } from "./caps.ts";
  *   only `recall`, `zoom` and `date` over Main's memory and `projects`, a read-only view of the user's projects. Nothing
  *   is written to Main's transcript, so nothing enters Main's memory; the question and answer stay in the agent's chat.
  *   Its spend is the asking agent's (`conversation-agent:<cid>`, src/agents/caps.ts), and so are its limits.
+ * - Before each request of an agent's own conversation, the big tool results of its earlier runs are cut short in what
+ *   is sent (src/agents/old-results.ts); the transcript keeps them whole.
  *
  * Agents get this extension always, outside the tools the user picks (src/agent-do.ts `agentSpec`).
  */
@@ -192,9 +195,19 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 		},
 	});
 
+	// The request only: a throw here is reported, and the request goes as it was.
+	const oldResults = hook(GenerationTask, {
+		beforeRequest: (request, api) => {
+			if (deps.agentOf(api.conversationId) === undefined) return undefined;
+			const messages = shortenOldResults(request.messages);
+			return messages === undefined ? undefined : { messages };
+		},
+	});
+
 	return defineExtension({
 		name: "agent-profile",
 		tools: [agentNotes, askMain],
+		hooks: [oldResults],
 		sections: [
 			section("agent_profile", ({ conversationId }) => {
 				const agent = deps.agentOf(conversationId);
