@@ -409,6 +409,7 @@ The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name
 npx wrangler deploy
 npx wrangler secret put DEEPSEEK_API_KEY
 npx wrangler secret put OPENAI_API_KEY  # optional: GPT models on OpenAI's API
+npx wrangler secret put OPENCODE_API_KEY  # optional: DeepSeek and GLM models through an OpenCode Go subscription
 npx wrangler secret put PI_TERM_TOKEN   # the Worker returns 401 for everything without it
 ```
 

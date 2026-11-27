@@ -63,6 +63,8 @@ export interface Env {
 	ANTHROPIC_API_KEY?: string;
 	/** The user's OpenAI API key: GPT models on `openai-api` (src/openai-models.ts), apart from the Mac's ChatGPT login. */
 	OPENAI_API_KEY?: string;
+	/** The user's OpenCode Go key: open models (DeepSeek, GLM) on `opencode-go`, out of the subscription's allowance. */
+	OPENCODE_API_KEY?: string;
 	/** Cloudflare Access: once both are set, clients must present an Access JWT and the bearer token stops working. */
 	ACCESS_TEAM_DOMAIN?: string;
 	ACCESS_AUD?: string;
