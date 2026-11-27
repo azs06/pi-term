@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { cleanupSessionResources, type Models, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
@@ -236,6 +237,12 @@ export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-s
  */
 export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
 export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
+/**
+ * The same Flash through an OpenCode Go subscription (OPENCODE_API_KEY), tried before DeepSeek's own key when set: its
+ * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key: Go takes only requests that carry
+ * a conversation's session id, which a summary has none of, and its Flash can't turn reasoning off.
+ */
+export const GO_FALLBACK_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
 /** Scheduled jobs run on a small model with the Worker's own key, so they run while the Mac sleeps; never a relayed one. */
 export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
@@ -810,11 +817,15 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider({ [ADVISOR_MODEL.modelId]: advisorMaxTokens }));
 	// OpenAI with the user's API key (Worker secret), billed to their OpenAI credit; apart from the Mac's ChatGPT login.
 	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
+	// Open models through the user's OpenCode Go subscription (Worker secret), out of its allowance; pi-ai sends each
+	// conversation's session id in the header Go asks for.
+	if (env.OPENCODE_API_KEY) models.setProvider(opencodeGoProvider());
+	const flash = env.OPENCODE_API_KEY ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
 	return {
 		models,
 		model: DEFAULT_MODEL,
-		fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL],
-		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : FALLBACK_MODEL,
+		fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, ...flash] : flash,
+		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : flash[0],
 		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
 		advisorModel: env.ANTHROPIC_API_KEY ? ADVISOR_MODEL : undefined,
 		memory: compactorFrom(env, models),
@@ -854,7 +865,8 @@ function workInFlight(storage: DurableObjectStorage): boolean {
 
 /**
  * The models the app offers, in order: a short list rather than every model a provider lists. One that needs a key
- * the deployment lacks (Claude without ANTHROPIC_API_KEY, OpenAI's API without OPENAI_API_KEY) is left out.
+ * the deployment lacks (Claude without ANTHROPIC_API_KEY, OpenAI's API without OPENAI_API_KEY, OpenCode Go's without
+ * OPENCODE_API_KEY) is left out.
  */
 export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] = [
 	{ provider: "openai", modelId: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
@@ -865,6 +877,10 @@ export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] =
 	{ provider: "anthropic", modelId: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
 	{ provider: "deepseek", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
 	{ provider: "deepseek", modelId: "deepseek-flash", label: "DeepSeek V4.1 Flash" },
+	{ provider: "opencode-go", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro (Go)" },
+	{ provider: "opencode-go", modelId: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash (Go)" },
+	{ provider: "opencode-go", modelId: "glm-5.3", label: "GLM-5.3 (Go)" },
+	{ provider: "opencode-go", modelId: "glm-5.3-flash", label: "GLM-5.3 Flash (Go)" },
 ];
 
 /**
