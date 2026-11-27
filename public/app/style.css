@@ -13113,7 +13113,10 @@ body[data-thread] .bar-agent-next {
 		justify-self: start;
 		margin-left: 0;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card .card-peek {
+	/* Open too: the rule that keeps an open card's preview as hidden room would put its whole line in the icon's
+	   column here, leaving the title none. */
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card .card-peek,
+	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
 		display: none;
 	}
 	.card-run-range {
