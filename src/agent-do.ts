@@ -4,7 +4,6 @@ import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { cleanupSessionResources, type Models, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
-import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
@@ -56,6 +55,7 @@ import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
+import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
@@ -818,8 +818,8 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	// OpenAI with the user's API key (Worker secret), billed to their OpenAI credit; apart from the Mac's ChatGPT login.
 	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
 	// Open models through the user's OpenCode Go subscription (Worker secret), out of its allowance; pi-ai sends each
-	// conversation's session id in the header Go asks for.
-	if (env.OPENCODE_API_KEY) models.setProvider(opencodeGoProvider());
+	// conversation's session id in the header Go asks for, and PiTerm names itself as the client beside it.
+	if (env.OPENCODE_API_KEY) models.setProvider(opencodeGoClientProvider());
 	const flash = env.OPENCODE_API_KEY ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
 	return {
 		models,

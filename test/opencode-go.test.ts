@@ -53,6 +53,9 @@ it("streams a reply with the key and the conversation's session id, stamped `ope
 	expect(headers.get("authorization")).toBe("Bearer go-test");
 	// Go refuses its models to a request without one.
 	expect(headers.get("x-opencode-session")).toBe("session-7");
+	// Who is calling, as the pi coding agent says beside the session: PiTerm's own name, under pi-ai's user agent.
+	expect(headers.get("x-opencode-client")).toBe("pi-term");
+	expect(headers.get("user-agent")).toMatch(/^pi \(/);
 	const call = callFrom(reply, "agent", 0, (provider) => provider === "openai" || provider === "openai-codex");
 	expect(call).toMatchObject({ model: "opencode-go/glm-5.3-flash", input: 1000, output: 20 });
 	expect(call?.cost).toBeCloseTo((1000 * 0.15 + 20 * 0.5) / 1e6, 10);
