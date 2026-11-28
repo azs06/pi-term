@@ -178,7 +178,7 @@ Existing entries in `GITHUB_CI_REPOS` remain trusted for compatibility; they byp
 runtime grants. To revoke those, remove the entry and deploy. **New repos do not need entries here**:
 
 ```jsonc
-"GITHUB_CI_REPOS": "azs06/staticly,azs06/my-pi"
+"GITHUB_CI_REPOS": "you/site,you/tools"
 ```
 
 Check again before changing workflows, settings or secrets in a legacy-listed repo.
