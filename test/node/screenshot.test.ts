@@ -17,7 +17,7 @@ function machine(exitCode: number, output = "", bytes: Uint8Array = PNG) {
 	const read: string[] = [];
 	const env = {
 		// As the runner resolves a path: ~ is its home, a relative path is from the workspace, .. is resolved.
-		absolutePath: async (path: string) => ok(resolve("/Users/soikat/workspace", path.replace(/^~(?=\/|$)/, "/Users/soikat"))),
+		absolutePath: async (path: string) => ok(resolve("/Users/me/workspace", path.replace(/^~(?=\/|$)/, "/Users/me"))),
 		exec: async (command: string, options: { onOutput?: (text: string) => void }) => {
 			commands.push(command);
 			if (commands.length === 1) options.onOutput?.(output);
@@ -49,7 +49,7 @@ describe("the screenshot tool", () => {
 		expect((await run({ url: "http://localhost/" })).content[0].text).toContain("No machine");
 		expect((await run({ url: "file:///etc/passwd" }, machine(0).env)).content[0].text).toContain("only http(s) URLs");
 		// A file:// URL can't say ~: the refusal spells this machine's home out.
-		expect((await run({ url: "file://~/workspace/site/index.html" }, machine(0).env)).content[0].text).toContain("with the path in full (file:///Users/soikat/workspace/…)");
+		expect((await run({ url: "file://~/workspace/site/index.html" }, machine(0).env)).content[0].text).toContain("with the path in full (file:///Users/me/workspace/…)");
 		const refused = machine(5, "could not open http://localhost:5999/: net::ERR_CONNECTION_REFUSED");
 		const failed = await run({ url: "http://localhost:5999/" }, refused.env);
 		expect(failed.isError).toBe(true);
@@ -65,15 +65,15 @@ describe("the screenshot tool", () => {
 	});
 
 	it("opens local files only under the folders the machine allows", () => {
-		for (const url of ["http://localhost:5173/", "file:///tmp/uv/index.html", "file:///Users/soikat/workspace/usage-preview/index.html", "file:///Users/soikat/cloud/x/y.html"]) expect(isAllowedPageUrl(url)).toBe(true);
-		for (const url of ["file:///etc/passwd", "file:///Users/soikat/.ssh/id_rsa", "file:///tmp/../etc/passwd", "file:///tmp/%2e%2e/etc/passwd", "ftp://x/", "file:///tmpx/a.html"]) expect(isAllowedPageUrl(url)).toBe(false);
+		for (const url of ["http://localhost:5173/", "file:///tmp/uv/index.html", "file:///Users/me/workspace/usage-preview/index.html", "file:///Users/me/cloud/x/y.html"]) expect(isAllowedPageUrl(url)).toBe(true);
+		for (const url of ["file:///etc/passwd", "file:///Users/me/.ssh/id_rsa", "file:///tmp/../etc/passwd", "file:///tmp/%2e%2e/etc/passwd", "ftp://x/", "file:///tmpx/a.html"]) expect(isAllowedPageUrl(url)).toBe(false);
 		// Spellings the browser resolves out of the folder: backslashes, mixed escapes, escaped separators, a host.
 		for (const url of [
 			"file:///tmp/..\\..\\Users/soikat/.ssh/id_rsa",
 			"file:///tmp/.%2E/etc/passwd",
 			"file:///tmp/..%2f..%2fetc/passwd",
 			"file:///tmp/..%5c..%5cetc/passwd",
-			"file:///Users/soikat/workspace/a/%2e./%2e%2e/.ssh/id_rsa",
+			"file:///Users/me/workspace/a/%2e./%2e%2e/.ssh/id_rsa",
 			"file://server/tmp/a.html",
 			"file:///tmp/a b.html",
 			"not a url",
@@ -213,7 +213,7 @@ describe("the view_image tool", () => {
 		const result = await view({ path: "/tmp/shots/a.PNG" }, machine(0).env);
 		expect(result.content[1]).toEqual({ type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") });
 		// The bytes name the type, whatever the file is called.
-		expect((await view({ path: "/Users/soikat/workspace/c.jpg" }, machine(0).env)).content[1].mimeType).toBe("image/png");
+		expect((await view({ path: "/Users/me/workspace/c.jpg" }, machine(0).env)).content[1].mimeType).toBe("image/png");
 		const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
 		expect((await view({ path: "/tmp/c.png" }, machine(0, "", jpeg).env)).content[1].mimeType).toBe("image/jpeg");
 		expect(imageType(new Uint8Array([...Buffer.from("RIFF"), 1, 2, 3, 4, ...Buffer.from("WEBPVP8 ")]))).toBe("image/webp");
@@ -226,11 +226,11 @@ describe("the view_image tool", () => {
 
 	it("takes ~ and relative paths as the machine resolves them, and checks what they resolve to", async () => {
 		const home = machine(0);
-		expect((await view({ path: "~/workspace/chart.png" }, home.env)).content[0].text).toBe("/Users/soikat/workspace/chart.png:");
-		expect((await view({ path: "sales/chart.png" }, home.env)).content[0].text).toBe("/Users/soikat/workspace/sales/chart.png:");
-		expect(home.read).toEqual(["/Users/soikat/workspace/chart.png", "/Users/soikat/workspace/sales/chart.png"]);
+		expect((await view({ path: "~/workspace/chart.png" }, home.env)).content[0].text).toBe("/Users/me/workspace/chart.png:");
+		expect((await view({ path: "sales/chart.png" }, home.env)).content[0].text).toBe("/Users/me/workspace/sales/chart.png:");
+		expect(home.read).toEqual(["/Users/me/workspace/chart.png", "/Users/me/workspace/sales/chart.png"]);
 		const out = machine(0);
-		expect((await view({ path: "~/.ssh/key.png" }, out.env)).content[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/soikat/.ssh/key.png is not");
+		expect((await view({ path: "~/.ssh/key.png" }, out.env)).content[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/me/.ssh/key.png is not");
 		expect((await view({ path: "/tmp/../etc/x.png" }, out.env)).isError).toBe(true);
 		expect(out.read).toEqual([]);
 	});
