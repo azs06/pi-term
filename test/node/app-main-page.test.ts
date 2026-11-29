@@ -98,6 +98,6 @@ describe("Main's page", () => {
 		// With a change, its Save pill; without, none.
 		expect(renderToStaticMarkup(createElement(SaveBar, { sheet }))).not.toContain("save-pill");
 		const typed = { ...sheet, fields: { ...sheet.fields, name: "Ada" } };
-		expect(renderToStaticMarkup(createElement(SaveBar, { sheet: typed }))).toContain("Name changed");
+		expect(renderToStaticMarkup(createElement(SaveBar, { sheet: typed }))).toContain("Unsaved: name");
 	});
 });

@@ -5,24 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changedLine, changedWords, rebaseFields } from "../../public/app/state.js";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import { ConfigureTab, MainForm, NewAgentForm, ProfileTab } from "../../public/app/ui/agents/AgentFields.tsx";
-import { Tabs } from "../../public/app/ui/agents/AgentPage.tsx";
-import { SavePill } from "../../public/app/ui/common/SavePill.tsx";
+import { dirtyTabs, Tabs } from "../../public/app/ui/agents/AgentPage.tsx";
+import { isSaveShortcut, SavePill, saveShortcutLabel } from "../../public/app/ui/common/SavePill.tsx";
 import { change, discardSheetEdits, grantsQuery, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
-// An agent's page as two tabs of open fields (Profile, Configure) saved together by the Save pill.
+// An agent's page as two tabs of open fields (Profile, Configure) saved together by the Save dock.
 
 describe("what the Save pill says", () => {
-	it("names what changed in the guard's words without their its, and past two says how many", () => {
+	it("leads with state in the guard's words without their its, and past two says how many", () => {
 		const was = { name: "Scout", brief: "", purpose: "p", dailyUsd: "0.50", noDailyLimit: false };
 		expect(changedLine(was, was)).toBeUndefined();
-		expect(changedLine({ ...was, brief: "Mine." }, was)).toBe("Brief changed");
-		expect(changedLine({ ...was, name: "S", brief: "Mine." }, was)).toBe("Name and brief changed");
-		expect(changedLine({ ...was, purpose: "q" }, was)).toBe("What it's for changed");
+		expect(changedLine({ ...was, brief: "Mine." }, was)).toBe("Unsaved: brief");
+		expect(changedLine({ ...was, name: "S", brief: "Mine." }, was)).toBe("Unsaved: name and brief");
+		expect(changedLine({ ...was, purpose: "q" }, was)).toBe("Unsaved: what it's for");
 		// Two fields of one setting are one change.
-		expect(changedLine({ ...was, dailyUsd: "", noDailyLimit: true }, was)).toBe("Limits changed");
-		expect(changedLine({ ...was, name: "S", brief: "Mine.", purpose: "q" }, was)).toBe("3 changes");
+		expect(changedLine({ ...was, dailyUsd: "", noDailyLimit: true }, was)).toBe("Unsaved: limits");
+		expect(changedLine({ ...was, name: "S", brief: "Mine.", purpose: "q" }, was)).toBe("3 unsaved changes");
 		expect(changedWords([])).toBeUndefined();
-		expect(changedWords(["instructions"])).toBe("Instructions changed");
+		expect(changedWords(["instructions"])).toBe("Unsaved: instructions");
 	});
 });
 
@@ -39,18 +39,58 @@ describe("a record read again under the page", () => {
 });
 
 describe("the Save pill", () => {
-	it("draws only its live region with nothing changed; with a change, the words, Discard and Save, busy while saving", () => {
+	it("draws only its live region with nothing changed; with a change, the ink dot, words, Discard, Save + shortcut, busy while saving", () => {
 		const none = renderToStaticMarkup(createElement(SavePill, { words: undefined, onDiscard: () => {} }));
 		expect(none).not.toContain("save-pill");
 		expect(none).toContain('aria-live="polite"');
-		const some = renderToStaticMarkup(createElement(SavePill, { words: "Brief changed", onDiscard: () => {}, form: "agent-form" }));
+		const some = renderToStaticMarkup(createElement(SavePill, { words: "Unsaved: brief", onDiscard: () => {}, form: "agent-form" }));
 		expect(some).toContain("Unsaved changes");
-		expect(some).toContain("Brief changed");
+		expect(some).toContain("save-pill-dot");
+		expect(some).toContain("Unsaved: brief");
 		expect(some).toMatch(/<button type="button" class="save-pill-discard">Discard<\/button>/);
-		expect(some).toMatch(/<button type="submit" form="agent-form" class="save-pill-save">Save<\/button>/);
-		const busy = renderToStaticMarkup(createElement(SavePill, { words: "Brief changed", busy: true, onDiscard: () => {}, form: "agent-form" }));
+		expect(some).toContain('class="save-pill-save"');
+		expect(some).toContain('aria-keyshortcuts="Meta+S Control+S"');
+		expect(some).toContain("<span>Save</span>");
+		expect(some).toContain('<kbd class="save-pill-kbd" aria-hidden="true">⌘S</kbd>');
+		const busy = renderToStaticMarkup(createElement(SavePill, { words: "Unsaved: brief", busy: true, onDiscard: () => {}, form: "agent-form" }));
 		expect(busy).toContain("Saving…");
 		expect(busy).toContain('aria-busy="true"');
+		expect(busy).not.toContain("save-pill-kbd");
+	});
+
+	it("picks the right save shortcut label and matches plain Cmd/Ctrl+S only", () => {
+		expect(saveShortcutLabel({ platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" })).toBe("⌘S");
+		expect(saveShortcutLabel({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" })).toBe("Ctrl+S");
+		expect(saveShortcutLabel({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" })).toBe("Ctrl+S");
+		expect(saveShortcutLabel(undefined)).toBe("⌘S");
+
+		const base = { key: "s", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, defaultPrevented: false, isComposing: false };
+		expect(isSaveShortcut({ ...base, metaKey: true })).toBe(true);
+		expect(isSaveShortcut({ ...base, ctrlKey: true, key: "S" })).toBe(true);
+		expect(isSaveShortcut({ ...base, metaKey: true, shiftKey: true })).toBe(false);
+		expect(isSaveShortcut({ ...base, metaKey: true, altKey: true })).toBe(false);
+		expect(isSaveShortcut({ ...base, metaKey: true, isComposing: true })).toBe(false);
+		expect(isSaveShortcut({ ...base, metaKey: true, defaultPrevented: true })).toBe(false);
+		expect(isSaveShortcut({ ...base, metaKey: true, key: "k" })).toBe(false);
+	});
+});
+
+describe("tab dirty tracking", () => {
+	it("maps Overview vs Configure edits to per-tab ink dots with accessible labels", () => {
+		const was = { name: "Scout", purpose: "p", brief: "", model: "a/b" };
+		expect(dirtyTabs(was, was)).toEqual({ profile: false, configure: false });
+		expect(dirtyTabs({ ...was, purpose: "new" }, was)).toEqual({ profile: true, configure: false });
+		expect(dirtyTabs({ ...was, brief: "new" }, was)).toEqual({ profile: false, configure: true });
+		expect(dirtyTabs({ ...was, name: "New", model: "c/d" }, was)).toEqual({ profile: true, configure: true });
+
+		const cleanHtml = renderToStaticMarkup(createElement(Tabs, { tab: "profile", name: "Scout", pick: () => {}, dirty: { profile: false, configure: false } }));
+		expect(cleanHtml).not.toContain("agent-tab-dirty");
+		expect(cleanHtml).not.toContain("unsaved changes");
+
+		const dirtyHtml = renderToStaticMarkup(createElement(Tabs, { tab: "profile", name: "Scout", pick: () => {}, dirty: { profile: false, configure: true } }));
+		expect(dirtyHtml).toContain('aria-label="Configure, unsaved changes"');
+		expect(dirtyHtml).not.toContain('aria-label="Overview, unsaved changes"');
+		expect(dirtyHtml.match(/agent-tab-dirty/g)?.length).toBe(1);
 	});
 });
 

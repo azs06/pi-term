@@ -1350,8 +1350,8 @@ export function unsavedWords(fields, pristine) {
 }
 
 /**
- * What the Save pill says changed, in the guard's own words (unsavedWords) without their "its": "Brief changed", "Name
- * and brief changed", or past two of them just how many ("3 changes"); undefined when nothing changed.
+ * What the Save dock says changed, in the guard's own words (unsavedWords) without their "its": "Unsaved: brief",
+ * "Unsaved: name and brief", or past two of them just how many ("3 unsaved changes"); undefined when nothing changed.
  * @param {Record<string, unknown> | undefined} fields
  * @param {Record<string, unknown> | undefined} pristine
  */
@@ -1360,15 +1360,14 @@ export function changedLine(fields, pristine) {
 }
 
 /**
- * The Save pill's few words for what changed (any page's: changedLine is an agent page's): "Brief changed", "Name and
- * brief changed", "3 changes"; undefined for none.
+ * The Save dock's state-first copy for what changed (any page's: changedLine is an agent page's): "Unsaved: brief",
+ * "Unsaved: name and brief", "3 unsaved changes"; undefined for none.
  * @param {readonly string[]} words what changed, each as a person says it ("brief", "what it's for")
  */
 export function changedWords(words) {
 	if (words.length === 0) return undefined;
-	if (words.length > 2) return `${words.length} changes`;
-	const list = words.join(" and ");
-	return `${list[0].toUpperCase()}${list.slice(1)} changed`;
+	if (words.length > 2) return `${words.length} unsaved changes`;
+	return `Unsaved: ${words.join(" and ")}`;
 }
 
 /**

@@ -58,12 +58,12 @@ describe("the picker", () => {
 });
 
 describe("a pick is a form field", () => {
-	it("says Face changed however the tile changed, and sends it", () => {
+	it("says Unsaved: face however the tile changed, and sends it", () => {
 		const stored = { id: "a1", name: "Reader", avatar: "", color: "", face: "fox", purpose: "p", model: { provider: "a", modelId: "b" }, extensions: ["web"], dailyUsd: 0.5, runsPerDay: 24, brief: "", notes: "" };
 		const fields = agentFormFields(stored);
-		expect(changedLine({ ...fields, face: "boo" }, fields)).toBe("Face changed");
-		expect(changedLine({ ...fields, face: "", avatar: "🦊" }, fields)).toBe("Face changed");
-		expect(changedLine({ ...fields, face: "", color: "blue" }, fields)).toBe("Face changed");
+		expect(changedLine({ ...fields, face: "boo" }, fields)).toBe("Unsaved: face");
+		expect(changedLine({ ...fields, face: "", avatar: "🦊" }, fields)).toBe("Unsaved: face");
+		expect(changedLine({ ...fields, face: "", color: "blue" }, fields)).toBe("Unsaved: face");
 		expect(agentPayload({ ...fields, face: "", avatar: "🦊" }).body).toMatchObject({ face: null, avatar: "🦊" });
 	});
 
