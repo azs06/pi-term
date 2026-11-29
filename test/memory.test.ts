@@ -176,6 +176,25 @@ it("gives a line still too long after its tries one more at high reasoning, and 
 	expect(viewOf(requests[1])).toContain(`0+1|user: plan ${"x".repeat(550)}`);
 });
 
+it("sends the compactor's session id with each of its calls, and none without one", async () => {
+	const long = `Here is my plan in detail: ${"we migrate the database, then the API, then the clients. ".repeat(20)}`;
+	const sessions: (string | undefined)[] = [];
+	const summary = (_context: unknown, options: { sessionId?: string } | undefined) => {
+		sessions.push(options?.sessionId);
+		return fauxAssistantMessage("user: plan to migrate the database, then the API, then the clients");
+	};
+	compactor.setResponses([summary]);
+	main.setResponses([reply("Sounds good."), reply("Database first.")]);
+	memoryOptions = { ...memoryOptions, compactorSessionId: "pi-term-memory" };
+	await ask(env.AGENT.get(env.AGENT.idFromName("memory-session")), long);
+	expect(sessions).toEqual(["pi-term-memory"]);
+
+	compactor.setResponses([summary]);
+	memoryOptions = { ...memoryOptions, compactorSessionId: undefined };
+	await ask(env.AGENT.get(env.AGENT.idFromName("memory-no-session")), long);
+	expect(sessions).toEqual(["pi-term-memory", undefined]);
+});
+
 it("compresses long messages with the compactor, enforcing the size with cut-at-limit feedback", async () => {
 	const long = `Here is my plan in detail: ${"we migrate the database, then the API, then the clients. ".repeat(20)}`;
 	const feedback: string[] = [];

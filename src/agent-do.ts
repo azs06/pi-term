@@ -239,8 +239,8 @@ export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepse
 export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
 /**
  * The same Flash through an OpenCode Go subscription (OPENCODE_API_KEY), tried before DeepSeek's own key when set: its
- * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key: Go takes only requests that carry
- * a conversation's session id, which a summary has none of, and its Flash can't turn reasoning off.
+ * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key while there is one (its Flash can
+ * turn reasoning off, Go's can't), and uses this one without it (compactorFrom).
  */
 export const GO_FALLBACK_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
@@ -256,13 +256,26 @@ export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /**
- * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
- * no reasoning). A model the registry can't serve (a typo, or Claude without ANTHROPIC_API_KEY) keeps the default:
- * the compactor would retry it forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts
- * from <chat> into its lines about twice as often as Flash; see docs/compactor-eval.md.
+ * The session id the compactor's calls carry on OpenCode Go, which refuses a request without one. A summary belongs
+ * to no conversation, so every compactor call shares this one.
  */
-export function compactorFrom(env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REASONING">, models: Pick<Models, "getModel">): Pick<MemoryOptions, "compactor" | "compactorReasoning"> {
+export const COMPACTOR_SESSION_ID = "pi-term-memory";
+
+/**
+ * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
+ * no reasoning). Without DEEPSEEK_API_KEY the default is the same Flash on OpenCode Go when OPENCODE_API_KEY is set
+ * (GO_FALLBACK_MODEL): it can't turn reasoning off, so it thinks as DeepSeek's API does by default, but it summarizes,
+ * where DeepSeek's own would fail every line and each turn would wait out memory's settle timeout. A model the
+ * registry can't serve (a typo, or Claude without ANTHROPIC_API_KEY) keeps the default: the compactor would retry it
+ * forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts from <chat> into its lines
+ * about twice as often as Flash; see docs/compactor-eval.md.
+ */
+export function compactorFrom(
+	env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REASONING" | "DEEPSEEK_API_KEY">,
+	models: Pick<Models, "getModel">,
+): Pick<MemoryOptions, "compactor" | "compactorReasoning" | "compactorSessionId"> {
 	let { compactor, compactorReasoning } = DEFAULT_MEMORY_OPTIONS;
+	if (!env.DEEPSEEK_API_KEY?.trim() && models.getModel(GO_FALLBACK_MODEL.provider, GO_FALLBACK_MODEL.modelId) !== undefined) compactor = GO_FALLBACK_MODEL;
 	const wanted = env.COMPACTOR_MODEL?.trim();
 	if (wanted) {
 		const slash = wanted.indexOf("/");
@@ -276,7 +289,7 @@ export function compactorFrom(env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REAS
 		else if ((THINKING_LEVELS as readonly string[]).includes(level)) compactorReasoning = level as ThinkingLevel;
 		else console.error(`COMPACTOR_REASONING ${level} is not off or one of ${THINKING_LEVELS.join(", ")}; using ${compactorReasoning ?? "off"}`);
 	}
-	return { compactor, compactorReasoning };
+	return { compactor, compactorReasoning, compactorSessionId: compactor.provider === "opencode-go" ? COMPACTOR_SESSION_ID : undefined };
 }
 
 /** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */

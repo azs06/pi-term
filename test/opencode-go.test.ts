@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vitest";
-import { compactorFrom, createAgentDeps, FALLBACK_MODEL, GO_FALLBACK_MODEL, JOB_MODEL, MODEL_CHOICES } from "../src/agent-do.ts";
+import { COMPACTOR_SESSION_ID, compactorFrom, createAgentDeps, FALLBACK_MODEL, GO_FALLBACK_MODEL, JOB_MODEL, MODEL_CHOICES } from "../src/agent-do.ts";
 import { callFrom } from "../src/usage/ledger.ts";
 
 const workerDeps = (env: object) => createAgentDeps(env as Parameters<typeof createAgentDeps>[0]);
@@ -35,8 +35,21 @@ it("answers a relayed model that can't with Go's Flash before DeepSeek's own, on
 	expect(both.jobModel).toEqual(JOB_MODEL);
 });
 
-it("keeps memory's compactor on DeepSeek's own key", () => {
-	expect(compactorFrom({}, workerDeps({ OPENCODE_API_KEY: "go-test" }).models).compactor).toEqual({ provider: "deepseek", modelId: "deepseek-flash" });
+it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's Flash with a session id without it", () => {
+	const flash = { provider: "deepseek", modelId: "deepseek-flash" };
+	const both = { OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "sk-deepseek" };
+	expect(compactorFrom(both, workerDeps(both).models)).toEqual({ compactor: flash, compactorReasoning: undefined, compactorSessionId: undefined });
+	const go = { OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: undefined };
+	expect(compactorFrom(go, workerDeps(go).models)).toEqual({ compactor: GO_FALLBACK_MODEL, compactorReasoning: undefined, compactorSessionId: COMPACTOR_SESSION_ID });
+	expect(workerDeps(go).memory).toMatchObject({ compactor: GO_FALLBACK_MODEL, compactorSessionId: COMPACTOR_SESSION_ID });
+	// Neither key: nothing better to use than DeepSeek's.
+	expect(compactorFrom({}, workerDeps({}).models).compactor).toEqual(flash);
+	// COMPACTOR_MODEL still wins, and a Go model it names gets the session id too.
+	expect(compactorFrom({ ...go, COMPACTOR_MODEL: "deepseek/deepseek-flash" }, workerDeps(go).models)).toMatchObject({ compactor: flash, compactorSessionId: undefined });
+	expect(compactorFrom({ ...both, COMPACTOR_MODEL: "opencode-go/glm-5.3-flash" }, workerDeps(both).models)).toMatchObject({
+		compactor: { provider: "opencode-go", modelId: "glm-5.3-flash" },
+		compactorSessionId: COMPACTOR_SESSION_ID,
+	});
 });
 
 it("streams a reply with the key and the conversation's session id, stamped `opencode-go`, which Usage counts", async () => {
