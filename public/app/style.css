@@ -10485,6 +10485,13 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-form > nav.segmented.agent-tabs > button {
 	padding-inline: 14px;
 }
+.agent-tab-dirty {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--text);
+	flex: none;
+}
 @media (max-width: 640px) {
 	.agent-form > nav.segmented.agent-tabs {
 		display: flex;
@@ -10837,18 +10844,30 @@ body:not([data-tab="agent"]) .agent-next {
 	pointer-events: none;
 }
 /*
- * The Save pill (common/SavePill.tsx, SaveFloat.dc.html): on a page with unsaved changes, what changed, Discard and
- * Save, graphite as the sidebar is, at the foot of the page's column at its right edge. Sticky, as the form's last
- * child: it floats while the page scrolls and settles after the last section at the end, its room kept in the flow, so
- * it never covers a field; the page's scroll padding keeps a field focused under it in view. A phone has it as a
- * full-width bar at the foot. The waiting-approval bar is below the page's column, so the pill is always above it.
+ * The Save dock (common/SavePill.tsx): on a page with unsaved changes, a centered compact card-surface bar at the foot
+ * of the page's column with an ink dot, state-first status copy, Discard, and Save (plus a ⌘S / Ctrl+S shortcut hint).
+ * Sticky, as the form's last child: floats while the page scrolls and settles after the last section at the end, its
+ * room kept in the flow so it never covers a field; centering decouples it from bottom-right Delete agent and top-right
+ * Open chat. A phone renders it as a full-width edge-to-edge bar at the foot. The waiting-approval bar is below the
+ * page's column, so the dock is always above it.
  */
+@keyframes save-pill-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
 .save-dock {
 	position: sticky;
 	bottom: 20px;
 	z-index: 2;
 	display: flex;
-	justify-content: flex-end;
+	justify-content: center;
+	margin-top: 8px;
 	pointer-events: none;
 }
 .page-view:has(.save-dock) {
@@ -10856,51 +10875,96 @@ body:not([data-tab="agent"]) .agent-next {
 }
 .save-pill {
 	pointer-events: auto;
-	display: flex;
+	display: inline-flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	max-width: 100%;
-	padding: 6px 6px 6px 18px;
-	border-radius: 999px;
-	background: var(--side);
-	color: var(--side-ink);
+	padding: 8px 8px 8px 14px;
+	border-radius: var(--radius-lg);
+	background: var(--card-bg);
+	color: var(--text);
+	border: 1px solid var(--pill-border);
 	font: var(--type-control);
-	box-shadow: 0 6px 20px rgb(0 0 0 / 0.22);
+	box-shadow: 0 10px 24px -4px rgb(16 18 20 / 0.12), 0 2px 6px rgb(16 18 20 / 0.06);
+	animation: save-pill-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.save-pill-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--text);
+	flex: none;
 }
 .save-pill-words {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	font: var(--type-label);
+	color: var(--text);
+	margin-right: 4px;
 }
 .save-pill > button {
 	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
 	min-height: 34px;
-	padding: 0 14px;
-	border-radius: 999px;
+	padding: 0 12px;
+	border-radius: var(--radius);
 	font: var(--type-control);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 .save-pill > .save-pill-discard {
 	background: transparent;
-	color: var(--side-ink);
-	border: 1px solid var(--side-muted);
+	color: var(--muted);
+	border: 1px solid transparent;
+}
+@media (hover: hover) {
+	.save-pill > .save-pill-discard:hover:not(:disabled) {
+		background: var(--pill-bg);
+		color: var(--text);
+	}
+	.save-pill > .save-pill-save:hover:not(:disabled) {
+		opacity: 0.9;
+	}
 }
 .save-pill > .save-pill-save {
-	background: var(--side-ink);
-	color: var(--side);
-	border: 1px solid var(--side-ink);
+	background: var(--primary);
+	color: var(--on-primary);
+	border: 1px solid var(--primary);
+}
+.save-pill-kbd {
+	font: 500 11px/1 var(--mono);
+	opacity: 0.72;
+	letter-spacing: 0.01em;
 }
 .save-pill > button:disabled {
 	opacity: 0.45;
+	cursor: default;
 }
 .save-pill > button:focus-visible {
-	outline: 2px solid var(--side-ink);
+	outline: 2px solid var(--focus);
 	outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.save-pill {
+		animation: none;
+	}
+}
+@media (pointer: coarse), (max-width: 640px) {
+	.save-pill-kbd {
+		display: none;
+	}
 }
 @media (max-width: 640px) {
 	.save-dock {
 		bottom: -40px;
+		margin-top: 0;
 		margin-bottom: -40px;
+		justify-content: stretch;
 	}
 	.page-view:has(.save-dock) {
 		scroll-padding-bottom: 120px;
@@ -10909,10 +10973,11 @@ body:not([data-tab="agent"]) .agent-next {
 		flex: 1;
 		max-width: none;
 		border-radius: 0;
+		border-inline: 0;
+		border-bottom: 0;
 		margin-inline: -16px;
 		padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-		box-shadow: none;
-		border-top: 1px solid var(--side-muted);
+		box-shadow: 0 -6px 18px rgb(16 18 20 / 0.08);
 	}
 	.save-pill-words {
 		flex: 1;
@@ -15098,8 +15163,18 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		border-color: var(--modal-edge);
 		box-shadow: var(--pop-shadow);
 	}
+	:root:not([data-theme="light"]) .save-pill {
+		background: var(--pop);
+		border-color: var(--modal-edge);
+		box-shadow: var(--pop-shadow);
+	}
 }
 :root[data-theme="dark"] :is(.message-menu, .mention-menu, .token:not(.chat-delete)) {
+	background: var(--pop);
+	border-color: var(--modal-edge);
+	box-shadow: var(--pop-shadow);
+}
+:root[data-theme="dark"] .save-pill {
 	background: var(--pop);
 	border-color: var(--modal-edge);
 	box-shadow: var(--pop-shadow);
@@ -15120,7 +15195,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		box-shadow: var(--pop-shadow);
 	}
 }
-/* The phone's confirming sheet: the raised surface (its buttons drawn on it), an edge along its top, a shadow upward. */
+/* The phone's confirming sheet and bottom Save bar: the raised surface, an edge along its top, a shadow upward. */
 @media (max-width: 640px) {
 	@media (prefers-color-scheme: dark) {
 		:root:not([data-theme="light"]) dialog.chat-delete {
@@ -15128,11 +15203,17 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 			background: var(--pop);
 			box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
 		}
+		:root:not([data-theme="light"]) .save-pill {
+			box-shadow: 0 -8px 24px rgb(0 0 0 / 0.45);
+		}
 	}
 	:root[data-theme="dark"] dialog.chat-delete {
 		--bg: var(--pop);
 		background: var(--pop);
 		box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
+	}
+	:root[data-theme="dark"] .save-pill {
+		box-shadow: 0 -8px 24px rgb(0 0 0 / 0.45);
 	}
 }
 

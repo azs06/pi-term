@@ -20,6 +20,19 @@ type Tab = "profile" | "configure";
 /** The fields on an agent's Overview tab; every other field is on Configure (a refused one opens its tab). */
 const PROFILE_FIELDS = new Set(["name", "avatar", "color", "face", "purpose"]);
 
+/** Which tabs of an agent's page hold unsaved edits (Overview = PROFILE_FIELDS; Configure = everything else). */
+export function dirtyTabs(fields: Record<string, unknown> | undefined, pristine: Record<string, unknown> | undefined): { profile: boolean; configure: boolean } {
+	let profile = false;
+	let configure = false;
+	if (!fields || !pristine) return { profile, configure };
+	for (const key of new Set([...Object.keys(fields), ...Object.keys(pristine)])) {
+		if (JSON.stringify(fields[key]) === JSON.stringify(pristine[key])) continue;
+		if (PROFILE_FIELDS.has(key)) profile = true;
+		else configure = true;
+	}
+	return { profile, configure };
+}
+
 /**
  * #agent-page: an agent's page in the chat's place, as Settings is: its fields, always editable, on two tabs, Overview
  * (#a/<id>) and Configure (#a/<id>/configure), saved together by the Save pill; the New agent form (#a/new, from Main's
@@ -179,7 +192,7 @@ export function AgentPage() {
 	const mainName = useMainName();
 	/** The form's Cancel: back where it was opened from (the main chat, after a reload on it). */
 	const leave = () => goBack("", () => true);
-	const tabs = settings && !main ? <Tabs tab={tab} name={sheet.record?.name ?? "Agent"} pick={(to) => pick(to)} /> : null;
+	const tabs = settings && !main ? <Tabs tab={tab} name={sheet.record?.name ?? "Agent"} dirty={dirtyTabs(sheet.fields, sheet.pristine)} pick={(to) => pick(to)} /> : null;
 	return (
 		<section id="agent-page" className="page-view agent-page" aria-label={settings ? `${main ? mainName : (sheet.record?.name ?? "Agent")} settings` : "New agent"} hidden={!shown} data-mode={sheet?.mode ?? "new"} data-main={main ? "" : undefined} data-tab={settings && !main ? tab : undefined} ref={page}>
 			{sheet && <Head sheet={sheet} wide={wide} onLeave={leave} />}
@@ -205,7 +218,7 @@ export function AgentPage() {
  * Overview | Configure: unified segmented pill tab control above the agent's sections (matching Settings, Memory,
  * Artifacts, Usage, Files, and Changes; the URL is replaced and focus stays on the tab button).
  */
-export function Tabs({ tab, name, pick }: { tab: Tab; name: string; pick: (to: Tab) => void }) {
+export function Tabs({ tab, name, pick, dirty }: { tab: Tab; name: string; pick: (to: Tab) => void; dirty?: { profile: boolean; configure: boolean } }) {
 	return (
 		<nav className="segmented agent-tabs" aria-label={`${name}: overview or configure`}>
 			{(
@@ -213,11 +226,21 @@ export function Tabs({ tab, name, pick }: { tab: Tab; name: string; pick: (to: T
 					["profile", "Overview"],
 					["configure", "Configure"],
 				] as const
-			).map(([to, label]) => (
-				<button key={to} type="button" aria-current={tab === to ? "page" : undefined} onClick={() => pick(to)}>
-					{label}
-				</button>
-			))}
+			).map(([to, label]) => {
+				const hasChanges = Boolean(dirty?.[to]);
+				return (
+					<button
+						key={to}
+						type="button"
+						aria-current={tab === to ? "page" : undefined}
+						aria-label={hasChanges ? `${label}, unsaved changes` : undefined}
+						onClick={() => pick(to)}
+					>
+						<span>{label}</span>
+						{hasChanges && <span className="agent-tab-dirty" aria-hidden="true" />}
+					</button>
+				);
+			})}
 		</nav>
 	);
 }
