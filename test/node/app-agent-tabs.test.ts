@@ -39,7 +39,10 @@ describe("a record read again under the page", () => {
 });
 
 describe("the Save pill", () => {
+	afterEach(() => vi.unstubAllGlobals());
+
 	it("draws only its live region with nothing changed; with a change, the ink dot, words, Discard, Save + shortcut, busy while saving", () => {
+		vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" });
 		const none = renderToStaticMarkup(createElement(SavePill, { words: undefined, onDiscard: () => {} }));
 		expect(none).not.toContain("save-pill");
 		expect(none).toContain('aria-live="polite"');
@@ -52,6 +55,9 @@ describe("the Save pill", () => {
 		expect(some).toContain('aria-keyshortcuts="Meta+S Control+S"');
 		expect(some).toContain("<span>Save</span>");
 		expect(some).toContain('<kbd class="save-pill-kbd" aria-hidden="true">⌘S</kbd>');
+		vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" });
+		const linux = renderToStaticMarkup(createElement(SavePill, { words: "Unsaved: brief", onDiscard: () => {}, form: "agent-form" }));
+		expect(linux).toContain('<kbd class="save-pill-kbd" aria-hidden="true">Ctrl+S</kbd>');
 		const busy = renderToStaticMarkup(createElement(SavePill, { words: "Unsaved: brief", busy: true, onDiscard: () => {}, form: "agent-form" }));
 		expect(busy).toContain("Saving…");
 		expect(busy).toContain('aria-busy="true"');
@@ -62,11 +68,14 @@ describe("the Save pill", () => {
 		expect(saveShortcutLabel({ platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" })).toBe("⌘S");
 		expect(saveShortcutLabel({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" })).toBe("Ctrl+S");
 		expect(saveShortcutLabel({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" })).toBe("Ctrl+S");
-		expect(saveShortcutLabel(undefined)).toBe("⌘S");
+		expect(saveShortcutLabel(null)).toBe("⌘S");
+		vi.stubGlobal("navigator", undefined);
+		expect(saveShortcutLabel()).toBe("⌘S");
 
 		const base = { key: "s", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, defaultPrevented: false, isComposing: false };
 		expect(isSaveShortcut({ ...base, metaKey: true })).toBe(true);
 		expect(isSaveShortcut({ ...base, ctrlKey: true, key: "S" })).toBe(true);
+		expect(isSaveShortcut({ ...base, metaKey: true, ctrlKey: true })).toBe(false);
 		expect(isSaveShortcut({ ...base, metaKey: true, shiftKey: true })).toBe(false);
 		expect(isSaveShortcut({ ...base, metaKey: true, altKey: true })).toBe(false);
 		expect(isSaveShortcut({ ...base, metaKey: true, isComposing: true })).toBe(false);

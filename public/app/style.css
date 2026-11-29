@@ -15158,13 +15158,23 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
  * the phone's confirming sheet) takes a surface a step lighter than the page, a visible edge, and a deep shadow.
  */
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) :is(.message-menu, .mention-menu, .token:not(.chat-delete), .save-pill) {
+	:root:not([data-theme="light"]) :is(.message-menu, .mention-menu, .token:not(.chat-delete)) {
+		background: var(--pop);
+		border-color: var(--modal-edge);
+		box-shadow: var(--pop-shadow);
+	}
+	:root:not([data-theme="light"]) .save-pill {
 		background: var(--pop);
 		border-color: var(--modal-edge);
 		box-shadow: var(--pop-shadow);
 	}
 }
-:root[data-theme="dark"] :is(.message-menu, .mention-menu, .token:not(.chat-delete), .save-pill) {
+:root[data-theme="dark"] :is(.message-menu, .mention-menu, .token:not(.chat-delete)) {
+	background: var(--pop);
+	border-color: var(--modal-edge);
+	box-shadow: var(--pop-shadow);
+}
+:root[data-theme="dark"] .save-pill {
 	background: var(--pop);
 	border-color: var(--modal-edge);
 	box-shadow: var(--pop-shadow);

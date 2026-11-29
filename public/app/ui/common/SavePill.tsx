@@ -10,16 +10,16 @@
 import { useEffect, useRef } from "react";
 
 /** Platform-appropriate Save shortcut hint ("⌘S" on Apple platforms, "Ctrl+S" on Windows/Linux). */
-export function saveShortcutLabel(nav: Pick<Navigator, "platform" | "userAgent"> | undefined = typeof navigator === "undefined" ? undefined : navigator): string {
+export function saveShortcutLabel(nav: Pick<Navigator, "platform" | "userAgent"> | null = typeof navigator === "undefined" ? null : navigator): string {
 	const hint = `${nav?.platform ?? ""} ${nav?.userAgent ?? ""}`;
 	if (/(Mac|iPhone|iPad|iPod)/i.test(hint)) return "⌘S";
 	if (/(Win|Linux|Android|CrOS)/i.test(hint)) return "Ctrl+S";
 	return "⌘S";
 }
 
-/** True when a keydown event is a plain ⌘S / Ctrl+S save shortcut. */
+/** True when a keydown event is a plain ⌘S or Ctrl+S save shortcut (never both modifiers together). */
 export function isSaveShortcut(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "defaultPrevented" | "isComposing">): boolean {
-	return !event.defaultPrevented && !event.isComposing && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s";
+	return !event.defaultPrevented && !event.isComposing && event.metaKey !== event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s";
 }
 
 /**
