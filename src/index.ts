@@ -108,8 +108,10 @@ export interface Env {
 	/** What all scheduled jobs together may spend a day, in US dollars. Default 0.25. */
 	JOBS_DAILY_CAP_USD?: string;
 	/**
-	 * The model that writes memory's summary lines, `provider/modelId` (deepseek, anthropic once ANTHROPIC_API_KEY is
-	 * set, or openai-api once OPENAI_API_KEY is). Default deepseek/deepseek-flash. One the Worker can't serve is ignored, with a logged line.
+	 * The model that writes memory's summary lines, `provider/modelId` (deepseek once DEEPSEEK_API_KEY is set, anthropic
+	 * once ANTHROPIC_API_KEY is, openai-api once OPENAI_API_KEY is, or opencode-go once OPENCODE_API_KEY is). Default
+	 * deepseek/deepseek-flash, or opencode-go/deepseek-v4.1-flash without DEEPSEEK_API_KEY when OPENCODE_API_KEY is set.
+	 * One the Worker can't serve is ignored, with a logged line.
 	 */
 	COMPACTOR_MODEL?: string;
 	/**

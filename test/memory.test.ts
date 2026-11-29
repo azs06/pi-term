@@ -176,23 +176,40 @@ it("gives a line still too long after its tries one more at high reasoning, and 
 	expect(viewOf(requests[1])).toContain(`0+1|user: plan ${"x".repeat(550)}`);
 });
 
-it("sends the compactor's session id with each of its calls, and none without one", async () => {
+it("sends each agent's own compactor session id with every compactor call, retries too, and none without one", async () => {
 	const long = `Here is my plan in detail: ${"we migrate the database, then the API, then the clients. ".repeat(20)}`;
 	const sessions: (string | undefined)[] = [];
-	const summary = (_context: unknown, options: { sessionId?: string } | undefined) => {
+	const summary = (text: string) => (_context: unknown, options: { sessionId?: string } | undefined) => {
 		sessions.push(options?.sessionId);
-		return fauxAssistantMessage("user: plan to migrate the database, then the API, then the clients");
+		return fauxAssistantMessage(text);
 	};
-	compactor.setResponses([summary]);
-	main.setResponses([reply("Sounds good."), reply("Database first.")]);
+	const tooLong = summary(`user: plan ${"x".repeat(600)}`);
+	const fits = summary("user: plan to migrate the database, then the API, then the clients");
+	// The second message waits (settles) until the first is summarized, so every compactor call has been made.
+	const chat = async (name: string) => {
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		await ask(stub, long);
+		await ask(stub, "What comes first?");
+		return env.AGENT.idFromName(name).toString();
+	};
 	memoryOptions = { ...memoryOptions, compactorSessionId: "pi-term-memory" };
-	await ask(env.AGENT.get(env.AGENT.idFromName("memory-session")), long);
-	expect(sessions).toEqual(["pi-term-memory"]);
+	compactor.setResponses([tooLong, fits]);
+	main.setResponses([reply("Sounds good."), reply("Database first.")]);
+	const first = await chat("memory-session-a");
+	expect(sessions).toEqual([`pi-term-memory-${first}`, `pi-term-memory-${first}`]);
 
-	compactor.setResponses([summary]);
+	compactor.setResponses([fits]);
+	main.setResponses([reply("Sounds good."), reply("Database first.")]);
+	const second = await chat("memory-session-b");
+	expect(second).not.toBe(first);
+	expect(sessions.at(-1)).toBe(`pi-term-memory-${second}`);
+
 	memoryOptions = { ...memoryOptions, compactorSessionId: undefined };
-	await ask(env.AGENT.get(env.AGENT.idFromName("memory-no-session")), long);
-	expect(sessions).toEqual(["pi-term-memory", undefined]);
+	compactor.setResponses([fits]);
+	main.setResponses([reply("Sounds good."), reply("Database first.")]);
+	await chat("memory-session-none");
+	expect(sessions).toHaveLength(4);
+	expect(sessions.at(-1)).toBeUndefined();
 });
 
 it("compresses long messages with the compactor, enforcing the size with cut-at-limit feedback", async () => {

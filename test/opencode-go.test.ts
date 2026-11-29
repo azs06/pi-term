@@ -36,20 +36,66 @@ it("answers a relayed model that can't with Go's Flash before DeepSeek's own, on
 });
 
 it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's Flash with a session id without it", () => {
+	const error = vi.spyOn(console, "error").mockImplementation(() => {});
 	const flash = { provider: "deepseek", modelId: "deepseek-flash" };
-	const both = { OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "sk-deepseek" };
-	expect(compactorFrom(both, workerDeps(both).models)).toEqual({ compactor: flash, compactorReasoning: undefined, compactorSessionId: undefined });
-	const go = { OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: undefined };
-	expect(compactorFrom(go, workerDeps(go).models)).toEqual({ compactor: GO_FALLBACK_MODEL, compactorReasoning: undefined, compactorSessionId: COMPACTOR_SESSION_ID });
-	expect(workerDeps(go).memory).toMatchObject({ compactor: GO_FALLBACK_MODEL, compactorSessionId: COMPACTOR_SESSION_ID });
-	// Neither key: nothing better to use than DeepSeek's.
-	expect(compactorFrom({}, workerDeps({}).models).compactor).toEqual(flash);
-	// COMPACTOR_MODEL still wins, and a Go model it names gets the session id too.
-	expect(compactorFrom({ ...go, COMPACTOR_MODEL: "deepseek/deepseek-flash" }, workerDeps(go).models)).toMatchObject({ compactor: flash, compactorSessionId: undefined });
-	expect(compactorFrom({ ...both, COMPACTOR_MODEL: "opencode-go/glm-5.3-flash" }, workerDeps(both).models)).toMatchObject({
-		compactor: { provider: "opencode-go", modelId: "glm-5.3-flash" },
-		compactorSessionId: COMPACTOR_SESSION_ID,
+	const glm = { provider: "opencode-go", modelId: "glm-5.3-flash" };
+	const cases: [env: Record<string, string>, compactor: object, session: string | undefined][] = [
+		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "sk-deepseek" }, flash, undefined],
+		[{ OPENCODE_API_KEY: "go-test" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
+		// A blank secret is no key.
+		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
+		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "   " }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
+		[{ OPENCODE_API_KEY: "   " }, flash, undefined],
+		// Neither key: nothing better to use than DeepSeek's.
+		[{}, flash, undefined],
+		// COMPACTOR_MODEL still wins, and a Go model it names gets the session id too...
+		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "sk-deepseek", COMPACTOR_MODEL: "opencode-go/glm-5.3-flash" }, glm, COMPACTOR_SESSION_ID],
+		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "sk-deepseek", COMPACTOR_MODEL: "deepseek/deepseek-flash" }, flash, undefined],
+		// ...unless it can't be served: DeepSeek without its key would stall every turn, as Go without its key would.
+		[{ OPENCODE_API_KEY: "go-test", COMPACTOR_MODEL: "deepseek/deepseek-flash" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
+		[{ OPENCODE_API_KEY: "go-test", COMPACTOR_MODEL: "opencode-go/no-such-model" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
+		[{ DEEPSEEK_API_KEY: "sk-deepseek", COMPACTOR_MODEL: "opencode-go/glm-5.3-flash" }, flash, undefined],
+	];
+	for (const [env, compactor, session] of cases) {
+		const deps = workerDeps(env);
+		expect(compactorFrom(env, deps.models), JSON.stringify(env)).toEqual({ compactor, compactorReasoning: undefined, compactorSessionId: session });
+		expect(deps.memory, JSON.stringify(env)).toEqual({ compactor, compactorReasoning: undefined, compactorSessionId: session });
+	}
+	expect(error).toHaveBeenCalledTimes(2 * 3);
+	expect(error).toHaveBeenCalledWith("COMPACTOR_MODEL deepseek/deepseek-flash is not a model this Worker can use; memory is summarized by opencode-go/deepseek-v4.1-flash");
+});
+
+it("leaves a blank OpenCode Go key out, as if unset", () => {
+	const { models, fallbacks } = workerDeps({ OPENCODE_API_KEY: "   " });
+	expect(models.getModel(GO_FALLBACK_MODEL.provider, GO_FALLBACK_MODEL.modelId)).toBeUndefined();
+	expect(fallbacks).toEqual([FALLBACK_MODEL]);
+});
+
+it("summarizes on Go's Flash with the compactor's session id, thinking by default and at high on the last try, keeping only the text", async () => {
+	const bodies: Record<string, unknown>[] = [];
+	const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+		bodies.push(JSON.parse(String(init?.body)));
+		const chunk = (delta: object) => ({ id: "chatcmpl_1", object: "chat.completion.chunk", created: 1, model: "deepseek-v4.1-flash", choices: [{ index: 0, delta, finish_reason: null }] });
+		const chunks = [
+			chunk({ role: "assistant", reasoning_content: "The user wants a short line." }),
+			chunk({ content: "user: asks for a short line" }),
+			{ ...chunk({}), choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+		];
+		return new Response(`${chunks.map((each) => `data: ${JSON.stringify(each)}\n\n`).join("")}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
 	});
+	vi.stubGlobal("fetch", fetcher);
+	const { models } = workerDeps({ OPENCODE_API_KEY: "go-test" });
+	const model = models.getModel(GO_FALLBACK_MODEL.provider, GO_FALLBACK_MODEL.modelId)!;
+	const context = { systemPrompt: "Summarize.", messages: [{ role: "user" as const, content: "hi", timestamp: 1 }] };
+	for (const reasoning of [undefined, "high" as const]) {
+		const reply = await models.completeSimple(model, context, { reasoning, sessionId: "pi-term-memory-abc" });
+		expect(reply.errorMessage).toBeUndefined();
+		expect(reply.content.filter((block) => block.type === "text")).toEqual([{ type: "text", text: "user: asks for a short line" }]);
+	}
+	for (const [, init] of fetcher.mock.calls) expect(new Headers(init?.headers).get("x-opencode-session")).toBe("pi-term-memory-abc");
+	// No way to turn Go's Flash's thinking off: nothing is sent, and DeepSeek's default applies.
+	expect(bodies[0]).not.toHaveProperty("thinking");
+	expect(bodies[1]).toMatchObject({ thinking: { type: "enabled" } });
 });
 
 it("streams a reply with the key and the conversation's session id, stamped `opencode-go`, which Usage counts", async () => {
