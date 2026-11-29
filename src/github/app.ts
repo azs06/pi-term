@@ -33,8 +33,8 @@ export type Installation = {
 	readonly repositorySelection: string;
 };
 
-/** A GitHub login: a user's or an organization's. */
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+/** A GitHub login: a user's or an organization's (a managed user's has a `_`). */
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
 /** The installations found are looked up again after this long, so one added on an organization is found. */
 const INSTALLATIONS_TTL_MS = 5 * 60_000;
 
@@ -134,10 +134,18 @@ export class GitHubApp {
 	async installations(): Promise<Installation[]> {
 		if (this.found !== undefined && this.now() - this.found.at < INSTALLATIONS_TTL_MS) return this.found.list;
 		this.finding ??= (this.config.accounts === undefined ? this.onlyInstallation() : this.namedInstallations(this.config.accounts))
-			.then((list) => {
-				this.found = { list, at: this.now() };
-				return list;
-			})
+			.then(
+				(list) => {
+					this.found = { list, at: this.now() };
+					return list;
+				},
+				(error) => {
+					// GitHub didn't answer the look again: the installations known go on working (a token for one that
+					// has gone fails to be made, which forgets them).
+					if (this.found === undefined) throw error;
+					return this.found.list;
+				},
+			)
 			.finally(() => {
 				this.finding = undefined;
 			});
@@ -244,9 +252,10 @@ export class GitHubApp {
 
 	/**
 	 * What the App reaches, for checking the setup: the user's own account and how many repos in all, then each
-	 * account it works through.
+	 * account it works through. `named`: the accounts the config names (absent when it names none, and the App's one
+	 * installation is used), and `missing`: those of them the App isn't installed on.
 	 */
-	async status(): Promise<Installation & { repositories: number; accounts: { account: string; repositorySelection: string; repositories: number }[] }> {
+	async status(): Promise<Installation & { repositories: number; accounts: { account: string; repositorySelection: string; repositories: number }[]; named?: string[]; missing?: string[] }> {
 		const list = await this.installations();
 		const accounts: { account: string; repositorySelection: string; repositories: number }[] = [];
 		for (const installation of list) {
@@ -255,7 +264,9 @@ export class GitHubApp {
 			const { total_count } = (await response.json()) as { total_count: number };
 			accounts.push({ account: installation.account, repositorySelection: installation.repositorySelection, repositories: total_count });
 		}
-		return { ...list[0], repositories: accounts.reduce((sum, account) => sum + account.repositories, 0), accounts };
+		const named = this.config.accounts;
+		const missing = named?.filter((account) => !list.some((installation) => installation.account.toLowerCase() === account));
+		return { ...list[0], repositories: accounts.reduce((sum, account) => sum + account.repositories, 0), accounts, ...(named && { named: [...named], missing }) };
 	}
 }
 

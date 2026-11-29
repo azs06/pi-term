@@ -99,15 +99,18 @@ GitHub access altogether (with no accounts named, PiTerm expects exactly one ins
    ```
 
    Your own account comes first because its installation also reads repos that belong to neither (someone else's
-   public repo). Check that `GET /github` still answers with your account before going on.
-2. **Open the App to other accounts:** the App's page → **Advanced** → **Make public**. ("Public" here means others can
-   install it; it shows no one your repos or your key.)
+   public repo). Before going on, check that `GET /github` answers with `"named"` listing every account you typed:
+   without `named` the secret isn't in effect (a name that isn't a GitHub login is left out), and the next step would
+   be unprotected. `"missing"` lists the organization for now, since the App isn't installed there yet.
+2. **Open the App to other accounts:** GitHub → **Settings** → **Developer settings** → **GitHub Apps** → **Edit** next
+   to the App → **Advanced** → under "Danger zone", **Make public**. ("Public" here means others can install it; it
+   shows no one your repos or your key. GitHub won't make it private again while it is installed on another account.)
 3. **Install it on the organization:** the App's page → **Install App** → **Install** next to the organization, and
    choose its repos. You need to be an owner of the organization; otherwise GitHub sends its owners a request to
    approve. Change the repos later under the organization's **Settings** → **GitHub Apps** → **Configure**.
 
 Within about five minutes the organization's repos appear in the app's repo picker, and `GET /github` lists each
-account with how many repos it reaches. Everything else works as for your own repos: pushes go through the same
+account with how many repos it reaches, with `"missing"` empty. Everything else works as for your own repos: pushes go through the same
 branch check, a repo with GitHub Actions asks for the same approval, and webhooks need nothing more (the App's one
 webhook covers every installation).
 

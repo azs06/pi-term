@@ -149,7 +149,7 @@ describe("GitHub App on the user's account and their organizations", () => {
 		expect(appAccounts("Me, Acme\nme")).toEqual(["me", "acme"]);
 		expect(appAccounts(" ")).toBeUndefined();
 		expect(appAccounts(undefined)).toBeUndefined();
-		expect(appAccounts("ok,../etc,-bad,a/b")).toEqual(["ok"]);
+		expect(appAccounts("ok,../etc,-bad,a/b,jo_acme")).toEqual(["ok", "jo_acme"]);
 		expect(accountOf("/repos/Acme/site/pulls?state=open")).toBe("acme");
 		expect(accountOf("/orgs/Acme/repos")).toBe("acme");
 		expect(accountOf("/repositories/42")).toBeUndefined();
@@ -193,7 +193,9 @@ describe("GitHub App on the user's account and their organizations", () => {
 
 	it("reports and lists every account's repos, the newest pushed first", async () => {
 		const { app } = await several(["me", "acme"]);
-		expect(await app.status()).toMatchObject({ account: "Me", repositories: 3, accounts: [{ account: "Me", repositories: 1 }, { account: "Acme", repositories: 2 }] });
+		expect(await app.status()).toMatchObject({ account: "Me", repositories: 3, accounts: [{ account: "Me", repositories: 1 }, { account: "Acme", repositories: 2 }], named: ["me", "acme"], missing: [] });
+		// The setup's check: an account named but not installed on shows, and with none named nothing says so.
+		expect(await (await several(["me", "typo"])).app.status()).toMatchObject({ named: ["me", "typo"], missing: ["typo"] });
 		expect((await listInstallationRepos(app)).repos.map((r) => r.repo).sort()).toEqual(["Acme/secret", "Acme/site", "Me/repo"]);
 	});
 
@@ -210,6 +212,35 @@ describe("GitHub App on the user's account and their organizations", () => {
 		expect((await suspended.app.installations()).map((i) => i.account)).toEqual(["Me"]);
 		const none = await several(["nobody"]);
 		await expect(none.app.installationToken()).rejects.toThrow(/not installed on nobody/);
+	});
+
+	it("goes on with the installations it knows when GitHub doesn't answer the next look", async () => {
+		const { pem, publicKey } = await testKey();
+		const github = fakeGitHub(publicKey, SEVERAL);
+		let now = Date.now();
+		let down = false;
+		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => (down && String(input instanceof Request ? input.url : input).endsWith("/installation") ? new Response("no", { status: 503 }) : github.fetcher(input, init))) as typeof fetch;
+		const app = new GitHubApp({ clientId: "Iv23test", privateKey: pem, accounts: ["me", "acme"] }, fetcher, () => now);
+		const before = await app.installationToken("acme");
+		down = true;
+		now += 6 * 60_000;
+		expect(await app.installationToken("acme")).toBe(before);
+		// Never known: the failure shows.
+		const fresh = new GitHubApp({ clientId: "Iv23test", privateKey: pem, accounts: ["me", "acme"] }, fetcher, () => now);
+		await expect(fresh.installationToken("acme")).rejects.toThrow(/HTTP 503/);
+	});
+
+	it("lends a runner's git traffic the token of the repo's own account", async () => {
+		const { app, github } = await several(["me", "acme"]);
+		type Runner = { githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token?: string }> };
+		const stub = env.AGENT.get(env.AGENT.idFromName("github-org-token"));
+		const token = await mintRunnerToken(stub);
+		await runInDurableObject(stub, (instance) => void ((instance as unknown as { github: GitHubApp }).github = app));
+		const lent = async (account?: string) => github.tokenOf.get((await (stub as unknown as Runner).githubToken("mac", token, undefined, account)).token ?? "");
+		expect(await lent("Acme")).toBe(8);
+		expect(await lent("me")).toBe(7);
+		expect(await lent("stranger")).toBe(7);
+		expect(await lent()).toBe(7);
 	});
 
 	it("with no accounts named, refuses an App installed on more than one account, as before", async () => {
