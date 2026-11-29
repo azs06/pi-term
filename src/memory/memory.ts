@@ -32,6 +32,8 @@ export type MemoryOptions = {
 	readonly stallMs: number;
 	readonly compactor: ModelRef;
 	readonly compactorReasoning?: ThinkingLevel;
+	/** The session id each compactor call carries, for a provider that takes none without one (OpenCode Go). */
+	readonly compactorSessionId?: string;
 	/** Reasoning for one more try when a line is still over `node` after `tries` (none: keep the shortest). */
 	readonly lastTryReasoning?: ThinkingLevel;
 	/** The integration a tool is from, by its name: its results are logged as a count, not kept (src/memory/log.ts). */
@@ -347,6 +349,7 @@ export class Memory {
 			const last = tries.length === most;
 			const reply = await this.models().completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
 				reasoning: last ? lastTryReasoning : this.options.compactorReasoning,
+				sessionId: this.options.compactorSessionId,
 			});
 			if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? reply.stopReason);
 			this.addSpend(reply);

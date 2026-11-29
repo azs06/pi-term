@@ -239,8 +239,8 @@ export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepse
 export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
 /**
  * The same Flash through an OpenCode Go subscription (OPENCODE_API_KEY), tried before DeepSeek's own key when set: its
- * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key: Go takes only requests that carry
- * a conversation's session id, which a summary has none of, and its Flash can't turn reasoning off.
+ * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key while there is one (its Flash can
+ * turn reasoning off, Go's can't), and uses this one without it (compactorFrom).
  */
 export const GO_FALLBACK_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
@@ -256,18 +256,35 @@ export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /**
- * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
- * no reasoning). A model the registry can't serve (a typo, or Claude without ANTHROPIC_API_KEY) keeps the default:
- * the compactor would retry it forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts
- * from <chat> into its lines about twice as often as Flash; see docs/compactor-eval.md.
+ * The start of the session id the compactor's calls carry on OpenCode Go, which refuses a request without one. A
+ * summary belongs to no conversation, so each agent's compactor calls share one id: this, then the agent's object id
+ * (AgentDO adds it), so agents' calls don't all land on one session.
  */
-export function compactorFrom(env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REASONING">, models: Pick<Models, "getModel">): Pick<MemoryOptions, "compactor" | "compactorReasoning"> {
+export const COMPACTOR_SESSION_ID = "pi-term-memory";
+
+/**
+ * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
+ * no reasoning). Without DEEPSEEK_API_KEY the default is the same Flash on OpenCode Go when OPENCODE_API_KEY is set
+ * (GO_FALLBACK_MODEL): it can't turn reasoning off, so it thinks as DeepSeek's API does by default, but it summarizes,
+ * where DeepSeek's own would fail every line and each turn would wait out memory's settle timeout. A model the
+ * Worker can't serve (a typo, Claude without ANTHROPIC_API_KEY, DeepSeek without DEEPSEEK_API_KEY) keeps the default:
+ * the compactor would retry it forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts from <chat> into its lines
+ * about twice as often as Flash; see docs/compactor-eval.md.
+ */
+export function compactorFrom(
+	env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REASONING" | "DEEPSEEK_API_KEY">,
+	models: Pick<Models, "getModel">,
+): Pick<MemoryOptions, "compactor" | "compactorReasoning" | "compactorSessionId"> {
 	let { compactor, compactorReasoning } = DEFAULT_MEMORY_OPTIONS;
+	// DeepSeek's provider is registered with or without its key (createAgentDeps), so the registry alone can't tell.
+	const deepseekKey = Boolean(env.DEEPSEEK_API_KEY?.trim());
+	const usable = (ref: ModelRef) => models.getModel(ref.provider, ref.modelId) !== undefined && (ref.provider !== "deepseek" || deepseekKey);
+	if (!deepseekKey && usable(GO_FALLBACK_MODEL)) compactor = GO_FALLBACK_MODEL;
 	const wanted = env.COMPACTOR_MODEL?.trim();
 	if (wanted) {
 		const slash = wanted.indexOf("/");
 		const ref = { provider: wanted.slice(0, slash), modelId: wanted.slice(slash + 1) };
-		if (slash > 0 && models.getModel(ref.provider, ref.modelId) !== undefined) compactor = ref;
+		if (slash > 0 && usable(ref)) compactor = ref;
 		else console.error(`COMPACTOR_MODEL ${wanted} is not a model this Worker can use; memory is summarized by ${compactor.provider}/${compactor.modelId}`);
 	}
 	const level = env.COMPACTOR_REASONING?.trim();
@@ -276,7 +293,7 @@ export function compactorFrom(env: Pick<Env, "COMPACTOR_MODEL" | "COMPACTOR_REAS
 		else if ((THINKING_LEVELS as readonly string[]).includes(level)) compactorReasoning = level as ThinkingLevel;
 		else console.error(`COMPACTOR_REASONING ${level} is not off or one of ${THINKING_LEVELS.join(", ")}; using ${compactorReasoning ?? "off"}`);
 	}
-	return { compactor, compactorReasoning };
+	return { compactor, compactorReasoning, compactorSessionId: compactor.provider === "opencode-go" ? COMPACTOR_SESSION_ID : undefined };
 }
 
 /** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */
@@ -819,8 +836,10 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
 	// Open models through the user's OpenCode Go subscription (Worker secret), out of its allowance; pi-ai sends each
 	// conversation's session id in the header Go asks for, and PiTerm names itself as the client beside it.
-	if (env.OPENCODE_API_KEY) models.setProvider(opencodeGoClientProvider());
-	const flash = env.OPENCODE_API_KEY ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
+	// A blank secret is no key: Go would be tried with an empty bearer token.
+	const go = Boolean(env.OPENCODE_API_KEY?.trim());
+	if (go) models.setProvider(opencodeGoClientProvider());
+	const flash = go ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
 	return {
 		models,
 		model: DEFAULT_MODEL,
@@ -1806,7 +1825,9 @@ export class AgentDO extends DurableObject<Env> {
 				context,
 			);
 			this.root = await this.harness.root(context, { agent: { model } });
-			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
+			// One compactor session per agent (COMPACTOR_SESSION_ID).
+			const compactorSessionId = memoryOptions?.compactorSessionId === undefined ? undefined : `${memoryOptions.compactorSessionId}-${ctx.id.toString()}`;
+			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);
