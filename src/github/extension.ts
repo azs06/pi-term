@@ -1,6 +1,6 @@
 import { type ConversationId, defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import type { GitHubApp } from "./app.ts";
+import { accountOf, type GitHubApp } from "./app.ts";
 
 /**
  * The agent's GitHub tools. Git itself runs on the machine, through the Worker (git-proxy.ts); these run in the
@@ -195,7 +195,8 @@ export function githubExtension(
 				const next = new URL(location, `${API_ORIGIN}${args.path}`);
 				// A renamed repo moves within the API, which still needs the token; logs and archives move to short-lived
 				// storage links, which must not receive it.
-				if (next.origin === API_ORIGIN) response = await app.api(`${next.pathname}${next.search}`, { signal: context.abortSignal });
+				// (As the account the path asked for: a renamed repo's new path, `/repositories/<id>`, names none.)
+				if (next.origin === API_ORIGIN) response = await app.api(`${next.pathname}${next.search}`, { signal: context.abortSignal, account: accountOf(next.pathname) ?? accountOf(args.path) });
 				else if (next.protocol === "https:") response = await fetch(next, { signal: context.abortSignal });
 				else return error(`GitHub redirected to a non-https URL: ${next.origin}`);
 			}

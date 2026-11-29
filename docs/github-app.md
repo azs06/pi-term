@@ -16,6 +16,8 @@ It does this as a **GitHub App** that you create and install on your account, no
   token stops working within the hour, and there is nothing to renew.
 - **You choose the repos, and can change them any time,** from the App's installation page. "All repositories" also
   covers repos you create later.
+- **Your organizations' repos too,** once you name the accounts to use; see
+  [Repos in an organization](#repos-in-an-organization).
 - **It hears about its own work.** The App's webhook tells PiTerm when CI fails on the agent's branch, or when you
   review or merge its pull request; see [Webhooks](#webhooks).
 
@@ -80,6 +82,39 @@ values):
 ```sh
 npx wrangler secret list
 ```
+
+## Repos in an organization
+
+The App can also work on repos of organizations you belong to. An App that an organization can install is one that
+**anyone** on GitHub can install, so PiTerm uses only the accounts you name, and never looks at any other
+installation: no token is made for it, and its webhook deliveries are dropped.
+
+Do the steps in this order. Opening the App to other accounts before naming yours would let a stranger's install stop
+GitHub access altogether (with no accounts named, PiTerm expects exactly one installation).
+
+1. **Name the accounts**, your own first, then each organization, separated by commas:
+
+   ```sh
+   npx wrangler secret put GITHUB_APP_ACCOUNTS     # e.g. your-username,your-org
+   ```
+
+   Your own account comes first because its installation also reads repos that belong to neither (someone else's
+   public repo). Check that `GET /github` still answers with your account before going on.
+2. **Open the App to other accounts:** the App's page → **Advanced** → **Make public**. ("Public" here means others can
+   install it; it shows no one your repos or your key.)
+3. **Install it on the organization:** the App's page → **Install App** → **Install** next to the organization, and
+   choose its repos. You need to be an owner of the organization; otherwise GitHub sends its owners a request to
+   approve. Change the repos later under the organization's **Settings** → **GitHub Apps** → **Configure**.
+
+Within about five minutes the organization's repos appear in the app's repo picker, and `GET /github` lists each
+account with how many repos it reaches. Everything else works as for your own repos: pushes go through the same
+branch check, a repo with GitHub Actions asks for the same approval, and webhooks need nothing more (the App's one
+webhook covers every installation).
+
+To stop using an organization, uninstall the App there, or take its name out of `GITHUB_APP_ACCOUNTS`.
+
+One limit: a search through the API (`github_api` with a `/search/…` path) names no account, so it runs as your own
+account's installation and finds no private repo of an organization. Reading a repo by its path works for both.
 
 ## Replacing or revoking access
 

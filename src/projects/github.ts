@@ -16,26 +16,33 @@ export class GitHubFailed extends Error {}
 
 type RepoItem = { full_name?: unknown; private?: unknown; description?: unknown; pushed_at?: unknown; default_branch?: unknown; archived?: unknown };
 
-/** The repos the App is installed on, most recently pushed first; `truncated` when there were more than MAX_PAGES pages. */
-export async function listInstallationRepos(app: Pick<GitHubApp, "api">): Promise<{ repos: InstallationRepo[]; truncated: boolean }> {
+/**
+ * The repos the App is installed on, in every account it works through, most recently pushed first; `truncated` when
+ * an account had more than MAX_PAGES pages.
+ */
+export async function listInstallationRepos(app: Pick<GitHubApp, "api"> & Partial<Pick<GitHubApp, "installations">>): Promise<{ repos: InstallationRepo[]; truncated: boolean }> {
 	const repos: InstallationRepo[] = [];
 	let truncated = false;
-	for (let page = 1; page <= MAX_PAGES; page++) {
-		const response = await app.api(`/installation/repositories?per_page=100&page=${page}`);
-		if (!response.ok) throw new GitHubFailed(`GitHub answered HTTP ${response.status} listing the App's repos.`);
-		const items = (((await response.json()) as { repositories?: RepoItem[] }).repositories ?? []).filter((item) => typeof item.full_name === "string");
-		for (const item of items) {
-			repos.push({
-				repo: item.full_name as string,
-				private: item.private === true,
-				description: typeof item.description === "string" ? item.description : null,
-				pushedAt: typeof item.pushed_at === "string" ? item.pushed_at : null,
-				defaultBranch: typeof item.default_branch === "string" ? item.default_branch : "main",
-				archived: item.archived === true,
-			});
+	// `/installation/repositories` names no account: each installation is asked by its own.
+	const accounts: (string | undefined)[] = app.installations === undefined ? [undefined] : (await app.installations()).map((installation) => installation.account);
+	for (const account of accounts) {
+		for (let page = 1; page <= MAX_PAGES; page++) {
+			const response = await app.api(`/installation/repositories?per_page=100&page=${page}`, account === undefined ? {} : { account });
+			if (!response.ok) throw new GitHubFailed(`GitHub answered HTTP ${response.status} listing the App's repos.`);
+			const items = (((await response.json()) as { repositories?: RepoItem[] }).repositories ?? []).filter((item) => typeof item.full_name === "string");
+			for (const item of items) {
+				repos.push({
+					repo: item.full_name as string,
+					private: item.private === true,
+					description: typeof item.description === "string" ? item.description : null,
+					pushedAt: typeof item.pushed_at === "string" ? item.pushed_at : null,
+					defaultBranch: typeof item.default_branch === "string" ? item.default_branch : "main",
+					archived: item.archived === true,
+				});
+			}
+			if (items.length < 100) break;
+			if (page === MAX_PAGES) truncated = true;
 		}
-		if (items.length < 100) break;
-		if (page === MAX_PAGES) truncated = true;
 	}
 	repos.sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""));
 	return { repos, truncated };

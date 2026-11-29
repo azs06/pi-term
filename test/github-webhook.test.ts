@@ -107,7 +107,7 @@ describe("which deliveries become cards", () => {
 });
 
 describe("the webhook route", () => {
-	async function deliver(event: string, payload: unknown, init: { secret?: string; signature?: string; method?: string; form?: boolean; ours?: (repo: string, branch: string) => Promise<boolean> } = {}) {
+	async function deliver(event: string, payload: unknown, init: { secret?: string; signature?: string; method?: string; form?: boolean; ours?: (repo: string, branch: string) => Promise<boolean>; accounts?: string[] } = {}) {
 		const json = JSON.stringify(payload);
 		const body = init.form ? new URLSearchParams({ payload: json }).toString() : json;
 		const posted: { notice: GitHubNotice; id: string }[] = [];
@@ -121,7 +121,7 @@ describe("the webhook route", () => {
 			},
 			body: init.method === "GET" ? undefined : body,
 		});
-		const response = await handleWebhook(request, "secret" in init ? init.secret : SECRET, async (notice, id) => void posted.push({ notice, id }), init.ours ?? (async (_repo, branch) => branch.startsWith("pi/")));
+		const response = await handleWebhook(request, "secret" in init ? init.secret : SECRET, async (notice, id) => void posted.push({ notice, id }), init.ours ?? (async (_repo, branch) => branch.startsWith("pi/")), init.accounts);
 		return { status: response.status, posted };
 	}
 
@@ -143,6 +143,19 @@ describe("the webhook route", () => {
 		expect(await deliver("ping", { zen: "hi" })).toEqual({ status: 200, posted: [] });
 		expect(await deliver("workflow_run", workflowRun("failure", "main"))).toEqual({ status: 202, posted: [] });
 		expect(await deliver("issues", { action: "opened", repository })).toEqual({ status: 202, posted: [] });
+	});
+
+	it("drops news about a repo of an account that isn't the user's: a stranger who installed the App", async () => {
+		const theirs = { ...workflowRun("failure"), repository: { full_name: "Stranger/app" } };
+		const asked: string[] = [];
+		const ours = async (repo: string) => (asked.push(repo), true);
+		// Signed with the same secret (GitHub signs every installation's deliveries with it), on a branch named like the agent's.
+		expect(await deliver("workflow_run", theirs, { accounts: ["me", "acme"], ours })).toEqual({ status: 202, posted: [] });
+		expect(asked).toEqual([]);
+		expect((await deliver("workflow_run", workflowRun("failure"), { accounts: ["me", "acme"] })).posted).toHaveLength(1);
+		expect((await deliver("workflow_run", { ...workflowRun("failure"), repository: { full_name: "Acme/site" } }, { accounts: ["me", "acme"] })).posted).toHaveLength(1);
+		// With no accounts named the App has one installation, the user's: everything signed is theirs.
+		expect((await deliver("workflow_run", theirs)).posted).toHaveLength(1);
 	});
 
 	it("takes the agent's branches of any name, as the AgentDO tells them, and nothing about other branches", async () => {

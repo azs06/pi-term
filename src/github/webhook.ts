@@ -209,13 +209,15 @@ const text = (body: string, status: number) => new Response(`${body}\n`, { statu
 /**
  * Answer one delivery: check its signature, and hand news about a branch `ours` says is the agent's to `deliver` with
  * the delivery's id (the same on a redelivery, so a card is never posted twice). Anything else gets a 2xx too, since
- * GitHub marks other answers failed.
+ * GitHub marks other answers failed. `accounts` (lowercase): the only accounts whose repos are news. An App that
+ * organizations can install is one anybody can, and GitHub signs a stranger's deliveries with the same secret.
  */
 export async function handleWebhook(
 	request: Request,
 	secret: string | undefined,
 	deliver: (notice: GitHubNotice, deliveryId: string) => Promise<void>,
 	ours: (repo: string, branch: string) => Promise<boolean>,
+	accounts?: readonly string[],
 ): Promise<Response> {
 	if (request.method !== "POST") return text("PiTerm: GitHub webhooks are POSTed", 405);
 	if (!secret) return text("PiTerm: the webhook secret is not set (docs/github-app.md)", 503);
@@ -237,7 +239,9 @@ export async function handleWebhook(
 	}
 	// Every branch first, so only news is checked against the agent's branches (which the AgentDO holds).
 	const notice = describe(event, payload);
-	if (notice === undefined || !deliveryId || !(await ours(notice.repo, notice.branch))) return text("ignored", 202);
+	if (notice === undefined || !deliveryId) return text("ignored", 202);
+	if (accounts !== undefined && !accounts.includes(notice.repo.split("/")[0].toLowerCase())) return text("ignored", 202);
+	if (!(await ours(notice.repo, notice.branch))) return text("ignored", 202);
 	await deliver(notice, deliveryId);
 	return text("posted", 200);
 }

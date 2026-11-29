@@ -2,7 +2,7 @@ import { type AgentChange, type ConversationId, defineExtension, defineTool, typ
 import type { Context } from "@earendil-works/chord";
 import { Type } from "typebox";
 import { stopReasonOf } from "../advisor/extension.ts";
-import type { GitHubApp } from "../github/app.ts";
+import { accountOf, type GitHubApp } from "../github/app.ts";
 import { framed, readWindow } from "../github/extension.ts";
 import { runChild } from "../helpers/extension.ts";
 import { cutDiff, encodedPath, FOCUS_CHARS, repoPath, reviewBrief, type ReviewTarget } from "./brief.ts";
@@ -109,7 +109,9 @@ async function get(app: GitHubApp, path: string, accept: string | undefined, sig
 		if (location === null) break;
 		const next = new URL(location, `${API}${path}`);
 		if (next.origin !== API) break;
-		response = await app.api(`${next.pathname}${next.search}`, { signal, ...(accept === undefined ? {} : { accept }) });
+		// As the account the path asked for: a renamed repo's new path (`/repositories/<id>`) names none.
+		const account = accountOf(next.pathname) ?? accountOf(path);
+		response = await app.api(`${next.pathname}${next.search}`, { signal, ...(accept === undefined ? {} : { accept }), ...(account === undefined ? {} : { account }) });
 	}
 	return response;
 }
