@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { cleanupSessionResources, type Models, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
+import { cleanupSessionResources, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
@@ -63,8 +63,8 @@ import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, 
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
-import { photoInput } from "./photos.ts";
-import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
+import { type Photo, photoInput, validPhotos } from "./photos.ts";
+import { ATTACHED_LINE, attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { branchChanges, branchDiff, type ChangeScope, repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
@@ -246,6 +246,8 @@ export const GO_FALLBACK_MODEL: ModelRef = { provider: "opencode-go", modelId: "
 
 /** Scheduled jobs run on a small model with the Worker's own key, so they run while the Mac sleeps; never a relayed one. */
 export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
+/** KV `<prefix><requestId>` → the session a start's photos went into: that request sent again sends none (startSession). */
+const SESSION_PHOTOS_SENT_PREFIX = "session-photos-sent:";
 
 /**
  * The advisor's model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for a second
@@ -955,6 +957,11 @@ export class AgentDO extends DurableObject<Env> {
 	private agentWrites: Promise<unknown> = Promise.resolve();
 	/** Starts of coding sessions, one at a time: a branch (or a requestId) is looked up, then taken, with no other in between. */
 	private sessionWrites: Promise<unknown> = Promise.resolve();
+	/**
+	 * The starts with photos going on now, by requestId: the same request sent again meanwhile (its answer slow, not
+	 * lost) waits for the first, so its photos are made ready once.
+	 */
+	private photoStarts = new Map<string, Promise<{ session: SessionRecord; resumed: boolean }>>();
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
 	private threads!: ThreadWatchers;
 	/** What a temporary chat's agent is told (src/conversations/temp.ts); a kept one loses it. */
@@ -1115,12 +1122,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.onMentions = (mention) => this.handMentions(mention);
-		this.clients.prepareInput = async (text, photos, conversation) =>
-			photoInput(text, photos, {
-				models: this.registry!,
-				model: (await conversation.agent(context)).model as ModelRef,
-				describer: env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined,
-			});
+		this.clients.prepareInput = async (text, photos, conversation) => this.photoContent(text, photos, (await conversation.agent(context)).model as ModelRef);
 		this.clients.takeNotices = () => {
 			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
 			if (notices.length > 0) ctx.storage.kv.delete("forget-notices");
@@ -4791,6 +4793,7 @@ export class AgentDO extends DurableObject<Env> {
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
 					{ prefix: "session-request:", conversationOf: (id) => (typeof id === "number" ? id : undefined) },
+					{ prefix: SESSION_PHOTOS_SENT_PREFIX, conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 					// A background helper reporting into a purged thread.
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
@@ -6141,9 +6144,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
-	 * `task` (its first message), `branch` (else a new `pi/<title>`), `model`, `thinkingLevel`. A branch a live session
-	 * has already resumes that session, with the task sent into it (`told`: from a run a scout's words started, `untrusted`).
-	 * Throws with what was wrong.
+	 * `task` (its first message), `images` (photos sent with it, as a chat message's: src/photos.ts), `branch` (else a new
+	 * `pi/<title>`), `model`, `thinkingLevel`. A branch a live session has already resumes that session, with the task
+	 * sent into it (`told`: from a run a scout's words started, `untrusted`). Throws with what was wrong.
 	 */
 	private async startSession(project: Project, body: Record<string, unknown>, told = false): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
@@ -6155,6 +6158,8 @@ export class AgentDO extends DurableObject<Env> {
 			return value.trim() === "" ? undefined : value.trim();
 		};
 		const task = text(body.task, "task", 60_000);
+		// Checked before anything is made: a start refused for its photos leaves no empty session behind.
+		const photos = validPhotos(body.images);
 		const branch = text(body.branch, "branch", 120);
 		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name PiTerm can use.`);
 		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
@@ -6163,16 +6168,66 @@ export class AgentDO extends DurableObject<Env> {
 		if (model !== undefined && (typeof model !== "object" || model === null || Array.isArray(model) || typeof model.provider !== "string" || model.provider === "" || typeof model.modelId !== "string" || model.modelId === "")) {
 			throw new Error("model must be {provider, modelId}, both text.");
 		}
-		// No title: the task's first line of words (a task Main wrote may open with "# Fix login" or "**Goal:**").
-		const title = text(body.title, "title", 120) ?? (task === undefined ? undefined : (plainText(task).split("\n").find((line) => line.trim()) ?? "").slice(0, 60).trim() || undefined);
+		// No title: the task's first line of words (a task Main wrote may open with "# Fix login" or "**Goal:**"), never a
+		// line the app wrote naming an attached file: a task of files alone is untitled, on a branch named as one is.
+		const title = text(body.title, "title", 120) ?? (task === undefined ? undefined : (plainText(task).split("\n").find((line) => line.trim() && !ATTACHED_LINE.test(line)) ?? "").slice(0, 60).trim() || undefined);
 		// A client's own requestId makes a retried POST start one session and send the task once.
 		const requestId = typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
-		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: model === undefined ? undefined : { provider: model.provider as string, modelId: model.modelId as string }, thinkingLevel: body.thinkingLevel as string | undefined }));
-		this.sessionWrites = made.catch(() => {});
-		const { session, resumed } = await made;
-		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`, told);
+		const picked = model === undefined ? undefined : { provider: model.provider as string, modelId: model.modelId as string };
+		// One at a time (takeSession).
+		const take = () => {
+			const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: picked, thinkingLevel: body.thinkingLevel as string | undefined }));
+			this.sessionWrites = made.catch(() => {});
+			return made;
+		};
+		const taskId = `session-task:${requestId}`;
+		if (photos.length === 0) {
+			const { session, resumed } = await take();
+			if (task !== undefined) await this.sendToSession(session, task, taskId, told);
+			return this.started(session, resumed);
+		}
+		// With photos (alone they are a task too: what they show is the work, as a chat takes a message of photos alone).
+		// A model that can't see them has them described first, which takes a while and is paid for, so:
+		// - a new session's are made ready before it exists, for the model it will start on: once it is listed, a
+		//   message sent into it from the app must not get in before its task;
+		// - a request sent again makes them ready no second time: it waits for the first while that is going, and sends
+		//   nothing once the first has (the harness would drop the second input, but only after the describing).
+		const kv = this.ctx.storage.kv;
+		const sentKey = `${SESSION_PHOTOS_SENT_PREFIX}${requestId}`;
+		let going = this.photoStarts.get(requestId);
+		if (going === undefined) {
+			going = (async () => {
+				if (kv.get(sentKey) !== undefined) return take();
+				const fresh = kv.get(`session-request:${requestId}`) === undefined && (branch === undefined || this.sessions.byBranch(repo, branch) === undefined);
+				const ready = fresh ? await this.photoContent(task ?? "", photos, picked ?? ((await this.root.agent(context)).model as ModelRef | undefined)) : undefined;
+				const taken = await take();
+				await this.sendToSession(taken.session, task ?? "", taskId, told, photos, ready);
+				kv.put(sentKey, taken.session.conversationId);
+				return taken;
+			})();
+			this.photoStarts.set(requestId, going);
+			void going.then(
+				() => this.photoStarts.delete(requestId),
+				() => this.photoStarts.delete(requestId),
+			);
+		}
+		const { session, resumed } = await going;
+		return this.started(session, resumed);
+	}
+
+	/** startSession's answer: the session, its conversation as the lists have it, and whether it was there already. */
+	private async started(session: SessionRecord, resumed: boolean): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		const row = this.conversations.live(session.conversationId);
 		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
+	}
+
+	/**
+	 * A message's content with its photos, for the `model` that will answer it (src/photos.ts photoInput): one that can't
+	 * see images gets each described first, by the jobs' model when there is one. No model known: sent as they are.
+	 */
+	private photoContent(text: string, photos: readonly Photo[], model: ModelRef | undefined): Promise<string | (TextContent | ImageContent)[]> {
+		if (model === undefined) return Promise.resolve([{ type: "text", text }, ...photos.map((p) => ({ type: "image" as const, data: p.data, mimeType: p.mimeType }))]);
+		return photoInput(text, photos, { models: this.registry!, model, describer: this.env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined });
 	}
 
 	/**
@@ -6219,12 +6274,15 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its
 	 * run. `told`: Main sent it from a run a scout's words started, so the session's run it starts asks for everything
-	 * outward too (`scoutToldInputKey`), its pushes to GitHub and pull request included.
+	 * outward too (`scoutToldInputKey`), its pushes to GitHub and pull request included. `photos` go with it as a chat
+	 * message's do (described first for a session's model that can't see them), unless `ready` is that content made
+	 * already (startSession, before a new session existed).
 	 */
-	private async sendToSession(session: SessionRecord, content: string, requestId: string, told = false): Promise<void> {
+	private async sendToSession(session: SessionRecord, text: string, requestId: string, told = false, photos: readonly Photo[] = [], ready?: string | (TextContent | ImageContent)[]): Promise<void> {
 		const id = session.conversationId as unknown as ConversationId;
 		const conversation = await this.harness.conversation(id, context);
 		if (conversation === undefined) throw new Error(`session ${session.conversationId} is gone`);
+		const content = ready ?? (photos.length > 0 ? await this.clients.prepareInput(text, photos, conversation) : text);
 		if (told) this.ctx.storage.kv.put(scoutToldInputKey(requestId), session.conversationId);
 		await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
 		await this.submitted(id);

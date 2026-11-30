@@ -21,13 +21,13 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject, showTab } from "../../store/route.ts";
 import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
-import { MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SEND_ICON, VIEW_ICON } from "../common/icons.ts";
+import { CLOSE_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SEND_ICON, VIEW_ICON } from "../common/icons.ts";
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
@@ -282,13 +282,15 @@ function OpenButton({ project }: { project: Project | undefined }) {
 function NewSessionButton({ project }: { project: Project }) {
 	const wide = useMediaQuery(MEDIA.wide);
 	const starting = useLocal((s) => Boolean(s.starting[project.id]));
+	// The task's files still going up: it waits for them, as the box's arrow does.
+	const attaching = useLocal((s) => Boolean(s.sessionAttaching[project.id]));
 	const start = async () => {
 		const why = await startSession(project, local.getState().sessionDrafts[project.id] ?? "");
 		// Off the page, startSession said it already.
 		if (why && location.hash === projectHash(project.id)) toast("error", `The session didn't start: ${why}`);
 	};
 	return (
-		<button type="button" id="project-open" className="primary project-open-button" hidden={!wide} title={`Start a coding session in ${project.name}`} aria-label={starting ? "Starting the session…" : `New coding session in ${project.name}`} disabled={starting} aria-busy={starting || undefined} onClick={() => void start()}>
+		<button type="button" id="project-open" className="primary project-open-button" hidden={!wide} title={`Start a coding session in ${project.name}`} aria-label={starting ? "Starting the session…" : `New coding session in ${project.name}`} disabled={starting || attaching} aria-busy={starting || undefined} onClick={() => void start()}>
 			{starting ? "Starting…" : "New session"}
 		</button>
 	);
@@ -409,6 +411,9 @@ function SessionModel({ project }: { project: Project }) {
 const SESSIONS_SHOWN = 8;
 const SESSIONS_SHOWN_PHONE = 5;
 
+/** No files added to a task: one list, so the card isn't drawn again for a new empty one. */
+const NO_FILES: readonly SessionFile[] = [];
+
 /** Whether a session's work is done with: its PR merged or closed. */
 const settled = (session: Session) => session.prState === "merged" || session.prState === "closed";
 
@@ -417,7 +422,7 @@ const orderSessions = (sessions: readonly Session[]) => [...sessions.filter((eac
 
 /**
  * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
- * line, and an empty task is allowed), then a row each to its chat, on one line where there is room: its title, its PR
+ * line, and an empty task is allowed; + adds files to it, shown over it until it starts), then a row each to its chat, on one line where there is room: its title, its PR
  * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
  * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
  * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
@@ -428,9 +433,15 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	const now = useNow();
 	const draft = useLocal((s) => s.sessionDrafts[id] ?? "");
 	const starting = useLocal((s) => Boolean(s.starting[id]));
+	const files = useLocal((s) => s.sessionFiles[id]) ?? NO_FILES;
+	const attaching = useLocal((s) => Boolean(s.sessionAttaching[id]));
+	const picker = useRef<HTMLInputElement>(null);
 	const [error, setError] = useState<string | undefined>(undefined);
 	const [all, setAll] = useState(false);
-	const limit = useMediaQuery(MEDIA.twoPanes) ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	// As narrow as the stylesheet gives the task the box's first line (max-width: 719px): + then comes after it.
+	const narrow = !twoPanes;
 	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
 	const { data: git } = useQuery(gitQuery);
 	const { repo: clone, ghProject } = lastGitFor(project, git);
@@ -442,10 +453,43 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 		setError(undefined);
 		setError(await startSession(project, draft));
 	};
+	const addButton = (
+		<button type="button" className="round add session-add" aria-label={attaching ? "Adding the files…" : `Add files to the task`} title={attaching ? "Adding…" : "Add photos or files"} disabled={starting || attaching} aria-busy={attaching || undefined} onClick={() => picker.current?.click()}>
+			<Icon path={PLUS_ICON} size={20} />
+		</button>
+	);
 	return (
 		<>
 			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
 			<div className="session-new">
+				{/* The files going with the task (the composer's tray): a picture as it looks, any other file by its name. */}
+				<div className="tray session-tray" hidden={files.length === 0}>
+					{files.map((item) => (
+						<figure key={item.key} className={item.photo ? undefined : "file-chip"}>
+							{item.photo ? <img src={item.photo.url} alt={item.name} title={item.name} /> : <span>{`${item.name} · ${sizeLabel(item.file?.size ?? 0)}`}</span>}
+							<button type="button" title="Remove" aria-label={`Remove ${item.name}`} disabled={starting} onClick={() => dropSessionFile(id, item.key)}>
+								<Icon path={CLOSE_ICON} size={12} />
+							</button>
+						</figure>
+					))}
+				</div>
+				<input
+					type="file"
+					className="attach-input"
+					multiple
+					hidden
+					ref={picker}
+					onChange={(event) => {
+						// Taken, and the input emptied so the same file can be picked again.
+						const chosen = [...(event.currentTarget.files ?? [])];
+						event.currentTarget.value = "";
+						if (error) setError(undefined);
+						void addSessionFiles(id, chosen);
+					}}
+				/>
+				{/* In the order they are seen, so Tab goes that way too: before the task on a wide screen; on a narrow one, where the
+				    task has the box's first line, after it, with the model and Start. */}
+				{!narrow && addButton}
 				<textarea
 					className="session-task"
 					rows={1}
@@ -463,16 +507,18 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 					onKeyDown={(event) => {
 						// As the chat's composer: on a computer Enter starts and Shift+Enter is a new line; on a phone (no Shift) Enter is
 						// a new line and the arrow starts. Never while a word is composed (Safari's confirming Enter has keyCode 229 and
-						// isComposing false), and never an empty task by Enter: a stray key would make a branch and a chat.
+						// isComposing false), and never an empty task by Enter: a stray key would make a branch and a chat (files alone
+					// are a task).
 						if (event.key !== "Enter" || event.shiftKey || phone) return;
 						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 						event.preventDefault();
-						if (!starting && draft.trim() !== "") void start();
+						if (!starting && !attaching && (draft.trim() !== "" || files.length > 0)) void start();
 					}}
 				/>
+				{narrow && addButton}
 				<SessionModel project={project} />
 				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
-				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : "Start a session"} disabled={starting} aria-busy={starting || undefined} onClick={() => void start()}>
+				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : attaching ? "Adding the files…" : "Start a session"} disabled={starting || attaching} aria-busy={starting || undefined} onClick={() => void start()}>
 					<Icon path={SEND_ICON} size={20} />
 				</button>
 			</div>

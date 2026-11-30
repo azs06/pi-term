@@ -1004,15 +1004,58 @@ export function sessionModelOptions(choices, main, name) {
 
 /**
  * The body of POST /projects/:id/sessions: the task, the requestId that makes a retry start one session, and the model
- * only when one was picked (sessionModel).
+ * only when one was picked (sessionModel), and the photos going with the task, when there are any.
  * @param {string} task
  * @param {string} requestId
  * @param {string} model `provider/modelId`, or "" for Main's
+ * @param {{ data: string, mimeType: string }[]} [photos]
  */
-export function sessionStartBody(task, requestId, model) {
-	if (!model) return { task, requestId };
+export function sessionStartBody(task, requestId, model, photos = []) {
+	const images = photos.length > 0 ? { images: photos.map(({ data, mimeType }) => ({ data, mimeType })) } : {};
+	if (!model) return { task, requestId, ...images };
 	const at = model.indexOf("/");
-	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) } };
+	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) }, ...images };
+}
+
+/** The most characters a session's task may have (the server's limit: src/agent-do.ts startSession). */
+export const SESSION_TASK_MAX = 60_000;
+
+/**
+ * Why a New session's task can't be sent as it is, if it can't: longer than the server takes once the lines naming
+ * its attached files are added (said before the POST, which would refuse it only after everything was uploaded).
+ * @param {string} text the task as sent: what was typed, then a line for each attached file
+ * @param {number} files how many files are attached
+ */
+export function sessionTaskTooLong(text, files) {
+	const over = text.length - SESSION_TASK_MAX;
+	if (over <= 0) return undefined;
+	const limit = SESSION_TASK_MAX.toLocaleString("en-US");
+	return files > 0 ? `the task is ${over.toLocaleString("en-US")} characters over the ${limit} it may have with its ${files === 1 ? "file" : "files"} named: shorten it, or attach fewer.` : `the task is ${over.toLocaleString("en-US")} characters over the ${limit} it may have.`;
+}
+
+/** A string's 53-bit hash (cyrb53), as text: every character counts, so two photos differ unless they are the same. */
+function hashText(text) {
+	let a = 0xdeadbeef;
+	let b = 0x41c6ce57;
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		a = Math.imul(a ^ code, 2654435761);
+		b = Math.imul(b ^ code, 1597334677);
+	}
+	a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+	b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+	return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+/**
+ * A New session's task as its request is keyed (sessionRequest): its text, and with photos each one's size and a hash
+ * of the whole of it, so a retry with a photo added, removed or changed is a new request: the server gives a repeated
+ * request the session it made, with the photos it had then. (An attached file is named in the text, by its id.)
+ * @param {string} task
+ * @param {{ data: string }[]} [photos]
+ */
+export function sessionTaskKey(task, photos = []) {
+	return photos.length === 0 ? task : `${task}\u0000${photos.map((photo) => `${photo.data.length}:${hashText(photo.data)}`).join(",")}`;
 }
 
 /**

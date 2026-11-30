@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { mainModel, sessionCard, sessionModel, sessionModelOptions, sessionRequest, sessionStartBody, transcript } from "../../public/app/state.js";
+import { mainModel, sessionCard, sessionModel, sessionModelOptions, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, transcript } from "../../public/app/state.js";
 
 describe("the coding session card", () => {
 	it("names the session from the result's first line and links to it", () => {
@@ -106,6 +106,26 @@ describe("a new coding session's model (the project page's Coding sessions card)
 	it("leaves the model out of the request unless one was picked, so the server's default keeps Main's thinking level", () => {
 		expect(sessionStartBody("Fix it", "r1", "")).toEqual({ task: "Fix it", requestId: "r1" });
 		expect(sessionStartBody("", "r1", "openrouter/meta/llama-5")).toEqual({ task: "", requestId: "r1", model: { provider: "openrouter", modelId: "meta/llama-5" } });
+	});
+
+	it("sends the task's photos as the server takes them, and keys a retry on them too", () => {
+		const photo = { url: "data:image/jpeg;base64,QUJD", mimeType: "image/jpeg", data: "QUJD" };
+		expect(sessionStartBody("Fix it", "r1", "", [photo])).toEqual({ task: "Fix it", requestId: "r1", images: [{ data: "QUJD", mimeType: "image/jpeg" }] });
+		expect(sessionStartBody("Fix it", "r1", "a/b", [photo])).toEqual({ task: "Fix it", requestId: "r1", model: { provider: "a", modelId: "b" }, images: [{ data: "QUJD", mimeType: "image/jpeg" }] });
+		expect(sessionTaskKey("Fix it")).toBe("Fix it");
+		expect(sessionTaskKey("Fix it", [photo])).toBe(sessionTaskKey("Fix it", [{ ...photo }]));
+		expect(sessionTaskKey("Fix it", [photo])).not.toBe("Fix it");
+		expect(sessionTaskKey("Fix it", [photo])).not.toBe(sessionTaskKey("Fix it", [{ ...photo, data: "QUJE" }]));
+		expect(sessionTaskKey("Fix it", [photo])).not.toBe(sessionTaskKey("Fix it", [photo, photo]));
+		// Two photos as long as each other that end alike are still two: the whole of each counts.
+		const tail = "A".repeat(64);
+		expect(sessionTaskKey("Fix it", [{ data: `QUJD${tail}` }])).not.toBe(sessionTaskKey("Fix it", [{ data: `QUJE${tail}` }]));
+	});
+
+	it("says a task is too long before it is sent, counting the lines that name its files", () => {
+		expect(sessionTaskTooLong("a".repeat(60_000), 0)).toBeUndefined();
+		expect(sessionTaskTooLong("a".repeat(60_001), 0)).toBe("the task is 1 characters over the 60,000 it may have.");
+		expect(sessionTaskTooLong("a".repeat(60_121), 1)).toBe("the task is 121 characters over the 60,000 it may have with its file named: shorten it, or attach fewer.");
 	});
 
 	it("retries with the same requestId only for the same task on the same model", () => {

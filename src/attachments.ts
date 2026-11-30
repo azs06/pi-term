@@ -13,6 +13,8 @@ import { WORKSPACE_FOLDER } from "./runner/protocol.ts";
 export const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
 const TOKEN_TTL_MS = 10 * 60_000;
 export const ATTACHMENT_ID = /^[A-Za-z0-9_-]{22}$/;
+/** A message's line naming a file attached to it, as the app writes one (public/app/ui/composer/compose.ts submitText). */
+export const ATTACHED_LINE = /^\[Attached file "/;
 
 /** `POST /files/upload?name=…` from the app: store the body, answer its id. */
 export async function receiveAttachment(request: Request, bucket: R2Bucket): Promise<Response> {
