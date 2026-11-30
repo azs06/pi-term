@@ -331,7 +331,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /conversations?limit=&cursor=`; `GET /conversations?q=` | The threads, pinned first then most recent, `{conversations: [{id, kind, title, model, thinkingLevel, updatedAt, pinned, busy}], next?}`; with `q`, matches in their words `{results: [{conversationId, title, entryId, snippet, at}]}`. |
 | `POST /conversations` `{kind: "thread", model?, thinkingLevel?}` | Start a thread (on the main chat's model unless given). Returns it. |
 | `PATCH /conversations/<id>` `{title?, pinned?}`; `DELETE /conversations/<id>` | Rename or pin a thread; delete one (hidden at once, purged later). |
-| `GET /file?path=<path>` | An image, video, or audio file from the connected machine: the Mac, else a running cloud machine. The runner's access rules apply. Read in 4 MB slices: a `Range` request gets one slice (players seek this way), a plain request streams the whole file. |
+| `GET /file?path=<path>` | An image, video, or audio file from a connected machine: the Mac first (the cloud machine first for a path in `~/cloud`, or while Main works there), then the other running machine when the first has no such file or may not read it. The runner's access rules apply. Read in 4 MB slices: a `Range` request gets one slice (players seek this way), a plain request streams the whole file. |
 | `GET /files/<id>/<name>` | A file the agent shared (supports `Range`). |
 | `GET/POST/DELETE /share/<id>` | Whether a shared file has a public link; make one (`{public: true, url}`); remove it. |
 | `GET /s/<id>/<name>` | A shared file's public link: open to anyone while it is public, no sign-in. |

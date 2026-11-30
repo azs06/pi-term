@@ -2238,11 +2238,19 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json({ configured: true, ...(await this.github.status()) });
 			}
 			if (request.method === "GET" && url.pathname === "/file") {
-				// The machine the chat works on, if it is running, else the other; neither is started for this.
-				const runnerId = this.browsedRunner();
-				const home = runnerId === undefined ? undefined : this.link(runnerId)?.hello?.home;
-				const env = runnerId === undefined ? undefined : new RemoteExecutionEnv(runnerId, home ?? "/", () => this.link(runnerId));
-				return await serveFile(request, url.searchParams.get("path") ?? "", env, home);
+				// From the machine that has it: the likelier one first (fileRunners), then the other when the first has no
+				// such file or may not read it there. A chat whose work is on the cloud machine embeds pictures by their
+				// paths there (a coding session's screenshots in ~/cloud), and the Mac, asked first while Main works on it,
+				// answers that ~/cloud is outside its folders: that was a broken picture. Neither machine is started for this.
+				const raw = url.searchParams.get("path") ?? "";
+				let refused: Response | undefined;
+				for (const runnerId of this.fileRunners(raw)) {
+					const home = this.link(runnerId)?.hello?.home;
+					const response = await serveFile(request, raw, new RemoteExecutionEnv(runnerId, home ?? "/", () => this.link(runnerId)), home);
+					if (response.status !== 403 && response.status !== 404) return response;
+					refused ??= response;
+				}
+				return refused ?? (await serveFile(request, raw, undefined, undefined));
 			}
 			if (request.method === "GET" && url.pathname === "/browse") {
 				// Like /file: the machine the chat works on, else the other; read-only, under the runner's access rules.
@@ -4559,6 +4567,18 @@ export class AgentDO extends DurableObject<Env> {
 	private browsedRunner(): string | undefined {
 		const order = (this.cloudTask() ?? this.projectTask()) !== undefined ? [CLOUD_RUNNER, DEFAULT_RUNNER] : [DEFAULT_RUNNER, CLOUD_RUNNER];
 		return order.find((id) => this.link(id)?.alive);
+	}
+
+	/**
+	 * The machines running now that GET /file asks for a file, in turn: as the file views read (browsedRunner), but the
+	 * cloud machine first for a path in its own folder, `~/cloud`, which only it has as the agent's (a coding session's
+	 * checkout and what it saves are there, whichever machine Main works on).
+	 */
+	private fileRunners(path: string): string[] {
+		const home = this.link(CLOUD_RUNNER)?.hello?.home;
+		const onCloud = path.startsWith("~/cloud/") || (home !== undefined && path.startsWith(`${home.replace(/\/$/, "")}/cloud/`));
+		const cloudFirst = onCloud || (this.cloudTask() ?? this.projectTask()) !== undefined;
+		return (cloudFirst ? [CLOUD_RUNNER, DEFAULT_RUNNER] : [DEFAULT_RUNNER, CLOUD_RUNNER]).filter((id) => this.link(id)?.alive);
 	}
 
 	/** Said in the next tool result that ran on a machine. */

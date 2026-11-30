@@ -23,9 +23,15 @@ beforeEach(() => {
 
 const MAC: RunnerHello = { type: "hello", runnerId: "mac", hostname: "file-mac", platform: "darwin", home: "/Users/test", version: "test" };
 
+const CLOUD: RunnerHello = { type: "hello", runnerId: "cloud", hostname: "cloud", platform: "linux", home: "/Users/test", version: "test" };
+
 /** A Mac with FILES; every other path is missing, and /Users/test/secret.png is denied. */
-async function mac(stub: DurableObjectStub) {
-	const socket = await openRunnerSocket(stub, "mac");
+const mac = (stub: DurableObjectStub) => machine(stub, MAC, FILES);
+
+/** A machine with `files`; every other path is missing, /Users/test/secret.png is denied, and so is all of `outside`. */
+async function machine(stub: DurableObjectStub, hello: RunnerHello, FILES: Record<string, Uint8Array>, outside?: string) {
+	const socket = await openRunnerSocket(stub, hello.runnerId);
+	const MAC = hello;
 	const calls: CallFrame[] = [];
 	socket.addEventListener("message", (event) => {
 		const frame = JSON.parse(event.data as string) as CallFrame;
@@ -34,6 +40,7 @@ async function mac(stub: DurableObjectStub) {
 		const [path] = frame.args as string[];
 		const reply = (body: object) => socket.send(JSON.stringify({ type: "result", id: frame.id, ...body }));
 		if (path === "/Users/test/secret.png") return reply({ ok: false, error: { kind: "file", code: "permission_denied", message: "protected" } });
+		if (outside !== undefined && path.startsWith(outside)) return reply({ ok: false, error: { kind: "file", code: "permission_denied", message: `${path} is outside the folders granted to the agent` } });
 		const bytes = FILES[path];
 		if (bytes === undefined) return reply({ ok: false, error: { kind: "file", code: "not_found", message: "missing" } });
 		if (frame.method === "fileInfo") return reply({ ok: true, value: { name: path.split("/").at(-1), path, kind: "file", size: bytes.length, mtimeMs: 1000 } });
@@ -124,4 +131,29 @@ it("serves only media, and passes on the machine's refusals", async () => {
 it("says when no machine is connected", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("file-offline"));
 	expect((await get(stub, "/Users/test/notes/a.gif")).status).toBe(503);
+});
+
+it("reads a file from whichever running machine has it: the cloud machine's own folder there first, else the Mac and then the other", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("file-two-machines"));
+	const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+	const OTHER = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9]);
+	// The Mac doesn't grant ~/cloud (as a Mac's access config doesn't); a session on the cloud machine saved its shots there.
+	const onMac = await machine(stub, MAC, { ...FILES, "/tmp/both.png": OTHER }, "/Users/test/cloud/");
+	const onCloud = await machine(stub, CLOUD, { "/Users/test/cloud/shots/d0.png": PNG, "/tmp/only-cloud.png": PNG, "/tmp/both.png": PNG });
+	const bytes = async (path: string) => {
+		const response = await get(stub, path);
+		return { status: response.status, bytes: [...new Uint8Array(await response.arrayBuffer())] };
+	};
+	// In ~/cloud: the cloud machine is asked, and the Mac never is (it would refuse the folder).
+	for (const path of ["/Users/test/cloud/shots/d0.png", "~/cloud/shots/d0.png"]) expect(await bytes(path)).toEqual({ status: 200, bytes: [...PNG] });
+	expect(onMac.filter((call) => String(call.args[0]).includes("/cloud/"))).toEqual([]);
+	// Elsewhere the Mac is asked first; what it has not, the cloud machine is asked for.
+	expect(await bytes("/Users/test/notes/a.gif")).toEqual({ status: 200, bytes: [...GIF] });
+	expect(await bytes("/tmp/both.png")).toEqual({ status: 200, bytes: [...OTHER] });
+	expect(await bytes("/tmp/only-cloud.png")).toEqual({ status: 200, bytes: [...PNG] });
+	// On neither: the first machine's own answer.
+	expect((await get(stub, "/tmp/nowhere.png")).status).toBe(404);
+	const denied = await get(stub, "/Users/test/secret.png");
+	expect({ status: denied.status, text: await denied.text() }).toEqual({ status: 403, text: "protected" });
+	expect(onCloud.length).toBeGreaterThan(0);
 });
