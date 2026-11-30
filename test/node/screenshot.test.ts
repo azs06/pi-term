@@ -8,7 +8,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
 import { marked } from "marked";
-import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, markdownPath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
+import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, markdownPath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -209,48 +209,111 @@ describe("the screenshot tool", () => {
 
 
 describe("the screenshot tool's whole page and kept file", () => {
+	/** A machine after a good capture: the parts' manifest (or none), each part's bytes, and the files already there. */
+	function shotMachine(options: { page?: object; bytes?: Uint8Array; existing?: Record<string, "file" | "directory">; writeFails?: (path: string) => string | undefined; mkdirFails?: boolean } = {}) {
+		const commands: string[] = [];
+		const read: string[] = [];
+		const written: string[] = [];
+		const env = {
+			absolutePath: async (path: string) => ok(resolve("/Users/me/workspace", path.replace(/^~(?=\/|$)/, "/Users/me"))),
+			exec: async (command: string) => {
+				commands.push(command);
+				return ok({ exitCode: options.mkdirFails && /^mkdir -p '[^']+'$/.test(command) ? 1 : 0 });
+			},
+			readBinaryFile: async (path: string) => {
+				read.push(path);
+				if (path.endsWith("/parts.json")) return options.page === undefined ? { ok: false as const, error: { message: "missing" } } : ok(new TextEncoder().encode(JSON.stringify(options.page)));
+				return ok(options.bytes ?? PNG);
+			},
+			fileInfo: async (path: string) => (options.existing?.[path] ? ok({ kind: options.existing[path] }) : { ok: false as const, error: { code: "not_found", message: "missing" } }),
+			writeFile: async (path: string) => {
+				const why = options.writeFails?.(path);
+				if (why !== undefined) return { ok: false as const, error: { message: why } };
+				written.push(path);
+				return ok(undefined);
+			},
+		};
+		return { env, commands, read, written };
+	}
+
 	it("takes the whole page in parts, top to bottom, and says how tall it is and where it was cut", async () => {
-		const { env, commands, read } = machine(0, "parts 3 height 3500 cut 0\n");
+		const { env, commands, read } = shotMachine({ page: { parts: 3, height: 3500, cut: false, pane: false } });
 		const result = await run({ url: "http://localhost:5173/", full_page: true }, env);
 		expect(result.isError).toBeUndefined();
 		const dir = commands[0].match(/mkdir -p '(\/tmp\/pi-term-screenshot-[0-9a-f-]+)'/)?.[1];
 		expect(commands[0]).toBe(screenshotCommand("http://localhost:5173/", 1280, 800, dir!, true));
 		expect(commands[0].trimEnd().endsWith(`'${dir}' '' full`)).toBe(true);
-		expect(read).toEqual([`${dir}/shot-1.png`, `${dir}/shot-2.png`, `${dir}/shot-3.png`]);
+		expect(read).toEqual([`${dir}/parts.json`, `${dir}/shot-1.png`, `${dir}/shot-2.png`, `${dir}/shot-3.png`]);
 		expect(result.content[0].text).toBe(`The whole page http://localhost:5173/ at 1280 px wide, 3500 px tall, top to bottom in 3 parts of up to ${FULL_PAGE_PART} px:`);
 		expect(result.content.slice(1).map((part: { type: string }) => part.type)).toEqual(["image", "image", "image"]);
-		// Longer than the parts allow: said so. Without the script's last line: an error, not a guess.
-		const long = await run({ url: "http://localhost/", full_page: true }, machine(0, `parts ${FULL_PAGE_PARTS} height 20000 cut 1\n`).env);
-		expect(long.content[0].text).toContain(`(it is longer: cut at ${FULL_PAGE_PART * FULL_PAGE_PARTS} px)`);
-		expect((await run({ url: "http://localhost/", full_page: true }, machine(0, "").env)).isError).toBe(true);
-		// Parts too big together to show: as many as fit, and how many were left out.
-		const big = await run({ url: "http://localhost/", full_page: true }, machine(0, "parts 3 height 4000 cut 0\n", new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1)).env);
-		expect(big.content.slice(1)).toHaveLength(1);
-		expect(big.content[0].text).toContain("the last 2 are left out here, being over 5 MB together");
-		// The viewport alone, as before: the same command as ever.
-		const plain = machine(0);
+		// Longer than the parts allow: said so.
+		const long = await run({ url: "http://localhost/", full_page: true }, shotMachine({ page: { parts: FULL_PAGE_PARTS, height: 20000, cut: true, pane: false } }).env);
+		expect(long.content[0].text).toContain("(it is longer: cut after the last part)");
+		// A page that doesn't scroll, with a pane that does: said as what it is, not as the whole page.
+		const pane = await run({ url: "http://localhost/", full_page: true }, shotMachine({ page: { parts: 1, height: 800, cut: false, pane: true } }).env);
+		expect(pane.content[0].text).toBe("http://localhost/ at 1280×800: the page itself doesn't scroll, so this is its viewport only. A pane inside it scrolls, and what is below the fold of that pane is not shown:");
+		// No manifest, or one that isn't the script's: an error, not a guess.
+		expect((await run({ url: "http://localhost/", full_page: true }, shotMachine().env)).isError).toBe(true);
+		for (const bad of [{ parts: 0, height: 10 }, { parts: FULL_PAGE_PARTS + 1, height: 10 }, { parts: "3", height: 10 }, { parts: 2 }]) expect(fullPageOf(new TextEncoder().encode(JSON.stringify(bad)))).toBeUndefined();
+		expect(fullPageOf(new TextEncoder().encode("parts 3"))).toBeUndefined();
+		// Parts too big together to show: as many as fit, how many were left out, and those not read at all.
+		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1) });
+		const shown = await run({ url: "http://localhost/", full_page: true }, big.env);
+		expect(shown.content.slice(1)).toHaveLength(1);
+		expect(shown.content[0].text).toContain("the last 2 are left out here, being over 5 MB together");
+		expect(big.read.filter((path) => path.endsWith(".png"))).toHaveLength(2);
+		// The viewport alone, as before: the same command as ever, and no manifest asked for.
+		const plain = shotMachine();
 		await run({ url: "http://localhost:5173/" }, plain.env);
 		expect(plain.commands[0].trimEnd().endsWith(`800 '${plain.commands[0].match(/mkdir -p '([^']+)'/)?.[1]}'`)).toBe(true);
+		expect(plain.read.some((path) => path.endsWith("parts.json"))).toBe(false);
 	});
 
-	it("keeps the picture where asked, for the user to be shown it, and says how", async () => {
-		const { env, commands } = machine(0);
+	it("keeps the picture where asked through the machine's file access, and says what it kept and replaced", async () => {
+		const { env, commands, written } = shotMachine();
 		const result = await run({ url: "http://localhost:5173/", save_to: "~/cloud/shots/home page.png" }, env);
-		const dir = commands[0].match(/mkdir -p '([^']+)'/)?.[1];
-		expect(commands[1]).toBe(`mkdir -p '/Users/me/cloud/shots' && cp '${dir}/shot.png' '/Users/me/cloud/shots/home page.png'`);
+		// No command copies it: the folder is made, and the file is written as any file the agent writes.
+		expect(commands.slice(1, -1)).toEqual(["mkdir -p '/Users/me/cloud/shots'"]);
+		expect(written).toEqual(["/Users/me/cloud/shots/home page.png"]);
 		expect(result.content[0].text).toBe("Screenshot of http://localhost:5173/ at 1280×800:\nKept at /Users/me/cloud/shots/home page.png: embed it in your reply to show the user (![screenshot](</Users/me/cloud/shots/home page.png>)).");
-		expect(commands.at(-1)).toBe(`rm -rf '${dir}'`);
-		// A whole page: a file for each part, numbered.
+		expect(commands.at(-1)).toMatch(/^rm -rf '\/tmp\/pi-term-screenshot-/);
+		// A whole page: a file for each part, numbered; one already there is replaced, and said to be.
 		expect(savedPaths("/tmp/page.png", 3)).toEqual(["/tmp/page-1.png", "/tmp/page-2.png", "/tmp/page-3.png"]);
-		const whole = machine(0, "parts 2 height 2000 cut 0\n");
+		const whole = shotMachine({ page: { parts: 2, height: 2000, cut: false, pane: false }, existing: { "/tmp/page-2.png": "file" } });
 		const parts = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/page.png" }, whole.env);
-		expect(whole.commands[1]).toMatch(/^mkdir -p '\/tmp' && cp '[^']+\/shot-1\.png' '\/tmp\/page-1\.png' && cp '[^']+\/shot-2\.png' '\/tmp\/page-2\.png'$/);
-		expect(parts.content[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png: embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
+		expect(whole.written).toEqual(["/tmp/page-1.png", "/tmp/page-2.png"]);
+		expect(parts.content[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png (replacing what was at /tmp/page-2.png): embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
+		// Parts too big to show are still kept.
+		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1) });
+		await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/big.png" }, big.env);
+		expect(big.written).toEqual(["/tmp/big-1.png", "/tmp/big-2.png", "/tmp/big-3.png"]);
 	});
 
-	it("refuses to keep it anywhere else, before taking anything", async () => {
-		for (const save_to of ["~/.ssh/shot.png", "/tmp/shot.jpg", "/tmp/../etc/shot.png"]) {
-			const { env, commands } = machine(0);
+	it("says exactly what was kept when keeping fails part way, and never names a file that wasn't", async () => {
+		// The second part can't be written: the first is kept and named, the rest is said not to be.
+		const partial = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, writeFails: (path) => (path.endsWith("-2.png") ? "no space left" : undefined) });
+		const result = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/page.png" }, partial.env);
+		expect(partial.written).toEqual(["/tmp/page-1.png"]);
+		const text: string = result.content[0].text;
+		expect(text).toContain("Kept at /tmp/page-1.png: embed it in your reply to show the user (![part 1](/tmp/page-1.png)).");
+		expect(text).toContain("The rest was not kept: /tmp/page-2.png: no space left. Don't embed what wasn't kept.");
+		expect(text).not.toContain("page-3.png");
+		// The pictures are still shown to the agent.
+		expect(result.content.slice(1)).toHaveLength(3);
+		// A folder where the file would go: not written into, and said.
+		const folder = shotMachine({ existing: { "/tmp/home.png": "directory" } });
+		const refused = await run({ url: "http://localhost/", save_to: "/tmp/home.png" }, folder.env);
+		expect(folder.written).toEqual([]);
+		expect(refused.content[0].text).toContain("Not kept: /tmp/home.png is not a file (a folder is there). Don't embed what wasn't kept.");
+		// Its folder can't be made: nothing is written.
+		const noFolder = shotMachine({ mkdirFails: true });
+		expect((await run({ url: "http://localhost/", save_to: "/tmp/a/b.png" }, noFolder.env)).content[0].text).toContain("Not kept: /tmp/a could not be made; is it a folder you may write?");
+		expect(noFolder.written).toEqual([]);
+	});
+
+	it("refuses to keep it anywhere else, or under a name its embed couldn't carry, before taking anything", async () => {
+		for (const save_to of ["~/.ssh/shot.png", "/tmp/shot.jpg", "/tmp/../etc/shot.png", "/tmp/a\nb.png", "/tmp/a<b>.png"]) {
+			const { env, commands } = shotMachine();
 			const result = await run({ url: "http://localhost/", save_to }, env);
 			expect(result.isError).toBe(true);
 			expect(result.content[0].text).toContain("save_to must be a .png path under /tmp, ~/workspace or ~/cloud");
@@ -509,7 +572,8 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 			shell.stdout.on("data", (chunk) => (out += chunk));
 			const code = await new Promise((resolve) => shell.on("exit", resolve));
 			expect({ code, said: code === 0 ? "" : said.trim() }).toEqual({ code: 0, said: "" });
-			expect(out.trim().split("\n").at(-1)).toBe("parts 3 height 3500 cut 0");
+			expect(out).toBe("");
+			expect(JSON.parse(readFileSync(`${dir}/shot/parts.json`, "utf8"))).toEqual({ parts: 3, height: 3500, cut: false, pane: false });
 			const sizes = [1, 2, 3].map((n) => {
 				const png = new Uint8Array(readFileSync(`${dir}/shot/shot-${n}.png`));
 				const view = new DataView(png.buffer, png.byteOffset);
@@ -524,6 +588,81 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 			server.close();
 			rmSync(dir, { recursive: true, force: true });
 		}
+	}, 90_000);
+
+	/** A whole-page capture of `html` served locally, at a size: its manifest and its parts' sizes and bytes. */
+	async function wholePage(html: string, width: number, height: number) {
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(html);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const port = (server.address() as { port: number }).port;
+		const dir = mkdtempSync(`${tmpdir()}/pi-term-screenshot-test-`);
+		try {
+			let env = process.env;
+			if (process.platform === "darwin") {
+				const current = `${dir}/home/${RUNNER_BROWSER_DIR}/current`;
+				mkdirSync(current, { recursive: true });
+				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' --use-mock-keychain --password-store=basic "$@"\n`, { mode: 0o755 });
+				env = { ...process.env, HOME: `${dir}/home` };
+			}
+			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, width, height, `${dir}/shot`, true)], { env });
+			let said = "";
+			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
+			const code = await new Promise((resolve) => shell.on("exit", resolve));
+			expect({ code, said: code === 0 ? "" : said.trim() }).toEqual({ code: 0, said: "" });
+			const page = JSON.parse(readFileSync(`${dir}/shot/parts.json`, "utf8")) as { parts: number; height: number; cut: boolean; pane: boolean };
+			const parts = Array.from({ length: page.parts }, (_, i) => new Uint8Array(readFileSync(`${dir}/shot/shot-${i + 1}.png`)));
+			const size = (png: Uint8Array) => {
+				const view = new DataView(png.buffer, png.byteOffset);
+				return [view.getUint32(16), view.getUint32(20)];
+			};
+			return { page, parts, sizes: parts.map(size) };
+		} finally {
+			server.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+
+	it("takes a phone-width page with no viewport tag whole across, as the plain screenshot shows it, not its left edge", async () => {
+		// Laid out 980 px wide and shown scaled to the phone: blue on the left half, green on the right.
+		const { page, parts, sizes } = await wholePage(`<body style="margin:0"><div style="display:flex;height:3000px"><div style="flex:1;background:#0000ff"></div><div style="flex:1;background:#00ff00"></div></div>`, 390, 844);
+		expect(page.pane).toBe(false);
+		expect(sizes[0][0]).toBe(390);
+		for (const [, tall] of sizes) expect(tall).toBeLessThanOrEqual(FULL_PAGE_PART);
+		expect(pixel(parts[0], 20, 20)).toEqual([0, 0, 255]);
+		expect(pixel(parts[0], 370, 20)).toEqual([0, 255, 0]);
+	}, 90_000);
+
+	it("goes on down a page that grows once its end comes into view, so the new part is revealed too", async () => {
+		// 1,800 px, then as much again a quarter second after the bottom is reached; the added band turns green only
+		// once it is itself scrolled to.
+		const { page, parts } = await wholePage(
+			`<body style="margin:0;background:#0000ff"><div id="first" style="height:1800px"></div><script>
+				let added = false;
+				addEventListener("scroll", () => {
+					if (added || scrollY + innerHeight < document.body.scrollHeight - 5) return;
+					added = true;
+					setTimeout(() => {
+						const more = document.createElement("div");
+						more.style.cssText = "height:1800px;background:#ff0000";
+						document.body.append(more);
+						new IntersectionObserver((seen) => { if (seen.some((each) => each.isIntersecting)) more.style.background = "#00ff00"; }).observe(more);
+					}, 250);
+				});
+			</script>`,
+			800,
+			600,
+		);
+		expect(page).toEqual({ parts: 3, height: 3600, cut: false, pane: false });
+		// The top of the third part is in the added band: green, as it is once scrolled to.
+		expect(firstPixel(parts[2])).toEqual([0, 255, 0]);
+	}, 90_000);
+
+	it("says when only a pane of the page scrolls, and not when the page does", async () => {
+		const shell = await wholePage(`<body style="margin:0;height:100vh;overflow:hidden"><div style="height:100vh;overflow:auto"><div style="height:4000px;background:#0000ff"></div></div>`, 800, 600);
+		expect(shell.page).toEqual({ parts: 1, height: 600, cut: false, pane: true });
 	}, 90_000);
 
 	it("draws an SVG the way the cloud machine does: fitted into the square, on white", () => {
