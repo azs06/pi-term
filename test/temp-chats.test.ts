@@ -718,26 +718,37 @@ describe("the purge", () => {
 	});
 
 	it("restarts for the purge from the alarm once the oldest chat waited half a day and no client is connected, or a day with one, when nothing is in flight", async () => {
-		const stub = agent("purge-alarm");
+		// An object of its own each try: a retry (CI) must not start from what a failed try left in storage.
+		const stub = agent(`purge-alarm-${crypto.randomUUID()}`);
 		const { body: temp } = await call(stub, "/conversations", "POST", { kind: "temp" });
 		await call(stub, `/conversations/${temp.id}`, "DELETE");
 		await inside(stub, (instance) => {
 			instance.restarts = 0;
 			instance.restartWhenIdle = () => void instance.restarts++;
 		});
+		/**
+		 * The alarm, run once by hand. It is set an hour off first, never due now: one due now may fire by itself before
+		 * it is run here, and then runs twice. `before` changes what the alarm is to find in the same step as that, so no
+		 * alarm of the object's own (it sets one a second off while work is in flight) comes between the two.
+		 */
+		const fire = async (before?: (instance: any, state: DurableObjectState) => void) => {
+			await inside(stub, (instance, state) => {
+				before?.(instance, state);
+				return state.storage.setAlarm(Date.now() + 3_600_000);
+			});
+			expect(await runDurableObjectAlarm(stub)).toBe(true);
+		};
 		const due = await inside(stub, (instance) => instance.purgeDue());
 		expect(due).toBeGreaterThan(Date.now() + 11 * 3_600_000);
 		// Not yet half a day.
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
+		await fire();
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 
 		// Half a day, but a client is connected: it looks again in an hour.
 		await inside(stub, (_instance, state) => state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 13 * 3_600_000));
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "snapshot");
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
+		await fire();
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 		expect(await inside(stub, (instance) => instance.purgeDue())).toBeGreaterThan(Date.now() + 50 * 60_000);
 
@@ -745,30 +756,29 @@ describe("the purge", () => {
 		await inside(stub, (_instance, state) => state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 23.5 * 3_600_000));
 		expect(await inside(stub, (instance) => instance.purgeDue())).toBeLessThanOrEqual(Date.now() + 30 * 60_000);
 		// ...and restarts with the client connected, once nothing is in flight anywhere.
-		await inside(stub, (_instance, state) => {
+		await fire((_instance, state) => {
 			state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 25 * 3_600_000);
 			state.storage.kv.delete("purge-checked");
 			state.storage.sql.exec("INSERT INTO submissions (id, conversation_id, request_id, status, record) VALUES (?, 1, NULL, 'queued', '{}')", 999_999);
 		});
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
-		// The look just made doesn't put the next off an hour, past the day.
-		await inside(stub, (_instance, state) => state.storage.sql.exec("DELETE FROM submissions WHERE id = ?", 999_999));
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
-		expect(await inside(stub, (instance) => instance.restarts)).toBe(1);
+		// The look just made doesn't put the next off an hour, past the day. (At least once: past the day every alarm
+		// asks, an alarm of the object's own as well as this one, and the object's restart is what ends that.)
+		await fire((_instance, state) => state.storage.sql.exec("DELETE FROM submissions WHERE id = ?", 999_999));
+		expect(await inside(stub, (instance) => instance.restarts)).toBeGreaterThanOrEqual(1);
 
 		// Within the day, a client connected holds it back; none, and it restarts.
-		await inside(stub, (_instance, state) => {
+		await fire((instance, state) => {
 			state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 13 * 3_600_000);
 			state.storage.kv.delete("purge-checked");
+			instance.restarts = 0;
 		});
+		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 		client.socket.close(1000, "bye");
 		await until(async () => inside(stub, (_instance, state) => state.getWebSockets("client").length === 0), "the client is gone");
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
-		expect(await inside(stub, (instance) => instance.restarts)).toBe(2);
+		// The look just made (the client still connected) isn't what holds this one back: only the hour since it would.
+		await fire((_instance, state) => state.storage.kv.delete("purge-checked"));
+		expect(await inside(stub, (instance) => instance.restarts)).toBeGreaterThanOrEqual(1);
 	});
 });
 
