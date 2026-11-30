@@ -167,7 +167,10 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   photos: four at most, described first for a model that can't see them); a fifth is only a file, and one that
   couldn't be uploaded is still seen, with a notice. Start (the box's and the bar's) waits while files go up. Files or
   photos alone are a task: the session's title comes from the typed words only, so such a session is untitled, on
-  `pi/session`. A start refused for its photos (400) makes no session. A failed start keeps the files, and a retry is
+  `pi/session`. A start refused for its photos (400) makes no session. A new session's photos are made ready (described,
+  for a model that can't see them) before the session exists, so no message sent into it gets in before its task; a
+  request sent again waits for the first, or sends nothing once that has (KV `session-photos-sent:<requestId>`). The app
+  refuses a task over 60,000 characters with its files' lines before sending. On a narrow screen + comes after the task. A failed start keeps the files, and a retry is
   the same request only with the same files. Attachments are kept 30 days. No paste or drag-and-drop yet (the chat's
   composer has neither).
 - **The sidebar** lists a GitHub project's three latest sessions under its row: title, then the PR number (with its

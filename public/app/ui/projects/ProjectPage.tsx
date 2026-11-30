@@ -438,7 +438,10 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	const picker = useRef<HTMLInputElement>(null);
 	const [error, setError] = useState<string | undefined>(undefined);
 	const [all, setAll] = useState(false);
-	const limit = useMediaQuery(MEDIA.twoPanes) ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	// As narrow as the stylesheet gives the task the box's first line (max-width: 719px): + then comes after it.
+	const narrow = !twoPanes;
 	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
 	const { data: git } = useQuery(gitQuery);
 	const { repo: clone, ghProject } = lastGitFor(project, git);
@@ -450,6 +453,11 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 		setError(undefined);
 		setError(await startSession(project, draft));
 	};
+	const addButton = (
+		<button type="button" className="round add session-add" aria-label={attaching ? "Adding the files…" : `Add files to the task`} title={attaching ? "Adding…" : "Add photos or files"} disabled={starting || attaching} aria-busy={attaching || undefined} onClick={() => picker.current?.click()}>
+			<Icon path={PLUS_ICON} size={20} />
+		</button>
+	);
 	return (
 		<>
 			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
@@ -479,9 +487,9 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						void addSessionFiles(id, chosen);
 					}}
 				/>
-				<button type="button" className="round add session-add" aria-label={attaching ? "Adding the files…" : `Add files to the task`} title={attaching ? "Adding…" : "Add photos or files"} disabled={starting || attaching} aria-busy={attaching || undefined} onClick={() => picker.current?.click()}>
-					<Icon path={PLUS_ICON} size={20} />
-				</button>
+				{/* In the order they are seen, so Tab goes that way too: before the task on a wide screen; on a narrow one, where the
+				    task has the box's first line, after it, with the model and Start. */}
+				{!narrow && addButton}
 				<textarea
 					className="session-task"
 					rows={1}
@@ -507,6 +515,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						if (!starting && !attaching && (draft.trim() !== "" || files.length > 0)) void start();
 					}}
 				/>
+				{narrow && addButton}
 				<SessionModel project={project} />
 				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
 				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : attaching ? "Adding the files…" : "Start a session"} disabled={starting || attaching} aria-busy={starting || undefined} onClick={() => void start()}>

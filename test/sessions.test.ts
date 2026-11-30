@@ -105,6 +105,15 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 type Message = { role: string; content: unknown; isError?: boolean };
 const text = (message: Message | undefined) => JSON.stringify(message?.content ?? "");
 
+/** Wait until `check` holds (a few seconds at most). */
+async function until(check: () => Promise<boolean>, what: string) {
+	for (let i = 0; i < 200; i++) {
+		if (await check()) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error(`timed out waiting until ${what}`);
+}
+
 /** One bash call, then an answer; what the model saw on its second request. */
 function scriptBash(command = "git status") {
 	const seen: { system?: string; result?: Message } = {};
@@ -213,6 +222,45 @@ describe("coding sessions", () => {
 			expect(refused.status).toBe(400);
 		}
 		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toHaveLength(3);
+	});
+
+	it("makes a new session's photos ready before the session exists, and only once for a request sent again", async () => {
+		const stub = agent("sessions-photos-ready");
+		const project = await addRepo(stub);
+		const images = [{ data: "aGVsbG8=", mimeType: "image/jpeg" }];
+		const sessions = async () => (await call(stub, `/projects/${project.id}/sessions`)).body.sessions as { conversationId: number }[];
+		// The describing (for a model that can't see photos), held until let go, and counted.
+		await inside(stub, (instance) => {
+			instance.described = 0;
+			instance.letGo = undefined;
+			instance.photoContent = (text: string) => {
+				instance.described++;
+				return new Promise((resolve) => {
+					instance.letGo = () => resolve([{ type: "text", text: `${text}\n\n[Photo 1, described: a logo]` }]);
+				});
+			};
+		});
+		faux.setResponses([fauxAssistantMessage("on it")]);
+		const body = { task: "Use this logo", images, requestId: "ready-1" };
+		const first = call(stub, `/projects/${project.id}/sessions`, "POST", body);
+		// The same request again while the first is still describing: it waits for that one.
+		const second = call(stub, `/projects/${project.id}/sessions`, "POST", body);
+		await until(async () => inside(stub, (instance) => instance.letGo !== undefined), "the photos are being described");
+		// Nothing to send a message into yet: one couldn't get in before the task.
+		expect(await sessions()).toEqual([]);
+		await inside(stub, (instance) => instance.letGo());
+		const [a, b] = await Promise.all([first, second]);
+		expect(a.status).toBe(201);
+		expect(b.body.session.conversationId).toBe(a.body.session.conversationId);
+		await settle(stub);
+		// Sent again once it is done (its answer was lost): the same session, and nothing described or sent again.
+		const third = await call(stub, `/projects/${project.id}/sessions`, "POST", body);
+		expect(third.body.session.conversationId).toBe(a.body.session.conversationId);
+		expect(third.body.resumed).toBe(true);
+		expect(await inside(stub, (instance) => instance.described)).toBe(1);
+		expect(await sessions()).toHaveLength(1);
+		const users = (await entriesOf(stub, a.body.session.conversationId)).filter((entry) => entry.message?.role === "user");
+		expect(users.map((entry) => plain(entry.message as Message))).toEqual(["Use this logo\n\n[Photo 1, described: a logo]"]);
 	});
 
 	it("leaves an approval it stopped waiting for answerable in the app, as a thread does", async () => {

@@ -2943,14 +2943,17 @@ textarea.project-notes-field {
 	}
 	.session-new:has(.session-model:not([hidden])) .session-task {
 		flex-basis: 100%;
-		order: -1;
 	}
-	.session-new:has(.session-model:not([hidden])) .session-tray {
-		order: -2;
-	}
+	/* Between + and Start on that line: a long model's name gives way (cut short) rather than push Start to a third. */
 	.session-new .session-model {
-		max-width: none;
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: calc(100% - 2 * 44px - 2 * 6px - 4px);
 		margin: 0 auto 0 4px;
+	}
+	.project-page .session-new .session-model select {
+		max-width: 100%;
+		text-overflow: ellipsis;
 	}
 }
 /*

@@ -8,7 +8,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
-import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, type trashSession } from "../../state.js";
+import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, type trashSession } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
 import { current, notify } from "../../store/conversation.ts";
@@ -172,13 +172,11 @@ export async function addSessionFiles(id: string, chosen: File[]): Promise<void>
 			} catch (error) {
 				failure = errorText(error);
 			}
-			let photo: Photo | undefined;
-			// As the list is now: one may have been removed, or another pick's landed, while this one went up.
+			const shrunk = picture ? await shrink(each).catch(() => undefined) : undefined;
+			// Whether one more photo fits is asked of the list as it is now, with nothing awaited before it is added: one
+			// may have been removed, or another pick's landed, while this one went up and was shrunk.
 			const photos = (local.getState().sessionFiles[id] ?? []).flatMap((item) => (item.photo ? [item.photo] : []));
-			if (picture && photos.length < MAX_PHOTOS) {
-				const shrunk = await shrink(each).catch(() => undefined);
-				if (shrunk && photos.reduce((sum, p) => sum + p.data.length, shrunk.data.length) <= MAX_PHOTO_CHARS) photo = shrunk;
-			}
+			const photo = shrunk && photos.length < MAX_PHOTOS && photos.reduce((sum, p) => sum + p.data.length, shrunk.data.length) <= MAX_PHOTO_CHARS ? shrunk : undefined;
 			if (failure !== undefined) notify("error", photo ? `Could not attach ${each.name} as a file (${failure}): the session will see the picture, but can't save it.` : `Could not attach ${each.name}: ${failure}`);
 			if (file === undefined && photo === undefined) continue;
 			const added: SessionFile = { key: ++fileKeys, name: each.name, ...(file && { file }), ...(photo && { photo }) };
@@ -233,6 +231,8 @@ export async function startSession(project: Project, task: string): Promise<stri
 		task.trim(),
 		files.flatMap((item) => (item.file ? [item.file] : [])),
 	);
+	const long = sessionTaskTooLong(text, files.filter((item) => item.file).length);
+	if (long !== undefined) return long;
 	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
 	// The same task on the same model tried again keeps its requestId; a changed one is a new start.
 	const model = pickedModel(id);

@@ -268,6 +268,35 @@ describe("New session's files", () => {
 		expect(String(posts[0].task).split("\n")).toHaveLength(4);
 	});
 
+	it("refuses a task too long once its files are named, before anything is sent", async () => {
+		const posts = server();
+		await addSessionFiles("g", [file("notes.txt", "text/plain")]);
+		expect(await startSession(project, "a".repeat(60_000))).toMatch(/characters over the 60,000 it may have with its file named/);
+		expect(posts).toHaveLength(0);
+		expect(names()).toEqual([["notes.txt", true, false]]);
+	});
+
+	it("counts the photos as they are when one is added: one removed while another was being shrunk leaves it its room", async () => {
+		server();
+		// Each photo takes most of what one message carries, so only one fits.
+		const big = { url: "data:image/jpeg;base64,x", mimeType: "image/jpeg", data: "A".repeat(800_000) };
+		let release: () => void = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let shrinks = 0;
+		vi.stubGlobal("createImageBitmap", async () => {
+			if (++shrinks === 2) await held;
+			return { width: 10, height: 10 };
+		});
+		vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => `data:image/jpeg;base64,${big.data}` }) });
+		await addSessionFiles("g", [file("a.png", "image/png")]);
+		const second = addSessionFiles("g", [file("b.png", "image/png")]);
+		await vi.waitFor(() => expect(shrinks).toBe(2));
+		dropSessionFile("g", local.getState().sessionFiles.g[0].key);
+		release();
+		await second;
+		expect(names()).toEqual([["b.png", true, true]]);
+	});
+
 	it("waits for files still going up, keeps them when the start fails, and retries the same files as the same request", async () => {
 		const posts = server({ failures: 2 });
 		local.setState({ sessionAttaching: { g: 1 } });
