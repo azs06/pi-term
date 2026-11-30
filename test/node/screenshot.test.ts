@@ -8,7 +8,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
 import { marked } from "marked";
-import { MAX_SCREENSHOT_BYTES, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, markdownPath, notSetUpOnMac, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
+import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, markdownPath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -204,6 +204,58 @@ describe("the screenshot tool", () => {
 
 	it("quotes the URL for the shell", () => {
 		expect(screenshotCommand("http://x/?q=it's", 390, 844, "/tmp/d")).toContain(`'http://x/?q=it'\\''s'`);
+	});
+});
+
+
+describe("the screenshot tool's whole page and kept file", () => {
+	it("takes the whole page in parts, top to bottom, and says how tall it is and where it was cut", async () => {
+		const { env, commands, read } = machine(0, "parts 3 height 3500 cut 0\n");
+		const result = await run({ url: "http://localhost:5173/", full_page: true }, env);
+		expect(result.isError).toBeUndefined();
+		const dir = commands[0].match(/mkdir -p '(\/tmp\/pi-term-screenshot-[0-9a-f-]+)'/)?.[1];
+		expect(commands[0]).toBe(screenshotCommand("http://localhost:5173/", 1280, 800, dir!, true));
+		expect(commands[0].trimEnd().endsWith(`'${dir}' '' full`)).toBe(true);
+		expect(read).toEqual([`${dir}/shot-1.png`, `${dir}/shot-2.png`, `${dir}/shot-3.png`]);
+		expect(result.content[0].text).toBe(`The whole page http://localhost:5173/ at 1280 px wide, 3500 px tall, top to bottom in 3 parts of up to ${FULL_PAGE_PART} px:`);
+		expect(result.content.slice(1).map((part: { type: string }) => part.type)).toEqual(["image", "image", "image"]);
+		// Longer than the parts allow: said so. Without the script's last line: an error, not a guess.
+		const long = await run({ url: "http://localhost/", full_page: true }, machine(0, `parts ${FULL_PAGE_PARTS} height 20000 cut 1\n`).env);
+		expect(long.content[0].text).toContain(`(it is longer: cut at ${FULL_PAGE_PART * FULL_PAGE_PARTS} px)`);
+		expect((await run({ url: "http://localhost/", full_page: true }, machine(0, "").env)).isError).toBe(true);
+		// Parts too big together to show: as many as fit, and how many were left out.
+		const big = await run({ url: "http://localhost/", full_page: true }, machine(0, "parts 3 height 4000 cut 0\n", new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1)).env);
+		expect(big.content.slice(1)).toHaveLength(1);
+		expect(big.content[0].text).toContain("the last 2 are left out here, being over 5 MB together");
+		// The viewport alone, as before: the same command as ever.
+		const plain = machine(0);
+		await run({ url: "http://localhost:5173/" }, plain.env);
+		expect(plain.commands[0].trimEnd().endsWith(`800 '${plain.commands[0].match(/mkdir -p '([^']+)'/)?.[1]}'`)).toBe(true);
+	});
+
+	it("keeps the picture where asked, for the user to be shown it, and says how", async () => {
+		const { env, commands } = machine(0);
+		const result = await run({ url: "http://localhost:5173/", save_to: "~/cloud/shots/home page.png" }, env);
+		const dir = commands[0].match(/mkdir -p '([^']+)'/)?.[1];
+		expect(commands[1]).toBe(`mkdir -p '/Users/me/cloud/shots' && cp '${dir}/shot.png' '/Users/me/cloud/shots/home page.png'`);
+		expect(result.content[0].text).toBe("Screenshot of http://localhost:5173/ at 1280×800:\nKept at /Users/me/cloud/shots/home page.png: embed it in your reply to show the user (![screenshot](</Users/me/cloud/shots/home page.png>)).");
+		expect(commands.at(-1)).toBe(`rm -rf '${dir}'`);
+		// A whole page: a file for each part, numbered.
+		expect(savedPaths("/tmp/page.png", 3)).toEqual(["/tmp/page-1.png", "/tmp/page-2.png", "/tmp/page-3.png"]);
+		const whole = machine(0, "parts 2 height 2000 cut 0\n");
+		const parts = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/page.png" }, whole.env);
+		expect(whole.commands[1]).toMatch(/^mkdir -p '\/tmp' && cp '[^']+\/shot-1\.png' '\/tmp\/page-1\.png' && cp '[^']+\/shot-2\.png' '\/tmp\/page-2\.png'$/);
+		expect(parts.content[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png: embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
+	});
+
+	it("refuses to keep it anywhere else, before taking anything", async () => {
+		for (const save_to of ["~/.ssh/shot.png", "/tmp/shot.jpg", "/tmp/../etc/shot.png"]) {
+			const { env, commands } = machine(0);
+			const result = await run({ url: "http://localhost/", save_to }, env);
+			expect(result.isError).toBe(true);
+			expect(result.content[0].text).toContain("save_to must be a .png path under /tmp, ~/workspace or ~/cloud");
+			expect(commands).toEqual([]);
+		}
 	});
 });
 
@@ -428,6 +480,51 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	}, 60_000);
+
+	it("takes a whole page in parts, with what appears only on scroll, and through a page that reloads under it", async () => {
+		// 3500 px tall: blue from the top, a band at 1600 that turns green only once scrolled to, and one reload of the
+		// page as it is first scrolled (a site's own doing, which broke a hand-written script).
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(`<body style="margin:0;background:#0000ff"><div style="height:1600px"></div><div id="late" style="height:1900px;background:#ff0000"></div><script>
+				addEventListener("scroll", () => { if (!sessionStorage.reloaded) { sessionStorage.reloaded = "1"; location.reload(); } });
+				new IntersectionObserver((seen) => { if (seen.some((each) => each.isIntersecting)) document.getElementById("late").style.background = "#00ff00"; }).observe(document.getElementById("late"));
+			</script>`);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const port = (server.address() as { port: number }).port;
+		const dir = mkdtempSync(`${tmpdir()}/pi-term-screenshot-test-`);
+		try {
+			let env = process.env;
+			if (process.platform === "darwin") {
+				const current = `${dir}/home/${RUNNER_BROWSER_DIR}/current`;
+				mkdirSync(current, { recursive: true });
+				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' --use-mock-keychain --password-store=basic "$@"\n`, { mode: 0o755 });
+				env = { ...process.env, HOME: `${dir}/home` };
+			}
+			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 800, 600, `${dir}/shot`, true)], { env });
+			let said = "";
+			let out = "";
+			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
+			shell.stdout.on("data", (chunk) => (out += chunk));
+			const code = await new Promise((resolve) => shell.on("exit", resolve));
+			expect({ code, said: code === 0 ? "" : said.trim() }).toEqual({ code: 0, said: "" });
+			expect(out.trim().split("\n").at(-1)).toBe("parts 3 height 3500 cut 0");
+			const sizes = [1, 2, 3].map((n) => {
+				const png = new Uint8Array(readFileSync(`${dir}/shot/shot-${n}.png`));
+				const view = new DataView(png.buffer, png.byteOffset);
+				return [view.getUint32(16), view.getUint32(20)];
+			});
+			expect(sizes).toEqual([[800, FULL_PAGE_PART], [800, FULL_PAGE_PART], [800, 300]]);
+			expect(firstPixel(new Uint8Array(readFileSync(`${dir}/shot/shot-1.png`)))).toEqual([0, 0, 255]);
+			// The band below the first part: green, as it is once scrolled to.
+			expect(firstPixel(new Uint8Array(readFileSync(`${dir}/shot/shot-2.png`)))).toEqual([0, 255, 0]);
+			expect(existsSync(`${dir}/shot/shot.png`)).toBe(false);
+		} finally {
+			server.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 90_000);
 
 	it("draws an SVG the way the cloud machine does: fitted into the square, on white", () => {
 		const dir = mkdtempSync(`${tmpdir()}/pi-term-view-test-`);
