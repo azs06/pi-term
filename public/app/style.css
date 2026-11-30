@@ -4181,6 +4181,33 @@ textarea.project-notes-field {
 .toast[hidden] {
 	display: none;
 }
+/* A newer build is out: the toast's look, at the top and staying, with its two answers. */
+.toast.update-notice {
+	/* Under the page's bar (its title and actions stay usable). */
+	top: calc(env(safe-area-inset-top, 0px) + 68px);
+	bottom: auto;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 8px 8px 14px;
+	cursor: default;
+}
+.toast.update-notice[hidden] {
+	display: none;
+}
+.update-notice .update-reload {
+	min-height: 32px;
+	padding: 0 12px;
+}
+.update-notice .update-later {
+	width: 32px;
+	height: 32px;
+	min-width: 0;
+	min-height: 0;
+	border: 0;
+	background: transparent;
+	color: var(--muted);
+}
 .toast[data-level="error"] {
 	color: var(--danger);
 	border-color: currentColor;

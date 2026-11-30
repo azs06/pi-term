@@ -107,6 +107,10 @@ export type UiSlice = {
 	stick: number;
 	/** The passing word over the page (lib/toast.ts); `seq` tells two equal ones apart. */
 	toast?: { level: "info" | "error"; text: string; seq: number };
+	/** A newer build of the app than this page runs, by its name (lib/version.ts), while a reload is offered. */
+	update?: string;
+	/** The build whose offer the user put off: not offered again. */
+	updateDismissed?: string;
 };
 
 export type ComposerSlice = {
