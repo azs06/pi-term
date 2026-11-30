@@ -2535,6 +2535,24 @@ a.side-row.session-link[aria-current="page"] {
 .session-start:disabled {
 	opacity: 0.45;
 }
+/* The task's files: + before the task, as tall as Start, and over them both the tray (the composer's) on a line of its
+   own, inside the field's round corners. */
+.session-new {
+	flex-wrap: wrap;
+}
+.session-add.round {
+	flex: none;
+	width: 40px;
+	height: 40px;
+}
+.session-new .session-tray {
+	flex: 0 0 100%;
+	box-sizing: border-box;
+	padding: 8px 10px 2px;
+}
+.session-new .session-tray[hidden] {
+	display: none;
+}
 /* The new session's model (the composer's quiet pill, .model) before Start, as tall as Start so the two sit on one line
    at the field's foot. It gives way first, to two fifths of the field at most: the task keeps the room (a phone puts
    the model on a line of its own, below). */
@@ -2905,9 +2923,15 @@ textarea.project-notes-field {
 		min-height: 44px;
 		padding-block: 11px;
 	}
-	.session-start.round {
+	.session-start.round,
+	.session-add.round {
 		width: 44px;
 		height: 44px;
+	}
+	/* Its files' tray keeps the touch tray's room for the Remove buttons, without its pull upwards. */
+	.session-new .session-tray {
+		margin-top: 0;
+		padding: 12px 16px 2px 10px;
 	}
 	.project-page .session-new .session-model select {
 		min-height: 44px;
@@ -2919,6 +2943,10 @@ textarea.project-notes-field {
 	}
 	.session-new:has(.session-model:not([hidden])) .session-task {
 		flex-basis: 100%;
+		order: -1;
+	}
+	.session-new:has(.session-model:not([hidden])) .session-tray {
+		order: -2;
 	}
 	.session-new .session-model {
 		max-width: none;

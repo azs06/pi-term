@@ -32,7 +32,7 @@ export function composerPlaceholder({ busy, waiting, temporary, agentTitle, main
 export const MAX_PHOTOS = 4;
 const MAX_EDGE = 1280;
 /** Base64 characters for all photos of one message (the server's limit: they are stored in one transcript row). */
-const MAX_PHOTO_CHARS = 1_400_000;
+export const MAX_PHOTO_CHARS = 1_400_000;
 
 /**
  * The + button (#add): what is attaching or saving a note disables it, and so does compacting memory, which gets the
@@ -83,7 +83,7 @@ export function submit(steer: boolean): void {
 	pinToBottom();
 }
 
-async function uploadAttachment(file: File): Promise<Attachment> {
+export async function uploadAttachment(file: File): Promise<Attachment> {
 	if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name} is over 95 MB`);
 	const response = await fetch(`/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: authHeaders({ "content-type": "application/octet-stream" }), body: file });
 	const result = (await response.json().catch(() => ({}))) as Attachment & { error?: string };
@@ -91,7 +91,7 @@ async function uploadAttachment(file: File): Promise<Attachment> {
 	return result;
 }
 
-async function shrink(file: File): Promise<Photo> {
+export async function shrink(file: File): Promise<Photo> {
 	const bitmap = await createImageBitmap(file);
 	const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
 	const canvas = document.createElement("canvas");

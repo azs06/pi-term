@@ -144,7 +144,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 - **The project page** of a GitHub project has a **Coding sessions** card, first in its column. It lists every session:
   title, then branch, PR (number and state) and how long ago it was active, each a link to its chat. Under the list is a
-  **New session** box: a task, the model, and Start, which opens the new session's chat. On a computer the bar's **New session**
+  **New session** box: a task, files for it, the model, and Start, which opens the new session's chat. On a computer the bar's **New session**
   button (where a folder has **Open in chat**) starts one the same way, with the box's task or none (2026-11-22). It
   always starts a new session: resuming one is its row's job.
 - **The model** (2026-11-30) is a select in the box, before Start. Untouched it shows Main's model, read from Main's row
@@ -158,6 +158,18 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   Main changing model between the tries is a new request). The server answers 400 for a `model` that isn't
   `{provider, modelId}` (both text) or that its model registry doesn't have (it doesn't check the picker's list). In the
   session's chat, the composer's picker changes that session's model (`configure`).
+- **Files with the task** (2026-11-30). **+** in the box, before the task, picks any files; they show over the task (a
+  picture as it looks, any other file by name and size, each with Remove) until the session starts. Every file is
+  uploaded as it is (`POST /files/upload`, the composer's attachments), pictures too: in a repo a logo or a screenshot
+  is as often a file to commit as something to look at. The task then ends with the composer's line for each
+  (`[Attached file "name" (size), id …]`), which the session's `attachment` tool saves into its checkout. A picture
+  also goes shrunk with the task for the model to see (`images` in the POST, checked and sent as a chat message's
+  photos: four at most, described first for a model that can't see them); a fifth is only a file, and one that
+  couldn't be uploaded is still seen, with a notice. Start (the box's and the bar's) waits while files go up. Files or
+  photos alone are a task: the session's title comes from the typed words only, so such a session is untitled, on
+  `pi/session`. A start refused for its photos (400) makes no session. A failed start keeps the files, and a retry is
+  the same request only with the same files. Attachments are kept 30 days. No paste or drag-and-drop yet (the chat's
+  composer has neither).
 - **The sidebar** lists a GitHub project's three latest sessions under its row: title, then the PR number (with its
   state once merged or closed) or how long ago it was active. The page lists the rest. `GET /projects` carries up to 20
   sessions per GitHub project (`MAX_LISTED_SESSIONS`).

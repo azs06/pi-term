@@ -1004,15 +1004,27 @@ export function sessionModelOptions(choices, main, name) {
 
 /**
  * The body of POST /projects/:id/sessions: the task, the requestId that makes a retry start one session, and the model
- * only when one was picked (sessionModel).
+ * only when one was picked (sessionModel), and the photos going with the task, when there are any.
  * @param {string} task
  * @param {string} requestId
  * @param {string} model `provider/modelId`, or "" for Main's
+ * @param {{ data: string, mimeType: string }[]} [photos]
  */
-export function sessionStartBody(task, requestId, model) {
-	if (!model) return { task, requestId };
+export function sessionStartBody(task, requestId, model, photos = []) {
+	const images = photos.length > 0 ? { images: photos.map(({ data, mimeType }) => ({ data, mimeType })) } : {};
+	if (!model) return { task, requestId, ...images };
 	const at = model.indexOf("/");
-	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) } };
+	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) }, ...images };
+}
+
+/**
+ * A New session's task as its request is keyed (sessionRequest): its text, and with photos each one's size and end, so
+ * a retry with a photo added, removed or changed is a new request. (An attached file is named in the text, by its id.)
+ * @param {string} task
+ * @param {{ data: string }[]} [photos]
+ */
+export function sessionTaskKey(task, photos = []) {
+	return photos.length === 0 ? task : `${task}\u0000${photos.map((photo) => `${photo.data.length}:${photo.data.slice(-32)}`).join(",")}`;
 }
 
 /**

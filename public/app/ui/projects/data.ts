@@ -8,13 +8,15 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
-import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, type trashSession } from "../../state.js";
+import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, type trashSession } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
 import { current, notify } from "../../store/conversation.ts";
 import { api, authHeaders, getOrNothing, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
 import { type FileListing, listedProjects, type Project, type PullRequest, type Session, type TrashListing } from "../../store/projects.ts";
+import type { Attachment, Photo } from "../../store/types.ts";
+import { MAX_PHOTO_CHARS, MAX_PHOTOS, shrink, submitText, uploadAttachment } from "../composer/compose.ts";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -93,6 +95,13 @@ export function failed(error: unknown): void {
 type TrashSession = ReturnType<typeof trashSession>;
 export type Shown = { url: string; name: string; type: string; seq: number; revoke: boolean };
 
+/**
+ * A file added to a New session's task. `file`: it uploaded, so the task names it and the session can save it into its
+ * checkout as it is. `photo`: a picture's shrunk copy, sent with the task for the model to look at. A picture has both
+ * while the photos one message carries allow; neither is never kept.
+ */
+export type SessionFile = { key: number; name: string; file?: Attachment; photo?: Photo };
+
 type Local = {
 	/** id → instructions being typed (kept across refreshes, and a visit to another project). */
 	drafts: Record<string, string>;
@@ -102,6 +111,10 @@ type Local = {
 	uploads: Record<string, string>;
 	/** What is typed in each project's New session box. */
 	sessionDrafts: Record<string, string>;
+	/** The files added to each project's New session task, in the order they were added. */
+	sessionFiles: Record<string, SessionFile[]>;
+	/** id → how many picks of files for its task are still going up: its Start waits for them. */
+	sessionAttaching: Record<string, number>;
 	/**
 	 * id → the model picked for its next coding sessions (`provider/modelId`); none, Main's. Here, not in the card, so the
 	 * bar's New session sends the same one as the card's arrow. Kept after a start, as the chat's picker keeps its pick:
@@ -120,7 +133,7 @@ type Local = {
 	viewer?: Shown;
 };
 
-export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionModels: {}, starting: {}, trashSeq: 0 }));
+export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionModels: {}, starting: {}, trashSeq: 0 }));
 
 export function useLocal<T>(select: (state: Local) => T): T {
 	return useStore(local, select);
@@ -135,6 +148,54 @@ export function withKey<T>(record: Record<string, T>, key: string, value: T | un
 }
 
 /* ---------- New session: the card's arrow and Enter, and the bar's button ---------- */
+
+let fileKeys = 0;
+
+/**
+ * Files picked for project `id`'s New session task. Each uploads as it is, pictures too: a session's work is in a
+ * repo, where a logo or a screenshot is as often a file to commit as something to look at (the chat's composer sends a
+ * picture only to be seen). A picture also goes shrunk with the task, for the model to see, while one message's photos
+ * allow (MAX_PHOTOS, MAX_PHOTO_CHARS); past that it is only the file. One that didn't upload is said, and a picture is
+ * then still sent to be seen.
+ */
+export async function addSessionFiles(id: string, chosen: File[]): Promise<void> {
+	if (chosen.length === 0) return;
+	const count = (by: number) => local.setState((s) => ({ sessionAttaching: withKey(s.sessionAttaching, id, (s.sessionAttaching[id] ?? 0) + by || undefined) }));
+	count(1);
+	try {
+		for (const each of chosen) {
+			const picture = each.type.startsWith("image/");
+			let file: Attachment | undefined;
+			let failure: string | undefined;
+			try {
+				file = await uploadAttachment(each);
+			} catch (error) {
+				failure = errorText(error);
+			}
+			let photo: Photo | undefined;
+			// As the list is now: one may have been removed, or another pick's landed, while this one went up.
+			const photos = (local.getState().sessionFiles[id] ?? []).flatMap((item) => (item.photo ? [item.photo] : []));
+			if (picture && photos.length < MAX_PHOTOS) {
+				const shrunk = await shrink(each).catch(() => undefined);
+				if (shrunk && photos.reduce((sum, p) => sum + p.data.length, shrunk.data.length) <= MAX_PHOTO_CHARS) photo = shrunk;
+			}
+			if (failure !== undefined) notify("error", photo ? `Could not attach ${each.name} as a file (${failure}): the session will see the picture, but can't save it.` : `Could not attach ${each.name}: ${failure}`);
+			if (file === undefined && photo === undefined) continue;
+			const added: SessionFile = { key: ++fileKeys, name: each.name, ...(file && { file }), ...(photo && { photo }) };
+			local.setState((s) => ({ sessionFiles: { ...s.sessionFiles, [id]: [...(s.sessionFiles[id] ?? []), added] } }));
+		}
+	} finally {
+		count(-1);
+	}
+}
+
+/** One of the task's files taken off again (its key: the list may have changed since it was drawn). */
+export function dropSessionFile(id: string, key: number): void {
+	local.setState((s) => {
+		const left = (s.sessionFiles[id] ?? []).filter((item) => item.key !== key);
+		return { sessionFiles: withKey(s.sessionFiles, id, left.length > 0 ? left : undefined) };
+	});
+}
 
 /**
  * Each project's New session not yet confirmed: its task, the model it would run on and its requestId. A retry of the
@@ -158,23 +219,31 @@ function pickedModel(id: string): string {
 }
 
 /**
- * Start a session in `project` with the box's task (or none) on the picked model, then show its chat. Why it didn't
- * start, if it didn't.
+ * Start a session in `project` with the box's task (or none) and the files added to it, on the picked model, then show
+ * its chat. The task names each file that uploaded (the composer's line, which the session's attachment tool reads) and
+ * carries the pictures' shrunk copies. Why it didn't start, if it didn't.
  */
 export async function startSession(project: Project, task: string): Promise<string | undefined> {
 	const { id } = project;
 	if (local.getState().starting[id]) return undefined;
+	if (local.getState().sessionAttaching[id]) return "its files are still uploading.";
+	const files = local.getState().sessionFiles[id] ?? [];
+	const photos = files.flatMap((item) => (item.photo ? [item.photo] : []));
+	const text = submitText(
+		task.trim(),
+		files.flatMap((item) => (item.file ? [item.file] : [])),
+	);
 	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
 	// The same task on the same model tried again keeps its requestId; a changed one is a new start.
 	const model = pickedModel(id);
-	const request = sessionRequest(sessionRequests.get(id), task, model || mainModel(current().summaries), () => crypto.randomUUID());
+	const request = sessionRequest(sessionRequests.get(id), sessionTaskKey(text, photos), model || mainModel(current().summaries), () => crypto.randomUUID());
 	sessionRequests.set(id, request);
 	const hash = projectHash(id);
 	try {
-		const body = await api<{ session: { conversationId: number } }>(`/projects/${id}/sessions`, { method: "POST", body: JSON.stringify(sessionStartBody(task, request.requestId, model)) });
+		const body = await api<{ session: { conversationId: number } }>(`/projects/${id}/sessions`, { method: "POST", body: JSON.stringify(sessionStartBody(text, request.requestId, model, photos)) });
 		sessionRequests.delete(id);
-		// The task is used up; the model stays picked (Local.sessionModels).
-		local.setState((s) => ({ sessionDrafts: withKey(s.sessionDrafts, id, undefined) }));
+		// The task and its files are used up; the model stays picked (Local.sessionModels).
+		local.setState((s) => ({ sessionDrafts: withKey(s.sessionDrafts, id, undefined), sessionFiles: withKey(s.sessionFiles, id, undefined) }));
 		await Promise.all([refetchProjects(), queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 }).catch(() => undefined)]);
 		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
 		if (location.hash === hash) location.hash = sessionHash(body.session.conversationId);

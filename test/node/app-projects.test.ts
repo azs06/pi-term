@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qk, queryClient } from "../../public/app/store/queries.ts";
-import { endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
+import { addSessionFiles, dropSessionFile, endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
 import { commit } from "../../public/app/store/conversation.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
@@ -200,5 +200,88 @@ describe("New session's model", () => {
 		await startSession(project, "Other");
 		expect(posts[3]).not.toHaveProperty("model");
 		expect(posts[3].requestId).toBe(posts[2].requestId);
+	});
+});
+
+describe("New session's files", () => {
+	const project = { id: "g", kind: "github", name: "app", repo: "me/app" } as never;
+	const photo = { url: "data:image/jpeg;base64,QUJD", mimeType: "image/jpeg", data: "QUJD" };
+	const line = (name: string, size: string, id: string) => `[Attached file "${name}" (${size}), id ${id}: save it to the machine with the attachment tool to use it]`;
+	/** Uploads answered with ids u1, u2… (those named in `refuse` fail), and the POSTs to /projects/g/sessions by body. */
+	function server({ refuse = [] as string[], failures = 0 } = {}) {
+		const posts: Record<string, unknown>[] = [];
+		let uploads = 0;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (path: string, init: RequestInit = {}) => {
+				if (path.startsWith("/files/upload")) {
+					const name = new URL(path, "http://x").searchParams.get("name") ?? "";
+					if (refuse.includes(name)) return new Response(JSON.stringify({ error: "file storage is not configured" }), { status: 404 });
+					return new Response(JSON.stringify({ id: `u${++uploads}`, name, size: (init.body as File).size }));
+				}
+				if (init.method !== "POST") return new Response(JSON.stringify(path.endsWith("/sessions") ? { sessions: [] } : listing));
+				posts.push(JSON.parse(String(init.body)));
+				if (posts.length <= failures) throw new TypeError("Failed to fetch");
+				return new Response(JSON.stringify({ session: { conversationId: 9 } }), { status: 201 });
+			}),
+		);
+		return posts;
+	}
+	const file = (name: string, type: string, bytes = 3) => new File([new Uint8Array(bytes)], name, { type });
+	const names = () => (local.getState().sessionFiles.g ?? []).map((item) => [item.name, Boolean(item.file), Boolean(item.photo)]);
+
+	beforeEach(() => {
+		vi.stubGlobal("location", { hash: "#p/g" });
+		// A picture shrinks to the one small JPEG here.
+		vi.stubGlobal("createImageBitmap", async () => ({ width: 10, height: 10 }));
+		vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => photo.url }) });
+		local.setState({ sessionFiles: {}, sessionAttaching: {}, sessionModels: {}, starting: {} });
+	});
+
+	it("uploads every file, a picture too, and sends a picture's shrunk copy with the task; a start uses them up", async () => {
+		const posts = server();
+		await addSessionFiles("g", [file("spec.pdf", "application/pdf"), file("logo.png", "image/png")]);
+		expect(names()).toEqual([["spec.pdf", true, false], ["logo.png", true, true]]);
+		expect(local.getState().sessionAttaching.g).toBeUndefined();
+		expect(await startSession(project, " Use the logo ")).toBeUndefined();
+		expect(posts[0]).toEqual({ task: `Use the logo\n${line("spec.pdf", "1 KB", "u1")}\n${line("logo.png", "1 KB", "u2")}`, requestId: expect.any(String), images: [{ data: "QUJD", mimeType: "image/jpeg" }] });
+		expect(local.getState().sessionFiles.g).toBeUndefined();
+	});
+
+	it("starts with files alone, and without the one taken off again", async () => {
+		const posts = server();
+		await addSessionFiles("g", [file("a.txt", "text/plain"), file("b.txt", "text/plain")]);
+		dropSessionFile("g", local.getState().sessionFiles.g[0].key);
+		await startSession(project, "");
+		expect(posts[0]).toEqual({ task: line("b.txt", "1 KB", "u2"), requestId: expect.any(String) });
+	});
+
+	it("keeps a picture to be seen when it can't be stored, drops any other file that can't, and sends four photos at most", async () => {
+		const posts = server({ refuse: ["shot.png", "notes.txt"] });
+		await addSessionFiles("g", [file("shot.png", "image/png"), file("notes.txt", "text/plain")]);
+		expect(names()).toEqual([["shot.png", false, true]]);
+		await addSessionFiles("g", ["1", "2", "3", "4"].map((n) => file(`${n}.png`, "image/png")));
+		// The fifth picture is a file only: one message carries four photos.
+		expect(names().map(([, , seen]) => seen)).toEqual([true, true, true, true, false]);
+		await startSession(project, "");
+		expect((posts[0].images as unknown[]).length).toBe(4);
+		expect(String(posts[0].task).split("\n")).toHaveLength(4);
+	});
+
+	it("waits for files still going up, keeps them when the start fails, and retries the same files as the same request", async () => {
+		const posts = server({ failures: 2 });
+		local.setState({ sessionAttaching: { g: 1 } });
+		expect(await startSession(project, "Fix it")).toBe("its files are still uploading.");
+		expect(posts).toHaveLength(0);
+		local.setState({ sessionAttaching: {} });
+		await addSessionFiles("g", [file("logo.png", "image/png")]);
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		expect(names()).toEqual([["logo.png", true, true]]);
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		expect(posts[1].requestId).toBe(posts[0].requestId);
+		// Another file is another task: a new request.
+		await addSessionFiles("g", [file("b.png", "image/png")]);
+		await startSession(project, "Fix it");
+		expect(posts[2].requestId).not.toBe(posts[0].requestId);
 	});
 });

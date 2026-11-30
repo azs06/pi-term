@@ -63,8 +63,8 @@ import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, 
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import { serveFile } from "./file-route.ts";
-import { photoInput } from "./photos.ts";
-import { attachmentsExtension, pruneAttachments } from "./attachments.ts";
+import { type Photo, photoInput, validPhotos } from "./photos.ts";
+import { ATTACHED_LINE, attachmentsExtension, pruneAttachments } from "./attachments.ts";
 import { branchChanges, branchDiff, type ChangeScope, repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
@@ -6141,9 +6141,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
-	 * `task` (its first message), `branch` (else a new `pi/<title>`), `model`, `thinkingLevel`. A branch a live session
-	 * has already resumes that session, with the task sent into it (`told`: from a run a scout's words started, `untrusted`).
-	 * Throws with what was wrong.
+	 * `task` (its first message), `images` (photos sent with it, as a chat message's: src/photos.ts), `branch` (else a new
+	 * `pi/<title>`), `model`, `thinkingLevel`. A branch a live session has already resumes that session, with the task
+	 * sent into it (`told`: from a run a scout's words started, `untrusted`). Throws with what was wrong.
 	 */
 	private async startSession(project: Project, body: Record<string, unknown>, told = false): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
@@ -6155,6 +6155,8 @@ export class AgentDO extends DurableObject<Env> {
 			return value.trim() === "" ? undefined : value.trim();
 		};
 		const task = text(body.task, "task", 60_000);
+		// Checked before anything is made: a start refused for its photos leaves no empty session behind.
+		const photos = validPhotos(body.images);
 		const branch = text(body.branch, "branch", 120);
 		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name PiTerm can use.`);
 		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
@@ -6163,14 +6165,16 @@ export class AgentDO extends DurableObject<Env> {
 		if (model !== undefined && (typeof model !== "object" || model === null || Array.isArray(model) || typeof model.provider !== "string" || model.provider === "" || typeof model.modelId !== "string" || model.modelId === "")) {
 			throw new Error("model must be {provider, modelId}, both text.");
 		}
-		// No title: the task's first line of words (a task Main wrote may open with "# Fix login" or "**Goal:**").
-		const title = text(body.title, "title", 120) ?? (task === undefined ? undefined : (plainText(task).split("\n").find((line) => line.trim()) ?? "").slice(0, 60).trim() || undefined);
+		// No title: the task's first line of words (a task Main wrote may open with "# Fix login" or "**Goal:**"), never a
+		// line the app wrote naming an attached file: a task of files alone is untitled, on a branch named as one is.
+		const title = text(body.title, "title", 120) ?? (task === undefined ? undefined : (plainText(task).split("\n").find((line) => line.trim() && !ATTACHED_LINE.test(line)) ?? "").slice(0, 60).trim() || undefined);
 		// A client's own requestId makes a retried POST start one session and send the task once.
 		const requestId = typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
 		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: model === undefined ? undefined : { provider: model.provider as string, modelId: model.modelId as string }, thinkingLevel: body.thinkingLevel as string | undefined }));
 		this.sessionWrites = made.catch(() => {});
 		const { session, resumed } = await made;
-		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`, told);
+		// Photos alone are a task too (what they show is the work), as a chat takes a message of photos alone.
+		if (task !== undefined || photos.length > 0) await this.sendToSession(session, task ?? "", `session-task:${requestId}`, told, photos);
 		const row = this.conversations.live(session.conversationId);
 		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
 	}
@@ -6219,12 +6223,14 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Send a message into a coding session as its user's (`requestId` keeps a resend from landing twice), and follow its
 	 * run. `told`: Main sent it from a run a scout's words started, so the session's run it starts asks for everything
-	 * outward too (`scoutToldInputKey`), its pushes to GitHub and pull request included.
+	 * outward too (`scoutToldInputKey`), its pushes to GitHub and pull request included. `photos` go with it as a chat
+	 * message's do (described first for a session's model that can't see them).
 	 */
-	private async sendToSession(session: SessionRecord, content: string, requestId: string, told = false): Promise<void> {
+	private async sendToSession(session: SessionRecord, text: string, requestId: string, told = false, photos: readonly Photo[] = []): Promise<void> {
 		const id = session.conversationId as unknown as ConversationId;
 		const conversation = await this.harness.conversation(id, context);
 		if (conversation === undefined) throw new Error(`session ${session.conversationId} is gone`);
+		const content = photos.length > 0 ? await this.clients.prepareInput(text, photos, conversation) : text;
 		if (told) this.ctx.storage.kv.put(scoutToldInputKey(requestId), session.conversationId);
 		await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
 		await this.submitted(id);

@@ -173,6 +173,48 @@ describe("coding sessions", () => {
 		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toHaveLength(2);
 	});
 
+	it("takes the task's photos and attached files: the photos go to the session's model, and the title is from the typed words only", async () => {
+		const stub = agent("sessions-files");
+		const project = await addRepo(stub);
+		const attached = '[Attached file "logo.svg" (2 KB), id AAAAAAAAAAAAAAAAAAAAAA: save it to the machine with the attachment tool to use it]';
+		const images = [{ data: "aGVsbG8=", mimeType: "image/jpeg" }];
+		const userOf = async (id: number) => (await entriesOf(stub, id)).find((entry) => entry.message?.role === "user")?.message as Message | undefined;
+		faux.setResponses([fauxAssistantMessage("on it"), fauxAssistantMessage("on it"), fauxAssistantMessage("on it")]);
+
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: `Use this logo in the header\n${attached}`, images, requestId: "files-1" });
+		expect(started.status).toBe(201);
+		expect(started.body.conversation.title).toBe("Use this logo in the header");
+		await settle(stub);
+		const first = await userOf(started.body.session.conversationId);
+		expect(first?.content).toEqual([{ type: "text", text: `Use this logo in the header\n${attached}` }, { type: "image", ...images[0] }]);
+		// The same request again starts no second session and sends nothing twice.
+		const retried = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: `Use this logo in the header\n${attached}`, images, requestId: "files-1" });
+		expect(retried.body.session.conversationId).toBe(started.body.session.conversationId);
+		await settle(stub);
+		expect((await entriesOf(stub, started.body.session.conversationId)).filter((entry) => entry.message?.role === "user")).toHaveLength(1);
+
+		// Photos alone are a task: the session starts untitled and gets them.
+		const seen = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "", images });
+		expect(seen.status).toBe(201);
+		expect(seen.body.session.branch).toBe("pi/session");
+		await settle(stub);
+		expect((await userOf(seen.body.session.conversationId))?.content).toEqual([{ type: "text", text: "" }, { type: "image", ...images[0] }]);
+
+		// Files alone: the line naming one is no title, nor a branch's name.
+		const filed = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: attached });
+		expect(filed.body.session.branch).toBe("pi/session-2");
+		expect(filed.body.conversation.title).toBe("");
+		await settle(stub);
+		expect(plain(await userOf(filed.body.session.conversationId))).toBe(attached);
+
+		// Photos that can't be sent refuse the start, and no session is left behind.
+		for (const bad of [[{ data: "not base64!", mimeType: "image/png" }], [{ data: "aGk=", mimeType: "application/pdf" }], Array(5).fill(images[0]), "x"]) {
+			const refused = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix it", images: bad });
+			expect(refused.status).toBe(400);
+		}
+		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toHaveLength(3);
+	});
+
 	it("leaves an approval it stopped waiting for answerable in the app, as a thread does", async () => {
 		const stub = agent("sessions-parks");
 		const project = await addRepo(stub);
