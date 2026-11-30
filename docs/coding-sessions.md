@@ -144,9 +144,20 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 - **The project page** of a GitHub project has a **Coding sessions** card, first in its column. It lists every session:
   title, then branch, PR (number and state) and how long ago it was active, each a link to its chat. Under the list is a
-  **New session** box: a task, and Start, which opens the new session's chat. On a computer the bar's **New session**
+  **New session** box: a task, the model, and Start, which opens the new session's chat. On a computer the bar's **New session**
   button (where a folder has **Open in chat**) starts one the same way, with the box's task or none (2026-11-22). It
   always starts a new session: resuming one is its row's job.
+- **The model** (2026-11-30) is a select in the box, before Start. Untouched it shows Main's model, read from Main's row
+  in the `summaries` frame (not the chat last shown), and the POST leaves `model` out, so the server starts the session
+  on Main's model at Main's thinking level. A pick sends `model: {provider, modelId}`, and the session starts on that
+  model at its own default thinking level. The pick is kept per project in the page's local store, which the bar's
+  button reads too, so both send the same one. It stays after a start (the task is cleared), but not across a reload.
+  Before each start it is checked against the models offered then: one no longer offered is dropped, and one that is
+  Main's model by then is not sent. On a phone the task takes the box's first line, the model and Start the next. A
+  retry reuses its requestId only for the same task on the same model in effect (Main's by name when none is sent, so
+  Main changing model between the tries is a new request). The server answers 400 for a `model` that isn't
+  `{provider, modelId}` (both text) or that its model registry doesn't have (it doesn't check the picker's list). In the
+  session's chat, the composer's picker changes that session's model (`configure`).
 - **The sidebar** lists a GitHub project's three latest sessions under its row: title, then the PR number (with its
   state once merged or closed) or how long ago it was active. The page lists the rest. `GET /projects` carries up to 20
   sessions per GitHub project (`MAX_LISTED_SESSIONS`).

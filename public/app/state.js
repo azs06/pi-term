@@ -959,6 +959,75 @@ export function modelName(choices, value) {
 	return choice.expired ? `${choice.label} · sign-in expired` : choice.label;
 }
 
+/* ---------- A new coding session's model (a GitHub project's Coding sessions card) ---------- */
+
+/**
+ * Main's model as `provider/modelId`, from its row in the `summaries` frame ("" before the rows come). It is what a
+ * session started without a model runs on (the server takes the main chat's), whichever chat is shown here: not
+ * `state.agent`, the shown chat's. The server sends the rows again when Main's model is changed.
+ * @param {Summary[]} summaries
+ */
+export function mainModel(summaries) {
+	const model = /** @type {{ model?: { provider?: unknown, modelId?: unknown } } | undefined} */ (summaries.find((row) => row.kind === "main"))?.model;
+	return typeof model?.provider === "string" && typeof model.modelId === "string" ? `${model.provider}/${model.modelId}` : "";
+}
+
+/**
+ * The model a new coding session is asked to start on, from the project's pick: "" for none, so the POST leaves `model`
+ * out and the server starts it on Main's model at Main's thinking level (a `model` sent alone drops the level). A pick
+ * no longer offered (gone from the list, or its sign-in on the Mac broken) is dropped, and so is one that is Main's
+ * model now: asking for it by name would only lose Main's thinking level.
+ * @param {string | undefined} pick `provider/modelId`
+ * @param {{ value: string, label: string, viaMac: boolean, signIn?: { state: string } }[]} choices
+ * @param {string} main Main's model, `provider/modelId`, or "" while not known
+ */
+export function sessionModel(pick, choices, main) {
+	if (!pick || pick === main) return "";
+	return pickerChoices(choices, "").some((choice) => choice.value === pick) ? pick : "";
+}
+
+/**
+ * The options of the card's model select: "" first, Main's model (what a session started without a pick runs on), named
+ * when Main's row has said which; then the picker's other models (modelOptions), Main's left out as it is the first.
+ * @param {{ value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: string, reason?: string } }[]} choices
+ * @param {string} main Main's model, `provider/modelId`, or "" while not known
+ * @param {string} name what Main is called (mainLabel)
+ * @returns {{ value: string, label: string, title: string }[]}
+ */
+export function sessionModelOptions(choices, main, name) {
+	const own = main ? modelOptions(choices, main).find((option) => option.value === main) : undefined;
+	const first = own
+		? { value: "", label: own.label, title: `${name}'s model (${main}), at ${name}'s thinking level` }
+		: { value: "", label: `${name}'s model`, title: `The model ${name}'s chat is on, at its thinking level` };
+	return [first, ...modelOptions(choices, "").filter((option) => option.value !== main)];
+}
+
+/**
+ * The body of POST /projects/:id/sessions: the task, the requestId that makes a retry start one session, and the model
+ * only when one was picked (sessionModel).
+ * @param {string} task
+ * @param {string} requestId
+ * @param {string} model `provider/modelId`, or "" for Main's
+ */
+export function sessionStartBody(task, requestId, model) {
+	if (!model) return { task, requestId };
+	const at = model.indexOf("/");
+	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) } };
+}
+
+/**
+ * The request a New session sends: the one not yet confirmed again when its task and model are the same (the server
+ * gives back the session it made for that requestId, ignoring what else is sent), else a new one.
+ * @param {{ task: string, model: string, requestId: string } | undefined} pending
+ * @param {string} task
+ * @param {string} model the one it would run on: the pick, else Main's by name ("" only while Main's isn't known), so
+ *   a retry after Main changed model is a new request, and one whose pick Main moved onto is the same
+ * @param {() => string} newId
+ */
+export function sessionRequest(pending, task, model, newId) {
+	return pending && pending.task === task && pending.model === model ? pending : { task, model, requestId: newId() };
+}
+
 /**
  * When the top bar's model select needs drawing again: everything its options and tooltips show, so a changed
  * failure reason (a 401 that becomes a 403) or stand-in redraws them instead of keeping the old words.

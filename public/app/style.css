@@ -2535,6 +2535,25 @@ a.side-row.session-link[aria-current="page"] {
 .session-start:disabled {
 	opacity: 0.45;
 }
+/* The new session's model (the composer's quiet pill, .model) before Start, as tall as Start so the two sit on one line
+   at the field's foot. It gives way first, to two fifths of the field at most: the task keeps the room (a phone puts
+   the model on a line of its own, below). */
+.session-new .session-model {
+	max-width: 40%;
+}
+/* The pill's own look over a page's selects' (a bordered field with a chevron of its own: .model draws its chevron). */
+.project-page .session-new .session-model select {
+	min-height: 40px;
+	padding: 0 26px 0 10px;
+	color: var(--muted);
+	background: transparent;
+	border: 0;
+	border-radius: 999px;
+}
+.project-page .session-new .session-model select:hover {
+	background: color-mix(in srgb, var(--text) 7%, transparent);
+	color: var(--text);
+}
 .project-edit-actions {
 	display: flex;
 	gap: 8px;
@@ -2889,6 +2908,21 @@ textarea.project-notes-field {
 	.session-start.round {
 		width: 44px;
 		height: 44px;
+	}
+	.project-page .session-new .session-model select {
+		min-height: 44px;
+	}
+	/* Beside the model a phone's task would have too little room: the task takes the box's first line, the model (under
+	   its words) and Start the next, as the ChatGPT and Claude apps' prompt boxes have them. */
+	.session-new:has(.session-model:not([hidden])) {
+		flex-wrap: wrap;
+	}
+	.session-new:has(.session-model:not([hidden])) .session-task {
+		flex-basis: 100%;
+	}
+	.session-new .session-model {
+		max-width: none;
+		margin: 0 auto 0 4px;
 	}
 }
 /*

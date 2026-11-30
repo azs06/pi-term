@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
+import { AgentDoc } from "@earendil-works/pi-durable";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
@@ -11,7 +12,8 @@ import { codingSessionExtension } from "../src/sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, Sessions, validBranch } from "../src/sessions/sessions.ts";
 import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
-const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
+/** "other": a second model, so a session started on a model picked is told from one on Main's ("tools"). */
+const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }, { id: "other" }] });
 
 /** Each start of the fake cloud machine: the credential it was given. */
 let starts: { token: string; home: string }[];
@@ -266,6 +268,88 @@ describe("coding sessions", () => {
 		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toEqual([]);
 		const again = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Try it" });
 		expect(again.body.session.branch).toBe("pi/try-it");
+	});
+});
+
+describe("a coding session's model", () => {
+	/** What a conversation's agent stores: its model and thinking level (none set, none stored). */
+	const stored = (stub: DurableObjectStub, id: number) =>
+		inside(stub, async (instance) => {
+			const doc = (await instance.harness.snapshot(AgentDoc, id, BACKGROUND_CONTEXT)) as { model?: { provider: string; modelId: string }; thinkingLevel?: string } | undefined;
+			return { model: doc?.model && { provider: doc.model.provider, modelId: doc.model.modelId }, thinkingLevel: doc?.thinkingLevel };
+		});
+
+	it("starts on Main's model, as Main's row in the app says, until one is picked; picked, on that one at its own thinking level", async () => {
+		const stub = agent("sessions-model");
+		const project = await addRepo(stub);
+		// Main's row (the app's untouched picker shows it) names the model a session with none picked starts on.
+		const plain = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Plain" });
+		expect(plain.status).toBe(201);
+		const row = await inside(stub, (instance) => instance.conversations.mainSummary());
+		expect(row.model).toEqual({ provider: "faux", modelId: "tools" });
+		expect((await stored(stub, plain.body.session.conversationId)).model).toEqual(row.model);
+
+		// Main on a thinking level of its own: a session with none picked takes both.
+		expect((await call(stub, "/configure", "POST", { thinkingLevel: "high" })).status).toBe(200);
+		const followed = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Follows Main" });
+		expect(await stored(stub, followed.body.session.conversationId)).toEqual({ model: { provider: "faux", modelId: "tools" }, thinkingLevel: "high" });
+		expect(followed.body.conversation).toMatchObject({ model: { provider: "faux", modelId: "tools" }, thinkingLevel: "high" });
+
+		// Picked: that model, with no thinking level of Main's carried over to it.
+		const picked = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Picked", model: { provider: "faux", modelId: "other" } });
+		expect(picked.status).toBe(201);
+		expect(await stored(stub, picked.body.session.conversationId)).toEqual({ model: { provider: "faux", modelId: "other" }, thinkingLevel: undefined });
+		expect(picked.body.conversation.model).toEqual({ provider: "faux", modelId: "other" });
+		// Main's own stays as it was.
+		expect(await stored(stub, 1)).toEqual({ model: { provider: "faux", modelId: "tools" }, thinkingLevel: "high" });
+	});
+
+	it("refuses a model that isn't {provider, modelId} or isn't offered, starting nothing", async () => {
+		const stub = agent("sessions-model-bad");
+		const project = await addRepo(stub);
+		for (const model of ["faux/other", { provider: "faux" }, { provider: "faux", modelId: 3 }, { provider: "", modelId: "other" }, null, ["faux", "other"]]) {
+			const refused = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Bad", model });
+			expect(refused.status).toBe(400);
+			expect(refused.body.error).toBe("model must be {provider, modelId}, both text.");
+		}
+		const missing = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Bad", model: { provider: "faux", modelId: "missing" } });
+		expect(missing.status).toBe(400);
+		expect(missing.body.error).toContain("not available");
+		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toEqual([]);
+	});
+
+	it("changes to the model picked in the session's chat (WS configure), leaving Main's alone", async () => {
+		const stub = agent("sessions-model-configure");
+		const project = await addRepo(stub);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Switch" });
+		const id = started.body.session.conversationId as number;
+		expect((await stored(stub, id)).model).toEqual({ provider: "faux", modelId: "tools" });
+
+		const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+		const socket = response.webSocket!;
+		socket.accept();
+		const received: { type: string; conversationId?: number; message?: string }[] = [];
+		socket.addEventListener("message", (event) => {
+			received.push(JSON.parse(event.data as string));
+		});
+		const next = async (match: (frame: (typeof received)[number]) => boolean) => {
+			for (let i = 0; i < 200; i++) {
+				const found = received.find(match);
+				if (found) return found;
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			throw new Error("no such frame");
+		};
+		await next((frame) => frame.type === "snapshot");
+		socket.send(JSON.stringify({ type: "configure", conversationId: id, model: { provider: "faux", modelId: "other" } }));
+		await next((frame) => (frame.type === "ack" && frame.conversationId === id) || frame.type === "error");
+		expect(received.find((frame) => frame.type === "error")).toBeUndefined();
+		socket.close();
+
+		expect((await stored(stub, id)).model).toEqual({ provider: "faux", modelId: "other" });
+		expect((await stored(stub, 1)).model).toEqual({ provider: "faux", modelId: "tools" });
+		// Still a session, and its project's list still has it.
+		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions.map((each: { conversationId: number }) => each.conversationId)).toEqual([id]);
 	});
 });
 

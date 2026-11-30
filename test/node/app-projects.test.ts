@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qk, queryClient } from "../../public/app/store/queries.ts";
-import { endEdit, endSaved, local, startEdit } from "../../public/app/ui/projects/data.ts";
+import { endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
+import { commit } from "../../public/app/store/conversation.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
 import { fileFacts, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
@@ -109,4 +110,95 @@ it("says when an open file last changed and how big it is, only what its folder'
 	expect(fileFacts({ size: 3 * 1024 * 1024 }, now, "en-US")).toEqual({ size: "3.0 MB" });
 	expect(fileFacts({ modified: new Date(2026, 10, 10, 18, 30).getTime() }, now, "en-US")).toEqual({ modified: "Tue, Nov 10, 6:30 PM" });
 	expect(fileFacts(undefined, now)).toEqual({});
+});
+
+describe("New session's model", () => {
+	const project = { id: "g", kind: "github", name: "app", repo: "me/app" } as never;
+	const choices = [
+		{ value: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5", viaMac: false },
+		{ value: "anthropic/claude-opus-5-5", label: "Claude Opus 5.5", viaMac: false },
+	];
+	/** The POSTs to /projects/g/sessions, by body; the first `failures` of them fail as a lost answer would. */
+	function server(failures = 0) {
+		const posts: Record<string, unknown>[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (path: string, init: RequestInit = {}) => {
+				if (init.method !== "POST") return new Response(JSON.stringify(path.endsWith("/sessions") ? { sessions: [] } : listing));
+				posts.push(JSON.parse(String(init.body)));
+				if (posts.length <= failures) throw new TypeError("Failed to fetch");
+				return new Response(JSON.stringify({ session: { conversationId: 9 } }), { status: 201 });
+			}),
+		);
+		return posts;
+	}
+	const pick = (model: string | undefined) => local.setState((s) => ({ sessionModels: model === undefined ? {} : { ...s.sessionModels, g: model } }));
+
+	beforeEach(() => {
+		vi.stubGlobal("location", { hash: "#p/g" });
+		commit((s) => {
+			s.choices = choices as never;
+			s.summaries = [{ id: 1, kind: "main", title: "", updatedAt: 0, pinned: true, busy: false, model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } }] as never;
+		}, { sync: true });
+		pick(undefined);
+	});
+
+	it("leaves the model out until one is picked, then sends it, and keeps the pick after the start", async () => {
+		const posts = server();
+		expect(await startSession(project, "Fix it")).toBeUndefined();
+		expect(posts[0]).toEqual({ task: "Fix it", requestId: expect.any(String) });
+		expect(location.hash).toBe("#s/9");
+		location.hash = "#p/g";
+		pick("anthropic/claude-opus-5-5");
+		await startSession(project, "");
+		expect(posts[1]).toEqual({ task: "", requestId: expect.any(String), model: { provider: "anthropic", modelId: "claude-opus-5-5" } });
+		expect(local.getState().sessionModels.g).toBe("anthropic/claude-opus-5-5");
+	});
+
+	it("sends no model for Main's own, and drops a pick no longer offered", async () => {
+		const posts = server();
+		pick("anthropic/claude-sonnet-5-5");
+		await startSession(project, "a");
+		expect(posts[0]).not.toHaveProperty("model");
+		location.hash = "#p/g";
+		pick("openai/gpt-gone");
+		await startSession(project, "b");
+		expect(posts[1]).not.toHaveProperty("model");
+		expect(local.getState().sessionModels.g).toBeUndefined();
+	});
+
+	it("retries with the same requestId only while the model is the same", async () => {
+		const posts = server(2);
+		pick("anthropic/claude-opus-5-5");
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		expect(posts[1].requestId).toBe(posts[0].requestId);
+		pick(undefined);
+		await startSession(project, "Fix it");
+		expect(posts[2].requestId).not.toBe(posts[0].requestId);
+		expect(posts[2]).not.toHaveProperty("model");
+	});
+
+	it("keys a retry on the model in effect: Main changing model is a new request, Main moving onto the pick is not", async () => {
+		const main = (modelId: string) =>
+			commit((s) => {
+				s.summaries = [{ id: 1, kind: "main", title: "", updatedAt: 0, pinned: true, busy: false, model: { provider: "anthropic", modelId } }] as never;
+			}, { sync: true });
+		// No pick, and Main moves from Sonnet to Opus after the answer was lost: the session would run on another model.
+		const posts = server(3);
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		main("claude-opus-5-5");
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		expect(posts[1]).not.toHaveProperty("model");
+		expect(posts[1].requestId).not.toBe(posts[0].requestId);
+		// Opus picked while Main is on Sonnet, then Main moves onto Opus: the model is no longer sent, but it is the same one.
+		main("claude-sonnet-5-5");
+		pick("anthropic/claude-opus-5-5");
+		expect(await startSession(project, "Other")).toBe("Failed to fetch");
+		expect(posts[2]).toHaveProperty("model");
+		main("claude-opus-5-5");
+		await startSession(project, "Other");
+		expect(posts[3]).not.toHaveProperty("model");
+		expect(posts[3].requestId).toBe(posts[2].requestId);
+	});
 });
