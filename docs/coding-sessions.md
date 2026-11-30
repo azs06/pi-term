@@ -162,7 +162,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   picture as it looks, any other file by name and size, each with Remove) until the session starts. Every file is
   uploaded as it is (`POST /files/upload`, the composer's attachments), pictures too: in a repo a logo or a screenshot
   is as often a file to commit as something to look at. The task then ends with the composer's line for each
-  (`[Attached file "name" (size), id …]`), which the session's `attachment` tool saves into its checkout. A picture
+  (`[Attached file "name" (size), id …]`), which the session's `attachment` tool reads to save the file onto its machine, wherever the task needs it. A picture
   also goes shrunk with the task for the model to see (`images` in the POST, checked and sent as a chat message's
   photos: four at most, described first for a model that can't see them); a fifth is only a file, and one that
   couldn't be uploaded is still seen, with a notice. Start (the box's and the bar's) waits while files go up. Files or
