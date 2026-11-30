@@ -103,14 +103,15 @@ function text(value: string, isError = false) {
 
 /** A GET as the App, following a renamed repo's redirect within the API (nothing a review reads lives elsewhere). */
 async function get(app: GitHubApp, path: string, accept: string | undefined, signal?: AbortSignal): Promise<Response> {
+	// The account asked, carried along a renamed or moved repo's redirects (its new path, `/repositories/<id>`, names none).
+	let account = accountOf(path);
 	let response = await app.api(path, { signal, ...(accept === undefined ? {} : { accept }) });
 	for (let hops = 0; response.status >= 300 && response.status < 400 && hops < MAX_REDIRECTS; hops++) {
 		const location = response.headers.get("location");
 		if (location === null) break;
 		const next = new URL(location, `${API}${path}`);
 		if (next.origin !== API) break;
-		// As the account the path asked for: a renamed repo's new path (`/repositories/<id>`) names none.
-		const account = accountOf(next.pathname) ?? accountOf(path);
+		account = accountOf(next.pathname) ?? account;
 		response = await app.api(`${next.pathname}${next.search}`, { signal, ...(accept === undefined ? {} : { accept }), ...(account === undefined ? {} : { account }) });
 	}
 	return response;

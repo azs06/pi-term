@@ -196,7 +196,12 @@ export default {
 			return proxyGit(
 				request,
 				route,
-				lent.token,
+				// A repo moved to another of the user's accounts is followed there with that account's own token.
+				async (owner) => {
+					if (owner.toLowerCase() === route.owner.toLowerCase()) return lent.token;
+					const moved = await stub.githubToken(runnerId, runnerToken ?? "", run, owner);
+					return "error" in moved ? moved : moved.token;
+				},
 				fetch,
 				checkedCi,
 				async (repo, review) => (covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review, run)),

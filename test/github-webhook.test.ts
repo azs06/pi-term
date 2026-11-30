@@ -107,7 +107,7 @@ describe("which deliveries become cards", () => {
 });
 
 describe("the webhook route", () => {
-	async function deliver(event: string, payload: unknown, init: { secret?: string; signature?: string; method?: string; form?: boolean; ours?: (repo: string, branch: string) => Promise<boolean>; accounts?: string[] } = {}) {
+	async function deliver(event: string, payload: unknown, init: { secret?: string; signature?: string; method?: string; form?: boolean; ours?: (repo: string, branch: string) => Promise<boolean>; named?: { accounts?: { login: string; id: number }[]; error?: string } } = {}) {
 		const json = JSON.stringify(payload);
 		const body = init.form ? new URLSearchParams({ payload: json }).toString() : json;
 		const posted: { notice: GitHubNotice; id: string }[] = [];
@@ -121,7 +121,7 @@ describe("the webhook route", () => {
 			},
 			body: init.method === "GET" ? undefined : body,
 		});
-		const response = await handleWebhook(request, "secret" in init ? init.secret : SECRET, async (notice, id) => void posted.push({ notice, id }), init.ours ?? (async (_repo, branch) => branch.startsWith("pi/")), init.accounts);
+		const response = await handleWebhook(request, "secret" in init ? init.secret : SECRET, async (notice, id) => void posted.push({ notice, id }), init.ours ?? (async (_repo, branch) => branch.startsWith("pi/")), init.named);
 		return { status: response.status, posted };
 	}
 
@@ -146,16 +146,37 @@ describe("the webhook route", () => {
 	});
 
 	it("drops news about a repo of an account that isn't the user's: a stranger who installed the App", async () => {
-		const theirs = { ...workflowRun("failure"), repository: { full_name: "Stranger/app" } };
+		const named = { accounts: [{ login: "me", id: 1 }, { login: "acme", id: 2 }] };
+		const from = (full_name: string, id: number) => ({ ...workflowRun("failure"), repository: { full_name, owner: { login: full_name.split("/")[0], id } } });
 		const asked: string[] = [];
 		const ours = async (repo: string) => (asked.push(repo), true);
 		// Signed with the same secret (GitHub signs every installation's deliveries with it), on a branch named like the agent's.
-		expect(await deliver("workflow_run", theirs, { accounts: ["me", "acme"], ours })).toEqual({ status: 202, posted: [] });
+		expect(await deliver("workflow_run", from("stranger/app", 3), { named, ours })).toEqual({ status: 202, posted: [] });
+		// A named login that someone else now holds: told by its id.
+		expect(await deliver("workflow_run", from("acme/site", 777), { named, ours })).toEqual({ status: 202, posted: [] });
+		// A delivery that names no owner id is nobody's.
+		expect(await deliver("workflow_run", workflowRun("failure"), { named, ours })).toEqual({ status: 202, posted: [] });
 		expect(asked).toEqual([]);
-		expect((await deliver("workflow_run", workflowRun("failure"), { accounts: ["me", "acme"] })).posted).toHaveLength(1);
-		expect((await deliver("workflow_run", { ...workflowRun("failure"), repository: { full_name: "Acme/site" } }, { accounts: ["me", "acme"] })).posted).toHaveLength(1);
+		expect((await deliver("workflow_run", from("me/app", 1), { named })).posted).toHaveLength(1);
+		// The organization's, even renamed since: its id is the same.
+		expect((await deliver("workflow_run", from("acme-inc/site", 2), { named })).posted).toHaveLength(1);
 		// With no accounts named the App has one installation, the user's: everything signed is theirs.
-		expect((await deliver("workflow_run", theirs)).posted).toHaveLength(1);
+		expect((await deliver("workflow_run", from("stranger/app", 3))).posted).toHaveLength(1);
+		// Named but unreadable: nothing is taken, and GitHub is told the delivery failed.
+		expect(await deliver("workflow_run", from("me/app", 1), { named: { error: "GITHUB_APP_ACCOUNTS can't be read" } })).toEqual({ status: 503, posted: [] });
+	});
+
+	it("takes nothing about a fork's branch, though it is named like one of the agent's", async () => {
+		const fork = { full_name: "someone/app" };
+		const pull = (head: object) => ({ action: "closed", repository, pull_request: { number: 9, title: "Theirs", merged: true, head: { ref: "pi/fix-tests", ...head }, html_url: "https://github.com/me/app/pull/9" } });
+		expect(describeDelivery("pull_request", pull({ repo: fork }))).toBeUndefined();
+		expect(describeDelivery("pull_request", pull({ repo: null }))).toBeUndefined();
+		expect(describeDelivery("pull_request", pull({ repo: { full_name: "Me/App" } }))?.merged).toBe(true);
+		expect(describeDelivery("pull_request_review", { ...review("approved"), pull_request: { ...review("approved").pull_request, head: { ref: "pi/fix-tests", repo: fork } } })).toBeUndefined();
+		const run = workflowRun("failure");
+		expect(describeDelivery("workflow_run", { ...run, workflow_run: { ...run.workflow_run, head_repository: fork } })).toBeUndefined();
+		expect(describeDelivery("workflow_run", { ...run, workflow_run: { ...run.workflow_run, head_repository: repository } })?.title).toBe("CI failed: CI");
+		expect((await deliver("pull_request", pull({ repo: fork }))).posted).toEqual([]);
 	});
 
 	it("takes the agent's branches of any name, as the AgentDO tells them, and nothing about other branches", async () => {

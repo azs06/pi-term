@@ -12,17 +12,22 @@ const JWT_BACKDATE_S = 60;
 /** An installation token is renewed this long before it expires. */
 const RENEW_BEFORE_MS = 5 * 60_000;
 
+/** An account the App works through: its login (lowercase) and the id GitHub gave it, which no rename changes. */
+export type Account = { readonly login: string; readonly id: number };
+
 export type GitHubAppConfig = {
 	/** The App's Client ID (`Iv…`), the JWT issuer. */
 	readonly clientId: string;
 	/** The App's private key, PKCS#8 PEM. */
 	readonly privateKey: string;
 	/**
-	 * The accounts whose installations are used (the user's own first, then their organizations), lowercase. An App
-	 * that organizations can install is one anybody can install: an installation on any other account is never looked
-	 * up, so no token is ever made for it. Unset: the App must be installed on exactly one account.
+	 * The accounts whose installations are used (the user's own first, then their organizations). An App that
+	 * organizations can install is one anybody can install: an installation on any other account is never looked up,
+	 * so no token is ever made for it. Unset: the App must be installed on exactly one account.
 	 */
-	readonly accounts?: readonly string[];
+	readonly accounts?: readonly Account[];
+	/** GITHUB_APP_ACCOUNTS is set and can't be read: nothing is done as the App until it is put right. */
+	readonly accountsError?: string;
 };
 
 export type Installation = {
@@ -33,16 +38,37 @@ export type Installation = {
 	readonly repositorySelection: string;
 };
 
-/** A GitHub login: a user's or an organization's (a managed user's has a `_`). */
-const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+/** `login:id`. A login is a user's or an organization's (a managed user's has a `_`). */
+const ACCOUNT = /^([A-Za-z0-9][A-Za-z0-9_-]{0,38}):([1-9]\d{0,14})$/;
 /** The installations found are looked up again after this long, so one added on an organization is found. */
 const INSTALLATIONS_TTL_MS = 5 * 60_000;
+/** After a look GitHub didn't answer, the next one waits this long; the installations known go on working meanwhile. */
+const INSTALLATIONS_RETRY_MS = 30_000;
 
-/** The accounts named in `GITHUB_APP_ACCOUNTS` (commas or spaces between them), lowercase; undefined when none are. */
-export function appAccounts(value: string | undefined): string[] | undefined {
-	const accounts = [...new Set((value ?? "").split(/[\s,]+/).filter((login) => LOGIN.test(login)).map((login) => login.toLowerCase()))];
-	return accounts.length === 0 ? undefined : accounts;
+/**
+ * The accounts named in `GITHUB_APP_ACCOUNTS`: `login:id` each, commas or spaces between them. The id pins the
+ * account: a login can be renamed away and taken by someone else, its id can't. Nothing when the secret is unset or
+ * blank (the App's one installation is used). A value that names accounts but can't be read is an `error`, never
+ * "unset": while the App is public, falling back to "its one installation" could pick a stranger's.
+ */
+export function appAccounts(value: string | undefined): { accounts?: Account[]; error?: string } {
+	const entries = (value ?? "").split(/[\s,]+/).filter(Boolean);
+	if (entries.length === 0) return {};
+	const accounts: Account[] = [];
+	for (const entry of entries) {
+		const match = entry.match(ACCOUNT);
+		if (match === null) {
+			const login = entry.split(":")[0];
+			return { error: `GITHUB_APP_ACCOUNTS can't be read: ${JSON.stringify(entry.slice(0, 60))} is not login:id (the id is the account's number: gh api users/${/^[A-Za-z0-9_-]+$/.test(login) ? login : "<login>"} --jq .id). GitHub access is off until it is put right (docs/github-app.md, "Repos in an organization")` };
+		}
+		const account = { login: match[1].toLowerCase(), id: Number(match[2]) };
+		if (!accounts.some((known) => known.login === account.login)) accounts.push(account);
+	}
+	return { accounts };
 }
+
+/** `/repositories/<id>…`: a repo by its id, which names no account. */
+const BY_ID = /^\/repositories\/\d+(?:[/?#]|$)/;
 
 /**
  * The account a GitHub API path is about (`/repos/<owner>/…`, `/orgs/<org>/…`, `/users/<login>/…`), lowercase;
@@ -87,7 +113,7 @@ async function failure(response: Response, what: string): Promise<Error> {
 	return new Error(`GitHub: ${what} failed: HTTP ${response.status} ${message}`.trim());
 }
 
-type InstallationItem = { id?: unknown; account?: { login?: unknown } | null; app_slug?: unknown; repository_selection?: unknown; suspended_at?: unknown };
+type InstallationItem = { id?: unknown; account?: { login?: unknown; id?: unknown } | null; app_slug?: unknown; repository_selection?: unknown; suspended_at?: unknown };
 
 function installationOf(item: InstallationItem): Installation | undefined {
 	if (typeof item.id !== "number") return undefined;
@@ -128,21 +154,27 @@ export class GitHubApp {
 	}
 
 	/**
-	 * The installations the App works through, the user's own account first: those on the accounts named in the config,
-	 * or the App's one installation when none are named. Kept for INSTALLATIONS_TTL_MS.
+	 * The installations the App works through: those on the accounts the config names (in its order; one not installed
+	 * on is left out), or the App's one installation when it names none. The named ones are looked up again every
+	 * INSTALLATIONS_TTL_MS; the one installation is kept until a token for it can't be made.
 	 */
 	async installations(): Promise<Installation[]> {
-		if (this.found !== undefined && this.now() - this.found.at < INSTALLATIONS_TTL_MS) return this.found.list;
-		this.finding ??= (this.config.accounts === undefined ? this.onlyInstallation() : this.namedInstallations(this.config.accounts))
+		if (this.config.accountsError !== undefined) throw new Error(this.config.accountsError);
+		const accounts = this.config.accounts;
+		if (this.found !== undefined && (accounts === undefined || this.now() - this.found.at < INSTALLATIONS_TTL_MS)) return this.found.list;
+		this.finding ??= (accounts === undefined ? this.onlyInstallation() : this.namedInstallations(accounts))
 			.then(
 				(list) => {
 					this.found = { list, at: this.now() };
+					// A token of an installation that is gone (uninstalled, suspended) goes with it.
+					for (const id of [...this.tokens.keys()]) if (!list.some((installation) => installation.id === id)) this.tokens.delete(id);
 					return list;
 				},
 				(error) => {
-					// GitHub didn't answer the look again: the installations known go on working (a token for one that
-					// has gone fails to be made, which forgets them).
+					// GitHub didn't answer the look again (a "not installed" is an answer, and lands above): the
+					// installations known go on working, and the next look waits a little.
 					if (this.found === undefined) throw error;
+					this.found = { list: this.found.list, at: this.now() - INSTALLATIONS_TTL_MS + INSTALLATIONS_RETRY_MS };
 					return this.found.list;
 				},
 			)
@@ -169,36 +201,43 @@ export class GitHubApp {
 	/**
 	 * Each named account's installation, asked for by name: the list of every installation is never read, so however
 	 * many strangers install the App, theirs are never seen. An account without one (not installed yet, or suspended)
-	 * is left out.
+	 * is left out, and so is one whose login now belongs to another account (its id is not the one named).
 	 */
-	private async namedInstallations(accounts: readonly string[]): Promise<Installation[]> {
+	private async namedInstallations(accounts: readonly Account[]): Promise<Installation[]> {
 		const headers = apiHeaders(`Bearer ${await this.jwt()}`);
 		const list: Installation[] = [];
 		for (const account of accounts) {
 			// A user's and an organization's are separate routes; a login is one or the other.
 			for (const kind of ["users", "orgs"]) {
-				const response = await this.fetcher(`${API}/${kind}/${encodeURIComponent(account)}/installation`, { headers });
+				const response = await this.fetcher(`${API}/${kind}/${encodeURIComponent(account.login)}/installation`, { headers });
 				if (response.status === 404) continue;
-				if (!response.ok) throw await failure(response, `finding the App's installation on ${account}`);
+				if (!response.ok) throw await failure(response, `finding the App's installation on ${account.login}`);
 				const item = (await response.json()) as InstallationItem;
 				const installation = installationOf(item);
-				// The answer must be about the account asked for: nothing else is ever given a token.
-				if (installation !== undefined && installation.account.toLowerCase() === account && (item.suspended_at ?? null) === null) list.push(installation);
+				// The answer must be about the account named, by login and by id: nothing else is ever given a token.
+				const same = installation !== undefined && installation.account.toLowerCase() === account.login && item.account?.id === account.id;
+				if (same && (item.suspended_at ?? null) === null) list.push(installation);
 				break;
 			}
 		}
-		if (list.length === 0) throw new Error(`GitHub: the App is not installed on ${accounts.join(" or ")}; install it (docs/github-app.md, step 2)`);
 		return list;
 	}
 
 	/**
-	 * The installation that reaches `account`'s repos, or the user's own (the first) when the App isn't installed
-	 * there: someone else's public repo is read with the user's token, as it was before organizations.
+	 * The installation a request about `account`'s repos goes through. A named account's own, and nothing else in its
+	 * place: when the App isn't installed there, that is the answer. Any other account (someone else's public repo),
+	 * or none: the user's own, the first named.
 	 */
 	async installation(account?: string): Promise<Installation> {
 		const list = await this.installations();
+		const named = this.config.accounts;
+		// The App's one installation: `onlyInstallation` found it or threw.
+		if (named === undefined) return list[0];
 		const wanted = account?.toLowerCase();
-		return list.find((installation) => installation.account.toLowerCase() === wanted) ?? list[0];
+		const login = named.some((known) => known.login === wanted) ? wanted : named[0].login;
+		const found = list.find((installation) => installation.account.toLowerCase() === login);
+		if (found === undefined) throw new Error(`GitHub: the App is not installed on ${login} (or ${login} is no longer the account GITHUB_APP_ACCOUNTS names by its id); install it there (docs/github-app.md, "Repos in an organization")`);
+		return found;
 	}
 
 	/** An installation token for `account`'s repos (see `installation`) with at least RENEW_BEFORE_MS left. */
@@ -234,10 +273,29 @@ export class GitHubApp {
 
 	/**
 	 * A GitHub API request as an installation: `account`'s, or else that of the account `path` is about (`accountOf`).
-	 * `path` starts with "/". `accept`: another media type (a diff, a raw file).
+	 * `path` starts with "/". `accept`: another media type (a diff, a raw file). A repo read by its id
+	 * (`/repositories/<id>`, where a renamed or moved repo's redirect leads) names no account: it is asked of each
+	 * installation in turn, `account`'s first, until one can see it.
 	 */
 	async api(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; accept?: string; account?: string } = {}): Promise<Response> {
-		const headers = apiHeaders(`Bearer ${await this.installationToken(init.account ?? accountOf(path))}`);
+		const account = init.account ?? accountOf(path);
+		if (this.config.accounts === undefined || !BY_ID.test(path) || (init.method ?? "GET") !== "GET") return this.request(path, init, account);
+		const list = await this.installations();
+		const first = list.find((installation) => installation.account.toLowerCase() === account?.toLowerCase()) ?? list[0];
+		// None installed: `request` says so.
+		if (first === undefined) return this.request(path, init, account);
+		const order = [first, ...list.filter((installation) => installation !== first)];
+		let response = await this.request(path, init, order[0].account);
+		for (const installation of order.slice(1)) {
+			if (response.status !== 404) break;
+			await response.body?.cancel().catch(() => {});
+			response = await this.request(path, init, installation.account);
+		}
+		return response;
+	}
+
+	private async request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; accept?: string }, account: string | undefined): Promise<Response> {
+		const headers = apiHeaders(`Bearer ${await this.installationToken(account)}`);
 		if (init.accept !== undefined) headers.accept = init.accept;
 		if (init.body !== undefined) headers["content-type"] = "application/json";
 		return this.fetcher(`${API}${path}`, {
@@ -253,7 +311,7 @@ export class GitHubApp {
 	/**
 	 * What the App reaches, for checking the setup: the user's own account and how many repos in all, then each
 	 * account it works through. `named`: the accounts the config names (absent when it names none, and the App's one
-	 * installation is used), and `missing`: those of them the App isn't installed on.
+	 * installation is used), and `missing`: those of them the App isn't installed on, or whose id is another's.
 	 */
 	async status(): Promise<Installation & { repositories: number; accounts: { account: string; repositorySelection: string; repositories: number }[]; named?: string[]; missing?: string[] }> {
 		const list = await this.installations();
@@ -264,15 +322,16 @@ export class GitHubApp {
 			const { total_count } = (await response.json()) as { total_count: number };
 			accounts.push({ account: installation.account, repositorySelection: installation.repositorySelection, repositories: total_count });
 		}
-		const named = this.config.accounts;
-		const missing = named?.filter((account) => !list.some((installation) => installation.account.toLowerCase() === account));
-		return { ...list[0], repositories: accounts.reduce((sum, account) => sum + account.repositories, 0), accounts, ...(named && { named: [...named], missing }) };
+		const named = this.config.accounts?.map((account) => account.login);
+		const missing = named?.filter((login) => !list.some((installation) => installation.account.toLowerCase() === login));
+		// The user's own account, as `installation` picks it (it says so when the App isn't installed there).
+		return { ...(await this.installation()), repositories: accounts.reduce((sum, account) => sum + account.repositories, 0), accounts, ...(named && { named, missing }) };
 	}
 }
 
 /** The App from the Worker's secrets, or undefined when GitHub access is not set up. */
 export function gitHubAppFrom(env: { GITHUB_APP_CLIENT_ID?: string; GITHUB_APP_PRIVATE_KEY?: string; GITHUB_APP_ACCOUNTS?: string }): GitHubApp | undefined {
 	if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_PRIVATE_KEY) return undefined;
-	const accounts = appAccounts(env.GITHUB_APP_ACCOUNTS);
-	return new GitHubApp({ clientId: env.GITHUB_APP_CLIENT_ID.trim(), privateKey: env.GITHUB_APP_PRIVATE_KEY, ...(accounts && { accounts }) });
+	const { accounts, error } = appAccounts(env.GITHUB_APP_ACCOUNTS);
+	return new GitHubApp({ clientId: env.GITHUB_APP_CLIENT_ID.trim(), privateKey: env.GITHUB_APP_PRIVATE_KEY, ...(accounts && { accounts }), ...(error && { accountsError: error }) });
 }

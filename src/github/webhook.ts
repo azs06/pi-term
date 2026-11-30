@@ -8,6 +8,8 @@
  * Names and quoted text in a card come from GitHub, not the user.
  */
 
+import type { Account } from "./app.ts";
+
 /** The entry kind of a GitHub card (a coding session's chat; the main chat's older ones); memory reads it as a notice (src/memory/log.ts). */
 export const GITHUB_EVENT_KIND = "pt.github-event";
 export type GitHubEventData = {
@@ -80,6 +82,11 @@ function outcome(conclusion: unknown): boolean | undefined {
 	return undefined;
 }
 
+/** Whether a payload's repository object is `repo` (owner/name). */
+function sameRepo(value: unknown, repo: string): boolean {
+	return string(object(value).full_name).toLowerCase() === repo.toLowerCase();
+}
+
 function ciNotice(repo: string, branch: string, key: string, failed: boolean, name: string, url: string, pr: unknown, commit: string): GitHubNotice {
 	const number = object(pr).number;
 	const where = `${branch} in ${repo}${typeof number === "number" ? ` (PR #${number})` : ""}`;
@@ -100,6 +107,8 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 		const branch = string(run.head_branch);
 		const failed = outcome(run.conclusion);
 		if (!branch || failed === undefined) return undefined;
+		// A run for a fork's pull request: its branch is the fork's, whatever it is called.
+		if ("head_repository" in run && !sameRepo(run.head_repository, repo)) return undefined;
 		const name = line(run.name, 80) || "A workflow";
 		const commit = line(string(object(run.head_commit).message).split("\n")[0], 100);
 		const pr = Array.isArray(run.pull_requests) ? run.pull_requests[0] : undefined;
@@ -120,8 +129,12 @@ export function describe(event: string, payload: unknown): GitHubNotice | undefi
 	}
 
 	const pr = object(body.pull_request);
-	const branch = string(object(pr.head).ref);
+	const head = object(pr.head);
+	const branch = string(head.ref);
 	if (!branch) return undefined;
+	// A pull request from a fork is delivered here too (the base repo's): a branch of the fork with the same name as
+	// one of the agent's is not the agent's. (A deleted fork leaves `repo` null.)
+	if ("repo" in head && !sameRepo(head.repo, repo)) return undefined;
 	const about = `#${pr.number} "${line(pr.title, 100)}" (${branch} in ${repo})`;
 	const which = typeof pr.number === "number" ? { pr: { number: pr.number, title: line(pr.title, 200), url: githubUrl(pr.html_url) } } : {};
 
@@ -209,18 +222,21 @@ const text = (body: string, status: number) => new Response(`${body}\n`, { statu
 /**
  * Answer one delivery: check its signature, and hand news about a branch `ours` says is the agent's to `deliver` with
  * the delivery's id (the same on a redelivery, so a card is never posted twice). Anything else gets a 2xx too, since
- * GitHub marks other answers failed. `accounts` (lowercase): the only accounts whose repos are news. An App that
- * organizations can install is one anybody can, and GitHub signs a stranger's deliveries with the same secret.
+ * GitHub marks other answers failed. `named` (src/github/app.ts appAccounts): the only accounts whose repos are news,
+ * told by the id of the repo's owner (a login can pass to someone else). An App that organizations can install is one
+ * anybody can, and GitHub signs a stranger's deliveries with the same secret.
  */
 export async function handleWebhook(
 	request: Request,
 	secret: string | undefined,
 	deliver: (notice: GitHubNotice, deliveryId: string) => Promise<void>,
 	ours: (repo: string, branch: string) => Promise<boolean>,
-	accounts?: readonly string[],
+	named: { readonly accounts?: readonly Account[]; readonly error?: string } = {},
 ): Promise<Response> {
 	if (request.method !== "POST") return text("PiTerm: GitHub webhooks are POSTed", 405);
 	if (!secret) return text("PiTerm: the webhook secret is not set (docs/github-app.md)", 503);
+	// Named but unreadable is not "none named": every account's deliveries would count.
+	if (named.error !== undefined) return text("PiTerm: GITHUB_APP_ACCOUNTS can't be read (docs/github-app.md)", 503);
 	const body = await readBody(request);
 	if (body === undefined) return text("PiTerm: delivery too large", 413);
 	if (!(await signatureValid(secret, body, request.headers.get("x-hub-signature-256")))) return text("PiTerm: bad signature", 401);
@@ -240,7 +256,8 @@ export async function handleWebhook(
 	// Every branch first, so only news is checked against the agent's branches (which the AgentDO holds).
 	const notice = describe(event, payload);
 	if (notice === undefined || !deliveryId) return text("ignored", 202);
-	if (accounts !== undefined && !accounts.includes(notice.repo.split("/")[0].toLowerCase())) return text("ignored", 202);
+	const owner = object(object(object(payload).repository).owner).id;
+	if (named.accounts !== undefined && !named.accounts.some((account) => account.id === owner)) return text("ignored", 202);
 	if (!(await ours(notice.repo, notice.branch))) return text("ignored", 202);
 	await deliver(notice, deliveryId);
 	return text("posted", 200);
