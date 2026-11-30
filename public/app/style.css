@@ -12105,6 +12105,10 @@ a.setup-chip:hover {
 	min-width: 220px;
 	max-width: 280px;
 }
+/* Devices: room for a Mac's whole hostname beside its state. */
+.sidebar-flyout:has(.sidebar-flyout-device) {
+	max-width: min(340px, calc(100vw - 24px));
+}
 .sidebar-flyout-head {
 	display: flex;
 	align-items: baseline;
@@ -12132,11 +12136,18 @@ a.setup-chip:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+/* A device's name over its hostname. A long hostname is cut with an ellipsis: it never runs under the state beside it. */
 .sidebar-flyout-main {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 1px;
 	flex: 1;
 	min-width: 0;
+}
+.sidebar-flyout-main > * {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .sidebar-flyout-meta {
 	font: 400 11.5px/1.2 var(--mono);
@@ -12145,8 +12156,10 @@ a.setup-chip:hover {
 }
 .device-flyout-state {
 	display: inline-flex;
+	flex: none;
 	align-items: center;
 	gap: 5px;
+	margin-left: 10px;
 	font: 400 11.5px/1.2 var(--mono);
 	color: var(--muted);
 	white-space: nowrap;
