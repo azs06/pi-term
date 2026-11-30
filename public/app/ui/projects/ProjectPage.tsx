@@ -56,6 +56,7 @@ export function ProjectPage() {
 	const loading = projectShown !== undefined && !project;
 	// On a computer the bar is the page's header: the name is its title, where it lives its summary, Open and ⋯ its actions.
 	const wide = useMediaQuery(MEDIA.wide);
+	const narrow = !useMediaQuery(MEDIA.twoPanes);
 	const more = (
 		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
 			<Icon path={MORE_ICON} size={20} />
@@ -95,6 +96,12 @@ export function ProjectPage() {
 			</div>
 			{/* Keyed by the project: another one's page starts with its cards folded and its notes cut, as app.js showProject. */}
 			<ProjectGrid key={projectShown ?? ""} project={project} hidden={loading} />
+			{/* A narrow screen's New session: at the page's foot, where a phone's composer is, the sessions above it. */}
+			{narrow && project?.kind === "github" && !loading && (
+				<div className="session-dock">
+					<NewSession key={project.id} project={project} docked />
+				</div>
+			)}
 		</section>
 	);
 }
@@ -421,34 +428,23 @@ const settled = (session: Session) => session.prState === "merged" || session.pr
 const orderSessions = (sessions: readonly Session[]) => [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
 
 /**
- * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
- * line, and an empty task is allowed; + adds files to it, shown over it until it starts), then a row each to its chat, on one line where there is room: its title, its PR
- * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
- * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
- * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
+ * A new session's task box: the task (one line that grows; Enter starts it on a computer, Shift+Enter is a new line, and
+ * an empty task is allowed), + for its files (shown over it until it starts), the model and Start. In the Coding
+ * sessions card on a wide screen; on a narrow one (`docked`) at the foot of the page, where a phone's composer is,
+ * with the list above it. What is typed, picked and attached is the project's (data.ts `local`), so it is the same
+ * box wherever it is drawn.
  */
-function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+function NewSession({ project, docked = false }: { project: Project; docked?: boolean }) {
 	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
-	const now = useNow();
 	const draft = useLocal((s) => s.sessionDrafts[id] ?? "");
 	const starting = useLocal((s) => Boolean(s.starting[id]));
 	const files = useLocal((s) => s.sessionFiles[id]) ?? NO_FILES;
 	const attaching = useLocal((s) => Boolean(s.sessionAttaching[id]));
 	const picker = useRef<HTMLInputElement>(null);
 	const [error, setError] = useState<string | undefined>(undefined);
-	const [all, setAll] = useState(false);
-	const twoPanes = useMediaQuery(MEDIA.twoPanes);
-	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
-	// As narrow as the stylesheet gives the task the box's first line (max-width: 719px): + then comes after it.
-	const narrow = !twoPanes;
-	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
-	const { data: git } = useQuery(gitQuery);
-	const { repo: clone, ghProject } = lastGitFor(project, git);
-	const prs = clone?.prs ?? ghProject?.prs ?? [];
-	const sessions = full ?? project.sessions ?? [];
-	const ordered = orderSessions(sessions);
-	const shown = all ? ordered : ordered.slice(0, limit);
+	// Docked, the task has the box's first line and + comes after it, as the stylesheet lays a narrow one out.
+	const narrow = docked;
 	const start = async () => {
 		setError(undefined);
 		setError(await startSession(project, draft));
@@ -460,7 +456,6 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	);
 	return (
 		<>
-			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
 			<div className="session-new">
 				{/* The files going with the task (the composer's tray): a picture as it looks, any other file by its name. */}
 				<div className="tray session-tray" hidden={files.length === 0}>
@@ -527,6 +522,36 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 					The session didn't start: {error}
 				</p>
 			)}
+		</>
+	);
+}
+/**
+ * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
+ * line, and an empty task is allowed; + adds files to it, shown over it until it starts), then a row each to its chat, on one line where there is room: its title, its PR
+ * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
+ * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
+ * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
+ */
+function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+	const phone = useMediaQuery(MEDIA.phone);
+	const { id } = project;
+	const now = useNow();
+	const [all, setAll] = useState(false);
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	// Narrow (max-width: 719px, as the stylesheet has it): the task box is at the page's foot, not in this card.
+	const narrow = !twoPanes;
+	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
+	const { data: git } = useQuery(gitQuery);
+	const { repo: clone, ghProject } = lastGitFor(project, git);
+	const prs = clone?.prs ?? ghProject?.prs ?? [];
+	const sessions = full ?? project.sessions ?? [];
+	const ordered = orderSessions(sessions);
+	const shown = all ? ordered : ordered.slice(0, limit);
+	return (
+		<>
+			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
+			{!narrow && <NewSession project={project} />}
 			{sessions.length ? (
 				<ul className="session-list" aria-label={`Coding sessions in ${project.name}`}>
 					{shown.map((session) => {
