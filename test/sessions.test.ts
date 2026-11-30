@@ -263,6 +263,93 @@ describe("coding sessions", () => {
 		expect(users.map((entry) => plain(entry.message as Message))).toEqual(["Use this logo\n\n[Photo 1, described: a logo]"]);
 	});
 
+	it("has the title model name the branch of a task whose own words name none, before the session exists", async () => {
+		const stub = agent("sessions-branch-named");
+		const project = await addRepo(stub);
+		const attached = '[Attached file "hero.png" (2 KB), id AAAAAAAAAAAAAAAAAAAAAA: save it to the machine with the attachment tool to use it]';
+		// The naming, as the title model would answer, and what it was asked about.
+		await inside(stub, (instance) => {
+			instance.asked = [];
+			instance.sessionBranchWords = async (task: string) => {
+				instance.asked.push(task);
+				return "add-pricing-page";
+			};
+		});
+		faux.setResponses([fauxAssistantMessage("on it"), fauxAssistantMessage("on it"), fauxAssistantMessage("on it")]);
+		// Files alone: named by the model, and the chat stays untitled (its first answer names it).
+		const filed = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: attached, requestId: "named-1" });
+		expect(filed.body.session.branch).toBe("pi/add-pricing-page");
+		expect(filed.body.conversation.title).toBe("");
+		// Words in a script a branch can't be made of: named by the model, titled with the words.
+		const bangla = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "মূল্য পাতা যোগ করুন" });
+		expect(bangla.body.session.branch).toBe("pi/add-pricing-page-2");
+		expect(bangla.body.conversation.title).toBe("মূল্য পাতা যোগ করুন");
+		// A task whose first line names a branch isn't asked about, nor a request sent again, nor a start on a branch given.
+		const plainTask = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the footer links" });
+		expect(plainTask.body.session.branch).toBe("pi/fix-the-footer-links");
+		await call(stub, `/projects/${project.id}/sessions`, "POST", { task: attached, requestId: "named-1" });
+		await call(stub, `/projects/${project.id}/sessions`, "POST", { task: attached, branch: "feature/y" });
+		expect(await inside(stub, (instance) => instance.asked)).toEqual([attached, "মূল্য পাতা যোগ করুন"]);
+		await settle(stub);
+	});
+
+	it("asks the title model for a branch's words, and takes only what a branch can be made of", async () => {
+		const stub = agent("sessions-branch-words");
+		await addRepo(stub);
+		const attached = '[Attached file "hero mockup.png" (2 KB), id AAAAAAAAAAAAAAAAAAAAAA: save it to the machine with the attachment tool to use it]';
+		const words = (task: string) => inside(stub, (instance) => instance.sessionBranchWords(task));
+		// No title model the registry has (as in these tests otherwise): no name, and the fallback stands.
+		expect(await words("মূল্য পাতা")).toBeUndefined();
+		await inside(stub, (instance) => {
+			instance.namingModel = { provider: "faux", modelId: "tools" };
+		});
+		faux.setResponses([fauxAssistantMessage("pi/Add Pricing-Page!\nBecause the task says so.")]);
+		expect(await words(`মূল্য পাতা যোগ করুন\n${attached}`)).toBe("add-pricing-page");
+		// Files alone: asked about by their names. Nothing at all: not asked.
+		faux.setResponses([fauxAssistantMessage("use-hero-mockup")]);
+		expect(await words(attached)).toBe("use-hero-mockup");
+		expect(await words("")).toBeUndefined();
+		// Words no branch can be made of, or a failed call: no name.
+		faux.setResponses([fauxAssistantMessage("মূল্য")]);
+		expect(await words("মূল্য পাতা")).toBeUndefined();
+	});
+
+	it("names a session started with nothing said from its first message, once, before the message goes in", async () => {
+		const stub = agent("sessions-branch-first-message");
+		const project = await addRepo(stub);
+		const branchOf = async (id: number) => ((await call(stub, `/projects/${project.id}/sessions`)).body.sessions as { conversationId: number; branch: string }[]).find((each) => each.conversationId === id)?.branch;
+		const empty = await call(stub, `/projects/${project.id}/sessions`, "POST", {});
+		const id = empty.body.session.conversationId as number;
+		expect(empty.body.session.branch).toBe("pi/session");
+		// The app's own message into it (the client's submit calls this first): its first line names the branch.
+		await inside(stub, (instance) => instance.clients.beforeInput(id, "Fix the footer links\nThey 404.", []));
+		expect(await branchOf(id)).toBe("pi/fix-the-footer-links");
+		// Only once: a later message names nothing.
+		await inside(stub, (instance) => instance.clients.beforeInput(id, "Now the header", []));
+		expect(await branchOf(id)).toBe("pi/fix-the-footer-links");
+		// Main's message into an empty one names it too; with words no branch is made of, the title model does.
+		const second = await call(stub, `/projects/${project.id}/sessions`, "POST", {});
+		expect(second.body.session.branch).toBe("pi/session");
+		await inside(stub, (instance) => {
+			instance.sessionBranchWords = async () => "add-pricing-page";
+		});
+		faux.setResponses([fauxAssistantMessage("on it")]);
+		await inside(stub, (instance) => instance.sendToSession(instance.sessions.get(second.body.session.conversationId), "মূল্য পাতা যোগ করুন", "first-message"));
+		expect(await branchOf(second.body.session.conversationId)).toBe("pi/add-pricing-page");
+		await settle(stub);
+		// One given a task (so a branch) at its start, or a title, is never renamed by a message.
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const tasked = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Tidy the readme" });
+		await inside(stub, (instance) => instance.clients.beforeInput(tasked.body.session.conversationId, "Rename everything", []));
+		expect(await branchOf(tasked.body.session.conversationId)).toBe("pi/tidy-the-readme");
+		// Two first messages at once name it once.
+		const third = await call(stub, `/projects/${project.id}/sessions`, "POST", {});
+		const thirdId = third.body.session.conversationId as number;
+		await inside(stub, (instance) => Promise.all([instance.clients.beforeInput(thirdId, "Speed up the build", []), instance.clients.beforeInput(thirdId, "Something else", [])]));
+		expect(await branchOf(thirdId)).toBe("pi/speed-up-the-build");
+		await settle(stub);
+	});
+
 	it("leaves an approval it stopped waiting for answerable in the app, as a thread does", async () => {
 		const stub = agent("sessions-parks");
 		const project = await addRepo(stub);

@@ -17,6 +17,12 @@ all of that work's history in one place. Claude Code on the web and Grok's cloud
 Defaults taken where the user didn't decide (each can be changed):
 
 - **The branch at the start.** A session gets `pi/<slug>` from its title, unless it was started for an existing branch or PR.
+  A task whose first line gives no slug (files or photos alone, words in a script that isn't Latin) is named by the
+  title model before the session exists (2 to 5 English words, from the typed words, else the files' names, else the
+  photos; six seconds at most). A session started with nothing said is on `pi/session` only until its first message,
+  from the app or from Main, names it the same way before that message goes in (KV `session-unnamed:<id>`, once). So
+  the first run, the checkout and what is pushed are on the branch the session keeps. `pi/session` remains only when
+  there is nothing to go on or the model gave no name. (2026-12-01)
   It is linked to its PR when it opens one with `github_pr`. That tool runs in the session, so it knows which session it is.
 - **Folder projects.** v1 sessions are for GitHub projects only. A folder project has no branches, so it keeps today's
   open/close mode until a follow-up.
@@ -166,8 +172,8 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   also goes shrunk with the task for the model to see (`images` in the POST, checked and sent as a chat message's
   photos: four at most, described first for a model that can't see them); a fifth is only a file, and one that
   couldn't be uploaded is still seen, with a notice. Start (the box's and the bar's) waits while files go up. Files or
-  photos alone are a task: the session's title comes from the typed words only, so such a session is untitled, on
-  `pi/session`. A start refused for its photos (400) makes no session. A new session's photos are made ready (described,
+  photos alone are a task: the session's title comes from the typed words only, so such a session is untitled, and
+  its branch is named by the title model (§0). A start refused for its photos (400) makes no session. A new session's photos are made ready (described,
   for a model that can't see them) before the session exists, so no message sent into it gets in before its task; a
   request sent again waits for the first, or sends nothing once that has (KV `session-photos-sent:<requestId>`). The app
   refuses a task over 60,000 characters with its files' lines before sending. On a narrow screen + comes after the task. A failed start keeps the files, and a retry is
