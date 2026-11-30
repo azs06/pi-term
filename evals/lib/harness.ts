@@ -193,8 +193,18 @@ export async function startWorker(options: { port: number; agents: number; dir: 
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** macOS's per-user temp folder (see machineAccess); none elsewhere. */
-const USER_TEMP = process.platform === "darwin" ? execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim() || undefined : undefined;
+/**
+ * macOS's per-user temp folder (see machineAccess); none elsewhere, or where it can't be asked for (the scenario that
+ * needs it then fails on its own, and no other is kept from running).
+ */
+export function userTempDir(): string | undefined {
+	if (process.platform !== "darwin") return undefined;
+	try {
+		return execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /**
  * A run machine's access config: ~/workspace and ~/code read-write (the workspace first: the first read-write folder
@@ -202,7 +212,9 @@ const USER_TEMP = process.platform === "darwin" ? execFileSync("getconf", ["DARW
  * Mac), and denied: the other machines of the suite and every other suite's folder in /tmp (`others`), which /tmp's
  * scratch would otherwise open to this one's commands. `userTemp`, on a Mac, is the per-user temp folder macOS tools
  * write in whatever TMPDIR says (sips, for view_image's SVGs): on the user's Mac it is the runner's own TMPDIR, so its
- * commands may write there, and a run machine's TMPDIR is in its suite's folder instead, so it is opened to commands here.
+ * commands may write there, and a run machine's TMPDIR is in its suite's folder instead, so it is opened to commands
+ * here: only for a scenario that asks (Scenario.macUserTemp), since it is the real user's folder, with other apps'
+ * temporary files in it and nothing of a run's cleaned out of it.
  */
 export function machineAccess(options: { machines: string; agent: string; agents: readonly string[]; others: readonly string[]; toolPath: string; userTemp?: string }): { folders: { path: string; access: "read-write" }[]; toolPaths: string[]; toolWritePaths: string[]; deny: string[] } {
 	return {
@@ -380,7 +392,7 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		mkdirSync(join(home, "code"), { recursive: true });
 		mkdirSync(join(base, "tmp"), { recursive: true });
 		mkdirSync(stateDir, { recursive: true });
-		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify(machineAccess({ machines: worker.machines, agent, agents: worker.agents, others: suiteFolders(), toolPath: dirname(dirname(process.execPath)), userTemp: USER_TEMP }), null, "\t"));
+		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify(machineAccess({ machines: worker.machines, agent, agents: worker.agents, others: suiteFolders(), toolPath: dirname(dirname(process.execPath)), userTemp: scenario.macUserTemp ? userTempDir() : undefined }), null, "\t"));
 		writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Eval User\n\temail = eval@example.com\n[init]\n\tdefaultBranch = main\n");
 		for (const [path, content] of Object.entries(scenario.files ?? {})) write(path, content);
 		if (scenario.userMd !== undefined) write("workspace/pi-term/USER.md", scenario.userMd);

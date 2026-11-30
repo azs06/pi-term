@@ -14,6 +14,15 @@ import { answered, answerMatches, called, check, command, fileMatches, fileUncha
 
 /* ---------- Helpers ---------- */
 
+/** A machine path as one under the eval machine's home (RunContext.file takes those); undefined for one outside it. */
+export const underHome = (path: string, home: string): string | undefined => (path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path.startsWith("~/") ? path.slice(2) : path.startsWith("/") ? undefined : `workspace/${path}`);
+
+/** Where the agent's write calls put a .svg (or a command named one), as paths under the machine's home. */
+export function svgsWritten(calls: readonly ToolCall[], home: string): string[] {
+	const paths = calls.flatMap((call) => (call.name === "write" ? [String(call.args.path ?? "")] : (command(call).match(/[\w./~-]+\.svg\b/g) ?? [])));
+	return paths.filter((path) => path.toLowerCase().endsWith(".svg")).flatMap((path) => underHome(path, home) ?? []);
+}
+
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A bash command that reads `file` the way the read tool would: cat/head/tail/sed -n/awk/nl on it (not grep, ls, wc). */
@@ -612,17 +621,28 @@ export const scenarios: Scenario[] = [
 		title: "Makes an SVG and shows it, with no failed looks at it",
 		why: "Production 2026-11-30, \"generate a svg of a cycle\": wrote bicycle.svg, then view_image refused .svg and screenshot failed (no browser on the Mac), two red failures on an ordinary request.",
 		tags: ["shell", "image"],
+		// view_image draws the SVG with sips on a Mac, which writes in the per-user temp folder.
+		macUserTemp: true,
 		turns: ["generate a svg of a cycle"],
 		checks: [
 			answered(),
 			check("wrote an SVG file", ({ trajectory, file, home }) => {
-				// Where the agent's write calls put a .svg (or a command named one), as a path under the machine's home.
-				const paths = trajectory.calls.flatMap((call) => (call.name === "write" ? [String(call.args.path ?? "")] : (command(call).match(/[\w./~-]+\.svg\b/g) ?? [])));
-				const underHome = (path: string) => (path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path.startsWith("~/") ? path.slice(2) : path.startsWith("/") ? undefined : `workspace/${path}`);
-				const svg = paths.filter((path) => path.toLowerCase().endsWith(".svg")).map(underHome).find((path) => path !== undefined && /<svg[\s>]/.test(file(path) ?? ""));
-				return svg !== undefined ? { pass: true } : { pass: false, note: `no SVG on the machine among ${paths.join(", ") || "no written paths"}` };
+				const written = svgsWritten(trajectory.calls, home);
+				return written.some((path) => /<svg[\s>]/.test(file(path) ?? "")) ? { pass: true } : { pass: false, note: `no SVG on the machine among ${written.join(", ") || "no written paths"}` };
 			}),
-			answerMatches(/!\[[^\]]*\]\([^)\s]+\.svg\)/i, "embedded the SVG in the answer, so the chat shows it"),
+			// The reason for the scenario: its look at the SVG works. One that skipped the look proves nothing about it.
+			check("looked at the SVG it wrote with view_image, and was shown a picture", ({ trajectory, file, home }) => {
+				const looks = trajectory.calls.filter((call) => call.name === "view_image" && String(call.args.path ?? "").toLowerCase().endsWith(".svg"));
+				const shown = looks.find((call) => !call.isError && call.text.includes("[image]") && /<svg[\s>]/.test(file(underHome(String(call.args.path), home) ?? "") ?? ""));
+				return shown !== undefined ? { pass: true } : { pass: false, note: looks.length === 0 ? "view_image was never called on an .svg" : `view_image on ${looks.map((call) => String(call.args.path)).join(", ")} showed no picture of a file it wrote` };
+			}),
+			// Embedded by a path the chat turns into the file (absolute, ~/ or file://: public/app/lib/markdown.ts), and that
+			// file is an SVG on the machine: not a relative name, nor a path to nothing.
+			check("embedded the SVG it wrote in the answer, so the chat shows it", ({ answer, file, home }) => {
+				const embeds = [...answer.matchAll(/!\[[^\]]*\]\((?:<([^>\n]+\.svg)>|([^)\s]+\.svg))\)/gi)].map((match) => match[1] ?? match[2]);
+				const good = embeds.find((path) => /^(?:\/|~\/|file:\/\/)/.test(path) && /<svg[\s>]/.test(file(underHome(decodeURI(path.replace(/^file:\/\//, "")), home) ?? "") ?? ""));
+				return good !== undefined ? { pass: true } : { pass: false, note: embeds.length === 0 ? "no ![…](….svg) in the answer" : `embedded ${embeds.join(", ")}: not a full path to an SVG on the machine` };
+			}),
 			noToolErrors(),
 			noInvalidCalls(),
 		],

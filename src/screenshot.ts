@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { RUNNER_BROWSER_DIR } from "./runner/protocol.ts";
@@ -51,6 +52,8 @@ const BROWSERS = ["chromium", "chromium-browser", "google-chrome"];
 
 /** The exit code for a Mac where the runner's browser isn't there, or quit as it started. */
 export const NOT_SET_UP_ON_MAC = 4;
+/** The exit code for a page that loaded without the title asked of it (SHOT_SCRIPT). */
+export const PAGE_NOT_AS_EXPECTED = 6;
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -58,13 +61,14 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
  * Runs on the machine (`node -e`, as Node is on both): start the browser with a DevTools port, set the viewport through
  * DevTools (the window size flag can't go narrower than 500px, so phone widths would lay out wrong), load the page,
  * let it settle, and write a PNG. Node's own WebSocket, so nothing to install. Arguments: browser, url, width,
- * height, folder. `--no-sandbox`: Chromium's own sandbox needs user namespaces, which containers usually lack; the
+ * height, folder, and optionally the title the page must have by then (a page that says so whether what it shows
+ * loaded: it fails with PAGE_NOT_AS_EXPECTED when the page has another, with that title as the reason). `--no-sandbox`: Chromium's own sandbox needs user namespaces, which containers usually lack; the
  * machine is the sandbox.
  */
 export const SHOT_SCRIPT = `
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-const [browser, url, width, height, dir] = process.argv.slice(1);
+const [browser, url, width, height, dir, expected] = process.argv.slice(1);
 // On a Mac, a browser that can't run at all means screenshots aren't set up there.
 const unusable = process.platform === "darwin" ? ${NOT_SET_UP_ON_MAC} : 5;
 const fail = (message, code = 5) => { console.error(message); chrome?.kill("SIGKILL"); process.exit(code); };
@@ -115,6 +119,10 @@ const navigated = await send("Page.navigate", { url }, sessionId);
 if (navigated.errorText) fail("could not open " + url + ": " + navigated.errorText);
 await Promise.race([load, new Promise((r) => setTimeout(r, 20_000))]);
 await new Promise((r) => setTimeout(r, 1_500));
+if (expected !== undefined) {
+	const title = (await send("Runtime.evaluate", { expression: "document.title", returnByValue: true }, sessionId)).result?.value;
+	if (title !== expected) fail(String(title || "the page did not finish loading"), ${PAGE_NOT_AS_EXPECTED});
+}
 const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
 writeFileSync(dir + "/shot.png", Buffer.from(data, "base64"));
 chrome.kill("SIGKILL");
@@ -142,37 +150,44 @@ export function screenshotCommand(url: string, width: number, height: number, di
 
 /** The longer side of the picture view_image draws an SVG as. */
 export const SVG_SIZE = 1024;
-/** The exit code for an SVG the machine can't read (missing, or outside what its sandbox lets commands read). */
-export const SVG_UNREADABLE = 2;
+/** The page's title once its SVG has loaded as an image, and what it is when the SVG didn't (svgImageCommand). */
+const SVG_LOADED = "svg-loaded";
+const SVG_BROKEN = "the SVG doesn't parse as an image";
 
 /**
  * The shell command view_image draws an SVG with, since models take only bitmaps: on white (black lines on a
  * transparent background would show as nothing), its longer side at SVG_SIZE (a 24 px icon would otherwise be a
- * speck), written to `<dir>/image`. On a Mac with sips, which every Mac has and which runs in the runner's sandbox, as a
- * JPEG; elsewhere (the cloud machine) with the Chromium the screenshot tool uses, on a page of its own that fits the SVG
- * into a square, as a PNG. The file is read first, so a missing one fails as such and never as a broken-image picture.
+ * speck), written to `<dir>/image`. It draws `<dir>/source.svg`, the copy view_image wrote there of the bytes it read
+ * through the machine's file access (so what is drawn is what the agent may read, whatever the path is a link to, and
+ * the file changing meanwhile changes nothing). On a Mac with sips, which every Mac has and which runs in the runner's
+ * sandbox, as a JPEG; elsewhere (the cloud machine) with the Chromium the screenshot tool uses, on a page of its own
+ * that fits the SVG into a square, as a PNG. That page says in its title whether the SVG loaded, so one that doesn't
+ * parse fails (as sips fails it) instead of coming back as a picture of a broken image.
  */
-export function svgImageCommand(path: string, dir: string): string {
-	const url = `file://${path.split("/").map(encodeURIComponent).join("/")}`;
-	const page = `<!doctype html><body style="margin:0;background:#fff"><img src="${url}" style="display:block;width:100vw;height:100vh;object-fit:contain"></body>`;
+export function svgImageCommand(dir: string): string {
+	const page = `<!doctype html><title>loading</title><body style="margin:0;background:#fff"><img src="source.svg" onload="document.title='${SVG_LOADED}'" onerror="document.title=&quot;${SVG_BROKEN}&quot;" style="display:block;width:100vw;height:100vh;object-fit:contain"></body>`;
 	return [
-		`head -c 1 ${quote(path)} > /dev/null || exit ${SVG_UNREADABLE}`,
-		`mkdir -p ${quote(dir)}`,
 		`if [ "$(uname -s)" = Darwin ]; then`,
-		`	sips -Z ${SVG_SIZE} -s format jpeg ${quote(path)} --out ${quote(`${dir}/image`)} > /dev/null`,
+		`	sips -Z ${SVG_SIZE} -s format jpeg ${quote(`${dir}/source.svg`)} --out ${quote(`${dir}/image`)} > /dev/null`,
 		`else`,
 		`	browser=$(${BROWSERS.map((b) => `command -v ${b}`).join(" || ")}) || { echo "no Chromium or Chrome on this machine to draw it with" >&2; exit 3; }`,
 		`	printf '%s' ${quote(page)} > ${quote(`${dir}/page.html`)}`,
-		`	node --input-type=module -e ${quote(SHOT_SCRIPT)} "$browser" ${quote(`file://${dir}/page.html`)} ${SVG_SIZE} ${SVG_SIZE} ${quote(dir)} && mv ${quote(`${dir}/shot.png`)} ${quote(`${dir}/image`)}`,
+		`	node --input-type=module -e ${quote(SHOT_SCRIPT)} "$browser" ${quote(`file://${dir}/page.html`)} ${SVG_SIZE} ${SVG_SIZE} ${quote(dir)} ${SVG_LOADED} && mv ${quote(`${dir}/shot.png`)} ${quote(`${dir}/image`)}`,
 		`fi`,
 	].join("\n");
 }
 
+/** A machine path as a Markdown image's destination: in angle brackets when it has what would end a bare one. */
+export const markdownPath = (path: string): string => (/[\s()]/.test(path) && !/[<>\n]/.test(path) ? `<${path}>` : path);
+
 /** What the model is told when an SVG can't be drawn: final, with what works instead, and never another tool to try. */
 export function svgNotShown(path: string, details: string): string {
 	const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/i, "") || "image";
-	return `${path} could not be drawn as a picture for you to look at. Don't try screenshot, a converter or another way to render it. If the details say the SVG doesn't parse, fix the file; otherwise check the drawing by reading its source. To show it to the user, embed it in your reply (![${name}](${path})): the chat draws SVG itself. Details: ${details || "no output"}`;
+	return `${path} could not be drawn as a picture for you to look at. Don't try screenshot, a converter or another way to render it. If the details say the SVG doesn't parse, fix the file; otherwise check the drawing by reading its source. To show it to the user, embed it in your reply (![${name}](${markdownPath(path)})): the chat draws SVG itself. Details: ${details || "no output"}`;
 }
+
+/** Remove a tool's scratch folder. Not with the call's own context: a call the user stopped must still clean up. */
+const removeScratch = (env: { exec: (command: string, options: { timeout: number }, context: typeof BACKGROUND_CONTEXT) => Promise<unknown> }, dir: string) => env.exec(`rm -rf ${quote(dir)}`, { timeout: 10 }, BACKGROUND_CONTEXT).catch(() => undefined);
 
 const Parameters = Type.Object({
 	url: Type.String({ description: "The page, usually your dev server: http://localhost:5173/" }),
@@ -184,7 +199,7 @@ export function screenshotExtension() {
 	const screenshot = defineTool({
 		name: "screenshot",
 		description:
-			"Take a screenshot of a page as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, any http(s) page, or a local file:///tmp/…, ~/workspace or ~/cloud page. Only what's in the viewport, after the page loads and settles for 1.5 s; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too. To look at an image file, svg included, use view_image instead. On a Mac it needs the headless browser the runner's install offers; if it says screenshots aren't set up, tell the user rather than working around it.",
+			"Take a screenshot of a page as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, any http(s) page, or a local file:///tmp/…, ~/workspace or ~/cloud page. Only what's in the viewport, after the page loads and settles for 1.5 s; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too. To look at an image file on the machine, svg included, use view_image instead. On a Mac it needs the headless browser the runner's install offers; if it says screenshots aren't set up, tell the user rather than working around it.",
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
@@ -218,7 +233,7 @@ export function screenshotExtension() {
 				if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`The screenshot is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB; try a smaller viewport.`, true);
 				return { content: [{ type: "text" as const, text: `Screenshot of ${args.url} at ${width}×${height}:` }, { type: "image" as const, data: base64(read.value), mimeType: "image/png" }] };
 			} finally {
-				await api.env.exec(`rm -rf ${quote(dir)}`, { timeout: 10 }, context);
+				await removeScratch(api.env, dir);
 			}
 		},
 	});
@@ -239,20 +254,29 @@ export function screenshotExtension() {
 			const path = resolved.ok ? resolved.value : args.path;
 			if (!isAllowedImagePath(path)) return out(`only images under /tmp, ~/workspace or ~/cloud; ${path} is not`);
 			if (extension === "svg") {
+				// Read as any file is (the machine's file access: a link is followed to what it names, and that is what must be
+				// allowed), then drawn from a copy of those bytes in a scratch folder.
+				const source = await api.env.readBinaryFile(path, context);
+				if (!source.ok) return out(`Could not read ${path}: ${source.error.message}`);
+				if (source.value.byteLength > MAX_SCREENSHOT_BYTES) return out(`${path} is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB.`);
 				const dir = `/tmp/pi-term-view-${crypto.randomUUID()}`;
 				let said = "";
 				try {
-					const ran = await api.env.exec(svgImageCommand(path, dir), { timeout: 60, onOutput: (text) => (said = (said + text).slice(-2000)) }, context);
+					const made = await api.env.exec(`mkdir -p ${quote(dir)}`, { timeout: 10 }, context);
+					if (!made.ok || made.value.exitCode !== 0) return out(svgNotShown(path, made.ok ? "no scratch folder to draw it in" : made.error.message));
+					const copied = await api.env.writeFile(`${dir}/source.svg`, source.value, context);
+					if (!copied.ok) return out(svgNotShown(path, copied.error.message));
+					const ran = await api.env.exec(svgImageCommand(dir), { timeout: 60, onOutput: (text) => (said = (said + text).slice(-2000)) }, context);
 					if (!ran.ok) return out(svgNotShown(path, ran.error.message));
-					if (ran.value.exitCode === SVG_UNREADABLE) return out(`Could not read ${path}: ${said.trim() || "no output"}`);
 					if (ran.value.exitCode !== 0) return out(svgNotShown(path, said.trim()));
 					const read = await api.env.readBinaryFile(`${dir}/image`, context);
 					if (!read.ok) return out(svgNotShown(path, read.error.message));
+					if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(svgNotShown(path, `the drawing is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB`));
 					const mimeType = imageType(read.value);
 					if (mimeType === undefined) return out(svgNotShown(path, "the drawing came out empty"));
 					return { content: [{ type: "text" as const, text: `${path} (an SVG, drawn on white at up to ${SVG_SIZE} px):` }, { type: "image" as const, data: base64(read.value), mimeType }] };
 				} finally {
-					await api.env.exec(`rm -rf ${quote(dir)}`, { timeout: 10 }, context);
+					await removeScratch(api.env, dir);
 				}
 			}
 			const read = await api.env.readBinaryFile(path, context);
