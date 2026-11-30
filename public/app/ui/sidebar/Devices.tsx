@@ -49,7 +49,7 @@ function DevicesMenu() {
 					<Icon path={DEVICE_ICONS[device.id] ?? DEVICE_ICONS.mac} />
 					<span className="sidebar-flyout-main">
 						<span>{device.name}</span>
-						{device.hostname && device.hostname !== device.name && <span className="sidebar-flyout-meta">{device.hostname}</span>}
+						{device.hostname && device.hostname !== device.name && <span className="sidebar-flyout-meta" title={device.hostname}>{device.hostname}</span>}
 					</span>
 					<span className="device-flyout-state" data-state={device.state}>
 						<span className="device-dot" data-state={device.state} aria-hidden="true"></span>
