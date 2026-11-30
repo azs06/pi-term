@@ -1020,7 +1020,8 @@ export function sessionStartBody(task, requestId, model) {
  * gives back the session it made for that requestId, ignoring what else is sent), else a new one.
  * @param {{ task: string, model: string, requestId: string } | undefined} pending
  * @param {string} task
- * @param {string} model as sent ("" for Main's)
+ * @param {string} model the one it would run on: the pick, else Main's by name ("" only while Main's isn't known), so
+ *   a retry after Main changed model is a new request, and one whose pick Main moved onto is the same
  * @param {() => string} newId
  */
 export function sessionRequest(pending, task, model, newId) {

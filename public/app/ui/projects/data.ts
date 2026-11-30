@@ -137,9 +137,11 @@ export function withKey<T>(record: Record<string, T>, key: string, value: T | un
 /* ---------- New session: the card's arrow and Enter, and the bar's button ---------- */
 
 /**
- * Each project's New session not yet confirmed: its task, model (as sent, "" for Main's) and requestId. A retry of the
+ * Each project's New session not yet confirmed: its task, the model it would run on and its requestId. A retry of the
  * same task on the same model after a failure (its answer lost, say) sends the same requestId, so the server gives back
- * the session it made rather than a second one; it ignores the model then, so a changed model is a new request.
+ * the session it made rather than a second one; it ignores the model then, so a changed model is a new request. The
+ * model is the one in effect, not the one sent: Main's by name when none is sent, so Main moving to another model
+ * between the tries is a change, and a pick that Main has moved onto (no longer sent) is not.
  */
 const sessionRequests = new Map<string, { task: string; model: string; requestId: string }>();
 
@@ -165,7 +167,7 @@ export async function startSession(project: Project, task: string): Promise<stri
 	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
 	// The same task on the same model tried again keeps its requestId; a changed one is a new start.
 	const model = pickedModel(id);
-	const request = sessionRequest(sessionRequests.get(id), task, model, () => crypto.randomUUID());
+	const request = sessionRequest(sessionRequests.get(id), task, model || mainModel(current().summaries), () => crypto.randomUUID());
 	sessionRequests.set(id, request);
 	const hash = projectHash(id);
 	try {

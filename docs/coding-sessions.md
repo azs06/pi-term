@@ -154,7 +154,8 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   button reads too, so both send the same one. It stays after a start (the task is cleared), but not across a reload.
   Before each start it is checked against the models offered then: one no longer offered is dropped, and one that is
   Main's model by then is not sent. On a phone the task takes the box's first line, the model and Start the next. A
-  retry reuses its requestId only for the same task on the same model. The server answers 400 for a `model` that isn't
+  retry reuses its requestId only for the same task on the same model in effect (Main's by name when none is sent, so
+  Main changing model between the tries is a new request). The server answers 400 for a `model` that isn't
   `{provider, modelId}` (both text) or that its model registry doesn't have (it doesn't check the picker's list). In the
   session's chat, the composer's picker changes that session's model (`configure`).
 - **The sidebar** lists a GitHub project's three latest sessions under its row: title, then the PR number (with its

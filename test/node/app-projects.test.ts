@@ -178,4 +178,27 @@ describe("New session's model", () => {
 		expect(posts[2].requestId).not.toBe(posts[0].requestId);
 		expect(posts[2]).not.toHaveProperty("model");
 	});
+
+	it("keys a retry on the model in effect: Main changing model is a new request, Main moving onto the pick is not", async () => {
+		const main = (modelId: string) =>
+			commit((s) => {
+				s.summaries = [{ id: 1, kind: "main", title: "", updatedAt: 0, pinned: true, busy: false, model: { provider: "anthropic", modelId } }] as never;
+			}, { sync: true });
+		// No pick, and Main moves from Sonnet to Opus after the answer was lost: the session would run on another model.
+		const posts = server(3);
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		main("claude-opus-5-5");
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		expect(posts[1]).not.toHaveProperty("model");
+		expect(posts[1].requestId).not.toBe(posts[0].requestId);
+		// Opus picked while Main is on Sonnet, then Main moves onto Opus: the model is no longer sent, but it is the same one.
+		main("claude-sonnet-5-5");
+		pick("anthropic/claude-opus-5-5");
+		expect(await startSession(project, "Other")).toBe("Failed to fetch");
+		expect(posts[2]).toHaveProperty("model");
+		main("claude-opus-5-5");
+		await startSession(project, "Other");
+		expect(posts[3]).not.toHaveProperty("model");
+		expect(posts[3].requestId).toBe(posts[2].requestId);
+	});
 });
