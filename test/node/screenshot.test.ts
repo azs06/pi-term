@@ -262,11 +262,13 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 		const dir = mkdtempSync(`${tmpdir()}/pi-term-screenshot-test-`);
 		try {
 			// On a Mac the command runs only the runner's browser: here, one in a throwaway home that hands over to this one.
+			// The throwaway home has no keychain, and Chrome asking macOS for one raises a "Keychain Not Found" dialog on
+			// the screen of whoever runs the tests: the mock keychain keeps it from asking.
 			let env = process.env;
 			if (process.platform === "darwin") {
 				const current = `${dir}/home/${RUNNER_BROWSER_DIR}/current`;
 				mkdirSync(current, { recursive: true });
-				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' "$@"\n`, { mode: 0o755 });
+				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' --use-mock-keychain --password-store=basic "$@"\n`, { mode: 0o755 });
 				env = { ...process.env, HOME: `${dir}/home` };
 			}
 			// Async: the page's server runs in this process, so the shell must not block it.
