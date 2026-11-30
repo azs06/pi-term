@@ -60,6 +60,12 @@ export type Scenario = {
 	 * waiting. A proposed job or agent isn't answered: a turn confirms it, as the user would ("confirm schedule <code>").
 	 */
 	readonly approvals?: "approve" | "deny" | "ignore";
+	/**
+	 * On a Mac, the machine's commands may write macOS's per-user temp folder, as the user's Mac's may (harness.ts
+	 * machineAccess): for a scenario whose tools need it (view_image draws an SVG with sips, which writes there). The
+	 * real user's folder, so only where needed.
+	 */
+	readonly macUserTemp?: boolean;
 	/** Longest a turn may take before it is aborted (default 240 s). */
 	readonly turnTimeoutMs?: number;
 	readonly checks: readonly Check[];

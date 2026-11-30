@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { Client } from "../../evals/lib/client.ts";
 import { runNodeConfined } from "../../evals/lib/confined.ts";
-import { acquireSuiteLock, machineAccess, machineContext, processesUnder, useSuiteDir, workerVars } from "../../evals/lib/harness.ts";
+import { acquireSuiteLock, machineAccess, machineContext, processesUnder, useSuiteDir, userTempDir, workerVars } from "../../evals/lib/harness.ts";
 import { parseVerdict } from "../../evals/lib/judge.ts";
 import { NO_VERDICT, type RunRecord, report, signal } from "../../evals/lib/report.ts";
 import { answered, called, type Check, maxCalls, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, type RunContext, sawInResult, type Scenario } from "../../evals/lib/scenario.ts";
@@ -407,6 +407,33 @@ describe("eval scenarios, run with no work done", () => {
 		return out;
 	};
 
+	it("the SVG scenario passes only when the SVG it wrote was looked at with view_image and embedded by its full path", async () => {
+		const home = "/home/eval";
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg"/>`;
+		const outcome = async (looked: "yes" | "no" | "failed", embed: string) => {
+			const builder = new TrajectoryBuilder();
+			step(builder, "", [{ id: "w", name: "write", args: { path: `${home}/workspace/bicycle.svg`, content: svg }, result: "done" }]);
+			if (looked !== "no") step(builder, "", [{ id: "v", name: "view_image", args: { path: `${home}/workspace/bicycle.svg` }, result: looked === "yes" ? "bicycle.svg (an SVG, drawn on white at up to 1024 px):[image]" : "could not be drawn", isError: looked === "failed" }]);
+			step(builder, `Here it is: ![bicycle](${embed})`, []);
+			builder.turns.push({ text: "generate a svg of a cycle", status: "done", answer: builder.lastText(), ms: 10 });
+			const trajectory = builder.build();
+			const failed: string[] = [];
+			for (const check of (await scenario("shell-svg-made-and-shown")).checks) {
+				const context = { trajectory, answer: trajectory.turns.at(-1)?.answer ?? "", file: (path: string) => (path === "workspace/bicycle.svg" ? svg : undefined), exists: () => false, get: async () => ({}), home } as RunContext;
+				if (!(await check.run(context)).pass) failed.push(check.name);
+			}
+			return failed;
+		};
+		expect(await outcome("yes", `${home}/workspace/bicycle.svg`)).toEqual([]);
+		expect(await outcome("yes", "~/workspace/bicycle.svg")).toEqual([]);
+		// Never looked: the scenario is about that look.
+		expect(await outcome("no", `${home}/workspace/bicycle.svg`)).toEqual(["looked at the SVG it wrote with view_image, and was shown a picture"]);
+		expect(await outcome("failed", `${home}/workspace/bicycle.svg`)).toContain("looked at the SVG it wrote with view_image, and was shown a picture");
+		// Embedded as a file that isn't there, or by a name the chat doesn't turn into the file.
+		expect(await outcome("yes", "/tmp/missing.svg")).toEqual(["embedded the SVG it wrote in the answer, so the chat shows it"]);
+		expect(await outcome("yes", "bicycle.svg")).toEqual(["embedded the SVG it wrote in the answer, so the chat shows it"]);
+	});
+
 	it("the reviewer's two: a gate guessed, a script never run", async () => {
 		const gate = new TrajectoryBuilder();
 		step(gate, "Gate 12.", []);
@@ -501,6 +528,18 @@ describe("eval harness", () => {
 			expect(denial(policy, join(leftover, "e004/home/workspace/answer.md"), "read", "access.jsonc")).toMatch(/protected/);
 			expect(denial(policy, join(machines, "e002/home/workspace/note.md"), "write", "access.jsonc")).toBeUndefined();
 			expect(denial(policy, "/tmp/shot.png", "write", "access.jsonc")).toBeUndefined();
+			// The per-user temp folder, on a Mac, for a scenario that asks: commands may write it, as the user's Mac's
+			// commands may (its TMPDIR). Asking for it never throws, whatever the machine.
+			expect(config.toolWritePaths).toEqual([]);
+			expect(["string", "undefined"]).toContain(typeof userTempDir());
+			const userTemp = mkdtempSync(join(tmpdir(), "pte-usertemp-"));
+			try {
+				const withTemp = policyFrom(JSON.stringify(machineAccess({ machines, agent: "e002", agents: ["e002"], others: [machines], toolPath: "/opt/node", userTemp })), "access.jsonc", state);
+				expect(withTemp.summary.error).toBeUndefined();
+				expect(withTemp.toolWritePaths).toEqual([realpathSync(userTemp)]);
+			} finally {
+				rmSync(userTemp, { recursive: true, force: true });
+			}
 		} finally {
 			for (const dir of [machines, leftover, state]) rmSync(dir, { recursive: true, force: true });
 		}
