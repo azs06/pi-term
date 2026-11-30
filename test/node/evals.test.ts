@@ -501,6 +501,16 @@ describe("eval harness", () => {
 			expect(denial(policy, join(leftover, "e004/home/workspace/answer.md"), "read", "access.jsonc")).toMatch(/protected/);
 			expect(denial(policy, join(machines, "e002/home/workspace/note.md"), "write", "access.jsonc")).toBeUndefined();
 			expect(denial(policy, "/tmp/shot.png", "write", "access.jsonc")).toBeUndefined();
+			// The per-user temp folder, on a Mac: commands may write it, as the user's Mac's commands may (its TMPDIR).
+			expect(config.toolWritePaths).toEqual([]);
+			const userTemp = mkdtempSync(join(tmpdir(), "pte-usertemp-"));
+			try {
+				const withTemp = policyFrom(JSON.stringify(machineAccess({ machines, agent: "e002", agents: ["e002"], others: [machines], toolPath: "/opt/node", userTemp })), "access.jsonc", state);
+				expect(withTemp.summary.error).toBeUndefined();
+				expect(withTemp.toolWritePaths).toEqual([realpathSync(userTemp)]);
+			} finally {
+				rmSync(userTemp, { recursive: true, force: true });
+			}
 		} finally {
 			for (const dir of [machines, leftover, state]) rmSync(dir, { recursive: true, force: true });
 		}

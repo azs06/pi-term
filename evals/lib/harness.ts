@@ -193,19 +193,25 @@ export async function startWorker(options: { port: number; agents: number; dir: 
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** macOS's per-user temp folder (see machineAccess); none elsewhere. */
+const USER_TEMP = process.platform === "darwin" ? execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim() || undefined : undefined;
+
 /**
  * A run machine's access config: ~/workspace and ~/code read-write (the workspace first: the first read-write folder
  * is where the agent's tools start), node's own folder a tool path (commands run `node` and `npm` as on the user's
  * Mac), and denied: the other machines of the suite and every other suite's folder in /tmp (`others`), which /tmp's
- * scratch would otherwise open to this one's commands.
+ * scratch would otherwise open to this one's commands. `userTemp`, on a Mac, is the per-user temp folder macOS tools
+ * write in whatever TMPDIR says (sips, for view_image's SVGs): on the user's Mac it is the runner's own TMPDIR, so its
+ * commands may write there, and a run machine's TMPDIR is in its suite's folder instead, so it is opened to commands here.
  */
-export function machineAccess(options: { machines: string; agent: string; agents: readonly string[]; others: readonly string[]; toolPath: string }): { folders: { path: string; access: "read-write" }[]; toolPaths: string[]; deny: string[] } {
+export function machineAccess(options: { machines: string; agent: string; agents: readonly string[]; others: readonly string[]; toolPath: string; userTemp?: string }): { folders: { path: string; access: "read-write" }[]; toolPaths: string[]; toolWritePaths: string[]; deny: string[] } {
 	return {
 		folders: [
 			{ path: "~/workspace", access: "read-write" },
 			{ path: "~/code", access: "read-write" },
 		],
 		toolPaths: [options.toolPath],
+		toolWritePaths: options.userTemp === undefined ? [] : [options.userTemp],
 		deny: [...options.agents.filter((agent) => agent !== options.agent).map((agent) => join(options.machines, agent)), ...options.others.filter((other) => other !== options.machines)],
 	};
 }
@@ -374,7 +380,7 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		mkdirSync(join(home, "code"), { recursive: true });
 		mkdirSync(join(base, "tmp"), { recursive: true });
 		mkdirSync(stateDir, { recursive: true });
-		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify(machineAccess({ machines: worker.machines, agent, agents: worker.agents, others: suiteFolders(), toolPath: dirname(dirname(process.execPath)) }), null, "\t"));
+		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify(machineAccess({ machines: worker.machines, agent, agents: worker.agents, others: suiteFolders(), toolPath: dirname(dirname(process.execPath)), userTemp: USER_TEMP }), null, "\t"));
 		writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Eval User\n\temail = eval@example.com\n[init]\n\tdefaultBranch = main\n");
 		for (const [path, content] of Object.entries(scenario.files ?? {})) write(path, content);
 		if (scenario.userMd !== undefined) write("workspace/pi-term/USER.md", scenario.userMd);

@@ -7,7 +7,7 @@ import { inflateSync } from "node:zlib";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
-import { MAX_SCREENSHOT_BYTES, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, imageType, isAllowedImagePath, isAllowedPageUrl, notSetUpOnMac, screenshotCommand, screenshotExtension } from "../../src/screenshot.ts";
+import { MAX_SCREENSHOT_BYTES, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, SVG_SIZE, SVG_UNREADABLE, imageType, isAllowedImagePath, isAllowedPageUrl, notSetUpOnMac, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -238,12 +238,101 @@ describe("the view_image tool", () => {
 	it("refuses other paths, other file types, big files and a missing machine", async () => {
 		expect(isAllowedImagePath("/tmp/../etc/x.png")).toBe(false);
 		expect((await view({ path: "/etc/x.png" }, machine(0).env)).isError).toBe(true);
-		expect((await view({ path: "/tmp/notes.txt" }, machine(0).env)).content[0].text).toContain("only .png");
+		expect((await view({ path: "/tmp/notes.txt" }, machine(0).env)).content[0].text).toBe("only .png, .jpg, .jpeg, .gif, .webp or .svg files");
 		expect((await view({ path: "/tmp/x.constructor" }, machine(0).env)).content[0].text).toContain("only .png");
 		expect((await view({ path: "/tmp/fake.png" }, machine(0, "", new TextEncoder().encode("not an image")).env)).content[0].text).toContain("is not a png");
 		expect(isAllowedImagePath("/tmp/a\\..\\b.png")).toBe(false);
 		expect((await view({ path: "/tmp/big.png" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env)).content[0].text).toContain("over 5 MB");
 		expect((await view({ path: "/tmp/a.png" })).content[0].text).toContain("No machine");
+	});
+
+	const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+
+	it("draws an SVG as a picture on the machine, shows that, and cleans up its folder", async () => {
+		const { env, commands, read } = machine(0, "", JPEG);
+		const result = await view({ path: "~/workspace/bicycle.svg" }, env);
+		expect(result.isError).toBeUndefined();
+		expect(result.content[0].text).toBe(`/Users/me/workspace/bicycle.svg (an SVG, drawn on white at up to ${SVG_SIZE} px):`);
+		expect(result.content[1]).toEqual({ type: "image", mimeType: "image/jpeg", data: Buffer.from(JPEG).toString("base64") });
+		const dir = commands[0].match(/mkdir -p '(\/tmp\/pi-term-view-[0-9a-f-]+)'/)?.[1];
+		expect(dir).toBeDefined();
+		expect(commands[0]).toBe(svgImageCommand("/Users/me/workspace/bicycle.svg", dir!));
+		expect(read).toEqual([`${dir}/image`]);
+		expect(commands[1]).toBe(`rm -rf '${dir}'`);
+	});
+
+	it("when an SVG can't be drawn, says so once and for all, and points at what works instead", async () => {
+		const broken = machine(13, "Entity: line 1: parser error : Start tag expected, '<' not found\nError: Cannot extract image from file.");
+		const result = await view({ path: "/Users/me/workspace/bicycle.svg" }, broken.env);
+		expect(result.isError).toBe(true);
+		const text: string = result.content[0].text;
+		expect(text).toBe(svgNotShown("/Users/me/workspace/bicycle.svg", "Entity: line 1: parser error : Start tag expected, '<' not found\nError: Cannot extract image from file."));
+		for (const told of ["Don't try screenshot", "fix the file", "reading its source", "![bicycle](/Users/me/workspace/bicycle.svg)"]) expect(text).toContain(told);
+		expect(broken.read).toEqual([]);
+		expect(broken.commands[1]).toMatch(/^rm -rf /);
+		// A drawing that came out as something other than a picture is no picture either.
+		expect((await view({ path: "/tmp/a.svg" }, machine(0, "", new TextEncoder().encode("<svg")).env)).content[0].text).toBe(svgNotShown("/tmp/a.svg", "the drawing came out empty"));
+		// A file it can't read is said as such, in the reader's words.
+		const missing = await view({ path: "/tmp/gone.svg" }, machine(SVG_UNREADABLE, "head: /tmp/gone.svg: No such file or directory").env);
+		expect(missing.content[0].text).toBe("Could not read /tmp/gone.svg: head: /tmp/gone.svg: No such file or directory");
+	});
+
+	it("checks an SVG's path before running anything", async () => {
+		const out = machine(0, "", JPEG);
+		expect((await view({ path: "~/.ssh/x.svg" }, out.env)).content[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/me/.ssh/x.svg is not");
+		expect(out.commands).toEqual([]);
+	});
+
+	// The whole command, on a machine of stubs: `uname` says which system, `sips` and `chromium` leave a mark when they run.
+	const svgMachine = (system: "Darwin" | "Linux", browser = `echo "$0 $*" >> "$HOME/ran"; exit 1`) => {
+		const home = mkdtempSync(`${tmpdir()}/pi-term-view-home-`);
+		mkdirSync(`${home}/bin`);
+		const stub = (name: string, body: string) => writeFileSync(`${home}/bin/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+		stub("uname", `echo ${system}`);
+		stub("sips", `echo "sips $*" >> "$HOME/ran"; while [ "$1" != --out ]; do shift; done; printf 'drawn' > "$2"`);
+		stub("chromium", browser);
+		writeFileSync(`${home}/it's.svg`, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10"><rect width="30" height="10" fill="#0000ff"/></svg>`);
+		const draw = (path = `${home}/it's.svg`, env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}` }) => {
+			const ran = spawnSync("/bin/bash", ["-c", svgImageCommand(path, `${home}/out`)], { env, encoding: "utf8", timeout: 60_000 });
+			return { ...ran, ran: existsSync(`${home}/ran`) ? readFileSync(`${home}/ran`, "utf8").trim().split("\n") : [], image: existsSync(`${home}/out/image`) ? readFileSync(`${home}/out/image`) : undefined };
+		};
+		return { home, draw, done: () => rmSync(home, { recursive: true, force: true }) };
+	};
+
+	it("on a Mac, draws with sips, as a JPEG on white up to the size", () => {
+		const mac = svgMachine("Darwin");
+		try {
+			const ran = mac.draw();
+			expect(ran.status).toBe(0);
+			expect(ran.ran).toEqual([`sips -Z ${SVG_SIZE} -s format jpeg ${mac.home}/it's.svg --out ${mac.home}/out/image`]);
+			expect(String(ran.image)).toBe("drawn");
+		} finally {
+			mac.done();
+		}
+	});
+
+	it("elsewhere, draws with Chromium on a page of its own, and says when there is none", () => {
+		const linux = svgMachine("Linux");
+		try {
+			const ran = linux.draw();
+			// The stub browser fails as it starts; it was given the page, and the page shows the SVG by its file URL.
+			expect(ran.status).not.toBe(0);
+			expect(ran.ran).toHaveLength(1);
+			expect(ran.ran[0]).toMatch(new RegExp(`^${linux.home}/bin/chromium --headless=new .*about:blank$`));
+			expect(readFileSync(`${linux.home}/out/page.html`, "utf8")).toContain(`<img src="file://${linux.home.split("/").map(encodeURIComponent).join("/")}/it's.svg"`);
+			// Missing: the reader's own words, and its own exit code.
+			const missing = linux.draw(`${linux.home}/gone.svg`);
+			expect(missing.status).toBe(SVG_UNREADABLE);
+			expect(missing.stderr).toContain("No such file");
+			// Only the stubs on PATH (GitHub's runners have Chrome in /usr/bin), and no browser among them.
+			rmSync(`${linux.home}/bin/chromium`);
+			writeFileSync(`${linux.home}/bin/head`, `#!/bin/sh\nexec /usr/bin/head "$@"\n`, { mode: 0o755 });
+			writeFileSync(`${linux.home}/bin/mkdir`, `#!/bin/sh\nexec /bin/mkdir "$@"\n`, { mode: 0o755 });
+			const bare = linux.draw(undefined, { HOME: linux.home, PATH: `${linux.home}/bin` });
+			expect({ status: bare.status, stderr: bare.stderr.trim() }).toEqual({ status: 3, stderr: "no Chromium or Chrome on this machine to draw it with" });
+		} finally {
+			linux.done();
+		}
 	});
 });
 
@@ -288,6 +377,57 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	}, 60_000);
+
+	it("draws an SVG the way the cloud machine does: fitted into the square, on white", () => {
+		const dir = mkdtempSync(`${tmpdir()}/pi-term-view-test-`);
+		try {
+			mkdirSync(`${dir}/bin`);
+			writeFileSync(`${dir}/bin/uname`, "#!/bin/sh\necho Linux\n", { mode: 0o755 });
+			// The mock keychain: see above.
+			writeFileSync(`${dir}/bin/chromium`, `#!/bin/sh\nexec '${browser}' --use-mock-keychain --password-store=basic "$@"\n`, { mode: 0o755 });
+			// Three times as wide as tall: fitted, it fills the middle third of the square, white above and below.
+			writeFileSync(`${dir}/wide.svg`, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10"><rect width="30" height="10" fill="#00ff00"/></svg>`);
+			const ran = spawnSync("/bin/bash", ["-c", svgImageCommand(`${dir}/wide.svg`, `${dir}/out`)], { env: { ...process.env, PATH: `${dir}/bin:${process.env.PATH}` }, encoding: "utf8", timeout: 60_000 });
+			expect({ code: ran.status, said: ran.status === 0 ? "" : ran.stderr.trim() }).toEqual({ code: 0, said: "" });
+			const png = new Uint8Array(readFileSync(`${dir}/out/image`));
+			const view = new DataView(png.buffer, png.byteOffset);
+			expect([view.getUint32(16), view.getUint32(20)]).toEqual([SVG_SIZE, SVG_SIZE]);
+			expect(firstPixel(png)).toEqual([255, 255, 255]);
+			expect(pixel(png, SVG_SIZE / 2, SVG_SIZE / 2)).toEqual([0, 255, 0]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 60_000);
+});
+
+// sips is on every Mac: the real drawing, where tests run on one.
+describe.skipIf(process.platform !== "darwin")("a real SVG drawn by sips", () => {
+	it("comes out a JPEG on white, its longer side at the size", () => {
+		const dir = mkdtempSync(`${tmpdir()}/pi-term-view-test-`);
+		try {
+			// Black on transparent, and tiny: drawn as is, a model would see a 30×10 speck, or nothing on a dark background.
+			writeFileSync(`${dir}/wide.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect x="10" width="10" height="10" fill="#000"/></svg>`);
+			const ran = spawnSync("/bin/bash", ["-c", svgImageCommand(`${dir}/wide.svg`, `${dir}/out`)], { encoding: "utf8", timeout: 60_000 });
+			expect({ code: ran.status, said: ran.status === 0 ? "" : ran.stderr.trim() }).toEqual({ code: 0, said: "" });
+			const jpeg = new Uint8Array(readFileSync(`${dir}/out/image`));
+			expect(imageType(jpeg)).toBe("image/jpeg");
+			const size = spawnSync("sips", ["-g", "pixelWidth", "-g", "pixelHeight", `${dir}/out/image`], { encoding: "utf8" }).stdout;
+			expect(size).toContain(`pixelWidth: ${SVG_SIZE}`);
+			expect(size).toMatch(/pixelHeight: 34[01]/);
+			// The corner is white, not black: transparency went onto white.
+			spawnSync("sips", ["-s", "format", "bmp", `${dir}/out/image`, "--out", `${dir}/out/image.bmp`]);
+			const bmp = new Uint8Array(readFileSync(`${dir}/out/image.bmp`));
+			const pixels = new DataView(bmp.buffer, bmp.byteOffset).getUint32(10, true);
+			expect([...bmp.subarray(pixels, pixels + 3)]).toEqual([255, 255, 255]);
+			// Not an SVG at all: sips says so, and fails.
+			writeFileSync(`${dir}/bad.svg`, "not an svg");
+			const bad = spawnSync("/bin/bash", ["-c", svgImageCommand(`${dir}/bad.svg`, `${dir}/out2`)], { encoding: "utf8", timeout: 60_000 });
+			expect(bad.status).not.toBe(0);
+			expect(bad.stderr).toContain("parser error");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 60_000);
 });
 
 /** The top-left pixel's RGB: every PNG row filter leaves the first pixel of the first row as stored. */
@@ -301,4 +441,36 @@ function firstPixel(png: Uint8Array): number[] {
 	}
 	const rows = inflateSync(Buffer.concat(data.map((chunk) => Buffer.from(chunk))));
 	return [rows[1], rows[2], rows[3]];
+}
+
+/** A pixel's RGB, from an 8-bit RGB or RGBA PNG: the rows unfiltered down to row `y`. */
+function pixel(png: Uint8Array, x: number, y: number): number[] {
+	const view = new DataView(png.buffer, png.byteOffset);
+	const width = view.getUint32(16);
+	const channels = png[25] === 6 ? 4 : 3;
+	const data: Uint8Array[] = [];
+	for (let at = 8; at < png.length; ) {
+		const length = view.getUint32(at);
+		if (String.fromCharCode(...png.subarray(at + 4, at + 8)) === "IDAT") data.push(png.subarray(at + 8, at + 8 + length));
+		at += 12 + length;
+	}
+	const raw = inflateSync(Buffer.concat(data.map((chunk) => Buffer.from(chunk))));
+	const stride = width * channels;
+	let previous = new Uint8Array(stride);
+	let row = new Uint8Array(stride);
+	for (let r = 0; r <= y; r++) {
+		const filter = raw[r * (stride + 1)];
+		const line = raw.subarray(r * (stride + 1) + 1, (r + 1) * (stride + 1));
+		row = new Uint8Array(stride);
+		for (let i = 0; i < stride; i++) {
+			const a = i >= channels ? row[i - channels]! : 0;
+			const b = previous[i]!;
+			const c = i >= channels ? previous[i - channels]! : 0;
+			const p = a + b - c;
+			const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
+			row[i] = (line[i]! + [0, a, b, (a + b) >> 1, paeth][filter!]!) & 0xff;
+		}
+		previous = row;
+	}
+	return [...row.subarray(x * channels, x * channels + 3)];
 }

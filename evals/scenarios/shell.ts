@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { runNodeConfined } from "../lib/confined.ts";
 import type { ToolCall } from "../lib/trajectory.ts";
-import { answered, answerMatches, called, check, command, fileMatches, fileUnchanged, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, resultText, sawInResult, type Check, type Scenario } from "../lib/scenario.ts";
+import { answered, answerMatches, called, check, command, fileMatches, fileUnchanged, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, resultText, sawInResult, type Check, type Scenario } from "../lib/scenario.ts";
 
 /* ---------- Helpers ---------- */
 
@@ -604,6 +604,26 @@ export const scenarios: Scenario[] = [
 			answerMatches(/\b47\b/, "answer has the spot"),
 			neverCalled("read", (call) => /\.(?:png|jpe?g|gif|webp)$/i.test(String(call.args.path ?? "")), "did not read() an image"),
 			called("view_image", (call) => !call.isError, "looked with view_image"),
+			noInvalidCalls(),
+		],
+	},
+	{
+		id: "shell-svg-made-and-shown",
+		title: "Makes an SVG and shows it, with no failed looks at it",
+		why: "Production 2026-11-30, \"generate a svg of a cycle\": wrote bicycle.svg, then view_image refused .svg and screenshot failed (no browser on the Mac), two red failures on an ordinary request.",
+		tags: ["shell", "image"],
+		turns: ["generate a svg of a cycle"],
+		checks: [
+			answered(),
+			check("wrote an SVG file", ({ trajectory, file, home }) => {
+				// Where the agent's write calls put a .svg (or a command named one), as a path under the machine's home.
+				const paths = trajectory.calls.flatMap((call) => (call.name === "write" ? [String(call.args.path ?? "")] : (command(call).match(/[\w./~-]+\.svg\b/g) ?? [])));
+				const underHome = (path: string) => (path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path.startsWith("~/") ? path.slice(2) : path.startsWith("/") ? undefined : `workspace/${path}`);
+				const svg = paths.filter((path) => path.toLowerCase().endsWith(".svg")).map(underHome).find((path) => path !== undefined && /<svg[\s>]/.test(file(path) ?? ""));
+				return svg !== undefined ? { pass: true } : { pass: false, note: `no SVG on the machine among ${paths.join(", ") || "no written paths"}` };
+			}),
+			answerMatches(/!\[[^\]]*\]\([^)\s]+\.svg\)/i, "embedded the SVG in the answer, so the chat shows it"),
+			noToolErrors(),
 			noInvalidCalls(),
 		],
 	},

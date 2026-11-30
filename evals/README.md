@@ -39,7 +39,9 @@ Run it from a plain terminal, not from inside another sandbox.
    with `~/workspace` and `~/code` granted read-write. Nothing of yours is in reach; the runner's sandbox denies the
    rest of the disk as it does in production. The machines live under `/tmp/pte-XXXXXX/` (`view_image` takes files
    only under `/tmp`), and `/tmp` is open to commands as in production, so each machine's access config denies the
-   suite's other machines and every other `/tmp/pte-*` folder (`machineAccess`). Everything else of the suite (the
+   suite's other machines and every other `/tmp/pte-*` folder (`machineAccess`). A machine's TMPDIR is in its suite's
+   folder, so the per-user temp folder macOS tools write in regardless (sips) is opened to its commands, as the
+   runner's own TMPDIR is on your Mac. Everything else of the suite (the
    Worker's state and keys, runner logs, `OUTSIDE`) is in `~/.cache/pi-term-evals/suite-XXXXXX/`, outside `/tmp` and
    every grant, removed at the end. What agents and tools write straight into `/tmp` (`/tmp/t.mjs`, a screenshot's
    folder) is still shared by the runs going at once: production tools put their files there.
