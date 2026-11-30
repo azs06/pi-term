@@ -369,12 +369,13 @@ async function readAll(body: ReadableStream<Uint8Array> | null, limit: number): 
 
 /**
  * Proxy one smart-HTTP request to github.com with `token`. `route` comes from `gitRoute`, the query is git's own
- * (`service=` on info/refs).
+ * (`service=` on info/refs). `token` as a function gives the token for an owner's repos: a repo moved to another
+ * account is followed there with that account's own (src/github/app.ts), or refused with its `error`.
  */
 export async function proxyGit(
 	request: Request,
 	route: GitRoute,
-	token: string,
+	token: string | ((owner: string) => Promise<string | { error: string; status: number }>),
 	fetcher: typeof fetch = fetch,
 	/** Repos (owner/name, lowercase) whose CI the user checked, so pushes may go to them even with workflows. */
 	checkedCi: ReadonlySet<string> = new Set(),
@@ -395,7 +396,6 @@ export async function proxyGit(
 		const value = request.headers.get(name);
 		if (value !== null) headers.set(name, value);
 	}
-	headers.set("authorization", `Basic ${btoa(`x-access-token:${token}`)}`);
 
 	// Held in memory, not streamed: a redirect must be able to send it again.
 	let body: Uint8Array<ArrayBuffer> | null = null;
@@ -427,13 +427,16 @@ export async function proxyGit(
 	for (let hops = 0; ; hops++) {
 		// Check each destination, including renames/transfers, and preserve git's useful rejection message: its protected
 		// branches first (the default branch is read each time, so a rule can't go stale), then its CI.
+		const lent = typeof token === "string" ? token : await token(target.owner);
+		if (typeof lent !== "string") return push === undefined ? textError(lent.status, `PiTerm: ${lent.error}`) : refusedPush(push, () => `PiTerm: ${lent.error}`);
+		headers.set("authorization", `Basic ${btoa(`x-access-token:${lent}`)}`);
 		if (push !== undefined) {
-			const repo = await repository(target, token, fetcher);
+			const repo = await repository(target, lent, fetcher);
 			if (typeof repo === "string") return refusedPush(push, () => repo);
 			const patterns = branches.protect?.(repo.fullName.toLowerCase()) ?? branches.protect?.(`${target.owner}/${target.repo}`.toLowerCase()) ?? DEFAULT_PROTECTED;
 			const rules = { defaultBranch: repo.defaultBranch, patterns };
 			if (push.commands.some((command) => refusal(command, rules) !== undefined)) return refusedPush(push, (command) => refusal(command, rules));
-			const ci = await ciRefusal(target, token, cleared, fetcher, approveCi);
+			const ci = await ciRefusal(target, lent, cleared, fetcher, approveCi);
 			if (ci !== undefined) return refusedPush(push, () => ci);
 			pushedTo = repo.fullName;
 		}

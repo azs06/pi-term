@@ -1,6 +1,6 @@
 import { type ConversationId, defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import type { GitHubApp } from "./app.ts";
+import { accountOf, type GitHubApp } from "./app.ts";
 
 /**
  * The agent's GitHub tools. Git itself runs on the machine, through the Worker (git-proxy.ts); these run in the
@@ -188,6 +188,8 @@ export function githubExtension(
 			const app = github();
 			if (app === undefined) return error("GitHub access is not set up on this deployment.");
 			if (!args.path.startsWith("/") || args.path.startsWith("//")) return error("path must start with a single /, e.g. /repos/owner/name/issues");
+			// The account asked, carried along a renamed or moved repo's redirects (its new path, `/repositories/<id>`, names none).
+			let account = accountOf(args.path);
 			let response = await app.api(args.path, { signal: context.abortSignal });
 			for (let hops = 0; response.status >= 300 && response.status < 400; hops++) {
 				const location = response.headers.get("location");
@@ -195,7 +197,10 @@ export function githubExtension(
 				const next = new URL(location, `${API_ORIGIN}${args.path}`);
 				// A renamed repo moves within the API, which still needs the token; logs and archives move to short-lived
 				// storage links, which must not receive it.
-				if (next.origin === API_ORIGIN) response = await app.api(`${next.pathname}${next.search}`, { signal: context.abortSignal });
+				if (next.origin === API_ORIGIN) {
+					account = accountOf(next.pathname) ?? account;
+					response = await app.api(`${next.pathname}${next.search}`, { signal: context.abortSignal, ...(account === undefined ? {} : { account }) });
+				}
 				else if (next.protocol === "https:") response = await fetch(next, { signal: context.abortSignal });
 				else return error(`GitHub redirected to a non-https URL: ${next.origin}`);
 			}

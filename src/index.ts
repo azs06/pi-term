@@ -8,6 +8,7 @@ import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
 import { appsRoute } from "./apps/routes.ts";
 import { galleryRoute } from "./gallery.ts";
 import type { CiRepository } from "./approvals/approvals.ts";
+import { appAccounts } from "./github/app.ts";
 import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { artifactsGitRoute, gitScope, type LentRemote, proxyArtifactsGit } from "./artifacts/git-proxy.ts";
 import { GIT_RUN_HEADER } from "./runner/protocol.ts";
@@ -80,6 +81,8 @@ export interface Env {
 	/** The GitHub App the agent works on GitHub as (docs/github-app.md): its Client ID and PKCS#8 private key. */
 	GITHUB_APP_CLIENT_ID?: string;
 	GITHUB_APP_PRIVATE_KEY?: string;
+	/** The accounts whose installations of the App are used: the user's own, then their organizations (docs/github-app.md). */
+	GITHUB_APP_ACCOUNTS?: string;
 	/** The secret GitHub signs the App's webhook deliveries with; unset, the webhook route refuses them. */
 	GITHUB_WEBHOOK_SECRET?: string;
 	/** Legacy pre-approved CI repos (owner/name, comma-separated); new repos use persistent user approval in the app. */
@@ -128,7 +131,7 @@ export interface Env {
  * the run's git key the forwarder passed on (src/runner/git-run.ts): whose approvals apply, if any.
  */
 type GitHubLender = {
-	githubToken(runnerId: string, runnerToken: string, run?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }>;
+	githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }>;
 	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview, run?: string): Promise<CiRequest>;
 	githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void>;
 };
@@ -185,7 +188,7 @@ export default {
 			const run = request.headers.get(GIT_RUN_HEADER) ?? undefined;
 			const stub = agentStub(env, url, false) as unknown as GitHubLender | undefined;
 			if (stub === undefined) return noAgent();
-			const lent = await stub.githubToken(runnerId, runnerToken ?? "", run);
+			const lent = await stub.githubToken(runnerId, runnerToken ?? "", run, route.owner);
 			if ("error" in lent) return new Response(`PiTerm: ${lent.error}\n`, { status: lent.status, headers: { "content-type": "text/plain; charset=utf-8" } });
 			const checkedCi = new Set((env.GITHUB_CI_REPOS ?? "").split(",").map((repo) => repo.trim().toLowerCase()).filter(Boolean));
 			// The grants and branch rules came with the token, so a push to an approved repo needs no second call to the AgentDO.
@@ -193,7 +196,12 @@ export default {
 			return proxyGit(
 				request,
 				route,
-				lent.token,
+				// A repo moved to another of the user's accounts is followed there with that account's own token.
+				async (owner) => {
+					if (owner.toLowerCase() === route.owner.toLowerCase()) return lent.token;
+					const moved = await stub.githubToken(runnerId, runnerToken ?? "", run, owner);
+					return "error" in moved ? moved : moved.token;
+				},
 				fetch,
 				checkedCi,
 				async (repo, review) => (covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review, run)),
@@ -217,7 +225,7 @@ export default {
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.
 		if (url.pathname === "/github/webhook") {
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as GitHubListener;
-			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId), (repo, branch) => stub.agentBranch(repo, branch));
+			return handleWebhook(request, env.GITHUB_WEBHOOK_SECRET, (notice, deliveryId) => stub.githubNotice(notice, deliveryId), (repo, branch) => stub.agentBranch(repo, branch), appAccounts(env.GITHUB_APP_ACCOUNTS));
 		}
 
 		// Telegram's updates from the user's bot (Access bypasses this path): the secret header, checked here, is their credential.

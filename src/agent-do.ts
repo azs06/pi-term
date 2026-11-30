@@ -3670,17 +3670,17 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The App's installation token, for the Worker to add to a runner's git traffic (src/github/git-proxy.ts). Only a
-	 * runner with a valid credential gets it; the token goes no further than the Worker.
+	 * The App's installation token for `account`'s repos, for the Worker to add to a runner's git traffic
+	 * (src/github/git-proxy.ts). Only a runner with a valid credential gets it; the token goes no further than the Worker.
 	 */
-	async githubToken(runnerId: string, runnerToken: string, run?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
+	async githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
 		try {
 			// The repository approvals of the run that pushes (its git key); with no live key, nobody's.
 			const owner = await this.gitRunScope(runnerId, run);
 			const ciGrants = owner === undefined ? [] : this.approvals.ciRepositories(owner.scope);
-			return { token: await this.github.installationToken(), ciGrants, branchRules: this.branches.rules() };
+			return { token: await this.github.installationToken(account), ciGrants, branchRules: this.branches.rules() };
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}

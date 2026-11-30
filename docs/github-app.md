@@ -16,6 +16,8 @@ It does this as a **GitHub App** that you create and install on your account, no
   token stops working within the hour, and there is nothing to renew.
 - **You choose the repos, and can change them any time,** from the App's installation page. "All repositories" also
   covers repos you create later.
+- **Your organizations' repos too,** once you name the accounts to use; see
+  [Repos in an organization](#repos-in-an-organization).
 - **It hears about its own work.** The App's webhook tells PiTerm when CI fails on the agent's branch, or when you
   review or merge its pull request; see [Webhooks](#webhooks).
 
@@ -80,6 +82,53 @@ values):
 ```sh
 npx wrangler secret list
 ```
+
+## Repos in an organization
+
+The App can also work on repos of organizations you belong to. An App that an organization can install is one that
+**anyone** on GitHub can install, so PiTerm uses only the accounts you name, and never looks at any other
+installation: no token is made for it, and its webhook deliveries are dropped.
+
+Do the steps in this order. Opening the App to other accounts before naming yours would let a stranger's install stop
+GitHub access altogether (with no accounts named, PiTerm expects exactly one installation).
+
+1. **Name the accounts**, each as `login:id`, your own first, then each organization, separated by commas. The id is
+   the account's number, which stays the same if the account is renamed (a login given up can be taken by someone
+   else; its id can't):
+
+   ```sh
+   gh api users/your-username --jq .id      # e.g. 1234567
+   gh api users/your-org --jq .id           # e.g. 7654321 (the same command works for an organization)
+   npx wrangler secret put GITHUB_APP_ACCOUNTS     # your-username:1234567,your-org:7654321
+   ```
+
+   Your own account comes first because its installation also reads repos that belong to neither (someone else's
+   public repo). Before going on, check that `GET /github` answers with `"named"` listing every account you typed.
+   `"missing"` lists the organization for now, since the App isn't installed there yet. A value PiTerm can't read
+   (a bare login, a URL) turns GitHub access off and says why, rather than being taken as "none named".
+2. **Open the App to other accounts:** GitHub → **Settings** → **Developer settings** → **GitHub Apps** → **Edit** next
+   to the App → **Advanced** → under "Danger zone", **Make public**. ("Public" here means others can install it; it
+   shows no one your repos or your key. GitHub won't make it private again while it is installed on another account.)
+3. **Install it on the organization:** the App's page → **Install App** → **Install** next to the organization, and
+   choose its repos. An owner of the organization can install it on any of its repos. If you only administer some
+   repos there, you can install it on those yourself, unless the organization's policy sends such requests to its
+   owners to approve. Change the repos later under the organization's **Settings** → **GitHub Apps** → **Configure**.
+
+Within about five minutes the organization's repos appear in the app's repo picker, and `GET /github` lists each
+account with how many repos it reaches, with `"missing"` empty. Everything else works as for your own repos: pushes
+go through the same branch check, a repo with GitHub Actions asks for the same approval, and webhooks need nothing
+more (the App's one webhook covers every installation).
+
+**While the App is public, keep `GITHUB_APP_ACCOUNTS` set.** Deleting the secret goes back to "the App's one
+installation": if yours were ever the one removed, a stranger's would be the one left. To go back, make the App
+private first (uninstall it from the organization, then **Advanced** → **Make private**), and only then delete the
+secret.
+
+To stop using an organization, uninstall the App there, or take it out of `GITHUB_APP_ACCOUNTS`. A named account the
+App isn't installed on is refused, never read as another: `GET /github` shows it under `"missing"`.
+
+One limit: a search through the API (`github_api` with a `/search/…` path) names no account, so it runs as your own
+account's installation and finds no private repo of an organization. Reading a repo by its path works for both.
 
 ## Replacing or revoking access
 

@@ -2,7 +2,7 @@ import { type AgentChange, type ConversationId, defineExtension, defineTool, typ
 import type { Context } from "@earendil-works/chord";
 import { Type } from "typebox";
 import { stopReasonOf } from "../advisor/extension.ts";
-import type { GitHubApp } from "../github/app.ts";
+import { accountOf, type GitHubApp } from "../github/app.ts";
 import { framed, readWindow } from "../github/extension.ts";
 import { runChild } from "../helpers/extension.ts";
 import { cutDiff, encodedPath, FOCUS_CHARS, repoPath, reviewBrief, type ReviewTarget } from "./brief.ts";
@@ -103,13 +103,16 @@ function text(value: string, isError = false) {
 
 /** A GET as the App, following a renamed repo's redirect within the API (nothing a review reads lives elsewhere). */
 async function get(app: GitHubApp, path: string, accept: string | undefined, signal?: AbortSignal): Promise<Response> {
+	// The account asked, carried along a renamed or moved repo's redirects (its new path, `/repositories/<id>`, names none).
+	let account = accountOf(path);
 	let response = await app.api(path, { signal, ...(accept === undefined ? {} : { accept }) });
 	for (let hops = 0; response.status >= 300 && response.status < 400 && hops < MAX_REDIRECTS; hops++) {
 		const location = response.headers.get("location");
 		if (location === null) break;
 		const next = new URL(location, `${API}${path}`);
 		if (next.origin !== API) break;
-		response = await app.api(`${next.pathname}${next.search}`, { signal, ...(accept === undefined ? {} : { accept }) });
+		account = accountOf(next.pathname) ?? account;
+		response = await app.api(`${next.pathname}${next.search}`, { signal, ...(accept === undefined ? {} : { accept }), ...(account === undefined ? {} : { account }) });
 	}
 	return response;
 }
