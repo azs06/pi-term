@@ -8,9 +8,10 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
-import { endSavedEdit, projectHash, type trashSession } from "../../state.js";
+import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, type trashSession } from "../../state.js";
+import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
-import { notify } from "../../store/conversation.ts";
+import { current, notify } from "../../store/conversation.ts";
 import { api, authHeaders, getOrNothing, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
 import { type FileListing, listedProjects, type Project, type PullRequest, type Session, type TrashListing } from "../../store/projects.ts";
@@ -101,6 +102,12 @@ type Local = {
 	uploads: Record<string, string>;
 	/** What is typed in each project's New session box. */
 	sessionDrafts: Record<string, string>;
+	/**
+	 * id → the model picked for its next coding sessions (`provider/modelId`); none, Main's. Here, not in the card, so the
+	 * bar's New session sends the same one as the card's arrow. Kept after a start, as the chat's picker keeps its pick:
+	 * a few sessions in a row on one model shouldn't each need it picked again (the task, used up, is cleared).
+	 */
+	sessionModels: Record<string, string>;
 	/** Projects whose New session is on its way. */
 	starting: Record<string, true>;
 	/**
@@ -113,7 +120,7 @@ type Local = {
 	viewer?: Shown;
 };
 
-export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, starting: {}, trashSeq: 0 }));
+export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionModels: {}, starting: {}, trashSeq: 0 }));
 
 export function useLocal<T>(select: (state: Local) => T): T {
 	return useStore(local, select);
@@ -125,6 +132,59 @@ export function withKey<T>(record: Record<string, T>, key: string, value: T | un
 	if (value === undefined) delete next[key];
 	else next[key] = value;
 	return next;
+}
+
+/* ---------- New session: the card's arrow and Enter, and the bar's button ---------- */
+
+/**
+ * Each project's New session not yet confirmed: its task, model (as sent, "" for Main's) and requestId. A retry of the
+ * same task on the same model after a failure (its answer lost, say) sends the same requestId, so the server gives back
+ * the session it made rather than a second one; it ignores the model then, so a changed model is a new request.
+ */
+const sessionRequests = new Map<string, { task: string; model: string; requestId: string }>();
+
+/**
+ * The model a new session in project `id` is asked for (state.js sessionModel): its pick, checked against the models
+ * offered now and Main's; "" for Main's. A pick the listed models no longer offer is dropped from the store too (not
+ * while none are listed yet, nor one that is only Main's model now: that is still a pick, sent once Main moves off it).
+ */
+function pickedModel(id: string): string {
+	const { choices, summaries } = current();
+	const pick = local.getState().sessionModels[id];
+	if (pick && choices.length > 0 && sessionModel(pick, choices, "") === "") local.setState((s) => ({ sessionModels: withKey(s.sessionModels, id, undefined) }));
+	return sessionModel(pick, choices, mainModel(summaries));
+}
+
+/**
+ * Start a session in `project` with the box's task (or none) on the picked model, then show its chat. Why it didn't
+ * start, if it didn't.
+ */
+export async function startSession(project: Project, task: string): Promise<string | undefined> {
+	const { id } = project;
+	if (local.getState().starting[id]) return undefined;
+	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
+	// The same task on the same model tried again keeps its requestId; a changed one is a new start.
+	const model = pickedModel(id);
+	const request = sessionRequest(sessionRequests.get(id), task, model, () => crypto.randomUUID());
+	sessionRequests.set(id, request);
+	const hash = projectHash(id);
+	try {
+		const body = await api<{ session: { conversationId: number } }>(`/projects/${id}/sessions`, { method: "POST", body: JSON.stringify(sessionStartBody(task, request.requestId, model)) });
+		sessionRequests.delete(id);
+		// The task is used up; the model stays picked (Local.sessionModels).
+		local.setState((s) => ({ sessionDrafts: withKey(s.sessionDrafts, id, undefined) }));
+		await Promise.all([refetchProjects(), queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 }).catch(() => undefined)]);
+		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
+		if (location.hash === hash) location.hash = sessionHash(body.session.conversationId);
+		return undefined;
+	} catch (error) {
+		const why = errorText(error);
+		// The page says it under the box; a toast only when the user has gone elsewhere and wouldn't see it.
+		if (location.hash !== hash) toast("error", `The session didn't start in ${project.name}: ${why}`);
+		return why;
+	} finally {
+		local.setState((s) => ({ starting: withKey(s.starting, id, undefined) }));
+	}
 }
 
 let editSessions = 0;

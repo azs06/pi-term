@@ -1,4 +1,4 @@
-import { type ChangeEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { type ChangeEvent, type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { answerPath, pickerChoices, pickerSignature } from "../../state.js";
 import { app, patch } from "../../store/app.ts";
 import { send } from "../../store/connection.ts";
@@ -38,7 +38,7 @@ const STRETCHES: Record<string, CanvasFontStretch> = { "62.5%": "extra-condensed
  * Reads the current computed font and padding each time so breakpoint and font-load changes never leave a stale,
  * truncated width behind.
  */
-function fitModel(select: HTMLSelectElement | null): void {
+export function fitModel(select: HTMLSelectElement | null): void {
 	if (!select) return;
 	const computed = getComputedStyle(select);
 	const padding = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.paddingRight) || 0);
@@ -49,6 +49,28 @@ function fitModel(select: HTMLSelectElement | null): void {
 	context.fontStretch = STRETCHES[computed.fontStretch] ?? "normal";
 	const text = select.selectedOptions[0]?.textContent ?? "";
 	select.style.width = `${Math.ceil(context.measureText(text).width + padding) + 8}px`;
+}
+
+/**
+ * A model select fitted (fitModel) as it is first drawn, and again as the page's fonts arrive and the window resizes.
+ * The page's font (Geist) arrives after the first measure, and the page's fonts load without holding up the first
+ * paint, so they may not even have started when `ready` settles: each font that finishes loading fits it again
+ * (app.js fitted on every render, which caught that by chance).
+ */
+export function useFitModel(ref: RefObject<HTMLSelectElement | null>): void {
+	useEffect(() => {
+		fitModel(ref.current);
+		let live = true;
+		const refit = () => live && fitModel(ref.current);
+		void document.fonts?.ready.then(refit);
+		document.fonts?.addEventListener("loadingdone", refit);
+		window.addEventListener("resize", refit);
+		return () => {
+			live = false;
+			document.fonts?.removeEventListener("loadingdone", refit);
+			window.removeEventListener("resize", refit);
+		};
+	}, [ref]);
 }
 
 /**
@@ -83,22 +105,7 @@ export function ModelPicker() {
 		if (app.getState().composer.picked !== undefined) patch("composer", { picked: undefined });
 		fitModel(el);
 	}, [signature, reset]);
-	// The page's font (Geist) arrives after the first measure. The page's fonts load without holding up the
-	// first paint, so they may not even have started when `ready` settles: each font that finishes loading fits it again
-	// (app.js fitted on every render, which caught that by chance).
-	useEffect(() => {
-		fitModel(ref.current);
-		let live = true;
-		const refit = () => live && fitModel(ref.current);
-		void document.fonts?.ready.then(refit);
-		document.fonts?.addEventListener("loadingdone", refit);
-		window.addEventListener("resize", refit);
-		return () => {
-			live = false;
-			document.fonts?.removeEventListener("loadingdone", refit);
-			window.removeEventListener("resize", refit);
-		};
-	}, []);
+	useFitModel(ref);
 
 	const onChange = (event: ChangeEvent<HTMLSelectElement>) => {
 		const value = event.currentTarget.value;

@@ -6158,11 +6158,16 @@ export class AgentDO extends DurableObject<Env> {
 		const branch = text(body.branch, "branch", 120);
 		if (branch !== undefined && !validBranch(branch)) throw new Error(`"${branch}" is not a branch name PiTerm can use.`);
 		if (body.thinkingLevel !== undefined && !(THINKING_LEVELS as readonly unknown[]).includes(body.thinkingLevel) && body.thinkingLevel !== "off") throw new Error("unknown thinking level");
+		// Its model by name, checked here so a malformed one is said as such (createSession checks the model registry has it).
+		const model = body.model as { provider?: unknown; modelId?: unknown } | null | undefined;
+		if (model !== undefined && (typeof model !== "object" || model === null || Array.isArray(model) || typeof model.provider !== "string" || model.provider === "" || typeof model.modelId !== "string" || model.modelId === "")) {
+			throw new Error("model must be {provider, modelId}, both text.");
+		}
 		// No title: the task's first line of words (a task Main wrote may open with "# Fix login" or "**Goal:**").
 		const title = text(body.title, "title", 120) ?? (task === undefined ? undefined : (plainText(task).split("\n").find((line) => line.trim()) ?? "").slice(0, 60).trim() || undefined);
 		// A client's own requestId makes a retried POST start one session and send the task once.
 		const requestId = typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
-		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: body.model as ModelRef | undefined, thinkingLevel: body.thinkingLevel as string | undefined }));
+		const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: model === undefined ? undefined : { provider: model.provider as string, modelId: model.modelId as string }, thinkingLevel: body.thinkingLevel as string | undefined }));
 		this.sessionWrites = made.catch(() => {});
 		const { session, resumed } = await made;
 		if (task !== undefined) await this.sendToSession(session, task, `session-task:${requestId}`, told);

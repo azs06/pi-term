@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { sessionCard, transcript } from "../../public/app/state.js";
+import { mainModel, sessionCard, sessionModel, sessionModelOptions, sessionRequest, sessionStartBody, transcript } from "../../public/app/state.js";
 
 describe("the coding session card", () => {
 	it("names the session from the result's first line and links to it", () => {
@@ -57,5 +57,65 @@ describe("a coding session's link", () => {
 		expect(urlFollowsOpened(parseRoute(""), { kind: "main", conversationId: 1 })).toBe(false);
 		// Another chat than the URL's (it was deleted): the URL follows, as before.
 		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "main", conversationId: 1 })).toBe(true);
+	});
+});
+
+describe("a new coding session's model (the project page's Coding sessions card)", () => {
+	const choices = [
+		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true, fallbacks: ["Claude Sonnet 5.5"] },
+		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", viaMac: true, fallbacks: ["Claude Sonnet 5.5"], signIn: { state: "signed-out" } },
+		{ value: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5", viaMac: false },
+		{ value: "anthropic/claude-opus-5-5", label: "Claude Opus 5.5", viaMac: false },
+	];
+	const main = "anthropic/claude-sonnet-5-5";
+
+	it("reads Main's model from Main's row, not the chat shown", () => {
+		const summaries = [
+			{ id: 7, kind: "thread", model: { provider: "openai", modelId: "gpt-6.1-sol" } },
+			{ id: 1, kind: "main", model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } },
+		];
+		expect(mainModel(summaries)).toBe(main);
+		expect(mainModel([])).toBe("");
+		expect(mainModel([{ id: 1, kind: "main" }])).toBe("");
+	});
+
+	it("offers Main's model first, as the default, then the others without it", () => {
+		const options = sessionModelOptions(choices, main, "Sol");
+		expect(options.map((option: { value: string }) => option.value)).toEqual(["", "openai/gpt-6.1-sol", "anthropic/claude-opus-5-5"]);
+		expect(options[0]).toEqual({ value: "", label: "Claude Sonnet 5.5", title: "Sol's model (anthropic/claude-sonnet-5-5), at Sol's thinking level" });
+		expect(options[1].label).toBe("GPT-6.1 Sol · via Mac");
+		// Main's row not come yet: the default is named as Main's, and every model is offered.
+		const unknown = sessionModelOptions(choices, "", "Main");
+		expect(unknown[0]).toMatchObject({ value: "", label: "Main's model" });
+		expect(unknown).toHaveLength(4);
+		// Main on a model off the list (pt's /model takes any): still named.
+		expect(sessionModelOptions(choices, "deepseek/flash", "Main")[0].label).toBe("flash");
+	});
+
+	it("sends a pick only while it is offered and isn't Main's model", () => {
+		expect(sessionModel(undefined, choices, main)).toBe("");
+		expect(sessionModel("anthropic/claude-opus-5-5", choices, main)).toBe("anthropic/claude-opus-5-5");
+		// Main's own, by name, would only lose Main's thinking level.
+		expect(sessionModel(main, choices, main)).toBe("");
+		// Gone from the list, its sign-in on the Mac broken, or the list not come yet.
+		expect(sessionModel("openai/gpt-5", choices, main)).toBe("");
+		expect(sessionModel("openai/gpt-6-luna", choices, main)).toBe("");
+		expect(sessionModel("anthropic/claude-opus-5-5", [], main)).toBe("");
+	});
+
+	it("leaves the model out of the request unless one was picked, so the server's default keeps Main's thinking level", () => {
+		expect(sessionStartBody("Fix it", "r1", "")).toEqual({ task: "Fix it", requestId: "r1" });
+		expect(sessionStartBody("", "r1", "openrouter/meta/llama-5")).toEqual({ task: "", requestId: "r1", model: { provider: "openrouter", modelId: "meta/llama-5" } });
+	});
+
+	it("retries with the same requestId only for the same task on the same model", () => {
+		let n = 0;
+		const newId = () => `r${++n}`;
+		const first = sessionRequest(undefined, "Fix it", "", newId);
+		expect(first).toEqual({ task: "Fix it", model: "", requestId: "r1" });
+		expect(sessionRequest(first, "Fix it", "", newId)).toBe(first);
+		// The server would give back the session made on the first model for a repeated requestId.
+		expect(sessionRequest(first, "Fix it", "anthropic/claude-opus-5-5", newId).requestId).toBe("r2");
+		expect(sessionRequest(first, "Fix that", "", newId).requestId).toBe("r3");
 	});
 });

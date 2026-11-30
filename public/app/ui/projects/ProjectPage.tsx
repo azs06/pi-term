@@ -8,12 +8,12 @@
  * bar draws it again in place: the scroll stays, and so does an edit in progress.
  */
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { instructionsMarkdown, notesMarkdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
-import { ago, MAIN_CONVERSATION, mainLabel, projectHash, sessionHash, sizeLabel } from "../../state.js";
+import { ago, MAIN_CONVERSATION, mainLabel, mainModel, projectHash, sessionHash, sessionModel, sessionModelOptions, sizeLabel } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
@@ -25,8 +25,9 @@ import { MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SEND_ICON, VIEW_ICON }
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
+import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, trashQuery, useLocal, withKey } from "./data.ts";
+import { downloadProjectFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
@@ -361,42 +362,48 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 /* ---------- Coding sessions ---------- */
 
 /**
- * Each project's New session not yet confirmed: its task and requestId. A retry of the same task after a failure (its
- * answer lost, say) sends the same requestId, so the server gives back the session it made rather than a second one.
+ * The model a project's new sessions start on: a quiet pill in the task box before Start, as the chat's picker sits
+ * before Send. Unlike that picker it only holds the pick (the project's, in `local`, which data.ts startSession reads): a
+ * `configure` from here would change whichever chat was last shown. Untouched it shows Main's model, the one the server
+ * starts a session on when none is sent; a stored pick no longer offered shows (and is sent) as that too. Hidden while
+ * there is nothing else to pick (the models not listed yet).
  */
-const sessionRequests = new Map<string, { task: string; requestId: string }>();
-
-/** Start a session with the box's task (or none), then show its chat. Why it didn't start, if it didn't. */
-async function startSession(project: Project, task: string): Promise<string | undefined> {
+function SessionModel({ project }: { project: Project }) {
 	const { id } = project;
-	if (local.getState().starting[id]) return undefined;
-	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
-	// The same task tried again keeps its requestId; a changed one is a new start.
-	const pending = sessionRequests.get(id);
-	const request = pending?.task === task ? pending : { task, requestId: crypto.randomUUID() };
-	sessionRequests.set(id, request);
-	const hash = projectHash(id);
-	try {
-		const body = await api<{ session: { conversationId: number } }>(`/projects/${id}/sessions`, { method: "POST", body: JSON.stringify({ task, requestId: request.requestId }) });
-		sessionRequests.delete(id);
-		local.setState((s) => ({ sessionDrafts: withKey(s.sessionDrafts, id, undefined) }));
-		await Promise.all([refetchProjects(), queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 }).catch(() => undefined)]);
-		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
-		if (location.hash === hash) location.hash = sessionHash(body.session.conversationId);
-		return undefined;
-	} catch (error) {
-		const why = error instanceof Error ? error.message : String(error);
-		// The page says it under the box; a toast only when the user has gone elsewhere and wouldn't see it.
-		if (location.hash !== hash) toast("error", `The session didn't start in ${project.name}: ${why}`);
-		return why;
-	} finally {
-		local.setState((s) => ({ starting: withKey(s.starting, id, undefined) }));
-	}
+	const choices = useConv((c) => c.choices);
+	const main = useConv((c) => mainModel(c.summaries));
+	const name = useMainName();
+	const stored = useLocal((s) => s.sessionModels[id]);
+	const ref = useRef<HTMLSelectElement>(null);
+	const options = useMemo(() => sessionModelOptions(choices, main, name), [choices, main, name]);
+	const value = sessionModel(stored, choices, main);
+	// Sized to the option shown (a select is as wide as its longest): the task keeps the room.
+	useLayoutEffect(() => fitModel(ref.current), [value, options]);
+	useFitModel(ref);
+	return (
+		<label className="model session-model" hidden={options.length < 2} title={options.find((option) => option.value === value)?.title ?? ""}>
+			<select
+				aria-label={`Model for a new coding session in ${project.name}`}
+				ref={ref}
+				value={value}
+				onChange={(event) => {
+					const picked = event.currentTarget.value;
+					local.setState((s) => ({ sessionModels: withKey(s.sessionModels, id, picked || undefined) }));
+				}}
+			>
+				{options.map((option) => (
+					<option key={option.value} value={option.value} title={option.title}>
+						{option.label}
+					</option>
+				))}
+			</select>
+		</label>
+	);
 }
 
 /**
  * A GitHub project's coding sessions (docs/coding-sessions.md §6): each a row to its chat, with its branch, PR and when it
- * was last active, then New session: a task box and Start, which opens the new session's chat.
+ * was last active, then New session: a task box with the model and Start, which opens the new session's chat.
  */
 /** Sessions shown before Show all (fewer on a phone): the ones still open first, then the rest, each newest first. */
 const SESSIONS_SHOWN = 8;
@@ -463,6 +470,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						if (!starting && draft.trim() !== "") void start();
 					}}
 				/>
+				<SessionModel project={project} />
 				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
 				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : "Start a session"} disabled={starting} aria-busy={starting || undefined} onClick={() => void start()}>
 					<Icon path={SEND_ICON} size={20} />
