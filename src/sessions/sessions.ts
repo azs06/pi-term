@@ -59,6 +59,19 @@ export function validBranch(branch: string): boolean {
 	return !branch.includes("..") && !branch.includes("//") && !branch.includes("/.");
 }
 
+/**
+ * Words as a branch's name after `pi/`: lowercase letters and digits joined by hyphens, 40 characters at most. Empty
+ * when the words have none of those (no words, or a script that isn't Latin), which the caller names another way.
+ */
+export function branchWords(words: string): string {
+	return words
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 40)
+		.replace(/-+$/, "");
+}
+
 export class Sessions {
 	constructor(
 		private readonly storage: DurableObjectStorage,
@@ -108,6 +121,14 @@ export class Sessions {
 		return row === undefined ? undefined : { ...fromRow(row), title: row.title, updatedAt: row.updated_at };
 	}
 
+	/**
+	 * A session's branch named anew: only for one started with nothing to name it from, at its first message, before any
+	 * run of it (so before its checkout, its prompt and anything pushed carry the old name).
+	 */
+	setBranch(conversationId: number, branch: string): void {
+		this.sql("UPDATE pt_sessions SET branch = ? WHERE conversation_id = ?", branch, conversationId);
+	}
+
 	/** The pull request `github_pr` opened from this session's branch. */
 	setPr(conversationId: number, pr: number): void {
 		this.sql("UPDATE pt_sessions SET pr = ? WHERE conversation_id = ?", pr, conversationId);
@@ -118,13 +139,7 @@ export class Sessions {
 	 * branch the caller knows is taken) has it already.
 	 */
 	newBranch(repo: string, title: string, taken: (branch: string) => boolean = () => false): string {
-		const words = title
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "-")
-			.replace(/^-+|-+$/g, "")
-			.slice(0, 40)
-			.replace(/-+$/, "");
-		const stem = `pi/${words || "session"}`;
+		const stem = `pi/${branchWords(title) || "session"}`;
 		for (let n = 1; ; n++) {
 			const branch = n === 1 ? stem : `${stem}-${n}`;
 			if (this.byBranch(repo, branch) === undefined && !taken(branch)) return branch;

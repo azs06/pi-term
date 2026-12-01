@@ -141,7 +141,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
+import { branchWords, checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
 import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
@@ -248,6 +248,16 @@ export const GO_FALLBACK_MODEL: ModelRef = { provider: "opencode-go", modelId: "
 export const JOB_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
 /** KV `<prefix><requestId>` → the session a start's photos went into: that request sent again sends none (startSession). */
 const SESSION_PHOTOS_SENT_PREFIX = "session-photos-sent:";
+/**
+ * KV `<prefix><conversationId>` → that id: a coding session started with nothing to name its branch from (no task, no
+ * title), on `pi/session` until its first message names it (nameUnnamedSession).
+ */
+const SESSION_UNNAMED_PREFIX = "session-unnamed:";
+/** What the title model is asked for a session's branch (sessionBranchWords). */
+const BRANCH_PROMPT =
+	"You name git branches. Reply with a name for the coding task below: 2 to 5 lowercase English words joined by hyphens, saying what the work is (add-pricing-page, fix-login-redirect). Translate a task that isn't in English. No prefix, no quotes, nothing else.";
+/** The longest a session's start or first message waits for that name before the task's own first words are used. */
+const BRANCH_NAMING_MS = 6_000;
 
 /**
  * The advisor's model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for a second
@@ -962,6 +972,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * lost) waits for the first, so its photos are made ready once.
 	 */
 	private photoStarts = new Map<string, Promise<{ session: SessionRecord; resumed: boolean }>>();
+	/** The sessions being named from their first message now (nameUnnamedSession), by conversation: two at once name it once. */
+	private sessionNamings = new Map<number, Promise<void>>();
+	/** The model that names chats, and so sessions' branches; and a call to it counted in the usage. Set with the threads. */
+	private namingModel: ModelRef | undefined;
+	private recordNaming: (reply: Parameters<typeof callFrom>[0]) => void = () => {};
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
 	private threads!: ThreadWatchers;
 	/** What a temporary chat's agent is told (src/conversations/temp.ts); a kept one loses it. */
@@ -1122,6 +1137,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.onMentions = (mention) => this.handMentions(mention);
+		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
 		this.clients.prepareInput = async (text, photos, conversation) => this.photoContent(text, photos, (await conversation.agent(context)).model as ModelRef);
 		this.clients.takeNotices = () => {
 			const notices = ctx.storage.kv.get<string[]>("forget-notices") ?? [];
@@ -1927,6 +1943,11 @@ export class AgentDO extends DurableObject<Env> {
 					failed: (agentId, why) => this.agentCaps.checksFailed(agentId, why),
 				},
 			});
+			this.namingModel = jobModel;
+			this.recordNaming = (reply) => {
+				const call = callFrom(reply, "thread", Date.now(), viaMac);
+				if (call !== undefined) this.usage.record(call);
+			};
 			this.threads = new ThreadWatchers({
 				harness: () => this.harness,
 				conversations: this.conversations,
@@ -4794,6 +4815,7 @@ export class AgentDO extends DurableObject<Env> {
 				records: [
 					{ prefix: "session-request:", conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: SESSION_PHOTOS_SENT_PREFIX, conversationOf: (id) => (typeof id === "number" ? id : undefined) },
+					{ prefix: SESSION_UNNAMED_PREFIX, conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
 					// A background helper reporting into a purged thread.
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { deliverTo?: number } | undefined)?.deliverTo },
@@ -6174,9 +6196,15 @@ export class AgentDO extends DurableObject<Env> {
 		// A client's own requestId makes a retried POST start one session and send the task once.
 		const requestId = typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 100 ? body.requestId : crypto.randomUUID();
 		const picked = model === undefined ? undefined : { provider: model.provider as string, modelId: model.modelId as string };
+		// Its branch's words. A title gives them (the task's first line, or the one given); a task with none that a
+		// branch can be made of (files or photos alone, words in a script that isn't Latin) is named by the title model
+		// from what there is, before the session exists: its first run, and what it pushes, must be on the branch it keeps.
+		// Not for a request sent again (the session is there already), nor a start on a branch given.
+		const fresh = this.ctx.storage.kv.get(`session-request:${requestId}`) === undefined;
+		const words = branch === undefined && fresh && branchWords(title ?? "") === "" && (task !== undefined || photos.length > 0) ? await this.sessionBranchWords(task ?? "", photos) : undefined;
 		// One at a time (takeSession).
 		const take = () => {
-			const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, requestId, model: picked, thinkingLevel: body.thinkingLevel as string | undefined }));
+			const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, words, unnamed: task === undefined && photos.length === 0, requestId, model: picked, thinkingLevel: body.thinkingLevel as string | undefined }));
 			this.sessionWrites = made.catch(() => {});
 			return made;
 		};
@@ -6222,6 +6250,80 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Words for a coding session's branch from its task, by the title model: for a task whose own first line names none
+	 * (branchWords). From what was typed, without the lines the app adds for attached files and tags; from the files'
+	 * names when nothing was typed; and from the photos themselves when there is nothing else and the model sees
+	 * images. None when there is nothing to go on, no such model, or it failed or took too long: the caller's fallback
+	 * (`pi/session`) stands. What it says goes through branchWords before it is a branch's name.
+	 */
+	private async sessionBranchWords(task: string, photos: readonly Photo[] = []): Promise<string | undefined> {
+		const lines = task.split("\n");
+		const typed = lines.filter((line) => !ATTACHED_LINE.test(line) && !/^\[Tagged /.test(line)).join("\n").trim();
+		const files = lines.flatMap((line) => /^\[Attached file "([^"]+)"/.exec(line)?.[1] ?? []);
+		const said = typed !== "" ? typed.slice(0, 2000) : files.length > 0 ? `(No words: only these files were attached.) ${files.join(", ")}` : "";
+		const models = this.registry;
+		const ref = this.namingModel;
+		const model = ref === undefined ? undefined : models?.getModel(ref.provider, ref.modelId);
+		if (models === undefined || model === undefined) return undefined;
+		const images = said === "" && model.input.includes("image") ? photos.map((p) => ({ type: "image" as const, data: p.data, mimeType: p.mimeType })) : [];
+		if (said === "" && images.length === 0) return undefined;
+		const content = images.length > 0 ? [{ type: "text" as const, text: "(No words: only these pictures were sent as the task.)" }, ...images] : said;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const reply = await Promise.race([
+				models.completeSimple(model, { systemPrompt: BRANCH_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: 30 }),
+				new Promise<undefined>((resolve) => {
+					timer = setTimeout(() => resolve(undefined), BRANCH_NAMING_MS);
+				}),
+			]);
+			if (reply === undefined) return undefined;
+			this.recordNaming(reply);
+			if (reply.stopReason === "error") return undefined;
+			const line = reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n").split("\n").map((each) => each.trim()).find(Boolean) ?? "";
+			return branchWords(line.replace(/^pi\//i, "")) || undefined;
+		} catch (error) {
+			console.warn(`session branch not named: ${String(error)}`);
+			return undefined;
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	/**
+	 * A coding session started with nothing to name its branch from (SESSION_UNNAMED_PREFIX) is named from its first
+	 * message, before that message is put into it: from its first line when that names a branch, else by the title model
+	 * (sessionBranchWords). Its first run, its checkout and what it pushes are then on the branch it keeps. Once only:
+	 * with nothing to name it from even then, it stays on `pi/session`. Never throws; any other conversation is left alone.
+	 */
+	private nameUnnamedSession(conversationId: number, text: string, photos: readonly Photo[] = []): Promise<void> {
+		const key = `${SESSION_UNNAMED_PREFIX}${conversationId}`;
+		const kv = this.ctx.storage.kv;
+		if (kv.get(key) === undefined) return Promise.resolve();
+		const going = this.sessionNamings.get(conversationId);
+		if (going !== undefined) return going;
+		const naming = (async () => {
+			try {
+				const first = plainText(text).split("\n").find((line) => line.trim() && !ATTACHED_LINE.test(line) && !/^\[Tagged /.test(line)) ?? "";
+				const words = branchWords(first.slice(0, 60)) || (await this.sessionBranchWords(text, photos)) || "";
+				const session = this.sessions.get(conversationId);
+				// Still unnamed (nothing named it meanwhile), and still with no pull request.
+				if (kv.get(key) === undefined || session === undefined || session.pr !== undefined) return;
+				if (words !== "") {
+					this.sessions.setBranch(conversationId, this.sessions.newBranch(session.repo, words, (each) => this.prs.hasHead(session.repo, each)));
+					this.conversations.changed();
+				}
+			} catch (error) {
+				console.warn(`session ${conversationId} not named: ${String(error)}`);
+			} finally {
+				kv.delete(key);
+				this.sessionNamings.delete(conversationId);
+			}
+		})();
+		this.sessionNamings.set(conversationId, naming);
+		return naming;
+	}
+
+	/**
 	 * A message's content with its photos, for the `model` that will answer it (src/photos.ts photoInput): one that can't
 	 * see images gets each described first, by the jobs' model when there is one. No model known: sent as they are.
 	 */
@@ -6237,7 +6339,7 @@ export class AgentDO extends DurableObject<Env> {
 	private async takeSession(
 		project: Project,
 		repo: string,
-		options: { branch?: string; title?: string; requestId: string; model?: ModelRef; thinkingLevel?: string },
+		options: { branch?: string; title?: string; words?: string; unnamed?: boolean; requestId: string; model?: ModelRef; thinkingLevel?: string },
 	): Promise<{ session: SessionRecord; resumed: boolean }> {
 		const { branch, title, requestId } = options;
 		const requestKey = `session-request:${requestId}`;
@@ -6258,13 +6360,17 @@ export class AgentDO extends DurableObject<Env> {
 			this.ctx.storage.kv.put(requestKey, existing.conversationId);
 			return { session: existing, resumed: true };
 		}
-		const named = branch ?? this.sessions.newBranch(repo, title ?? "session", (each) => this.prs.hasHead(repo, each));
+		// `words`: what the title model made of a task whose own words name no branch (startSession).
+		const stem = branchWords(title ?? "") || branchWords(options.words ?? "");
+		const named = branch ?? this.sessions.newBranch(repo, stem || "session", (each) => this.prs.hasHead(repo, each));
 		let made: SessionRecord | undefined;
 		await this.conversations.createSession(
 			(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, session: true }),
 			(id) => {
 				made = this.sessions.add({ conversationId: id, projectId: project.id, repo, branch: named, base: project.context?.defaultBranch ?? "HEAD" });
 				this.ctx.storage.kv.put(requestKey, id);
+				// Started with nothing said: its first message names the branch (nameUnnamedSession).
+				if (branch === undefined && stem === "" && options.unnamed) this.ctx.storage.kv.put(`${SESSION_UNNAMED_PREFIX}${id}`, id);
 			},
 			{ title, model: options.model, thinkingLevel: options.thinkingLevel },
 		);
@@ -6282,6 +6388,7 @@ export class AgentDO extends DurableObject<Env> {
 		const id = session.conversationId as unknown as ConversationId;
 		const conversation = await this.harness.conversation(id, context);
 		if (conversation === undefined) throw new Error(`session ${session.conversationId} is gone`);
+		await this.nameUnnamedSession(session.conversationId, text, photos);
 		const content = ready ?? (photos.length > 0 ? await this.clients.prepareInput(text, photos, conversation) : text);
 		if (told) this.ctx.storage.kv.put(scoutToldInputKey(requestId), session.conversationId);
 		await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);

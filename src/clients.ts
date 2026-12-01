@@ -488,6 +488,7 @@ export class ClientHub {
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
 				let into = await conversation();
+				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
 				// The photos took a while: a thread deleted meanwhile takes no message (nothing comes between this and the submit).
 				if (photos.length > 0) into = await conversation();
@@ -549,6 +550,12 @@ export class ClientHub {
 			send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
 		}
 	}
+
+	/**
+	 * Set by the AgentDO: what a conversation needs done before a message of the user's is put into it (a coding session
+	 * started with nothing to name its branch from is named from its first message). Never throws.
+	 */
+	beforeInput: (conversationId: ConversationId, text: string, photos: readonly Photo[]) => Promise<void> = async () => {};
 
 	/**
 	 * Set by the AgentDO: the content of a message with photos for the conversation it goes to (described first for a
