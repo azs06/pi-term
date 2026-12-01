@@ -115,6 +115,34 @@ export type ModelChoice = {
 	readonly signIn?: SignIn;
 };
 
+/**
+ * Where one chat's tools run, as the app's machine chip shows it (docs/multi-device.md, PR4), and which machine relays
+ * each relayed model for it: the server's own routing and relay order, so the app doesn't guess. Sent for the chat a
+ * socket watches (the `machine` frame), on attach and whenever the machines or the chat's runs change.
+ */
+export type ChatMachine = {
+	/** Where its next run's tools go now: its own machine while that is awake, else where a chat whose machine sleeps goes. */
+	readonly machine: string;
+	/** Its own machine: the one it was moved to, else the primary. */
+	readonly home: string;
+	/** Where its work is, awake or not: a fallback's machine while it lasts, else its own (the sheet marks this one). */
+	readonly work: string;
+	/** A chat can be kept on the cloud machine here (there is one, and it keeps ~/cloud between starts). */
+	readonly cloud?: true;
+	/** How it got `machine` (src/runner/routing.ts Decision `why`). */
+	readonly why: string;
+	/** "pin": the user or the agent moved it; "fallback" or "pending": a fallback card's; "primary": it follows the primary. */
+	readonly pref: "pin" | "fallback" | "pending" | "primary";
+	/** It can't be moved now: an open project keeps it on the cloud machine; a helper or a job doesn't choose. */
+	readonly locked?: "project" | "helper";
+	/** A coding session, which works through GitHub, so never moves to a Restricted machine. */
+	readonly session?: true;
+	/** Its work is on the cloud machine: a move off it first copies that work, which the agent does after the user's card. */
+	readonly handoff?: true;
+	/** For each relayed model the picker offers: the machine that relays it for this chat now, null when none does. */
+	readonly relay: Readonly<Record<string, string | null>>;
+};
+
 /** An integration as the app names it: an agent's chip for it says its name. */
 export type PluginChoice = { readonly id: string; readonly label: string };
 
@@ -135,6 +163,8 @@ export type ServerToClient =
 	  }
 	| { readonly type: "events"; readonly conversationId: number; readonly events: readonly AgentEvent[] }
 	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[]; readonly choices: readonly ModelChoice[] }
+	/** Where the chat a socket watches runs its tools, and who relays its models (ChatMachine); none for a chat without one. */
+	| { readonly type: "machine"; readonly conversationId: number; readonly machine: ChatMachine | null }
 	| {
 			readonly type: "ack";
 			readonly conversationId: number;
@@ -479,6 +509,8 @@ export class ClientHub {
 						this.summariesSent.set(socket, json);
 						send(socket, { type: "summaries", list });
 					}
+					// A run started or ended, or a message landed: where a chat runs may have changed with it.
+					this.broadcastMachines();
 				} catch (error: unknown) {
 					console.warn(`summaries not sent: ${String(error)}`);
 				}
@@ -577,6 +609,38 @@ export class ClientHub {
 		const runners = this.runners();
 		const choices = this.choices();
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "runners", runners, choices });
+		this.broadcastMachines();
+	}
+
+	/** Set by the AgentDO: where a chat runs its tools and who relays its models (ChatMachine), or none. */
+	chatMachine: (id: ConversationId) => ChatMachine | undefined = () => undefined;
+
+	/** The `machine` frame each socket was sent last, as JSON (lost on hibernation, which costs one resend). */
+	private readonly machineSent = new WeakMap<WebSocket, string>();
+
+	/**
+	 * Tell each socket where the chat it watches runs, if that changed since it was last told: after the machines change
+	 * (a hello, a sleep, a new primary), a run starts or ends, or a chat moves. A socket not yet streaming its chat waits
+	 * for its attach, which sends it.
+	 */
+	broadcastMachines(): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (this.streams.has(socket)) this.sendMachine(socket, focusOf(socket));
+	}
+
+	private sendMachine(socket: WebSocket, id: ConversationId, force = false): void {
+		let machine: ChatMachine | undefined;
+		try {
+			machine = this.chatMachine(id);
+		} catch (error) {
+			// Only the chip and the picker's words read it: a chat is never failed for it.
+			console.warn(`machine not sent: ${String(error)}`);
+			return;
+		}
+		const frame: ServerToClient = { type: "machine", conversationId: id as unknown as number, machine: machine ?? null };
+		const json = JSON.stringify(frame);
+		if (!force && this.machineSent.get(socket) === json) return;
+		this.machineSent.set(socket, json);
+		send(socket, frame);
 	}
 
 	async message(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
@@ -867,6 +931,8 @@ export class ClientHub {
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
+			// Its machine, on every attach: the app drops the last chat's when it switches.
+			this.sendMachine(socket, conversation.id, true);
 			if (this.owesGlobals.delete(socket)) {
 				for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 				send(socket, { type: "approvals", pending: this.pendingApprovals() });

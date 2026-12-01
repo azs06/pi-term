@@ -1,0 +1,258 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import type { ChatMachine, ServerToClient } from "../src/clients.ts";
+import type { RunnerHello } from "../src/runner/protocol.ts";
+import { hello, mintRunnerToken, openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
+
+/*
+ * The app's and pt's view of machines (docs/multi-device.md, PR4): the `machine` frame a chat's socket is sent (where
+ * its tools run, and who relays its models), the user's move of a chat (POST /conversations/<id>/machine, use_machine's
+ * own path), a new primary, /git's clones on the other machines, /browse saying which machine listed its folders, and
+ * Usage by machine.
+ */
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
+const CODEX_ID = "openai-codex/gpt-6-sol";
+
+/** A relayed model the picker offers here (MODEL_CHOICES, through the relay): the first the server lists. */
+async function relayedChoice(stub: DurableObjectStub): Promise<string> {
+	const { machine } = (await (await stub.fetch("https://agent/conversations/main/machine")).json()) as { machine: ChatMachine };
+	const value = Object.keys(machine.relay)[0];
+	if (value === undefined) throw new Error("no relayed model offered");
+	return value;
+}
+
+beforeEach(() => {
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		return { models, model: { provider: "faux", modelId: "tools" }, memory: { settleMs: 0 }, cloud: { start: async () => {}, touch: async () => {} } };
+	});
+});
+
+const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function inside<R>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => R | Promise<R>): Promise<R> {
+	const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
+	return run(stub, fn) as Promise<R>;
+}
+const kvGet = (stub: DurableObjectStub, key: string) => inside(stub, (_instance, state) => state.storage.kv.get(key));
+const kvPut = (stub: DurableObjectStub, key: string, value: unknown) => inside(stub, (_instance, state) => state.storage.kv.put(key, value));
+
+/** A machine of the user's that answers checks and calls (with nothing), and relays `models`. */
+async function machine(stub: DurableObjectStub, runnerId: string, extra: Partial<RunnerHello> = {}) {
+	const socket = await openRunnerSocket(stub, runnerId);
+	socket.addEventListener("message", (event) => {
+		if (event.data === "pong") return;
+		const frame = JSON.parse(event.data as string);
+		if (frame.type === "check") socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: null }));
+		if (frame.type === "call") socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
+	});
+	const greeting = hello(runnerId, { checks: true, ...extra });
+	socket.send(JSON.stringify(greeting));
+	await waitForRunner(stub, greeting.hostname);
+	return { socket, hostname: greeting.hostname };
+}
+
+/** The app's socket: every frame it was sent, and a wait for one. */
+async function client(stub: DurableObjectStub) {
+	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+	const socket = response.webSocket!;
+	socket.accept();
+	const received: ServerToClient[] = [];
+	socket.addEventListener("message", (event) => void received.push(JSON.parse(event.data as string)));
+	const machines = () => received.filter((m): m is Extract<ServerToClient, { type: "machine" }> => m.type === "machine");
+	const next = async (match: (machine: ChatMachine | null) => boolean) => {
+		for (let i = 0; i < 300; i++) {
+			const found = machines().findLast((m) => match(m.machine));
+			if (found !== undefined) return found.machine;
+			await sleep(10);
+		}
+		throw new Error(`no such machine frame: ${JSON.stringify(machines().at(-1))}`);
+	};
+	return { socket, received, machines, next };
+}
+
+async function move(stub: DurableObjectStub, body: unknown, chat: number | "main" = "main") {
+	const response = await stub.fetch(`https://agent/conversations/${chat}/machine`, { method: "POST", body: JSON.stringify(body) });
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+describe("the machine frame", () => {
+	it("says the Mac with one Mac and the cloud machine, and relays its models through it", async () => {
+		const stub = agent("ui-frame-one-mac");
+		const model = await relayedChoice(stub);
+		await machine(stub, "mac", { models: [model] });
+		const app = await client(stub);
+		const view = await app.next((m) => m !== null);
+		expect(view).toMatchObject({ machine: "mac", home: "mac", work: "mac", why: "home", pref: "primary" });
+		// Each relayed model the picker offers, and the machine that relays it for this chat.
+		const relayed = Object.entries(view!.relay);
+		expect(view!.relay[model]).toBe("mac");
+		expect(relayed.filter(([value]) => value !== model).every(([, by]) => by === null)).toBe(true);
+		const { machine: got } = (await (await stub.fetch("https://agent/conversations/main/machine")).json()) as { machine: ChatMachine };
+		expect(got).toEqual(view);
+		app.socket.close();
+	});
+
+	it("follows the relay order, not a guess: the chat's machine relays first, then the primary", async () => {
+		const stub = agent("ui-frame-relay");
+		const model = await relayedChoice(stub);
+		await machine(stub, "mac", { models: [model] });
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work", { models: [model] });
+		// The chat moved to the work machine: it relays there first, though the Mac is primary and relays it too.
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
+		const app = await client(stub);
+		expect((await app.next((m) => m !== null))!.relay[model]).toBe("work");
+		// A Restricted machine never relays.
+		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "work", preset: "restricted" }) });
+		expect((await app.next((m) => m?.relay[model] === "mac"))!.relay[model]).toBe("mac");
+		app.socket.close();
+	});
+
+	it("is sent again when the primary changes, and says a chat following it uses the new one", async () => {
+		const stub = agent("ui-frame-primary");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		const app = await client(stub);
+		expect(await app.next((m) => m !== null)).toMatchObject({ machine: "mac", pref: "primary" });
+		const response = await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "work", primary: true }) });
+		expect(await response.json()).toMatchObject({ runnerId: "work", primary: true });
+		expect(await app.next((m) => m?.machine === "work")).toMatchObject({ machine: "work", home: "work", pref: "primary" });
+		app.socket.close();
+	});
+});
+
+describe("the user's move of a chat", () => {
+	it("asks use_machine's question before a move to another machine, and moves once the user says yes", async () => {
+		const stub = agent("ui-move-other");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop", preset: "restricted" });
+		await machine(stub, "work");
+		const app = await client(stub);
+		await app.next((m) => m !== null);
+		const asked = await move(stub, { machine: "work" });
+		expect(asked.status).toBe(200);
+		expect(asked.body.ask).toEqual({
+			what: "Move this chat to Work laptop?",
+			detail: "This chat's later runs will use Work laptop instead of Mac, until it is moved again.\nWork laptop is Restricted: only the agent's file and shell tools run there (no GitHub, workspace sync or Artifacts).\nFiles, clones and processes don't move with the chat.",
+		});
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+		const moved = await move(stub, { machine: "Work laptop", approved: true });
+		expect(moved).toMatchObject({ status: 200, body: { moved: "work", machine: { home: "work", pref: "pin" } } });
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
+		// The agent is told at its next tool call that the user moved it, not that it did.
+		expect(await kvGet(stub, "machine-move:1")).toEqual({ to: "work", why: "the user moved it there in the app" });
+		expect(await app.next((m) => m?.home === "work")).toMatchObject({ machine: "work", pref: "pin" });
+		// No card was asked: the sheet's question was the approval.
+		const pending = (await (await stub.fetch("https://agent/approvals")).json()) as { pending: unknown[] };
+		expect(pending.pending).toEqual([]);
+		// Back to the primary and to the cloud machine: free, as for the agent.
+		expect(await move(stub, { machine: "primary" })).toMatchObject({ status: 200, body: { moved: "mac" } });
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+		app.socket.close();
+	});
+
+	it("refuses what use_machine refuses: an unknown machine, an open project, a Restricted machine for a coding session", async () => {
+		const stub = agent("ui-move-refused");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "office", { preset: "restricted", name: "Office PC" });
+		await machine(stub, "office");
+		expect(await move(stub, { machine: "toaster" })).toEqual({ status: 404, body: { error: 'There is no machine "toaster".' } });
+		expect((await move(stub, {})).status).toBe(400);
+		await inside(stub, (instance) => {
+			instance.projects.openId = () => "p1";
+			instance.projects.opened = () => ({ id: "p1", name: "Site" });
+		});
+		expect(await move(stub, { machine: "office", approved: true })).toEqual({ status: 409, body: { error: 'The project "Site" is open, which keeps this chat on the cloud machine. Close it to move the chat.' } });
+		await inside(stub, (instance) => {
+			instance.projects.openId = () => undefined;
+			instance.projects.opened = () => undefined;
+			instance.conversations.isSession = () => true;
+		});
+		expect(await move(stub, { machine: "office", approved: true })).toEqual({ status: 409, body: { error: "Office PC is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there." } });
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+	});
+
+	it("off the cloud machine, asks the agent to make the move, whose card copies the cloud machine's work first", async () => {
+		const stub = agent("ui-move-off-cloud");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "cloud", at: Date.now() });
+		faux.setResponses([fauxAssistantMessage("I'll ask.")]);
+		const handed = await move(stub, { machine: "mac" });
+		expect(handed).toMatchObject({ status: 202, body: { handoff: true } });
+		let said = "";
+		for (let i = 0; i < 300 && !said.includes("use_machine"); i++) {
+			const messages = (await (await stub.fetch("https://agent/context")).json()) as { role: string; content: unknown }[];
+			const user = messages.findLast((m) => m.role === "user");
+			said = typeof user?.content === "string" ? user.content : JSON.stringify(user?.content ?? "");
+			await sleep(10);
+		}
+		expect(said).toContain('Call use_machine with machine "mac" now');
+		// Nothing moved yet: the agent's call asks the user, with the hand-off.
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "cloud" });
+	});
+});
+
+describe("other routes with several machines", () => {
+	it("lists the other awake machines' clones on /git, names each machine, and says which machine /browse listed", async () => {
+		const stub = agent("ui-git-others");
+		const folders = { access: { folders: [{ path: "~/src", access: "read" as const }] } };
+		await machine(stub, "mac", folders);
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work", { home: "/home/me", ...folders });
+		const git = (await (await stub.fetch("https://agent/git")).json()) as { runnerId: string; name: string; others: { runnerId: string; name: string; repos: unknown[] }[] };
+		expect(git).toMatchObject({ runnerId: "mac", name: "mac-host", others: [{ runnerId: "work", name: "Work laptop", repos: [] }] });
+		// One machine named by ?runner= is read alone, as before.
+		expect(await (await stub.fetch("https://agent/git?runner=work")).json()).not.toHaveProperty("others");
+		const roots = (await (await stub.fetch("https://agent/browse")).json()) as { runnerId: string; machine: string };
+		expect(roots).toMatchObject({ runnerId: "mac", machine: "mac-host" });
+	});
+
+	it("keeps /git as it was with one Mac", async () => {
+		const stub = agent("ui-git-one");
+		await machine(stub, "mac");
+		const git = await (await stub.fetch("https://agent/git")).json();
+		expect(git).not.toHaveProperty("others");
+		expect(git).not.toHaveProperty("name");
+	});
+
+	it("sums Usage by the machine that relayed each call", async () => {
+		const stub = agent("ui-usage-machines");
+		await inside(stub, (instance) => {
+			const at = Date.now();
+			const call = { at, source: "chat", input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: 0, listCost: 0.01 };
+			instance.usage.record({ ...call, model: CODEX_ID, id: "a", machine: "work" });
+			instance.usage.record({ ...call, model: CODEX_ID, id: "b", machine: "work" });
+			instance.usage.record({ ...call, model: CODEX_ID, id: "c", machine: "mac" });
+			instance.usage.record({ ...call, model: "anthropic/claude", id: "d", cost: 0.02, listCost: 0 });
+		});
+		const report = (await (await stub.fetch("https://agent/usage?days=7")).json()) as { machines: { machine: string; calls: number }[] };
+		expect(report.machines.map((m) => [m.machine, m.calls])).toEqual([
+			["work", 2],
+			["mac", 1],
+		]);
+	});
+});
+
+it("asleep machines keep their place in the view: a chat whose machine sleeps goes to the cloud machine", async () => {
+	const stub = agent("ui-frame-asleep");
+	const mac = await machine(stub, "mac");
+	await mintRunnerToken(stub, "work", { name: "Work laptop" });
+	await machine(stub, "work");
+	await kvPut(stub, "machine-pref", { kind: "pin", machine: "mac", at: Date.now() });
+	const app = await client(stub);
+	await app.next((m) => m?.machine === "mac");
+	mac.socket.close(1001, "lid closed");
+	await waitForRunnerGone(stub, mac.hostname);
+	expect(await app.next((m) => m?.machine !== "mac")).toMatchObject({ machine: "cloud", home: "mac", why: "asleep", pref: "pin" });
+	app.socket.close();
+});
