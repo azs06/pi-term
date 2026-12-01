@@ -9992,6 +9992,19 @@ a.integration-out:hover {
 	}
 }
 
+/* A coding session's name being renamed in the bar: the title's own type, in a field as wide as the bar allows. */
+.chat-title-field {
+	font: inherit;
+	color: var(--text);
+	width: min(100%, 520px);
+	min-height: 32px;
+	padding: 2px 8px;
+	margin: -3px 0;
+	background: var(--bg);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+}
+
 /* The thread on screen, named in the bar after the agent: muted, cut to fit. On a phone, under it. */
 .chat-title {
 	font: 400 14px/1.2 var(--body);

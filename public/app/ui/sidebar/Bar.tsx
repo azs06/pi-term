@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
 import { chatHash, MAIN_CONVERSATION, newChatInBar, settingsHash, threadHeader } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
@@ -10,7 +12,7 @@ import { sheetStore } from "../agents/sheet.ts";
 import { useMainName } from "../agents/main.ts";
 import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
-import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
+import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PENCIL_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, FOLDER_ICON, LINK_ICON, PLUS_ICON } from "../common/icons.ts";
@@ -21,6 +23,7 @@ import { useShownSession } from "../projects/Bar.tsx";
 import { openChanges } from "../../store/changes.ts";
 import { newChat } from "../../store/chat.ts";
 import { CHANGES_ICON } from "../changes/ChangesChip.tsx";
+import { queryClient } from "../../store/queries.ts";
 
 /*
  * The bar's sidebar pieces: the menu toggle, Back to Main, the thread's title and ⋯, the view's title and
@@ -95,19 +98,74 @@ export function ChatBack() {
 	);
 }
 
+/** The chat whose name is being edited in the bar (⋯ → Rename on a coding session), if one is. */
+const renaming = createStore<{ id?: number }>(() => ({}));
+
+/** ⋯ → Rename on a coding session: its name in the bar becomes a field. */
+export function startRename(id: number): void {
+	renaming.setState({ id });
+}
+
 /**
  * #chat-title: the name of the thread or coding session shown, first in its bare header (useBareHeader); the main chat,
- * an agent's and a temporary one say nothing.
+ * an agent's and a temporary one say nothing. ⋯ → Rename on a coding session makes it a field in place.
  */
 export function ChatTitle() {
 	const bare = useBareHeader();
 	const focus = useConv((c) => c.focus);
+	const focusId = useConv((c) => c.focusId);
+	const editing = useStore(renaming, (s) => s.id) === focusId && bare && focus.kind === "session";
 	const name = !bare ? "" : focus.kind === "session" ? focus.title || "Coding session" : chatName(focus);
 	return (
 		<p id="chat-title" className="chat-title" hidden={!bare}>
-			{name}
+			{editing ? <TitleField id={focusId} title={focus.title} /> : name}
 		</p>
 	);
+}
+
+/** The session's name as a field: Enter or leaving it saves, Escape keeps the old name (as a thread's row renames). */
+function TitleField({ id, title }: { id: number; title: string }) {
+	const input = useRef<HTMLInputElement>(null);
+	const done = useRef(false);
+	useLayoutEffect(() => {
+		input.current?.focus();
+		input.current?.select();
+	}, []);
+	const finish = (save: boolean) => {
+		if (done.current) return;
+		done.current = true;
+		const next = (input.current?.value ?? "").trim();
+		renaming.setState({ id: undefined });
+		if (save && next && next !== title) void renameSession(id, next);
+	};
+	return (
+		<input
+			ref={input}
+			type="text"
+			className="chat-title-field"
+			defaultValue={title}
+			maxLength={120}
+			placeholder="Coding session"
+			aria-label="Session name"
+			onKeyDown={(event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					finish(true);
+				} else if (event.key === "Escape") {
+					event.preventDefault();
+					event.stopPropagation();
+					finish(false);
+				}
+			}}
+			onBlur={() => finish(true)}
+		/>
+	);
+}
+
+/** Rename a coding session: its bar at once, then the sidebar's and project page's lists of sessions, as the server has them. */
+async function renameSession(id: number, title: string): Promise<void> {
+	await patchChat(id, { title }, "Renamed.");
+	void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "projects" && (query.queryKey.length === 1 || query.queryKey[2] === "sessions") });
 }
 
 /**
@@ -125,7 +183,7 @@ export function useBareHeader(): boolean {
 
 /**
  * #chat-more: the bare header's ⋯, with what the main chat's bar shows elsewhere. A coding session: Changes, Open PR,
- * Open project. A thread: its sidebar row's menu (Pin, Mark as unread, Delete; renaming stays in the row).
+ * Open project, Rename (in the bar). A thread: its sidebar row's menu (Pin, Mark as unread, Delete; renaming stays in the row).
  */
 export function ChatMore() {
 	const bare = useBareHeader();
@@ -139,7 +197,7 @@ export function ChatMore() {
 			className="icon-button chat-more-bar"
 			aria-label="Chat menu"
 			aria-haspopup="menu"
-			title={session ? "Changes, pull request, project" : "Pin, mark as unread, delete"}
+			title={session ? "Changes, pull request, project, rename" : "Pin, mark as unread, delete"}
 			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect())}
 		>
 			<Icon path={MORE_ICON} size={20} />
@@ -161,6 +219,7 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 			{session && <MenuRow icon={CHANGES_ICON} label="Changes" onClick={act(() => openChanges(session.session.conversationId))} />}
 			{prUrl && <MenuRow icon={LINK_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
 			{session && <MenuRow icon={FOLDER_ICON} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
+			{session && <MenuRow icon={PENCIL_ICON} label="Rename" onClick={act(() => startRename(session.session.conversationId))} />}
 			{chat && (
 				<>
 					{session && <MenuSeparator />}
