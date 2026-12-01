@@ -19,6 +19,8 @@ export const chatName = (chat: { title?: string } | undefined): string => chat?.
 export async function patchChat(id: number, change: { title?: string; pinned?: boolean }, done?: string): Promise<void> {
 	const before = current().conversations.find((c) => c.id === id);
 	const changed = before && { ...before, ...change };
+	// The bar's name as it was: a coding session's, which no thread row holds, goes back to it too.
+	const shownTitle = id === current().focusId ? current().focus.title : undefined;
 	commit((s) => {
 		if (changed) s.conversations = s.conversations.map((c) => (c === before ? changed : c));
 		if (id === s.focusId && change.title !== undefined) s.focus = { ...s.focus, title: change.title };
@@ -30,7 +32,7 @@ export async function patchChat(id: number, change: { title?: string; pinned?: b
 		commit((s) => {
 			// Only the row changed here goes back: a list that came since is the server's.
 			if (before) s.conversations = s.conversations.map((c) => (c === changed ? before : c));
-			if (id === s.focusId && before) s.focus = { ...s.focus, title: before.title };
+			if (id === s.focusId && change.title !== undefined && shownTitle !== undefined) s.focus = { ...s.focus, title: shownTitle };
 		});
 		toast("error", `Could not change the chat: ${(error as Error).message ?? error}`);
 	}

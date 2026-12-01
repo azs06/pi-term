@@ -62,3 +62,14 @@ it("offers no field on a thread or when another chat's rename was asked", () => 
 	act(() => startRename(7));
 	expect(host.querySelector("input")).toBeNull();
 });
+
+it("puts the session's old name back when the server refuses the new one", async () => {
+	vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "nope" }), { status: 400, headers: { "content-type": "application/json" } })));
+	act(() => root.render(createElement(ChatTitle)));
+	act(() => startRename(42));
+	const field = host.querySelector("input")!;
+	field.value = "Refused name";
+	await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+	await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+	expect(host.textContent).toBe("Add a new page");
+});
