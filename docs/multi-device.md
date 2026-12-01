@@ -1,6 +1,6 @@
 # Multi-device: several machines, several devices
 
-Status: **PR1** (runner registry) and **PR2** (per-chat pin, `use_machine`, the fallback card) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
+Status: **PR1** (runner registry), **PR2** (per-chat pin, `use_machine`, the fallback card) and **PR3** (relay and `claude_code` across machines) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
 
 ## Goal
 
@@ -92,7 +92,7 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
    `/browse`, `/git` and `/file`, screenshot prefixes. The preference needs states for fallback-pending (card shown,
    source machine recorded) and fallback-approved (source machine recorded, so the agent can be told and move back),
    and `machineOf()` must account for a pending card so a late approval runs where the card said.
-3. **Relay and `claude_code` across machines.** sessionId-to-conversation map, ordered candidates, a fast-fail relay
+3. **Relay and `claude_code` across machines** (built; see "PR3 as built" below). sessionId-to-conversation map, ordered candidates, a fast-fail relay
    timeout, structured fallback reasons, `relayedBy`, hello `claudeCode` and `relayAccounts`, the `claude_code`
    resolver with resume pinned to its machine, `machine` on usage rows.
 4. **UI and `pt` for machines.** Sidebar Machines list, machine chip and sheet (move chat, set primary), server-sent
@@ -129,6 +129,40 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **A new chat** has no preference and follows the primary: changing the primary moves such chats from their next run.
 - **Text.** With one machine of the user's, every prompt and notice reads as before ("the user's computer"); names appear
   once two are paired.
+
+## PR3 as built
+
+- **One order.** `src/runner/relay-route.ts` `relayOrder` is pure: the machine that answered the chat's last relayed
+  request while it still serves the model (sticky, KV `relay-by:<provider session>`, with its account tag), then the
+  chat's machine (`workMachine`), the primary, then any other machine that serves it, those on the same account as the
+  sticky one (else the chat's machine's, else the primary's) first. A machine without the `relay` cap and the cloud
+  machine are never in it. After them, the API chain. `claudeCodeOrder` is the same for `claude_code`.
+- **Which chat a request is.** A relayed request carries only pi-durable's provider session id. The usage extension,
+  which every conversation has, notes each conversation's session before every request and after every answer, into
+  a map kept in memory (`relaySessions`). A new conversation has its session from creation, so even its first request is
+  known; only a compaction request after a restart is not, and it starts at the primary.
+- **Fast fail.** Each machine is checked before its request (`RunnerLink.check`, answered within 5 s or given up on),
+  and a request that has heard nothing in `relayTiming.firstEventMs` (10 s) checks the machine again; a machine that
+  doesn't answer is given up on and the next one, or the API chain, answers.
+- **What the user sees.** A fallback's stamp keeps its text `reasons` and adds `why`: `{ model, code, machine?, detail? }`
+  with `no-relay`, `asleep`, `timeout`, `failed` or `unavailable`. Every relayed message carries `relayedBy` (its runner
+  id), which the usage ledger keeps as the row's `machine` and the app's model divider names with two or more machines.
+  A second machine relaying the same model is not a fallback, so its answer has no `fallback` stamp. Sign-ins in the
+  picker read as working when any machine that may relay reports them working, else as the first report (the primary's).
+- **Hello.** `claudeCode` (`ok`, `signed-out`, `other`, `missing`, from `claude auth status` with the environment
+  commands get) and `relayAccounts` (per provider, a 16-character hash of the ChatGPT account id in the login's token;
+  none for an API key). Both are optional, also ride on the `relay` frame, and are rechecked with the sign-ins (on
+  `auth.json` changes and every five minutes). A runner that doesn't send them is treated as before.
+- **`claude_code`** takes `machine`. A resume goes to the machine its session ran on (KV `claude-session:<id>`, written
+  from each run's result); a session from before this was recorded ran on the Mac. A machine whose hello says Claude
+  Code isn't signed in is passed over unless named, where the tool says why; one too old to say is tried.
+- **Generalised from the Mac:** `relayServes` (was `macServes`), `AgentCaps.machineConnected` (`macConnected` kept as an
+  alias) on the hello or new models of any machine that may relay, sign-ins, and `claude_code`. With one Mac and the
+  cloud machine, every order collapses to the Mac and then the API chain, and every message reads as before.
+- **Cleanup.** Revoking a machine drops the chats' relay choices naming it; its Claude Code sessions are kept, so a resume
+  says the machine is gone. The daily upkeep lets both go after 30 days unused.
+- **Not here (PR4):** the server-sent relay path and the picker's copy still say "Mac". The app's prediction counts any
+  online Personal machine listing the model as relaying it.
 
 ## Risks
 
