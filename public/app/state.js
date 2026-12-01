@@ -3,7 +3,7 @@
 
 /**
  * @typedef {{ type: string, text?: string, thinking?: string, id?: string, name?: string, arguments?: any }} Block
- * @typedef {{ id: number, kind: string, model?: any[], data?: any }} Entry
+ * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
  * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[] }} Runner
  * @typedef {{
@@ -24,6 +24,8 @@
  *   focus: { kind: "main" | "thread" | "temp" | "agent", title: string, agentId?: string },
  *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
  *   summaries: Summary[],
+ *   earlier?: boolean,
+ *   historyFrom?: number,
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
@@ -195,6 +197,23 @@ function applyChange(message, change) {
 }
 
 /**
+ * A page of the chat's history (GET /conversations/<id>/entries) comes in before its oldest entry, for the chat it is
+ * of only. `more`: whether the server holds older entries still; without, the chat is whole from its start here.
+ * @param {State} state
+ * @param {number} conversationId
+ * @param {{ entries: Entry[], more: boolean }} page
+ */
+export function readEarlier(state, conversationId, page) {
+	if (state.focusId !== conversationId) return state;
+	const first = state.entries[0]?.id ?? Infinity;
+	const older = page.entries.filter((e) => e.id < first);
+	state.entries = [...older, ...state.entries];
+	state.earlier = page.more;
+	if (!page.more) state.historyFrom = conversationId;
+	return state;
+}
+
+/**
  * Apply one server message to `state` (mutating it) and return it.
  * @param {State} state
  * @param {any} message
@@ -206,7 +225,13 @@ export function reduce(state, message) {
 	if (message.type === "snapshot") {
 		const s = message.snapshot;
 		const next = emptyState();
-		next.entries = [...s.entries];
+		// Older entries read since (readEarlier) stay: the snapshot, sent again on every reconnect, has only its newest.
+		const first = s.entries[0]?.id;
+		const older = message.truncated > 0 && first !== undefined ? state.entries.filter((e) => e.conversationId === message.conversationId && e.id < first) : [];
+		next.entries = [...older, ...s.entries];
+		// Whether the server holds entries before the oldest here (the snapshot left them out, and none read reach the start).
+		next.earlier = message.truncated > 0 && !(older.length > 0 && state.historyFrom === message.conversationId);
+		next.historyFrom = older.length > 0 ? state.historyFrom : undefined;
 		next.live = s.generation?.message ? clone(s.generation.message) : null;
 		for (const slot of s.tools ?? []) {
 			if (slot.status !== "done") next.tools.set(slot.callId, { callId: slot.callId, name: slot.name, output: slot.output ?? "", status: slot.status });

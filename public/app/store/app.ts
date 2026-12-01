@@ -25,6 +25,8 @@ export type ConvView = {
 	items: ReadonlyMap<string, TranscriptItem>;
 	/** Whether the chat has any row (the empty state shows while it has none and isn't busy). */
 	hasItems: boolean;
+	/** The server holds entries before the oldest here: its snapshot left them out (state.js readEarlier reads them). */
+	earlier: boolean;
 	busy: boolean;
 	focusId: number;
 	focus: Focus;
@@ -140,6 +142,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 		ids: [],
 		items: new Map(),
 		hasItems: false,
+		earlier: false,
 		busy: state.busy,
 		focusId: state.focusId ?? MAIN_CONVERSATION,
 		focus: state.focus,

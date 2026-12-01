@@ -174,3 +174,38 @@ it("forgets the copies of chats that are gone", () => {
 	forgetSending(state, (id: number) => id === 6);
 	expect(state.sending.map((s: { requestId: string }) => s.requestId)).toEqual(["r1"]);
 });
+
+it("keeps older entries read since across a snapshot of the same chat, and says when the server holds more", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number, conversationId = 1) => ({ id, conversationId, kind: "pi.user", model: [{ role: "user", content: `m${id}` }] });
+	const frame = (ids: number[], truncated: number, conversationId = 1) => ({ type: "snapshot", conversationId, snapshot: { type: "snapshot", entries: ids.map((id) => entry(id, conversationId)), agent: {} }, truncated, runners: [], choices: [] });
+	const state = reduce(emptyState(), frame([50, 51], 49));
+	expect(state.earlier).toBe(true);
+	readEarlier(state, 1, { entries: [entry(30), entry(40)], more: true });
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([30, 40, 50, 51]);
+	expect(state.earlier).toBe(true);
+	// A reconnect's snapshot has only the newest: what was read stays, and there is still more.
+	reduce(state, frame([50, 51, 52], 49));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([30, 40, 50, 51, 52]);
+	expect(state.earlier).toBe(true);
+	// The last page: the chat is whole here, also after another snapshot.
+	readEarlier(state, 1, { entries: [entry(1), entry(40)], more: false });
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([1, 30, 40, 50, 51, 52]);
+	expect(state.earlier).toBe(false);
+	reduce(state, frame([50, 51, 52], 49));
+	expect(state.earlier).toBe(false);
+	expect(state.entries).toHaveLength(6);
+	// A page for a chat no longer shown is dropped; a snapshot that left nothing out has no earlier.
+	readEarlier(state, 7, { entries: [entry(0, 7)], more: false });
+	expect(state.entries).toHaveLength(6);
+	reduce(state, frame([1, 2], 0));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([1, 2]);
+	expect(state.earlier).toBe(false);
+	// Another chat's entries are never kept in front of this one's.
+	const other = reduce(emptyState(), frame([50], 49));
+	readEarlier(other, 1, { entries: [entry(10)], more: true });
+	other.focusId = 7;
+	reduce(other, frame([60], 59, 7));
+	expect(other.entries.map((e: { id: number }) => e.id)).toEqual([60]);
+});
