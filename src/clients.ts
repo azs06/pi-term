@@ -150,6 +150,11 @@ export type ServerToClient =
 	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */
 	| { readonly type: "conversations"; readonly list: readonly ConversationSummary[] }
 	/**
+	 * A coding session was renamed (on any device): its title as saved. Sessions aren't in `conversations` or `summaries`,
+	 * so this is how a device showing it, or listing its project's sessions, hears of the new name.
+	 */
+	| { readonly type: "renamed"; readonly conversationId: number; readonly kind: "session"; readonly title: string }
+	/**
 	 * The sidebar's rows, live: the main chat's first, then the user's threads, then their agents (kind "agent", with
 	 * name, avatar and paused state), each with the last thing said and whether it is working. On attach, and when a message or answer lands, a run starts or ends, or the list changes. Never a
 	 * temporary chat's.
@@ -509,6 +514,11 @@ export class ClientHub {
 	}
 
 	/** A notice to every client, or only to those watching `conversationId`. */
+	/** A coding session's new name, to every device (the `renamed` frame). */
+	broadcastRenamed(conversationId: number, title: string): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "renamed", conversationId, kind: "session", title });
+	}
+
 	broadcastNotice(message: string, conversationId?: ConversationId): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (conversationId === undefined || focusOf(socket) === conversationId) send(socket, { type: "notice", message });
 	}

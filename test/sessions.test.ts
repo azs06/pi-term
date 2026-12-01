@@ -137,6 +137,39 @@ async function addRepo(stub: DurableObjectStub, repo = "me/app") {
 }
 
 describe("coding sessions", () => {
+	it("is renamed by PATCH: the title its project's lists carry, tidied, and every device told", async () => {
+		const stub = agent("sessions-rename");
+		const project = await addRepo(stub);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Old name" });
+		const id = started.body.session.conversationId as number;
+		const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+		const socket = response.webSocket!;
+		socket.accept();
+		const received: { type: string; conversationId?: number; title?: string; kind?: string }[] = [];
+		socket.addEventListener("message", (event) => void received.push(JSON.parse(event.data as string)));
+		const next = async (match: (frame: (typeof received)[number]) => boolean) => {
+			for (let i = 0; i < 200; i++) {
+				const found = received.find(match);
+				if (found) return found;
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			throw new Error("no such frame");
+		};
+		await next((frame) => frame.type === "snapshot");
+
+		const renamed = await call(stub, `/conversations/${id}`, "PATCH", { title: "  Fix   the   toolbar " });
+		expect(renamed.status).toBe(200);
+		expect(renamed.body.title).toBe("Fix the toolbar");
+		// Another device (this socket, showing Main) hears it, with the title as saved.
+		expect(await next((frame) => frame.type === "renamed")).toEqual({ type: "renamed", conversationId: id, kind: "session", title: "Fix the toolbar" });
+		socket.close();
+		const listed = await call(stub, `/projects/${project.id}/sessions`);
+		expect(listed.body.sessions.find((each: { conversationId: number }) => each.conversationId === id)?.title).toBe("Fix the toolbar");
+		const projects = await call(stub, "/projects");
+		const withIt = projects.body.projects.find((each: { id: string }) => each.id === project.id);
+		expect(withIt.sessions.find((each: { conversationId: number }) => each.conversationId === id)?.title).toBe("Fix the toolbar");
+	});
+
 	it("starts one in a GitHub project on a branch of its own, lists it, and resumes it for the same branch", async () => {
 		const stub = agent("sessions-start");
 		const project = await addRepo(stub);

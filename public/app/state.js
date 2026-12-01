@@ -306,6 +306,11 @@ export function reduce(state, message) {
 		if (shown) state.focus = { kind: "thread", title: shown.title };
 		return state;
 	}
+	// A coding session renamed (here or on another device): its bar's name, if it is the chat shown.
+	if (message.type === "renamed") {
+		if (message.conversationId === state.focusId && typeof message.title === "string") state.focus = { ...state.focus, title: message.title };
+		return state;
+	}
 	// Every conversation's row in the sidebar, Main's first, with the last thing said (docs/threads.md §4.2): kept live
 	// while another is shown, since the socket streams only the one on screen.
 	if (message.type === "summaries") {
