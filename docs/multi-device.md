@@ -1,6 +1,6 @@
 # Multi-device: several machines, several devices
 
-Status: **PR1 in progress** (runner registry). Everything after it is planned, not built. Started 2026-10-18.
+Status: **PR1** (runner registry) and **PR2** (per-chat pin, `use_machine`, the fallback card) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
 
 ## Goal
 
@@ -86,7 +86,7 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
    from the primary, notes fan-out to every machine, forget reset for every machine, skills as a union (primary wins a
    tie), captures to any Personal machine, a per-runner Artifacts push window, jobs `machine` as `none | any | <id>`,
    conflict copies instead of markers for USER.md and skills, and multi-runner test helpers.
-2. **Per-chat pin, `use_machine` and the fallback card.** `decideMachine`, a per-chat preference replacing
+2. **Per-chat pin, `use_machine` and the fallback card** (built; see "PR2 as built" below). `decideMachine`, a per-chat preference replacing
    `CLOUD_TASK_KEY`, `use_machine`, the N-machine prompt, per-chat notices, "Ran on <name>" labels, cwd reset on a
    move, frozen cloud HOME, helpers inheriting the parent's machine, `resumeApproved` for any machine, `?runner=` on
    `/browse`, `/git` and `/file`, screenshot prefixes. The preference needs states for fallback-pending (card shown,
@@ -107,6 +107,28 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 8. **Client devices and smart push.** Device ids on `/client`, presence through visibility and heartbeat freshness,
    a devices store with names, push suppressed per device being viewed, Settings → Devices, Telegram as a channel.
 9. **Draft handoff.** Per-chat drafts on the server, broadcast to other devices, a "Newer draft from <device>" chip.
+
+## PR2 as built
+
+- **One decision.** `src/runner/routing.ts` `decideMachine` is pure; `choose()` and `machineOf()` both read it (src/agent-do.ts
+  `decide`). `choose()` also checks a machine that looks connected before it uses it, as it always checked the Mac.
+- **The preference** (`machine-pref`, `machine-pref:<id>`, replacing `cloud-task`): `pin` (a move by the user or the agent,
+  never expires), `pending` (a fallback card is shown: its id and the machine it falls back from) and `fallback` (where the
+  chat went, the machine it came from, and whether that was itself a pin, which comes back when the fallback ends). A
+  `cloud-task` from before is read once at start as a fallback to the cloud machine from the Mac.
+- **Expiry.** A fallback to another machine: a day unused, three days at most. A fallback to the cloud machine: a day
+  unused and no cap, as the owner decided after this plan was written (the 72 h cap was dropped on purpose; a test pins it).
+- **The card** waits two minutes (`fallbackTiming.cardMs`) and is denied, not parked, when nobody answers: approving it
+  later would move a chat that has carried on elsewhere. While it waits, `machineOf()` answers with the card's machine, so a
+  call approved meanwhile (and its late approval's rerun) runs where the run goes once the card is approved. Jobs, an
+  agent's scheduled checks, runs an integration's watch woke, and helpers never get it.
+- **Moves.** `use_machine` takes effect from the next run, or from the next tool call when this run hasn't used a machine
+  yet (nothing is left behind then). Off the cloud machine it is the user's move with its hand-off, whatever the target,
+  as `stay_on_cloud stay=false` was: the plan's "free to the primary" is read as needing no trust approval, not as
+  skipping the hand-off. `stay_on_cloud` keeps its own timing (the next tool call).
+- **A new chat** has no preference and follows the primary: changing the primary moves such chats from their next run.
+- **Text.** With one machine of the user's, every prompt and notice reads as before ("the user's computer"); names appear
+  once two are paired.
 
 ## Risks
 
