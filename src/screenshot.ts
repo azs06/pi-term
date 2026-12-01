@@ -279,7 +279,12 @@ const Parameters = Type.Object({
 	save_to: Type.Optional(Type.String({ description: "Also keep the picture at this .png path under /tmp, ~/workspace or ~/cloud, to show the user (embed it in your reply by that path); a file already there is replaced. On the cloud machine keep it under ~/cloud, which the chat reads from that machine. A whole page in parts is kept as <name>-1.png, <name>-2.png…" })),
 });
 
-export function screenshotExtension() {
+/**
+ * `embed`: how a kept screenshot is embedded to show the user, given the machine it was kept on (src/agent-do.ts): by
+ * its path, which the app reads from the chat's machine, or, with several machines paired, by `/file?runner=` with the
+ * machine's id as the path's prefix, so the picture loads from the machine that has it, whichever the chat moves to.
+ */
+export function screenshotExtension(embed: (runnerId: string | undefined, path: string) => string = (_runnerId, path) => markdownPath(path)) {
 	const screenshot = defineTool({
 		name: "screenshot",
 		description:
@@ -340,9 +345,11 @@ export function screenshotExtension() {
 					const made = await api.env.exec(`mkdir -p ${quote(folder)}`, { timeout: 10 }, context);
 					if (!made.ok || made.value.exitCode !== 0) notKept = `${folder} could not be made${made.ok ? "; is it a folder you may write?" : `: ${made.error.message}`}`;
 				}
+				// Which machine kept it: the env names it once chosen (DeferredExecutionEnv's `machine`).
+				const machine = await (api.env as { machine?: (context: unknown) => Promise<string | undefined> }).machine?.(context);
 				const keptText = () => {
 					const lines: string[] = [];
-					if (kept.length > 0) lines.push(`Kept at ${kept.join(", ")}${replaced.length > 0 ? ` (replacing what was at ${replaced.join(", ")})` : ""}: embed ${kept.length === 1 ? "it" : "them"} in your reply to show the user (${kept.map((target, i) => `![${page === undefined ? "screenshot" : `part ${i + 1}`}](${markdownPath(target)})`).join(" ")}).`);
+					if (kept.length > 0) lines.push(`Kept at ${kept.join(", ")}${replaced.length > 0 ? ` (replacing what was at ${replaced.join(", ")})` : ""}: embed ${kept.length === 1 ? "it" : "them"} in your reply to show the user (${kept.map((target, i) => `![${page === undefined ? "screenshot" : `part ${i + 1}`}](${embed(machine, target)})`).join(" ")}).`);
 					if (notKept !== undefined) lines.push(`${kept.length > 0 ? "The rest was not kept" : "Not kept"}: ${notKept}. Don't embed what wasn't kept.`);
 					return lines.map((line) => `\n${line}`).join("");
 				};

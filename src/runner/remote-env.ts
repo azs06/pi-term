@@ -301,7 +301,7 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		const standard =
 			this.runnerId === CLOUD_RUNNER
 				? "The cloud machine is offline: it did not start, or stopped and could not be restarted."
-				: `The runner "${this.runnerId}" is offline (the Mac may be asleep or disconnected).`;
+				: `The runner "${this.runnerId}" is offline (${this.runnerId === "mac" ? "the Mac" : "the machine"} may be asleep or disconnected).`;
 		return Promise.resolve({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: this.offlineText?.(standard) ?? standard } });
 	}
 
@@ -446,6 +446,12 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	private resolved: ExecutionEnv | undefined;
 	/** The starting folder before the machine is known: a guess unless the conversation set one. */
 	private readonly guess: string;
+	/**
+	 * The folders this env said it was in before its machine was known, or before the run moved machines. bash reads
+	 * `cwd` when its call starts, before the machine is chosen: a folder from this list is another machine's (or a guess),
+	 * so its command starts in the chosen machine's folder instead (`exec`).
+	 */
+	private readonly earlier = new Set<string>();
 
 	/**
 	 * `cwd` is used until the machine is chosen. The chosen machine's env then decides the starting folder, unless
@@ -459,6 +465,7 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 		private readonly moved?: (resolved: ExecutionEnv) => boolean | Promise<boolean>,
 	) {
 		this.guess = cwd;
+		this.earlier.add(cwd);
 	}
 
 	private async env(context: Context): Promise<ExecutionEnv> {
@@ -466,6 +473,7 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 		// Calls side by side may all find it moved: the first resolves again, the rest use that.
 		if (resolved !== undefined && (await this.moved?.(resolved)) === true && this.resolved === resolved) {
 			this.resolved = undefined;
+			this.earlier.add(this.cwd);
 			this.target = this.resolve(context.abortSignal).then((env) => {
 				this.cwd = env.cwd;
 				return (this.resolved = env);
@@ -515,6 +523,11 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	async fileInfo(path: string, context: Context) {
 		return (await this.env(context)).fileInfo(path, context);
 	}
+	/** The machine chosen for this env (choosing it now if it isn't yet). */
+	async machine(context: Context): Promise<string | undefined> {
+		const env = await this.env(context);
+		return env instanceof RemoteExecutionEnv ? env.runnerId : undefined;
+	}
 	/** Upload a file from the chosen machine (see `RemoteExecutionEnv.uploadFile`); also names that machine. */
 	async uploadFile(path: string, url: string, partSize: number, context: Context) {
 		const env = (await this.env(context)) as RemoteExecutionEnv;
@@ -542,7 +555,11 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 		return (await this.env(context)).createTempFile(options, context);
 	}
 	async exec(command: string, options: ShellExecOptions | undefined, context: Context) {
-		return (await this.env(context)).exec(command, options, context);
+		const env = await this.env(context);
+		// A folder read before the machine was chosen (or before a move) is a guess, or another machine's: the command
+		// starts in this machine's folder. One the conversation set stays (it is then this env's folder too).
+		const stale = options?.cwd !== undefined && options.cwd !== env.cwd && this.cwd === env.cwd && this.earlier.has(options.cwd);
+		return env.exec(command, stale ? { ...options, cwd: env.cwd } : options, context);
 	}
 	async cleanup(_context: Context): Promise<void> {}
 }

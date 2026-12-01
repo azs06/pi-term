@@ -174,6 +174,13 @@ export type Approval = {
 	readonly resumedFrom?: { readonly id: string; readonly at: number };
 	/** Server-owned: asked in an untrusted run (`ApprovalDeps.untrusted`), so a late approval's rerun run is held so too. */
 	readonly untrusted?: true;
+	/**
+	 * Server-owned: how long this card waits, when not the usual (`approvalTiming.waitMs`), and that unanswered it is
+	 * denied rather than parked. A machine fallback card (src/agent-do.ts `choose`) waits two minutes, then the run goes to
+	 * the cloud machine: approving it later would move a chat that has carried on elsewhere.
+	 */
+	readonly waitMs?: number;
+	readonly noPark?: true;
 };
 
 /**
@@ -928,14 +935,14 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly lead?: CardLead } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly lead?: CardLead; readonly waitMs?: number; readonly noPark?: true } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, lead } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, lead, waitMs, noPark } = call;
 			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
@@ -958,13 +965,15 @@ export class Approvals {
 				...bound,
 				...(untrusted ? { untrusted } : {}),
 				...(lead ? { lead } : {}),
+				...(waitMs !== undefined ? { waitMs } : {}),
+				...(noPark ? { noPark } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
 		}
 		if (record.decision !== undefined) return record.decision;
 		if (record.parkedAt !== undefined) return "timed-out";
-		const left = record.at + approvalTiming.waitMs - this.now();
+		const left = record.at + (record.waitMs ?? approvalTiming.waitMs) - this.now();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let wake!: (decision: "approved" | "denied") => void;
 		const answered = new Promise<"approved" | "denied" | "timed-out">((resolve) => {
@@ -980,7 +989,7 @@ export class Approvals {
 			// An answer may have landed after the timer fired but before this ran: it stands.
 			const current = this.deps.kv.get<Approval>(PREFIX + id) ?? record;
 			if (current.decision !== undefined) return current.decision;
-			const parks = this.deps.parks?.(conversationId) === true;
+			const parks = current.noPark !== true && this.deps.parks?.(conversationId) === true;
 			this.deps.kv.put(PREFIX + id, (parks ? { ...current, parkedAt: this.now() } : { ...current, decision: "denied", decidedAt: this.now() }) satisfies Approval);
 			this.deps.announce(this.pending());
 			return result;

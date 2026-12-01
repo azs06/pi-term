@@ -438,7 +438,7 @@ describe("coding sessions", () => {
 		expect(cloud.prepared.map((each) => each.cwd)).toEqual(["/Users/test/cloud"]);
 		expect(cloud.calls.map((each) => each.cwd)).toEqual([dir]);
 		expect(text(seen.result)).toContain("Ran on the cloud machine.");
-		const keys = await inside(stub, (_instance, state) => ({ session: state.storage.kv.get(`cloud-task:${id}`), main: state.storage.kv.get("cloud-task") }));
+		const keys = await inside(stub, (_instance, state) => ({ session: state.storage.kv.get(`machine-pref:${id}`), main: state.storage.kv.get("machine-pref") }));
 		expect(keys.session).toBeDefined();
 		expect(keys.main).toBeUndefined();
 
