@@ -82,6 +82,7 @@ describe("demos", () => {
 		await publishApp(bucket(), "taken-app", { "index.html": "x" });
 		await expect(publishDemo(bucket(), store(SITE), machine(SITE), "taken-app", "/site", context)).rejects.toThrow("app called taken-app");
 		await deleteApp(bucket(), "taken-app");
+		await expect(publishDemo(bucket(), store(SITE), machine(SITE), "services", "/site", context)).rejects.toThrow("its own services/");
 		await expect(publishDemo(bucket(), store(SITE, "about.html"), machine(SITE), "half-demo", "/site", context)).rejects.toThrow("nothing changed");
 		expect(await currentApp(bucket(), "half-demo")).toBeUndefined();
 		expect((await bucket().list({ prefix: "apps/half-demo/" })).objects).toEqual([]);
@@ -118,9 +119,9 @@ describe("demos", () => {
 		const worker = await get(`/rt/${DEMO_WORKER}`);
 		expect(worker.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
 		expect(await worker.text()).toContain("self.registration.scope");
-		expect(index.headers.get("content-security-policy")).toContain("https:");
-		expect(index.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
-		expect(index.headers.get("set-cookie")).toContain("pt-demo=rt");
+		// An app's strict policy, and no cookie.
+		expect(index.headers.get("content-security-policy")).toBe("default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+		expect(index.headers.get("set-cookie")).toBeNull();
 		// A folder without its slash gets it; with it, its page, links and form under the base.
 		const bare = await get("/rt/services/ai");
 		expect(bare.status).toBe(301);
@@ -140,20 +141,15 @@ describe("demos", () => {
 		expect(await lost.text()).toBe("<h1>lost</h1>");
 		expect((await get("/rt/.env")).status).toBe(404);
 
-		// A URL a script made, at the host's root: the demo last opened here answers it; an app's own path stays the app's.
-		const fallback = await get("/services/ai/", "pt-demo=rt");
-		expect(fallback.status).toBe(200);
-		expect(await fallback.text()).toContain('href="/rt/_app/style.css"');
+		// A demo's own service worker is refused (ours is served); nothing at the host's root is the demo's.
+		expect((await handleApps(new Request("https://apps.example/rt/_app/start.js", { headers: { "service-worker": "script" } }), { FILES: bucket() })).status).toBe(403);
+		expect((await handleApps(new Request(`https://apps.example/rt/${DEMO_WORKER}`, { headers: { "service-worker": "script" } }), { FILES: bucket() })).status).toBe(200);
 		expect((await get("/services/ai/")).status).toBe(404);
-		await publishApp(bucket(), "services", { "index.html": "<p>app</p>" });
-		expect(await (await get("/services/", "pt-demo=rt")).text()).toBe("<p>app</p>");
-		await deleteApp(bucket(), "services");
 
 		// Its public link: the links under /p/rt/, and no cookie.
 		await makeAppPublic(bucket(), "rt");
 		const pub = await handlePublicApps(new Request("https://apps.example/p/rt/"), { FILES: bucket() });
 		expect(await pub.text()).toContain('href="/p/rt/services/ai/"');
-		expect(pub.headers.get("set-cookie")).toBeNull();
 		await deleteApp(bucket(), "rt");
 	});
 

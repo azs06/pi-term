@@ -26,16 +26,6 @@ const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCode
 export async function handleApps(request: Request, env: AppsEnv): Promise<Response> {
 	const url = new URL(request.url);
 	const [, name = "", ...rest] = url.pathname.split("/");
-	// A path no app has, asked from a demo's page (a URL its script made, which the host's rewriting couldn't see): the demo's.
-	const viewing = viewingDemo(request);
-	if (name !== "" && viewing !== undefined && viewing !== name) {
-		const app = await currentApp(env.FILES, name);
-		if (app === undefined) {
-			const demo = await currentApp(env.FILES, viewing);
-			if (demo?.demo) return serveDemoFile(request, env, demo, `/${viewing}/`, [name, ...rest]);
-		}
-		return serveApp(request, env, app, `/${name}/`, rest);
-	}
 	if (name === "") {
 		const apps = await listApps(env.FILES);
 		const items = apps.map((a) => `<li><a href="/${a.name}/">${escape(a.name)}</a> <small>v${a.version} · ${new Date(a.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</small></li>`).join("");
@@ -101,23 +91,12 @@ async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | u
 /*
  * Demos (src/apps/demo.ts): a site built for "/", served under a base (/<name>/, /p/<name>/, a preview's). Its pages'
  * and stylesheets' root-absolute links and asset URLs are pointed at the base as they go out, so its links and assets
- * work without a rebuild; a URL its scripts make is caught on the private host by a cookie naming the demo last opened
- * there (handleApps). Its policy lets it load from any https origin (fonts, analytics, a form service), as the real site
- * does; it still can't be framed.
+ * work without a rebuild; a URL its scripts make at run time goes through the demo's own service worker (demoWorker). It
+ * has an app's strict policy: it loads only from its own origin, and can't be framed.
  */
 
-const DEMO_HEADERS = {
-	...HEADERS,
-	"content-security-policy": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https:; connect-src 'self' https:; frame-ancestors 'none'; form-action 'self' https:",
-};
-const DEMO_COOKIE = "pt-demo";
-
-/** The demo this browser last opened on the private host, from its cookie. */
-function viewingDemo(request: Request): string | undefined {
-	const name = new RegExp(`(?:^|;\\s*)${DEMO_COOKIE}=([a-z][a-z0-9-]{0,39})(?:;|$)`).exec(request.headers.get("cookie") ?? "")?.[1];
-	return name;
-}
-
+/** A demo's responses: an app's strict policy. */
+const DEMO_HEADERS = HEADERS;
 /**
  * The file a path names in a demo: itself; a folder's index.html (with or without its slash); a page's .html. A
  * percent-encoded path is decoded first; none found is undefined.
@@ -215,6 +194,8 @@ const URL_ATTRIBUTES = ["href", "src", "action", "poster", "formaction", "data",
 async function serveDemoFile(request: Request, env: AppsEnv, app: AppManifest, base: string, rest: string[]): Promise<Response> {
 	if (request.method !== "GET" && request.method !== "HEAD") return page("<h1>A demo only answers GET</h1>", 405);
 	if (rest.length === 1 && rest[0] === DEMO_WORKER) return new Response(demoWorker(), { headers: { ...DEMO_HEADERS, "content-type": "text/javascript; charset=utf-8" } });
+	// No service worker of the demo's own: it would take the demo's worker's place, or, registered higher, other apps'.
+	if (request.headers.get("service-worker") === "script") return page("<h1>A demo can't install a service worker</h1>", 403);
 	const files = new Set(app.files);
 	const found = demoPath(files, rest);
 	// A folder asked without its slash: the slash, so its page's relative links resolve as on the real site.
@@ -239,8 +220,6 @@ async function serveDemoFile(request: Request, env: AppsEnv, app: AppManifest, b
 	const type = object.httpMetadata?.contentType ?? appContentType(file) ?? "application/octet-stream";
 	const status = found === undefined ? 404 : 200;
 	const headers: Record<string, string> = { ...DEMO_HEADERS, "content-type": type };
-	// Opened on the private host: the URLs its scripts make come back to it (handleApps).
-	if (type.startsWith("text/html") && base === `/${app.name}/`) headers["set-cookie"] = `${DEMO_COOKIE}=${app.name}; Path=/; Secure; HttpOnly; SameSite=Lax`;
 	if (type.startsWith("text/css")) return new Response(cssUnderBase(await object.text(), base), { status, headers });
 	const response = new Response(object.body, { status, headers });
 	if (!type.startsWith("text/html")) return response;

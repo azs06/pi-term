@@ -93,6 +93,8 @@ export async function publishDemo(bucket: R2Bucket, shares: Pick<FileShares, "st
 	if (!info.ok) throw new Error(info.error.message);
 	if (info.value.kind !== "directory") throw new Error(`${absolute.value} is not a folder: give the build's output folder`);
 	const files = await demoFiles(machine, absolute.value, context);
+	// Its links into a folder of the same name would look already under its base, and be left as they are.
+	if (files.some((file) => file.path.split("/")[0] === name)) throw new Error(`the site has its own ${name}/ or ${name} at its top: name the demo something else`);
 	if (!files.some((file) => file.path === "index.html")) throw new Error(`${absolute.value} has no index.html: give the folder the build wrote (build/, dist/, out/), after a static build`);
 	const version = (current?.version ?? 0) + 1;
 	const uploaded: string[] = [];
