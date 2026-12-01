@@ -230,12 +230,24 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **Codes.** Eight Crockford base32 characters (`ABCD-2345`, 40 bits); O, I and L read as 0, 1, 1. Ten minutes from
   the claim, approved or not; the alarm sweeps expired claims, and nothing else of a claim is kept. Only the secret's
   hash is stored. Before approval the machine learns only `pending`; every claim that isn't live is the same `gone`.
-- **Limits.** 20 claims waiting at once, 5 per address (CF-Connecting-IP); after 10 codes that match nothing in a 10
-  minute window, no code is looked up, approved or refused until it ends. A machine asking faster than its interval is
-  told to slow down.
+- **Limits.** 20 claims waiting at once, 5 per address (CF-Connecting-IP; an IPv6 address counts by its /64, which one
+  host can use whole); after 10 codes that match nothing in a 10 minute window, no code is looked up, approved or
+  refused until it ends. A machine asking faster than its interval is told to slow down. The claim gives `expiresIn`
+  as well as `expiresAt`, and the runner times its wait by its own clock from it, so a clock off the Worker's neither
+  gives up at once nor waits for ever.
+- **The public routes.** `/runner/pair` and `/runner/pair/poll` take only the runner's request: a POST of
+  `application/json` (at most 4 KB, read no further) with no browser Origin or Sec-Fetch-Site. The Worker checks this
+  before the root AgentDO is woken, and the AgentDO checks it again. So a page the user visits can't use up the claims
+  allowed from the user's address with no-cors POSTs, and a long chunked body can't fill the object's memory. Claims
+  from many networks can still fill the 20; the user can still pair with `pt runner-token` then. No Cloudflare rate
+  limiting binding or WAF rule is used (the project has none); one keyed on the address would stop that before the
+  Worker.
 - **Trust.** The preset has no default. A claim's id, name, preset or caps fields are dropped: only the user sets them.
   An id already paired is replaced only with `replace` (the app's "Replace and approve", `pt pair --replace`), whether
-  or not it is connected; one paired between approval and collection is refused. `cloud` is refused. The approval
+  or not it is connected. The approval records the stamp of the credential it replaces (none for a new machine), and
+  the collection mints only while that is still the current one, checked in the same step as the write: a machine
+  paired, re-minted or removed between approval and collection stays so, and the machine is told to pair again.
+  Removing a machine also drops codes approved as it. Only one live code may be approved as one id. `cloud` is refused. The approval
   routes take only `application/json` and refuse a browser request whose Origin isn't this origin or whose
   Sec-Fetch-Site isn't same-origin: the Access cookie is SameSite=Lax, which a same-site page (the apps host) would
   otherwise send with a form's POST.
