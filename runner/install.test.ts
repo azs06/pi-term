@@ -378,6 +378,16 @@ describe("install.sh --pair", () => {
 		expect(plist()).toContain(`<key>PI_TERM_URL</key><string>${worker.url}</string>`);
 	}, 40_000);
 
+	it("installs nothing over a runner.json it can't read, as the runner won't start from one, rather than install the Mac", () => {
+		for (const broken of ["{", JSON.stringify({ name: "no id" }), JSON.stringify({ id: "Not An Id" }), "null"]) {
+			writeFileSync(join(home, ".config/pi-term/runner.json"), broken);
+			const ran = install(["--no-browser"]);
+			expect(ran.code, broken).toBe(1);
+			expect(ran.output, broken).toContain("runner.json names no runner id");
+			expect(existsSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist")), broken).toBe(false);
+		}
+	});
+
 	it("refuses to pair over a credential that is there, and installs nothing; without --pair a Mac's token is mac as before", async () => {
 		const ran = await installAsync(["--pair", "--no-browser"], { PI_TERM_URL: "http://127.0.0.1:9" });
 		expect(ran.code).toBe(1);

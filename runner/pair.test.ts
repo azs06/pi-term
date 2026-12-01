@@ -54,7 +54,7 @@ describe("which machine this runner is", () => {
 });
 
 /** A stand-in for the Worker's pairing routes: a claim, then "pending" until `approveAfter` asks, then the credential. */
-function fakeWorker(answers: { approveAfter?: number; poll?: (count: number) => { status: number; body: unknown } } = {}) {
+function fakeWorker(answers: { approveAfter?: number; poll?: (count: number) => { status: number; body: unknown }; claim?: Record<string, unknown> } = {}) {
 	const seen: { path: string; body: any; headers: IncomingMessage["headers"] }[] = [];
 	let polls = 0;
 	const respond = (path: string, body: any): { status: number; body: unknown } => {
@@ -64,7 +64,7 @@ function fakeWorker(answers: { approveAfter?: number; poll?: (count: number) => 
 			if (body.secret !== "ptp_secret") return { status: 404, body: { status: "gone" } };
 			return polls < (answers.approveAfter ?? 2) ? { status: 200, body: { status: "pending" } } : { status: 200, body: { status: "approved", runnerId: "studio-linux", name: "Studio Linux", preset: "restricted", token: "ptr_collected" } };
 		}
-		if (path.startsWith("/runner/pair")) return { status: 200, body: { code: "ABCD-2345", secret: "ptp_secret", expiresAt: Date.now() + 600_000, interval: 0.01, approveAt: "https://pi.example/#settings" } };
+		if (path.startsWith("/runner/pair")) return { status: 200, body: { code: "ABCD-2345", secret: "ptp_secret", expiresAt: Date.now() + 600_000, interval: 0.01, approveAt: "https://pi.example/#settings", ...answers.claim } };
 		return { status: 404, body: {} };
 	};
 	const server = createServer((request, response) => {
@@ -122,6 +122,19 @@ describe("pairing this machine", () => {
 		expect(existsSync(join(dir, "runner.json"))).toBe(false);
 		const refused = await fakeWorker({ poll: () => ({ status: 409, body: { status: "refused", error: 'a machine was paired as "box" meanwhile; pair this one again' } }) });
 		await expect(pair({ url: refused.url, agent: "root", stateDir: dir, host: "h", os: "linux", ...quiet })).rejects.toThrow(/meanwhile/);
+	});
+
+	it("times the code by how long it lives, on this machine's clock, however far it is off the Worker's", async () => {
+		// The Worker's expiresAt is an hour behind this machine's clock (a fast clock): it still waits, and pairs.
+		const worker = await fakeWorker({ approveAfter: 2, claim: { expiresIn: 600 } });
+		let clock = Date.now() + 3_600_000;
+		const paired = await pair({ url: worker.url, agent: "root", stateDir: join(dir, "fast"), host: "h", os: "linux", say: () => {}, sleep: async (ms) => void (clock += ms), now: () => clock });
+		expect(paired.id).toBe("studio-linux");
+		// A slow clock (a Pi without its time yet) gives up once the code's ten minutes pass here, as the Worker forgets it.
+		const slow = await fakeWorker({ poll: (count) => (count > 200 ? { status: 404, body: { status: "gone" } } : { status: 200, body: { status: "pending" } }), claim: { expiresIn: 600 } });
+		clock = 0;
+		await expect(pair({ url: slow.url, agent: "root", stateDir: join(dir, "slow"), host: "h", os: "linux", say: () => {}, sleep: async () => void (clock += 5_000), now: () => clock })).rejects.toThrow(/expired before it was approved/);
+		expect(clock).toBeLessThanOrEqual(600_000 + 10_000);
 	});
 
 	it("says the /runner Access bypass is missing when Access answers instead of pi-term", async () => {

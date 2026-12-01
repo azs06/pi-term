@@ -96,7 +96,8 @@ export type PairOptions = {
 	readonly now?: () => number;
 };
 
-type ClaimAnswer = { code: string; secret: string; expiresAt: number; interval: number; approveAt: string };
+/** `expiresIn` is in seconds; a Worker from before it sent only `expiresAt`, on its own clock. */
+type ClaimAnswer = { code: string; secret: string; expiresAt: number; expiresIn?: number; interval: number; approveAt: string };
 type PollAnswer = { status: "pending" | "slow-down" | "gone" | "refused" | "approved"; runnerId?: string; name?: string; preset?: string; token?: string; error?: string };
 
 /**
@@ -129,7 +130,10 @@ export async function pair(options: PairOptions): Promise<Paired> {
 	};
 	const claimed = await ask<ClaimAnswer & { error?: string }>("/runner/pair", { host: options.host, os: options.os });
 	if (claimed.status !== 200) throw new Error(`could not get a pairing code: ${claimed.body.error ?? claimed.status}`);
-	const { code, secret, expiresAt, approveAt } = claimed.body;
+	const { code, secret, approveAt } = claimed.body;
+	// Timed by this machine's clock from how long the code lives: a clock minutes off the Worker's (a new VM, a Pi before
+	// NTP) must neither give up at once nor wait for ever.
+	const expiresAt = typeof claimed.body.expiresIn === "number" && claimed.body.expiresIn > 0 ? now() + claimed.body.expiresIn * 1000 : claimed.body.expiresAt;
 	say("");
 	say(`  Pairing code:  ${code}`);
 	say("");

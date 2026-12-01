@@ -50,7 +50,12 @@ if [ -n "$PAIR" ]; then
 	PI_TERM_HOME="$HOME/.config/pi-term" "$NODE" "$REPO/runner/main.ts" --pair || exit 1
 fi
 [ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (pair this machine with: $0 --pair, or mint one with: npm run pt -- runner-token mac)" >&2; exit 1; }
-# What runner.json says (empty when there is none): the plist names the same machine and Worker the runner would.
+# What runner.json says (empty when there is none): the plist names the same machine and Worker the runner would. One
+# that is there but unreadable stops the install, as it stops the runner (runner/pair.ts): never a plist that says mac.
+if [ -e "$HOME/.config/pi-term/runner.json" ]; then
+	"$NODE" -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(v !== null && typeof v === "object" && typeof v.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(v.id) ? 0 : 1)' "$HOME/.config/pi-term/runner.json" 2>/dev/null \
+		|| { echo "$HOME/.config/pi-term/runner.json names no runner id: fix or remove it (and runner-token), then pair again with: $0 --pair" >&2; exit 1; }
+fi
 paired() {
 	"$NODE" -e 'try { const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (typeof v === "string") process.stdout.write(v); } catch {}' "$HOME/.config/pi-term/runner.json" "$1"
 }
