@@ -1,4 +1,4 @@
 {
-	"inputs": "b998cecbd20dab60f7151adeb47ec0f0dbd553f3fd8e1d77417ee7c242d7bbfc",
-	"image": "registry.cloudflare.com/7eb1725719fe2a0929ed794b456cb480/pi-term-box-runner@sha256:39ed834e1e9b1fffad19c8ed803e45f8abb2b325ff2410cc194d47423b8b9cbb"
+	"inputs": "0850f12d726687fbdffa041339ea3351fc5ec99784c66967f261aa4a273b431d",
+	"image": "registry.cloudflare.com/7eb1725719fe2a0929ed794b456cb480/pi-term-box-runner@sha256:dee61b2b4946cc709b5726e8c0993856f0fb194af57b6a20db2f3245726e48a1"
 }
