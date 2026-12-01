@@ -33,7 +33,7 @@ function call(method: CallFrame["method"], ...args: unknown[]): { id: number; do
 	return { id, done };
 }
 
-/** Shell commands need the macOS sandbox; a Linux runner uses the container shell, which these tests do not set up. */
+/** Commands run under the macOS sandbox here; on Linux they need bubblewrap, which these tests do not assume. */
 const onMac = it.runIf(process.platform === "darwin");
 
 onMac("runs a command in the call's cwd and streams output before the result", async () => {

@@ -106,7 +106,7 @@ describe("policy", () => {
 		expect(policy({ folders: [], toolWritePaths: [join(dir, "state")] }).summary.error).toContain("protected");
 	});
 
-	it("keeps the keychain closed to commands unless the config opens it, and always to the file methods", () => {
+	it.runIf(process.platform === "darwin")("keeps the keychain closed to commands unless the config opens it, and always to the file methods", () => {
 		const keychains = canonical(join(homedir(), "Library/Keychains"));
 		const closed = seatbeltProfile(policy({ folders: [] }));
 		expect(closed).toContain('(literal "/usr/bin/security")');

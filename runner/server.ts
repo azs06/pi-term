@@ -258,9 +258,8 @@ export class RunnerServer {
 		const method = frame.method;
 
 		if (method === "exec") {
-			if (process.platform !== "darwin" && this.access.policy().shell !== "container") {
-				return execError(frame.id, "shell_unavailable", "Shell commands need the macOS sandbox; this runner is not on macOS.");
-			}
+			const unavailable = this.access.sandboxUnavailable();
+			if (unavailable !== undefined) return execError(frame.id, "shell_unavailable", `shell unavailable on this machine: ${unavailable}`);
 			// The command may name its own working directory, resolved against the environment's.
 			const options = args[1] as { cwd?: string } | undefined;
 			const where = options?.cwd ? resolvePath(frame.cwd, options.cwd) : frame.cwd;

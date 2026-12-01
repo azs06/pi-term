@@ -3,7 +3,7 @@
  * pi-term runner: keeps an outbound WebSocket to the AgentDO and executes its tool calls on this machine.
  *
  *   PI_TERM_URL     Worker URL (default https://pi.soikat.dev)
- *   PI_TERM_RUNNER  runner id (default "mac")
+ *   PI_TERM_RUNNER  runner id (default "mac" on macOS; required elsewhere)
  *   PI_TERM_AGENT   agent name (default "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai,openai-codex,zai"; "" for none)
  *   PI_TERM_HOSTNAME  the name the agent sees for this machine (default: the hostname)
@@ -42,7 +42,14 @@ const BACKOFF_MAX_MS = 30_000;
 const REPLACED_RETRY_MS = 5 * 60_000;
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
-const runnerId = process.env.PI_TERM_RUNNER ?? "mac";
+/** This machine's runner id. Off macOS there is no default: "mac" would connect as the user's Mac and evict it. */
+function runnerName(): string {
+	const name = process.env.PI_TERM_RUNNER ?? (platform() === "darwin" ? "mac" : undefined);
+	if (name !== undefined) return name;
+	console.error("PI_TERM_RUNNER is not set: name this machine (e.g. PI_TERM_RUNNER=laptop), with its own credential from 'pt runner-token <name>'");
+	process.exit(78); // EX_CONFIG: restarting cannot fix it
+}
+const runnerId = runnerName();
 const agent = process.env.PI_TERM_AGENT ?? "root";
 const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
@@ -279,9 +286,17 @@ function connect(): void {
 
 await acquireLock(join(stateDir, "runner.sock"));
 logAccess(access.summary);
+if (platform() !== "darwin" && access.policy().shell !== "container") {
+	const unavailable = access.sandboxUnavailable();
+	const offline = access.networkUnavailable();
+	if (unavailable !== undefined) log(`sandbox unavailable, so shell and file tools are refused: ${unavailable}`);
+	else log(offline === undefined ? "sandbox: bubblewrap, each command in its own network namespace through pasta" : `sandbox: bubblewrap; ${offline}`);
+}
 // git in the agent's shell reaches GitHub through the Worker, which holds the GitHub App's token.
 const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` }), log);
 await gitProxy.start();
+// On Linux each command has its own network namespace; the git proxy is the one host loopback port it may reach.
+access.forwardHostPorts([gitProxy.localPort]);
 setShellEnv(gitConfigEnv(gitProxy.base), (run) => gitConfigEnv(gitProxy.base, run));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
 setInterval(() => access.policy(), 30_000).unref();
