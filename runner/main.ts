@@ -18,7 +18,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
+import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
@@ -72,7 +72,9 @@ const media = new MediaSync(
 	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
 	(path, mode) => access.check(path, mode),
 );
-const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped);
+/** This machine's name, as the app shows it and as workspace conflict copies name it. */
+const machineName = process.env.PI_TERM_HOSTNAME ?? hostname();
+const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped, undefined, machineName);
 /**
  * PI_TERM_NOTES_SYNC=off: the workspace is a plain folder, never synced, whatever the agent sends. For a runner whose
  * workspace must stay its own (the evals' throwaway machines, evals/): a sync would wait for credentials, or push
@@ -106,6 +108,25 @@ function gitIdentity(): GitIdentity | undefined {
 	}
 }
 const git = gitIdentity();
+
+/** The OS family, so the agent knows what commands work here; WSL is Linux to node, but not to the user. */
+function osFamily(): RunnerOs {
+	if (platform() === "darwin") return "darwin";
+	if (platform() !== "linux") return "other";
+	if (process.env.WSL_DISTRO_NAME) return "wsl";
+	try {
+		return /microsoft|wsl/i.test(readFileSync("/proc/sys/kernel/osrelease", "utf8")) ? "wsl" : "linux";
+	} catch {
+		return "linux";
+	}
+}
+const os = osFamily();
+
+/** What confines shell commands, as access.ts runs them: Seatbelt on macOS, the container in the cloud, else nothing. */
+function sandbox(): RunnerSandbox {
+	if (platform() === "darwin") return "seatbelt";
+	return access.policy().shell === "container" ? "container" : "none";
+}
 
 /** The first read-write folder (else the first folder, else home), so tools start somewhere they may work. */
 function defaultCwd(summary: AccessSummary): string {
@@ -208,8 +229,10 @@ function connect(): void {
 			return {
 				type: "hello",
 				runnerId,
-				hostname: process.env.PI_TERM_HOSTNAME ?? hostname(),
+				hostname: machineName,
 				platform: platform(),
+				os,
+				sandbox: sandbox(),
 				home: homedir(),
 				version: VERSION,
 				models,

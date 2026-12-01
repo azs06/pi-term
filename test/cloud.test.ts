@@ -1160,9 +1160,9 @@ it("an approved wake is spent only once its start is asked of the Box: one that 
 	await mark(stub, 60_000, "no capacity");
 	// Minting the start's credential is cut short, as a restart while it awaits would: the Box's start is never called.
 	await run(stub, (instance) => {
-		const mint = instance.tokens.mint.bind(instance.tokens);
-		instance.tokens.mint = () => {
-			instance.tokens.mint = mint;
+		const mint = instance.tokens.mintReserved.bind(instance.tokens);
+		instance.tokens.mintReserved = () => {
+			instance.tokens.mintReserved = mint;
 			return Promise.reject(new Error("restarted"));
 		};
 		instance.asked = instance.askWake(0, "unspent", BACKGROUND_CONTEXT);

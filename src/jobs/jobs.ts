@@ -21,8 +21,11 @@ import { describeSchedule, localDay, localTime, nextRun, type Schedule, schedule
 
 const context = BACKGROUND_CONTEXT;
 
-/** Where a job's tools may run: none (web and GitHub only), either machine, or only the Mac. */
-export type Machine = "none" | "any" | "mac";
+/**
+ * Where a job's tools may run: none (web and GitHub only), any machine (the user's computer, or the cloud machine while
+ * it sleeps), or only the machine with this runner id ("mac" among them).
+ */
+export type Machine = "none" | "any" | (string & {});
 
 /** `answered`: an agent's tick its run answered (its answer is in the agent's chat, its report). */
 export type Outcome = "reported" | "quiet" | "no-report" | "failed" | "over-budget" | "timed-out" | "skipped" | "answered";
@@ -50,7 +53,7 @@ export type Job = {
 	readonly gateCursor?: string;
 	readonly lastCheckAt?: number;
 	readonly last?: { readonly at: number; readonly outcome: Outcome; readonly cost: number; readonly text?: string };
-	/** A `mac` job that came due while the Mac was asleep: it runs when the Mac connects, or is skipped after MAC_WAIT_MS. */
+	/** A job for one machine that came due while it was asleep: it runs when the machine connects, or is skipped after macWaitMs. */
 	readonly waitingSince?: number;
 	/** The dedicated agent whose scheduled checks this is (one job an agent); its title is the agent's name, its prompt empty. */
 	readonly agentId?: string;
@@ -125,7 +128,10 @@ export type JobsDeps = {
 	readonly agentFor: (job: Job) => AgentChange;
 	/** A job's conversation was reset for a run: what an earlier run read is gone from it. */
 	readonly reset?: (conversationId: ConversationId, job: Job) => void;
-	readonly macOnline: () => boolean;
+	/** Whether the machine with this runner id is connected. */
+	readonly online: (runnerId: string) => boolean;
+	/** Whether a machine with this runner id is paired: a job for a removed one waits, saying why. */
+	readonly paired: (runnerId: string) => boolean;
 	readonly gate: GateDeps;
 	readonly timeZone: string;
 	readonly dailyCapUsd: number;
@@ -278,7 +284,7 @@ export class Jobs {
 		if (typeof draft.title !== "string" || draft.title.trim() === "" || draft.title.length > 80) return "title must be 1-80 characters";
 		// An agent's checks have no prompt: the agent knows what it is for.
 		if (draft.agentId === undefined && (typeof draft.prompt !== "string" || draft.prompt.trim() === "" || draft.prompt.length > 4000)) return "prompt must be 1-4000 characters";
-		if (draft.machine !== undefined && !["none", "any", "mac"].includes(draft.machine)) return 'machine must be "none", "any", or "mac"';
+		if (draft.machine !== undefined && !this.machineOk(draft.machine)) return 'machine must be "none", "any", or the id of a paired machine (such as "mac")';
 		if (draft.gate !== undefined) {
 			const problem = gateProblem(draft.gate, github(), { plugins: this.deps.gate.plugins?.(), schedule: draft.schedule });
 			if (problem !== undefined) return problem;
@@ -295,7 +301,15 @@ export class Jobs {
 
 	describe(draft: JobDraft | Job): string {
 		const machine = draft.machine ?? "none";
-		const where = isPluginGate(draft.gate) ? "web and its integration's reads only" : machine === "none" ? "web and GitHub only" : machine === "mac" ? "may use the Mac's files and shell" : "may use the Mac's or the cloud machine's files and shell";
+		const where = isPluginGate(draft.gate)
+			? "web and its integration's reads only"
+			: machine === "none"
+				? "web and GitHub only"
+				: machine === "any"
+					? "may use the Mac's or the cloud machine's files and shell"
+					: machine === "mac"
+						? "may use the Mac's files and shell"
+						: `may use the files and shell of the machine "${machine}"`;
 		return `"${draft.title}", ${describeSchedule(draft.schedule)}, ${describeGate(draft.gate)}; ${where}`;
 	}
 
@@ -494,9 +508,26 @@ export class Jobs {
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
-	/** The Mac connected: jobs waiting for it run at the next alarm. */
-	async macConnected(): Promise<void> {
-		if (this.list().some((job) => job.status === "active" && job.waitingSince !== undefined)) await this.deps.alarmBy(this.now());
+	/** A machine connected: jobs waiting for it run at the next alarm. */
+	async runnerConnected(runnerId: string): Promise<void> {
+		if (this.list().some((job) => job.status === "active" && job.waitingSince !== undefined && job.machine === runnerId)) await this.deps.alarmBy(this.now());
+	}
+
+	/** Whether a job may name this machine: "none", "any", "mac" (as always), or another machine that is paired. */
+	private machineOk(machine: string): boolean {
+		return machine === "none" || machine === "any" || machine === "mac" || (machine !== "cloud" && this.deps.paired(machine));
+	}
+
+	/** Whether a job names a machine that is no longer paired: it waits at each due time, and then skips the run. */
+	private removed(machine: string): boolean {
+		return machine !== "none" && machine !== "any" && machine !== "mac" && !this.deps.paired(machine);
+	}
+
+	/** Why a job for one machine is waiting, for its summary and its skip notice. */
+	private waitingFor(machine: string): { waiting: string; skipped: string } {
+		if (machine === "mac") return { waiting: "waiting for the Mac", skipped: "the Mac stayed asleep" };
+		if (this.removed(machine)) return { waiting: `waiting: the machine "${machine}" was removed; change the job's machine`, skipped: `the machine "${machine}" was removed` };
+		return { waiting: `waiting for the machine "${machine}"`, skipped: `the machine "${machine}" stayed asleep` };
 	}
 
 	/** Start every job that is due, after its gate. Never throws: one job's trouble must not hold up the others. */
@@ -519,13 +550,15 @@ export class Jobs {
 				continue;
 			}
 			if (job.waitingSince !== undefined) {
-				if (this.deps.macOnline()) {
+				if (this.deps.online(job.machine)) {
 					this.put({ ...job, waitingSince: undefined });
 					admitted++;
 					checks.push(this.check(job.id));
 				} else if (now - job.waitingSince >= jobTiming.macWaitMs) {
-					this.put({ ...job, waitingSince: undefined, last: { at: now, outcome: "skipped", cost: 0, text: "the Mac stayed asleep" } });
-					checks.push(this.post(job, `Skipped this run: the Mac stayed asleep for ${jobTiming.macWaitMs / 3_600_000} h, and this job runs only there.`, `skip:${job.id}:${job.runs}:${job.waitingSince}`));
+					const { skipped } = this.waitingFor(job.machine);
+					const text = !this.removed(job.machine) ? `${skipped} for ${jobTiming.macWaitMs / 3_600_000} h` : skipped;
+					this.put({ ...job, waitingSince: undefined, last: { at: now, outcome: "skipped", cost: 0, text: skipped } });
+					checks.push(this.post(job, `Skipped this run: ${text}, and this job runs only there.`, `skip:${job.id}:${job.runs}:${job.waitingSince}`));
 				}
 				continue;
 			}
@@ -536,7 +569,7 @@ export class Jobs {
 				checks.push(this.capReached());
 				continue;
 			}
-			if (job.machine === "mac" && !this.deps.macOnline()) {
+			if (job.machine !== "none" && job.machine !== "any" && !this.deps.online(job.machine)) {
 				this.put({ ...job, waitingSince: now });
 				continue;
 			}
@@ -1003,8 +1036,8 @@ export class Jobs {
 		const state =
 			job.status === "paused"
 				? `paused${job.pausedReason ? ` (${job.pausedReason})` : ""}`
-				: job.waitingSince !== undefined
-					? "waiting for the Mac"
+				: job.waitingSince !== undefined || this.removed(job.machine)
+					? this.waitingFor(job.machine).waiting
 					: this.running(job.id)
 						? "running now"
 						: `next ${localTime(job.nextAt, this.deps.timeZone)}`;

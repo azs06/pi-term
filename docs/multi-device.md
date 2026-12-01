@@ -1,0 +1,134 @@
+# Multi-device: several machines, several devices
+
+Status: **PR1 in progress** (runner registry). Everything after it is planned, not built. Started 2026-10-18.
+
+## Goal
+
+Today pi-term knows two machines: the Mac (runner `mac`) and the cloud machine (runner `cloud`), and the policy layer
+reads the Mac directly in about twenty places. The transport, auth and liveness already handle any number of runners.
+The goal is to run tools on several of the user's own machines at once (macOS, Linux, Windows through WSL), each chat
+on one of them, and to treat phones, browsers and `pt` as devices the user is on, so notifications go only where the
+user isn't looking and a half-typed message follows them.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Machines | Several of the user's own machines run as runners at once, beside the cloud machine. |
+| Routing | Each chat (and task) is pinned to one machine and never switches mid-run. A new chat uses the primary machine. The user or the agent can move a chat. |
+| Fallback | Pinned machine asleep and another personal machine awake: a card asks "use <machine>?". Approve continues there; deny goes to the cloud; no answer in 2 minutes goes to the cloud. No other machine awake: the cloud. After an approval the chat stays there even when the Mac wakes; the agent is told, and moving back to the primary is free. |
+| Agent moves | Free to the primary or the cloud. Any other named machine needs an approval card. |
+| Trust | Two presets, Personal and Restricted, stored as per-capability toggles. Restricted is tools only: no GitHub, workspace sync, Artifacts, USER.md or relay. |
+| Relay | Any machine with a login relays subscription models and runs `claude_code`. Order: the chat's machine, the primary, any other (same account first), then the API chain. The relay machine is independent of the tool machine and sticky per chat. |
+| Platforms | macOS, then Linux (systemd, bubblewrap sandbox), then Windows through WSL. |
+| Pairing | Both `pt runner-token <id>` and web pairing. Web pairing is a device flow: the machine prints a code and the user approves it in Settings → Add machine. |
+| Client devices | Smart notifications (push only to devices not being viewed), a device list in Settings, and draft handoff. "The agent knows your device" is out of scope. |
+| Drafts | Text plus references to uploaded files, never photos. Last write wins, and an actively typed composer is never overwritten. |
+| Machine ids | `mac` stays the existing machine's id for good; it gets a display name and a separate primary setting. `cloud` is reserved. |
+| Projects | Cloud-only in v1: an open project overrides a chat's machine and refuses moves. |
+| Jobs | `machine` is `none`, `any` or a machine id. A stored `mac` keeps working. |
+| Naming | The sidebar's list is **Machines** (runners); Settings → **Devices** lists browsers, phones and `pt`. |
+
+## Terms
+
+- **Machine**: a runner, where tools run. The user's own machines are paired with a token; the cloud machine is pi-term's
+  own and gets a fresh token on each start.
+- **Device**: a client (web app, installed PWA, `pt`), where the user reads and types.
+- **Primary**: the machine a new chat uses, and the canonical source of git identity, skills ties and quick captures.
+  Stored in KV `primary-runner`. Unset, it reads as `mac` when that token exists, else the oldest Personal machine.
+- **Caps**: per-machine capabilities, stored on the token. A token with none (every token minted before PR1, `mac`
+  included) reads as Personal. The cloud machine keeps its current behaviour.
+
+| Cap | Gates | Personal | Restricted |
+|---|---|---|---|
+| `workspace` | Workspace sync credentials (`~/workspace` through the `notes` repo), sync nudges, quick captures, the skills listed in the prompt | yes | no |
+| `relay` | Relaying subscription models for chats | yes | no |
+| `github` | The GitHub App token through the git proxy, CI approvals, the Artifacts push window | yes | no |
+| `instructions` | Replacing the standing instructions (USER.md) that the agent follows | yes | no |
+| `claudeCode` | Running `claude_code` delegations | yes | no |
+
+A Restricted machine still runs the agent's file and shell tools within its own `access.jsonc`.
+
+## Routing
+
+- **Choice.** At a run's first tool call: the chat's machine if it is awake; else the fallback below; else the cloud.
+  One pure `decideMachine(conv, job?)` serves both `choose()` and `machineOf()`, since approvals and push destinations
+  rely on the two agreeing.
+- **Fallback card.** Pinned machine asleep and another awake Personal machine: the run waits on a card "use <machine>?".
+  Approve: the run continues there and the chat stays there, even when the pinned machine wakes. Deny: the cloud. No
+  answer in 2 minutes: the cloud. Jobs never get the card; they go straight to the cloud (or wait, for a named machine).
+- **Stickiness.** A fallback stays until it expires (the cloud's 1 day idle, 3 days at most). An explicit move by the
+  user or the agent never expires.
+- **Moves.** `use_machine(name | "cloud" | "primary")` takes effect from the next run. `stay_on_cloud` stays as an alias.
+- **Prompt.** The machine section lists every paired machine (name, platform, home, grants, primary marker) and no
+  online state, so sleep and wake don't break the prompt cache. State changes go into tool-result notices.
+
+## Relay order
+
+Per chat: the chat's machine, then the primary, then any other awake machine with the `relay` cap (same account first),
+then the API chain. Sticky per chat and decoupled from the tool machine, since switching accounts loses the prompt cache
+and encrypted reasoning replay. `claude_code` resolves its `machine` argument, then the chat's machine, then the
+primary, then any awake machine logged in; never the cloud. A resume always goes to the session's machine and fails if
+that machine is asleep.
+
+## PR plan
+
+Each PR targets main and ships alone. Rules for all of them: hello fields are additive and optional, `?runner` still
+defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and `mac` is never renamed. Order:
+1 → (2, 6, 8 in parallel) → 3 → 4 → 5 → 7 → 9.
+
+1. **Runner registry and N-runner plumbing** (in progress). No behaviour change for one Mac plus cloud: an old runner
+   (no `?runner`, old hello, same token file) works as before. Token `name` and `caps` (Personal/Restricted), `rename`
+   and `setCaps`, `cloud` reserved, re-minting a connected id refused unless replaced on purpose, revoke cleanup
+   (hello, skills, notes-skipped). KV `primary-runner`. Per-runner last-seen (`runner-seen:<id>`, written on hello and
+   disconnect). Hello gains `os` and `sandbox`. `runnerStatuses()` and `/runners` list every paired machine with
+   name, primary, state (online, asleep, never), os, last seen and restricted. Fixes that need no routing: git identity
+   from the primary, notes fan-out to every machine, forget reset for every machine, skills as a union (primary wins a
+   tie), captures to any Personal machine, a per-runner Artifacts push window, jobs `machine` as `none | any | <id>`,
+   conflict copies instead of markers for USER.md and skills, and multi-runner test helpers.
+2. **Per-chat pin, `use_machine` and the fallback card.** `decideMachine`, a per-chat preference replacing
+   `CLOUD_TASK_KEY`, `use_machine`, the N-machine prompt, per-chat notices, "Ran on <name>" labels, cwd reset on a
+   move, frozen cloud HOME, helpers inheriting the parent's machine, `resumeApproved` for any machine, `?runner=` on
+   `/browse`, `/git` and `/file`, screenshot prefixes. The preference needs states for fallback-pending (card shown,
+   source machine recorded) and fallback-approved (source machine recorded, so the agent can be told and move back),
+   and `machineOf()` must account for a pending card so a late approval runs where the card said.
+3. **Relay and `claude_code` across machines.** sessionId-to-conversation map, ordered candidates, a fast-fail relay
+   timeout, structured fallback reasons, `relayedBy`, hello `claudeCode` and `relayAccounts`, the `claude_code`
+   resolver with resume pinned to its machine, `machine` on usage rows.
+4. **UI and `pt` for machines.** Sidebar Machines list, machine chip and sheet (move chat, set primary), server-sent
+   relay path, copy without "Mac", media tagged with its machine, multi-machine `/git`, `pt machines` and `/machine`.
+5. **Web pairing.** The device-flow claim endpoint (outside Access, rate-limited, single use, 10-minute codes),
+   Settings → Add machine with caps presets, a runner that starts unpaired and keeps `runner.json` with no `mac`
+   default, `pt pair`, `install.sh --pair`.
+6. **Linux runner.** bubblewrap backend from `AccessPolicy`, per-platform system and deny lists, exec gate, the file
+   helper no longer unconfined off macOS, systemd user unit with linger, a bwrap probe. `claude_code` works on Linux
+   after this.
+7. **WSL.** Detection, `/mnt` denied unless granted, interop blocked, keep-alive notes, ext4 checks. Needs a real WSL2.
+8. **Client devices and smart push.** Device ids on `/client`, presence through visibility and heartbeat freshness,
+   a devices store with names, push suppressed per device being viewed, Settings → Devices, Telegram as a channel.
+9. **Draft handoff.** Per-chat drafts on the server, broadcast to other devices, a "Newer draft from <device>" chip.
+
+## Risks
+
+- **Trust widens with pairing.** Every token gets GitHub, workspace, Artifacts and USER.md power, and minting `cloud`
+  would hijack the cloud runner. Caps, the reserved id and the re-mint guard land in PR1, before web pairing (PR5).
+- **Linux runs unconfined today.** Off macOS and outside the container the file helper has no kernel sandbox. Under WSL,
+  interop and `/mnt/c` escape a Linux sandbox. Ubuntu 23.10 and later can block bwrap.
+- **Paths are per machine.** cwd, embedded media, screenshots and the cloud's "same home" point at the wrong file after
+  a move unless media is tagged with its machine and the cloud HOME is frozen.
+- **Prompt cache.** Online state or verbose grants for N machines in the prompt would break the cache on every sleep
+  or wake; per-turn size is the main cost driver.
+- **Prediction drift.** `machineOf()` and `choose()` must agree, or late approvals re-ask or run on the wrong machine.
+- **Relay.** A machine that just slept looks alive for up to 70 s. Switching accounts loses the cache. A login copied
+  between machines rotates the refresh token and signs the other out: log in separately on each.
+- **Workspace divergence.** Offline edits on two machines would commit conflict markers into USER.md and skills, which
+  go straight into the prompt. macOS is case-insensitive and Linux is not.
+- **Stale state after removal.** Hellos, skills, pins, preferences, jobs and approvals naming a removed machine must be
+  cleaned up on revoke.
+- **Duplicate identities.** The `mac` default in the runner, `install.sh` and `pt`, or a dotfile-synced
+  `~/.config/pi-term`, makes two machines evict each other in a loop.
+- **Availability.** systemd user units stop at logout without linger and WSL stops when idle, so those machines will
+  often look asleep.
+- **Push presence.** A dead or hibernated socket counts as viewing today; presence must use heartbeat freshness.
+- **Version skew.** The Worker deploys on merge; runners update by hand and `hello.version` is never checked. Protocol
+  changes stay additive until a minimum-version check exists.

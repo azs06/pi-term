@@ -1,8 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { type Dirent, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, join, relative, sep } from "node:path";
-import { type FromRunner, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, RECOVERED_NOTES } from "../src/runner/protocol.ts";
+import { homedir, hostname } from "node:os";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { type FromRunner, INSTRUCTIONS_FILE, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, RECOVERED_NOTES, SKILLS_DIR } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
 import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, NESTED_REPO, POINTERS, repoAt, SKIPPED_DIRS, type Scan, scanNotes } from "./media.ts";
 
@@ -130,7 +130,9 @@ type Git = (args: string[], options?: { codes?: number[]; cwd?: string; env?: Re
 
 /**
  * Keeps the notes folder in step with the notes repo (an Artifacts repo every machine syncs through): commits local
- * changes as the user, merges the remote (never forcing; a conflict leaves markers and is reported), and pushes.
+ * changes as the user, merges the remote (never forcing; a conflict leaves markers and is reported), and pushes. The
+ * standing instructions and the skills go into the agent's prompt as they are, so a conflict there leaves no markers:
+ * the remote side is kept, and this machine's side is written beside it as `USER (conflict from <machine>).md`.
  *
  * The git directory lives in the runner's own protected state folder, not in the notes folder: the agent can write
  * the notes folder, and a hook or config it planted in `.git` would run with the runner's rights. Credentials stay in
@@ -182,6 +184,8 @@ export class NotesSync {
 	private readonly files: Pick<MediaFiles, "copy" | "write"> | undefined;
 	/** The only folder a keep may write into (a new folder in it each time): ~/cloud/recovered-notes, canonical. */
 	private readonly keepRoot: string;
+	/** This machine's name, as conflict copies show it. */
+	private readonly machine: string;
 
 	constructor(
 		dir: string,
@@ -192,6 +196,7 @@ export class NotesSync {
 		media?: MediaSync,
 		files?: Pick<MediaFiles, "copy" | "write">,
 		keepRoot = join(homedir(), RECOVERED_NOTES),
+		machine: string = hostname(),
 	) {
 		this.dir = dir;
 		this.gitDir = gitDir;
@@ -202,6 +207,7 @@ export class NotesSync {
 		this.files = files;
 		// Its parent canonical (a link in the home path must not refuse every keep); the folder itself is checked at each keep.
 		this.keepRoot = join(canonical(dirname(keepRoot)), basename(keepRoot));
+		this.machine = machine;
 	}
 
 	/** While connected, also pull now and then. */
@@ -453,13 +459,18 @@ export class NotesSync {
 			const remoteHead = (await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], { codes: [1] })).trim();
 			const localHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 			let conflicts: string[] = [];
+			let copies: { path: string; copy: string }[] = [];
 			if (remoteHead && remoteHead !== localHead && !(localHead && (await this.isAncestor(git, remoteHead, localHead)))) {
 				let target = remoteHead;
 				if (localHead && !(await this.isAncestor(git, localHead, remoteHead))) {
-					// Merged without touching the folder; conflicting notes get both sides between markers, for the user.
+					// Merged without touching the folder; conflicting notes get both sides between markers, for the user (but
+					// instructions and skills, which keepRemote settles without markers).
 					const out = await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", localHead, remoteHead], { codes: [1] });
-					const [tree, ...conflicted] = out.split("\n").filter(Boolean);
-					conflicts = [...new Set(conflicted)];
+					const [merged, ...conflicted] = out.split("\n").filter(Boolean);
+					const resolved = await this.keepRemote(git, merged, [...new Set(conflicted)], localHead, remoteHead);
+					copies = resolved.copies;
+					conflicts = [...new Set(conflicted)].filter((path) => !copies.some((c) => c.path === path));
+					const tree = resolved.tree;
 					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
 				holds = await this.checkout(git, localHead, target);
@@ -478,7 +489,7 @@ export class NotesSync {
 			const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 			const pushed = head !== "" && head !== remoteHead;
 			if (pushed) await git(["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
-			return report({ pushed, conflicts, ...(skipped.length > 0 && { skipped }) });
+			return report({ pushed, conflicts, ...(copies.length > 0 && { copies }), ...(skipped.length > 0 && { skipped }) });
 		} catch (error) {
 			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
 		}
@@ -820,6 +831,40 @@ export class NotesSync {
 					}
 				} else left.push(`${shown(child)} (not a plain file)`);
 			}
+		}
+	}
+
+	/**
+	 * The merged tree, and the files settled, with the remote side of each conflicted instructions or skill file in place of the markers, and
+	 * this machine's side beside it as a conflict copy (which the skills loader does not read: only `SKILL.md` is a
+	 * skill). Only files both sides still have: a file deleted on one side merges without markers.
+	 */
+	private async keepRemote(git: Git, tree: string, conflicts: string[], local: string, remote: string): Promise<{ tree: string; copies: { path: string; copy: string }[] }> {
+		const prompted = conflicts.filter((path) => (path === INSTRUCTIONS_FILE || path.startsWith(`${SKILLS_DIR}/`)) && !basename(path).includes(" (conflict from "));
+		const copies: { path: string; copy: string }[] = [];
+		if (prompted.length === 0) return { tree, copies };
+		const blob = async (commit: string, path: string) => {
+			const [entry] = (await git(["ls-tree", "-z", commit, "--", path])).split("\0");
+			const match = entry?.match(/^(\d+) blob ([0-9a-f]+)\t(.*)$/s);
+			return match && match[3] === path ? { mode: match[1], sha: match[2] } : undefined;
+		};
+		// A scratch index, so the git dir's own index (the last checkout) is not disturbed.
+		const index = join(this.gitDir, "pi-term-merge-index");
+		try {
+			await git(["read-tree", tree], { env: { GIT_INDEX_FILE: index } });
+			for (const path of prompted) {
+				const [ours, theirs] = [await blob(local, path), await blob(remote, path)];
+				if (ours === undefined || theirs === undefined) continue;
+				let copy = conflictCopyFrom(path, this.machine);
+				for (let n = 2; await blob(tree, copy); n++) copy = conflictCopyFrom(path, `${this.machine} ${n}`);
+				await git(["update-index", "--add", "--cacheinfo", `${theirs.mode},${theirs.sha},${path}`], { env: { GIT_INDEX_FILE: index } });
+				await git(["update-index", "--add", "--cacheinfo", `${ours.mode},${ours.sha},${copy}`], { env: { GIT_INDEX_FILE: index } });
+				this.log(`workspace sync: ${path} conflicted; kept the other machine's version, this one's is in ${copy}`);
+				copies.push({ path, copy });
+			}
+			return { tree: (await git(["write-tree"], { env: { GIT_INDEX_FILE: index } })).trim(), copies };
+		} finally {
+			rmSync(index, { force: true });
 		}
 	}
 
@@ -1278,6 +1323,14 @@ export function commitMessage(nameStatus: string): string {
 		return `${verb} ${basename(path)}`;
 	}
 	return `Update ${changes.length} files`;
+}
+
+/** Where this machine's side of a conflicted prompt file is kept: `pi-term/USER (conflict from studio).md`. */
+export function conflictCopyFrom(path: string, machine: string): string {
+	const name = basename(path);
+	const ext = extname(name);
+	const label = machine.replace(/[/\\\0-\x1f]/g, "-");
+	return `${path.slice(0, path.length - name.length)}${name.slice(0, name.length - ext.length)} (conflict from ${label})${ext}`;
 }
 
 function redact(text: string, token: string): string {
