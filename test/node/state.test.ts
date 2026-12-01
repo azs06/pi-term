@@ -223,3 +223,16 @@ it("keeps a compacted chat's head marker in front of the history read, across a 
 	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([900, 40, 45, 50, 51, 52]);
 	expect(state.earlier).toBe(false);
 });
+
+it("drops the history held when a snapshot no longer joins onto it, so no gap shows", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number) => ({ id, conversationId: 1, kind: "pi.user", model: [] });
+	const frame = (ids: number[]) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map(entry), agent: {} }, truncated: 40 });
+	const state = reduce(emptyState(), frame([50, 51]));
+	readEarlier(state, 1, { entries: [entry(40)], more: true });
+	// Back after a long while: the snapshot starts at 90; 52–89 aren't held, so 40–51 go, and the server has the rest.
+	reduce(state, frame([90, 91]));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([90, 91]);
+	expect(state.earlier).toBe(true);
+});

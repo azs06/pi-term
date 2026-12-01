@@ -229,7 +229,9 @@ export function reduce(state, message) {
 		// Older entries read since (readEarlier) stay: the snapshot, sent again on every reconnect, has only its newest.
 		const first = s.entries[0]?.id;
 		// A compacted chat's head marker (state.js readEarlier) is older in place though newer by id.
-		const older = message.truncated > 0 && first !== undefined ? state.entries.filter((e) => e.conversationId === message.conversationId && (e.id < first || e.head !== undefined) && !s.entries.some((n) => n.id === e.id)) : [];
+		// Only when what is held joins onto the snapshot (holds its first entry): else they would show with a gap between.
+		const joins = first !== undefined && state.entries.some((e) => e.conversationId === message.conversationId && e.id === first);
+		const older = message.truncated > 0 && joins ? state.entries.filter((e) => e.conversationId === message.conversationId && (e.id < first || e.head !== undefined) && !s.entries.some((n) => n.id === e.id)) : [];
 		next.entries = [...older, ...s.entries];
 		// Whether the server holds entries before the oldest here (the snapshot left them out, and none read reach the start).
 		next.earlier = message.truncated > 0 && !(older.length > 0 && state.historyFrom === message.conversationId);
