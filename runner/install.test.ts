@@ -1,5 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -323,4 +325,69 @@ describe("install.sh's screenshot browser", () => {
 		expect(choice()).toBe("yes");
 		expect(existsSync(join(browser(), "current/chrome-headless-shell"))).toBe(true);
 	}, 30_000);
+});
+
+describe("install.sh --pair", () => {
+	/** A stand-in for the Worker's pairing routes: a claim, "pending" once, then a credential. */
+	async function pairingWorker() {
+		let polls = 0;
+		const server = createServer((request, response) => {
+			request.resume();
+			request.on("end", () => {
+				const body = request.url?.startsWith("/runner/pair/poll")
+					? ++polls < 2
+						? { status: "pending" }
+						: { status: "approved", runnerId: "studio", name: "Studio", preset: "personal", token: "ptr_studio" }
+					: { code: "ABCD-2345", secret: "ptp_s", expiresAt: Date.now() + 600_000, interval: 0.01, approveAt: "https://pi.example/#settings" };
+				response.writeHead(200, { "content-type": "application/json" });
+				response.end(JSON.stringify(body));
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+		return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+	}
+
+	/** install.sh run asynchronously, so the stand-in Worker in this process can answer it. */
+	const installAsync = (args: string[], extra: NodeJS.ProcessEnv) =>
+		new Promise<{ code: number | null; output: string }>((resolve) => {
+			const child = spawn("bash", [INSTALL, ...args], { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+			let output = "";
+			child.stdout.on("data", (chunk) => (output += chunk));
+			child.stderr.on("data", (chunk) => (output += chunk));
+			child.on("close", (code) => resolve({ code, output }));
+		});
+	const plist = () => readFileSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist"), "utf8");
+
+	it("pairs first, then installs the runner as the paired machine, with no mac in sight", async () => {
+		rmSync(join(home, ".config/pi-term/runner-token"));
+		const worker = await pairingWorker();
+		try {
+			const ran = await installAsync(["--pair", "--no-browser"], { PI_TERM_URL: worker.url });
+			expect(ran.code, ran.output).toBe(0);
+			expect(ran.output).toContain("Pairing code:  ABCD-2345");
+			expect(ran.output).toContain("installed com.pi-term.runner");
+			expect(readFileSync(join(home, ".config/pi-term/runner-token"), "utf8")).toBe("ptr_studio\n");
+			expect(plist()).toContain("<key>PI_TERM_RUNNER</key><string>studio</string>");
+			expect(plist()).toContain(`<key>PI_TERM_URL</key><string>${worker.url}</string>`);
+		} finally {
+			worker.server.close();
+		}
+		// A later re-run, with no PI_TERM_URL, keeps the machine and the Worker runner.json names.
+		expect(install(["--no-browser"]).code).toBe(0);
+		expect(plist()).toContain("<key>PI_TERM_RUNNER</key><string>studio</string>");
+		expect(plist()).toContain(`<key>PI_TERM_URL</key><string>${worker.url}</string>`);
+	}, 40_000);
+
+	it("refuses to pair over a credential that is there, and installs nothing; without --pair a Mac's token is mac as before", async () => {
+		const ran = await installAsync(["--pair", "--no-browser"], { PI_TERM_URL: "http://127.0.0.1:9" });
+		expect(ran.code).toBe(1);
+		expect(ran.output).toContain("is there already");
+		expect(existsSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist"))).toBe(false);
+		expect(install(["--no-browser"]).code).toBe(0);
+		expect(plist()).toContain("<key>PI_TERM_RUNNER</key><string>mac</string>");
+		expect(plist()).toContain("<key>PI_TERM_URL</key><string>https://pi.soikat.dev</string>");
+		// With no credential, it says how to pair.
+		rmSync(join(home, ".config/pi-term/runner-token"));
+		expect(install(["--no-browser"]).output).toContain("--pair");
+	}, 40_000);
 });

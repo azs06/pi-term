@@ -10,6 +10,9 @@
  *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, last seen;
  *                          `machines primary <machine>` makes one the primary, `machines move <machine> [--yes]` moves
  *                          the chat (--chat picks which) as the app's machine sheet does, asking first where it would
+ *   pt pair <code>         approve a machine's pairing code (from `./runner/install.sh --pair` on it), as Settings → Add
+ *                          machine does: --personal or --restricted (one is required), --name <name>, --id <id>,
+ *                          --replace to re-pair a machine already paired, --yes to approve without asking
  *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac);
  *                          --replace to re-pair a machine that is connected, --restricted for tools only
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
@@ -24,7 +27,7 @@
  * ~/.config/pi-term/token (before Access is set up).
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -33,6 +36,7 @@ import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, sever
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
+import { type ClaimSeen, claimLines, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
@@ -464,6 +468,34 @@ async function main(): Promise<void> {
 		for (const line of await machinesOf(id, parsed.kind === "move" ? { machine: parsed.machine, yes: parsed.yes } : undefined, again)) console.log(line);
 		return;
 	}
+	if (command === "pair") {
+		const parsed = parsePair(args);
+		// JSON, as the approval routes take nothing else (src/runner/pairing.ts crossSiteRefusal).
+		const post = <T>(path: string, body: unknown) => asked<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+		const claim = await post<ClaimSeen>("/pairing/check", { code: parsed.code });
+		for (const line of claimLines(claim)) console.log(line);
+		if (claim.approved) throw new Error("this code was approved already");
+		const name = parsed.name ?? claim.host;
+		if (!name) throw new Error("the machine gave no name: pass --name <name>");
+		if (!parsed.yes) {
+			if (!process.stdin.isTTY) throw new Error("not approved: pass --yes to approve without a terminal to ask in");
+			const rl = createInterface({ input: process.stdin, output: process.stdout });
+			const answer = await new Promise<string>((resolve) => rl.question(`Approve it as ${name}, ${parsed.preset === "personal" ? "Personal (every power)" : "Restricted (tools only)"}? [y/N] `, resolve));
+			rl.close();
+			if (!/^y(es)?$/i.test(answer.trim())) throw new Error("not approved");
+		}
+		const approved = await post<{ runnerId: string; name: string; replaces: boolean }>("/pairing/approve", {
+			code: parsed.code,
+			name,
+			preset: parsed.preset,
+			...(parsed.runnerId !== undefined && { runnerId: parsed.runnerId }),
+			...(parsed.replace && { replace: true }),
+		}).catch((error: Error) => {
+			throw /replace it$/.test(error.message) ? new Error(`${error.message}: pass --replace, or --name for another name`) : error;
+		});
+		console.log(`approved ${approved.name} ("${approved.runnerId}", ${parsed.preset === "personal" ? "Personal" : "Restricted"})${approved.replaces ? ", replacing the credential it had" : ""}; it connects once it collects its credential, within a few seconds`);
+		return;
+	}
 	if (command === "runner-token") {
 		const flags = new Set(args.filter((arg) => arg.startsWith("--")));
 		const unknown = [...flags].filter((flag) => flag !== "--replace" && flag !== "--restricted");
@@ -487,6 +519,19 @@ async function main(): Promise<void> {
 		const path = join(stateDir, "runner-token");
 		writeFileSync(path, `${token}\n`, { mode: 0o600 });
 		chmodSync(path, 0o600);
+		// A machine paired through the web names itself in runner.json, which the runner reads before its default: the
+		// new credential's id goes there too, or the runner would present it as the machine it was.
+		const pairedPath = join(stateDir, "runner.json");
+		if (existsSync(pairedPath)) {
+			const before = (() => {
+				try {
+					return JSON.parse(readFileSync(pairedPath, "utf8")) as Record<string, unknown>;
+				} catch {
+					return {};
+				}
+			})();
+			writeFileSync(pairedPath, `${JSON.stringify({ ...before, id: runnerId, ...(before.id !== runnerId && { name: undefined }) }, null, 2)}\n`, { mode: 0o600 });
+		}
 		console.log(`minted a ${restricted ? "restricted " : ""}credential for runner "${runnerId}" and saved it to ${path}`);
 		console.log("restart the runner to use it: launchctl kickstart -k gui/$(id -u)/com.pi-term.runner");
 		return;
@@ -496,7 +541,7 @@ async function main(): Promise<void> {
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}
-	throw new Error(`unknown command "${command}" (attach, send, status, machines, runner-token, revoke-runner)`);
+	throw new Error(`unknown command "${command}" (attach, send, status, machines, pair, runner-token, revoke-runner)`);
 }
 
 main().catch((error) => {

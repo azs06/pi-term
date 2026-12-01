@@ -2,15 +2,18 @@
 /**
  * pi-term runner: keeps an outbound WebSocket to the AgentDO and executes its tool calls on this machine.
  *
- *   PI_TERM_URL     Worker URL (default https://pi.soikat.dev)
- *   PI_TERM_RUNNER  runner id (default "mac")
- *   PI_TERM_AGENT   agent name (default "root")
+ *   node runner/main.ts           run (as launchd does); `--pair` pairs this machine first (runner/pair.ts)
+ *
+ *   PI_TERM_URL     Worker URL (default: runner.json's, else https://pi.soikat.dev)
+ *   PI_TERM_RUNNER  runner id (default: runner.json's, else "mac" for a credential paired before runner.json existed)
+ *   PI_TERM_AGENT   agent name (default: runner.json's, else "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai,openai-codex,zai"; "" for none)
  *   PI_TERM_HOSTNAME  the name the agent sees for this machine (default: the hostname)
  *   PI_TERM_NOTES   the workspace folder kept in sync with the other machines (default ~/workspace)
- *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token`, `access.jsonc` (the folders the
- *                   agent may use; everything else is denied), and the single-instance lock
- *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (mint one with `pt runner-token`)
+ *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token`, `runner.json` (this machine's id
+ *                   and name, once paired through the web), `access.jsonc` (the folders the agent may use; everything
+ *                   else is denied), and the single-instance lock
+ *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (from `--pair`, or `pt runner-token`)
  */
 import { execFileSync } from "node:child_process";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
@@ -28,6 +31,7 @@ import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RelayWatch } from "./relay.ts";
+import { DEFAULT_URL, identity, pair } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
 
@@ -42,12 +46,35 @@ const BACKOFF_MAX_MS = 30_000;
 /** Another live process holds this runner id (close code 4000): wait long, or the two would evict each other forever. */
 const REPLACED_RETRY_MS = 5 * 60_000;
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
-const runnerId = process.env.PI_TERM_RUNNER ?? "mac";
-const agent = process.env.PI_TERM_AGENT ?? "root";
-const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
-const token = (process.env.PI_TERM_RUNNER_TOKEN ?? readFileSync(join(stateDir, "runner-token"), "utf8")).trim();
+// Pairing mode: get a credential through the web, then exit (install.sh --pair goes on to install the service).
+if (process.argv.includes("--pair")) {
+	try {
+		await pair({
+			url: (process.env.PI_TERM_URL ?? DEFAULT_URL).replace(/\/$/, ""),
+			agent: process.env.PI_TERM_AGENT ?? "root",
+			stateDir,
+			host: process.env.PI_TERM_HOSTNAME ?? hostname(),
+			os: osFamily(),
+			headers: accessHeaders(),
+		});
+		console.log("start the runner with `node runner/main.ts`, or install it as a service with `./runner/install.sh`");
+		process.exit(0);
+	} catch (error) {
+		console.error(`pairing failed: ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
+	}
+}
+const self = identity(process.env, stateDir);
+if ("unpaired" in self) {
+	console.error(self.unpaired);
+	process.exit(1);
+}
+if (self.warning) console.warn(self.warning);
+const { url: baseUrl, runnerId, agent, token } = self;
+/** The name the user gave this machine when pairing it, for the log. */
+const pairedName = self.name;
+const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 
 /** The Access service token, if setup-access saved one: lets the runner through Access even without a /runner bypass. */
 function accessHeaders(): Record<string, string> {
@@ -264,7 +291,7 @@ function connect(): void {
 			logAccess(summary);
 			send(hello(summary));
 		};
-		log(`connected to ${baseUrl} as "${runnerId}" (relaying ${listed.models.length} models)`);
+		log(`connected to ${baseUrl} as ${pairedName ? `${pairedName} ("${runnerId}")` : `"${runnerId}"`} (relaying ${listed.models.length} models)`);
 		heartbeat = setInterval(() => {
 			if (Date.now() - lastPong > DEAD_AFTER_MS) {
 				abandon("heartbeat lost");
@@ -294,7 +321,7 @@ function connect(): void {
 	socket.addEventListener("close", (event) => {
 		if (ended) return; // an abandoned socket closing late: its replacement is already on the way
 		if (event.code === 4003) {
-			log("this runner's credential was revoked; mint a new one with `pt runner-token` and restart");
+			log("this runner's credential was revoked; pair it again (`node runner/main.ts --pair`) or mint a new one with `pt runner-token`, and restart");
 			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal
 		}
 		const replaced = event.code === 4000;
