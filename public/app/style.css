@@ -5769,6 +5769,13 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	font: 400 13px/1.5 var(--body);
 	margin-top: 4px;
 }
+/* Where the call ran ("Ran on Work laptop"), under its output: quiet, as the notes are. */
+.tool-ran-on {
+	display: block;
+	font: 400 12px/1.4 var(--body);
+	color: var(--muted);
+	margin-top: 4px;
+}
 
 /* An agent's question to Main's memory (Main.dc.html): a quiet bordered line, its answer under it when opened. */
 .ask-card {

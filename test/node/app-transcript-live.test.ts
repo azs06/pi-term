@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentState, holdsChat } from "../../public/app/state.js";
 import type { Approval } from "../../public/app/store/types.ts";
-import { agentRunState, emptyTitle, faceExpression, failureReason, groupLabel, mainRun, mainWaiting, notesToggle, openCard, outputParts, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, traceSummary, turnTraces, waitingOnYou } from "../../public/app/ui/transcript/live.ts";
+import { agentRunState, emptyTitle, faceExpression, failureReason, groupLabel, mainRun, mainWaiting, notesToggle, openCard, outputParts, ranOnLabel, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, TOOL_STATE_WORDS, toolState, traceSummary, turnTraces, waitingOnYou, withoutRanOn } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -51,6 +51,18 @@ it("shows a failed call's own output opened, its notes to the model only behind 
 	expect(all).toEqual(parts);
 	expect(all.some((part) => part.kind === "note")).toBe(true);
 	expect(JSON.stringify(all)).not.toMatch(/<\/?harness>|\[(error|warn|info)\]/);
+});
+
+it("labels where a call ran from pi-term's note, by the machine's name with several, and lists the rest as notes", () => {
+	const block = (where: string) => `ok\n<harness>\n[warn] This chat's tools now run elsewhere.\n[info] Ran on ${where}.\n</harness>`;
+	expect(ranOnLabel(outputParts(block('the user\'s machine "Work laptop"')))).toBe("Ran on Work laptop");
+	expect(ranOnLabel(outputParts(block("the user's computer")))).toBe("Ran on your computer");
+	expect(ranOnLabel(outputParts(block("the cloud machine")))).toBe("Ran on the cloud machine");
+	expect(ranOnLabel(outputParts("ok"))).toBeUndefined();
+	expect(withoutRanOn(outputParts(block("the cloud machine"))!)).toEqual([
+		{ kind: "text", text: "ok" },
+		{ kind: "note", level: "warn", text: "This chat's tools now run elsewhere." },
+	]);
 });
 
 it("offers Show notes only on a failed call with notes, and Hide notes once they show", () => {
