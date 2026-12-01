@@ -2,7 +2,7 @@
 
 /** One of GET /gallery's items, newest first: an app (a page if it has no script or worker), or a shared file. */
 export type GalleryItem =
-	| { kind: "app" | "page"; name: string; version: number; url: string; publicUrl: string | null; publicVersion?: number | null; updatedAt: number }
+	| { kind: "app" | "page"; demo?: boolean; name: string; version: number; url: string; publicUrl: string | null; publicVersion?: number | null; updatedAt: number }
 	| { kind: "file"; id: string; name: string; url: string; publicUrl: string | null; contentType: string; size: number; updatedAt: number };
 
 const KIND_NAMES: Record<GalleryItem["kind"], string> = { app: "App", page: "Page", file: "File" };
@@ -23,7 +23,7 @@ export function galleryCount(items: readonly GalleryItem[]): string {
 
 /** The card's line under its name: what it is and when it last changed ("App · 2h ago"). */
 export function artifactMeta(item: GalleryItem, now = Date.now()): string {
-	return `${KIND_NAMES[item.kind]} · ${sinceText(item.updatedAt, now)}`;
+	return `${item.kind !== "file" && item.demo ? "Demo" : KIND_NAMES[item.kind]} · ${sinceText(item.updatedAt, now)}`;
 }
 
 /**

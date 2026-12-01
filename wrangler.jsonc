@@ -43,6 +43,9 @@
 		"JOBS_DAILY_CAP_USD": "0.25",
 		// The apps host (apps/, README "Apps"): set, the agent gets the `app` tool.
 		"APPS_URL": "https://pi-artifacts.soikat.dev",
+		// The demos host (the same Worker as apps, apps/demos.wrangler.jsonc), on an origin of its own: a demo's scripts
+		// (a site the agent built, src/apps/demo.ts) never run beside the private apps. Set, the app tool has `demo`.
+		"DEMOS_URL": "https://pi-term-demos.atik-aiub.workers.dev",
 		// Where both lived before (comma-separated): links in older messages are drawn with the current addresses.
 		"FORMER_PUBLIC_URLS": "https://pi-term.atik-aiub.workers.dev",
 		"FORMER_APPS_URLS": "https://pi-term-apps.atik-aiub.workers.dev",

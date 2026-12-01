@@ -12,8 +12,13 @@ import { cleanTitle, compactionThreshold } from "../src/conversations/watchers.t
 
 // Threads, server side (docs/threads.md): the index, the routes, and what a thread's runs' ends do.
 
-/** "small": a window that holds a thread's tools and prompt with "hi" below the compaction threshold, and not a long note too. */
-const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }, { id: "small", contextWindow: 18_000 }], tokensPerSecond: 200 });
+/**
+ * "small": a window that holds a thread's tools and prompt with "hi" below the compaction threshold (70% of it; the faux
+ * provider counts a first request twice, as input and cache write: ~12.8k), and not a long note too (its ~6k tokens, also
+ * counted twice). At 18k with a ~3k note the two requests were nearly the same size, and ~100 tokens more of tools'
+ * descriptions compacted after "hi".
+ */
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }, { id: "small", contextWindow: 20_000 }], tokensPerSecond: 200 });
 /** The job model, which names chats; its own provider, so its answers never mix with the chat's. */
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
 
@@ -210,7 +215,7 @@ describe("a thread's runs", () => {
 		faux.setResponses([answer("Hello."), answer("Noted."), answer("## Goal\nRead a long note.")]);
 		titler.setResponses([fauxAssistantMessage("Long note"), fauxAssistantMessage("Long note")]);
 		// The whole chat is far below pi-durable's 20k kept word for word, which would leave nothing to summarize.
-		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(600)}`]) {
+		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1200)}`]) {
 			const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
 			await call(stub, `/wait?submission=${body.submissionId}`);
 			await settle(stub);
@@ -355,7 +360,7 @@ describe("a thread's run ends, raced", () => {
 		await inside(stub, (instance) => {
 			instance.threads.compactIfLong = () => new Promise(() => {});
 		});
-		const note = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: `Here is a long note: ${"words to keep in mind ".repeat(600)}` });
+		const note = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: `Here is a long note: ${"words to keep in mind ".repeat(1200)}` });
 		await call(stub, `/wait?submission=${note.body.submissionId}`);
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		const before = await row(stub, thread.id);
@@ -382,7 +387,7 @@ describe("a thread's run ends, raced", () => {
 		await inside(stub, (instance) => {
 			instance.threads.compactIfLong = async () => {};
 		});
-		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(600)}`]) {
+		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1200)}`]) {
 			const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
 			await call(stub, `/wait?submission=${body.submissionId}`);
 			await settle(stub);
@@ -491,7 +496,7 @@ describe("a thread's run ends, across restarts and old builds", () => {
 			},
 		];
 		try {
-			for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(600)}`]) {
+			for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1200)}`]) {
 				const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
 				await call(stub, `/wait?submission=${body.submissionId}`);
 				if (text === "hi") await settle(stub);

@@ -43,6 +43,7 @@ import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts
 import { type DeployStatus, deployStatus, type Running } from "./deploy/status.ts";
 import { type BranchPreview, branchPreview, dropPublished, forgetPublished, MAX_SHOWN, type PublishedRecord, previewPending, publishedRecords, recordPublished, sameIncarnation } from "./published.ts";
 import { currentApp, PUBLIC_PREFIX, publicApp } from "./apps/store.ts";
+import { type DemoMachine, publishDemo } from "./apps/demo.ts";
 import type { GalleryItem } from "./gallery.ts";
 
 /** A coding session's branch preview is asked of GitHub again after this long (GET /published); sooner while a build runs. */
@@ -1437,6 +1438,8 @@ export class AgentDO extends DurableObject<Env> {
 							chatOf,
 							(id) => this.jobs.ofConversation(id) !== undefined,
 							(conversationId, name) => this.recordPublished(conversationId as unknown as number, "app", name),
+							// A demo's files come up through the file uploads (src/files/shares.ts), and it is served by the demos host.
+							this.shares === undefined || !env.DEMOS_URL ? undefined : { url: env.DEMOS_URL, publish: (machine, name, folder, context) => publishDemo(env.FILES!, this.shares!, machine as DemoMachine, name, folder, context) },
 						)
 					: undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
@@ -1515,7 +1518,7 @@ export class AgentDO extends DurableObject<Env> {
 				push: (_from, conversationId) => this.pushWanted(conversationId),
 			});
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
-			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS), Date.now, chatOf);
+			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS, env.DEMOS_URL), Date.now, chatOf);
 			// The open project (the main chat's), or a coding session's project (docs/coding-sessions.md §4).
 			const projectTools = projectsExtension({
 				projects: () => this.projects,
@@ -1662,7 +1665,7 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				plugins: loadable(pluginList, reserved),
 				fetch: pluginFetch ?? ((input, init) => fetch(input, init)),
-				own: ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS),
+				own: ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS, env.DEMOS_URL),
 				writes: approvals !== undefined,
 				chatOf,
 				agentOf: (conversationId) => this.agentCaps?.agentFor(Number(conversationId)),
@@ -2027,7 +2030,7 @@ export class AgentDO extends DurableObject<Env> {
 				extract: async ({ id, extract, hosts }) =>
 					loader === undefined
 						? { ok: false, error: "Dynamic Workers (the LOADER binding) are not set up", logs: [] }
-						: runExtract(loader, extract, hosts, tickerFetch ?? ((input, init) => fetch(input, init)), { tickerId: id, own: ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS) }),
+						: runExtract(loader, extract, hosts, tickerFetch ?? ((input, init) => fetch(input, init)), { tickerId: id, own: ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS, env.DEMOS_URL) }),
 				alarmBy: (at) => this.alarmBy(at),
 				changed: () => this.clients.broadcastTickers(),
 				// A thread's ticker pushes open the thread, and only by push: Telegram is the main chat's.
@@ -4942,6 +4945,7 @@ export class AgentDO extends DurableObject<Env> {
 		const gone: PublishedRecord[] = [];
 		if (bucket !== undefined) {
 			const appsBase = this.env.APPS_URL?.replace(/\/$/, "");
+			const demosBase = this.env.DEMOS_URL?.replace(/\/$/, "") ?? appsBase;
 			const base = this.env.PUBLIC_URL?.replace(/\/$/, "");
 			const found = await Promise.all(
 				records.map(async (record): Promise<GalleryItem | undefined> => {
@@ -4950,7 +4954,8 @@ export class AgentDO extends DurableObject<Env> {
 						const app = await currentApp(bucket, record.key);
 						if (app === undefined || !sameIncarnation(record, app)) return void gone.push(record);
 						const shared = await publicApp(bucket, app.name);
-						return { kind: "app", name: app.name, version: app.version, url: `${appsBase}/${app.name}/`, publicUrl: shared === undefined ? null : `${appsBase}/${PUBLIC_PREFIX}/${app.name}/`, publicVersion: shared?.version ?? null, updatedAt: app.updatedAt };
+						const host = app.demo ? demosBase : appsBase;
+						return { kind: "app", ...(app.demo ? { demo: true as const } : {}), name: app.name, version: app.version, url: `${host}/${app.name}/`, publicUrl: shared === undefined ? null : `${host}/${PUBLIC_PREFIX}/${app.name}/`, publicVersion: shared?.version ?? null, updatedAt: app.updatedAt };
 					}
 					if (base === undefined) return undefined;
 					const [object] = (await bucket.list({ prefix: `files/${record.key}/`, include: ["httpMetadata", "customMetadata"] })).objects;

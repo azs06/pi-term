@@ -20,7 +20,7 @@ export function liveCount(data: Published | undefined): number {
 export function publishedMeta(item: GalleryItem): string {
 	if (item.kind === "file") return item.publicUrl ? "Shared file · public link" : "Shared file · only you";
 	const behind = item.publicUrl && typeof item.publicVersion === "number" && item.publicVersion < item.version ? ` (v${item.publicVersion})` : "";
-	return `${item.kind === "page" ? "Page" : "App"} · v${item.version} · ${item.publicUrl ? `public${behind}` : "only you"}`;
+	return `${item.demo ? "Demo" : item.kind === "page" ? "Page" : "App"} · v${item.version} · ${item.publicUrl ? `public${behind}` : "only you"}`;
 }
 
 /** The preview's line: Cloudflare's, its build's state, and that anyone with the link can open it (PiTerm can't stop it). */

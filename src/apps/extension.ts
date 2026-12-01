@@ -1,7 +1,8 @@
+import type { Context } from "@earendil-works/chord";
 import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type ChatOf, mainChatOnly } from "../conversations/deliver.ts";
-import { createPreview, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
+import { createPreview, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
 
 /**
  * The agent's side of hosted apps: publish (a new version goes live), list, delete, preview (a 30-minute link the
@@ -10,16 +11,20 @@ import { createPreview, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_
  * the user asked for, kept like a file), never in a helper's or job's run.
  */
 
-const actions = (canShare: boolean) =>
-	canShare
-		? Type.Union([Type.Literal("publish"), Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview"), Type.Literal("share"), Type.Literal("unshare")], {
-				description: "publish an app (new version), list apps, delete one, preview it (a link to look at it), share (make a version public, after the user approves) or unshare it",
+const actions = (canShare: boolean, canDemo: boolean) => {
+	const demo = canDemo ? [Type.Literal("demo")] : [];
+	const demoWords = canDemo ? ", demo (host a built site's folder from the machine)" : "";
+	return canShare
+		? Type.Union([Type.Literal("publish"), ...demo, Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview"), Type.Literal("share"), Type.Literal("unshare")], {
+				description: `publish an app (new version)${demoWords}, list apps, delete one (an app or a demo: takes it down), preview it (a link to look at it), share (make a version public, after the user approves) or unshare it`,
 			})
-		: Type.Union([Type.Literal("publish"), Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview")], { description: "publish an app (new version), list apps, delete one, or preview it (a link to look at it)" });
+		: Type.Union([Type.Literal("publish"), ...demo, Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview")], { description: `publish an app (new version)${demoWords}, list apps, delete one (an app or a demo: takes it down), or preview it (a link to look at it)` });
+};
 
-const parameters = (canShare: boolean) =>
+const parameters = (canShare: boolean, canDemo: boolean) =>
 	Type.Object({
-		action: actions(canShare),
+		action: actions(canShare, canDemo),
+		...(canDemo && { folder: Type.Optional(Type.String({ description: "demo: the build's output folder on the machine (absolute, ~/..., or relative to the working folder), e.g. build/ or dist/ after a static build" })) }),
 		name: Type.Optional(Type.String({ description: "the app's name, lower-case letters, digits, dashes (its URL path)" })),
 		...(canShare && { version: Type.Optional(Type.Number({ description: "share: the version to make public, the current one (from publish or list)" })) }),
 		files: Type.Optional(
@@ -29,6 +34,9 @@ const parameters = (canShare: boolean) =>
 		),
 	});
 
+/** Publish a folder on the run's machine (`machine`: the tool's environment) as a demo. */
+export type PublishDemo = (machine: unknown, name: string, folder: string, context: Context) => Promise<{ version: number; files: readonly string[]; bytes: number }>;
+
 function text(value: string, isError = false) {
 	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
@@ -37,8 +45,9 @@ function text(value: string, isError = false) {
  * `canShare`: only when outward actions wait for the user's approval, since a public link is open to anyone.
  * `canLook`: the browser tool is there, so a preview can be opened and screenshotted.
  * `isJob`: whether a conversation is a scheduled job's run, which may use the tool but never share or unshare.
- * `published`: told of each app published, and the chat it was published in (src/published.ts: the app's strip of what
- * a chat put online).
+ * `published`: told of each app or demo published, and the chat it was published in (src/published.ts: the app's strip
+ * of what a chat put online). `demo`: hosts a built site's folder from the run's machine (src/apps/demo.ts), served at
+ * `demo.url`, the demos host, an origin apart from the apps'.
  */
 export function appsExtension(
 	bucket: R2Bucket,
@@ -48,57 +57,77 @@ export function appsExtension(
 	chatOf: ChatOf = mainChatOnly,
 	isJob: (conversationId: ConversationId) => boolean = () => false,
 	published: (conversationId: ConversationId, name: string) => void = () => {},
+	demo?: { readonly url: string; readonly publish: PublishDemo },
 ) {
 	const base = appsUrl.replace(/\/$/, "");
+	const demosBase = demo?.url.replace(/\/$/, "") ?? base;
+	/** Where an app is served: a demo on the demos host, its own origin (src/apps/demo.ts); any other on the apps host. */
+	const baseOf = (app: { readonly demo?: true } | undefined) => (app?.demo ? demosBase : base);
 	const minutes = PREVIEW_MS / 60_000;
 	const look = canLook
 		? ` To see what you built, preview it and open the link with the browser tool, then screenshot it; fix what looks wrong and publish again (each version needs a new preview). Do this before telling the user an app is done.`
 		: ` preview gives a ${minutes}-minute link to the current version that works without sign-in.`;
+	const demoText = demo
+		? ` demo shows the user a site you built in a repo: run its static build on the machine, then demo with name and folder (the output folder, with index.html). Use it, not a local server, tunnel or Cloudflare branch preview, which you can't take down. It is at ${demosBase}/<name>/, theirs only; delete takes it down. Not in a scheduled job.`
+		: "";
 	const app = defineTool({
 		name: "app",
 		description: `Build small web apps for the user and host them at ${base}/<name>/ (private, behind their sign-in): a tracker, a calculator, a dashboard for something you made. ${
 			canShare
 				? `When the user wants an app public, use share with its current version: they approve or deny it in the app, then it's also served without sign-in at ${base}/${PUBLIC_PREFIX}/<name>/. Never share unasked; a public link is open to anyone who has it. The public link keeps serving the version they approved, so a new publish stays private until you share it again (with their OK). unshare takes the public link down.`
 				: `Only the user can make an app public, with the button under its link in the chat; a public link (${base}/${PUBLIC_PREFIX}/<name>/) keeps serving the version they approved, so a new publish stays private until they update it there. You can't make an app public.`
-		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, api/sum, never /style.css): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}`,
-		parameters: parameters(canShare),
-		async execute(args, api) {
+		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, api/sum, never /style.css): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}${demoText}`,
+		parameters: parameters(canShare, demo !== undefined),
+		async execute(args, api, context) {
+			const action = args.action as string;
 			const job = isJob(api.conversationId);
 			if (chatOf(api.conversationId) === undefined && !job) return text("Apps are only available in the user's chats and scheduled jobs.", true);
-			if (job && (args.action === "share" || args.action === "unshare")) return text("A scheduled job can't change who can see an app: only the user can make one public or private.", true);
+			if (job && (action === "share" || action === "unshare")) return text("A scheduled job can't change who can see an app: only the user can make one public or private.", true);
 			try {
-				if (args.action === "list") {
+				if (action === "list") {
 					const apps = await listApps(bucket);
 					const shared = await Promise.all(apps.map((a) => publicApp(bucket, a.name)));
 					const line = (a: (typeof apps)[number], i: number) => {
-						const pub = shared[i] === undefined ? "private" : `public v${shared[i]!.version} at ${base}/${PUBLIC_PREFIX}/${a.name}/`;
-						return `${a.name}: v${a.version}, ${a.files.length} files${a.hasWorker ? " + worker" : ""} — ${base}/${a.name}/ (${pub})`;
+						const pub = shared[i] === undefined ? "private" : `public v${shared[i]!.version} at ${baseOf(a)}/${PUBLIC_PREFIX}/${a.name}/`;
+						return `${a.name}: ${a.demo ? "demo, " : ""}v${a.version}, ${a.files.length} files${a.hasWorker ? " + worker" : ""} — ${baseOf(a)}/${a.name}/ (${pub})`;
 					};
 					return text(apps.length ? apps.map(line).join("\n") : "No apps yet.");
 				}
-				if (!args.name) return text(`${args.action} needs name`, true);
-				if (args.action === "delete") return text((await deleteApp(bucket, args.name)) ? `Deleted ${args.name}.` : `There is no app ${args.name}.`);
-				if (canShare && args.action === "unshare") {
+				if (!args.name) return text(`${action} needs name`, true);
+				if (action === "delete") return text((await deleteApp(bucket, args.name)) ? `Deleted ${args.name}.` : `There is no app ${args.name}.`);
+				if (canShare && action === "unshare") {
+					const current = await currentApp(bucket, args.name);
 					await makeAppPrivate(bucket, args.name);
-					return text(`${args.name} is private again; ${base}/${PUBLIC_PREFIX}/${args.name}/ no longer works.`);
+					return text(`${args.name} is private again; ${baseOf(current)}/${PUBLIC_PREFIX}/${args.name}/ no longer works.`);
 				}
-				if (canShare && args.action === "share") {
+				if (canShare && action === "share") {
 					// The approvals hook (src/approvals/) already asked the user about this name and version before this runs.
 					const version = (args as { version?: number }).version;
 					if (version === undefined) return text("share needs version: the current one, from list", true);
 					const shared = await makeAppPublic(bucket, args.name, version);
 					if (shared === undefined) return text(`There is no app ${args.name}.`, true);
-					return text(`${args.name} v${shared.version} is public: ${base}/${PUBLIC_PREFIX}/${args.name}/ — anyone with this link can open it without signing in. Give the user this link.`);
+					return text(`${args.name} v${shared.version} is public: ${baseOf(shared)}/${PUBLIC_PREFIX}/${args.name}/ — anyone with this link can open it without signing in. Give the user this link.`);
 				}
-				if (args.action === "preview") {
+				if (action === "preview") {
 					const preview = await createPreview(bucket, args.name);
 					if (preview === undefined) return text(`There is no app ${args.name}.`, true);
 					const until = new Date(preview.expiresAt).toISOString().slice(11, 16);
 					return text(
-						`Preview of ${args.name} v${preview.app.version} until ${until} UTC: ${base}/${PREVIEW_PREFIX}/${args.name}/${preview.token}/ — for looking at it yourself (it opens without sign-in until then), not for sharing; give the user ${base}/${args.name}/.`,
+						`Preview of ${args.name} v${preview.app.version} until ${until} UTC: ${baseOf(preview.app)}/${PREVIEW_PREFIX}/${args.name}/${preview.token}/ — for looking at it yourself (it opens without sign-in until then), not for sharing; give the user ${baseOf(preview.app)}/${args.name}/.`,
 					);
 				}
-				if (args.action !== "publish") return text(`unknown action ${args.action}`, true);
+				if (demo !== undefined && action === "demo") {
+					// A job runs on the machine its schedule names, or none: reading a folder could reach a machine it wasn't given.
+					if (job) return text("A scheduled job can't publish a demo: ask in a chat.", true);
+					const folder = (args as { folder?: string }).folder;
+					if (!folder) return text("demo needs folder: the build's output folder on the machine", true);
+					if (api.env === undefined) return text("No machine is available to read the folder from.", true);
+					const made = await demo.publish(api.env, args.name, folder, context);
+					published(api.conversationId, args.name);
+					const size = made.bytes >= 1024 * 1024 ? `${(made.bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(made.bytes / 1024))} KB`;
+					return text(`Published demo ${args.name} v${made.version} (${made.files.length} files, ${size}): ${demosBase}/${args.name}/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.`);
+				}
+				if (action !== "publish") return text(`unknown action ${action}`, true);
 				const manifest = await publishApp(bucket, args.name, args.files ?? {});
 				published(api.conversationId, manifest.name);
 				return text(`Published ${manifest.name} v${manifest.version}: ${base}/${manifest.name}/ — give the user this link.`);

@@ -1,4 +1,4 @@
-import { type AppManifest, appContentType, currentApp, fileKey, listApps, PREVIEW_PREFIX, previewApp, PUBLIC_PREFIX, publicApp } from "./store.ts";
+import { type AppManifest, appContentType, currentApp, fileKeyOf, listApps, PREVIEW_PREFIX, previewApp, PUBLIC_PREFIX, publicApp } from "./store.ts";
 
 /**
  * The apps host (a separate Worker, apps/worker.ts, on its own origin behind Access): serves each app's files, and
@@ -8,7 +8,15 @@ import { type AppManifest, appContentType, currentApp, fileKey, listApps, PREVIE
  * scripts and requests to the app's own origin. An app's worker sees `/<name>/…` whichever of these it was opened at.
  */
 
-export type AppsEnv = { readonly FILES: R2Bucket; readonly LOADER?: WorkerLoader };
+/**
+ * `ROLE`: "demos" on the demos host (apps/demos.wrangler.jsonc), which serves only demos (src/apps/demo.ts): a demo is
+ * a site the agent built from code it may not have written, so its scripts run on an origin of their own, never beside
+ * the private apps, which the apps host (no ROLE) serves and a demo never is.
+ */
+export type AppsEnv = { readonly FILES: R2Bucket; readonly LOADER?: WorkerLoader; readonly ROLE?: string };
+
+/** Whether this host serves `app`: a demo only on the demos host, any other app only on the apps host. */
+const servedHere = (env: AppsEnv, app: AppManifest | undefined): AppManifest | undefined => (app !== undefined && Boolean(app.demo) === (env.ROLE === "demos") ? app : undefined);
 
 const HEADERS = {
 	"content-security-policy": "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -27,17 +35,17 @@ export async function handleApps(request: Request, env: AppsEnv): Promise<Respon
 	const url = new URL(request.url);
 	const [, name = "", ...rest] = url.pathname.split("/");
 	if (name === "") {
-		const apps = await listApps(env.FILES);
+		const apps = (await listApps(env.FILES)).filter((app) => servedHere(env, app) !== undefined);
 		const items = apps.map((a) => `<li><a href="/${a.name}/">${escape(a.name)}</a> <small>v${a.version} · ${new Date(a.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</small></li>`).join("");
 		return page(`<!doctype html><meta name="viewport" content="width=device-width"><title>PiTerm apps</title><h1>Apps</h1><ul>${items || "<li>No apps yet: ask your agent to build one.</li>"}</ul>`);
 	}
-	return serveApp(request, env, await currentApp(env.FILES, name), `/${name}/`, rest);
+	return serveApp(request, env, servedHere(env, await currentApp(env.FILES, name)), `/${name}/`, rest);
 }
 
 /** `/p/<name>/…`, open to anyone: the version the user made public, or 404 (the apps Worker calls this before sign-in). */
 export async function handlePublicApps(request: Request, env: AppsEnv): Promise<Response> {
 	const [, , name = "", ...rest] = new URL(request.url).pathname.split("/");
-	return serveApp(request, env, await publicApp(env.FILES, name), `/${PUBLIC_PREFIX}/${name}/`, rest, UNLISTED);
+	return serveApp(request, env, servedHere(env, await publicApp(env.FILES, name)), `/${PUBLIC_PREFIX}/${name}/`, rest, UNLISTED);
 }
 
 export const isPublicAppPath = (pathname: string) => pathname.startsWith(`/${PUBLIC_PREFIX}/`);
@@ -45,7 +53,7 @@ export const isPublicAppPath = (pathname: string) => pathname.startsWith(`/${PUB
 /** `/preview/<name>/<token>/…`, open to anyone with the link until it expires: the version current when it was made. */
 export async function handlePreviewApps(request: Request, env: AppsEnv, now = Date.now()): Promise<Response> {
 	const [, , name = "", token = "", ...rest] = new URL(request.url).pathname.split("/");
-	return serveApp(request, env, await previewApp(env.FILES, name, token, now), `/${PREVIEW_PREFIX}/${name}/${token}/`, rest, UNLISTED);
+	return serveApp(request, env, servedHere(env, await previewApp(env.FILES, name, token, now)), `/${PREVIEW_PREFIX}/${name}/${token}/`, rest, UNLISTED);
 }
 
 export const isPreviewAppPath = (pathname: string) => pathname.startsWith(`/${PREVIEW_PREFIX}/`);
@@ -59,12 +67,16 @@ async function serveApp(request: Request, env: AppsEnv, app: AppManifest | undef
 }
 
 async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | undefined, base: string, rest: string[]): Promise<Response> {
+	// A demo's worker asked for where no demo is now (deleted, unshared, its preview expired, or an app took the name):
+	// one that unregisters itself, so the browser's copy stops sending this base's requests anywhere.
+	if (rest.length === 1 && rest[0] === DEMO_WORKER && !app?.demo) return new Response(RETIRED_WORKER, { headers: { ...HEADERS, "content-type": "text/javascript; charset=utf-8" } });
 	if (app === undefined) return page("<h1>No such app</h1>", 404);
 	const { name } = app;
 	if (rest.length === 0) return Response.redirect(`${new URL(request.url).origin}${base}`, 302);
+	if (app.demo) return serveDemoFile(request, env, app, base, rest);
 	const path = rest.join("/") || "index.html";
 	if (app.files.includes(path) && path !== "worker.js" && request.method === "GET") {
-		const object = await env.FILES.get(fileKey(name, app.version, path));
+		const object = await env.FILES.get(fileKeyOf(app, path));
 		if (object === null) return page("<h1>Missing file</h1>", 404);
 		return new Response(object.body, { headers: { ...HEADERS, "content-type": appContentType(path) ?? "application/octet-stream" } });
 	}
@@ -73,7 +85,7 @@ async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | u
 	const worker = env.LOADER.get(`${name}@v${app.version}`, async () => {
 		const modules: Record<string, string> = {};
 		for (const file of app.files.filter((f) => /\.(m?js|json)$/.test(f))) {
-			const object = await env.FILES.get(fileKey(name, app.version, file));
+			const object = await env.FILES.get(fileKeyOf(app, file));
 			if (object !== null) modules[file] = await object.text();
 		}
 		// No bindings, no network: an app's code can only answer its own requests.
@@ -85,4 +97,215 @@ async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | u
 	const headers = new Headers(response.headers);
 	for (const [key, value] of Object.entries(HEADERS)) headers.set(key, value);
 	return new Response(response.body, { status: response.status, headers });
+}
+
+/*
+ * Demos (src/apps/demo.ts): a site built for "/", served under a base (/<name>/, /p/<name>/, a preview's). Its pages'
+ * and stylesheets' root-absolute links and asset URLs are pointed at the base as they go out, so its links and assets
+ * work without a rebuild; a URL its scripts make at run time goes through the demo's own service worker (demoWorker). It
+ * has an app's strict policy: it loads only from its own origin, and can't be framed.
+ */
+
+/** A demo's responses: an app's strict policy. */
+const DEMO_HEADERS = HEADERS;
+/** A demo path's segments decoded and joined; undefined when one doesn't decode, or decodes to a slash (an alias). */
+export function decodedPath(rest: readonly string[]): string | undefined {
+	try {
+		const parts = rest.map((part) => decodeURIComponent(part));
+		return parts.some((part) => part.includes("/") || part.includes("\\")) ? undefined : parts.join("/");
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The file a path names in a demo: itself; a folder's index.html (with or without its slash); a page's .html. A
+ * percent-encoded path is decoded first; none found is undefined.
+ */
+export function demoPath(files: ReadonlySet<string>, rest: readonly string[]): string | undefined {
+	const path = decodedPath(rest);
+	if (path === undefined) return undefined;
+	if (path === "" || path.endsWith("/")) return files.has(`${path}index.html`) ? `${path}index.html` : undefined;
+	return [path, `${path}.html`, `${path}/index.html`].find((candidate) => files.has(candidate));
+}
+
+/**
+ * Where a _redirects rule's target goes, as a full URL: only a path inside the demo, resolved against its base and
+ * checked once parsed (same origin, still under the base); anything else (another host, a sibling app by dot
+ * segments, a scheme) is undefined, and the rule is ignored.
+ */
+export function demoRedirect(origin: string, base: string, to: string): string | undefined {
+	if (!to.startsWith("/") || to.startsWith("//") || to.includes("\\")) return undefined;
+	const url = URL.parse(`${base}${to.slice(1)}`, origin);
+	if (url === null || url.origin !== origin || !url.pathname.startsWith(base)) return undefined;
+	return url.href;
+}
+
+/**
+ * Where a _redirects file sends `path`: its first rule for that path exactly (a trailing slash either way), with the
+ * rule's status (301 unless it says 302, 303, 307 or 308). Rules with splats, placeholders or conditions are skipped,
+ * and so is a rewrite (200).
+ */
+export function redirectFor(rules: string, path: string): { to: string; status: 301 | 302 | 303 | 307 | 308 } | undefined {
+	const bare = (value: string) => (value.length > 1 ? value.replace(/\/$/, "") : value);
+	for (const line of rules.split("\n")) {
+		const [from, to, code, ...more] = line.replace(/#.*/, "").trim().split(/\s+/);
+		if (!from || !to || more.length > 0 || from.includes("*") || from.includes(":") || !from.startsWith("/")) continue;
+		const status = code === undefined ? 301 : Number(code);
+		if (status !== 301 && status !== 302 && status !== 303 && status !== 307 && status !== 308) continue;
+		if (bare(from) === bare(path)) return { to, status };
+	}
+	return undefined;
+}
+
+/** A root-absolute URL (not protocol-relative) under `base`; one already under it (the base itself too) and anything else as it is. */
+export function underBase(value: string, base: string): string {
+	const bare = base.replace(/\/$/, "");
+	const already = value.startsWith(base) || value === bare || value.startsWith(`${bare}?`) || value.startsWith(`${bare}#`);
+	return value.startsWith("/") && !value.startsWith("//") && !already ? `${base}${value.slice(1)}` : value;
+}
+
+/**
+ * A srcset's URLs under `base`. Its candidates are read as the HTML standard reads them: a URL is a run without spaces
+ * (a data: URL may hold commas), its trailing commas end the candidate, else its descriptors run to the next comma.
+ */
+export function srcsetUnderBase(value: string, base: string): string {
+	const candidates: string[] = [];
+	let at = 0;
+	while (at < value.length) {
+		while (at < value.length && /[\s,]/.test(value[at]!)) at++;
+		if (at >= value.length) break;
+		let end = at;
+		while (end < value.length && !/\s/.test(value[end]!)) end++;
+		let url = value.slice(at, end);
+		at = end;
+		let descriptors = "";
+		if (url.endsWith(",")) url = url.replace(/,+$/, "");
+		else {
+			const comma = value.indexOf(",", at);
+			descriptors = value.slice(at, comma < 0 ? value.length : comma).trim();
+			at = comma < 0 ? value.length : comma + 1;
+		}
+		candidates.push(descriptors ? `${underBase(url, base)} ${descriptors}` : underBase(url, base));
+	}
+	return candidates.join(", ");
+}
+
+/** A stylesheet's root-absolute url(…) and @import under `base`. */
+export function cssUnderBase(css: string, base: string): string {
+	return css.replace(/url\(\s*(['"]?)(\/(?!\/)[^'")]*)\1\s*\)/gi, (_match, quote: string, url: string) => `url(${quote}${underBase(url, base)}${quote})`).replace(/@import\s+(['"])(\/(?!\/)[^'"]*)\1/gi, (_match, quote: string, url: string) => `@import ${quote}${underBase(url, base)}${quote}`);
+}
+
+/** SvelteKit's start script with its `base: ""` as the demo's base (without its last slash); any other script as it is. */
+export function svelteKitBase(script: string, base: string): string {
+	return script.replace(/(__sveltekit_\w+\s*=\s*\{\s*base:\s*)""/, `$1${JSON.stringify(base.replace(/\/$/, ""))}`);
+}
+
+/** A demo's service worker, at <base>DEMO_WORKER: reserved, no demo file has the name (it starts with "__pt"). */
+export const DEMO_WORKER = "__pt-demo-worker.js";
+
+/** A demo's worker where there is no demo now: it takes over, drops its registration, and leaves the pages to the network. */
+const RETIRED_WORKER = `self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.registration.unregister()));
+`;
+
+/**
+ * The service worker a demo's pages install (demoBoot), scoped to its base: a request its pages make for a root path
+ * ("/_app/…", a dynamic import, a bundler's preload, a fetch) goes to the same path under the base, so URLs the page's
+ * scripts build at run time, which no rewriting of the files can see, still reach the demo. Navigations aren't its:
+ * those are the links, rewritten in the page and on click.
+ */
+export function demoWorker(): string {
+	return `const BASE = new URL("./", self.registration.scope).pathname;
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (event) => {
+	const request = event.request;
+	const url = new URL(request.url);
+	if (url.origin !== location.origin || url.pathname.startsWith(BASE) || request.mode === "navigate" || (request.method !== "GET" && request.method !== "HEAD")) return;
+	url.pathname = BASE + url.pathname.slice(1);
+	event.respondWith(fetch(url, { method: request.method, headers: request.headers, credentials: "include", cache: request.cache, redirect: "follow" }));
+});
+`;
+}
+
+/**
+ * First in a demo page's head: install its service worker, and once it controls the page, load it again (once) so
+ * every request goes through it; and as a link is pressed, clicked, opened in a new tab or keyed, a root link (one its
+ * framework drew after load) points under the base.
+ */
+export function demoBoot(base: string): string {
+	const b = JSON.stringify(base);
+	return `<script>(function(){var b=${b};var fix=function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(h&&h.charAt(0)==="/"&&h.charAt(1)!=="/"&&h.indexOf(b)!==0)a.setAttribute("href",b+h.slice(1));};["mousedown","touchstart","keydown","click","auxclick","contextmenu"].forEach(function(t){document.addEventListener(t,fix,true);});if(!("serviceWorker" in navigator)||navigator.serviceWorker.controller)return;navigator.serviceWorker.register(b+${JSON.stringify(DEMO_WORKER)},{scope:b}).then(function(){navigator.serviceWorker.addEventListener("controllerchange",function(){var k="pt-demo-reloaded:"+b;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,"1");location.reload();});}).catch(function(){});})();</script>`;
+}
+
+const URL_ATTRIBUTES = ["href", "src", "action", "poster", "formaction", "data", "xlink:href"];
+
+async function serveDemoFile(request: Request, env: AppsEnv, app: AppManifest, base: string, rest: string[]): Promise<Response> {
+	if (request.method !== "GET" && request.method !== "HEAD") return page("<h1>A demo only answers GET</h1>", 405);
+	if (rest.length === 1 && rest[0] === DEMO_WORKER) return new Response(demoWorker(), { headers: { ...DEMO_HEADERS, "content-type": "text/javascript; charset=utf-8" } });
+	// No service worker of the demo's own: it would take the demo's worker's place, or, registered higher, other apps'.
+	if (request.headers.get("service-worker") === "script") return page("<h1>A demo can't install a service worker</h1>", 403);
+	const files = new Set(app.files);
+	const found = demoPath(files, rest);
+	// A folder asked without its slash: the slash, so its page's relative links resolve as on the real site.
+	const decoded = decodedPath(rest);
+	if (found !== undefined && decoded !== undefined && decoded !== "" && !decoded.endsWith("/") && found === `${decoded}/index.html`) {
+		const url = new URL(request.url);
+		return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 301);
+	}
+	// A path the site moves elsewhere (its _redirects file, as Cloudflare and Netlify read it).
+	if (found === undefined && files.has("_redirects")) {
+		const rules = (await env.FILES.get(fileKeyOf(app, "_redirects")))?.text();
+		const target = decoded === undefined ? undefined : redirectFor(rules === undefined ? "" : await rules, `/${decoded}`);
+		const url = new URL(request.url);
+		const to = target === undefined ? undefined : demoRedirect(url.origin, base, target.to);
+		if (target !== undefined && to !== undefined) return Response.redirect(to, target.status);
+	}
+	const file = found ?? (files.has("404.html") ? "404.html" : undefined);
+	if (file === undefined) return page("<h1>Not found</h1>", 404);
+	const object = await env.FILES.get(fileKeyOf(app, file));
+	if (object === null) return page("<h1>Missing file</h1>", 404);
+	const type = object.httpMetadata?.contentType ?? appContentType(file) ?? "application/octet-stream";
+	const status = found === undefined ? 404 : 200;
+	const headers: Record<string, string> = { ...DEMO_HEADERS, "content-type": type };
+	if (type.startsWith("text/css")) return new Response(cssUnderBase(await object.text(), base), { status, headers });
+	const response = new Response(object.body, { status, headers });
+	if (!type.startsWith("text/html")) return response;
+	const rewrite = {
+		element(element: Element) {
+			for (const name of URL_ATTRIBUTES) {
+				const value = element.getAttribute(name);
+				if (value !== null) element.setAttribute(name, underBase(value, base));
+			}
+			const srcset = element.getAttribute("srcset");
+			if (srcset !== null) element.setAttribute("srcset", srcsetUnderBase(srcset, base));
+		},
+	};
+	// The boot script first in the head; a page without one gets it first in its body, else at its end.
+	let booted = false;
+	const boot = (where: "prepend" | "append") => ({
+		element(element: Element) {
+			if (booted) return;
+			booted = true;
+			element[where](demoBoot(base), { html: true });
+		},
+	});
+	const end = {
+		end(end: DocumentEnd) {
+			if (!booted) end.append(demoBoot(base), { html: true });
+		},
+	};
+	// SvelteKit's own base, in its inline start script (its text may come in pieces): the demo's, so its router takes the
+	// pages' links as its own and the links its components draw from it are under the base.
+	let script = "";
+	const sveltekit = {
+		text(text: Text) {
+			script += text.text;
+			if (!text.lastInTextNode) return void text.remove();
+			text.replace(svelteKitBase(script, base), { html: true });
+			script = "";
+		},
+	};
+	return new HTMLRewriter().on("head", boot("prepend")).on("body", boot("prepend")).on("*", rewrite).on("script:not([src])", sveltekit).onDocument(end).transform(response);
 }

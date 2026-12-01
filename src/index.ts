@@ -28,6 +28,8 @@ export interface Env {
 	ARTIFACTS?: Artifacts;
 	/** Where the apps host (apps/, its own Worker) serves the agent's apps; unset, the agent has no app tool. */
 	APPS_URL?: string;
+	/** Where the demos host serves demos (src/apps/demo.ts), apart from the apps; unset, the agent can't host one. */
+	DEMOS_URL?: string;
 	/** Earlier addresses of this Worker and of the apps host (comma-separated); the app rewrites links to them. */
 	FORMER_PUBLIC_URLS?: string;
 	FORMER_APPS_URLS?: string;
@@ -302,11 +304,11 @@ export default {
 		}
 		if (url.pathname === "/gallery") {
 			if (env.FILES === undefined) return Response.json({ items: [] });
-			return galleryRoute(request, env.FILES, env.APPS_URL, env.PUBLIC_URL ?? url.origin);
+			return galleryRoute(request, env.FILES, env.APPS_URL, env.PUBLIC_URL ?? url.origin, env.DEMOS_URL);
 		}
 		if (url.pathname === "/apps" || url.pathname.startsWith("/apps/")) {
 			if (env.FILES === undefined || !env.APPS_URL) return Response.json({ error: "apps are not set up" }, { status: 404 });
-			return appsRoute(request, env.FILES, env.APPS_URL, url.pathname.slice("/apps/".length));
+			return appsRoute(request, env.FILES, env.APPS_URL, url.pathname.slice("/apps/".length), env.DEMOS_URL);
 		}
 		// The app's own files: the page with its Content-Security-Policy (src/app-shell.ts).
 		return shellResponse(await env.ASSETS.fetch(request), url);

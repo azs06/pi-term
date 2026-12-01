@@ -148,12 +148,13 @@ export class FileShares {
 
 	/**
 	 * Save a file from the machine under a fixed key of the bucket (not a share: no link), replacing what is there once
-	 * the whole file has arrived. Used for the cloud machine's workspace (src/cloud/workspace.ts).
+	 * the whole file has arrived. Used for the cloud machine's workspace (src/cloud/workspace.ts) and a demo's files
+ * (src/apps/demo.ts).
 	 */
-	async store(machine: Uploader, absolutePath: string, size: number, key: string, context: Context): Promise<number> {
+	async store(machine: Uploader, absolutePath: string, size: number, key: string, context: Context, contentType = "application/octet-stream"): Promise<number> {
 		const partSize = partSizeFor(size);
 		if (partSize === undefined) throw new Error(`${absolutePath} is too large to upload (${size} bytes)`);
-		return (await this.upload(machine, absolutePath, partSize, key, { httpMetadata: { contentType: "application/octet-stream" } }, context)).size;
+		return (await this.upload(machine, absolutePath, partSize, key, { httpMetadata: { contentType } }, context)).size;
 	}
 
 	/** Stream a file from the machine into an R2 multipart upload at `key`, in parts sent to a one-time URL. */

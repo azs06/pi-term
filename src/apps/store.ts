@@ -11,8 +11,13 @@
  * current when it was made and stops after 30 minutes; `apps/<name>/previews/<token>.json` holds both.
  */
 
-/** `createdAt`: when the app under this name was first published (kept across versions; a name deleted and used again starts anew). */
-export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean; readonly createdAt?: number };
+/**
+ * `demo`: a built static site the agent uploaded from a machine (src/apps/demo.ts), served by the demos host with its
+ * links fixed up (host.ts). `dir`: the folder its files are under (a demo's is its upload's own, never reused, so two
+ * publishes at once can't write over each other's files); else `v<version>`. `createdAt`: when the app under this name
+ * was first published (kept across versions; a name deleted and used again starts anew).
+ */
+export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean; readonly demo?: true; readonly dir?: string; readonly createdAt?: number };
 
 export const APP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
@@ -35,7 +40,7 @@ export function appContentType(path: string): string | undefined {
 	return TEXT_TYPES[path.split(".").at(-1)?.toLowerCase() ?? ""];
 }
 
-const manifestKey = (name: string) => `apps/${name}/current.json`;
+export const manifestKey = (name: string) => `apps/${name}/current.json`;
 const publicKey = (name: string) => `apps/${name}/public.json`;
 /** Public links are `/p/<name>/` and previews `/preview/<name>/<token>/`; no app may take either name. */
 export const PUBLIC_PREFIX = "p";
@@ -45,6 +50,10 @@ const PREVIEW_TOKEN = /^[0-9a-f]{32}$/;
 const previewKey = (name: string, token: string) => `apps/${name}/previews/${token}.json`;
 type Preview = { readonly app: AppManifest; readonly expiresAt: number };
 export const fileKey = (name: string, version: number, path: string) => `apps/${name}/v${version}/${path}`;
+/** The folder of an app's files, under apps/<name>/. */
+export const dirOf = (app: Pick<AppManifest, "version" | "dir">) => app.dir ?? `v${app.version}`;
+/** Where one of an app's files is. */
+export const fileKeyOf = (app: Pick<AppManifest, "name" | "version" | "dir">, path: string) => `apps/${app.name}/${dirOf(app)}/${path}`;
 
 export async function currentApp(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
 	const object = await bucket.get(manifestKey(name));
@@ -67,6 +76,7 @@ export async function publishApp(bucket: R2Bucket, name: string, files: Record<s
 	if (total > MAX_APP_BYTES) throw new Error(`the files total more than ${MAX_APP_BYTES / 1024 / 1024} MB`);
 	if (!paths.includes("index.html") && !paths.includes("worker.js")) throw new Error("an app needs index.html (or a worker.js that answers its pages)");
 	const current = await currentApp(bucket, name);
+	if (current?.demo) throw new Error(`there is a demo called ${name}: pick another name for the app`);
 	const version = (current?.version ?? 0) + 1;
 	// An app from before createdAt was kept has none: its first publish is unknown, so this one doesn't say it was then.
 	const createdAt = current === undefined ? now : current.createdAt;
