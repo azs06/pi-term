@@ -17135,6 +17135,111 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	min-height: 0;
 	padding: 2px 6px;
 }
+/* Settings → Machines and Add machine (PR5): a code in the mono face, spaced so it reads as typed; what the machine
+   said of itself in a two-column list; the warning in amber; the presets as the machine sheet's choices, with none
+   picked until the user picks one. A sheet inside Settings keeps its form's card padding, as a device's sheet does. */
+.machine-row .machine-name {
+	font: var(--type-text);
+}
+.pair-code {
+	font-family: var(--mono);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.settings .add-machine form.connector-form,
+.settings .add-machine .pair-done {
+	padding: 14px var(--card-pad-x);
+}
+.add-machine .sheet-note code {
+	font: 400 12.5px/1.4 var(--mono);
+	overflow-wrap: anywhere;
+}
+.pair-facts {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 6px 14px;
+	margin: 0;
+	font: var(--type-text);
+}
+.pair-facts dt {
+	color: var(--muted);
+}
+.pair-facts dd {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.pair-facts small[data-same] {
+	color: var(--text);
+}
+.pair-warning {
+	margin: 0;
+	padding: 8px 10px;
+	font: var(--type-hint);
+	color: var(--text);
+	border: 1px solid color-mix(in srgb, var(--amber-mark) 45%, transparent);
+	border-radius: var(--radius);
+	background: color-mix(in srgb, var(--amber-mark) 10%, transparent);
+}
+.add-machine .pair-presets {
+	margin: 0;
+	padding-top: 14px;
+}
+.pair-presets-label {
+	font: var(--type-label);
+}
+.pair-presets .machine-option[data-picked] {
+	border-color: var(--pill-border);
+	background: var(--pill-bg);
+}
+/* Drawn here, as the form's inputs are: the browser's own radio is near invisible on the dark card. */
+.add-machine .machine-option input[type="radio"] {
+	appearance: none;
+	flex: none;
+	width: 18px;
+	height: 18px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 1.5px solid var(--muted);
+	border-radius: 50%;
+	background: transparent;
+}
+.add-machine .machine-option input[type="radio"]:checked {
+	border-color: var(--text);
+	background: radial-gradient(circle, var(--text) 0 4px, transparent 4.5px);
+}
+.pair-preset-about {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.pair-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 8px;
+}
+.pair-done {
+	display: grid;
+	gap: 12px;
+	padding: 14px;
+}
+.pair-done p {
+	margin: 0;
+	font: var(--type-text);
+}
+.pair-done button {
+	justify-self: start;
+	min-height: var(--control-h);
+	padding: 0 14px;
+}
+@media (max-width: 719px) {
+	.add-machine > .modal-body {
+		margin-inline: 8px;
+	}
+}
 /* A coding session's repo on the user's other machines (with several): one row each, its machine, branch and changes. */
 .repo-elsewhere {
 	margin-top: 16px;
