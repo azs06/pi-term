@@ -85,14 +85,15 @@ import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { markdownPath, screenshotExtension } from "./screenshot.ts";
-import { claudeCodeExtension } from "./claude-code/extension.ts";
+import { claudeCodeExtension, type MachineAccess } from "./claude-code/extension.ts";
 import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
-import { relayProvider } from "./runner/relay-provider.ts";
+import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
+import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
 import { CAPS_PRESETS, type CapsPreset, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
@@ -347,6 +348,24 @@ const runnerSeenKey = (runnerId: string) => `runner-seen:${runnerId}`;
 const runnerTag = (runnerId: string) => `runner:${runnerId}`;
 
 /**
+ * The machine a chat's relayed requests last went through, by the chat's provider session (pi-durable's
+ * `options.sessionId`, one per conversation): the relay stays with it while it serves (docs/multi-device.md, Relay
+ * order). `account`: its account tag for the provider then. `at`: when it was last written (at most daily).
+ */
+type RelaySticky = { readonly runnerId: string; readonly account?: string; readonly at: number };
+const RELAY_STICKY_PREFIX = "relay-by:";
+const relayStickyKey = (sessionId: string) => `${RELAY_STICKY_PREFIX}${sessionId}`;
+/** A relay choice unused this long is let go by the upkeep: the provider's cache is long gone by then. */
+const RELAY_STICKY_KEEP_MS = 30 * 24 * 3_600_000;
+
+/** The machine a Claude Code session ran on, by its session id: a resume goes back there (src/claude-code/). */
+type ClaudeSession = { readonly runnerId: string; readonly at: number };
+const CLAUDE_SESSION_PREFIX = "claude-session:";
+const claudeSessionKey = (sessionId: string) => `${CLAUDE_SESSION_PREFIX}${sessionId}`;
+/** How long a session's machine is kept: Claude Code keeps its own sessions about this long by default. */
+const CLAUDE_SESSION_KEEP_MS = 30 * 24 * 3_600_000;
+
+/**
  * Providers whose requests run on the Mac with its own pi credentials. Each keeps its native provider id, so
  * transcripts and reasoning signatures look the same as when pi talks to it directly.
  */
@@ -399,7 +418,19 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		checks: hello.checks === true ? true : undefined,
 		...(RUNNER_OSES.includes(hello.os as never) && { os: hello.os }),
 		...(RUNNER_SANDBOXES.includes(hello.sandbox as never) && { sandbox: hello.sandbox }),
+		...(CLAUDE_CODE_STATES.includes(hello.claudeCode as never) && { claudeCode: hello.claudeCode as ClaudeCodeState }),
+		...(sanitizeAccounts(hello.relayAccounts) !== undefined && { relayAccounts: sanitizeAccounts(hello.relayAccounts) }),
 	};
+}
+
+/** Account tags by provider id: a handful, each a short tag of token characters (runner/server.ts `accountTag`). */
+function sanitizeAccounts(accounts: unknown): RelayAccounts | undefined {
+	if (accounts === null || typeof accounts !== "object" || Array.isArray(accounts)) return undefined;
+	const out: Record<string, string> = {};
+	for (const [provider, tag] of Object.entries(accounts).slice(0, 8)) {
+		if (/^[a-z0-9-]{1,32}$/.test(provider) && typeof tag === "string" && /^[\w-]{1,32}$/.test(tag)) out[provider] = tag;
+	}
+	return out;
 }
 
 /**
@@ -427,7 +458,7 @@ function sanitizeSignIns(signIns: unknown): SignInReports | undefined {
 
 /**
  * `hello` with each provider its runner couldn't check (`unknown`: a restart whose first checks timed out) as `stored`
- * had it: that sign-in and that provider's models, so only a check that could tell changes them. A provider `stored`
+ * had it: that sign-in, that provider's models and its account, so only a check that could tell changes them. A provider `stored`
  * had no sign-in for is left out, as never reported. A hello with no sign-ins at all (a runner too old to say) is
  * taken as it is.
  */
@@ -435,6 +466,7 @@ export function keepUnknown(stored: RunnerHello | undefined, hello: RunnerHello)
 	const unknown = Object.keys(hello.signIns ?? {}).filter((provider) => hello.signIns?.[provider]?.state === "unknown");
 	if (unknown.length === 0) return hello;
 	const signIns: Record<string, SignInReport> = { ...hello.signIns };
+	const accounts: Record<string, string> = { ...hello.relayAccounts };
 	const kept: string[] = [];
 	for (const provider of unknown) {
 		const last = stored?.signIns?.[provider];
@@ -444,9 +476,11 @@ export function keepUnknown(stored: RunnerHello | undefined, hello: RunnerHello)
 		}
 		signIns[provider] = last;
 		kept.push(...(stored?.models ?? []).filter((model) => model.startsWith(`${provider}/`)));
+		const account = stored?.relayAccounts?.[provider];
+		if (account !== undefined) accounts[provider] = account;
 	}
 	const models = hello.models ?? [];
-	return { ...hello, models: [...models, ...kept.filter((model) => !models.includes(model))], signIns };
+	return { ...hello, models: [...models, ...kept.filter((model) => !models.includes(model))], signIns, ...(Object.keys(accounts).length > 0 && { relayAccounts: accounts }) };
 }
 
 /** The one machine a job runs on, when it names one ("mac" or another id) rather than "none" or "any". */
@@ -1052,6 +1086,13 @@ export class AgentDO extends DurableObject<Env> {
 	private root!: Conversation;
 	/** Live runner connections by id. Rebuilt lazily from hibernated sockets after a wake. */
 	private readonly links = new Map<string, RunnerLink>();
+	/**
+	 * Conversations by their provider session (pi-durable's `options.sessionId`, all a relayed request carries), as every
+	 * conversation's requests name them (the usage extension's hooks): the relay orders machines by the chat's. Kept in
+	 * memory only, since the hooks run before every request, a resumed one included; pi-durable's compaction, which
+	 * calls the model with no hook, is the one request that may find none after a restart, and starts at the primary.
+	 */
+	private readonly relaySessions = new Map<string, ConversationId>();
 	private readonly tokens: RunnerTokens;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
@@ -1280,7 +1321,10 @@ export class AgentDO extends DurableObject<Env> {
 				models.setProvider(
 					relayProvider({
 						...relayed,
-						link: (model) => (this.macServes({ provider: model.provider, modelId: model.id }) ? this.link(DEFAULT_RUNNER) : undefined),
+						// The machines that relay it for this chat, in the relay order (docs/multi-device.md, Relay order).
+						hops: (model, options) => this.relayHops({ provider: model.provider, modelId: model.id }, options?.sessionId),
+						answered: (runnerId, model, options) => this.relayAnswered(runnerId, model.provider, options?.sessionId),
+						machineName: (runnerId) => (this.single() ? "the Mac" : `"${this.machineLabel(runnerId)}"`),
 						// An agent set to wait while the Mac sleeps, in a run it started on its own (docs/threads.md §18.3).
 						waits: (options) => this.agentCaps?.relayWaits(options) ?? false,
 						fallbacks: fallbacks.map((fallback) => (context, options) => {
@@ -1450,7 +1494,7 @@ export class AgentDO extends DurableObject<Env> {
 				agentOf: (conversationId) => this.conversations.agentOf(conversationId),
 				timeZone,
 				relayed: (model) => viaMac(model.provider),
-				macServes: (model) => this.macServes(model),
+				relayServes: (model) => this.relayServes(model),
 				started: (conversationId) => this.submitted(conversationId),
 				changed: () => this.clients.broadcastSummaries(),
 				alarmBy: (at) => this.alarmBy(at),
@@ -1471,7 +1515,8 @@ export class AgentDO extends DurableObject<Env> {
 			const agentCapsTools = this.agentCaps.extension();
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
-			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId));
+			// Also how the relay knows a request's chat: it names every conversation's provider session (`relaySessions`).
+			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId), (sessionId, conversationId) => void this.relaySessions.set(sessionId, conversationId));
 			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
 			// those that change something left out. Without one, it has all its extensions' tools.
 			const readsOnly = (agent: AgentChange): AgentChange => {
@@ -1530,21 +1575,11 @@ export class AgentDO extends DurableObject<Env> {
 			const artifacts = env.ARTIFACTS === undefined ? undefined : artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined });
 			// The main chat's and threads' (docs/threads.md §16.3); a temporary chat's refuse what would outlive it.
 			const chatOf: ChatOf = (id) => this.chatOf(id);
-			// Claude Code on the Mac with the user's subscription: Mac only, the user's chats only, never a fallback (src/claude-code/).
-			const claudeCode = claudeCodeExtension(async () => {
-				// A Mac the user restricted doesn't run Claude Code.
-				if (!this.tokens.caps(DEFAULT_RUNNER).claudeCode) return undefined;
-				const link = this.link(DEFAULT_RUNNER);
-				// A Mac that looks connected but doesn't answer would hang the task until the watchdog gave up.
-				if (link?.hello === undefined || !(await link.check())) return undefined;
-				return {
-					hello: link.hello,
-					exec: async (command, { cwd, timeout, onOutput }, context) => {
-						const env = new RemoteExecutionEnv(DEFAULT_RUNNER, cwd, () => this.link(DEFAULT_RUNNER));
-						const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
-						return ran.ok ? { ok: true, exitCode: ran.value.exitCode } : { ok: false, message: ran.error.message };
-					},
-				};
+			// Claude Code on the user's own machines with their subscription: never the cloud machine, the user's chats only,
+			// never a fallback (src/claude-code/). Which machine: claudeCodeMachine.
+			const claudeCode = claudeCodeExtension({
+				machine: (conversationId, asked) => this.claudeCodeMachine(conversationId as unknown as ConversationId, asked),
+				sessionRan: (sessionId, runnerId) => this.ctx.storage.kv.put(claudeSessionKey(sessionId), { runnerId, at: Date.now() } satisfies ClaudeSession),
 			});
 			const appTools =
 				env.FILES && env.APPS_URL
@@ -4070,7 +4105,17 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		for (const [key, move] of [...kv.list<MachineMove>({ prefix: "machine-move:" })]) if (move.to === runnerId) kv.delete(key);
 		for (const card of this.approvals.pending()) if (card.id.startsWith("machine-move:") && card.id.endsWith(`:${runnerId}`)) this.approvals.decide(card.id, false);
+		this.forgetRelay(runnerId);
 		this.clients.broadcastRunners();
+	}
+
+	/**
+	 * A machine removed: chats whose relay stayed with it choose again. Its Claude Code sessions are kept, so a resume of
+	 * one says the machine is gone rather than run the session's id somewhere it never was.
+	 */
+	private forgetRelay(runnerId: string): void {
+		const kv = this.ctx.storage.kv;
+		for (const [key, sticky] of [...kv.list<RelaySticky>({ prefix: RELAY_STICKY_PREFIX })]) if (sticky.runnerId === runnerId) kv.delete(key);
 	}
 
 	/** Every runner that may hold state of this agent's: the Mac and the cloud machine as always, and every paired one. */
@@ -4160,14 +4205,153 @@ export class AgentDO extends DurableObject<Env> {
 		return new Response(null, { status: 101, webSocket: client });
 	}
 
-	/** The live link for `runnerId`, rebuilt from its hibernated socket when needed. */
-	/** Whether the Mac is connected and relays this model now. A Mac the user didn't allow to relay never does. */
-	private macServes(model: ModelRef): boolean {
-		if (!this.tokens.caps(DEFAULT_RUNNER).relay) return false;
-		const link = this.link(DEFAULT_RUNNER);
-		return (link?.alive ? link.hello?.models : undefined)?.includes(`${model.provider}/${model.modelId}`) ?? false;
+	/**
+	 * Whether a machine of the user's is connected and relays this model now (what the Mac alone did before several
+	 * machines). A machine the user didn't allow to relay (Restricted) never does.
+	 */
+	private relayServes(model: ModelRef): boolean {
+		return this.relayMachines(model).some((machine) => machine.relay && machine.serves);
 	}
 
+	/**
+	 * The user's machines as the relay sees them for one model, the primary first: whether each may relay, relays the
+	 * model now, and on which account (its hello's tag, kept while it sleeps). The Mac connected under "mac" with no
+	 * token listed counts, as routing counts it, though without a token it may not relay.
+	 */
+	private relayMachines(model: ModelRef): RelayMachine[] {
+		const wanted = `${model.provider}/${model.modelId}`;
+		const ids = this.machines().map((t) => t.runnerId);
+		if (!ids.includes(DEFAULT_RUNNER) && this.link(DEFAULT_RUNNER)?.alive) ids.push(DEFAULT_RUNNER);
+		return ids.map((id) => {
+			const link = this.link(id);
+			const live = link?.alive ? link.hello : undefined;
+			const account = (live ?? this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${id}`))?.relayAccounts?.[model.provider];
+			return { id, relay: this.tokens.caps(id).relay, serves: live?.models?.includes(wanted) ?? false, ...(account !== undefined && { account }) };
+		});
+	}
+
+	/**
+	 * The machines to relay one request through, in the relay order (src/runner/relay-route.ts): the one this chat's
+	 * requests last went through while it serves, the chat's own machine, the primary, then any other (on the same
+	 * account first). The chat is known by its provider session, which every conversation's requests name (`relaySessions`);
+	 * a request no chat is known for (a conversation's very first) starts at the primary.
+	 */
+	private relayHops(model: ModelRef, sessionId: string | undefined): RelayHop[] {
+		const conversationId = sessionId === undefined ? undefined : this.relaySessions.get(sessionId);
+		const sticky = sessionId === undefined ? undefined : this.ctx.storage.kv.get<RelaySticky>(relayStickyKey(sessionId));
+		let chat: string | undefined;
+		try {
+			chat = conversationId === undefined ? undefined : this.workMachine(conversationId);
+		} catch (error) {
+			// Where the chat's work is only orders the machines: a request is never failed for it.
+			console.warn(`relay: no machine for conversation ${conversationId}: ${String(error)}`);
+		}
+		const order = relayOrder({
+			machines: this.relayMachines(model),
+			...(chat !== undefined && { chat }),
+			...(this.primaryRunner() !== undefined && { primary: this.primaryRunner() }),
+			...(sticky !== undefined && { sticky: { machine: sticky.runnerId, ...(sticky.account !== undefined && { account: sticky.account }) } }),
+		});
+		return order.flatMap((runnerId) => {
+			const link = this.link(runnerId);
+			return link === undefined ? [] : [{ runnerId, link }];
+		});
+	}
+
+	/**
+	 * A relayed answer began reaching the chat whose provider session this is: its next requests go through the same
+	 * machine while it serves (`relayHops`). Written when the machine or its account changes, and at most daily
+	 * otherwise, so the upkeep can tell a session gone unused.
+	 */
+	private relayAnswered(runnerId: string, provider: string, sessionId: string | undefined): void {
+		if (sessionId === undefined) return;
+		const kv = this.ctx.storage.kv;
+		const key = relayStickyKey(sessionId);
+		const account = this.link(runnerId)?.hello?.relayAccounts?.[provider];
+		const before = kv.get<RelaySticky>(key);
+		if (before?.runnerId === runnerId && before.account === account && Date.now() - before.at < DAY_MS) return;
+		kv.put(key, { runnerId, ...(account !== undefined && { account }), at: Date.now() } satisfies RelaySticky);
+	}
+
+	/**
+	 * The machine a claude_code call runs on (src/runner/relay-route.ts `claudeCodeOrder`): a resume on its session's
+	 * machine, else the one the agent named, else the chat's machine, the primary, then any machine connected and signed
+	 * in to Claude Code; never the cloud machine or a Restricted one. Each in turn is checked to answer, since one that
+	 * looks connected but just slept would hang the task until the watchdog gave up. With one machine of the user's,
+	 * every answer reads as before ("the Mac").
+	 */
+	private async claudeCodeMachine(conversationId: ConversationId, asked: { readonly machine?: string; readonly resume?: string }): Promise<MachineAccess | { error: string }> {
+		const kv = this.ctx.storage.kv;
+		const ids = this.machines().map((t) => t.runnerId);
+		if (!ids.includes(DEFAULT_RUNNER) && this.link(DEFAULT_RUNNER)?.alive) ids.push(DEFAULT_RUNNER);
+		const machines = ids.map((id): CodeMachine => {
+			const link = this.link(id);
+			const state = (link?.hello ?? kv.get<RunnerHello>(`runner-hello:${id}`))?.claudeCode;
+			return { id, claudeCode: this.tokens.caps(id).claudeCode, online: link?.alive === true, ...(state !== undefined && { state }) };
+		});
+		const named = asked.machine === undefined ? undefined : /^\s*"?(cloud|the cloud machine)"?\s*$/i.test(asked.machine) ? CLOUD_RUNNER : this.machineNamed(asked.machine);
+		const session = asked.resume === undefined ? undefined : kv.get<ClaudeSession>(claudeSessionKey(asked.resume));
+		let chat: string | undefined;
+		try {
+			chat = this.workMachine(conversationId);
+		} catch {
+			chat = undefined;
+		}
+		const choice = claudeCodeOrder({
+			machines,
+			...(named !== undefined && { asked: named }),
+			...(asked.machine !== undefined && named === undefined && { unknownAsked: true as const }),
+			...(asked.resume !== undefined && { resume: session === undefined ? {} : { machine: session.runnerId } }),
+			...(chat !== undefined && { chat }),
+			primary: this.primaryRunner() ?? DEFAULT_RUNNER,
+		});
+		const single = this.single();
+		const label = (id: string) => (single ? "the Mac" : `"${this.machineLabel(id)}"`);
+		const stateText = (id: string, state: ClaudeCodeState) =>
+			state === "missing"
+				? `Claude Code (claude) is not installed on ${label(id)}, or not on the PATH commands get there`
+				: state === "other"
+					? `Claude Code on ${label(id)} is signed in another way than a Claude subscription (claude.ai); the user runs claude, then /login, there`
+					: `Claude Code on ${label(id)} is not signed in; the user runs claude, then /login, there`;
+		if (choice.kind === "refused") {
+			if (choice.why === "cloud") return { error: "claude_code never runs on the cloud machine: only on the user's own machines, with their Claude subscription. Name one of those, or leave machine out." };
+			if (choice.why === "unknown") {
+				return asked.resume !== undefined
+					? { error: `The session ${asked.resume} ran on a machine that is no longer paired, so it can't be resumed. Start a new one (without resume).` }
+					: { error: `No machine of the user's is called "${asked.machine}". The machine section of your instructions lists them.` };
+			}
+			if (choice.why === "restricted") return { error: `${single ? "The Mac" : this.machineLabel(choice.machine!)} is Restricted: it doesn't run Claude Code.` };
+			return { error: `${stateText(choice.machine!, choice.state!)}.` };
+		}
+		for (const runnerId of choice.machines) {
+			const link = this.link(runnerId);
+			// A machine that looks connected but doesn't answer would hang the task until the watchdog gave up.
+			if (link?.hello === undefined || !(await link.check())) continue;
+			return {
+				runnerId,
+				label: single ? "" : `"${this.machineLabel(runnerId)}"`,
+				hello: link.hello,
+				exec: async (command, { cwd, timeout, onOutput }, context) => {
+					const env = new RemoteExecutionEnv(runnerId, cwd, () => this.link(runnerId));
+					const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
+					return ran.ok ? { ok: true, exitCode: ran.value.exitCode } : { ok: false, message: ran.error.message };
+				},
+			};
+		}
+		if (choice.only === "resume") {
+			const where = choice.machines[0]!;
+			return { error: `${single ? "The Mac" : this.machineLabel(where)} is offline (asleep or disconnected), and the session ${asked.resume} lives there: it can be resumed only there. Tell the user, or start a new session (without resume) elsewhere.` };
+		}
+		if (choice.only === "asked") return { error: `${single ? "The Mac" : this.machineLabel(choice.machines[0]!)} is offline (asleep or disconnected). Tell the user, or leave machine out to use another of theirs.` };
+		// None to try: say why the machine it would have used can't, when that machine is up but not signed in.
+		const up = machines.find((m) => m.claudeCode && m.online && m.state !== undefined && m.state !== "ok" && (m.id === chat || m.id === this.primaryRunner())) ?? machines.find((m) => m.claudeCode && m.online && m.state !== undefined && m.state !== "ok");
+		if (up !== undefined) return { error: `${stateText(up.id, up.state!)}.` };
+		return single
+			? { error: "The Mac is offline (asleep or disconnected). claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way." }
+			: { error: "None of the user's machines that run Claude Code is online and signed in. claude_code runs only on their own machines, with their Claude subscription, never on the cloud machine; tell the user, or do the task another way." };
+	}
+
+	/** The live link for `runnerId`, rebuilt from its hibernated socket when needed. */
 	private link(runnerId: string): RunnerLink | undefined {
 		const existing = this.links.get(runnerId);
 		if (existing !== undefined && !existing.closed) return existing;
@@ -4267,8 +4451,8 @@ export class AgentDO extends DurableObject<Env> {
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			if (runnerId !== CLOUD_RUNNER) {
 				await this.jobs.runnerConnected(runnerId).catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
-				// Work held for the Mac's relayed models; relaying stays the Mac's for now.
-				if (runnerId === DEFAULT_RUNNER) await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
+				// Work held for a relayed model: any machine of the user's may relay it now.
+				if (this.tokens.caps(runnerId).relay) await this.agentCaps.machineConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 				if (this.tokens.caps(runnerId).workspace) void this.captures.flush().catch((error: unknown) => console.error(`capture: ${String(error)}`));
 			}
 			return;
@@ -4288,22 +4472,27 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The runner's re-check found other relayed models or sign-ins (a login with `pi`, or one that stopped refreshing):
-	 * its hello takes them, stored and in the socket's attachment as a hello's are, without the hello's notes sync.
-	 * Models that came back release the work waiting for the Mac.
+	 * The runner's re-check found other relayed models, sign-ins, accounts or Claude Code state (a login with `pi`, or
+	 * one that stopped refreshing): its hello takes them, stored and in the socket's attachment as a hello's are, without
+	 * the hello's notes sync. Models that came back on a machine that may relay release the work waiting for one.
 	 */
 	private async relayChanged(socket: WebSocket, runnerId: string, attachment: RunnerAttachment, link: RunnerLink, frame: RelayFrame): Promise<void> {
 		const previous = attachment.hello;
 		if (previous === undefined) return; // a hello comes first; it carries the same
-		const { models, signIns } = keepUnknown(previous, sanitizeHello({ ...previous, models: frame.models, signIns: frame.signIns ?? {} }));
-		const hello: RunnerHello = { ...previous, models, signIns };
+		// A runner too old to send accounts or Claude Code's state in this frame keeps what its hello said.
+		const { models, signIns, relayAccounts, claudeCode } = keepUnknown(
+			previous,
+			sanitizeHello({ ...previous, models: frame.models, signIns: frame.signIns ?? {}, relayAccounts: frame.relayAccounts ?? previous.relayAccounts, claudeCode: frame.claudeCode ?? previous.claudeCode }),
+		);
+		const { relayAccounts: _accounts, claudeCode: _claudeCode, ...rest } = previous;
+		const hello: RunnerHello = { ...rest, models, signIns, ...(relayAccounts !== undefined && { relayAccounts }), ...(claudeCode !== undefined && { claudeCode }) };
 		this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
 		socket.serializeAttachment({ ...attachment, hello } satisfies RunnerAttachment);
 		link.handle(hello);
 		this.clients.broadcastRunners();
-		if (runnerId === DEFAULT_RUNNER && models?.some((model) => !previous.models?.includes(model))) {
+		if (runnerId !== CLOUD_RUNNER && this.tokens.caps(runnerId).relay && models?.some((model) => !previous.models?.includes(model))) {
 			await this.jobs.runnerConnected(runnerId).catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
-			await this.agentCaps.macConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
+			await this.agentCaps.machineConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 		}
 	}
 
@@ -6726,12 +6915,12 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The app's model picker: MODEL_CHOICES this deployment can serve, with what answers for a relayed one while the Mac
-	 * can't, and its provider's sign-in as the Mac last reported it (stored with its hello, so kept while it sleeps).
+	 * The app's model picker: MODEL_CHOICES this deployment can serve, with what answers for a relayed one while no
+	 * machine can, and its provider's sign-in as the machines last reported it (`relaySignIns`).
 	 */
 	private modelChoices(): ModelChoice[] {
 		const relayed = new Set(RELAYED_PROVIDERS.map((p) => p.providerId));
-		const signIns = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${DEFAULT_RUNNER}`)?.signIns;
+		const signIns = this.relaySignIns();
 		// A stored hello never holds `unknown` (keepUnknown resolved it); this only narrows the type.
 		const signInOf = (signIn: SignInReport | undefined) => signIn !== undefined && signIn.state !== "unknown" && { signIn };
 		const label = (ref: ModelRef) => MODEL_CHOICES.find((c) => c.provider === ref.provider && c.modelId === ref.modelId)?.label ?? ref.modelId;
@@ -6743,6 +6932,30 @@ export class AgentDO extends DurableObject<Env> {
 			...(relayed.has(choice.provider) && { fallbacks }),
 			...(relayed.has(choice.provider) && signInOf(signIns?.[choice.provider])),
 		}));
+	}
+
+	/**
+	 * Each relayed provider's sign-in as the user's machines last reported it (stored with each hello, so kept while a
+	 * machine sleeps): working if any machine that may relay says so, since that one answers; else as the first to
+	 * report says, the primary first and machines that may relay before others. With one machine, its own report, as
+	 * the Mac's always was. Undefined until a machine new enough to report has said hello.
+	 */
+	private relaySignIns(): SignInReports | undefined {
+		const kv = this.ctx.storage.kv;
+		const ids = this.machines().map((t) => t.runnerId);
+		if (!ids.includes(DEFAULT_RUNNER)) ids.push(DEFAULT_RUNNER);
+		const reports = ids
+			.map((id) => ({ relay: this.tokens.caps(id).relay, signIns: kv.get<RunnerHello>(`runner-hello:${id}`)?.signIns }))
+			.filter((report): report is { relay: boolean; signIns: SignInReports } => report.signIns !== undefined)
+			.sort((a, b) => Number(b.relay) - Number(a.relay));
+		if (reports.length === 0) return undefined;
+		const out: Record<string, SignInReport> = {};
+		for (const { relay, signIns } of reports) {
+			for (const [provider, signIn] of Object.entries(signIns)) {
+				if (out[provider] === undefined || (relay && signIn.state === "ok" && out[provider].state !== "ok")) out[provider] = signIn;
+			}
+		}
+		return out;
 	}
 
 	/** The active run of a conversation, by its first input; undefined between runs. */
@@ -8271,6 +8484,9 @@ export class AgentDO extends DurableObject<Env> {
 			const kv = this.ctx.storage.kv;
 			this.usage.prune(Date.now());
 			sweepWorkspaceTokens(kv, Date.now());
+			// Chats' relay machines and Claude Code sessions' machines, gone unused for a month.
+			for (const [key, sticky] of [...kv.list<RelaySticky>({ prefix: RELAY_STICKY_PREFIX })]) if (!(sticky.at > Date.now() - RELAY_STICKY_KEEP_MS)) kv.delete(key);
+			for (const [key, session] of [...kv.list<ClaudeSession>({ prefix: CLAUDE_SESSION_PREFIX })]) if (!(session.at > Date.now() - CLAUDE_SESSION_KEEP_MS)) kv.delete(key);
 			for (const [key, at] of kv.list<number>({ prefix: TELEGRAM_REPLY_PREFIX })) if (typeof at !== "number" || at < Date.now() - 7 * DAY_MS) kv.delete(key);
 		});
 		try {

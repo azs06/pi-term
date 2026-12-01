@@ -35,6 +35,8 @@ export type UsageCall = {
 	readonly conversationId?: number;
 	/** The agent (`pt_agents.id`) whose conversation made the call; none for anything else. */
 	readonly agentId?: string;
+	/** The machine that relayed the call (its runner id, the answer's `relayedBy`); none for a call pi-term made itself. */
+	readonly machine?: string;
 };
 
 /** The fields of a pi-ai assistant message that a call is read from. */
@@ -44,6 +46,8 @@ export type Answered = {
 	readonly responseId?: string;
 	readonly timestamp?: number;
 	readonly usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
+	/** The machine that relayed it (src/runner/relay-provider.ts stamps it). */
+	readonly relayedBy?: string;
 };
 
 /**
@@ -67,6 +71,7 @@ export function callFrom(message: Answered, source: UsageSource, fallbackAt: num
 		cost: onMac ? 0 : price,
 		...(onMac ? { listCost: price } : {}),
 		...(message.responseId !== undefined && message.responseId !== "" ? { id: message.responseId } : {}),
+		...(typeof message.relayedBy === "string" && message.relayedBy !== "" ? { machine: message.relayedBy } : {}),
 	};
 	return price === 0 && call.input + call.output + call.cacheRead + call.cacheWrite === 0 ? undefined : call;
 }
@@ -151,6 +156,10 @@ export class UsageLedger {
 		if (!storage.sql.exec("SELECT * FROM usage_calls LIMIT 0").columnNames.includes("agent_id")) {
 			storage.sql.exec("ALTER TABLE usage_calls ADD COLUMN agent_id TEXT");
 		}
+		// ...or before machine (docs/multi-device.md): which of the user's machines relayed a call.
+		if (!storage.sql.exec("SELECT * FROM usage_calls LIMIT 0").columnNames.includes("machine")) {
+			storage.sql.exec("ALTER TABLE usage_calls ADD COLUMN machine TEXT");
+		}
 		storage.sql.exec(AGENT_INDEX);
 	}
 
@@ -159,7 +168,7 @@ export class UsageLedger {
 		// The provider's response id when there is one; otherwise the figures, which only collide for identical calls in one millisecond.
 		const key = call.id !== undefined ? `id:${call.model}:${call.id}` : `${call.at}:${call.model}:${call.input}:${call.output}:${call.cacheRead}:${call.cacheWrite}`;
 		const result = this.storage.sql.exec(
-			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost, list_cost, conversation_id, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT OR IGNORE INTO usage_calls (key, at, source, model, input, output, cache_read, cache_write, cost, list_cost, conversation_id, agent_id, machine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			key,
 			Math.round(call.at),
 			call.source,
@@ -172,6 +181,7 @@ export class UsageLedger {
 			call.listCost ?? 0,
 			call.conversationId ?? null,
 			call.agentId ?? null,
+			call.machine ?? null,
 		);
 		return result.rowsWritten > 0;
 	}

@@ -5,11 +5,13 @@ import { OUTWARD_COMMANDS } from "../approvals/shell.ts";
 import type { RunnerHello } from "../runner/protocol.ts";
 
 /**
- * `claude_code`: hand a task to Claude Code on the user's Mac, signed in with their own Claude subscription. It runs
- * the unmodified `claude` CLI headless (`claude -p`) with its own prompt, tools and CLAUDE.md, the way the user would
- * script it themselves: Claude Code doing a task, never a model behind pi-term's loop (a subscription login powering
- * another agent is what Anthropic's terms keep for its own apps). So only on the Mac, only from the main chat, and
- * never as a fallback: with the Mac asleep the tool says so.
+ * `claude_code`: hand a task to Claude Code on one of the user's own machines (the Mac, with one), signed in with
+ * their own Claude subscription. It runs the unmodified `claude` CLI headless (`claude -p`) with its own prompt, tools
+ * and CLAUDE.md, the way the user would script it themselves: Claude Code doing a task, never a model behind
+ * pi-term's loop (a subscription login powering another agent is what Anthropic's terms keep for its own apps). So
+ * only on the user's machines, never the cloud machine, only from the user's chats, and never as a fallback: with no
+ * machine of theirs awake the tool says so. Which machine: src/runner/relay-route.ts `claudeCodeOrder` (the one named,
+ * else the chat's, the primary, then any signed in); a resume goes back to the machine its session ran on.
  *
  * It runs through the runner's `exec`, inside the same sandbox as the agent's bash (the folders in access.jsonc; the
  * Claude login needs `keychain` and `~/.claude` in `toolWritePaths`). pi-term's approvals check the agent's own
@@ -19,10 +21,25 @@ import type { RunnerHello } from "../runner/protocol.ts";
  * lines; it is not a wall (`python -c "requests.post(…)"` passes both).
  */
 
-export type MacAccess = {
+export type MachineAccess = {
+	/** The machine's runner id, and how the result names it (empty with one machine of the user's: "the Mac" as before). */
+	readonly runnerId: string;
+	readonly label: string;
 	readonly hello: RunnerHello;
-	/** Run a command on the Mac, starting in `cwd` (the runner refuses a folder its access config doesn't grant). */
+	/** Run a command on the machine, starting in `cwd` (the runner refuses a folder its access config doesn't grant). */
 	readonly exec: (command: string, options: { cwd: string; timeout: number; onOutput: (text: string) => void }, context: Context) => Promise<{ ok: true; exitCode: number } | { ok: false; message: string }>;
+};
+
+/** `MachineAccess`'s name from when Claude Code ran only on the Mac. */
+export type MacAccess = MachineAccess;
+
+/**
+ * What the AgentDO gives the tool: the machine for a call (`machine` and `resume` as the agent passed them), or why
+ * there is none, said for the agent; and where a session ran, so a resume goes back there.
+ */
+export type ClaudeCodeHost = {
+	readonly machine: (conversationId: number, asked: { readonly machine?: string; readonly resume?: string }, context: Context) => Promise<MachineAccess | { readonly error: string }>;
+	readonly sessionRan?: (sessionId: string, runnerId: string) => void;
 };
 
 /** Lines the Mac-side filter prints for the Worker; everything else is Claude Code's or the shell's own output. */
@@ -295,33 +312,35 @@ const Parameters = Type.Object({
 		description:
 			"The whole brief, as you'd give a capable engineer who hasn't seen this chat: the goal, the relevant files or links, constraints, how to check the work (tests to run), and what to report back. For a follow-up with resume, just the next instruction.",
 	}),
-	folder: Type.Optional(Type.String({ description: "Where it works on the Mac: a repo or folder inside the granted folders (absolute or ~/…). Default: the Mac's starting folder" })),
+	folder: Type.Optional(Type.String({ description: "Where it works on the machine: a repo or folder inside the granted folders (absolute or ~/…). Default: the machine's starting folder" })),
 	mode: Type.Optional(
 		Type.Union([Type.Literal("edit"), Type.Literal("read")], {
 			description: "edit (default): it may change files there and run commands; read: no file edits (reviews, investigations; its commands still run, inside the sandbox)",
 		}),
 	),
-	resume: Type.Optional(Type.String({ description: "A session id from an earlier claude_code result, to continue that session" })),
+	resume: Type.Optional(Type.String({ description: "A session id from an earlier claude_code result, to continue that session (it continues on the machine it ran on)" })),
+	machine: Type.Optional(Type.String({ description: "Which of the user's machines runs it, by name or id, or \"primary\"; default: the chat's machine, else the primary, else any signed in to Claude Code. Never the cloud machine" })),
 	model: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9._\\-\\[\\]]{1,60}$", description: "Claude Code's --model (opus, sonnet, haiku, or a full model id); default: the Mac's Claude Code default" })),
 	max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "Most agent turns it may take (default 60)" })),
 	minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_MINUTES, description: `Time limit (default ${DEFAULT_MINUTES})` })),
 });
 
-export function claudeCodeExtension(mac: () => Promise<MacAccess | undefined>) {
+export function claudeCodeExtension(host: ClaudeCodeHost) {
 	const claudeCode = defineTool({
 		name: "claude_code",
 		description:
-			"Delegate a coding task to Claude Code on the user's Mac, using their Claude subscription: fixing a bug, implementing a change, refactoring, reviewing code or a diff, investigating a codebase. It works on its own with its own tools (minutes, not seconds) and returns its final report, a session id to continue it, and the files it changed. Only while the Mac is online; it never runs elsewhere, and sees the Mac's files and checkouts, never the cloud machine's (push work from there first). It can't push, deploy, publish or send requests that change something (those are refused and listed in its report): do those steps yourself afterwards, where the user's approvals apply. Check its work (git diff, tests) before telling the user it's done. Use it when the user asks for Claude Code, or for substantial coding work in a repo on the Mac.",
+			"Delegate a coding task to Claude Code on the user's Mac (or another of their own machines: machine), using their Claude subscription: fixing a bug, implementing a change, refactoring, reviewing code or a diff, investigating a codebase. It works on its own with its own tools (minutes, not seconds) and returns its final report, a session id to continue it, and the files it changed. Only while that machine is online; it never runs on the cloud machine, and sees that machine's files and checkouts, never the cloud machine's (push work from there first). It can't push, deploy, publish or send requests that change something (those are refused and listed in its report): do those steps yourself afterwards, where the user's approvals apply. Check its work (git diff, tests) before telling the user it's done. Use it when the user asks for Claude Code, or for substantial coding work in a repo on the Mac.",
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
-			const access = await mac();
-			if (access === undefined) return out("The Mac is offline (asleep or disconnected). claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way.", true);
+			const access = await host.machine(api.conversationId as unknown as number, { ...(args.machine !== undefined && { machine: args.machine }), ...(args.resume !== undefined && { resume: args.resume }) }, context);
+			if ("error" in access) return out(access.error, true);
+			const on = access.label === "" ? "" : ` on ${access.label}`;
 			const folder = grantedFolder(access.hello, args.folder);
 			if ("error" in folder) return out(folder.error, true);
 			const mode = args.mode ?? "edit";
 			if (mode === "edit" && folder.writable === false)
-				return out(`${folder.path} is read-only for the agent on the Mac. Use mode "read", or clone the repo into a read-write folder and work there.`, true);
+				return out(`${folder.path} is read-only for the agent${on || " on the Mac"}. Use mode "read", or clone the repo into a read-write folder and work there.`, true);
 			const reader = new RunReader((line) => api.output(`${line}\n`));
 			const command = claudeCodeCommand({
 				dir: `/tmp/pi-term-claude-${crypto.randomUUID()}`,
@@ -334,7 +353,9 @@ export function claudeCodeExtension(mac: () => Promise<MacAccess | undefined>) {
 			});
 			const ran = await access.exec(command, { cwd: folder.path, timeout: (args.minutes ?? DEFAULT_MINUTES) * 60, onOutput: (text) => reader.push(text) }, context);
 			reader.end();
-			const session = reader.session === undefined ? "" : `\nSession: ${reader.session} (pass it as resume to continue).`;
+			// Its session lives on this machine: a resume goes back here.
+			if (reader.session !== undefined) host.sessionRan?.(reader.session, access.runnerId);
+			const session = reader.session === undefined ? "" : `\nSession: ${reader.session} (pass it as resume to continue${on === "" ? "" : `; it continues${on}`}).`;
 			if (!ran.ok) return out(`Claude Code did not finish: ${ran.message}${session}${tail(reader)}`, true);
 			if (reader.failure !== undefined) return out(`Claude Code could not run: ${reader.failure}.`, true);
 			const result = reader.result;
@@ -347,8 +368,8 @@ export function claudeCodeExtension(mac: () => Promise<MacAccess | undefined>) {
 						: `Finished in ${result.turns ?? "?"} turns.`;
 			const refused = result.denials.length === 0 ? "" : `\n\nRefused by policy (run these yourself if they are needed; they will ask the user):\n${result.denials.map((d) => `- ${d}`).join("\n")}`;
 			const changed = reader.changed.length === 0 ? "" : `\n\nChanged in ${folder.path} (git status):\n${reader.changed.join("\n")}`;
-			const text = `Claude Code in ${folder.path} (${mode}). ${how}${session}\n\nIts report:\n${result.text || "(empty)"}${refused}${changed}`;
-			return { ...out(text, result.isError), details: { session: reader.session ?? null, turns: result.turns ?? null, folder: folder.path } };
+			const text = `Claude Code in ${folder.path}${on} (${mode}). ${how}${session}\n\nIts report:\n${result.text || "(empty)"}${refused}${changed}`;
+			return { ...out(text, result.isError), details: { session: reader.session ?? null, turns: result.turns ?? null, folder: folder.path, machine: access.runnerId } };
 		},
 	});
 	return defineExtension({ name: "claude-code", tools: [claudeCode] });

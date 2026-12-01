@@ -142,9 +142,12 @@ export type CapsDeps = {
 	/** The agent whose own conversation this is; none for any other. */
 	readonly agentOf: (conversationId: ConversationId | number) => string | undefined;
 	readonly timeZone: string;
-	/** Whether a model is relayed through the Mac, and whether the Mac serves it now. */
+	/**
+	 * Whether a model is relayed through the user's own machines (the Mac's login, before several machines), and whether
+	 * any machine that may relay serves it now.
+	 */
 	readonly relayed: (model: ModelRef) => boolean;
-	readonly macServes: (model: ModelRef) => boolean;
+	readonly relayServes: (model: ModelRef) => boolean;
 	/** A run was started in an agent's chat: follow it (push, index, compaction, and these caps' watch). */
 	readonly started: (conversationId: ConversationId) => Promise<void>;
 	/** An agent's pause or day changed: the sidebar's rows. */
@@ -272,7 +275,7 @@ export class AgentCaps {
 				kv.delete(heldKey);
 				return "refused";
 			}
-			if (agent.whenMacSleeps === "wait" && this.deps.relayed(agent.model) && !this.deps.macServes(agent.model)) {
+			if (agent.whenMacSleeps === "wait" && this.deps.relayed(agent.model) && !this.deps.relayServes(agent.model)) {
 				const since = held ?? this.now();
 				if (kv.get(heldKey) === undefined) {
 					kv.put(heldKey, { ...work, agentId: agent.id, heldAt: since } satisfies Held);
@@ -517,9 +520,14 @@ export class AgentCaps {
 		await this.releaseHeld();
 	}
 
-	/** The Mac said hello: what waited for it goes on. */
-	macConnected(): Promise<void> {
+	/** A machine that may relay said hello, or relays more models now: what waited for one goes on. */
+	machineConnected(): Promise<void> {
 		return this.releaseHeld();
+	}
+
+	/** `machineConnected`'s name from when only the Mac relayed. */
+	macConnected(): Promise<void> {
+		return this.machineConnected();
 	}
 
 	private async releaseHeld(): Promise<void> {
