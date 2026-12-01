@@ -4,6 +4,7 @@ import { type AgentEvent, type AgentEventStream, type Conversation, type Convers
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
+import { cleanDraft, type DraftContent, type DraftRecord, Drafts, isEmptyDraft } from "./drafts.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { cleanLabel, deviceId, type DeviceKind, deviceKind, labelFromUserAgent } from "./push/devices.ts";
 import { userReaction } from "./reactions.ts";
@@ -31,11 +32,19 @@ import type { SignIn } from "./runner/protocol.ts";
  *
  * A client names its device (`?device=<id>&kind=web|pwa|pt`), and says whether it is on screen (`presence`); a device
  * is viewing while one of its sockets is visible and was heard from lately. Notifications skip devices that are viewing.
+ *
+ * A client that hands drafts between devices says so (`?drafts=1`): it sends a chat's draft as the user types (`draft`),
+ * and hears the draft of the chat it shows, on attach and whenever another socket writes it (src/drafts.ts).
  */
 
 export type ClientToServer =
-	/** `mentions.agents`: the agents tagged with "@" (src/agents/mentions.ts), by id; each gets the message in its own chat too. */
-	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number; readonly mentions?: { readonly agents?: readonly string[] } }
+	/**
+	 * `mentions.agents`: the agents tagged with "@" (src/agents/mentions.ts), by id; each gets the message in its own chat
+	 * too. `clearsDraft`: sent from the chat's composer, so its draft is used up, on every device.
+	 */
+	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number; readonly mentions?: { readonly agents?: readonly string[] }; readonly clearsDraft?: boolean }
+	/** Chat `conversationId`'s draft as the user left it (blank text and no files: emptied); answered by a `draft` with `mine`. */
+	| ({ readonly type: "draft"; readonly conversationId: number } & DraftContent)
 	| { readonly type: "abort"; readonly conversationId?: number }
 	/** React to one of the agent's replies (transcript entry `entry`), or take it back (`on: false`); no run starts. */
 	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string; readonly conversationId?: number }
@@ -156,6 +165,13 @@ export type ServerToClient =
 	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */
 	| { readonly type: "conversations"; readonly list: readonly ConversationSummary[] }
 	/**
+	 * A chat's draft (src/drafts.ts), to a client that takes them (`?drafts=1`): the chat shown's on attach (`at` 0 and no
+	 * draft for one never written), and whenever another socket writes it; `from` names the device that did. `sent`: a
+	 * message used it up. `mine` answers this socket's own write (or its send's) with the time it was kept at, no draft
+	 * repeated; `refused` says it wasn't kept.
+	 */
+	| { readonly type: "draft"; readonly conversationId: number; readonly at: number; readonly draft: SentDraft | null; readonly sent?: true; readonly mine?: true; readonly refused?: string }
+	/**
 	 * A coding session was renamed (on any device): its title as saved. Sessions aren't in `conversations` or `summaries`,
 	 * so this is how a device showing it, or listing its project's sessions, hears of the new name.
 	 */
@@ -166,6 +182,9 @@ export type ServerToClient =
 	 * temporary chat's.
 	 */
 	| { readonly type: "summaries"; readonly list: readonly ConversationSummary[] };
+
+/** A draft as a client hears it: its content, the device that wrote it, and that device's name. */
+export type SentDraft = DraftContent & { readonly device?: string; readonly from?: string };
 
 export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
@@ -221,6 +240,8 @@ type ClientAttachment = {
 	readonly heardAt?: number;
 	/** Set as a removed device's socket is closed, so its close doesn't write the record back. */
 	readonly removed?: true;
+	/** The client hands drafts between devices (`?drafts=1`): it is sent the drafts of the chat it shows. */
+	readonly drafts?: true;
 };
 
 const attachmentOf = (socket: WebSocket) => socket.deserializeAttachment() as ClientAttachment | null;
@@ -235,6 +256,11 @@ function setFocus(socket: WebSocket, focus: ConversationId | undefined): void {
 /** Whether the socket takes a large snapshot in two frames. */
 function takesParts(socket: WebSocket): boolean {
 	return attachmentOf(socket)?.parts === true;
+}
+
+/** Whether the socket takes drafts. */
+function takesDrafts(socket: WebSocket): boolean {
+	return attachmentOf(socket)?.drafts === true;
 }
 
 /** The conversation a socket watches. */
@@ -392,6 +418,8 @@ export class ClientHub {
 	 */
 	private readonly attaching = new Map<WebSocket, { readonly generation: number; readonly requestId?: string }>();
 	private attaches = 0;
+	/** Each chat's draft, kept for the user's other devices (src/drafts.ts). */
+	readonly drafts: Drafts;
 
 	constructor(
 		private readonly ctx: DurableObjectState,
@@ -400,7 +428,9 @@ export class ClientHub {
 		private readonly resolve: (id: ConversationId) => Promise<Conversation>,
 		private readonly runners: () => RunnerStatus[],
 		private readonly choices: () => ModelChoice[] = () => [],
-	) {}
+	) {
+		this.drafts = new Drafts(ctx.storage.kv);
+	}
 
 	accept(request: Request): Response {
 		const [client, server] = Object.values(new WebSocketPair());
@@ -408,7 +438,7 @@ export class ClientHub {
 		const params = new URL(request.url).searchParams;
 		const asked = Number(params.get("c") ?? "");
 		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
-		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}) };
+		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}), ...(params.get("drafts") === "1" ? { drafts: true as const } : {}) };
 		const id = deviceId(params.get("device"));
 		if (id === undefined) {
 			this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
@@ -575,6 +605,65 @@ export class ClientHub {
 		if (visible !== undefined && attachment.deviceId !== undefined && !attachment.removed) this.onDevice(attachment.deviceId, attachment.kind ?? "web", attachment.autoLabel ?? "Browser");
 	}
 
+	/**
+	 * Set by the AgentDO: whether chat `id` keeps its draft for the user's other devices: one the user has (the main
+	 * chat, a thread, an agent's chat, a coding session), never a temporary chat. Synchronous, so a draft is kept or
+	 * refused in the order its socket sent it, before a submit after it empties it.
+	 */
+	draftable: (id: number) => boolean = (id) => id === (ROOT_CONVERSATION_ID as unknown as number);
+
+	/** Set by the AgentDO: what the user calls device `id` (Settings → Devices), for "Newer draft from <device>". */
+	deviceName: (id: string) => string | undefined = () => undefined;
+
+	/** A draft as sockets hear it: none once emptied; else its content and the device that wrote it, by id and name. */
+	private sentDraft(record: DraftRecord): SentDraft | null {
+		if (isEmptyDraft(record)) return null;
+		const { at: _at, sent: _sent, device, ...content } = record;
+		const from = device === undefined ? undefined : this.deviceName(device);
+		return { ...content, ...(device !== undefined && { device }), ...(from !== undefined && { from }) };
+	}
+
+	private draftFrame(conversationId: number, record: DraftRecord | undefined): ServerToClient {
+		return { type: "draft", conversationId, at: record?.at ?? 0, draft: record === undefined ? null : this.sentDraft(record), ...(record?.sent && { sent: true as const }) };
+	}
+
+	/** A chat's draft changed: every other socket that takes drafts and shows that chat hears it. */
+	private broadcastDraft(conversationId: number, record: DraftRecord, except: WebSocket): void {
+		const frame = this.draftFrame(conversationId, record);
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			if (socket !== except && takesDrafts(socket) && (focusOf(socket) as unknown as number) === conversationId) send(socket, frame);
+		}
+	}
+
+	/** A `draft` from a socket: kept (the last write wins), answered with the time it was kept at, and passed on. */
+	private takeDraft(socket: WebSocket, message: { readonly conversationId?: unknown }): void {
+		const id = message.conversationId;
+		if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return send(socket, { type: "error", message: "a draft names its chat" });
+		const refuse = (why: string) => send(socket, { type: "draft", conversationId: id, at: this.drafts.get(id)?.at ?? 0, draft: null, mine: true, refused: why });
+		if (!this.draftable(id)) return refuse("that chat keeps no draft");
+		const content = cleanDraft(message);
+		if (content === undefined) return refuse("that draft is too long to hand on");
+		const record = this.drafts.put(id, content, { device: attachmentOf(socket)?.deviceId });
+		send(socket, { type: "draft", conversationId: id, at: record.at, draft: null, mine: true });
+		this.broadcastDraft(id, record, socket);
+	}
+
+	/**
+	 * A message sent from chat `id`'s composer used its draft up: emptied as sent, on every device (one whose own copy
+	 * changed since keeps it). Nothing to do for a chat with no draft kept.
+	 */
+	private draftSent(socket: WebSocket, id: number): void {
+		if (!this.draftable(id) || this.drafts.get(id) === undefined) return;
+		const record = this.drafts.put(id, { text: "" }, { device: attachmentOf(socket)?.deviceId, sent: true });
+		if (takesDrafts(socket)) send(socket, { type: "draft", conversationId: id, at: record.at, draft: null, sent: true, mine: true });
+		this.broadcastDraft(id, record, socket);
+	}
+
+	/** A chat was deleted: its draft goes with it. */
+	forgetDraft(id: number): void {
+		this.drafts.delete(id);
+	}
+
 	broadcastApprovals(pending: readonly unknown[]): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "approvals", pending });
 	}
@@ -676,6 +765,8 @@ export class ClientHub {
 		}
 		if (message?.type === "presence") return this.heard(socket, message.visible === true);
 		this.heard(socket);
+		// Never waits on an `open`: a draft names its chat, and is kept before anything sent after it is handled.
+		if (message?.type === "draft") return this.takeDraft(socket, message);
 		const requestId = "requestId" in message ? message.requestId : undefined;
 		const pending = this.opening.get(socket);
 		if (message.type === "open") {
@@ -697,6 +788,8 @@ export class ClientHub {
 			if (message.type === "submit") {
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
+				// Before anything is awaited: a draft the same socket sends after this message is kept after it is emptied.
+				if (message.clearsDraft === true) this.draftSent(socket, conversationId);
 				let into = await conversation();
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
@@ -960,6 +1053,8 @@ export class ClientHub {
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
+			// And its draft as last written on any device, or that it has none: read now, after anything sent before it.
+			if (takesDrafts(socket) && this.draftable(conversationId)) send(socket, this.draftFrame(conversationId, this.drafts.get(conversationId)));
 			if (this.owesGlobals.delete(socket)) {
 				for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 				send(socket, { type: "approvals", pending: this.pendingApprovals() });

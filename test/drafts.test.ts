@@ -1,0 +1,284 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import type { ServerToClient } from "../src/clients.ts";
+import { cleanDraft, DRAFT_MAX_AGE_MS, draftKey, Drafts, MAX_DRAFT_CHARS, MAX_DRAFT_FILES, MAX_DRAFTS } from "../src/drafts.ts";
+
+// Draft handoff between devices (docs/multi-device.md, PR 9): src/drafts.ts and the `draft` frames of src/clients.ts.
+
+/** A SyncKvStorage in memory, with list by prefix. */
+function memoryKv() {
+	const map = new Map<string, unknown>();
+	return {
+		map,
+		get: (key: string) => structuredClone(map.get(key)),
+		put: (key: string, value: unknown) => void map.set(key, structuredClone(value)),
+		delete: (key: string) => map.delete(key),
+		list: ({ prefix }: { prefix: string }) => [...map.entries()].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, structuredClone(value)]),
+	};
+}
+
+describe("what a draft keeps", () => {
+	it("keeps the text, well-formed tags and uploaded files, and nothing else", () => {
+		const draft = cleanDraft({
+			text: "ask @Writer about notes.pdf",
+			mentions: [{ kind: "agent", id: "a1", label: "Writer", extra: "dropped" }, { kind: "chat", id: 7, label: "Trip" }, { kind: "agent", label: "no id" }, { kind: "bogus", label: "x" }, "junk"],
+			attachments: [{ id: "f1", name: "notes.pdf", size: 2048, url: "dropped" }, { id: "f2", name: "bad.txt", size: -1 }, { name: "no id", size: 1 }],
+			images: [{ data: "AAAA", mimeType: "image/jpeg" }],
+		});
+		expect(draft).toEqual({
+			text: "ask @Writer about notes.pdf",
+			mentions: [
+				{ kind: "agent", id: "a1", label: "Writer" },
+				{ kind: "chat", id: 7, label: "Trip" },
+			],
+			attachments: [{ id: "f1", name: "notes.pdf", size: 2048 }],
+		});
+		// Never photos.
+		expect(draft).not.toHaveProperty("images");
+	});
+
+	it("takes blank words and no files for an emptied draft, and drops tags without words", () => {
+		expect(cleanDraft({ text: "  \n", mentions: [{ kind: "agent", id: "a1", label: "Writer" }] })).toEqual({ text: "" });
+		expect(cleanDraft({ text: "", attachments: [{ id: "f1", name: "a.pdf", size: 1 }], mentions: [{ kind: "agent", id: "a1", label: "W" }] })).toEqual({ text: "", attachments: [{ id: "f1", name: "a.pdf", size: 1 }] });
+	});
+
+	it("refuses one too long to hand on, and caps the files", () => {
+		expect(cleanDraft({ text: "x".repeat(MAX_DRAFT_CHARS) })?.text).toHaveLength(MAX_DRAFT_CHARS);
+		expect(cleanDraft({ text: "x".repeat(MAX_DRAFT_CHARS + 1) })).toBeUndefined();
+		expect(cleanDraft({})).toBeUndefined();
+		const many = Array.from({ length: MAX_DRAFT_FILES + 5 }, (_, i) => ({ id: `f${i}`, name: `${i}.txt`, size: i }));
+		expect(cleanDraft({ text: "x", attachments: many })?.attachments).toHaveLength(MAX_DRAFT_FILES);
+	});
+});
+
+describe("the draft store", () => {
+	it("writes each record later than the one before, and keeps an emptied or sent draft without its words", () => {
+		const kv = memoryKv();
+		let now = 1_000;
+		const drafts = new Drafts(kv as unknown as SyncKvStorage, () => now);
+		expect(drafts.put(5, { text: "hello" }, { device: "laptop-001" })).toEqual({ text: "hello", at: 1_000, device: "laptop-001" });
+		// Same millisecond: still later.
+		expect(drafts.put(5, { text: "hello there" }).at).toBe(1_001);
+		// A clock set back doesn't take a write back in time.
+		now = 500;
+		expect(drafts.put(5, { text: "", mentions: [] }, { device: "phone-0001" })).toEqual({ text: "", at: 1_002, device: "phone-0001" });
+		now = 2_000;
+		expect(drafts.put(5, { text: "" }, { sent: true })).toEqual({ text: "", at: 2_000, sent: true });
+		expect(drafts.get(5)).toEqual({ text: "", at: 2_000, sent: true });
+		drafts.delete(5);
+		expect(drafts.get(5)).toBeUndefined();
+	});
+
+	it("forgets a record past its age, and keeps the most recently written as it makes room", () => {
+		const kv = memoryKv();
+		let now = 1_000;
+		const drafts = new Drafts(kv as unknown as SyncKvStorage, () => now);
+		drafts.put(1, { text: "old" });
+		now += DRAFT_MAX_AGE_MS + 1;
+		expect(drafts.get(1)).toBeUndefined();
+		expect(kv.map.has(draftKey(1))).toBe(false);
+
+		for (let id = 10; id < 10 + MAX_DRAFTS; id++) drafts.put(id, { text: `draft ${id}` }), now++;
+		expect([...kv.map.keys()]).toHaveLength(MAX_DRAFTS);
+		// Writing one already kept makes no room.
+		drafts.put(10, { text: "draft 10 again" });
+		now++;
+		expect([...kv.map.keys()]).toHaveLength(MAX_DRAFTS);
+		// A new chat's draft: the least recently written (11, since 10 was written again) goes.
+		drafts.put(500, { text: "new" });
+		expect([...kv.map.keys()]).toHaveLength(MAX_DRAFTS);
+		expect(drafts.get(11)).toBeUndefined();
+		expect(drafts.get(10)?.text).toBe("draft 10 again");
+		expect(drafts.get(500)?.text).toBe("new");
+	});
+});
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
+
+beforeEach(() => {
+	faux.setResponses([]);
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		return { models, model: { provider: "faux", modelId: "chat" } };
+	});
+});
+
+const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
+const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+
+const PHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const LAPTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
+type DraftFrame = Extract<ServerToClient, { type: "draft" }>;
+
+/** A client socket on `/client?<query>`, once its first snapshot came. */
+async function openClient(stub: DurableObjectStub, query: string, userAgent = LAPTOP_UA) {
+	const response = await stub.fetch(`https://agent/client?${query}`, { headers: { upgrade: "websocket", "user-agent": userAgent } });
+	const socket = response.webSocket!;
+	socket.accept();
+	const received: ServerToClient[] = [];
+	socket.addEventListener("message", (event) => {
+		if (event.data !== "pong") received.push(JSON.parse(event.data as string) as ServerToClient);
+	});
+	const until = async (check: () => boolean) => {
+		for (let i = 0; i < 100 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(check()).toBe(true);
+	};
+	// The server handles one socket's messages in order: once a status request is answered, what came before it was handled.
+	const settle = async () => {
+		const before = received.filter((m) => m.type === "runners").length;
+		socket.send(JSON.stringify({ type: "status" }));
+		await until(() => received.filter((m) => m.type === "runners").length > before);
+	};
+	const drafts = () => received.filter((m): m is DraftFrame => m.type === "draft");
+	await until(() => received.some((m) => m.type === "snapshot"));
+	return {
+		received,
+		drafts,
+		until,
+		settle,
+		send: (message: unknown) => socket.send(JSON.stringify(message)),
+		close: () => socket.close(),
+	};
+}
+
+describe("drafts between devices", () => {
+	it("passes a draft to the other devices showing its chat, naming the one it came from, and answers the writer", async () => {
+		const stub = agent("drafts-handoff");
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
+		// The chat shown's draft comes on attach: none yet.
+		expect(phone.drafts()).toEqual([{ type: "draft", conversationId: 1, at: 0, draft: null }]);
+		const old = await openClient(stub, "device=old-web-01&kind=web");
+		const pt = await openClient(stub, "device=pt-host-01&kind=pt&label=pt%20on%20studio");
+
+		laptop.send({ type: "draft", conversationId: 1, text: "half a thought", mentions: [{ kind: "agent", id: "a1", label: "Writer" }], attachments: [{ id: "f1", name: "notes.pdf", size: 2048 }], images: [{ data: "AAAA" }] });
+		await laptop.settle();
+		const [mine] = laptop.drafts().slice(-1);
+		expect(mine).toMatchObject({ type: "draft", conversationId: 1, draft: null, mine: true });
+		expect(mine?.at).toBeGreaterThan(0);
+		await phone.until(() => phone.drafts().length === 2);
+		expect(phone.drafts()[1]).toEqual({
+			type: "draft",
+			conversationId: 1,
+			at: mine?.at,
+			draft: { text: "half a thought", mentions: [{ kind: "agent", id: "a1", label: "Writer" }], attachments: [{ id: "f1", name: "notes.pdf", size: 2048 }], device: "laptop-001", from: "Mac · Chrome" },
+		});
+		// A client that doesn't take drafts (an old app, pt) hears nothing of them.
+		await old.settle();
+		await pt.settle();
+		expect(old.drafts()).toEqual([]);
+		expect(pt.drafts()).toEqual([]);
+
+		// Renamed in Settings, the device is named so in what comes next.
+		await stub.fetch("https://agent/devices/laptop-001", { method: "PATCH", body: JSON.stringify({ name: "Work Mac" }) });
+		const late = await openClient(stub, "drafts=1&device=tablet-001&kind=web");
+		expect(late.drafts()).toEqual([{ type: "draft", conversationId: 1, at: mine?.at, draft: expect.objectContaining({ text: "half a thought", from: "Work Mac" }) }]);
+		for (const c of [laptop, phone, old, pt, late]) c.close();
+	});
+
+	it("tells only the sockets showing that chat, and a chat's own draft comes when it is opened", async () => {
+		const stub = agent("drafts-focus");
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
+		laptop.send({ type: "open", conversation: { new: "thread" }, requestId: "o1" });
+		await laptop.until(() => laptop.received.some((m) => m.type === "opened" && m.requestId === "o1"));
+		const thread = (laptop.received.find((m) => m.type === "opened" && m.requestId === "o1") as { conversationId: number }).conversationId;
+		await laptop.until(() => laptop.drafts().some((d) => d.conversationId === thread));
+
+		laptop.send({ type: "draft", conversationId: thread, text: "for the thread" });
+		await laptop.settle();
+		await phone.settle();
+		// The phone shows the main chat.
+		expect(phone.drafts().filter((d) => d.conversationId === thread)).toEqual([]);
+		phone.send({ type: "open", conversation: thread, requestId: "o2" });
+		await phone.until(() => phone.drafts().some((d) => d.conversationId === thread));
+		expect(phone.drafts().find((d) => d.conversationId === thread)?.draft?.text).toBe("for the thread");
+		laptop.close();
+		phone.close();
+	});
+
+	it("empties a chat's draft everywhere when a message is sent from its composer, and not for a message from pt", async () => {
+		const stub = agent("drafts-sent");
+		faux.setResponses([fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted again.")]);
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
+		const pt = await openClient(stub, "device=pt-host-01&kind=pt");
+
+		laptop.send({ type: "draft", conversationId: 1, text: "remind me to call" });
+		await phone.until(() => phone.drafts().some((d) => d.draft?.text === "remind me to call"));
+		// pt sends what it sends without any draft: the draft stays.
+		pt.send({ type: "submit", text: "what's the weather?", requestId: "p1", conversationId: 1 });
+		await pt.until(() => pt.received.some((m) => m.type === "ack" && m.requestId === "p1"));
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("remind me to call");
+
+		// A draft written just before the message, then the message: the message wins, whatever its awaits.
+		phone.send({ type: "draft", conversationId: 1, text: "remind me to call mum" });
+		phone.send({ type: "submit", text: "remind me to call mum", requestId: "s1", conversationId: 1, clearsDraft: true });
+		await phone.until(() => phone.received.some((m) => m.type === "ack" && m.requestId === "s1"));
+		const sent = phone.drafts().at(-1);
+		expect(sent).toMatchObject({ conversationId: 1, draft: null, sent: true, mine: true });
+		await laptop.until(() => laptop.drafts().some((d) => d.sent === true));
+		expect(laptop.drafts().at(-1)).toEqual({ type: "draft", conversationId: 1, at: sent?.at, draft: null, sent: true });
+		// A device back later hears it went.
+		const tablet = await openClient(stub, "drafts=1&device=tablet-001&kind=web");
+		expect(tablet.drafts()).toEqual([{ type: "draft", conversationId: 1, at: sent?.at, draft: null, sent: true }]);
+
+		// A draft after the message is kept after it.
+		phone.send({ type: "submit", text: "and the plumber", requestId: "s2", conversationId: 1, clearsDraft: true });
+		phone.send({ type: "draft", conversationId: 1, text: "next" });
+		await phone.until(() => phone.received.some((m) => m.type === "ack" && m.requestId === "s2"));
+		await phone.settle();
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("next");
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+		for (const c of [laptop, phone, pt, tablet]) c.close();
+	});
+
+	it("keeps no draft for a temporary chat, a deleted chat, or one too long, and says so to the writer", async () => {
+		const stub = agent("drafts-refused");
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		laptop.send({ type: "open", conversation: { new: "temp" }, requestId: "t1" });
+		await laptop.until(() => laptop.received.some((m) => m.type === "opened" && m.requestId === "t1"));
+		const temp = (laptop.received.find((m) => m.type === "opened" && m.requestId === "t1") as { conversationId: number }).conversationId;
+		await laptop.settle();
+		// None comes on attach either.
+		expect(laptop.drafts().filter((d) => d.conversationId === temp)).toEqual([]);
+		laptop.send({ type: "draft", conversationId: temp, text: "off the record" });
+		await laptop.settle();
+		expect(laptop.drafts().at(-1)).toMatchObject({ conversationId: temp, mine: true, refused: expect.any(String) });
+		expect(await inside(stub, (instance) => instance.clients.drafts.get(temp))).toBeUndefined();
+
+		laptop.send({ type: "draft", conversationId: 1, text: "x".repeat(MAX_DRAFT_CHARS + 1) });
+		laptop.send({ type: "draft", conversationId: 999, text: "nobody's" });
+		await laptop.settle();
+		expect(laptop.drafts().slice(-2)).toEqual([
+			{ type: "draft", conversationId: 1, at: 0, draft: null, mine: true, refused: expect.any(String) },
+			{ type: "draft", conversationId: 999, at: 0, draft: null, mine: true, refused: expect.any(String) },
+		]);
+		laptop.close();
+	});
+
+	it("deletes a chat's draft with the chat", async () => {
+		const stub = agent("drafts-deleted");
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		laptop.send({ type: "open", conversation: { new: "thread" }, requestId: "o1" });
+		await laptop.until(() => laptop.received.some((m) => m.type === "opened" && m.requestId === "o1"));
+		const thread = (laptop.received.find((m) => m.type === "opened" && m.requestId === "o1") as { conversationId: number }).conversationId;
+		laptop.send({ type: "draft", conversationId: thread, text: "about to go" });
+		await laptop.settle();
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(draftKey(thread)))).toMatchObject({ text: "about to go" });
+		expect((await stub.fetch(`https://agent/conversations/${thread}`, { method: "DELETE" })).status).toBe(200);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(draftKey(thread)))).toBeUndefined();
+		laptop.send({ type: "draft", conversationId: thread, text: "too late" });
+		await laptop.settle();
+		expect(laptop.drafts().at(-1)).toMatchObject({ conversationId: thread, mine: true, refused: expect.any(String) });
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(draftKey(thread)))).toBeUndefined();
+		laptop.close();
+	});
+});

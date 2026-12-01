@@ -126,6 +126,7 @@ import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, ra
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
+import { draftKey } from "./drafts.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
@@ -1124,6 +1125,15 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices());
 		this.devices = new Devices(ctx.storage.kv);
 		this.clients.onDevice = (id, kind, autoLabel) => this.devices.touch(id, kind, autoLabel);
+		// Drafts follow the user between devices in every chat of theirs but a temporary one, which no other device can show.
+		this.clients.draftable = (id) => {
+			const kind = this.conversations.userConversation(id)?.kind;
+			return kind !== undefined && kind !== "temp";
+		};
+		this.clients.deviceName = (id) => {
+			const device = this.devices.get(id);
+			return device?.name ?? device?.autoLabel;
+		};
 		this.clients.onSubmitted = (conversationId) => this.submitted(conversationId);
 		this.clients.conversations = async () => (await this.conversations.list({ limit: 200 })).conversations;
 		this.clients.open = (target) => this.openConversation(target);
@@ -4704,6 +4714,8 @@ export class AgentDO extends DurableObject<Env> {
 		const temp = this.conversations.isTemp(id);
 		await this.conversations.remove(id);
 		this.clients.evict(id as unknown as ConversationId, temp ? null : undefined);
+		// Its draft goes now, not with the purge: other devices would offer words for a chat they can't send to.
+		this.clients.forgetDraft(id);
 		this.approvals.cancel(descendants(this.ctx.storage, id).map(String));
 		this.clients.broadcastApprovals(this.pendingWithProposals());
 		// What it set goes with it (docs/threads.md §16.3); its background helpers' conversations hold its words, and are purged too.
@@ -4883,6 +4895,8 @@ export class AgentDO extends DurableObject<Env> {
 					machineMoveKey(id),
 					handoffFailedKey(id),
 					cloudMovedKey(id),
+					// What a race wrote after its delete.
+					draftKey(id),
 				],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
