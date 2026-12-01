@@ -3955,6 +3955,11 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.broadcastRunners();
 	}
 
+	/** Every runner that may hold state of this agent's: the Mac and the cloud machine as always, and every paired one. */
+	private everyRunner(): string[] {
+		return [...new Set([DEFAULT_RUNNER, ...this.tokens.list().map((t) => t.runnerId), CLOUD_RUNNER])];
+	}
+
 	/** The user's machines (every paired runner but pi-term's own), the primary first, then in the order they were paired. */
 	private machines(): RunnerTokenInfo[] {
 		const primary = this.primaryRunner();
@@ -5024,8 +5029,7 @@ export class AgentDO extends DurableObject<Env> {
 					untrustedRunKey(id),
 					agentScoutKey(id),
 					askMainDeadlineKey(id),
-					gitRunKey(id, DEFAULT_RUNNER),
-					gitRunKey(id, CLOUD_RUNNER),
+					...this.everyRunner().map((runnerId) => gitRunKey(id, runnerId)),
 					agentPushKey(id),
 					`job-conversation:${id}`,
 					unreadMarkKey(id),
@@ -5071,7 +5075,8 @@ export class AgentDO extends DurableObject<Env> {
 				const kept = list?.filter((record) => record.deliverTo === undefined || !gone.has(record.deliverTo));
 				if (list !== undefined && kept !== undefined && kept.length < list.length) kv.put(key, kept);
 			}
-			kv.put("forget-reset-runners", [DEFAULT_RUNNER, CLOUD_RUNNER]);
+			// Every machine that may have relayed a purged prompt, connected or not.
+			kv.put("forget-reset-runners", this.everyRunner());
 			cleanupSessionResources();
 		} catch (error) {
 			console.error(`purge: ${String(error)}`);
@@ -5730,7 +5735,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		kv.delete("forget-pending");
 		// Every machine that may have relayed a forgotten prompt, connected or not.
-		kv.put("forget-reset-runners", [...new Set([DEFAULT_RUNNER, ...this.tokens.list().map((t) => t.runnerId), CLOUD_RUNNER])]);
+		kv.put("forget-reset-runners", this.everyRunner());
 		// The sidebar's previews may quote what was forgotten: each is read again from the (now redacted) entries.
 		for (const [key] of kv.list({ prefix: LAST_PREFIX })) kv.delete(key);
 		cleanupSessionResources();
@@ -7630,7 +7635,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 		}
 		if (!report.pushed) return;
-		for (const other of new Set([...this.tokens.list().map((t) => t.runnerId), CLOUD_RUNNER])) {
+		for (const other of this.everyRunner()) {
 			const link = other === runnerId ? undefined : this.link(other);
 			if (link?.alive) await this.sendNotes(other, link.socket as WebSocket, true);
 		}

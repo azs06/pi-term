@@ -288,6 +288,21 @@ describe("several machines of the user's", () => {
 		expect(verified).toBeUndefined();
 	});
 
+	it("purges a deleted chat's git keys on every paired machine, and has each drop its model session caches", async () => {
+		const stub = agent("md-purge");
+		await mintRunnerToken(stub, "work");
+		const thread = (await call(stub, "/conversations", json("POST", { kind: "thread" }))).body as { id: number };
+		const keys = ["mac", "cloud", "work"].map((runnerId) => `git-run:${thread.id}:${runnerId}`);
+		const after = await inside(stub, (instance, state) => {
+			for (const key of keys) state.storage.kv.put(key, { run: 1, secret: "s" });
+			state.storage.kv.put("purge-pending", [thread.id]);
+			instance.applyPendingPurges();
+			return { left: keys.filter((key) => state.storage.kv.get(key) !== undefined), reset: state.storage.kv.get<string[]>("forget-reset-runners") };
+		});
+		expect(after.left).toEqual([]);
+		expect([...(after.reset ?? [])].sort()).toEqual(["cloud", "mac", "work"]);
+	});
+
 	it("writes a capture on another machine of the user's while there is no Mac", async () => {
 		const stub = agent("md-capture");
 		const appended: string[] = [];
