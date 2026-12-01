@@ -47,8 +47,8 @@ export function MachinesSection() {
 
 type Pane = "code" | "review" | "done";
 
-/** #add-machine: a new machine's code, then what it is and what it may do, then approved. */
-function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** #add-machine: a new machine's code, then what it is and what it may do, then approved. Exported for its tests. */
+export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const [pane, setPane] = useState<Pane>("code");
 	const [claim, setClaim] = useState<PairClaim>();
 	const [name, setName] = useState("");
@@ -123,12 +123,19 @@ function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () => void
 			toast("info", "Refused. That code can't pair a machine now.");
 		});
 
+	// Back to the code: the review's error, and its offer to replace a paired machine, were about that code's machine.
+	const back = () => {
+		setFailure(undefined);
+		setReplacing(undefined);
+		setPane("code");
+	};
+
 	const words = claim ? claimWords(claim) : undefined;
 	const title = pane === "review" ? "Approve this machine?" : pane === "done" ? "Machine approved" : "Add machine";
 	return (
 		<Dialog open={open} onClose={onClose} closeOnBackdrop id="add-machine" className="sheet modal add-machine" aria-labelledby="add-machine-title">
 			<header className="panel-head">
-				<button type="button" id="add-machine-back" className="icon-button" aria-label="Back" title="Back" hidden={pane !== "review"} onClick={() => setPane("code")}>
+				<button type="button" id="add-machine-back" className="icon-button" aria-label="Back" title="Back" hidden={pane !== "review"} onClick={back}>
 					<Icon path={BACK_ICON} size={20} />
 				</button>
 				<h2 id="add-machine-title">{title}</h2>
@@ -143,7 +150,7 @@ function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () => void
 					</p>
 					<label>
 						Code
-						<input ref={codeField} name="code" className="pair-code" placeholder="ABCD-2345" maxLength={11} autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+						<input ref={codeField} name="code" className="pair-code" placeholder="ABCD-2345" maxLength={32} autoComplete="off" autoCapitalize="characters" spellCheck={false} />
 					</label>
 					<p className="connector-error" role="alert" hidden={pane !== "code" || failure === undefined}>
 						{failure}
