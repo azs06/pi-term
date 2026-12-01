@@ -179,6 +179,9 @@ export default {
 		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/") || url.pathname.startsWith("/runner/project/")) return agent();
 		// Notes videos (src/notes/media.ts): requests carry the runner's credential, downloads a one-time token.
 		if (url.pathname === "/runner/media" || url.pathname.startsWith("/runner/media/")) return agent();
+		// Web pairing (src/runner/pairing.ts): a new machine, which has no credential yet, claims a code and asks after it
+		// with the claim's secret. Under the /runner bypass, so the owner adds no Access app for it.
+		if (url.pathname === "/runner/pair" || url.pathname === "/runner/pair/poll") return agent();
 
 		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the
 		// runner's credential and lends the App's token, which stays here.
@@ -276,7 +279,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/");
 		if (!isData && !accessConfigured(env)) return shellResponse(await env.ASSETS.fetch(request), url);
 
 		const identity = await authorizeClient(request, env);
@@ -286,7 +289,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return agent(identity);
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/")) return agent(identity);
 		// DELETE /files/<id>[/<name>]: the user removes a shared file, and its public link with it.
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);

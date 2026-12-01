@@ -95,7 +95,8 @@ import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV,
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
-import { CAPS_PRESETS, type CapsPreset, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { CAPS_PRESETS, type CapsPreset, cleanRunnerName, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
+import { claimFacts, crossSiteRefusal, formatCode, PAIR_POLL_MS, Pairings, runnerIdFor } from "./runner/pairing.ts";
 import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput } from "./runner/routing.ts";
 import { repoDiff } from "./git-status.ts";
@@ -492,6 +493,19 @@ function jobMachine(machine: string | undefined): string | undefined {
 function presetCaps(preset: unknown): RunnerCaps | undefined | null {
 	if (preset === undefined) return undefined;
 	return typeof preset === "string" && Object.hasOwn(CAPS_PRESETS, preset) ? CAPS_PRESETS[preset as CapsPreset] : null;
+}
+
+/** A pairing request's body: a JSON object of a few fields, so anything over 4 KB is refused (undefined); anything not an object reads as `{}`. */
+async function smallJson(request: Request): Promise<Record<string, unknown> | undefined> {
+	if (Number(request.headers.get("content-length") ?? 0) > 4096) return undefined;
+	const text = await request.text();
+	if (text.length > 4096) return undefined;
+	try {
+		const value: unknown = JSON.parse(text);
+		return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+	} catch {
+		return {};
+	}
 }
 
 /** A git name may hold any letters (it becomes the commit author, nothing else); an email, the usual characters. */
@@ -1094,6 +1108,8 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private readonly relaySessions = new Map<string, ConversationId>();
 	private readonly tokens: RunnerTokens;
+	/** Machines waiting to be paired through the web (src/runner/pairing.ts). */
+	private readonly pairings: Pairings;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	/** What every model call cost and when (src/usage/), for the Usage view. */
@@ -1244,6 +1260,7 @@ export class AgentDO extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
+		this.pairings = new Pairings(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
 		this.agents = new Agents(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
@@ -2252,6 +2269,9 @@ export class AgentDO extends DurableObject<Env> {
 		const userEmail = request.headers.get(USER_EMAIL_HEADER)?.trim().toLowerCase();
 		if (userEmail && userEmail !== this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY)) this.ctx.storage.kv.put(OWNER_EMAIL_KEY, userEmail);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
+		// A new machine, before it has a credential (Access bypasses /runner): its claim, and its asking after it.
+		if (url.pathname === "/runner/pair" && request.method === "POST") return this.claimPairing(request, url);
+		if (url.pathname === "/runner/pair/poll" && request.method === "POST") return this.collectPairing(request);
 		if (url.pathname.startsWith("/runner/workspace/") && request.method === "GET") return this.serveWorkspace(url.pathname.slice("/runner/workspace/".length));
 		if (url.pathname.startsWith("/runner/project/")) return this.serveProjectToken(request, url.pathname.slice("/runner/project/".length), url);
 		if (url.pathname === "/runner/media" && request.method === "POST") return this.answerMedia(request, url);
@@ -2271,6 +2291,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		try {
 			if (url.pathname === "/runner-tokens") return await this.runnerTokens(request, url);
+			if (url.pathname.startsWith("/pairing/")) return this.approvePairing(request, url.pathname.slice("/pairing/".length));
 			if (request.method === "GET" && url.pathname === "/runners") {
 				const runners = this.runnerStatuses().map(({ runnerId, online, name, primary, state, lastSeenAt, restricted }) => {
 					const socket = currentRunnerSocket(this.ctx.getWebSockets(runnerTag(runnerId)));
@@ -4108,6 +4129,92 @@ export class AgentDO extends DurableObject<Env> {
 			return Response.json({ runnerId, revoked });
 		}
 		return Response.json({ error: "method not allowed" }, { status: 405 });
+	}
+
+	/**
+	 * A machine with no credential asks to be paired (`POST /runner/pair {host?, os?}`, public, under the `/runner`
+	 * Access bypass): a code for the user to approve, the secret it asks after the code with, and where to approve it.
+	 * What it says of itself is only shown to the user; its id, name and powers are the user's to choose, so a claim
+	 * that asks for any (a preset, caps, an id) is read without them.
+	 */
+	private async claimPairing(request: Request, url: URL): Promise<Response> {
+		const body = await smallJson(request);
+		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+		// Cloudflare sets both on every request it proxies, over any a client sent.
+		const address = request.headers.get("cf-connecting-ip")?.replace(/[^0-9a-fA-F:.]/g, "").slice(0, 45) || undefined;
+		const country = /^[A-Z]{2}$/.exec(request.headers.get("cf-ipcountry") ?? "")?.[0];
+		const claim = await this.pairings.claim({ ...claimFacts(body), ...(address && { address }), ...(country && { country }) });
+		if ("refused" in claim) return Response.json({ error: claim.refused }, { status: 429 });
+		// Nothing of it is kept past its expiry: the alarm then sweeps it, approved or not.
+		await this.alarmBy(claim.expiresAt);
+		const base = (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "");
+		return Response.json({ code: formatCode(claim.code), secret: claim.secret, expiresAt: claim.expiresAt, interval: PAIR_POLL_MS / 1000, approveAt: `${base}/#settings` });
+	}
+
+	/**
+	 * The machine asking after its claim (`POST /runner/pair/poll {code, secret}`, public). Until the user approves it,
+	 * all it learns is "pending"; then its credential, minted now and given out once. A wrong secret, like an unknown,
+	 * expired, refused or collected code, is "gone".
+	 */
+	private async collectPairing(request: Request): Promise<Response> {
+		const body = (await smallJson(request)) as { code?: unknown; secret?: unknown } | undefined;
+		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+		const answer = await this.pairings.poll(body.code, body.secret);
+		if (answer.status === "slow-down") return Response.json(answer, { status: 429 });
+		if (answer.status !== "approved") return Response.json(answer, { status: answer.status === "gone" ? 404 : 200 });
+		const { runnerId, name, preset, replace } = answer.approval;
+		// Paired since the approval (another code, `pt runner-token`): replaced only if the user said so when approving.
+		if (!mintableRunnerId(runnerId) || (!replace && this.tokens.stamp(runnerId) !== undefined)) {
+			return Response.json({ status: "refused", error: `a machine was paired as "${runnerId}" meanwhile; pair this one again` }, { status: 409 });
+		}
+		const token = await this.tokens.mint(runnerId, { name, caps: CAPS_PRESETS[preset] });
+		// A replaced machine's old credential must not keep the connection it has (as POST /runner-tokens).
+		this.disconnectRunner(runnerId, "credential replaced");
+		this.clients.broadcastRunners();
+		return Response.json({ status: "approved", runnerId, name, preset, token });
+	}
+
+	/**
+	 * The signed-in user's side of pairing: `POST /pairing/check {code}` (what the waiting machine said of itself and
+	 * where it asked from, beside where the user is), `/pairing/approve {code, name, preset, runnerId?, replace?}` and
+	 * `/pairing/refuse {code}`. JSON only, from this origin (crossSiteRefusal). Approving mints nothing: the credential is
+	 * minted when the machine collects it, so it never reaches a browser. The preset has no default, since this is where
+	 * trust widens, and an id already paired is replaced only when asked (the re-mint guard of POST /runner-tokens).
+	 */
+	private async approvePairing(request: Request, action: string): Promise<Response> {
+		if (request.method !== "POST") return Response.json({ error: "method not allowed" }, { status: 405 });
+		const refusal = crossSiteRefusal(request);
+		if (refusal !== undefined) return Response.json({ error: refusal }, { status: 403 });
+		const body = ((await smallJson(request)) ?? {}) as { code?: unknown; name?: unknown; preset?: unknown; runnerId?: unknown; replace?: unknown };
+		if (this.pairings.limited()) return Response.json({ error: "too many codes that matched no machine; try again in 10 minutes" }, { status: 429 });
+		const gone = () => Response.json({ error: "no machine is waiting with that code (codes last 10 minutes)" }, { status: 404 });
+		if (action === "refuse") return this.pairings.refuse(body.code) ? Response.json({ refused: true }) : gone();
+		if (action !== "check" && action !== "approve") return Response.json({ error: "not found" }, { status: 404 });
+		const claim = this.pairings.check(body.code);
+		if (claim === undefined) return gone();
+		if (action === "check") {
+			const address = request.headers.get("cf-connecting-ip") ?? undefined;
+			const country = /^[A-Z]{2}$/.exec(request.headers.get("cf-ipcountry") ?? "")?.[0];
+			return Response.json({ ...claim, you: { ...(address && { address }), ...(country && { country }) } });
+		}
+		if (claim.approved) return Response.json({ error: "this code was approved already" }, { status: 409 });
+		if (body.preset !== "personal" && body.preset !== "restricted") return Response.json({ error: 'choose what the machine may do: preset "personal" or "restricted"' }, { status: 400 });
+		const name = typeof body.name === "string" ? cleanRunnerName(body.name) : "";
+		if (name === "") return Response.json({ error: "give the machine a name" }, { status: 400 });
+		const runnerId = body.runnerId === undefined ? runnerIdFor(name) : body.runnerId;
+		if (typeof runnerId !== "string" || !validRunnerId(runnerId)) return Response.json({ error: "its id must be lowercase letters, digits and dashes; choose another name" }, { status: 400 });
+		if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is pi-term's own machine; choose another name` }, { status: 400 });
+		const paired = this.tokens.list().find((t) => t.runnerId === runnerId);
+		const replace = body.replace === true;
+		if (paired !== undefined && !replace) {
+			const connected = this.link(runnerId)?.alive === true;
+			return Response.json(
+				{ error: `${paired.name ?? runnerId} is paired as "${runnerId}"${connected ? " and connected now" : ""}; approving would replace its credential, so choose another name or replace it`, exists: true, connected, runnerId },
+				{ status: 409 },
+			);
+		}
+		if (this.pairings.approve(body.code, { runnerId, name, preset: body.preset, replace: paired !== undefined }) !== "ok") return gone();
+		return Response.json({ approved: true, runnerId, name, preset: body.preset, replaces: paired !== undefined });
 	}
 
 	/**
@@ -8676,6 +8783,12 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			console.error(`plugins: ${String(error)}`);
 		}
+		// Pairing codes past their ten minutes, approved or not (src/runner/pairing.ts).
+		try {
+			this.pairings.sweep();
+		} catch (error) {
+			console.error(`pairing: ${String(error)}`);
+		}
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -8730,11 +8843,11 @@ export class AgentDO extends DurableObject<Env> {
 			.finally(() => this.sweeping.delete(key));
 	}
 
-	/** When the next scheduled job, reminder or ticker poll is due, or the next sweep of integrations' caches. */
+	/** When the next scheduled job, reminder or ticker poll is due, the next sweep of integrations' caches, or a pairing code expires. */
 	private nextDue(): number | undefined {
 		const expiry = this.conversations.nextExpiry();
 		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.background.nextDue(), this.plugins?.nextSweep()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
