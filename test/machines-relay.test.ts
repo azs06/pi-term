@@ -1,11 +1,13 @@
-import { runInDurableObject } from "cloudflare:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { keepUnknown, runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { FromRunner, ModelFrame, RunnerHello } from "../src/runner/protocol.ts";
-import { relayTiming } from "../src/runner/relay-provider.ts";
+import { relayProvider, relayTiming } from "../src/runner/relay-provider.ts";
 import { hello, mintRunnerToken, openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
 /*
@@ -17,6 +19,8 @@ import { hello, mintRunnerToken, openRunnerSocket, waitForRunner, waitForRunnerG
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const CODEX = { provider: "openai-codex", modelId: "gpt-6-sol" };
 const CODEX_ID = "openai-codex/gpt-6-sol";
+const OPENAI = { provider: "openai", modelId: "gpt-6.1-sol" };
+const OPENAI_ID = "openai/gpt-6.1-sol";
 const saved = { ...runnerTiming };
 const savedRelay = { ...relayTiming };
 
@@ -46,12 +50,12 @@ const kvGet = (stub: DurableObjectStub, key: string) => inside(stub, (_instance,
 const kvPut = (stub: DurableObjectStub, key: string, value: unknown) => inside(stub, (_instance, state) => state.storage.kv.put(key, value));
 const kvList = (stub: DurableObjectStub, prefix: string) => inside(stub, (_instance, state) => [...state.storage.kv.list({ prefix })].map(([key, value]) => [key, value]));
 
-function codexMessage(text: string, from: string) {
+function codexMessage(text: string, from: string, asked: { provider: string; modelId: string } = CODEX) {
 	return {
 		...fauxAssistantMessage(text),
-		api: "openai-codex-responses",
-		provider: "openai-codex",
-		model: "gpt-6-sol",
+		api: asked.provider === "openai-codex" ? "openai-codex-responses" : "openai-responses",
+		provider: asked.provider,
+		model: asked.modelId,
 		responseId: `resp-${from}-${crypto.randomUUID()}`,
 		usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 } },
 	};
@@ -87,7 +91,7 @@ async function relayer(stub: DurableObjectStub, runnerId: string, options: { mod
 			asleep = true;
 			return;
 		}
-		const message = codexMessage(`from ${runnerId}`, runnerId);
+		const message = codexMessage(`from ${runnerId}`, runnerId, frame);
 		send({ type: "model-event", id: frame.id, event: { type: "start", partial: { ...message, content: [] } } });
 		send({ type: "model-event", id: frame.id, event: { type: "done", reason: "stop", message } });
 		send({ type: "result", id: frame.id, ok: true, value: null });
@@ -111,9 +115,9 @@ async function post(stub: DurableObjectStub, path: string, body: unknown) {
 
 type Reply = { role: string; provider?: string; content: unknown; relayedBy?: string; fallback?: { requested: string; reasons: string[]; why?: { code: string; machine?: string }[] } };
 
-/** Ask once on the Codex model in the main chat; the settled submission and the last assistant message. */
-async function ask(stub: DurableObjectStub) {
-	await post(stub, "/configure", { model: CODEX });
+/** Ask once on the Codex model (or `model`) in the main chat; the settled submission and the last assistant message. */
+async function ask(stub: DurableObjectStub, model: { provider: string; modelId: string } = CODEX) {
+	await post(stub, "/configure", { model });
 	const { submissionId } = await post(stub, "/submit", { text: "hi" });
 	const settled = (await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json()) as any;
 	const messages = (await (await stub.fetch("https://agent/context")).json()) as Reply[];
@@ -264,6 +268,62 @@ describe("relay", () => {
 		expect(await serves()).toBe(true);
 	});
 
+	it("never takes a Restricted machine's sign-in as the relay's, since it never relays", async () => {
+		const stub = agent("relay-sign-ins-restricted");
+		const signInOf = async () => ((await inside(stub, (instance) => instance.modelChoices())) as { value: string; signIn?: { state: string } }[]).find((c) => c.value === OPENAI_ID)?.signIn;
+		await relayer(stub, "mac", { models: [], extra: { signIns: {} } });
+		await relayer(stub, "office", { token: await mintRunnerToken(stub, "office", { preset: "restricted" }), extra: { signIns: { openai: { state: "ok" } } } });
+		expect(await signInOf()).toBeUndefined();
+	});
+
+	it("keeps a chat's relay machine per provider: a turn on another provider doesn't move it", async () => {
+		const stub = agent("relay-sticky-provider");
+		const mac = await relayer(stub, "mac", { models: [OPENAI_ID] });
+		const work = await relayer(stub, "work", { models: [CODEX_ID, OPENAI_ID] });
+		// Only the work laptop relays Codex; the chat's own machine (the Mac) still relays OpenAI.
+		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "work" });
+		expect((await ask(stub, OPENAI)).reply).toMatchObject({ relayedBy: "mac" });
+		expect(mac.frames).toHaveLength(1);
+		expect(work.frames).toHaveLength(1);
+	});
+
+	it("matches the account per provider: another provider's account tag never decides", async () => {
+		const stub = agent("relay-sticky-account-provider");
+		const mac = await relayer(stub, "mac", { models: [CODEX_ID, OPENAI_ID], extra: { relayAccounts: { "openai-codex": "codex-a", openai: "openai-a" } } });
+		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "mac" });
+		mac.socket.close(1001, "lid closed");
+		await waitForRunnerGone(stub, mac.hostname);
+		await relayer(stub, "work", { models: [OPENAI_ID], extra: { relayAccounts: { openai: "openai-b" } } });
+		await relayer(stub, "linux", { models: [OPENAI_ID], extra: { relayAccounts: { openai: "openai-a" } } });
+		// On OpenAI the chat has no relay yet: the Mac's OpenAI account decides, not its Codex one.
+		expect((await ask(stub, OPENAI)).reply).toMatchObject({ relayedBy: "linux" });
+	});
+
+	it("keeps a machine's Claude Code state through a restart whose check couldn't tell", () => {
+		const stored = hello("work", { claudeCode: "ok", signIns: { openai: { state: "ok" } } });
+		expect(keepUnknown(stored, hello("work", { signIns: { openai: { state: "unknown" } } })).claudeCode).toBe("ok");
+		expect(keepUnknown(stored, hello("work", { signIns: { openai: { state: "ok" } } })).claudeCode).toBe("ok");
+		expect(keepUnknown(stored, hello("work", { signIns: {}, claudeCode: "signed-out" })).claudeCode).toBe("signed-out");
+		expect(keepUnknown(undefined, hello("work", { signIns: {} })).claudeCode).toBeUndefined();
+	});
+
+	it("drops a chat's relay machine and a session's machine gone unused for a month, in the daily upkeep", async () => {
+		const stub = agent("relay-upkeep");
+		const old = Date.now() - 31 * 24 * 3_600_000;
+		await inside(stub, async (_instance, state) => {
+			const kv = state.storage.kv;
+			kv.put("relay-by:old:openai", { runnerId: "work", at: old });
+			kv.put("relay-by:new:openai", { runnerId: "work", at: Date.now() });
+			kv.put("claude-session:old", { runnerId: "work", at: old });
+			kv.put("claude-session:new", { runnerId: "work", at: Date.now() });
+			kv.delete("upkeep-done");
+			await state.storage.setAlarm(Date.now() + 3_600_000);
+		});
+		expect(await runDurableObjectAlarm(stub)).toBe(true);
+		expect((await kvList(stub, "relay-by:")).map(([key]) => key)).toEqual(["relay-by:new:openai"]);
+		expect((await kvList(stub, "claude-session:")).map(([key]) => key)).toEqual(["claude-session:new"]);
+	});
+
 	it("forgets a removed machine as a chat's relay", async () => {
 		const stub = agent("relay-revoke");
 		await relayer(stub, "mac", { models: [] });
@@ -301,8 +361,24 @@ async function coder(stub: DurableObjectStub, runnerId: string, options: { claud
 	return { socket, commands, hostname: greeting.hostname, sleep: () => (asleep = true) };
 }
 
-/** One claude_code call in the main chat; the tool result the model saw. */
-async function claudeCode(stub: DurableObjectStub, args: Record<string, string>) {
+type Card = { id: string; what?: string; detail?: string; runnerId?: string; untrusted?: true };
+const pending = async (stub: DurableObjectStub) => ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: Card[] }).pending;
+async function cardFor(stub: DurableObjectStub, match: (card: Card) => boolean): Promise<Card> {
+	for (let i = 0; i < 500; i++) {
+		const found = (await pending(stub)).find(match);
+		if (found !== undefined) return found;
+		await sleep(10);
+	}
+	throw new Error("no such card was asked");
+}
+const answerCard = (stub: DurableObjectStub, id: string, approve: boolean) => stub.fetch(`https://agent/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ approve }) });
+const approvalIds = (stub: DurableObjectStub) => inside<string[]>(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "approval:" })].map(([key]) => key.slice("approval:".length)));
+
+/**
+ * One claude_code call in the main chat; the tool result the model saw. `card`: the call runs on a machine that is
+ * neither the chat's nor the primary, so the user is asked first, and approves or denies it.
+ */
+async function claudeCode(stub: DurableObjectStub, args: Record<string, string>, card?: "approve" | "deny") {
 	let seen: { content: { text?: string }[]; isError?: boolean } | undefined;
 	faux.setResponses([
 		fauxAssistantMessage([fauxToolCall("claude_code", { task: "fix it", ...args })], { stopReason: "toolUse" }),
@@ -312,8 +388,11 @@ async function claudeCode(stub: DurableObjectStub, args: Record<string, string>)
 		},
 	]);
 	const { submissionId } = await post(stub, "/submit", { text: "go" });
-	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
-	return { text: seen?.content.map((c) => c.text ?? "").join("") ?? "", isError: seen?.isError === true };
+	const settled = stub.fetch(`https://agent/wait?submission=${submissionId}`);
+	const asked = card === undefined ? undefined : await cardFor(stub, (c) => c.id.startsWith("claude-code-machine:"));
+	if (asked !== undefined) await answerCard(stub, asked.id, card === "approve");
+	await settled;
+	return { text: seen?.content.map((c) => c.text ?? "").join("") ?? "", isError: seen?.isError === true, card: asked };
 }
 
 describe("claude_code across machines", () => {
@@ -337,7 +416,7 @@ describe("claude_code across machines", () => {
 		const mac = await coder(stub, "mac", { claudeCode: "ok" });
 		const work = await coder(stub, "work", { claudeCode: "ok" });
 		await coder(stub, "office", { claudeCode: "ok", token: await mintRunnerToken(stub, "office", { preset: "restricted" }) });
-		expect((await claudeCode(stub, { machine: "work-host" })).isError).toBe(false);
+		expect((await claudeCode(stub, { machine: "work-host" }, "approve")).isError).toBe(false);
 		expect(work.commands).toHaveLength(1);
 		const cloud = await claudeCode(stub, { machine: "cloud" });
 		expect(cloud).toMatchObject({ isError: true, text: expect.stringContaining("never runs on the cloud machine") });
@@ -351,7 +430,7 @@ describe("claude_code across machines", () => {
 		const stub = agent("claude-signed-in");
 		const mac = await coder(stub, "mac", { claudeCode: "signed-out" });
 		const work = await coder(stub, "work", { claudeCode: "ok" });
-		expect((await claudeCode(stub, {})).isError).toBe(false);
+		expect((await claudeCode(stub, {}, "approve")).isError).toBe(false);
 		expect(mac.commands).toHaveLength(0);
 		expect(work.commands).toHaveLength(1);
 		// Named, it says why it can't.
@@ -365,10 +444,10 @@ describe("claude_code across machines", () => {
 		const stub = agent("claude-resume");
 		const mac = await coder(stub, "mac", { claudeCode: "ok" });
 		const work = await coder(stub, "work", { claudeCode: "ok", session: "sess-1" });
-		expect((await claudeCode(stub, { machine: "work" })).isError).toBe(false);
+		expect((await claudeCode(stub, { machine: "work" }, "approve")).isError).toBe(false);
 		expect(await kvGet(stub, "claude-session:sess-1")).toMatchObject({ runnerId: "work" });
-		// The chat is on the Mac, and the Mac is named: the resume still goes to the session's machine.
-		const resumed = await claudeCode(stub, { resume: "sess-1", machine: "mac" });
+		// The chat is on the Mac, and the Mac is named: the resume still goes to the session's machine, asked again.
+		const resumed = await claudeCode(stub, { resume: "sess-1", machine: "mac" }, "approve");
 		expect(resumed.isError).toBe(false);
 		expect(work.commands).toHaveLength(2);
 		expect(work.commands[1]).toContain("--resume 'sess-1'");
@@ -377,5 +456,134 @@ describe("claude_code across machines", () => {
 		const asleep = await claudeCode(stub, { resume: "sess-1" });
 		expect(asleep).toMatchObject({ isError: true, text: expect.stringContaining("can be resumed only there") });
 		expect(mac.commands).toHaveLength(0);
+	});
+
+	it("asks the user before running on a machine that is neither the chat's nor the primary, as a move there does", async () => {
+		const stub = agent("claude-card");
+		const mac = await coder(stub, "mac", { claudeCode: "ok" });
+		const work = await coder(stub, "work", { claudeCode: "ok" });
+		const denied = await claudeCode(stub, { machine: "work" }, "deny");
+		expect(denied.card).toMatchObject({ what: "Run Claude Code on work-host?", runnerId: "work" });
+		expect(denied).toMatchObject({ isError: true, text: expect.stringContaining("The user said no") });
+		expect(work.commands).toHaveLength(0);
+		const approved = await claudeCode(stub, { machine: "work" }, "approve");
+		expect(approved.isError).toBe(false);
+		expect(work.commands).toHaveLength(1);
+		// The primary, and the chat's own machine, need no card.
+		expect((await claudeCode(stub, { machine: "primary" })).isError).toBe(false);
+		expect(mac.commands).toHaveLength(1);
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
+		expect((await claudeCode(stub, {})).isError).toBe(false);
+		expect(work.commands).toHaveLength(2);
+		expect((await approvalIds(stub)).sort()).toEqual([denied.card!.id, approved.card!.id].sort());
+	});
+
+	it("runs only on the chat's machine or the primary in a run nobody can be asked in, and an untrusted run's card says so", async () => {
+		const stub = agent("claude-card-unasked");
+		await coder(stub, "mac", { claudeCode: "ok" });
+		const work = await coder(stub, "work", { claudeCode: "ok" });
+		const tried = (overrides: Record<string, () => Promise<boolean>>) =>
+			inside<({ error: string } | { runnerId: string })[]>(stub, async (instance) => {
+				Object.assign(instance, overrides);
+				try {
+					const choose = async (asked: object, task: string) => {
+						const access = await instance.claudeCodeMachine(1, asked, BACKGROUND_CONTEXT, task);
+						return "error" in access ? access : { runnerId: access.runnerId };
+					};
+					return [await choose({ machine: "work" }, "7"), await choose({}, "8")];
+				} finally {
+					for (const key of Object.keys(overrides)) delete instance[key];
+				}
+			});
+		const [watchElsewhere, watchHere] = await tried({ watchWoken: async () => true });
+		expect(watchElsewhere).toMatchObject({ error: expect.stringContaining("an integration's watch woke") });
+		expect(watchHere).toEqual({ runnerId: "mac" });
+		const [scheduledElsewhere] = await tried({ unattended: async () => true });
+		expect(scheduledElsewhere).toMatchObject({ error: expect.stringContaining("scheduled") });
+		expect(await approvalIds(stub)).toEqual([]);
+		expect(work.commands).toHaveLength(0);
+
+		await inside(stub, (instance) => {
+			instance.untrusted = async () => true;
+		});
+		const asked = await claudeCode(stub, { machine: "work" }, "deny");
+		expect(asked.card?.untrusted).toBe(true);
+		expect(work.commands).toHaveLength(0);
+	});
+
+	it("resumes a session from before machines were recorded on the Mac, and says one from a removed machine can't be", async () => {
+		const stub = agent("claude-resume-legacy");
+		const mac = await coder(stub, "mac", { claudeCode: "ok" });
+		const work = await coder(stub, "work", { claudeCode: "ok", session: "sess-w" });
+		expect((await claudeCode(stub, { resume: "sess-old" })).isError).toBe(false);
+		expect(mac.commands).toHaveLength(1);
+		expect(mac.commands[0]).toContain("--resume 'sess-old'");
+		expect((await claudeCode(stub, { machine: "work" }, "approve")).isError).toBe(false);
+		await stub.fetch("https://agent/runner-tokens?runner=work", { method: "DELETE" });
+		const gone = await claudeCode(stub, { resume: "sess-w" });
+		expect(gone).toMatchObject({ isError: true, text: expect.stringContaining("no longer paired") });
+		expect(work.commands).toHaveLength(1);
+	});
+});
+
+describe("relayProvider", () => {
+	const model = { id: "gpt-6-sol", name: "GPT", api: "openai-codex-responses", provider: "openai-codex", baseUrl: "", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 } as any;
+	/** A fallback that answers at once, counting its uses. */
+	const standIn = (used: { n: number }) => () => {
+		used.n++;
+		const stream = createAssistantMessageEventStream();
+		const message = { ...fauxAssistantMessage("Claude"), provider: "anthropic", model: "claude-sonnet-5-5" } as any;
+		queueMicrotask(() => {
+			stream.push({ type: "done", reason: "stop", message });
+			stream.end(message);
+		});
+		return stream;
+	};
+
+	it("stops when the request is aborted, even while a machine's check waits, and tries nothing after it", async () => {
+		const used = { n: 0 };
+		let checks = 0;
+		let requests = 0;
+		// A machine that just slept: its check gives up after a while. The next one would answer.
+		const asleep = { alive: true, check: () => (checks++, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 300))), model: async () => (requests++, { ok: true, value: null }) };
+		const awake = { alive: true, check: async () => (checks++, true), model: async () => (requests++, { ok: true, value: null }) };
+		const provider = relayProvider({ providerId: "openai-codex", name: "ChatGPT", models: [model], hops: () => [{ runnerId: "mac", link: asleep as any }, { runnerId: "work", link: awake as any }], fallbacks: [standIn(used)] });
+		const end = async (signal: AbortSignal) => {
+			let last: any;
+			for await (const event of provider.streamSimple(model, { messages: [] } as any, { signal })) last = event;
+			return last;
+		};
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(), 20);
+		const started = Date.now();
+		expect(await end(controller.signal)).toMatchObject({ type: "error", reason: "aborted", error: { stopReason: "aborted" } });
+		expect(Date.now() - started).toBeLessThan(250);
+		expect({ checks, requests, fallbacks: used.n }).toEqual({ checks: 1, requests: 0, fallbacks: 0 });
+		// Aborted before it began: no machine is even checked.
+		expect(await end(AbortSignal.abort())).toMatchObject({ type: "error", reason: "aborted" });
+		expect({ checks, requests, fallbacks: used.n }).toEqual({ checks: 1, requests: 0, fallbacks: 0 });
+	});
+
+	it("says a machine that went quiet timed out, though its request settles before its check does", async () => {
+		relayTiming.firstEventMs = 10;
+		const used = { n: 0 };
+		let settle: (settled: unknown) => void = () => {};
+		// Giving up on the machine settles its request first, then its check (RunnerLink.check's giveUp).
+		const quiet: any = {
+			alive: true,
+			check: async (freshMs?: number) => {
+				if (freshMs !== 0) return true;
+				quiet.alive = false;
+				settle({ ok: false, error: { message: "no answer to a check" } });
+				await sleep(30);
+				return false;
+			},
+			model: () => new Promise((resolve) => (settle = resolve)),
+		};
+		const provider = relayProvider({ providerId: "openai-codex", name: "ChatGPT", models: [model], hops: () => [{ runnerId: "mac", link: quiet }], fallbacks: [standIn(used)] });
+		let done: any;
+		for await (const event of provider.streamSimple(model, { messages: [] } as any)) if (event.type === "done") done = event.message;
+		expect(used.n).toBe(1);
+		expect(done.fallback.why).toEqual([expect.objectContaining({ code: "timeout", machine: "mac" })]);
 	});
 });

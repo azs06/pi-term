@@ -1265,7 +1265,8 @@ export function answerPath(state) {
 		state.choices.find((c) => c.viaMac && c.value.startsWith(`${model.provider}/`)) ??
 		(told || mac?.models?.includes(value) ? (state.choices.find((c) => c.viaMac) ?? { fallbacks: [] }) : undefined);
 	if (choice === undefined) return { kind: "direct", label };
-	const relaying = told !== undefined ? told : mac?.online && mac.models?.includes(value) ? mac.runnerId : null;
+	// A Restricted machine never relays (the server's relay order passes over it), though it is awake and lists the model.
+	const relaying = told !== undefined ? told : mac?.online && !mac.restricted && mac.models?.includes(value) ? mac.runnerId : null;
 	if (relaying) return { kind: "mac", label, ...(several && { machine: relaying, via: machineLabel(runners, relaying) }) };
 	// Waking the machine won't help: its login needs signing in again, so this wins over "asleep".
 	if (signInBroken(choice)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], state: "sign-in expired", ...signInNote(choice.signIn, model.provider) };

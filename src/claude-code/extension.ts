@@ -11,7 +11,9 @@ import type { RunnerHello } from "../runner/protocol.ts";
  * pi-term's loop (a subscription login powering another agent is what Anthropic's terms keep for its own apps). So
  * only on the user's machines, never the cloud machine, only from the user's chats, and never as a fallback: with no
  * machine of theirs awake the tool says so. Which machine: src/runner/relay-route.ts `claudeCodeOrder` (the one named,
- * else the chat's, the primary, then any signed in); a resume goes back to the machine its session ran on.
+ * else the chat's, the primary, then any signed in); a resume goes back to the machine its session ran on. Any machine
+ * but the chat's and the primary asks the user first, as moving the chat there does (src/agent-do.ts
+ * `claudeCodeElsewhere`).
  *
  * It runs through the runner's `exec`, inside the same sandbox as the agent's bash (the folders in access.jsonc; the
  * Claude login needs `keychain` and `~/.claude` in `toolWritePaths`). pi-term's approvals check the agent's own
@@ -35,10 +37,11 @@ export type MacAccess = MachineAccess;
 
 /**
  * What the AgentDO gives the tool: the machine for a call (`machine` and `resume` as the agent passed them), or why
- * there is none, said for the agent; and where a session ran, so a resume goes back there.
+ * there is none, said for the agent; and where a session ran, so a resume goes back there. On a machine other than the
+ * chat's and the primary, the user approves the call on a card first (`taskId`, the call's, names it).
  */
 export type ClaudeCodeHost = {
-	readonly machine: (conversationId: number, asked: { readonly machine?: string; readonly resume?: string }, context: Context) => Promise<MachineAccess | { readonly error: string }>;
+	readonly machine: (conversationId: number, asked: { readonly machine?: string; readonly resume?: string }, context: Context, taskId: string) => Promise<MachineAccess | { readonly error: string }>;
 	readonly sessionRan?: (sessionId: string, runnerId: string) => void;
 };
 
@@ -319,7 +322,7 @@ const Parameters = Type.Object({
 		}),
 	),
 	resume: Type.Optional(Type.String({ description: "A session id from an earlier claude_code result, to continue that session (it continues on the machine it ran on)" })),
-	machine: Type.Optional(Type.String({ description: "Which of the user's machines runs it, by name or id, or \"primary\"; default: the chat's machine, else the primary, else any signed in to Claude Code. Never the cloud machine" })),
+	machine: Type.Optional(Type.String({ description: "Which of the user's machines runs it, by name or id, or \"primary\"; default: the chat's machine, else the primary, else any signed in to Claude Code. Never the cloud machine. On any machine but the chat's and the primary, the user approves it in the app first" })),
 	model: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9._\\-\\[\\]]{1,60}$", description: "Claude Code's --model (opus, sonnet, haiku, or a full model id); default: the Mac's Claude Code default" })),
 	max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "Most agent turns it may take (default 60)" })),
 	minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_MINUTES, description: `Time limit (default ${DEFAULT_MINUTES})` })),
@@ -333,7 +336,7 @@ export function claudeCodeExtension(host: ClaudeCodeHost) {
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
-			const access = await host.machine(api.conversationId as unknown as number, { ...(args.machine !== undefined && { machine: args.machine }), ...(args.resume !== undefined && { resume: args.resume }) }, context);
+			const access = await host.machine(api.conversationId as unknown as number, { ...(args.machine !== undefined && { machine: args.machine }), ...(args.resume !== undefined && { resume: args.resume }) }, context, String(api.taskId));
 			if ("error" in access) return out(access.error, true);
 			const on = access.label === "" ? "" : ` on ${access.label}`;
 			const folder = grantedFolder(access.hello, args.folder);
