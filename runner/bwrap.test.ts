@@ -28,6 +28,8 @@ import {
 	windowsDriveWarnings,
 	WSL1_UNSUPPORTED,
 	WSL_DENY,
+	wslDeny,
+	wslDriveStamp,
 } from "./access.ts";
 import type { HostPlatform } from "./platform.ts";
 import { vsockFilter } from "./seccomp.ts";
@@ -541,9 +543,92 @@ describe("on WSL", () => {
 		expect(home.some((entry) => entry.some((part) => part.startsWith("/mnt")))).toBe(false);
 	});
 
-	it("keeps protected paths on a granted drive folder masked", () => {
-		const m = mounts(wslArgs([{ path: "/mnt/c/Users/u/proj", write: true }], { deny: [...deny, "/mnt/c/Users/u/proj/secrets"] }));
-		expect(m).toContainEqual(["--tmpfs", "/mnt/c/Users/u/proj/secrets"]);
+	it("refuses a protected path inside a folder granted on a drive, which other spellings of its name would reach", () => {
+		const file = "/state/access.jsonc";
+		const config = (folders: string[], extra: Record<string, unknown> = {}) =>
+			JSON.stringify({ folders: folders.map((path) => ({ path, access: "read-write" })), ...extra });
+		// DrvFs ignores case (SECRETS) and NTFS gives long names 8.3 forms (SECRET~1): a mask on `secrets` hides one name only.
+		const refused = policyFrom(config(["/mnt/c/Users/u/proj"], { deny: ["/mnt/c/Users/u/proj/secrets"] }), file, "/state", host);
+		expect(refused.grants).toEqual([]);
+		expect(refused.summary.error).toContain("/mnt/c/Users/u/proj/secrets is protected but inside /mnt/c/Users/u/proj, on the Windows drive /mnt/c");
+		expect(denial(refused, "/mnt/c/Users/u/proj/SECRETS/key", "read", file)).toContain("not accessible");
+		// The same under the drive granted by name, or a tool path on it.
+		expect(policyFrom(config(["/mnt/c"], { deny: ["/mnt/c/Users/u/AppData"] }), file, "/state", host).summary.error).toContain("on the Windows drive /mnt/c");
+		expect(policyFrom(config([], { toolPaths: ["/mnt/d/tools"], deny: ["/mnt/d/tools/keys"] }), file, "/state", host).summary.error).toContain("/mnt/d/tools/keys");
+		// A rule naming the granted folder itself, a drive no grant reaches, or a folder on ext4 is kept.
+		for (const ok of [
+			config(["/mnt/c/Users/u/proj"], { deny: ["/mnt/c/Users/u/proj"] }),
+			config(["/"], { deny: ["/mnt/c", "/mnt/d/x"] }),
+			config([`${HOME}/code`], { deny: [`${HOME}/code/private`] }),
+		]) {
+			expect(policyFrom(ok, file, "/state", host).summary.error).toBeUndefined();
+		}
+		// Off WSL, /mnt/c is a folder like any other.
+		expect(policyFrom(config(["/mnt/c/Users/u/proj"], { deny: ["/mnt/c/Users/u/proj/secrets"] }), file, "/state", { os: "linux" }).summary.error).toBeUndefined();
+	});
+
+	it("denies WSL's shared folders where the automount root puts them, / included", () => {
+		const file = "/state/access.jsonc";
+		const config = JSON.stringify({ folders: [{ path: "/", access: "read" }] });
+		const at = (root: string) => policyFrom(config, file, "/state", { os: "wsl", wsl: { ...host.wsl!, automountRoot: root, drives: [] } });
+		expect(at("/windir").deny).toEqual(expect.arrayContaining(["/windir/wsl", "/windir/wslg", "/mnt/wsl", "/mnt/wslg"]));
+		const top = at("/");
+		expect(top.deny).toEqual(expect.arrayContaining(["/wsl", "/wslg"]));
+		expect(denial(top, "/wsl/docker-desktop/shared-sockets", "read", file)).toContain("is protected");
+		expect(policyFrom("{", file, "/state", { os: "wsl", wsl: { ...host.wsl!, automountRoot: "/" } }).deny).toContain("/wslg");
+		expect(wslDeny("/mnt")).toEqual(WSL_DENY);
+	});
+
+	it("mounts no grant or tool path inside a protected path: the protected path beats it", () => {
+		const shared = mounts(wslArgs([{ path: "/mnt/wsl/shared", write: true }], { toolPaths: ["/mnt/wslg/tools"] }));
+		expect(shared.some((entry) => entry.some((part) => part.startsWith("/mnt/wsl")))).toBe(false);
+		// A folder on C: under a protected C:, with / granted: the drive stays an empty folder.
+		const c = mounts(wslArgs([{ path: "/", write: false }, { path: "/mnt/c/Users/u/proj", write: true }], { deny: [...deny, "/mnt/c"] }));
+		expect(c.some((entry) => entry.includes("/mnt/c/Users/u/proj"))).toBe(false);
+		expect(c).toContainEqual(["--tmpfs", "/mnt/c"]);
+		// Elsewhere on Linux too.
+		const linux = mounts(args(policy({ grants: [{ path: `${HOME}/.ssh/keys`, write: true }], deny: [`${HOME}/.ssh`] })));
+		expect(linux.some((entry) => entry.includes(`${HOME}/.ssh/keys`))).toBe(false);
+	});
+
+	it("leaves a drive inside a masked folder to the mask, which would hide its mount point", () => {
+		const m = mounts(wslArgs([{ path: "/", write: false }], { deny: [...deny, "/mnt"] }));
+		expect(m).toContainEqual(["--tmpfs", "/mnt"]);
+		for (const drive of ["/mnt/c", "/mnt/d"]) {
+			expect(m).not.toContainEqual(["--tmpfs", drive]);
+			expect(m).not.toContainEqual(["--remount-ro", drive]);
+		}
+	});
+
+	it("covers only folders at a drive letter: a file or link there is no drive's mount point", () => {
+		const odd = (path: string): PathKind => (path === "/mnt/d" ? "file" : path === "/mnt/c" ? { symlink: "/home/u/c" } : wslKind(path));
+		const m = mounts(bwrapArgs(policy({ grants: [{ path: "/", write: false }], deny, wsl }), { tmp: "/t", kind: odd }));
+		for (const drive of ["/mnt/c", "/mnt/d"]) {
+			expect(m).not.toContainEqual(["--tmpfs", drive]);
+			expect(m).not.toContainEqual(["--remount-ro", drive]);
+		}
+	});
+
+	it("keeps the file methods off a drive letter not mounted yet, as commands' PATH is", () => {
+		const file = "/state/access.jsonc";
+		const p = policy({ grants: [{ path: "/", write: true }], wsl });
+		expect(denial(p, "/mnt/e/x", "write", file)).toContain("is on the Windows drive /mnt/e");
+		expect(denial(p, "/mnt/wsl2/x", "write", file)).toBeUndefined();
+		expect(denial(policy({ grants: [{ path: "/mnt/e", write: true }], wsl }), "/mnt/e/x", "write", file)).toBeUndefined();
+	});
+
+	it("creates no placeholder on a drive the grant above it does not reach", () => {
+		const p = policy({ grants: [{ path: "/", write: true }], deny: ["/mnt/c/Users/u/.aws", "/mnt/e/key", `${HOME}/.aws`], wsl });
+		expect(denyPlaceholders(p, [`${HOME}/.aws`], HOME, wslKind).map((entry) => entry.path)).toEqual([`${HOME}/.aws`]);
+	});
+
+	it("reloads when a Windows drive is mounted anywhere, not only at a letter", () => {
+		const before = "96 66 0:72 / /mnt/c rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\";
+		const after = `${before}\n97 66 0:73 / /media/usb rw,noatime - 9p E:\\134 rw,aname=drvfs;path=E:\\`;
+		const exists = (path: string) => path === "/mnt/c";
+		expect(wslDriveStamp("/mnt", after, exists)).not.toBe(wslDriveStamp("/mnt", before, exists));
+		expect(wslDriveStamp("/mnt", before, (path) => exists(path) || path === "/mnt/f")).not.toBe(wslDriveStamp("/mnt", before, exists));
+		expect(wslDriveStamp("/mnt", before, exists)).toBe(wslDriveStamp("/mnt", before, exists));
 	});
 
 	it("drops WSL's interop variables, and loads the seccomp filter when asked", () => {

@@ -19,7 +19,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
-import { detectPlatform, type HostPlatform, onWindowsDrive, windowsDriveOf, type WslInfo } from "./platform.ts";
+import { detectPlatform, type HostPlatform, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
 import { vsockFilter } from "./seccomp.ts";
 
 /** This checkout (or the image's copy): the file helper runs from it, so its sandbox may read it. */
@@ -124,16 +124,27 @@ export function linuxRuntimeDeny(uid = process.getuid?.(), runtimeDir = process.
 /**
  * WSL's ways out of a Linux sandbox, denied even under a grant of `/`: /init, which runs Windows programs (WSL's binfmt
  * entry hands them to it); the interop servers' sockets in /run/WSL, through which it starts them; the folder WSL
- * shares between distros (/mnt/wsl, where Docker Desktop keeps its sockets); and WSLg's (/mnt/wslg: display, audio,
- * and its runtime folder).
+ * shares between distros (`wsl`, where Docker Desktop keeps its sockets); and WSLg's (`wslg`: display, audio, and its
+ * runtime folder). WSL mounts those two under the automount root (`<root>/wsl`, so /wsl with a root of /); /mnt/wsl and
+ * /mnt/wslg stay denied too, where its own init mounts the first and tools look for them.
  */
-export const WSL_DENY = ["/init", "/run/WSL", "/mnt/wsl", "/mnt/wslg"];
+export function wslDeny(automountRoot: string): string[] {
+	return [...new Set(["/init", "/run/WSL", "/mnt/wsl", "/mnt/wslg", join(automountRoot, "wsl"), join(automountRoot, "wslg")])];
+}
+
+/** `wslDeny` for the default automount root. */
+export const WSL_DENY = wslDeny("/mnt");
 
 /** What the policy keeps of WSL's details, or nothing off WSL. */
 function wslPolicy(host: HostPlatform): AccessPolicy["wsl"] {
 	if (host.wsl === undefined) return undefined;
 	const { version, drives, automountRoot } = host.wsl;
 	return { version, drives: drives.map(canonical), automountRoot };
+}
+
+/** The drives, and every `<root>/<letter>` as one not mounted yet (`onWindowsDrive`): what the file methods keep off. */
+function driveRoots(wsl: AccessPolicy["wsl"]): string[] {
+	return wsl === undefined ? [] : [...new Set([...wsl.drives, ...letterFolders(wsl.automountRoot)])];
 }
 
 /**
@@ -285,7 +296,7 @@ export function parseJsonc(text: string): unknown {
 function denyAll(error: string, stateDir: string, host: HostPlatform): AccessPolicy {
 	return {
 		grants: [],
-		deny: [...builtInDeny(stateDir), ...(host.os === "wsl" ? WSL_DENY : [])].map((path) => canonical(expandHome(path))),
+		deny: [...builtInDeny(stateDir), ...(host.os === "wsl" ? wslDeny(host.wsl?.automountRoot ?? "/mnt") : [])].map((path) => canonical(expandHome(path))),
 		readOnly: [runnerData()],
 		toolPaths: [],
 		toolWritePaths: [],
@@ -341,8 +352,8 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			return canonical(expanded);
 		};
 		const runtime = process.platform === "linux" && config.shell !== "container" ? linuxRuntimeDeny() : [];
-		const wsl = host.os === "wsl" && config.shell !== "container" ? WSL_DENY : [];
-		const deny = [...builtInDeny(stateDir), ...runtime, ...wsl, ...strings(config.deny, "deny")].map(absolute);
+		const wslRules = host.os === "wsl" && config.shell !== "container" ? wslDeny(host.wsl?.automountRoot ?? "/mnt") : [];
+		const deny = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny")].map(absolute);
 		const readOnly = [runnerData()];
 		const browser = screenshotBrowserGrant(home, stateDir);
 		const toolPaths = [...[...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute), ...(browser !== undefined ? [browser] : [])];
@@ -374,6 +385,25 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		if (config.shellUser !== undefined && (typeof config.shellUser !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(config.shellUser))) {
 			throw new Error(`"shellUser" must be a user name`);
 		}
+		const wsl = config.shell === "container" ? undefined : wslPolicy(host);
+		if (wsl !== undefined) {
+			// On a Windows drive, names ignore case (DrvFs's case=off) and NTFS may give long ones 8.3 short forms
+			// (SECRET~1). bubblewrap masks the one name a rule spells, so a command could reach the path by another, and
+			// the file methods compare names as spelt too. A rule under a folder on a drive that commands see therefore
+			// refuses the config; one naming the folder itself is masked where only that name exists.
+			const drives = driveRoots(wsl);
+			const shown = [...folders.map((folder) => folder.root.path), ...toolPaths, ...toolWritePaths];
+			for (const rule of [...deny, ...readOnly]) {
+				const drive = windowsDriveOf(rule, drives);
+				const holder = drive === undefined ? undefined : shown.find((root) => root !== rule && within(rule, root) && reaches(root, rule, drives));
+				if (drive !== undefined && holder !== undefined) {
+					throw new Error(
+						`${rule} is ${deny.includes(rule) ? "protected" : "the runner's own and read-only"} but inside ${holder}, on the Windows drive ${drive}, ` +
+							"where names ignore case and may have short 8.3 forms, so commands could reach it by another name; grant the folders beside it instead",
+					);
+				}
+			}
+		}
 		return {
 			grants: folders.map((folder) => folder.root),
 			deny,
@@ -385,7 +415,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
 			shell: config.shell === "container" ? "container" : "sandbox",
 			shellUser: config.shellUser as string | undefined,
-			wsl: config.shell === "container" ? undefined : wslPolicy(host),
+			wsl,
 			summary: { folders: folders.map(({ path, access, note }) => ({ path, access, ...(note !== undefined && { note }) })) },
 		};
 	} catch (error) {
@@ -399,7 +429,7 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const shown = path === real ? path : `${path} (${real})`;
 	if (policy.deny.some((root) => within(real, root))) return `${shown} is protected; the agent cannot access it`;
 	if (policy.scratch.some((root) => within(real, root))) return undefined;
-	const drives = policy.wsl?.drives ?? [];
+	const drives = driveRoots(policy.wsl);
 	const grants = policy.grants.filter((grant) => within(real, grant.path) && reaches(grant.path, real, drives));
 	if (grants.length === 0) {
 		if (policy.summary.error) return `${shown} is not accessible: ${policy.summary.error}`;
@@ -648,9 +678,13 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 		if (path === "/etc/resolv.conf" && options.pasta !== undefined) add(path, false, options.pasta.resolvConf);
 		else if (kind(path) !== "missing") add(path, false);
 	}
-	for (const grant of policy.grants) add(grant.path, grant.write);
-	for (const path of [...policy.toolPaths, ...(options.extraReads ?? [])]) add(path, false);
-	for (const path of policy.toolWritePaths) add(path, true);
+	// A grant or tool path inside a protected path is not mounted: the protected path beats it, as in `denial` (and in
+	// Seatbelt, whose deny rules come last). Masks only cover what is under a mount, never a mount inside them.
+	const open = (path: string) => !policy.deny.some((denied) => within(path, denied));
+	for (const grant of policy.grants) if (open(grant.path)) add(grant.path, grant.write);
+	for (const path of policy.toolPaths) if (open(path)) add(path, false);
+	for (const path of options.extraReads ?? []) add(path, false);
+	for (const path of policy.toolWritePaths) if (open(path)) add(path, true);
 	// Temp dirs are writable whatever the grants say; only a grant naming one shares the host's (and its sockets), not
 	// one of `/`.
 	for (const path of policy.scratch) {
@@ -690,7 +724,15 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 			if (dir === "/") break;
 		}
 	}
-	const hidden = drives.filter((drive) => !mounts.some((mount) => mount.path === drive) && mounts.some((mount) => within(drive, mount.path)));
+	// Drives a mount above would show, each a folder (a file or link at a letter is no drive's mount point) not already
+	// under a mask, which hides it with everything else there.
+	const hidden = drives.filter(
+		(drive) =>
+			kind(drive) === "dir" &&
+			!masks.some((mask) => within(drive, mask)) &&
+			!mounts.some((mount) => mount.path === drive) &&
+			mounts.some((mount) => within(drive, mount.path)),
+	);
 	for (const drive of hidden) mounts.push({ source: "", path: drive, write: false, hide: true });
 	const byPath = new Map<string, Mount>();
 	for (const mount of mounts) {
@@ -746,9 +788,12 @@ export function denyPlaceholders(
 ): { readonly path: string; readonly file: boolean }[] {
 	const seen = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths, ...policy.toolWritePaths];
 	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths];
-	const visible = (path: string) => builtIn.includes(path) && path !== homeDir && within(path, homeDir) && seen.some((root) => within(path, root));
+	// On WSL, only where the root reaches: never on a drive a grant of / or /mnt stops at.
+	const drives = driveRoots(policy.wsl);
+	const under = (path: string, root: string) => within(path, root) && reaches(root, path, drives);
+	const visible = (path: string) => builtIn.includes(path) && path !== homeDir && within(path, homeDir) && seen.some((root) => under(path, root));
 	const creatable = (path: string) =>
-		writable.some((root) => within(path, root)) && ![...policy.scratch, "/run", "/var/run"].some((root) => within(path, root));
+		writable.some((root) => under(path, root)) && ![...policy.scratch, "/run", "/var/run"].some((root) => within(path, root));
 	const denied = [...new Set(policy.deny)]
 		.filter((path) => (visible(path) || creatable(path)) && kind(path) === "missing")
 		.map((path) => {
@@ -1072,6 +1117,19 @@ const readText = (path: string) => {
 	}
 };
 
+/**
+ * On WSL, the Windows drives as detection finds them now (`windowsDrives`): one mounted since, at a letter or anywhere
+ * else (`mount -t drvfs E: /media/usb`), changes it, so the policy reloads and a grant above the drive stops reaching
+ * it. Commands already running keep the mounts they started with; a mount made below one of their mounts reaches them.
+ */
+export function wslDriveStamp(
+	automountRoot: string,
+	mountinfo = readText("/proc/self/mountinfo"),
+	exists = (path: string) => pathKind(path) !== "missing",
+): string {
+	return windowsDrives(mountinfo, automountRoot, exists).join("\0");
+}
+
 /** The policy for this machine, reloaded when the config file changes, with the sandbox files kept in step. */
 export class AccessControl {
 	private current: AccessPolicy;
@@ -1217,15 +1275,12 @@ export class AccessControl {
 	/**
 	 * On Linux, which protected and read-only paths exist: bubblewrap masks and binds what is there when the policy
 	 * loads, so a credential folder created later (`aws configure`) under a read-only grant reloads it, as does a
-	 * read-only folder that appears or goes away.
+	 * read-only folder that appears or goes away. On WSL, so does a Windows drive mounted since (`wslDriveStamp`).
 	 */
 	private denyStamp(policy: AccessPolicy): string {
 		if (process.platform !== "linux" || policy.shell !== "sandbox") return "";
 		const stamp = [...policy.deny, ...policy.readOnly].map((path) => (pathKind(path) === "missing" ? 0 : 1)).join("");
-		// On WSL, a drive mounted since (a USB disk) reloads too, so a grant above it stops reaching it.
-		if (policy.wsl === undefined) return stamp;
-		const root = policy.wsl.automountRoot;
-		return `${stamp}:${[..."abcdefghijklmnopqrstuvwxyz"].filter((letter) => pathKind(join(root, letter)) !== "missing").join("")}`;
+		return policy.wsl === undefined ? stamp : `${stamp}:${wslDriveStamp(policy.wsl.automountRoot)}`;
 	}
 
 	private load(): AccessPolicy {

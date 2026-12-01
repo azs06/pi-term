@@ -87,6 +87,11 @@ function automountRoot(conf: string | undefined): string {
 
 const unescapeMount = (field: string) => field.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(Number.parseInt(octal, 8)));
 
+/** The names WSL keeps for Windows drives under the automount root: `<root>/a` to `<root>/z`. */
+export function letterFolders(root: string): string[] {
+	return [..."abcdefghijklmnopqrstuvwxyz"].map((letter) => join(root, letter));
+}
+
 /**
  * The Windows drives' mount points: from the mount table (/proc/self/mountinfo), drvfs mounts (WSL 1), 9p mounts
  * serving drvfs (WSL 2), and 9p or virtiofs mounts at `<root>/<letter>` (WSL 2's virtiofs mode); and any
@@ -104,8 +109,7 @@ export function windowsDrives(mountinfo: string | undefined, root: string, exist
 		const drvfs = fstype === "drvfs" || (fstype === "9p" && /(^|[,;])aname=drvfs([,;]|$)/.test(options));
 		if (mountPoint.startsWith("/") && (drvfs || ((fstype === "9p" || fstype === "virtiofs") && letter(mountPoint)))) drives.add(mountPoint);
 	}
-	for (const name of "abcdefghijklmnopqrstuvwxyz") {
-		const path = join(root, name);
+	for (const path of letterFolders(root)) {
 		if (exists(path)) drives.add(path);
 	}
 	return [...drives].sort();
@@ -115,12 +119,15 @@ export function windowsDrives(mountinfo: string | undefined, root: string, exist
  * What kind of machine this is. WSL is told by its kernel (`Microsoft` in /proc/version on WSL 1, `microsoft` on WSL 2's
  * kernels) or, for a custom WSL 2 kernel, by the distro's own signs: WSL_DISTRO_NAME, the interop binfmt entry, or
  * /run/WSL. A container is plain Linux whatever its kernel: Docker Desktop's run on a WSL 2 kernel but have none of
- * WSL's ways into Windows.
+ * WSL's ways into Windows. The `container` variable alone does not make one where WSL's interop servers are (/run/WSL),
+ * nor when it says `wsl`, which WSL itself sets for systemd: taking WSL for a container would drop every WSL rule.
  */
 export function detectPlatform(facts: HostFacts = hostFacts): HostPlatform {
 	if (facts.platform === "darwin") return { os: "darwin" };
 	if (facts.platform !== "linux") return { os: "other" };
-	const container = facts.exists("/.dockerenv") || facts.exists("/run/.containerenv") || facts.env.container !== undefined;
+	const variable = facts.env.container;
+	const named = variable !== undefined && variable !== "" && variable !== "wsl" && !facts.exists("/run/WSL");
+	const container = facts.exists("/.dockerenv") || facts.exists("/run/.containerenv") || named;
 	if (container) return { os: "linux", container: true };
 	const kernel = `${facts.read("/proc/version") ?? ""}\n${facts.read("/proc/sys/kernel/osrelease") ?? ""}`;
 	// WSL 1's made-up kernel: "4.4.0-19041-Microsoft (Microsoft@Microsoft.com)". WSL 2's: "5.15.x-microsoft-standard-WSL2".

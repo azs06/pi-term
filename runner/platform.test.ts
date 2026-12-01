@@ -117,6 +117,13 @@ describe("telling WSL from Linux", () => {
 		expect(detectPlatform(machine({ "/proc/version": WSL2_KERNEL }, { container: "podman" }))).toEqual({ os: "linux", container: true });
 	});
 
+	it("WSL despite a container variable: WSL's own container=wsl (it starts systemd with it), an empty one, or one where /run/WSL shows", () => {
+		for (const container of ["wsl", ""]) expect(detectPlatform(wsl2({}, { container })).os).toBe("wsl");
+		expect(detectPlatform(wsl2({}, { container: "lxc" })).os).toBe("wsl");
+		// Without WSL's interop servers, the variable still means a container.
+		expect(detectPlatform(wsl2({ "/run/WSL/1_interop": undefined }, { container: "lxc" }))).toEqual({ os: "linux", container: true });
+	});
+
 	it("macOS and anything else", () => {
 		expect(detectPlatform(machine({}, {}, "darwin"))).toEqual({ os: "darwin" });
 		expect(detectPlatform(machine({}, {}, "win32"))).toEqual({ os: "other" });
