@@ -116,6 +116,12 @@ type Local = {
 	/** id → how many picks of files for its task are still going up: its Start waits for them. */
 	sessionAttaching: Record<string, number>;
 	/**
+	 * id → why its last New session didn't start, shown under its task box until the task changes or a start is tried
+	 * again. Here, not in the box: the box is drawn anew when the screen crosses the narrow layout's width (in the card,
+	 * or at the page's foot), and a start that fails after that must still be said.
+	 */
+	sessionErrors: Record<string, string>;
+	/**
 	 * id → the model picked for its next coding sessions (`provider/modelId`); none, Main's. Here, not in the card, so the
 	 * bar's New session sends the same one as the card's arrow. Kept after a start, as the chat's picker keeps its pick:
 	 * a few sessions in a row on one model shouldn't each need it picked again (the task, used up, is cleared).
@@ -133,7 +139,7 @@ type Local = {
 	viewer?: Shown;
 };
 
-export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionModels: {}, starting: {}, trashSeq: 0 }));
+export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionErrors: {}, sessionModels: {}, starting: {}, trashSeq: 0 }));
 
 export function useLocal<T>(select: (state: Local) => T): T {
 	return useStore(local, select);
@@ -224,7 +230,12 @@ function pickedModel(id: string): string {
 export async function startSession(project: Project, task: string): Promise<string | undefined> {
 	const { id } = project;
 	if (local.getState().starting[id]) return undefined;
-	if (local.getState().sessionAttaching[id]) return "its files are still uploading.";
+	const failedFor = (why: string) => {
+		local.setState((s) => ({ sessionErrors: withKey(s.sessionErrors, id, why) }));
+		return why;
+	};
+	clearSessionError(id);
+	if (local.getState().sessionAttaching[id]) return failedFor("its files are still uploading.");
 	const files = local.getState().sessionFiles[id] ?? [];
 	const photos = files.flatMap((item) => (item.photo ? [item.photo] : []));
 	const text = submitText(
@@ -232,7 +243,7 @@ export async function startSession(project: Project, task: string): Promise<stri
 		files.flatMap((item) => (item.file ? [item.file] : [])),
 	);
 	const long = sessionTaskTooLong(text, files.filter((item) => item.file).length);
-	if (long !== undefined) return long;
+	if (long !== undefined) return failedFor(long);
 	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
 	// The same task on the same model tried again keeps its requestId; a changed one is a new start.
 	const model = pickedModel(id);
@@ -252,10 +263,15 @@ export async function startSession(project: Project, task: string): Promise<stri
 		const why = errorText(error);
 		// The page says it under the box; a toast only when the user has gone elsewhere and wouldn't see it.
 		if (location.hash !== hash) toast("error", `The session didn't start in ${project.name}: ${why}`);
-		return why;
+		return failedFor(why);
 	} finally {
 		local.setState((s) => ({ starting: withKey(s.starting, id, undefined) }));
 	}
+}
+
+/** What is said under a project's task box is no longer so (the task changed, files were added, a start is tried again). */
+export function clearSessionError(id: string): void {
+	if (local.getState().sessionErrors[id] !== undefined) local.setState((s) => ({ sessionErrors: withKey(s.sessionErrors, id, undefined) }));
 }
 
 let editSessions = 0;

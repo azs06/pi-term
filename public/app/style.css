@@ -2879,23 +2879,67 @@ textarea.project-notes-field {
 		min-height: 44px;
 		min-width: 44px;
 	}
-	/* A session's row on one line: its title, then one section at the far end for its status and link: its PR (state
-	   and the arrow out to GitHub), or, with none yet, how long ago. The list's two columns are shared by every row
-	   (subgrid, as on a computer), so the sections line up; an untitled session shows its branch for a title. */
+	/* A session's row on two lines, as a phone's lists have them: its title with the row's whole width (two lines of it
+	   at most), then a quiet line of what there is to say: its PR (number and state, a link out to GitHub of its own),
+	   what an open one waits on, and how long ago. An untitled session shows its branch for a title. */
 	.session-list {
-		grid-template-columns: minmax(0, 1fr) auto;
-		column-gap: 12px;
+		display: block;
+	}
+	/* The second line's columns: the PR, what it waits on (which gives way first, cut short), the age (never cut), and
+	   what is left over. Its height is the PR link's tap height, so that link's box stays out of the title's line. */
+	.session-item {
+		grid-template-columns: auto minmax(0, auto) max-content minmax(0, 1fr);
+		grid-template-rows: auto minmax(30px, auto);
+		row-gap: 0;
+		padding-block: 10px 5px;
 	}
 	.session-row {
+		grid-row: 1 / 3;
+		grid-template-rows: subgrid;
+		min-height: 0;
 		padding-block: 0;
-		min-height: 48px;
+	}
+	.session-row > .session-text {
+		grid-column: 1 / -1;
+		grid-row: 1;
+	}
+	.session-row > .session-checks,
+	.session-row > .session-when {
+		grid-row: 2;
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+		font: var(--type-hint);
+		color: var(--muted);
+		white-space: nowrap;
+		text-align: left;
+	}
+	.session-row > .session-checks {
+		grid-column: 2;
+		overflow: hidden;
+	}
+	.session-row > .session-checks > .pr-state {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.session-row > .session-checks > :not(.pr-state) {
+		flex: none;
+	}
+	.session-row > .session-checks:empty {
+		display: none;
 	}
 	.session-row > .session-when {
-		grid-column: 2;
-		text-align: right;
-		min-width: 0;
+		grid-column: 3;
 	}
-	.session-row:has(+ .session-pr) > .session-when,
+	/* A dot between the line's parts: before what an open PR waits on, and before the age when something is before it. */
+	.session-row > .session-checks:not(:empty)::before,
+	.session-row:has(+ .session-pr) > .session-when::before {
+		content: "·";
+		margin-inline: 3px 1px;
+		color: var(--muted);
+	}
 	.session-row > .session-text > .session-branch,
 	.session-untitled {
 		display: none;
@@ -2903,21 +2947,61 @@ textarea.project-notes-field {
 	.session-title-branch {
 		display: inline;
 	}
+	/* The PR on that second line, first: plain words and its mark, no box; its own tap, taller than its words. */
 	.session-item > .session-pr {
-		grid-column: 2;
-		justify-self: end;
+		grid-column: 1;
+		grid-row: 2;
+		justify-self: start;
 		display: inline-flex;
 		align-items: center;
-		min-height: 48px;
 	}
 	.session-pr-link {
-		padding: 0 0 0 10px;
+		min-height: 30px;
+		padding: 0 6px 0 0;
 		margin: 0;
+		border: 0;
 		border-radius: var(--radius);
+		background: none;
 		outline-offset: -2px;
 	}
 	.session-pr-link:hover {
 		background: none;
+	}
+	.session-pr-link .pr-state {
+		color: var(--muted);
+	}
+	/* New session, at the page's foot where a phone's composer is: it stays there as the page scrolls under it, and on
+	   a short page it is still at the foot. The page's own foot padding is the dock's. */
+	.project-page:has(> .session-dock) {
+		display: flex;
+		flex-direction: column;
+		padding-bottom: 0;
+		/* What is scrolled into view (a control Tab reaches) stops clear of the dock, whose height the page is told. */
+		scroll-padding-bottom: calc(var(--session-dock, 150px) + 8px);
+	}
+	.project-page:has(> .session-dock) > * {
+		flex: none;
+	}
+	.session-dock {
+		position: sticky;
+		bottom: 0;
+		z-index: 5;
+		margin-top: auto;
+		/* The home indicator's room is the body's on this page (its padding-bottom), not added again here. */
+		padding: 18px 0 12px;
+		/* The page fades out under it rather than showing through beside the box's round corners. */
+		background: linear-gradient(to bottom, transparent, var(--page-canvas) 18px);
+	}
+	.session-dock .session-new {
+		background: var(--surface);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px -6px rgb(0 0 0 / 0.12);
+	}
+	.session-dock .project-error {
+		margin: 8px 4px 0;
+	}
+	/* The docked task grows less far than in the card: the page keeps some of the screen. */
+	.session-dock .session-task {
+		max-height: 30vh;
 	}
 	.session-task {
 		min-height: 44px;
@@ -14382,11 +14466,15 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		border-radius: 0;
 	}
 	.session-title {
-		display: block;
-		white-space: nowrap;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.session-pr .pr-icon {
-		display: none;
+		width: 13px;
+		height: 13px;
 	}
 	.project-phone-edit {
 		margin-top: 10px;
@@ -16080,5 +16168,17 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	.md-editor-tab {
 		min-height: 32px;
+	}
+}
+
+/* A narrow screen too short for a foot of its own (a phone on its side, a small window): New session is back in the
+   page's flow, after its cards, where it scrolls with them and can't cover its own controls. */
+@media (max-width: 719px) and (max-height: 520px) {
+	.session-dock {
+		position: static;
+		background: none;
+	}
+	.project-page:has(> .session-dock) {
+		scroll-padding-bottom: 0;
 	}
 }

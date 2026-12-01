@@ -27,7 +27,7 @@ import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { addSessionFiles, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
@@ -56,6 +56,7 @@ export function ProjectPage() {
 	const loading = projectShown !== undefined && !project;
 	// On a computer the bar is the page's header: the name is its title, where it lives its summary, Open and ⋯ its actions.
 	const wide = useMediaQuery(MEDIA.wide);
+	const narrow = useMediaQuery(MEDIA.narrow);
 	const more = (
 		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
 			<Icon path={MORE_ICON} size={20} />
@@ -95,6 +96,12 @@ export function ProjectPage() {
 			</div>
 			{/* Keyed by the project: another one's page starts with its cards folded and its notes cut, as app.js showProject. */}
 			<ProjectGrid key={projectShown ?? ""} project={project} hidden={loading} />
+			{/* A narrow screen's New session: at the page's foot, where a phone's composer is, the sessions above it. */}
+			{narrow && project?.kind === "github" && !loading && (
+				<SessionDock>
+					<NewSession key={project.id} project={project} docked />
+				</SessionDock>
+			)}
 		</section>
 	);
 }
@@ -421,37 +428,52 @@ const settled = (session: Session) => session.prState === "merged" || session.pr
 const orderSessions = (sessions: readonly Session[]) => [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
 
 /**
- * A GitHub project's coding sessions: a new one's task first (one line that grows; Enter starts it, Shift+Enter is a new
- * line, and an empty task is allowed; + adds files to it, shown over it until it starts), then a row each to its chat, on one line where there is room: its title, its PR
- * and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
- * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
- * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
+ * The foot of a narrow project page, holding New session. Its height is the page's `--session-dock`, which the page
+ * keeps clear at its foot when it scrolls something into view (a control focused by Tab is not left under the dock).
  */
-function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+function SessionDock({ children }: { children: ReactNode }) {
+	const ref = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const dock = ref.current;
+		const page = dock?.parentElement;
+		if (!dock || !page) return;
+		const measure = () => page.style.setProperty("--session-dock", `${Math.ceil(dock.getBoundingClientRect().height)}px`);
+		measure();
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+		observer?.observe(dock);
+		return () => {
+			observer?.disconnect();
+			page.style.removeProperty("--session-dock");
+		};
+	}, []);
+	return (
+		<div className="session-dock" ref={ref}>
+			{children}
+		</div>
+	);
+}
+
+/**
+ * A new session's task box: the task (one line that grows; Enter starts it on a computer, Shift+Enter is a new line, and
+ * an empty task is allowed), + for its files (shown over it until it starts), the model and Start. In the Coding
+ * sessions card on a wide screen; on a narrow one (`docked`) at the foot of the page, where a phone's composer is,
+ * with the list above it. What is typed, picked and attached is the project's (data.ts `local`), so it is the same
+ * box wherever it is drawn.
+ */
+function NewSession({ project, docked = false }: { project: Project; docked?: boolean }) {
 	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
-	const now = useNow();
 	const draft = useLocal((s) => s.sessionDrafts[id] ?? "");
 	const starting = useLocal((s) => Boolean(s.starting[id]));
 	const files = useLocal((s) => s.sessionFiles[id]) ?? NO_FILES;
 	const attaching = useLocal((s) => Boolean(s.sessionAttaching[id]));
 	const picker = useRef<HTMLInputElement>(null);
-	const [error, setError] = useState<string | undefined>(undefined);
-	const [all, setAll] = useState(false);
-	const twoPanes = useMediaQuery(MEDIA.twoPanes);
-	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
-	// As narrow as the stylesheet gives the task the box's first line (max-width: 719px): + then comes after it.
-	const narrow = !twoPanes;
-	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
-	const { data: git } = useQuery(gitQuery);
-	const { repo: clone, ghProject } = lastGitFor(project, git);
-	const prs = clone?.prs ?? ghProject?.prs ?? [];
-	const sessions = full ?? project.sessions ?? [];
-	const ordered = orderSessions(sessions);
-	const shown = all ? ordered : ordered.slice(0, limit);
+	// Why the last start failed: the project's (data.ts), so it outlives this box being drawn in the other place.
+	const error = useLocal((s) => s.sessionErrors[id]);
+	// Docked, the task has the box's first line and + comes after it, as the stylesheet lays a narrow one out.
+	const narrow = docked;
 	const start = async () => {
-		setError(undefined);
-		setError(await startSession(project, draft));
+		await startSession(project, draft);
 	};
 	const addButton = (
 		<button type="button" className="round add session-add" aria-label={attaching ? "Adding the files…" : `Add files to the task`} title={attaching ? "Adding…" : "Add photos or files"} disabled={starting || attaching} aria-busy={attaching || undefined} onClick={() => picker.current?.click()}>
@@ -460,7 +482,6 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	);
 	return (
 		<>
-			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
 			<div className="session-new">
 				{/* The files going with the task (the composer's tray): a picture as it looks, any other file by its name. */}
 				<div className="tray session-tray" hidden={files.length === 0}>
@@ -483,7 +504,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						// Taken, and the input emptied so the same file can be picked again.
 						const chosen = [...(event.currentTarget.files ?? [])];
 						event.currentTarget.value = "";
-						if (error) setError(undefined);
+						if (error) clearSessionError(id);
 						void addSessionFiles(id, chosen);
 					}}
 				/>
@@ -502,7 +523,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 					onChange={(event) => {
 						const value = event.currentTarget.value;
 						local.setState((s) => ({ sessionDrafts: { ...s.sessionDrafts, [id]: value } }));
-						if (error) setError(undefined);
+						if (error) clearSessionError(id);
 					}}
 					onKeyDown={(event) => {
 						// As the chat's composer: on a computer Enter starts and Shift+Enter is a new line; on a phone (no Shift) Enter is
@@ -527,6 +548,36 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 					The session didn't start: {error}
 				</p>
 			)}
+		</>
+	);
+}
+/**
+ * A GitHub project's coding sessions: on a wide screen a new one's task first (NewSession; a narrow one has it at the
+ * page's foot), then a row each to its chat. On a wide screen the row is one line: its title, its PR and how long ago;
+ * on a narrow one two, the title over a line of its PR, what that waits on and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
+ * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
+ * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
+ */
+function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+	const phone = useMediaQuery(MEDIA.phone);
+	const { id } = project;
+	const now = useNow();
+	const [all, setAll] = useState(false);
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	// Narrow (max-width: 719px, the stylesheet's own words): the task box is at the page's foot, not in this card.
+	const narrow = useMediaQuery(MEDIA.narrow);
+	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
+	const { data: git } = useQuery(gitQuery);
+	const { repo: clone, ghProject } = lastGitFor(project, git);
+	const prs = clone?.prs ?? ghProject?.prs ?? [];
+	const sessions = full ?? project.sessions ?? [];
+	const ordered = orderSessions(sessions);
+	const shown = all ? ordered : ordered.slice(0, limit);
+	return (
+		<>
+			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
+			{!narrow && <NewSession project={project} />}
 			{sessions.length ? (
 				<ul className="session-list" aria-label={`Coding sessions in ${project.name}`}>
 					{shown.map((session) => {
@@ -551,7 +602,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 									aria-label={`${title}, branch ${session.branch}${session.pr ? (status ? `, ${status}` : "") : ", no PR yet"}, ${when}`}
 								>
 									<span className="session-text">
-										{/* An untitled one: on a phone, whose row is one line, its branch is its title. */}
+										{/* An untitled one: on a narrow screen, with no line for it under the title, its branch is its title. */}
 										<span className="session-title">
 											{session.title ? (
 												title

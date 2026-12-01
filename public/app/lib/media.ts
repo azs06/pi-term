@@ -6,6 +6,8 @@ export const MEDIA = {
 	wide: "(min-width: 960px)",
 	/** Files shows the tree and the file side by side; Settings lists its pages on the left. */
 	twoPanes: "(min-width: 720px)",
+	/** The stylesheet's narrow layouts, word for word (`@media (max-width: 719px)`): not `twoPanes` turned round, which a width between 719 and 720 px answers differently. */
+	narrow: "(max-width: 719px)",
 	/** A diff shows two columns of code. */
 	wideDiff: "(min-width: 1000px)",
 	touch: "(pointer: coarse)",

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qk, queryClient } from "../../public/app/store/queries.ts";
-import { addSessionFiles, dropSessionFile, endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
+import { addSessionFiles, clearSessionError, dropSessionFile, endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
 import { commit } from "../../public/app/store/conversation.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
@@ -235,7 +235,7 @@ describe("New session's files", () => {
 		// A picture shrinks to the one small JPEG here.
 		vi.stubGlobal("createImageBitmap", async () => ({ width: 10, height: 10 }));
 		vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => photo.url }) });
-		local.setState({ sessionFiles: {}, sessionAttaching: {}, sessionModels: {}, starting: {} });
+		local.setState({ sessionFiles: {}, sessionAttaching: {}, sessionErrors: {}, sessionModels: {}, starting: {} });
 	});
 
 	it("uploads every file, a picture too, and sends a picture's shrunk copy with the task; a start uses them up", async () => {
@@ -295,6 +295,23 @@ describe("New session's files", () => {
 		release();
 		await second;
 		expect(names()).toEqual([["b.png", true, true]]);
+	});
+
+	it("keeps why a start failed with the project, for whichever box is drawn, until the task changes or a start is tried again", async () => {
+		const posts = server({ failures: 1 });
+		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
+		// In the store, not in the box that asked: that box may be gone (the screen crossed the narrow layout's width).
+		expect(local.getState().sessionErrors.g).toBe("Failed to fetch");
+		clearSessionError("g");
+		expect(local.getState().sessionErrors.g).toBeUndefined();
+		// What is refused before anything is sent is said the same way; a start that works says nothing.
+		local.setState({ sessionAttaching: { g: 1 } });
+		await startSession(project, "Fix it");
+		expect(local.getState().sessionErrors.g).toBe("its files are still uploading.");
+		local.setState({ sessionAttaching: {} });
+		expect(await startSession(project, "Fix it")).toBeUndefined();
+		expect(local.getState().sessionErrors.g).toBeUndefined();
+		expect(posts).toHaveLength(2);
 	});
 
 	it("waits for files still going up, keeps them when the start fails, and retries the same files as the same request", async () => {
