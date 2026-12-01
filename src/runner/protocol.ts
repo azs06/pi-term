@@ -9,7 +9,8 @@
  * output), `model-event` (one stream event), `result` (settles a call or a model stream), `notes-request` (send notes
  * credentials), `notes-report` (the outcome of a notes sync), `notes-flushed` (whether every local note is pushed),
  * `instructions` (the user's standing instructions file), `skills` (the user's skills, name and description each), and
- * `relay` (the relayed models and their providers' sign-ins, when a re-check finds they changed).
+ * `relay` (the relayed models, their providers' sign-ins and accounts, and Claude Code's state, when a re-check finds
+ * they changed).
  */
 
 /** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
@@ -90,7 +91,30 @@ export type RunnerHello = {
 	readonly os?: RunnerOs;
 	/** What confines the runner's shell and file helper. Older runners don't say. */
 	readonly sandbox?: RunnerSandbox;
+	/**
+	 * Claude Code on this machine, as `claude auth status` last said (`ClaudeCodeState`). Older runners don't say, and
+	 * the Worker then tries the machine as before; the command checks the login again either way.
+	 */
+	readonly claudeCode?: ClaudeCodeState;
+	/**
+	 * For each relayed provider signed in with an account it can name (a ChatGPT login), an opaque tag of that account:
+	 * a hash, never the account id or a token. Two machines with the same tag share the account, and so a provider's
+	 * prompt cache and reasoning replay; the Worker prefers such a machine when a chat's relay has to change. Older
+	 * runners don't say.
+	 */
+	readonly relayAccounts?: RelayAccounts;
 };
+
+/**
+ * Whether Claude Code can run here on the user's Claude subscription: `ok` (signed in with claude.ai), `signed-out`,
+ * `other` (signed in another way, an API key say, which claude_code refuses to bill) or `missing` (no `claude` on the
+ * PATH commands get).
+ */
+export type ClaudeCodeState = "ok" | "signed-out" | "other" | "missing";
+export const CLAUDE_CODE_STATES: readonly ClaudeCodeState[] = ["ok", "signed-out", "other", "missing"];
+
+/** Account tags by provider id (`RunnerHello.relayAccounts`). */
+export type RelayAccounts = Readonly<Record<string, string>>;
 
 export type RunnerOs = "darwin" | "linux" | "wsl" | "other";
 export const RUNNER_OSES: readonly RunnerOs[] = ["darwin", "linux", "wsl", "other"];
@@ -130,7 +154,14 @@ export function scrubSecrets(text: string): string {
  * The relay's re-check (pi's auth file changed, or a timer) found other models or sign-ins than the runner last sent:
  * both, whole, replacing the hello's. A server too old to know it ignores it.
  */
-export type RelayFrame = { readonly type: "relay"; readonly models: readonly string[]; readonly signIns: SignInReports };
+export type RelayFrame = {
+	readonly type: "relay";
+	readonly models: readonly string[];
+	readonly signIns: SignInReports;
+	/** The accounts and Claude Code's state as the hello has them, from a runner new enough to say; whole, like the rest. */
+	readonly relayAccounts?: RelayAccounts;
+	readonly claudeCode?: ClaudeCodeState;
+};
 
 /** Credentials for the notes repo (an Artifacts repo), kept in memory only. `sync` asks for a sync now. */
 export type NotesFrame = {

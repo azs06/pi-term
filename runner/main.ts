@@ -28,7 +28,8 @@ import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RelayWatch } from "./relay.ts";
-import { RunnerServer, relayStatus, setShellEnv } from "./server.ts";
+import { claudeCodeStatus } from "./claude-code.ts";
+import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
 
 const VERSION = "0.1.0";
 const HEARTBEAT_MS = 25_000;
@@ -87,12 +88,18 @@ const skills = new SkillsWatch(notesDir, access, log);
 const authPath = join(process.env.PI_CODING_AGENT_DIR ? expandHome(process.env.PI_CODING_AGENT_DIR) : join(homedir(), ".pi/agent"), "auth.json");
 const relay = new RelayWatch(
 	authPath,
-	(say) =>
-		relayStatus(relayProviders, say).catch((error) => {
-			// pi's runtime didn't load: that says nothing of the logins, so each keeps what was last known of it.
-			say(`could not list relay models: ${String(error)}`);
-			return { models: [], signIns: {}, unsure: Object.fromEntries(relayProviders.map((provider) => [provider, "pi's model runtime didn't load"])) };
-		}),
+	async (say) => {
+		const [status, claudeCode] = await Promise.all([
+			relayStatus(relayProviders, say).catch((error): RelayStatus => {
+				// pi's runtime didn't load: that says nothing of the logins, so each keeps what was last known of it.
+				say(`could not list relay models: ${String(error)}`);
+				return { models: [], signIns: {}, unsure: Object.fromEntries(relayProviders.map((provider) => [provider, "pi's model runtime didn't load"])) };
+			}),
+			// Whether claude_code can run here (the Worker chooses a machine for it by this); undefined keeps the last.
+			claudeCodeStatus().catch(() => undefined),
+		]);
+		return { ...status, ...(claudeCode !== undefined && { claudeCode }) };
+	},
 	log,
 );
 
@@ -224,7 +231,7 @@ function connect(): void {
 		if (ended || socket.readyState !== WebSocket.OPEN) return; // closed while listing; a retry is already scheduled
 		const hello = (summary: AccessSummary): RunnerHello => {
 			// The latest relay check, which a hello sent again (an access change) carries too.
-			const { models, signIns } = relay.current;
+			const { models, signIns, accounts, claudeCode } = relay.current;
 			relay.helloSent(relay.current);
 			return {
 				type: "hello",
@@ -237,6 +244,8 @@ function connect(): void {
 				version: VERSION,
 				models,
 				signIns,
+				...(accounts !== undefined && { relayAccounts: accounts }),
+				...(claudeCode !== undefined && { claudeCode }),
 				access: summary,
 				defaultCwd: defaultCwd(summary),
 				workspace: notesDir,

@@ -13,15 +13,18 @@ import {
 	type FromRunner,
 	type ModelFrame,
 	type CheckFrame,
+	type ClaudeCodeState,
 	type NotesFrame,
 	type NotesKeepFrame,
 	type ResetSessionsFrame,
 	type ReaderHandle,
+	type RelayAccounts,
 	type ResultFrame,
 	type SignIn,
 	type SignInReports,
 	type ToRunner,
 } from "../src/runner/protocol.ts";
+import { createHash } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { type AccessControl, scrubbedEnv } from "./access.ts";
 import { type ConfinedFiles, confinedFiles, type FileHelper } from "./confined-files.ts";
@@ -61,7 +64,38 @@ export function modelRuntime(): Promise<Models> {
  * sign-in is not known from this check, so they are in neither `models` nor `signIns`, and RelayWatch keeps what it
  * last knew of them (`unknown`, if nothing since it started). It is never sent.
  */
-export type RelayStatus = { readonly models: readonly string[]; readonly signIns: SignInReports; readonly unsure?: Readonly<Record<string, string>> };
+export type RelayStatus = {
+	readonly models: readonly string[];
+	readonly signIns: SignInReports;
+	readonly unsure?: Readonly<Record<string, string>>;
+	/** Account tags of the providers signed in with an account that names itself (`accountTag`), by provider id. */
+	readonly accounts?: RelayAccounts;
+	/** Claude Code's state on this machine (runner/claude-code.ts); absent when the check couldn't tell. */
+	readonly claudeCode?: ClaudeCodeState;
+};
+
+/** The JWT claim a ChatGPT login's access token names its account under (pi-ai's openai-codex OAuth reads the same). */
+const CHATGPT_AUTH_CLAIM = "https://api.openai.com/auth";
+
+/**
+ * An opaque tag of the account a provider's credential belongs to, for the hello's `relayAccounts`: a hash of the
+ * provider and the account id a ChatGPT login's token names (its `chatgpt_account_id`), never the id or the token
+ * itself. Undefined for a credential that names no account (an API key): such a machine is never counted as on the
+ * same account as another.
+ */
+export function accountTag(provider: string, apiKey: string | undefined): string | undefined {
+	const payload = apiKey?.split(".")[1];
+	if (payload === undefined) return undefined;
+	let account: unknown;
+	try {
+		const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
+		account = (claims[CHATGPT_AUTH_CLAIM] as { chatgpt_account_id?: unknown } | undefined)?.chatgpt_account_id;
+	} catch {
+		return undefined;
+	}
+	if (typeof account !== "string" || account === "") return undefined;
+	return createHash("sha256").update(`pi-term relay account\0${provider}\0${account}`).digest("base64url").slice(0, 16);
+}
 
 /**
  * The `provider/modelId` pairs this runner can relay, and each provider's sign-in. A provider counts only if its
@@ -76,16 +110,20 @@ export async function relayStatus(
 	const models = runtime ?? (await modelRuntime());
 	const signIns: Record<string, SignIn> = {};
 	const unsure: Record<string, string> = {};
+	const accounts: Record<string, string> = {};
 	const relayable = await Promise.all(
 		providers.map(async (provider) => {
 			try {
-				if ((await models.getAuth(provider)) === undefined) {
+				const auth = await models.getAuth(provider);
+				if (auth === undefined) {
 					log(`not relaying ${provider}: no credential configured in pi`);
 					signIns[provider] = { state: "signed-out" };
 					return [];
 				}
 				const available = await models.getAvailable(provider);
 				signIns[provider] = { state: "ok" };
+				const tag = accountTag(provider, auth.auth?.apiKey);
+				if (tag !== undefined) accounts[provider] = tag;
 				return available;
 			} catch (error) {
 				const check = signInCheck(error);
@@ -100,7 +138,12 @@ export async function relayStatus(
 			}
 		}),
 	);
-	return { models: relayable.flat().map((model) => `${model.provider}/${model.id}`), signIns, ...(Object.keys(unsure).length > 0 && { unsure }) };
+	return {
+		models: relayable.flat().map((model) => `${model.provider}/${model.id}`),
+		signIns,
+		...(Object.keys(unsure).length > 0 && { unsure }),
+		accounts,
+	};
 }
 
 /** HTTP statuses that refuse the saved login itself: signing in again is the fix. 408 and 429 are only "not now". */
