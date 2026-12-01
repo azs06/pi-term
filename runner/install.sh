@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs the pi-term runner as a service that starts at login and restarts if it crashes: a launchd agent on
-# macOS, a systemd user unit on Linux. Re-run after moving the repo or switching Node versions (both pin the paths).
+# macOS, a systemd user unit on Linux (WSL 2 included, with systemd turned on). Re-run after moving the repo or
+# switching Node versions (both pin the paths).
 #   ./runner/install.sh [name] [--browser | --no-browser]
 #   name            the runner id (default PI_TERM_RUNNER, else "mac"; required on Linux)
 #
@@ -66,10 +67,48 @@ if [ "$OS" = Darwin ]; then
 	LOG="$HOME/Library/Logs/pi-term-runner.log"
 	mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
 else
+	# WSL is Linux with differences the runner checks for (runner/install-report.ts reports them, one key=value per line):
+	# WSL 1 cannot run the sandbox, systemd is off unless /etc/wsl.conf turns it on, Windows folders are on the PATH, and
+	# the Windows drives under /mnt are slow.
+	WSL=""
+	WSL_SYSTEMD=""
+	DISTRO=""
+	UNIT_PATH="$PATH"
+	SLOW=()
+	while IFS= read -r line; do
+		case "$line" in
+			wsl=*) WSL="${line#wsl=}" ;;
+			systemd=*) WSL_SYSTEMD="${line#systemd=}" ;;
+			distro=*) DISTRO="${line#distro=}" ;;
+			path=*) UNIT_PATH="${line#path=}" ;;
+			slow=*) SLOW+=("${line#slow=}") ;;
+		esac
+	done < <("$NODE" "$REPO/runner/install-report.ts" "$REPO" "$ACCESS" 2>/dev/null || true)
+	if [ "$WSL" = 1 ]; then
+		echo "this is WSL 1, which has no Linux kernel namespaces, so the runner's sandbox (bubblewrap) cannot run here." >&2
+		echo "  convert the distro to WSL 2, in Windows: wsl.exe --set-version ${DISTRO:-<distro>} 2 (wsl.exe -l -v lists them); then run this again" >&2
+		exit 1
+	fi
+	for folder in ${SLOW[@]+"${SLOW[@]}"}; do
+		echo "warning: $folder is on a Windows drive: slow for git and builds, and its file permissions are not real. Keep it in the Linux file system (such as ~/code) instead" >&2
+	done
 	UNIT=pi-term-runner.service
 	UNIT_FILE="$HOME/.config/systemd/user/$UNIT"
-	systemctl --user show-environment >/dev/null 2>&1 \
-		|| { echo "no systemd user session (systemctl --user fails); log in through a normal session or ssh, not su/sudo" >&2; exit 1; }
+	if ! systemctl --user show-environment >/dev/null 2>&1; then
+		if [ "$WSL" = 2 ] && [ "$WSL_SYSTEMD" = configured ]; then
+			echo "systemd is turned on in /etc/wsl.conf but not running yet: restart WSL (in Windows: wsl.exe --shutdown), open the distro again, and run this again" >&2
+		elif [ "$WSL" = 2 ] && [ "$WSL_SYSTEMD" != running ]; then
+			cat >&2 <<SYSTEMD
+systemd is off in this WSL distro, and the runner runs as a systemd user unit. Turn it on in /etc/wsl.conf:
+  printf '[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf
+(or add systemd=true to its [boot] section if it has one), restart WSL (in Windows: wsl.exe --shutdown), open the
+distro again, and run this again. Until then you can run the runner by hand: PI_TERM_RUNNER=$RUNNER node runner/main.ts
+SYSTEMD
+		else
+			echo "no systemd user session (systemctl --user fails); log in through a normal session or ssh, not su/sudo" >&2
+		fi
+		exit 1
+	fi
 	mkdir -p "$(dirname "$UNIT_FILE")"
 fi
 
@@ -355,8 +394,9 @@ Description=pi-term runner
 [Service]
 ExecStart=$(exec_quoted "$NODE") $(exec_quoted "$REPO/runner/main.ts")
 WorkingDirectory=${REPO//%/%%}
-# A user unit starts with systemd's PATH; tool commands need the user's (git, node, ...).
-Environment=$(quoted "PATH=$PATH")
+# A user unit starts with systemd's PATH; tool commands need the user's (git, node, ...). On WSL, without the
+# Windows folders WSL appends (their programs never run in the sandbox).
+Environment=$(quoted "PATH=$UNIT_PATH")
 Environment=$(quoted "HOME=$HOME")
 Environment=$(quoted "PI_TERM_URL=$URL")
 Environment=$(quoted "PI_TERM_RUNNER=$RUNNER")
@@ -378,6 +418,23 @@ UNIT
 		echo "enabled lingering, so the runner keeps running after you log out and starts at boot"
 	else
 		echo "warning: could not enable lingering, so the runner stops when you log out; run: sudo loginctl enable-linger ${USER:-$(id -un)}" >&2
+	fi
+	if [ "$WSL" = 2 ]; then
+		# The runner starts with the distro, but WSL stops an idle distro, and the runner with it. Only Windows can keep
+		# it up; this script changes nothing there.
+		cat <<KEEPALIVE
+
+WSL stops this distro soon after its last terminal closes, and the runner with it; it starts again with the distro.
+To keep it running, on Windows (nothing here changes Windows):
+  - in %UserProfile%\.wslconfig, keep the distro and WSL's VM up when idle, then run wsl.exe --shutdown once:
+      [general]
+      instanceIdleTimeout=-1
+      [wsl2]
+      vmIdleTimeout=-1
+  - and to start it at login, a Task Scheduler task "At log on" whose action runs:
+      wsl.exe -d ${DISTRO:-<distro>} --exec sleep infinity
+See the README's WSL section.
+KEEPALIVE
 	fi
 	exit 0
 fi

@@ -401,6 +401,18 @@ describe("install.sh on Linux", () => {
 		expect(existsSync(browser())).toBe(false);
 	});
 
+	it("on plain Linux, says nothing about WSL", () => {
+		// As install-report.ts says for plain Linux, whatever this machine is.
+		const runner = join(home, "repo/runner");
+		mkdirSync(runner, { recursive: true });
+		writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8"));
+		writeFileSync(join(runner, "install-report.ts"), `console.log("os=linux");\n`);
+		const ran = install(["laptop"], linux, join(runner, "install.sh"));
+		expect(ran.code).toBe(0);
+		expect(ran.output).not.toContain("WSL");
+		expect(unit()).toContain(`Environment="PATH=${env.PATH}"`);
+	});
+
 	it("warns, and still installs, when bubblewrap cannot make a sandbox or pasta a network namespace", () => {
 		stub("bwrap", `echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`);
 		stub("pasta", `echo "Failed to open tun socket" >&2; exit 1`);
@@ -411,5 +423,85 @@ describe("install.sh on Linux", () => {
 		expect(ran.output).toContain("pasta cannot create a network namespace");
 		expect(ran.output).toContain("Failed to open tun socket");
 		expect(ran.output).toContain("installed pi-term-runner.service");
+	});
+});
+
+describe("install.sh on WSL", () => {
+	const linux = { STUB_OS: "Linux" };
+	const unitFile = () => join(home, ".config/systemd/user/pi-term-runner.service");
+
+	beforeEach(() => {
+		stub("systemctl", `echo "$*" >> "$HOME/systemctl.log"`);
+		stub("loginctl", `echo "$*" >> "$HOME/loginctl.log"`);
+		stub("bwrap", "exit 0");
+		stub("pasta", "exit 0");
+		stub("setsid", `exec "$@"`);
+		for (const name of ["systemctl", "loginctl"]) {
+			const found = spawnSync("bash", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout.trim();
+			if (found !== join(stubs, name)) throw new Error(`${name} is not the stub (${found}); refusing to run install.sh`);
+		}
+	});
+
+	/**
+	 * install.sh in a repo of its own whose runner/install-report.ts prints `report` (the real one is tested on its own, in
+	 * platform.test.ts, with WSL machines described there): this machine is not WSL.
+	 */
+	function onWsl(report: string[]): string {
+		const runner = join(home, "repo/runner");
+		mkdirSync(runner, { recursive: true });
+		writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8"));
+		writeFileSync(join(runner, "install-report.ts"), `console.log(${JSON.stringify(report.join("\n"))});\n`);
+		return join(runner, "install.sh");
+	}
+
+	const wsl2 = (systemd: string, extra: string[] = []) => ["os=wsl", "wsl=2", "distro=Ubuntu", `systemd=${systemd}`, "interop=on", "path=/usr/bin:/bin", ...extra];
+
+	it("refuses WSL 1, saying how to convert the distro", () => {
+		const ran = install(["laptop"], linux, onWsl(["os=wsl", "wsl=1", "distro=Ubuntu-18.04", "systemd=off"]));
+		expect(ran.code).toBe(1);
+		expect(ran.output).toContain("this is WSL 1");
+		expect(ran.output).toContain("wsl.exe --set-version Ubuntu-18.04 2");
+		expect(existsSync(unitFile())).toBe(false);
+	});
+
+	it("without systemd, says how to turn it on in /etc/wsl.conf, or to restart WSL when it is on but not running", () => {
+		stub("systemctl", "exit 1");
+		const off = install(["laptop"], linux, onWsl(wsl2("off")));
+		expect(off.code).toBe(1);
+		expect(off.output).toContain("systemd is off in this WSL distro");
+		expect(off.output).toContain("printf '[boot]\\nsystemd=true\\n' | sudo tee -a /etc/wsl.conf");
+		expect(off.output).toContain("wsl.exe --shutdown");
+		const configured = install(["laptop"], linux, onWsl(wsl2("configured")));
+		expect(configured.code).toBe(1);
+		expect(configured.output).toContain("systemd is turned on in /etc/wsl.conf but not running yet");
+		expect(existsSync(unitFile())).toBe(false);
+	});
+
+	it("with systemd, installs the unit without Windows folders on its PATH, and says how to keep WSL running", () => {
+		const ran = install(["laptop"], { ...linux, PATH: `${env.PATH}:/mnt/c/WINDOWS/system32` }, onWsl(wsl2("running")));
+		expect(ran.code).toBe(0);
+		expect(readFileSync(unitFile(), "utf8")).toContain('Environment="PATH=/usr/bin:/bin"');
+		expect(ran.output).toContain("WSL stops this distro soon after its last terminal closes");
+		expect(ran.output).toContain("instanceIdleTimeout=-1");
+		expect(ran.output).toContain("vmIdleTimeout=-1");
+		expect(ran.output).toContain("wsl.exe -d Ubuntu --exec sleep infinity");
+		expect(ran.output).toContain("nothing here changes Windows");
+		expect(log("loginctl.log")).toEqual([expect.stringMatching(/^enable-linger \S+$/)]);
+	});
+
+	it("warns about the repo and granted folders on a Windows drive, and still installs", () => {
+		const ran = install(["laptop"], linux, onWsl(wsl2("running", ["slow=/mnt/c/code/pi-term", "slow=/mnt/d/My Projects"])));
+		expect(ran.code).toBe(0);
+		expect(ran.output).toContain("warning: /mnt/c/code/pi-term is on a Windows drive");
+		expect(ran.output).toContain("warning: /mnt/d/My Projects is on a Windows drive");
+		expect(ran.output).toContain("file permissions are not real");
+	});
+
+	it("reads the real report: install.sh's keys are the ones install-report.ts prints", () => {
+		const report = spawnSync(process.execPath, [join(import.meta.dirname, "install-report.ts"), home, join(home, "missing.jsonc")], { encoding: "utf8" });
+		expect(report.status).toBe(0);
+		expect(report.stdout).toMatch(/^os=(darwin|linux|wsl|other)$/m);
+		const script = readFileSync(INSTALL, "utf8");
+		for (const key of ["wsl", "systemd", "distro", "path", "slow"]) expect(script).toContain(`${key}=*) `);
 	});
 });
