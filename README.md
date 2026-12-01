@@ -369,7 +369,7 @@ Every request needs `authorization: Bearer $(cat ~/.config/pi-term/token)`.
 | `GET /runners` | Every paired runner (online, asleep, or never connected) with its name, whether it is primary or Restricted, and when it was last seen; for a connected one, the models it relays and its last heartbeat. |
 | `GET /runner?runner=<id>` | WebSocket upgrade for a runner (needs that runner's credential). |
 | `GET /client` | WebSocket upgrade for a live client. |
-| `POST/GET/DELETE /runner-tokens` | Mint, list, or revoke runner credentials. |
+| `POST/GET/PATCH/DELETE /runner-tokens` | Mint (`{runnerId, name?, preset?, replace?}`; a connected machine only with `replace`), list, change (`{runnerId, name?, preset?, primary?}`), or revoke (`?runner=`) runner credentials. |
 | `GET /whoami` | Who the request authenticated as. |
 
 ## From the pi coding agent
