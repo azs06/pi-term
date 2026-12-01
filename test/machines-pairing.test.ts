@@ -5,7 +5,7 @@ import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import worker, { type Env } from "../src/index.ts";
-import { claimFacts, crossSiteRefusal, formatCode, normalCode, PAIR_LIMITS, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, runnerIdFor } from "../src/runner/pairing.ts";
+import { addressPrefix, claimFacts, crossSiteRefusal, formatCode, normalCode, PAIR_LIMITS, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, readCapped, runnerIdFor } from "../src/runner/pairing.ts";
 import { fakeRunner, mintRunnerToken } from "./helpers.ts";
 
 /**
@@ -74,7 +74,7 @@ describe("pairing a machine through the web", () => {
 	it("claims a code, shows it to the signed-in user, and hands the machine its credential once", async () => {
 		const stub = agent("pair-flow");
 		const claimed = await claim(stub, { host: "studio", os: "linux" }, { "cf-connecting-ip": "203.0.113.7", "cf-ipcountry": "BD" });
-		expect(claimed).toEqual({ code: expect.stringMatching(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/), secret: expect.stringMatching(/^ptp_[0-9a-f]{64}$/), expiresAt: expect.any(Number), interval: PAIR_POLL_MS / 1000, approveAt: `${env.PUBLIC_URL}/#settings` });
+		expect(claimed).toEqual({ code: expect.stringMatching(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/), secret: expect.stringMatching(/^ptp_[0-9a-f]{64}$/), expiresAt: expect.any(Number), expiresIn: PAIR_TTL_MS / 1000, interval: PAIR_POLL_MS / 1000, approveAt: `${env.PUBLIC_URL}/#settings` });
 		expect(claimed.expiresAt - Date.now()).toBeGreaterThan(PAIR_TTL_MS - 5_000);
 		expect(claimed.expiresAt - Date.now()).toBeLessThanOrEqual(PAIR_TTL_MS);
 
@@ -186,7 +186,7 @@ describe("the Worker's routes", () => {
 		const claimed = await exports.default.fetch("https://agent/runner/pair", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 		expect(claimed.status).toBe(200);
 		const { code, secret } = (await claimed.json()) as Claim;
-		expect((await exports.default.fetch("https://agent/runner/pair/poll", { method: "POST", body: JSON.stringify({ code, secret }) })).status).toBe(200);
+		expect((await exports.default.fetch("https://agent/runner/pair/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, secret }) })).status).toBe(200);
 		for (const path of ["/pairing/check", "/pairing/approve", "/pairing/refuse"]) {
 			const response = await exports.default.fetch(`https://agent${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: "x", preset: "personal" }) });
 			expect(response.status, path).toBe(401);
@@ -197,7 +197,7 @@ describe("the Worker's routes", () => {
 		const untouched = { get: () => expect.unreachable("AGENT.get"), idFromName: () => expect.unreachable("AGENT.idFromName") };
 		const strict = { ...env, AGENT: untouched, RUNNER_AGENTS: "known" } as unknown as Env;
 		for (const path of ["/runner/pair", "/runner/pair/poll"]) {
-			const response = await worker.fetch(new Request(`https://agent${path}?agent=made-up`, { method: "POST", body: "{}" }), strict);
+			const response = await worker.fetch(new Request(`https://agent${path}?agent=made-up`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), strict);
 			expect(response.status, path).toBe(404);
 		}
 	});
@@ -353,5 +353,221 @@ describe("Pairings on its own clock", () => {
 			expect([...state.storage.kv.list({ prefix: "pair-" })]).toEqual([]);
 			expect(pairings.nextExpiry()).toBeUndefined();
 		});
+	});
+});
+
+describe("review fixes (PR #319)", () => {
+	/** A body with no Content-Length, `chunks` KB long, that counts how much of it was read. */
+	function longBody(chunks = 1024) {
+		const read = { chunks: 0 };
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				if (read.chunks === chunks) return controller.close();
+				read.chunks++;
+				controller.enqueue(new TextEncoder().encode(" ".repeat(1024)));
+			},
+		});
+		return { stream, read };
+	}
+	const untouched = () => ({ ...env, AGENT: { get: () => expect.unreachable("AGENT.get"), idFromName: () => expect.unreachable("AGENT.idFromName") } }) as unknown as Env;
+
+	it("reads no more than 4 KB of a public pairing request's body, and refuses a long one at the Worker without waking the object", async () => {
+		const unread = longBody();
+		expect(await readCapped(new Request("https://agent/runner/pair", { method: "POST", body: unread.stream }))).toBeUndefined();
+		expect(unread.read.chunks).toBeLessThan(16);
+		expect(await readCapped(new Request("https://agent/runner/pair", { method: "POST", body: "{}" }))).toBe("{}");
+		for (const path of ["/runner/pair", "/runner/pair/poll"]) {
+			const long = longBody();
+			const response = await worker.fetch(new Request(`https://agent${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: long.stream }), untouched());
+			expect(response.status, path).toBe(413);
+			expect(long.read.chunks, path).toBeLessThan(16);
+			// A Content-Length too long, or not a length at all, is refused before any of the body is read.
+			for (const length of ["5000", "-1", "abc", "1e9"]) {
+				const declared = await worker.fetch(new Request(`https://agent${path}`, { method: "POST", headers: { "content-type": "application/json", "content-length": length }, body: "{}" }), untouched());
+				expect(declared.status, `${path} ${length}`).toBe(413);
+			}
+		}
+		// The AgentDO reads its own the same way, should a long one reach it.
+		const stub = agent("fix-body");
+		const direct = longBody();
+		const response = await stub.fetch("https://agent/runner/pair", { method: "POST", headers: { "content-type": "application/json" }, body: direct.stream });
+		expect(response.status).toBe(413);
+		expect(direct.read.chunks).toBeLessThan(1024);
+		expect(await storedPairing(stub)).toEqual([]);
+	});
+
+	it("says a long approval is too long, rather than read it as no code and count a miss", async () => {
+		const stub = agent("fix-approve-413");
+		const claimed = await claim(stub);
+		const long = await post(stub, "/pairing/approve", { code: claimed.code, name: "Box", preset: "personal", padding: "x".repeat(5000) });
+		expect(long.status).toBe(413);
+		expect(await storedPairing(stub)).not.toContainEqual([expect.stringMatching(/^pair-misses/), expect.anything()]);
+	});
+
+	it("takes the runner's JSON POST only: another method, a form's body or any browser page is refused at the Worker, and by the object", async () => {
+		const browser: [RequestInit, number][] = [
+			[{ method: "GET" }, 405],
+			[{ method: "OPTIONS" }, 405],
+			[{ method: "POST", headers: { "content-type": "text/plain" }, body: "{}" }, 415],
+			[{ method: "POST", body: "{}" }, 415],
+			[{ method: "POST", headers: { "content-type": "application/json", origin: "https://evil.example" }, body: "{}" }, 403],
+			[{ method: "POST", headers: { "content-type": "application/json", origin: "https://pi.soikat.dev" }, body: "{}" }, 403],
+			[{ method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "cross-site" }, body: "{}" }, 403],
+			[{ method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" }, body: "{}" }, 403],
+		];
+		for (const path of ["/runner/pair", "/runner/pair/poll"]) {
+			for (const [init, status] of browser) expect((await worker.fetch(new Request(`https://agent${path}`, init), untouched())).status, `${path} ${JSON.stringify(init)}`).toBe(status);
+		}
+		// A page's no-cors POSTs from the owner's browser use up nothing of the claims allowed from the owner's address.
+		const stub = agent("fix-browser");
+		for (let i = 0; i < PAIR_LIMITS.perAddress + 1; i++) {
+			const response = await stub.fetch("https://agent/runner/pair", { method: "POST", headers: { "content-type": "text/plain", "cf-connecting-ip": "203.0.113.7", "sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors" }, body: "{}" });
+			expect(response.status).toBe(415);
+		}
+		expect(await storedPairing(stub)).toEqual([]);
+		expect((await post(stub, "/runner/pair", {}, { "cf-connecting-ip": "203.0.113.7" })).status).toBe(200);
+	});
+
+	it("counts claims from IPv6 by their /64, which one host can fill, and an IPv4 address by itself", async () => {
+		expect(addressPrefix("2001:db8:1:2::a")).toBe("2001:db8:1:2::/64");
+		expect(addressPrefix("2001:0db8:0001:0002:ffff:0:0:1")).toBe("2001:db8:1:2::/64");
+		expect(addressPrefix("2001:db8::1")).toBe("2001:db8:0:0::/64");
+		expect(addressPrefix("::1")).toBe("0:0:0:0::/64");
+		expect(addressPrefix("::ffff:192.0.2.1")).toBe("192.0.2.1");
+		expect(addressPrefix("192.0.2.1")).toBe("192.0.2.1");
+		expect(addressPrefix("not:an::add::ress")).toBe("not:an::add::ress");
+		const stub = agent("fix-ipv6");
+		for (let i = 1; i <= PAIR_LIMITS.perAddress; i++) expect((await post(stub, "/runner/pair", {}, { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` })).status).toBe(200);
+		expect(await post(stub, "/runner/pair", {}, { "cf-connecting-ip": "2001:db8:1:2:dead:beef:0:1" })).toMatchObject({ status: 429, body: { error: expect.stringContaining("this address") } });
+		expect((await post(stub, "/runner/pair", {}, { "cf-connecting-ip": "2001:db8:1:3::1" })).status).toBe(200);
+		// The user still sees the address it asked from, whole.
+		const [first] = await inside(stub, (_, state) => [...state.storage.kv.list<{ address: string }>({ prefix: "pair-claim:" })].map(([, value]) => value.address));
+		expect(first).toMatch(/^2001:db8:1:[23]::/);
+	});
+
+	it("never undoes a revoke or a mint since the approval: the collection is refused, and the credential the user made stays", async () => {
+		const stub = agent("fix-toctou");
+		await mintRunnerToken(stub, "box", { name: "Box" });
+		// Approved to replace box, which the user then mints again (pt runner-token) before the machine collects.
+		const replacing = await claim(stub);
+		expect(await approve(stub, { code: replacing.code, name: "Box", preset: "personal", replace: true })).toMatchObject({ status: 200, body: { replaces: true } });
+		const minted = await mintRunnerToken(stub, "box", { replace: true });
+		await unthrottle(stub);
+		expect(await poll(stub, replacing)).toMatchObject({ status: 409, body: { status: "refused" } });
+		await fakeRunner(stub, { runnerId: "box", token: minted });
+
+		// Approved to replace box, which the user then removes: the code goes with it, and box stays removed.
+		const revoked = await claim(stub);
+		expect((await approve(stub, { code: revoked.code, name: "Box", preset: "personal", replace: true })).status).toBe(200);
+		expect((await (await stub.fetch("https://agent/runner-tokens?runner=box", { method: "DELETE" })).json()) as unknown).toMatchObject({ revoked: true });
+		await unthrottle(stub);
+		expect(await poll(stub, revoked)).toEqual({ status: 404, body: { status: "gone" } });
+		expect((await tokens(stub)).map((t) => t.runnerId)).not.toContain("box");
+
+		// A claim approved to replace a machine that is revoked as it collects (its approval left in place) is refused too.
+		const late = await claim(stub);
+		await mintRunnerToken(stub, "box");
+		expect((await approve(stub, { code: late.code, name: "Box", preset: "personal", replace: true })).status).toBe(200);
+		await inside(stub, (instance) => instance.tokens.revoke("box"));
+		await unthrottle(stub);
+		expect(await poll(stub, late)).toMatchObject({ status: 409, body: { status: "refused" } });
+		expect((await tokens(stub)).map((t) => t.runnerId)).not.toContain("box");
+	});
+
+	it("approves one code at a time as a machine, and of two collections at once for one new id, mints one credential", async () => {
+		const stub = agent("fix-same-id");
+		const first = await claim(stub);
+		const second = await claim(stub);
+		expect((await approve(stub, { code: first.code, name: "Box", preset: "personal" })).status).toBe(200);
+		expect(await approve(stub, { code: second.code, name: "Box", preset: "personal" })).toMatchObject({ status: 409, body: { error: expect.stringContaining("another code"), runnerId: "box" } });
+		// Both approved anyway (as by two tabs at the same moment before this check): both collect at the same moment.
+		await inside(stub, (_, state) => {
+			const key = `pair-claim:${normalCode(second.code)}`;
+			state.storage.kv.put(key, { ...state.storage.kv.get<object>(key), approval: { runnerId: "box", name: "Box", preset: "personal", replace: false } });
+		});
+		const ask = (claimed: Claim) => new Request("https://agent/runner/pair/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: claimed.code, secret: claimed.secret }) });
+		const answers = await inside(stub, async (instance) => {
+			const both: Response[] = await Promise.all([instance.collectPairing(ask(first)), instance.collectPairing(ask(second))]);
+			return Promise.all(both.map(async (response) => ({ status: response.status, body: (await response.json()) as any })));
+		});
+		expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+		const won = answers.find((answer) => answer.status === 200)!;
+		await fakeRunner(stub, { runnerId: "box", token: won.body.token });
+	});
+
+	it("checks the expected credential and mints in one step, so a revoke while the credential is hashed holds", async () => {
+		const stub = agent("fix-tokens");
+		await inside(stub, async (instance) => {
+			const store = instance.tokens;
+			await store.mint("box");
+			const stamp = store.stamp("box");
+			// The revoke runs while the mint waits for its hash, as another request would.
+			const minting = store.mintIf("box", stamp);
+			store.revoke("box");
+			expect(await minting).toBeUndefined();
+			expect(store.stamp("box")).toBeUndefined();
+			// Two mints for a new id at once: one wins, and its token is the one stored.
+			const [a, b] = await Promise.all([store.mintIf("new", undefined), store.mintIf("new", undefined)]);
+			expect([a, b].filter(Boolean)).toHaveLength(1);
+			expect(await store.verify("new", a ?? b)).toBe(store.stamp("new"));
+			// An unguarded mint reads the credential it replaces after its hash: a revoke meanwhile isn't kept as the previous one.
+			await store.mint("named", { name: "Named" });
+			const remint = store.mint("named");
+			store.revoke("named");
+			await remint;
+			expect(store.list().find((t: { runnerId: string }) => t.runnerId === "named")?.name).toBeUndefined();
+		});
+	});
+
+	it("drops the primary when a Restricted machine replaces it, and tells the clients once", async () => {
+		const stub = agent("fix-primary");
+		await mintRunnerToken(stub, "studio", { name: "Studio" });
+		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ runnerId: "studio", primary: true }) });
+		const claimed = await claim(stub);
+		expect((await approve(stub, { code: claimed.code, name: "Studio", preset: "restricted", replace: true })).status).toBe(200);
+		await unthrottle(stub);
+		await inside(stub, (instance) => {
+			const clients = instance.clients;
+			const broadcast = clients.broadcastRunners.bind(clients);
+			instance.broadcasts = 0;
+			clients.broadcastRunners = () => {
+				instance.broadcasts++;
+				broadcast();
+			};
+		});
+		expect((await poll(stub, claimed)).body).toMatchObject({ status: "approved", preset: "restricted" });
+		const { primary, broadcasts } = await inside(stub, (instance, state) => ({ primary: state.storage.kv.get("primary-runner"), broadcasts: instance.broadcasts }));
+		expect(primary).toBeUndefined();
+		expect(broadcasts).toBe(1);
+		// Made Personal again, it doesn't come back as primary on its own.
+		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ runnerId: "studio", preset: "personal" }) });
+		expect(await inside(stub, (_, state) => state.storage.kv.get("primary-runner"))).toBeUndefined();
+	});
+
+	it("gives the machine how long its code lives, so a clock off the Worker's times it right", async () => {
+		const claimed = (await post(agent("fix-expires-in"), "/runner/pair", {})).body as Claim & { expiresIn: number };
+		expect(claimed.expiresIn).toBe(PAIR_TTL_MS / 1000);
+	});
+
+	it("routes through the Worker under Access: the claim with no sign-in, the approval only with one", async () => {
+		const bearerEnv = { ...env, PI_TERM_TOKEN: "test-token" } as unknown as Env;
+		const accessEnv = { ...bearerEnv, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud-123" } as unknown as Env;
+		const claimed = await worker.fetch(new Request("https://agent/runner/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: "box" }) }), accessEnv);
+		expect(claimed.status).toBe(200);
+		const { code, secret } = (await claimed.json()) as Claim;
+		const asked = await worker.fetch(new Request("https://agent/runner/pair/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, secret }) }), accessEnv);
+		expect(await asked.json()).toEqual({ status: "pending" });
+		// Under Access the bearer token is no sign-in, and neither is nothing.
+		for (const headers of [{}, { authorization: "Bearer test-token" }] as Record<string, string>[]) {
+			const response = await worker.fetch(new Request("https://agent/pairing/check", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ code }) }), accessEnv);
+			expect(response.status).toBe(401);
+		}
+		// Before Access, the bearer token signs the user in: the code is checked and approved through the Worker.
+		const bearer = { "content-type": "application/json", authorization: "Bearer test-token" };
+		const mine = (await (await worker.fetch(new Request("https://agent/runner/pair", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), bearerEnv)).json()) as Claim;
+		const seen = await worker.fetch(new Request("https://agent/pairing/check", { method: "POST", headers: bearer, body: JSON.stringify({ code: mine.code }) }), bearerEnv);
+		expect(await seen.json()).toMatchObject({ code: mine.code, approved: false });
+		const approved = await worker.fetch(new Request("https://agent/pairing/approve", { method: "POST", headers: bearer, body: JSON.stringify({ code: mine.code, name: "Worker Box", preset: "restricted" }) }), bearerEnv);
+		expect(await approved.json()).toMatchObject({ approved: true, runnerId: "worker-box" });
 	});
 });

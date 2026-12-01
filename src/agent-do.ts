@@ -96,7 +96,7 @@ import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
 import { CAPS_PRESETS, type CapsPreset, cleanRunnerName, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
-import { claimFacts, crossSiteRefusal, formatCode, PAIR_POLL_MS, Pairings, runnerIdFor } from "./runner/pairing.ts";
+import { claimFacts, crossSiteRefusal, formatCode, machineRefusal, PAIR_BODY_LIMIT, type PairApproval, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, readCapped, runnerIdFor } from "./runner/pairing.ts";
 import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput } from "./runner/routing.ts";
 import { repoDiff } from "./git-status.ts";
@@ -499,11 +499,13 @@ function presetCaps(preset: unknown): RunnerCaps | undefined | null {
 	return typeof preset === "string" && Object.hasOwn(CAPS_PRESETS, preset) ? CAPS_PRESETS[preset as CapsPreset] : null;
 }
 
-/** A pairing request's body: a JSON object of a few fields, so anything over 4 KB is refused (undefined); anything not an object reads as `{}`. */
+/**
+ * A pairing request's body: a JSON object of a few fields, so anything over 4 KB is refused (undefined) before more of
+ * it is read; anything not an object reads as `{}`.
+ */
 async function smallJson(request: Request): Promise<Record<string, unknown> | undefined> {
-	if (Number(request.headers.get("content-length") ?? 0) > 4096) return undefined;
-	const text = await request.text();
-	if (text.length > 4096) return undefined;
+	const text = await readCapped(request, PAIR_BODY_LIMIT);
+	if (text === undefined) return undefined;
 	try {
 		const value: unknown = JSON.parse(text);
 		return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -4145,6 +4147,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * that asks for any (a preset, caps, an id) is read without them.
 	 */
 	private async claimPairing(request: Request, url: URL): Promise<Response> {
+		const refused = machineRefusal(request);
+		if (refused !== undefined) return Response.json({ error: refused.error }, { status: refused.status });
 		const body = await smallJson(request);
 		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
 		// Cloudflare sets both on every request it proxies, over any a client sent.
@@ -4155,7 +4159,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Nothing of it is kept past its expiry: the alarm then sweeps it, approved or not.
 		await this.alarmBy(claim.expiresAt);
 		const base = (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "");
-		return Response.json({ code: formatCode(claim.code), secret: claim.secret, expiresAt: claim.expiresAt, interval: PAIR_POLL_MS / 1000, approveAt: `${base}/#settings` });
+		// expiresIn as well as expiresAt: the machine's clock may be minutes off the Worker's, so it times its wait from it.
+		return Response.json({ code: formatCode(claim.code), secret: claim.secret, expiresAt: claim.expiresAt, expiresIn: PAIR_TTL_MS / 1000, interval: PAIR_POLL_MS / 1000, approveAt: `${base}/#settings` });
 	}
 
 	/**
@@ -4164,20 +4169,25 @@ export class AgentDO extends DurableObject<Env> {
 	 * expired, refused or collected code, is "gone".
 	 */
 	private async collectPairing(request: Request): Promise<Response> {
+		const refused = machineRefusal(request);
+		if (refused !== undefined) return Response.json({ error: refused.error }, { status: refused.status });
 		const body = (await smallJson(request)) as { code?: unknown; secret?: unknown } | undefined;
 		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
 		const answer = await this.pairings.poll(body.code, body.secret);
 		if (answer.status === "slow-down") return Response.json(answer, { status: 429 });
 		if (answer.status !== "approved") return Response.json(answer, { status: answer.status === "gone" ? 404 : 200 });
-		const { runnerId, name, preset, replace } = answer.approval;
-		// Paired since the approval (another code, `pt runner-token`): replaced only if the user said so when approving.
-		if (!mintableRunnerId(runnerId) || (!replace && this.tokens.stamp(runnerId) !== undefined)) {
-			return Response.json({ status: "refused", error: `a machine was paired as "${runnerId}" meanwhile; pair this one again` }, { status: 409 });
+		const { runnerId, name, preset, stamp } = answer.approval;
+		// Minted only while the credential is the one the user approved replacing (or, for a new machine, while there is
+		// none), checked in the same step as the mint: a machine paired, re-minted or removed since the approval stays so.
+		const token = mintableRunnerId(runnerId) ? await this.tokens.mintIf(runnerId, stamp, { name, caps: CAPS_PRESETS[preset] }) : undefined;
+		if (token === undefined) {
+			return Response.json({ status: "refused", error: `the machine "${runnerId}" was paired, re-paired or removed since the approval; pair this one again` }, { status: 409 });
 		}
-		const token = await this.tokens.mint(runnerId, { name, caps: CAPS_PRESETS[preset] });
-		// A replaced machine's old credential must not keep the connection it has (as POST /runner-tokens).
+		// A Restricted machine can't be primary (as PATCH /runner-tokens): one replacing the primary leaves no primary behind.
+		if (!isPersonal(CAPS_PRESETS[preset]) && this.ctx.storage.kv.get<string>(PRIMARY_KEY) === runnerId) this.ctx.storage.kv.delete(PRIMARY_KEY);
+		// A replaced machine's old credential must not keep the connection it has (as POST /runner-tokens). It also tells
+		// the clients of the new machine.
 		this.disconnectRunner(runnerId, "credential replaced");
-		this.clients.broadcastRunners();
 		return Response.json({ status: "approved", runnerId, name, preset, token });
 	}
 
@@ -4192,7 +4202,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (request.method !== "POST") return Response.json({ error: "method not allowed" }, { status: 405 });
 		const refusal = crossSiteRefusal(request);
 		if (refusal !== undefined) return Response.json({ error: refusal }, { status: 403 });
-		const body = ((await smallJson(request)) ?? {}) as { code?: unknown; name?: unknown; preset?: unknown; runnerId?: unknown; replace?: unknown };
+		const read = await smallJson(request);
+		if (read === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+		const body = read as { code?: unknown; name?: unknown; preset?: unknown; runnerId?: unknown; replace?: unknown };
 		if (this.pairings.limited()) return Response.json({ error: "too many codes that matched no machine; try again in 10 minutes" }, { status: 429 });
 		const gone = () => Response.json({ error: "no machine is waiting with that code (codes last 10 minutes)" }, { status: 404 });
 		if (action === "refuse") return this.pairings.refuse(body.code) ? Response.json({ refused: true }) : gone();
@@ -4220,7 +4232,10 @@ export class AgentDO extends DurableObject<Env> {
 				{ status: 409 },
 			);
 		}
-		if (this.pairings.approve(body.code, { runnerId, name, preset: body.preset, replace: paired !== undefined }) !== "ok") return gone();
+		// One credential can be current: a second code approved as the same machine would only be refused when collected.
+		if (this.pairings.approvedAs(runnerId)) return Response.json({ error: `another code is approved as "${runnerId}" and its machine hasn't collected it yet; choose another name, or wait`, runnerId }, { status: 409 });
+		const approval: PairApproval = { runnerId, name, preset: body.preset, replace: paired !== undefined, ...(paired !== undefined && { stamp: paired.createdAt }) };
+		if (this.pairings.approve(body.code, approval) !== "ok") return gone();
 		return Response.json({ approved: true, runnerId, name, preset: body.preset, replaces: paired !== undefined });
 	}
 
@@ -4232,6 +4247,8 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		for (const key of [`runner-hello:${runnerId}`, `skills:${runnerId}`, `notes-skipped:${runnerId}`, runnerSeenKey(runnerId)]) kv.delete(key);
 		if (kv.get<string>(PRIMARY_KEY) === runnerId) kv.delete(PRIMARY_KEY);
+		// A code approved as it and not yet collected would pair it again.
+		this.pairings.forget(runnerId);
 		const reset = kv.get<string[]>("forget-reset-runners");
 		if (reset?.includes(runnerId)) kv.put("forget-reset-runners", reset.filter((id) => id !== runnerId));
 		// Chats pinned to it, or fallen back to it, go back to the primary; a card still offering it is denied, and a move to

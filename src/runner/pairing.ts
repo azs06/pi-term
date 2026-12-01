@@ -20,6 +20,8 @@ export const PAIR_POLL_MS = 5_000;
  * checked or approved that name no claim: ten in each window, then none until the window ends.
  */
 export const PAIR_LIMITS = { live: 20, perAddress: 5, misses: 10, windowMs: 10 * 60_000 } as const;
+/** A pairing request's body is a JSON object of a few short fields: more than this is refused unread. */
+export const PAIR_BODY_LIMIT = 4096;
 
 /**
  * Crockford's base32: no I, L, O or U, so a code reads aloud and types without confusion. Eight of them are 40 bits:
@@ -31,8 +33,12 @@ const CODE_LENGTH = 8;
 const CLAIM_PREFIX = "pair-claim:";
 const MISSES_KEY = "pair-misses";
 
-/** What the user chose for a code: the machine's id and name, its preset, and whether it may replace a paired machine. */
-export type PairApproval = { readonly runnerId: string; readonly name: string; readonly preset: CapsPreset; readonly replace: boolean };
+/**
+ * What the user chose for a code: the machine's id and name, its preset, and whether it may replace a paired machine.
+ * `stamp` is the stamp of the credential it replaces: the machine collects only while that one is still the current
+ * one (none, when it replaces nothing), so a revoke or a mint since the approval is never undone by the collection.
+ */
+export type PairApproval = { readonly runnerId: string; readonly name: string; readonly preset: CapsPreset; readonly replace: boolean; readonly stamp?: number };
 
 type StoredClaim = {
 	readonly secretHash: string;
@@ -124,6 +130,78 @@ export function crossSiteRefusal(request: Request): string | undefined {
 	return undefined;
 }
 
+/**
+ * Why a request to the machine's side of pairing (`/runner/pair`, `/runner/pair/poll`) is refused, or undefined when it
+ * isn't. These are public, so a page the user visits could fire them from the user's browser (a "no-cors" POST needs no
+ * preflight) and use up the claims allowed from the user's address. The runner is a Node process that sends JSON and
+ * neither a browser's Origin nor its Sec-Fetch-Site; a browser can't send JSON cross-origin without a CORS preflight,
+ * which the Worker never answers. Checked by the Worker before the request reaches the AgentDO, and by the AgentDO.
+ */
+export function machineRefusal(request: Request): { status: number; error: string } | undefined {
+	if (request.method !== "POST") return { status: 405, error: "method not allowed" };
+	if (!/^application\/json(\s*;|$)/i.test(request.headers.get("content-type") ?? "")) return { status: 415, error: "send JSON" };
+	const site = request.headers.get("sec-fetch-site");
+	if (request.headers.has("origin") || (site !== null && site !== "none")) return { status: 403, error: "a web page can't pair a machine; run the pairing on the machine" };
+	const declared = request.headers.get("content-length");
+	if (declared !== null && !(/^\d+$/.test(declared) && Number(declared) <= PAIR_BODY_LIMIT)) return { status: 413, error: "send a small JSON body" };
+	return undefined;
+}
+
+/**
+ * A request's body as text, read only up to `limit` bytes: undefined once it is longer (or says it is), and the rest is
+ * never read. A body with no Content-Length (chunked, or HTTP/2) can be as long as Cloudflare lets it be, which
+ * `request.text()` would hold in memory whole.
+ */
+export async function readCapped(request: Request, limit = PAIR_BODY_LIMIT): Promise<string | undefined> {
+	const declared = request.headers.get("content-length");
+	if (declared !== null && !(/^\d+$/.test(declared) && Number(declared) <= limit)) return undefined;
+	if (request.body === null) return "";
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > limit) {
+			void reader.cancel().catch(() => {});
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(size);
+	let at = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return new TextDecoder().decode(bytes);
+}
+
+/**
+ * The network an address counts against for the claims allowed from one address: an IPv4 address itself, and an IPv6
+ * address's /64, which is what one home or host is given (one host can use any address in it). An IPv4-mapped IPv6
+ * address is its IPv4 address; anything unreadable counts as itself.
+ */
+export function addressPrefix(address: string): string {
+	const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address)?.[1];
+	if (mapped !== undefined) return mapped;
+	if (!address.includes(":") || address.includes(".")) return address;
+	const halves = address.toLowerCase().split("::");
+	if (halves.length > 2) return address;
+	const groups = (part: string | undefined) => (part === undefined || part === "" ? [] : part.split(":"));
+	const head = groups(halves[0]);
+	const tail = groups(halves[1]);
+	const missing = 8 - head.length - tail.length;
+	if (halves.length === 1 ? missing !== 0 : missing < 1) return address;
+	const full = [...head, ...Array<string>(halves.length === 1 ? 0 : missing).fill("0"), ...tail];
+	if (!full.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return address;
+	return `${full
+		.slice(0, 4)
+		.map((group) => group.replace(/^0+(?=.)/, ""))
+		.join(":")}::/64`;
+}
+
 /** The claims waiting to be approved and collected, in the AgentDO's synchronous KV, and the count of codes typed wrong. */
 export class Pairings {
 	/** When each claim's machine last asked, so a machine asking too often is told to slow down. Lost on a restart, which costs nothing. */
@@ -145,7 +223,9 @@ export class Pairings {
 		this.sweep();
 		const live = this.claims();
 		if (live.length >= PAIR_LIMITS.live) return { refused: "too many machines are waiting to be paired; try again in a few minutes" };
-		if (facts.address !== undefined && live.filter(([, claim]) => claim.address === facts.address).length >= PAIR_LIMITS.perAddress) {
+		// Counted by network: a host on IPv6 has a /64 of addresses to ask from.
+		const network = facts.address === undefined ? undefined : addressPrefix(facts.address);
+		if (network !== undefined && live.filter(([, claim]) => claim.address !== undefined && addressPrefix(claim.address) === network).length >= PAIR_LIMITS.perAddress) {
 			return { refused: "too many machines from this address are waiting to be paired; try again in a few minutes" };
 		}
 		let code = newCode();
@@ -230,6 +310,20 @@ export class Pairings {
 		}
 		this.polled.delete(code);
 		return this.kv.delete(CLAIM_PREFIX + code);
+	}
+
+	/** Whether a live code is approved as `runnerId` and not yet collected: only one may be, as only one credential can be current. */
+	approvedAs(runnerId: string): boolean {
+		return this.claims().some(([, claim]) => claim.approval?.runnerId === runnerId);
+	}
+
+	/** Remove the codes approved as `runnerId` and not yet collected, once the user removes that machine: none pairs it again. */
+	forget(runnerId: string): void {
+		for (const [key, claim] of this.claims(true)) {
+			if (claim.approval?.runnerId !== runnerId) continue;
+			this.kv.delete(key);
+			this.polled.delete(key.slice(CLAIM_PREFIX.length));
+		}
 	}
 
 	/** Remove every expired claim, and the count of misses once its window ends: nothing of a claim outlives it. */

@@ -12,6 +12,7 @@ import { appAccounts } from "./github/app.ts";
 import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { artifactsGitRoute, gitScope, type LentRemote, proxyArtifactsGit } from "./artifacts/git-proxy.ts";
 import { GIT_RUN_HEADER } from "./runner/protocol.ts";
+import { machineRefusal, readCapped } from "./runner/pairing.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
 import { shellResponse } from "./app-shell.ts";
@@ -180,8 +181,18 @@ export default {
 		// Notes videos (src/notes/media.ts): requests carry the runner's credential, downloads a one-time token.
 		if (url.pathname === "/runner/media" || url.pathname.startsWith("/runner/media/")) return agent();
 		// Web pairing (src/runner/pairing.ts): a new machine, which has no credential yet, claims a code and asks after it
-		// with the claim's secret. Under the /runner bypass, so the owner adds no Access app for it.
-		if (url.pathname === "/runner/pair" || url.pathname === "/runner/pair/poll") return agent();
+		// with the claim's secret. Under the /runner bypass, so the owner adds no Access app for it. Public, and answered by
+		// the one root object every chat and runner shares: what isn't the runner's small JSON POST (a crawler, a browser
+		// page, a long body) is refused here without waking it, and what reaches it is the body read here, at most 4 KB.
+		if (url.pathname === "/runner/pair" || url.pathname === "/runner/pair/poll") {
+			const refused = machineRefusal(request);
+			if (refused !== undefined) return Response.json({ error: refused.error }, { status: refused.status });
+			const body = await readCapped(request);
+			if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+			const stub = agentStub(env, url, false);
+			if (stub === undefined) return noAgent();
+			return stub.fetch(forUser(new Request(request, { body }), undefined));
+		}
 
 		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the
 		// runner's credential and lends the App's token, which stays here.

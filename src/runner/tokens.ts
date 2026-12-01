@@ -78,25 +78,40 @@ export class RunnerTokens {
 	async mint(runnerId: string, options: { name?: string; caps?: RunnerCaps } = {}): Promise<string> {
 		if (!validRunnerId(runnerId)) throw new Error("runner ids are lowercase letters, digits, and dashes");
 		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for pi-term's own machine`);
-		return this.store(runnerId, options);
+		return (await this.store(runnerId, options))!;
+	}
+
+	/**
+	 * Mint a token as `mint` does, but only while the runner's current credential is the one `stamp` names (or, with
+	 * `stamp` undefined, while it has none); undefined, minting nothing, once it was replaced or revoked. A pairing's
+	 * collection mints this way, so it never undoes what the user did since approving it.
+	 */
+	async mintIf(runnerId: string, stamp: number | undefined, options: { name?: string; caps?: RunnerCaps } = {}): Promise<string | undefined> {
+		if (!validRunnerId(runnerId)) throw new Error("runner ids are lowercase letters, digits, and dashes");
+		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for pi-term's own machine`);
+		return this.store(runnerId, options, { stamp });
 	}
 
 	/** Mint a token for one of pi-term's own machines (the cloud machine, at each start). */
 	async mintReserved(runnerId: string): Promise<string> {
 		if (!RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is not one of pi-term's own machines`);
-		return this.store(runnerId, {});
+		return (await this.store(runnerId, {}))!;
 	}
 
-	private async store(runnerId: string, options: { name?: string; caps?: RunnerCaps }): Promise<string> {
+	private async store(runnerId: string, options: { name?: string; caps?: RunnerCaps }, expected?: { stamp: number | undefined }): Promise<string | undefined> {
 		const token = randomToken();
+		const hash = await sha256(token);
+		// From here on nothing waits: the credential read is the one replaced, so a revoke or another mint that ran while
+		// the hash was computed is neither undone nor raced (the DO takes other requests at any await).
 		const previous = this.kv.get<StoredToken>(PREFIX + runnerId);
+		if (expected !== undefined && previous?.createdAt !== expected.stamp) return undefined;
 		// Strictly increasing per runner, so a replaced credential's stamp never matches the new one.
 		const createdAt = Math.max(Date.now(), (previous?.createdAt ?? 0) + 1);
 		// A re-minted credential keeps the machine's place in the pairing order.
 		const pairedAt = previous?.pairedAt ?? previous?.createdAt ?? createdAt;
 		const name = options.name !== undefined ? cleanRunnerName(options.name) : previous?.name;
 		const caps = options.caps !== undefined ? cleanCaps(options.caps) : previous?.caps;
-		this.kv.put(PREFIX + runnerId, { hash: await sha256(token), createdAt, pairedAt, ...(name ? { name } : {}), ...(caps ? { caps } : {}) } satisfies StoredToken);
+		this.kv.put(PREFIX + runnerId, { hash, createdAt, pairedAt, ...(name ? { name } : {}), ...(caps ? { caps } : {}) } satisfies StoredToken);
 		return token;
 	}
 
