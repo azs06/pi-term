@@ -69,7 +69,7 @@ Per chat: the chat's machine, then the primary, then any other awake machine wit
 then the API chain. Sticky per chat and decoupled from the tool machine, since switching accounts loses the prompt cache
 and encrypted reasoning replay. `claude_code` resolves its `machine` argument, then the chat's machine, then the
 primary, then any awake machine logged in; never the cloud. A resume always goes to the session's machine and fails if
-that machine is asleep.
+that machine is asleep. Any machine but the chat's and the primary needs the user's approval on a card, as a move does.
 
 ## PR plan
 
@@ -162,10 +162,16 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   `auth.json` changes and every five minutes). A runner that doesn't send them is treated as before.
 - **`claude_code`** takes `machine`. A resume goes to the machine its session ran on (KV `claude-session:<id>`, written
   from each run's result); a session from before this was recorded ran on the Mac. A machine whose hello says Claude
-  Code isn't signed in is passed over unless named, where the tool says why; one too old to say is tried.
+  Code isn't signed in is passed over unless named, where the tool says why; one too old to say is tried. On a machine
+  that is neither the chat's nor the primary (named, a fallback, or a resume's), the call asks the user on a card first
+  (`claude-code-machine:<task>:<machine>`, never kept for a late answer), as `use_machine`'s move there does. A run
+  nobody can be asked in (an agent's scheduled check, a job) or one an integration's watch woke is refused there
+  instead, and the card in an untrusted run says so.
 - **Generalised from the Mac:** `relayServes` (was `macServes`), `AgentCaps.machineConnected` (`macConnected` kept as an
   alias) on the hello or new models of any machine that may relay, sign-ins, and `claude_code`. With one Mac and the
   cloud machine, every order collapses to the Mac and then the API chain, and every message reads as before.
+- **Sticky per provider.** A chat's relay choice is kept per provider (`relay-by:<session>:<provider>`): each is its own
+  login with its own cache and account tag, so a turn on another provider neither moves it nor decides its account.
 - **Cleanup.** Revoking a machine drops the chats' relay choices naming it; its Claude Code sessions are kept, so a resume
   says the machine is gone. The daily upkeep lets both go after 30 days unused.
 - **Not here (PR4):** the server-sent relay path and the picker's copy still say "Mac". The app's prediction counts any

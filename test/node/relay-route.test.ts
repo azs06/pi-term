@@ -99,6 +99,10 @@ describe("claudeCodeOrder", () => {
 		expect(claudeCodeOrder(code({ asked: "cloud" }))).toEqual({ kind: "refused", why: "cloud" });
 		expect(claudeCodeOrder(code({ asked: "office" }))).toEqual({ kind: "refused", why: "restricted", machine: "office" });
 		expect(claudeCodeOrder(code({ asked: "linux" }))).toEqual({ kind: "refused", why: "state", machine: "linux", state: "signed-out" });
+		// Asleep, a machine last signed out is tried like any asleep one, so the call says it is offline: its sign-in may be
+		// current by the time it wakes, and what it said before it slept is no reason to give.
+		expect(claudeCodeOrder(code({ asked: "linux" }, { linux: false }))).toEqual({ kind: "try", machines: ["linux"], only: "asked" });
+		expect(claudeCodeOrder(code({ resume: { machine: "linux" } }, { linux: false }))).toEqual({ kind: "try", machines: ["linux"], only: "resume" });
 		expect(claudeCodeOrder(code({ unknownAsked: true }))).toEqual({ kind: "refused", why: "unknown" });
 	});
 

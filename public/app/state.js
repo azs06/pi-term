@@ -1176,7 +1176,8 @@ export function answerPath(state) {
 		state.choices.find((c) => c.viaMac && c.value.startsWith(`${model.provider}/`)) ??
 		(mac?.models?.includes(value) ? state.choices.find((c) => c.viaMac) ?? { fallbacks: [] } : undefined);
 	if (choice === undefined) return { kind: "direct", label };
-	if (mac?.online && mac.models?.includes(value)) return { kind: "mac", label };
+	// A Restricted Mac never relays (the server's relay order passes over it), though it is awake and lists the model.
+	if (mac?.online && !mac.restricted && mac.models?.includes(value)) return { kind: "mac", label };
 	// Waking the Mac won't help: its login needs signing in again, so this wins over "Mac asleep".
 	if (signInBroken(choice)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], state: "sign-in expired", ...signInNote(choice.signIn, model.provider) };
 	return mac?.online

@@ -167,9 +167,19 @@ export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], sig
 		const skipped: string[] = [];
 		const why: FallbackReason[] = [];
 		let last: AssistantMessage | undefined;
+		// Stopped before an attempt, or while one was starting (a machine's check): nothing more is tried.
+		const aborted = () => {
+			if (!signal?.aborted) return false;
+			const message = errorMessage(model, "Request was aborted", "aborted");
+			out.push({ type: "error", reason: "aborted", error: message });
+			out.end(message);
+			return true;
+		};
 		for (const [index, attempt] of attempts.entries()) {
 			const isLast = index === attempts.length - 1;
+			if (aborted()) return;
 			const started = await attempt.start();
+			if ("skip" in started && aborted()) return;
 			if ("skip" in started) {
 				skipped.push(started.skip);
 				why.push(started.why);
@@ -228,6 +238,20 @@ export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], sig
 	return out;
 }
 
+/** `check`, or false as soon as `signal` aborts. */
+function untilAborted(check: Promise<boolean>, signal: AbortSignal | undefined): Promise<boolean> {
+	if (signal === undefined) return check;
+	if (signal.aborted) return Promise.resolve(false);
+	return new Promise((resolve) => {
+		const stop = () => resolve(false);
+		signal.addEventListener("abort", stop, { once: true });
+		void check.then((answers) => {
+			signal.removeEventListener("abort", stop);
+			resolve(answers);
+		});
+	});
+}
+
 /**
  * A provider whose requests run on one of the user's machines, with that machine's own credentials (e.g. a ChatGPT
  * subscription): the machines `hops` names, in order, then the fallbacks.
@@ -249,9 +273,11 @@ export function relayProvider(target: RelayTarget): Provider {
 		const tracker = new PartialTracker();
 		let ended = false;
 		let heard = false;
+		let checking = false;
 		// Nothing of the answer for a while: the machine is checked, and given up on (which settles the request) if silent.
 		const deadline = setTimeout(() => {
 			if (heard || ended) return;
+			checking = true;
 			// Asked even if the machine was heard from lately: only an answer now says it is still there.
 			void link.check(0).then((answers) => {
 				if (!answers && !heard) timedOut();
@@ -278,6 +304,9 @@ export function relayProvider(target: RelayTarget): Provider {
 				clearTimeout(deadline);
 				if (ended) return;
 				ended = true;
+				// Given up on during that check: the link settles the request before the check itself returns, so this says
+				// it timed out before the failure below reaches firstAnswer, rather than relying on which settles first.
+				if (checking && !heard && !link.alive) timedOut();
 				if ("thrown" in settled) fail(settled.thrown);
 				else if (!settled.ok) fail(settled.error.message, options?.signal?.aborted ? "aborted" : "error");
 				else fail("The runner ended the model stream without a final message.");
@@ -299,8 +328,9 @@ export function relayProvider(target: RelayTarget): Provider {
 				fallback: false,
 				relayedBy: hop.runnerId,
 				start: async () => {
-					// A machine that looks connected but isn't there (it just slept) is found out now, not after 70 s.
-					if (!(await hop.link.check())) {
+					// A machine that looks connected but isn't there (it just slept) is found out now, not after 70 s. Stop
+					// doesn't wait for the check (firstAnswer then tries nothing more).
+					if (!(await untilAborted(hop.link.check(), options?.signal))) {
 						return { skip: `${asked}: ${named(hop.runnerId)} didn't answer (asleep?)${waitsHere ? `, and ${WAITS_FOR_MAC}` : ""}`, why: { model: asked, code: "asleep", machine: hop.runnerId } };
 					}
 					return relayed(hop, model, context, options, waitsHere, () => (quiet = true));

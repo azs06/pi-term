@@ -349,12 +349,14 @@ const runnerTag = (runnerId: string) => `runner:${runnerId}`;
 
 /**
  * The machine a chat's relayed requests last went through, by the chat's provider session (pi-durable's
- * `options.sessionId`, one per conversation): the relay stays with it while it serves (docs/multi-device.md, Relay
- * order). `account`: its account tag for the provider then. `at`: when it was last written (at most daily).
+ * `options.sessionId`, one per conversation) and the provider: the relay stays with it while it serves
+ * (docs/multi-device.md, Relay order). Per provider, since each is its own login with its own cache and account: a turn
+ * on another provider moves neither. `account`: its account tag for the provider then. `at`: when it was last written
+ * (at most daily).
  */
 type RelaySticky = { readonly runnerId: string; readonly account?: string; readonly at: number };
 const RELAY_STICKY_PREFIX = "relay-by:";
-const relayStickyKey = (sessionId: string) => `${RELAY_STICKY_PREFIX}${sessionId}`;
+const relayStickyKey = (sessionId: string, provider: string) => `${RELAY_STICKY_PREFIX}${sessionId}:${provider}`;
 /** A relay choice unused this long is let go by the upkeep: the provider's cache is long gone by then. */
 const RELAY_STICKY_KEEP_MS = 30 * 24 * 3_600_000;
 
@@ -460,9 +462,11 @@ function sanitizeSignIns(signIns: unknown): SignInReports | undefined {
  * `hello` with each provider its runner couldn't check (`unknown`: a restart whose first checks timed out) as `stored`
  * had it: that sign-in, that provider's models and its account, so only a check that could tell changes them. A provider `stored`
  * had no sign-in for is left out, as never reported. A hello with no sign-ins at all (a runner too old to say) is
- * taken as it is.
+ * taken as it is. Claude Code's state is kept the same way when the hello has none (runner/claude-code.ts: its check
+ * couldn't tell); a runner too old to say never had one stored.
  */
-export function keepUnknown(stored: RunnerHello | undefined, hello: RunnerHello): RunnerHello {
+export function keepUnknown(stored: RunnerHello | undefined, given: RunnerHello): RunnerHello {
+	const hello = given.claudeCode === undefined && stored?.claudeCode !== undefined ? { ...given, claudeCode: stored.claudeCode } : given;
 	const unknown = Object.keys(hello.signIns ?? {}).filter((provider) => hello.signIns?.[provider]?.state === "unknown");
 	if (unknown.length === 0) return hello;
 	const signIns: Record<string, SignInReport> = { ...hello.signIns };
@@ -1580,7 +1584,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Claude Code on the user's own machines with their subscription: never the cloud machine, the user's chats only,
 			// never a fallback (src/claude-code/). Which machine: claudeCodeMachine.
 			const claudeCode = claudeCodeExtension({
-				machine: (conversationId, asked) => this.claudeCodeMachine(conversationId as unknown as ConversationId, asked),
+				machine: (conversationId, asked, context, taskId) => this.claudeCodeMachine(conversationId as unknown as ConversationId, asked, context, taskId),
 				sessionRan: (sessionId, runnerId) => this.ctx.storage.kv.put(claudeSessionKey(sessionId), { runnerId, at: Date.now() } satisfies ClaudeSession),
 			});
 			const appTools =
@@ -4248,7 +4252,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private relayHops(model: ModelRef, sessionId: string | undefined): RelayHop[] {
 		const conversationId = sessionId === undefined ? undefined : this.relaySessions.get(sessionId);
-		const sticky = sessionId === undefined ? undefined : this.ctx.storage.kv.get<RelaySticky>(relayStickyKey(sessionId));
+		const sticky = sessionId === undefined ? undefined : this.ctx.storage.kv.get<RelaySticky>(relayStickyKey(sessionId, model.provider));
 		let chat: string | undefined;
 		try {
 			chat = conversationId === undefined ? undefined : this.workMachine(conversationId);
@@ -4276,7 +4280,7 @@ export class AgentDO extends DurableObject<Env> {
 	private relayAnswered(runnerId: string, provider: string, sessionId: string | undefined): void {
 		if (sessionId === undefined) return;
 		const kv = this.ctx.storage.kv;
-		const key = relayStickyKey(sessionId);
+		const key = relayStickyKey(sessionId, provider);
 		const account = this.link(runnerId)?.hello?.relayAccounts?.[provider];
 		const before = kv.get<RelaySticky>(key);
 		if (before?.runnerId === runnerId && before.account === account && Date.now() - before.at < DAY_MS) return;
@@ -4287,10 +4291,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * The machine a claude_code call runs on (src/runner/relay-route.ts `claudeCodeOrder`): a resume on its session's
 	 * machine, else the one the agent named, else the chat's machine, the primary, then any machine connected and signed
 	 * in to Claude Code; never the cloud machine or a Restricted one. Each in turn is checked to answer, since one that
-	 * looks connected but just slept would hang the task until the watchdog gave up. With one machine of the user's,
+	 * looks connected but just slept would hang the task until the watchdog gave up. One that is neither the chat's
+	 * machine nor the primary is the user's to approve first (`claudeCodeElsewhere`). With one machine of the user's,
 	 * every answer reads as before ("the Mac").
 	 */
-	private async claudeCodeMachine(conversationId: ConversationId, asked: { readonly machine?: string; readonly resume?: string }): Promise<MachineAccess | { error: string }> {
+	private async claudeCodeMachine(conversationId: ConversationId, asked: { readonly machine?: string; readonly resume?: string }, ctx: Context, taskId: string): Promise<MachineAccess | { error: string }> {
 		const kv = this.ctx.storage.kv;
 		const ids = this.machines().map((t) => t.runnerId);
 		if (!ids.includes(DEFAULT_RUNNER) && this.link(DEFAULT_RUNNER)?.alive) ids.push(DEFAULT_RUNNER);
@@ -4307,13 +4312,14 @@ export class AgentDO extends DurableObject<Env> {
 		} catch {
 			chat = undefined;
 		}
+		const primary = this.primaryRunner() ?? DEFAULT_RUNNER;
 		const choice = claudeCodeOrder({
 			machines,
 			...(named !== undefined && { asked: named }),
 			...(asked.machine !== undefined && named === undefined && { unknownAsked: true as const }),
 			...(asked.resume !== undefined && { resume: session === undefined ? {} : { machine: session.runnerId } }),
 			...(chat !== undefined && { chat }),
-			primary: this.primaryRunner() ?? DEFAULT_RUNNER,
+			primary,
 		});
 		const single = this.single();
 		const label = (id: string) => (single ? "the Mac" : `"${this.machineLabel(id)}"`);
@@ -4337,6 +4343,10 @@ export class AgentDO extends DurableObject<Env> {
 			const link = this.link(runnerId);
 			// A machine that looks connected but doesn't answer would hang the task until the watchdog gave up.
 			if (link?.hello === undefined || !(await link.check())) continue;
+			if (runnerId !== chat && runnerId !== primary) {
+				const refused = await this.claudeCodeElsewhere(conversationId, runnerId, taskId, ctx);
+				if (refused !== undefined) return { error: refused };
+			}
 			return {
 				runnerId,
 				label: single ? "" : `"${this.machineLabel(runnerId)}"`,
@@ -4359,6 +4369,34 @@ export class AgentDO extends DurableObject<Env> {
 		return single
 			? { error: "The Mac is offline (asleep or disconnected). claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way." }
 			: { error: "None of the user's machines that run Claude Code is online and signed in. claude_code runs only on their own machines, with their Claude subscription, never on the cloud machine; tell the user, or do the task another way." };
+	}
+
+	/**
+	 * claude_code on a machine that is neither the chat's nor the primary: the user approves it on a card first, as
+	 * use_machine's move there (docs/multi-device.md, Moves): Claude Code runs commands in that machine's folders, and
+	 * its report comes back into this chat. A run nobody can be asked in (an agent's scheduled check, a job) or one an
+	 * integration's watch woke is refused instead, and a card asked in an untrusted run says so. The card isn't kept
+	 * for a late answer: the task is the agent's to ask for again. Undefined once the user approved; else why not.
+	 */
+	private async claudeCodeElsewhere(conversationId: ConversationId, runnerId: string, taskId: string, ctx: Context): Promise<string | undefined> {
+		const label = this.machineLabel(runnerId);
+		const stay = "Leave machine out to use this chat's machine or the primary";
+		// What the watch brought is other people's words: it neither runs work on another machine nor asks the user to.
+		if (await this.watchWoken(String(conversationId))) {
+			return `${label} is neither this chat's machine nor the primary, so Claude Code runs there only once the user approves, and this run was started by a scheduled check that an integration's watch woke, so it doesn't ask. ${stay}, or say in your answer what you would do there.`;
+		}
+		if ((await this.unattended(conversationId)) || this.jobs?.ofConversation(conversationId) !== undefined) {
+			return `${label} is neither this chat's machine nor the primary, so Claude Code runs there only once the user approves, and this scheduled run has nobody there to ask. ${stay}, or say in your report what you would do there.`;
+		}
+		const detail = [
+			`Claude Code would work on ${label} with its own tools, in the folders the agent may use there, and its report comes back into this chat.`,
+			`${label} is neither this chat's machine nor the primary. This chat stays where it is.`,
+		].join("\n");
+		const untrusted = await this.untrusted(String(conversationId));
+		const answer = await this.approvals.ask(`claude-code-machine:${taskId}:${runnerId}`, String(conversationId), `Run Claude Code on ${label}?`, detail, ctx, { runnerId, noPark: true, ...(untrusted && { untrusted: true as const }) });
+		if (answer === "approved") return undefined;
+		if (answer === "denied") return `The user said no: Claude Code doesn't run on ${label}. Don't ask again unless the user asks; ${stay.charAt(0).toLowerCase()}${stay.slice(1)}.`;
+		return `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so Claude Code didn't run on ${label}. Ask again only if they still want it there; ${stay.charAt(0).toLowerCase()}${stay.slice(1)}.`;
 	}
 
 	/** The live link for `runnerId`, rebuilt from its hibernated socket when needed. */
@@ -7005,24 +7043,25 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Each relayed provider's sign-in as the user's machines last reported it (stored with each hello, so kept while a
-	 * machine sleeps): working if any machine that may relay says so, since that one answers; else as the first to
-	 * report says, the primary first and machines that may relay before others. With one machine, its own report, as
-	 * the Mac's always was. Undefined until a machine new enough to report has said hello.
+	 * Each relayed provider's sign-in as the user's machines that may relay last reported it (stored with each hello, so
+	 * kept while a machine sleeps): working if any says so, since that one answers; else as the first to report says,
+	 * the primary first. A Restricted machine's report never counts: it never relays (`relayOrder`), so its login
+	 * neither answers nor, broken, keeps the model off. With one machine, its own report, as the Mac's always was.
+	 * Undefined until a machine new enough to report, and that may relay, has said hello.
 	 */
 	private relaySignIns(): SignInReports | undefined {
 		const kv = this.ctx.storage.kv;
 		const ids = this.machines().map((t) => t.runnerId);
 		if (!ids.includes(DEFAULT_RUNNER)) ids.push(DEFAULT_RUNNER);
 		const reports = ids
-			.map((id) => ({ relay: this.tokens.caps(id).relay, signIns: kv.get<RunnerHello>(`runner-hello:${id}`)?.signIns }))
-			.filter((report): report is { relay: boolean; signIns: SignInReports } => report.signIns !== undefined)
-			.sort((a, b) => Number(b.relay) - Number(a.relay));
+			.filter((id) => this.tokens.caps(id).relay)
+			.map((id) => kv.get<RunnerHello>(`runner-hello:${id}`)?.signIns)
+			.filter((signIns): signIns is SignInReports => signIns !== undefined);
 		if (reports.length === 0) return undefined;
 		const out: Record<string, SignInReport> = {};
-		for (const { relay, signIns } of reports) {
+		for (const signIns of reports) {
 			for (const [provider, signIn] of Object.entries(signIns)) {
-				if (out[provider] === undefined || (relay && signIn.state === "ok" && out[provider].state !== "ok")) out[provider] = signIn;
+				if (out[provider] === undefined || (signIn.state === "ok" && out[provider].state !== "ok")) out[provider] = signIn;
 			}
 		}
 		return out;
