@@ -1168,7 +1168,8 @@ export function answerPath(state) {
 	if (!model) return { kind: "direct", label: "default model" };
 	const value = `${model.provider}/${model.modelId}`;
 	const label = modelLabel(state, value);
-	const mac = macRunner(state);
+	// Any machine of the user's that may relay and lists the model answers (the server's relay order), else the Mac's state.
+	const mac = state.runners.find((runner) => runner.runnerId !== "cloud" && !runner.restricted && runner.online && runner.models?.includes(value)) ?? macRunner(state);
 	// Relayed: a picker choice via the Mac, another model of a relayed provider (pt's /model takes any), or one the Mac lists.
 	const choice =
 		state.choices.find((c) => c.value === value && c.viaMac) ??
@@ -1183,8 +1184,34 @@ export function answerPath(state) {
 		: { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac is asleep", state: "Mac asleep" };
 }
 
-/** Why a fallback answered, from the reasons the relay gave (src/runner/relay-provider.ts): short, for a divider. */
-function fallbackWhy(reasons) {
+/**
+ * The name of the machine that relayed an answer (its `relayedBy`), for a divider: only with several machines of the
+ * user's, since with one it is the Mac, as it always was.
+ * @param {ReturnType<typeof emptyState>} state
+ * @param {string | undefined} runnerId
+ */
+export function relayName(state, runnerId) {
+	if (!runnerId || state.runners.filter((runner) => runner.runnerId !== "cloud").length < 2) return undefined;
+	const runner = state.runners.find((r) => r.runnerId === runnerId);
+	return runner?.name ?? runner?.hostname ?? runnerId;
+}
+
+/**
+ * Why a fallback answered, from the reasons the relay gave (src/runner/relay-provider.ts): short, for a divider. The
+ * structured reasons (`why`) when the answer has them, else the text of older answers.
+ */
+function fallbackWhy(reasons, why, state) {
+	const reason = why?.[0];
+	if (reason) {
+		const name = relayName(state, reason.machine);
+		const several = state.runners.filter((runner) => runner.runnerId !== "cloud").length > 1;
+		if (reason.code === "no-relay") return several ? "none of your machines was relaying it" : "the Mac was asleep or not relaying it";
+		if (reason.code === "asleep" || reason.code === "timeout") return `${name ?? "the Mac"} didn't answer (asleep?)`;
+		if (reason.code === "failed" && reason.detail) {
+			const detail = reason.detail.split(" (also tried")[0];
+			return `it failed${name ? ` on ${name}` : ""}: ${detail.length > 80 ? `${detail.slice(0, 80)}…` : detail}`;
+		}
+	}
 	const first = String(reasons?.[0] ?? "");
 	if (first.includes("no connected runner relays it")) return "the Mac was asleep or not relaying it";
 	const detail = first.slice(first.indexOf(": ") + 2).split(" (also tried")[0];
@@ -1197,10 +1224,12 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 	const model = message.provider && message.model ? `${message.provider}/${message.model}` : undefined;
 	if (model !== undefined && message.stopReason !== "error") {
 		const fallback = message.fallback;
-		const key = fallback ? `${model}<${fallback.requested}` : model;
+		// With several machines, the one that relayed it too: a change of machine is a change of who answers.
+		const via = relayName(state, message.relayedBy);
+		const key = `${fallback ? `${model}<${fallback.requested}` : model}${via ? `@${message.relayedBy}` : ""}`;
 		if (key !== answering.key && (answering.key !== undefined || fallback)) {
 			const label = modelLabel(state, model);
-			const text = fallback ? `${label} answered for ${modelLabel(state, fallback.requested)}: ${fallbackWhy(fallback.reasons)}` : `Now answering: ${label}`;
+			const text = fallback ? `${label} answered for ${modelLabel(state, fallback.requested)}: ${fallbackWhy(fallback.reasons, fallback.why, state)}` : `Now answering: ${label}${via ? ` via ${via}` : ""}`;
 			items.push({ kind: "divider", id: `${id}:model`, text, ...(fallback && { fallback: true }) });
 		}
 		answering.key = key;
