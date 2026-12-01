@@ -68,6 +68,8 @@ export const qk = {
 	helpers: ["helpers"] as const,
 	/** GET /gallery: the artifacts. */
 	gallery: ["gallery"] as const,
+	/** GET /published?conversation: what a chat put online (its strip above the composer). */
+	published: (conversationId: number) => ["published", conversationId] as const,
 	/** GET /agents: records, the tools offered, integrations and connectors (agentsQuery). */
 	agents: ["agents"] as const,
 	/** GET /agents/<id>/grants: an agent's standing grants (its settings sheet), under agents so a change to them covers it. */
@@ -153,12 +155,21 @@ export async function refreshSideListsNow(): Promise<void> {
 let machines = "";
 
 /** After a frame is reduced: the lists it may have changed are asked again. */
+/** Tools that put something online or take it down (src/apps/, src/files/). */
+const PUBLISH_TOOLS = new Set(["app", "share_file", "shared_files"]);
+
 export function invalidateFor(message: Frame): void {
 	// The agent may have changed its repos (after a run, a file write, a command), or one of its PRs moved on (a GitHub
 	// card: CI, a review, a merge).
 	const events = message.type === "events" ? (message.events ?? []) : [];
 	if (events.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && (GIT_TOOLS.has(e.toolName ?? "") || PROJECT_TOOLS.has(e.toolName ?? ""))) || (e.type === "entry_appended" && e.entry?.kind === "pt.github-event")))
 		refreshSideLists();
+	// The agent published or shared something, or took it down: the chat's strip of what it put online. A run's end
+	// also brings a session's branch preview (its push started a build).
+	if (events.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && PUBLISH_TOOLS.has(e.toolName ?? "")))) {
+		void queryClient.invalidateQueries({ queryKey: ["published"] });
+		void queryClient.invalidateQueries({ queryKey: qk.gallery });
+	}
 	// Something was recorded in the activity (a PR's news, a job's run): Today and its count, and a PR's state with it.
 	if (message.type === "activity") refreshSideLists();
 	// A machine came online or went away: its repos appear or go.

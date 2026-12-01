@@ -1,5 +1,5 @@
 /*
- * Above the composer on a coding session: what its branch changed, as +added −removed. A tap shows the Changes panel
+ * Above the composer on a coding session (in the chips' row, App.tsx, with PublishedChip): what its branch changed, as +added −removed. A tap shows the Changes panel
  * beside the chat (a wide screen; again hides it) or the Changes page over it (a phone). Nothing while the branch has
  * no changes, or they can't be read.
  */
@@ -31,19 +31,17 @@ export function ChangesChip() {
 	const { added, removed } = totals(data.files);
 	const files = `${data.files.length}${data.more ? "+" : ""} file${data.files.length === 1 && !data.more ? "" : "s"}`;
 	return (
-		<div className="changes-chip-row">
-			<button
-				type="button"
-				className="changes-chip"
-				aria-pressed={wide ? open : undefined}
-				title={`${files} changed on ${data.branch}: ${open ? "hide" : "show"} the changes`}
-				onClick={() => (open ? closeChangesPanel() : openChanges(session))}
-			>
-				<Icon path={CHANGES_ICON} size={16} />
-				<span className="changes-added">+{added}</span>
-				<span className="changes-removed">−{removed}</span>
-				<span className="visually-hidden">lines, in {files}</span>
-			</button>
-		</div>
+		<button
+			type="button"
+			className="changes-chip"
+			aria-pressed={wide ? open : undefined}
+			title={`${files} changed on ${data.branch}: ${open ? "hide" : "show"} the changes`}
+			onClick={() => (open ? closeChangesPanel() : openChanges(session))}
+		>
+			<Icon path={CHANGES_ICON} size={16} />
+			<span className="changes-added">+{added}</span>
+			<span className="changes-removed">−{removed}</span>
+			<span className="visually-hidden">lines, in {files}</span>
+		</button>
 	);
 }

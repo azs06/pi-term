@@ -216,6 +216,15 @@ describe("hosted apps", () => {
 		expect((await tool.execute({ action: "delete", name: "daily-2026-10-20" }, { conversationId: job })).content[0].text).toBe("Deleted daily-2026-10-20.");
 	});
 
+	it("tells of each app published, with the chat it was published in", async () => {
+		const told: [unknown, string][] = [];
+		const tool = (appsExtension(bucket(), "https://apps.example/", false, false, mainChatOnly, () => false, (id, name) => told.push([id, name])) as any).tools[0];
+		await tool.execute({ action: "publish", name: "told-app", files: { "index.html": "<h1>hi</h1>" } }, { conversationId: ROOT_CONVERSATION_ID });
+		await tool.execute({ action: "list" }, { conversationId: ROOT_CONVERSATION_ID });
+		expect(told).toEqual([[ROOT_CONVERSATION_ID, "told-app"]]);
+		await deleteApp(bucket(), "told-app");
+	});
+
 	it("deletes every version", async () => {
 		await publishApp(bucket(), "gone", { "index.html": "x" });
 		expect(await deleteApp(bucket(), "gone")).toBe(true);

@@ -37,8 +37,18 @@ function text(value: string, isError = false) {
  * `canShare`: only when outward actions wait for the user's approval, since a public link is open to anyone.
  * `canLook`: the browser tool is there, so a preview can be opened and screenshotted.
  * `isJob`: whether a conversation is a scheduled job's run, which may use the tool but never share or unshare.
+ * `published`: told of each app published, and the chat it was published in (src/published.ts: the app's strip of what
+ * a chat put online).
  */
-export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = false, canLook = false, chatOf: ChatOf = mainChatOnly, isJob: (conversationId: ConversationId) => boolean = () => false) {
+export function appsExtension(
+	bucket: R2Bucket,
+	appsUrl: string,
+	canShare = false,
+	canLook = false,
+	chatOf: ChatOf = mainChatOnly,
+	isJob: (conversationId: ConversationId) => boolean = () => false,
+	published: (conversationId: ConversationId, name: string) => void = () => {},
+) {
 	const base = appsUrl.replace(/\/$/, "");
 	const minutes = PREVIEW_MS / 60_000;
 	const look = canLook
@@ -90,6 +100,7 @@ export function appsExtension(bucket: R2Bucket, appsUrl: string, canShare = fals
 				}
 				if (args.action !== "publish") return text(`unknown action ${args.action}`, true);
 				const manifest = await publishApp(bucket, args.name, args.files ?? {});
+				published(api.conversationId, manifest.name);
 				return text(`Published ${manifest.name} v${manifest.version}: ${base}/${manifest.name}/ — give the user this link.`);
 			} catch (error) {
 				return text(error instanceof Error ? error.message : String(error), true);

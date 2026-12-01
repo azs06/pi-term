@@ -10,6 +10,7 @@ import { usePageOpen } from "../store/route.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
 import { BarAgentNext } from "./agents/AgentNext.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
+import { PublishedChip } from "./changes/PublishedChip.tsx";
 import { ChangesChip } from "./changes/ChangesChip.tsx";
 import { ConfirmDialog } from "./common/ConfirmDialog.tsx";
 import { Guard } from "./common/Guard.tsx";
@@ -221,10 +222,16 @@ export function App() {
 			<Guard name="the approvals">
 				<Approvals />
 			</Guard>
-			{/* A coding session's changes, +added −removed: the Changes panel beside the chat, or its page on a phone. */}
-			<Guard name="the changes" quiet>
-				<ChangesChip />
-			</Guard>
+			{/* A coding session's changes, +added −removed: the Changes panel beside the chat, or its page on a phone. And
+			    what the chat put online (apps, shared files, a branch preview): a tap lists them. */}
+			<div className="changes-chip-row">
+				<Guard name="the changes" quiet>
+					<ChangesChip />
+				</Guard>
+				<Guard name="what is online" quiet>
+					<PublishedChip />
+				</Guard>
+			</div>
 			<Guard name="the composer">
 				<Composer />
 				{/* The composer's + menu: outside the form, so it is not inert with it while the drawer is open. */}
