@@ -11,7 +11,8 @@
  * current when it was made and stops after 30 minutes; `apps/<name>/previews/<token>.json` holds both.
  */
 
-export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean };
+/** `demo`: a built static site the agent uploaded from a machine (src/apps/demo.ts), served with its links fixed up (host.ts). */
+export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean; readonly demo?: true };
 
 export const APP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
@@ -34,7 +35,7 @@ export function appContentType(path: string): string | undefined {
 	return TEXT_TYPES[path.split(".").at(-1)?.toLowerCase() ?? ""];
 }
 
-const manifestKey = (name: string) => `apps/${name}/current.json`;
+export const manifestKey = (name: string) => `apps/${name}/current.json`;
 const publicKey = (name: string) => `apps/${name}/public.json`;
 /** Public links are `/p/<name>/` and previews `/preview/<name>/<token>/`; no app may take either name. */
 export const PUBLIC_PREFIX = "p";

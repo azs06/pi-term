@@ -43,6 +43,7 @@ import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts
 import { type DeployStatus, deployStatus, type Running } from "./deploy/status.ts";
 import { type BranchPreview, branchPreview, forgetPublished, publishedRecords, recordPublished } from "./published.ts";
 import { currentApp, PUBLIC_PREFIX, publicApp } from "./apps/store.ts";
+import { type DemoMachine, publishDemo } from "./apps/demo.ts";
 import type { GalleryItem } from "./gallery.ts";
 
 /** A coding session's branch preview is asked of GitHub again after this long (GET /published). */
@@ -1434,6 +1435,8 @@ export class AgentDO extends DurableObject<Env> {
 							chatOf,
 							(id) => this.jobs.ofConversation(id) !== undefined,
 							(conversationId, name) => recordPublished(ctx.storage.kv, conversationId as unknown as number, "app", name),
+							// A demo's files come up through the file uploads (src/files/shares.ts), so it needs them set up.
+							this.shares === undefined ? undefined : (machine, name, folder, context) => publishDemo(env.FILES!, this.shares!, machine as DemoMachine, name, folder, context),
 						)
 					: undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
@@ -4921,7 +4924,7 @@ export class AgentDO extends DurableObject<Env> {
 						const app = await currentApp(bucket, record.key);
 						if (app === undefined) return undefined;
 						const shared = await publicApp(bucket, app.name);
-						return { kind: "app", name: app.name, version: app.version, url: `${appsBase}/${app.name}/`, publicUrl: shared === undefined ? null : `${appsBase}/${PUBLIC_PREFIX}/${app.name}/`, publicVersion: shared?.version ?? null, updatedAt: app.updatedAt };
+						return { kind: "app", ...(app.demo ? { demo: true as const } : {}), name: app.name, version: app.version, url: `${appsBase}/${app.name}/`, publicUrl: shared === undefined ? null : `${appsBase}/${PUBLIC_PREFIX}/${app.name}/`, publicVersion: shared?.version ?? null, updatedAt: app.updatedAt };
 					}
 					if (base === undefined) return undefined;
 					const [object] = (await bucket.list({ prefix: `files/${record.key}/`, include: ["httpMetadata", "customMetadata"] })).objects;

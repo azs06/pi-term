@@ -10,6 +10,8 @@ export type GalleryItem =
 	| {
 			/** An app with no script or worker is a page. */
 			readonly kind: "app" | "page";
+			/** A site the agent hosted from a machine's build folder (src/apps/demo.ts). */
+			readonly demo?: true;
 			readonly name: string;
 			readonly version: number;
 			readonly url: string;
@@ -79,7 +81,8 @@ export async function galleryRoute(request: Request, bucket: R2Bucket, appsUrl: 
 					(await listApps(bucket)).map(async (app) => {
 						const shared = await publicApp(bucket, app.name);
 						return {
-							kind: !app.hasWorker && app.files.every((file) => STATIC.test(file)) ? ("page" as const) : ("app" as const),
+							kind: !app.demo && !app.hasWorker && app.files.every((file) => STATIC.test(file)) ? ("page" as const) : ("app" as const),
+							...(app.demo ? { demo: true as const } : {}),
 							name: app.name,
 							version: app.version,
 							url: `${appsBase}/${app.name}/`,
