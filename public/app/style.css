@@ -3375,6 +3375,10 @@ textarea.project-notes-field {
 /* Its list, in the popover: a row per thing, its name a link over what it is and its address, its actions on the right. */
 .published-list {
 	width: min(420px, calc(100vw - 2 * var(--gutter) - 10px));
+	/* A long list scrolls inside the popover, which stays on the screen (a phone's above the composer, the keyboard up). */
+	max-height: min(480px, 60dvh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	padding: 4px 2px;
 }
 .published-head {

@@ -149,7 +149,9 @@ export async function publishDemo(bucket: R2Bucket, shares: Pick<FileShares, "st
 		}
 	};
 	await Promise.all(Array.from({ length: Math.min(PARALLEL, files.length) }, next));
-	const manifest: AppManifest = { name, version, files: files.map((file) => file.path), updatedAt: now, hasWorker: false, demo: true, dir };
+	// When the demo under this name was first published, kept across versions (src/published.ts tells a name used again apart).
+	const createdAt = current === undefined ? now : current.createdAt;
+	const manifest: AppManifest = { name, version, files: files.map((file) => file.path), updatedAt: now, hasWorker: false, demo: true, dir, ...(createdAt === undefined ? {} : { createdAt }) };
 	if (failure === undefined) {
 		try {
 			// Only over the manifest read at the start: another publish that went live meanwhile wins, and this one is undone.

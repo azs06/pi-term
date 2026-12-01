@@ -115,7 +115,8 @@ export function MenuHost() {
 	const keys = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		event.preventDefault();
-		const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not([hidden])")].filter((row) => row.offsetParent);
+		// A row may be a link (a list's item opens in a new tab: PublishedChip): one marked as a menu item is a row too.
+		const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not([hidden]), a[href][role='menuitem']")].filter((row) => row.offsetParent);
 		const step = event.key === "ArrowDown" ? 1 : -1;
 		rows[(rows.indexOf(document.activeElement as HTMLElement) + step + rows.length) % rows.length]?.focus();
 	};

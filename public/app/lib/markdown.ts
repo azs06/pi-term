@@ -8,7 +8,7 @@
 import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObject, type TokensList } from "marked";
 import { linkTo, setupChip } from "../state.js";
 import { app } from "../store/app.ts";
-import { authHeaders } from "../store/queries.ts";
+import { authHeaders, refreshPublished } from "../store/queries.ts";
 import { Lru } from "./lru.ts";
 import { createSanitizer } from "./purify.ts";
 import { appRequest, shareRequest } from "./sanitize.ts";
@@ -419,6 +419,7 @@ export function installContentHandlers(): void {
 			const response = await fetch(request.url, { method: request.method, headers: authHeaders() });
 			const state = (await response.json()) as { error?: string; public?: boolean; url?: string };
 			if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
+			refreshPublished();
 			box.replaceChildren();
 			if (state.public && state.url) {
 				const link = Object.assign(document.createElement("a"), { href: state.url, textContent: "Public link", target: "_blank", rel: "noopener" });
@@ -451,6 +452,7 @@ export function installContentHandlers(): void {
 			const response = await fetch(request.url, { method: request.method, headers: authHeaders() });
 			const state = (await response.json()) as { error?: string; publicUrl?: string; publicVersion?: number; version?: number };
 			if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
+			if (request.method !== "GET") refreshPublished();
 			box.replaceChildren();
 			if (state.publicUrl) {
 				const link = Object.assign(document.createElement("a"), { href: state.publicUrl, textContent: `Public link (v${state.publicVersion})`, target: "_blank", rel: "noopener" });

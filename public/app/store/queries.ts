@@ -154,22 +154,28 @@ export async function refreshSideListsNow(): Promise<void> {
 /** The online runners when the lists were last asked for them. */
 let machines = "";
 
-/** After a frame is reduced: the lists it may have changed are asked again. */
 /** Tools that put something online or take it down (src/apps/, src/files/). */
 const PUBLISH_TOOLS = new Set(["app", "share_file", "shared_files"]);
 
+/**
+ * What is online changed (a public link made or removed, an app or file deleted, here or by the agent): every chat's
+ * strip of it (PublishedChip) and the Artifacts page are asked again.
+ */
+export function refreshPublished(): void {
+	void queryClient.invalidateQueries({ queryKey: ["published"] });
+	void queryClient.invalidateQueries({ queryKey: qk.gallery });
+}
+
+/** After a frame is reduced: the lists it may have changed are asked again. */
 export function invalidateFor(message: Frame): void {
 	// The agent may have changed its repos (after a run, a file write, a command), or one of its PRs moved on (a GitHub
 	// card: CI, a review, a merge).
 	const events = message.type === "events" ? (message.events ?? []) : [];
 	if (events.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && (GIT_TOOLS.has(e.toolName ?? "") || PROJECT_TOOLS.has(e.toolName ?? ""))) || (e.type === "entry_appended" && e.entry?.kind === "pt.github-event")))
 		refreshSideLists();
-	// The agent published or shared something, or took it down: the chat's strip of what it put online. A run's end
-	// also brings a session's branch preview (its push started a build).
-	if (events.some((e) => e.type === "run_end" || (e.type === "tool_execution_end" && PUBLISH_TOOLS.has(e.toolName ?? "")))) {
-		void queryClient.invalidateQueries({ queryKey: ["published"] });
-		void queryClient.invalidateQueries({ queryKey: qk.gallery });
-	}
+	// The agent published or shared something, or took it down. (A session's run end, which may have pushed a build,
+	// asks for its branch preview from PublishedChip: other runs' ends change nothing online.)
+	if (events.some((e) => e.type === "tool_execution_end" && PUBLISH_TOOLS.has(e.toolName ?? ""))) refreshPublished();
 	// Something was recorded in the activity (a PR's news, a job's run): Today and its count, and a PR's state with it.
 	if (message.type === "activity") refreshSideLists();
 	// A machine came online or went away: its repos appear or go.
