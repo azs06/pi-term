@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord";
 import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type ChatOf, mainChatOnly } from "../conversations/deliver.ts";
-import { createPreview, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
+import { createPreview, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
 
 /**
  * The agent's side of hosted apps: publish (a new version goes live), list, delete, preview (a 30-minute link the
@@ -46,7 +46,8 @@ function text(value: string, isError = false) {
  * `canLook`: the browser tool is there, so a preview can be opened and screenshotted.
  * `isJob`: whether a conversation is a scheduled job's run, which may use the tool but never share or unshare.
  * `published`: told of each app or demo published, and the chat it was published in (src/published.ts: the app's strip
- * of what a chat put online). `demo`: hosts a built site's folder from the run's machine (src/apps/demo.ts).
+ * of what a chat put online). `demo`: hosts a built site's folder from the run's machine (src/apps/demo.ts), served at
+ * `demo.url`, the demos host, an origin apart from the apps'.
  */
 export function appsExtension(
 	bucket: R2Bucket,
@@ -56,15 +57,18 @@ export function appsExtension(
 	chatOf: ChatOf = mainChatOnly,
 	isJob: (conversationId: ConversationId) => boolean = () => false,
 	published: (conversationId: ConversationId, name: string) => void = () => {},
-	demo?: PublishDemo,
+	demo?: { readonly url: string; readonly publish: PublishDemo },
 ) {
 	const base = appsUrl.replace(/\/$/, "");
+	const demosBase = demo?.url.replace(/\/$/, "") ?? base;
+	/** Where an app is served: a demo on the demos host, its own origin (src/apps/demo.ts); any other on the apps host. */
+	const baseOf = (app: { readonly demo?: true } | undefined) => (app?.demo ? demosBase : base);
 	const minutes = PREVIEW_MS / 60_000;
 	const look = canLook
 		? ` To see what you built, preview it and open the link with the browser tool, then screenshot it; fix what looks wrong and publish again (each version needs a new preview). Do this before telling the user an app is done.`
 		: ` preview gives a ${minutes}-minute link to the current version that works without sign-in.`;
 	const demoText = demo
-		? ` demo shows the user a site you built in a repo: run its static build on the machine, then demo with name and folder (the output folder, with index.html). Use it, not a local server, tunnel or Cloudflare branch preview, which you can't take down. It is at ${base}/<name>/, theirs only; delete takes it down.`
+		? ` demo shows the user a site you built in a repo: run its static build on the machine, then demo with name and folder (the output folder, with index.html). Use it, not a local server, tunnel or Cloudflare branch preview, which you can't take down. It is at ${demosBase}/<name>/, theirs only; delete takes it down. Not in a scheduled job.`
 		: "";
 	const app = defineTool({
 		name: "app",
@@ -84,16 +88,17 @@ export function appsExtension(
 					const apps = await listApps(bucket);
 					const shared = await Promise.all(apps.map((a) => publicApp(bucket, a.name)));
 					const line = (a: (typeof apps)[number], i: number) => {
-						const pub = shared[i] === undefined ? "private" : `public v${shared[i]!.version} at ${base}/${PUBLIC_PREFIX}/${a.name}/`;
-						return `${a.name}: v${a.version}, ${a.files.length} files${a.hasWorker ? " + worker" : ""} — ${base}/${a.name}/ (${pub})`;
+						const pub = shared[i] === undefined ? "private" : `public v${shared[i]!.version} at ${baseOf(a)}/${PUBLIC_PREFIX}/${a.name}/`;
+						return `${a.name}: ${a.demo ? "demo, " : ""}v${a.version}, ${a.files.length} files${a.hasWorker ? " + worker" : ""} — ${baseOf(a)}/${a.name}/ (${pub})`;
 					};
 					return text(apps.length ? apps.map(line).join("\n") : "No apps yet.");
 				}
 				if (!args.name) return text(`${action} needs name`, true);
 				if (action === "delete") return text((await deleteApp(bucket, args.name)) ? `Deleted ${args.name}.` : `There is no app ${args.name}.`);
 				if (canShare && action === "unshare") {
+					const current = await currentApp(bucket, args.name);
 					await makeAppPrivate(bucket, args.name);
-					return text(`${args.name} is private again; ${base}/${PUBLIC_PREFIX}/${args.name}/ no longer works.`);
+					return text(`${args.name} is private again; ${baseOf(current)}/${PUBLIC_PREFIX}/${args.name}/ no longer works.`);
 				}
 				if (canShare && action === "share") {
 					// The approvals hook (src/approvals/) already asked the user about this name and version before this runs.
@@ -101,24 +106,26 @@ export function appsExtension(
 					if (version === undefined) return text("share needs version: the current one, from list", true);
 					const shared = await makeAppPublic(bucket, args.name, version);
 					if (shared === undefined) return text(`There is no app ${args.name}.`, true);
-					return text(`${args.name} v${shared.version} is public: ${base}/${PUBLIC_PREFIX}/${args.name}/ — anyone with this link can open it without signing in. Give the user this link.`);
+					return text(`${args.name} v${shared.version} is public: ${baseOf(shared)}/${PUBLIC_PREFIX}/${args.name}/ — anyone with this link can open it without signing in. Give the user this link.`);
 				}
 				if (action === "preview") {
 					const preview = await createPreview(bucket, args.name);
 					if (preview === undefined) return text(`There is no app ${args.name}.`, true);
 					const until = new Date(preview.expiresAt).toISOString().slice(11, 16);
 					return text(
-						`Preview of ${args.name} v${preview.app.version} until ${until} UTC: ${base}/${PREVIEW_PREFIX}/${args.name}/${preview.token}/ — for looking at it yourself (it opens without sign-in until then), not for sharing; give the user ${base}/${args.name}/.`,
+						`Preview of ${args.name} v${preview.app.version} until ${until} UTC: ${baseOf(preview.app)}/${PREVIEW_PREFIX}/${args.name}/${preview.token}/ — for looking at it yourself (it opens without sign-in until then), not for sharing; give the user ${baseOf(preview.app)}/${args.name}/.`,
 					);
 				}
 				if (demo !== undefined && action === "demo") {
+					// A job runs on the machine its schedule names, or none: reading a folder could reach a machine it wasn't given.
+					if (job) return text("A scheduled job can't publish a demo: ask in a chat.", true);
 					const folder = (args as { folder?: string }).folder;
 					if (!folder) return text("demo needs folder: the build's output folder on the machine", true);
 					if (api.env === undefined) return text("No machine is available to read the folder from.", true);
-					const made = await demo(api.env, args.name, folder, context);
+					const made = await demo.publish(api.env, args.name, folder, context);
 					published(api.conversationId, args.name);
 					const size = made.bytes >= 1024 * 1024 ? `${(made.bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(made.bytes / 1024))} KB`;
-					return text(`Published demo ${args.name} v${made.version} (${made.files.length} files, ${size}): ${base}/${args.name}/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.`);
+					return text(`Published demo ${args.name} v${made.version} (${made.files.length} files, ${size}): ${demosBase}/${args.name}/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.`);
 				}
 				if (action !== "publish") return text(`unknown action ${action}`, true);
 				const manifest = await publishApp(bucket, args.name, args.files ?? {});

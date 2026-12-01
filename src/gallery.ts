@@ -70,10 +70,12 @@ export async function sharedFiles(bucket: R2Bucket, base: string): Promise<Galle
 }
 
 /** GET `/gallery`: `{ items }`, newest first. Apps are left out when they are not set up (no `APPS_URL`). */
-export async function galleryRoute(request: Request, bucket: R2Bucket, appsUrl: string | undefined, baseUrl: string): Promise<Response> {
+export async function galleryRoute(request: Request, bucket: R2Bucket, appsUrl: string | undefined, baseUrl: string, demosUrl?: string): Promise<Response> {
 	if (request.method !== "GET") return Response.json({ error: "method not allowed" }, { status: 405 });
 	const base = baseUrl.replace(/\/$/, "");
 	const appsBase = appsUrl?.replace(/\/$/, "");
+	// A demo is served by the demos host (src/apps/demo.ts).
+	const demosBase = demosUrl?.replace(/\/$/, "") ?? appsBase;
 	const apps: GalleryItem[] =
 		appsBase === undefined
 			? []
@@ -85,8 +87,8 @@ export async function galleryRoute(request: Request, bucket: R2Bucket, appsUrl: 
 							...(app.demo ? { demo: true as const } : {}),
 							name: app.name,
 							version: app.version,
-							url: `${appsBase}/${app.name}/`,
-							publicUrl: shared === undefined ? null : `${appsBase}/${PUBLIC_PREFIX}/${app.name}/`,
+							url: `${app.demo ? demosBase : appsBase}/${app.name}/`,
+							publicUrl: shared === undefined ? null : `${app.demo ? demosBase : appsBase}/${PUBLIC_PREFIX}/${app.name}/`,
 							publicVersion: shared?.version ?? null,
 							updatedAt: app.updatedAt,
 						};

@@ -403,6 +403,13 @@ The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name
 4. For public links, an Access app with a **Bypass** (everyone) policy for `<apps host>/p`.
 5. For the agent's previews, a second Access app with a **Bypass** (everyone) policy for `<apps host>/preview`. The `app` tool's `preview` makes a link to the current version that lasts 30 minutes (`/preview/<name>/<token>/`, an unguessable token, stored next to the app in R2). The `browser` tool can't sign in, so this is how it opens and screenshots what the agent built. Without the bypass, a preview shows the Access sign-in page. Previews and public links ask search engines not to index them.
 
+### Demos
+
+The `app` tool's `demo` hosts a site the agent built in a repository: it runs the site's static build on the machine and uploads the output folder (binaries too; no dotfiles, `node_modules`, symlinks or precompressed copies; at most 3000 files, 100 MB), each file straight into R2 through the runner's uploads. `delete` takes it down, and it shows in the chat's live strip. A demo is served by its own Worker, `pi-term-demos` (`apps/demos.wrangler.jsonc`: the apps code with `ROLE=demos`), on an origin apart from the apps, because its scripts come from code the agent may not have written: the apps host never serves a demo and the demos host serves nothing else. A site built for `/` works under `/<name>/`, `/p/<name>/` and previews: root links in its pages and `url()` in its stylesheets point at the demo, a small service worker scoped to the demo takes the URLs its scripts make at run time, SvelteKit's `base` becomes the demo's, folders resolve to their `index.html`, `404.html` and plain `_redirects` rules work. Setup:
+1. `npx wrangler deploy -c apps/demos.wrangler.jsonc`.
+2. Its hostname in the apps' Access apps (the private one, and the bypass for `/p` and `/preview`), so `ACCESS_AUD` stays the same.
+3. `DEMOS_URL` (wrangler var of PiTerm) = the host's URL; the `app` tool gets `demo` once it is set.
+
 ## Deploy
 
 ```bash

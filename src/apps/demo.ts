@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord";
 import type { FileError, FileInfo, Result } from "@earendil-works/pi-durable/env";
 import { contentTypeFor, type FileShares, type Uploader } from "../files/shares.ts";
-import { APP_NAME, type AppManifest, appContentType, currentApp, fileKey, manifestKey, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp } from "./store.ts";
+import { APP_NAME, type AppManifest, appContentType, currentApp, dirOf, manifestKey, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp } from "./store.ts";
 
 /*
  * Demos: a site the agent built (a static build's output folder on the machine: build/, dist/, out/) hosted as an app
@@ -19,7 +19,10 @@ export const MAX_DEMO_FILE_BYTES = 25 * 1024 * 1024;
 const PARALLEL = 6;
 
 /** What a demo's files are read from: the run's machine. */
-export type DemoMachine = Uploader & { listDir(path: string, context: Context): Promise<Result<FileInfo[], FileError>> };
+export type DemoMachine = Uploader & {
+	listDir(path: string, context: Context): Promise<Result<FileInfo[], FileError>>;
+	canonicalPath(path: string, context: Context): Promise<Result<string, FileError>>;
+};
 
 const MORE_TYPES: Record<string, string> = {
 	ico: "image/x-icon",
@@ -77,64 +80,127 @@ export async function demoFiles(machine: DemoMachine, root: string, context: Con
 	return files;
 }
 
+/** R2 deletes at most this many keys at once. */
+const DELETE_BATCH = 1000;
+
+async function deleteKeys(bucket: R2Bucket, keys: readonly string[]): Promise<void> {
+	for (let at = 0; at < keys.length; at += DELETE_BATCH) await bucket.delete(keys.slice(at, at + DELETE_BATCH));
+}
+
+async function deletePrefix(bucket: R2Bucket, prefix: string): Promise<void> {
+	let cursor: string | undefined;
+	do {
+		const page = await bucket.list({ prefix, cursor });
+		if (page.objects.length > 0) await deleteKeys(bucket, page.objects.map((object) => object.key));
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+}
+
+/** The folder a demo's upload goes in: its own, never reused (two publishes at once never share one). */
+const uploadDir = (version: number) => `v${version}-${crypto.randomUUID().slice(0, 8)}`;
+
 /**
- * Publish the folder `folder` on the machine as demo `name`: a new version, live once every file is in (the manifest
- * goes last; a failure removes what this version had uploaded). Versions before it go, but the one its public link
- * serves. Throws with a message for the agent.
+ * Publish the folder `folder` on the machine as demo `name`: a new version in a folder of its own, live once every file
+ * is in and only if no other publish of it went live meanwhile (the manifest is replaced only if it is still the one
+ * read at the start). Each file's real path must be inside the folder (a symlink swapped in after the walk is refused)
+ * and arrive at the size the walk saw. A failure removes what this upload stored. Versions no longer needed go after
+ * (pruneDemo); a failure there doesn't undo the publish. Throws with a message for the agent.
  */
 export async function publishDemo(bucket: R2Bucket, shares: Pick<FileShares, "store">, machine: DemoMachine, name: string, folder: string, context: Context, now = Date.now()): Promise<AppManifest & { bytes: number }> {
 	if (!APP_NAME.test(name)) throw new Error("a demo's name is lower-case letters, digits, and dashes, starting with a letter");
 	if (name === PUBLIC_PREFIX || name === PREVIEW_PREFIX) throw new Error(`"${name}" is reserved`);
-	const current = await currentApp(bucket, name);
+	const before = await bucket.head(manifestKey(name));
+	const current = before === null ? undefined : await currentApp(bucket, name);
 	if (current !== undefined && !current.demo) throw new Error(`there is an app called ${name} already: pick another name for the demo`);
 	const absolute = await machine.absolutePath(folder, context);
 	if (!absolute.ok) throw new Error(absolute.error.message);
 	const info = await machine.fileInfo(absolute.value, context);
 	if (!info.ok) throw new Error(info.error.message);
 	if (info.value.kind !== "directory") throw new Error(`${absolute.value} is not a folder: give the build's output folder`);
+	const root = await machine.canonicalPath(absolute.value, context);
+	if (!root.ok) throw new Error(root.error.message);
 	const files = await demoFiles(machine, absolute.value, context);
 	// Its links into a folder of the same name would look already under its base, and be left as they are.
 	if (files.some((file) => file.path.split("/")[0] === name)) throw new Error(`the site has its own ${name}/ or ${name} at its top: name the demo something else`);
 	if (!files.some((file) => file.path === "index.html")) throw new Error(`${absolute.value} has no index.html: give the folder the build wrote (build/, dist/, out/), after a static build`);
 	const version = (current?.version ?? 0) + 1;
+	const dir = uploadDir(version);
+	const inside = `${root.value.replace(/\/$/, "")}/`;
 	const uploaded: string[] = [];
 	const queue = [...files];
 	let failure: unknown;
 	// Each worker takes the next file until none are left or one failed; all have stopped before anything is cleaned up.
 	const next = async (): Promise<void> => {
 		for (let file = queue.shift(); file !== undefined && failure === undefined; file = queue.shift()) {
-			const key = fileKey(name, version, file.path);
+			const key = `apps/${name}/${dir}/${file.path}`;
 			const contentType = demoContentType(file.path);
 			try {
+				const real = await machine.canonicalPath(file.absolute, context);
+				if (!real.ok) throw new Error(real.error.message);
+				if (!real.value.startsWith(inside)) throw new Error(`${file.path} leads outside the folder`);
+				let size = 0;
 				if (file.size === 0) await bucket.put(key, new Uint8Array(), { httpMetadata: { contentType } });
-				else await shares.store(machine, file.absolute, file.size, key, context, contentType);
+				else size = await shares.store(machine, file.absolute, file.size, key, context, contentType);
 				uploaded.push(key);
+				if (size !== file.size) throw new Error(`${file.path} changed while it was uploaded`);
 			} catch (error) {
 				failure ??= error;
 			}
 		}
 	};
 	await Promise.all(Array.from({ length: Math.min(PARALLEL, files.length) }, next));
+	const manifest: AppManifest = { name, version, files: files.map((file) => file.path), updatedAt: now, hasWorker: false, demo: true, dir };
+	if (failure === undefined) {
+		try {
+			// Only over the manifest read at the start: another publish that went live meanwhile wins, and this one is undone.
+			const body = JSON.stringify(manifest);
+			const options = { httpMetadata: { contentType: "application/json" } };
+			const put = before === null ? ((await bucket.head(manifestKey(name))) === null ? await bucket.put(manifestKey(name), body, options) : null) : await bucket.put(manifestKey(name), body, { ...options, onlyIf: { etagMatches: before.etag } });
+			if (put === null) failure = new Error(`another publish of ${name} went live while this one uploaded: publish again`);
+		} catch (error) {
+			failure = error;
+		}
+	}
 	if (failure !== undefined) {
-		await bucket.delete(uploaded).catch(() => {});
+		await deleteKeys(bucket, uploaded).catch(() => {});
 		throw new Error(`the upload failed, so nothing changed: ${failure instanceof Error ? failure.message : String(failure)}`);
 	}
-	const manifest: AppManifest = { name, version, files: files.map((file) => file.path), updatedAt: now, hasWorker: false, demo: true };
-	await bucket.put(manifestKey(name), JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
-	await pruneVersions(bucket, name, version);
+	await pruneDemo(bucket, name, now).catch((error: unknown) => console.warn(`demo ${name}: pruning old versions failed: ${String(error)}`));
 	return { ...manifest, bytes: files.reduce((sum, file) => sum + file.size, 0) };
 }
 
-/** Delete a demo's versions before `version`, keeping the one its public link serves. */
-async function pruneVersions(bucket: R2Bucket, name: string, version: number): Promise<void> {
-	const kept = (await publicApp(bucket, name))?.version;
-	for (let old = 1; old < version; old++) {
-		if (old === kept) continue;
-		let cursor: string | undefined;
-		do {
-			const page = await bucket.list({ prefix: `apps/${name}/v${old}/`, cursor });
-			if (page.objects.length > 0) await bucket.delete(page.objects.map((object) => object.key));
-			cursor = page.truncated ? page.cursor : undefined;
-		} while (cursor);
-	}
+/**
+ * Delete a demo's folders nothing needs: kept are the current version's and the one before it (a share or a preview
+ * made of it moments ago may still be landing), the one its public link serves, and any a live preview serves.
+ */
+export async function pruneDemo(bucket: R2Bucket, name: string, now = Date.now()): Promise<void> {
+	const current = await currentApp(bucket, name);
+	if (current === undefined) return;
+	const keep = new Set<string>([dirOf(current)]);
+	const shared = await publicApp(bucket, name);
+	if (shared !== undefined) keep.add(dirOf(shared));
+	let cursor: string | undefined;
+	do {
+		const page = await bucket.list({ prefix: `apps/${name}/previews/`, cursor });
+		for (const object of page.objects) {
+			const preview = (await (await bucket.get(object.key))?.json().catch(() => undefined)) as { app?: AppManifest; expiresAt?: number } | undefined;
+			if (preview?.app !== undefined && (preview.expiresAt ?? 0) > now) keep.add(dirOf(preview.app));
+		}
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+	const dirs: { dir: string; version: number }[] = [];
+	cursor = undefined;
+	do {
+		const page = await bucket.list({ prefix: `apps/${name}/v`, delimiter: "/", cursor });
+		for (const prefix of page.delimitedPrefixes) {
+			const dir = prefix.slice(`apps/${name}/`.length, -1);
+			const version = Number(/^v(\d+)/.exec(dir)?.[1]);
+			if (Number.isSafeInteger(version)) dirs.push({ dir, version });
+		}
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+	// The newest version before the current one stays a while longer.
+	const previous = dirs.filter((each) => each.version < current.version).sort((a, b) => b.version - a.version)[0];
+	if (previous !== undefined) keep.add(previous.dir);
+	for (const { dir, version } of dirs) if (!keep.has(dir) && version <= current.version) await deletePrefix(bucket, `apps/${name}/${dir}/`);
 }

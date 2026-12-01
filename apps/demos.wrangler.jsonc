@@ -1,0 +1,19 @@
+{
+	"$schema": "../node_modules/wrangler/config-schema.json",
+	// The demos host: the apps host's code (worker.ts) on an origin of its own, serving only demos (src/apps/demo.ts):
+	// sites the agent built, whose scripts must never run beside the private apps on pi-artifacts.soikat.dev. Behind
+	// Access ("pi-term apps" covers this hostname too, so the same audience; "pi-term public apps" bypasses /p and
+	// /preview). Deploy: npx wrangler deploy -c apps/demos.wrangler.jsonc
+	"name": "pi-term-demos",
+	"main": "worker.ts",
+	"compatibility_date": "2026-10-06",
+	"preview_urls": false,
+	"workers_dev": true,
+	"observability": { "enabled": true, "redact_query_string": true },
+	"vars": {
+		"ROLE": "demos",
+		"ACCESS_TEAM_DOMAIN": "theazs.cloudflareaccess.com",
+		"ACCESS_AUD": "8720357f8287c0fe476a6a56e2b97a4b9f9e5b2b08c86243b731aa77c778615c"
+	},
+	"r2_buckets": [{ "binding": "FILES", "bucket_name": "pi-term-files" }]
+}
