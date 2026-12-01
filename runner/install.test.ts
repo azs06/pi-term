@@ -25,6 +25,8 @@ beforeEach(() => {
 	mkdirSync(stubs);
 	mkdirSync(join(home, ".config/pi-term"), { recursive: true });
 	writeFileSync(join(home, ".config/pi-term/runner-token"), "token\n");
+	// The Mac path by default, whatever this machine is (CI runs on Linux); STUB_OS=Linux for the systemd one.
+	stub("uname", `echo "\${STUB_OS:-Darwin}"`);
 	// `print` fails, as for a runner that is not loaded, so the script doesn't wait for one to stop.
 	stub("launchctl", `echo "$*" >> "$HOME/launchctl.log"; [ "$1" = print ] && exit 1; exit 0`);
 	// Like `npm ci`, from the lock file in the folder it runs in: puts the installer's command in node_modules/.bin.
@@ -61,8 +63,10 @@ fi
 echo "chrome-headless-shell@$build $exe"`,
 	);
 	env = { HOME: home, PATH: `${stubs}:${dirname(process.execPath)}:/usr/bin:/bin` };
-	const launchctl = spawnSync("bash", ["-c", "command -v launchctl"], { env, encoding: "utf8" }).stdout.trim();
-	if (launchctl !== join(stubs, "launchctl")) throw new Error(`launchctl is not the stub (${launchctl}); refusing to run install.sh`);
+	for (const name of ["launchctl", "uname"]) {
+		const found = spawnSync("bash", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout.trim();
+		if (found !== join(stubs, name)) throw new Error(`${name} is not the stub (${found}); refusing to run install.sh`);
+	}
 });
 
 afterEach(() => {
@@ -323,4 +327,79 @@ describe("install.sh's screenshot browser", () => {
 		expect(choice()).toBe("yes");
 		expect(existsSync(join(browser(), "current/chrome-headless-shell"))).toBe(true);
 	}, 30_000);
+});
+
+describe("install.sh on Linux", () => {
+	const linux = { STUB_OS: "Linux" };
+	const unit = () => readFileSync(join(home, ".config/systemd/user/pi-term-runner.service"), "utf8");
+
+	beforeEach(() => {
+		// systemd is per user, like launchd: these stand in for it. bwrap and pasta work; setsid runs its command.
+		stub("systemctl", `echo "$*" >> "$HOME/systemctl.log"`);
+		stub("loginctl", `echo "$*" >> "$HOME/loginctl.log"`);
+		stub("bwrap", "exit 0");
+		stub("pasta", "exit 0");
+		stub("setsid", `exec "$@"`);
+		for (const name of ["systemctl", "loginctl"]) {
+			const found = spawnSync("bash", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout.trim();
+			if (found !== join(stubs, name)) throw new Error(`${name} is not the stub (${found}); refusing to run install.sh`);
+		}
+	});
+
+	it("needs a runner name, as letters, digits, '.', '_' or '-' (\"mac\" would evict the Mac's runner)", () => {
+		const none = install([], linux);
+		expect(none.code).toBe(1);
+		expect(none.output).toContain("this machine's runner id");
+		expect(install(["my laptop"], linux).code).toBe(1);
+		expect(install(["a", "b"], linux).code).toBe(2);
+		expect(existsSync(join(home, ".config/systemd/user/pi-term-runner.service"))).toBe(false);
+	});
+
+	it("installs a systemd user unit for the named runner, starts it, and turns on lingering; launchd is left alone", () => {
+		const ran = install(["laptop"], linux);
+		expect(ran.code).toBe(0);
+		expect(ran.output).toContain('installed pi-term-runner.service as runner "laptop"');
+		expect(unit()).toContain('Environment="PI_TERM_RUNNER=laptop"');
+		expect(unit()).toContain(`Environment="HOME=${home}"`);
+		expect(unit()).toContain("Restart=on-failure");
+		expect(unit()).toContain("RestartPreventExitStatus=78");
+		expect(log("systemctl.log")).toEqual(["--user show-environment", "--user daemon-reload", "--user enable pi-term-runner.service", "--user restart pi-term-runner.service"]);
+		expect(log("loginctl.log")).toEqual([expect.stringMatching(/^enable-linger \S+$/)]);
+		expect(log("launchctl.log")).toEqual([]);
+		// PI_TERM_RUNNER names it too; the argument wins.
+		install([], { ...linux, PI_TERM_RUNNER: "box" });
+		expect(unit()).toContain('Environment="PI_TERM_RUNNER=box"');
+		install(["laptop"], { ...linux, PI_TERM_RUNNER: "box" });
+		expect(unit()).toContain('Environment="PI_TERM_RUNNER=laptop"');
+	});
+
+	it("quotes the paths for systemd: % and $ in the repo's path are not specifiers or variables", () => {
+		const repo = join(home, "my %repo $x");
+		mkdirSync(join(repo, "runner"), { recursive: true });
+		writeFileSync(join(repo, "runner/install.sh"), readFileSync(INSTALL, "utf8"));
+		expect(install(["laptop"], linux, join(repo, "runner/install.sh")).code).toBe(0);
+		expect(unit()).toContain(`WorkingDirectory=${home}/my %%repo $x\n`);
+		expect(unit()).toMatch(new RegExp(`^ExecStart=".*" "${home.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}/my %%repo \\$\\$x/runner/main\\.ts"$`, "m"));
+	});
+
+	it("does not offer the screenshot browser, and says so when asked for it", () => {
+		const ran = install(["laptop", "--browser"], linux);
+		expect(ran.code).toBe(0);
+		expect(ran.output).toContain("screenshot browser: not on Linux");
+		expect(choice()).toBeUndefined();
+		expect(downloads()).toBe(0);
+		expect(existsSync(browser())).toBe(false);
+	});
+
+	it("warns, and still installs, when bubblewrap cannot make a sandbox or pasta a network namespace", () => {
+		stub("bwrap", `echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`);
+		stub("pasta", `echo "Failed to open tun socket" >&2; exit 1`);
+		const ran = install(["laptop"], linux);
+		expect(ran.code).toBe(0);
+		expect(ran.output).toContain("bubblewrap cannot create a sandbox");
+		expect(ran.output).toContain("bwrap: setting up uid map: Permission denied");
+		expect(ran.output).toContain("pasta cannot create a network namespace");
+		expect(ran.output).toContain("Failed to open tun socket");
+		expect(ran.output).toContain("installed pi-term-runner.service");
+	});
 });

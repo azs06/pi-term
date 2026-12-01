@@ -7,10 +7,16 @@ import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, RUNNER_BROWSER_DIR, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, canonical, denial, parseJsonc, policyFrom, protectedInside, screenshotBrowserGrant, scrubbedEnv, seatbeltProfile } from "./access.ts";
+import { AccessControl, canonical, denial, parseJsonc, policyFrom, probeBubblewrap, protectedInside, screenshotBrowserGrant, scrubbedEnv, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles } from "./media.ts";
 import { RunnerServer } from "./server.ts";
+
+/**
+ * File methods run in the confined file helper, and commands in the sandbox: Seatbelt on macOS; on Linux, bubblewrap,
+ * where it can make one (CI installs it). Without it, the runner refuses both rather than run them unconfined.
+ */
+const sandboxed = it.runIf(process.platform === "darwin" || (process.platform === "linux" && probeBubblewrap().ok));
 
 /**
  * A folder outside every grant these tests make, with a file in it. Not this repo: the runner always lets the agent use
@@ -228,7 +234,8 @@ describe("policy", () => {
 			expect(p.readOnly).toEqual([share]);
 			expect(denial(p, join(share, "browser/current"), "write", "cfg")).toContain("read-only");
 			expect(denial(p, join(share, "browser/current"), "read", "cfg")).toBeUndefined();
-			expect(protectedInside(p, join(homedir(), ".local"))).toBe(share);
+			// Without the deny paths, which on Linux hold ~/.local/share/keyrings too.
+			expect(protectedInside({ ...p, deny: [] }, join(homedir(), ".local"))).toBe(share);
 			const profile = seatbeltProfile(p);
 			expect(profile).toContain(`(deny file-write* (subpath "${share}"))`);
 			expect(profile).toMatch(new RegExp(`\\(deny file-write\\* [^\\n]*\\(literal "${canonical(join(homedir(), ".local/share"))}"\\)`));
@@ -359,7 +366,7 @@ describe("runner calls", () => {
 		return frames.find((f): f is ResultFrame => f.type === "result" && f.id === id)!;
 	}
 
-	it("refuses file methods outside the grants, including through a symlink", async () => {
+	sandboxed("refuses file methods outside the grants, including through a symlink", async () => {
 		const granted = join(dir, "granted");
 		expect(await call("readTextFile", granted, "note.md")).toMatchObject({ ok: true, value: "hello\n" });
 		expect(await call("readTextFile", granted, outsideFile)).toMatchObject({ ok: false, error: { code: "permission_denied" } });
@@ -368,7 +375,7 @@ describe("runner calls", () => {
 		expect(await call("writeFile", granted, join(outside, "pwned.txt"), "x")).toMatchObject({ ok: false, error: { code: "permission_denied" } });
 	});
 
-	it("refuses to move or delete a folder that holds a protected one", async () => {
+	sandboxed("refuses to move or delete a folder that holds a protected one", async () => {
 		const granted = join(dir, "granted");
 		const refused = { ok: false, error: { code: "permission_denied", message: expect.stringContaining("cannot be moved or deleted") } };
 		expect(await call("renameFile", granted, "project", "moved")).toMatchObject(refused);
@@ -376,7 +383,7 @@ describe("runner calls", () => {
 		expect(await call("renameFile", granted, "note.md", "renamed.md")).toMatchObject({ ok: true });
 	});
 
-	it("keeps temp names inside the temp folder", async () => {
+	sandboxed("keeps temp names inside the temp folder", async () => {
 		const granted = join(dir, "granted");
 		const refused = { ok: false, error: { code: "permission_denied" } };
 		expect(await call("createTempFile", granted, { suffix: "/../../../granted/note.md" })).toMatchObject(refused);
@@ -387,21 +394,23 @@ describe("runner calls", () => {
 		expect(made).toMatchObject({ ok: true, value: expect.stringMatching(/out-.*\.log$/) });
 	});
 
-	it.runIf(process.platform === "darwin")("runs file methods confined, so a path swapped after the check stays protected", async () => {
+	sandboxed("runs file methods confined, so a path swapped after the check stays protected", async () => {
 		// Straight to the helper, skipping the runner's own checks, as a symlink swapped in after them would.
 		const helper = confinedFiles(access).helper();
 		const read = (path: string) => helper.call("readTextFile", dir, encode([path]) as unknown[], BACKGROUND_CONTEXT);
+		// Seatbelt refuses a protected path; bubblewrap masks it with an empty folder, where the file is not found.
+		const hidden = { ok: false, error: { code: process.platform === "linux" ? "not_found" : "permission_denied" } };
 		expect(await read(join(dir, "granted/note.md"))).toMatchObject({ ok: true, value: "hello\n" });
-		expect(await read(join(dir, "granted/project/private/secret.md"))).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+		expect(await read(join(dir, "granted/project/private/secret.md"))).toMatchObject(hidden);
 		await mkdir(join(dir, "state"), { recursive: true });
 		await writeFile(join(dir, "state/runner-token"), "token\n");
 		await symlink(join(dir, "state/runner-token"), join(dir, "granted/swapped"));
-		expect(await read(join(dir, "granted/swapped"))).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+		expect(await read(join(dir, "granted/swapped"))).toMatchObject(hidden);
 		const write = await helper.call("writeFile", dir, encode([join(outside, "pwned.txt"), "x"]) as unknown[], BACKGROUND_CONTEXT);
 		expect(write).toMatchObject({ ok: false });
 	});
 
-	it.runIf(process.platform === "darwin")("hashes and downloads notes media confined, never through a symlink to the runner's state", async () => {
+	sandboxed("hashes and downloads notes media confined, never through a symlink to the runner's state", async () => {
 		const files = helperFiles((method, args) => confinedFiles(access).helper().call(method, "/", args, BACKGROUND_CONTEXT));
 		const granted = join(dir, "granted");
 		await mkdir(join(dir, "state"), { recursive: true });
@@ -429,7 +438,7 @@ describe("runner calls", () => {
 		expect(await files.pointerFiles(join(granted, ".media"))).toEqual([{ rel: "a.mp4.json", size: 3, text: "{}\n" }]);
 	});
 
-	it.runIf(process.platform === "darwin")("copies notes kept before a stop confined: never through a symlink, over a file, or into the runner's state", async () => {
+	sandboxed("copies notes kept before a stop confined: never through a symlink, over a file, or into the runner's state", async () => {
 		const files = helperFiles((method, args) => confinedFiles(access).helper().call(method, "/", args, BACKGROUND_CONTEXT));
 		const granted = join(dir, "granted");
 		await files.copy(join(granted, "note.md"), join(granted, "kept/1/workspace/sub/note.md"));
@@ -449,7 +458,7 @@ describe("runner calls", () => {
 		expect(existsSync(join(dir, "state/note.md"))).toBe(false);
 	});
 
-	it.runIf(process.platform === "darwin")("refuses to run commands from a folder that is not granted", async () => {
+	sandboxed("refuses to run commands from a folder that is not granted", async () => {
 		expect(await call("exec", outside, "true")).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
 		const granted = join(dir, "granted");
 		expect(await call("exec", granted, "true", { cwd: outside })).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
