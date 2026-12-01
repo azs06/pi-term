@@ -166,7 +166,7 @@ describe("demos", () => {
 		};
 		const tool = (appsExtension(bucket(), "https://apps.example/", false, false, mainChatOnly, () => false, (_id, name) => told.push(name), demo) as any).tools[0];
 		expect(JSON.stringify(tool.parameters)).toContain('"demo"');
-		expect(tool.description).toContain("Cloudflare branch preview");
+		expect(tool.description).toContain("Cloudflare branch preview, which you can't take down");
 		const machineEnv = { machine: true };
 		const done = await tool.execute({ action: "demo", name: "rt", folder: "build" }, { conversationId: ROOT_CONVERSATION_ID, env: machineEnv }, context);
 		expect(done.content[0].text).toBe("Published demo rt v2 (2 files, 3.0 MB): https://apps.example/rt/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.");

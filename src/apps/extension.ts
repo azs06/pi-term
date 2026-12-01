@@ -64,7 +64,7 @@ export function appsExtension(
 		? ` To see what you built, preview it and open the link with the browser tool, then screenshot it; fix what looks wrong and publish again (each version needs a new preview). Do this before telling the user an app is done.`
 		: ` preview gives a ${minutes}-minute link to the current version that works without sign-in.`;
 	const demoText = demo
-		? ` To show the user a site or web app you built in a repository (a branch, a PR), host it as a demo rather than a local server, a tunnel or a Cloudflare branch preview, none of which you can take down: build it as static files on the machine (e.g. SvelteKit adapter-static, Vite build, Next output: export, Astro build), then demo with name and folder (the build's output folder, with index.html). It is served at ${base}/<name>/ for the user only; links and assets written for "/" work there as they are. A site that needs a server can't be a demo. demo again with the same name to update it; delete takes it down when the user is done with it.`
+		? ` demo shows the user a site you built in a repo: run its static build on the machine, then demo with name and folder (the output folder, with index.html). Use it, not a local server, tunnel or Cloudflare branch preview, which you can't take down. It is at ${base}/<name>/, theirs only; delete takes it down.`
 		: "";
 	const app = defineTool({
 		name: "app",
