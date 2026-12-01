@@ -1,6 +1,6 @@
 # Multi-device: several machines, several devices
 
-Status: **PR1** (runner registry), **PR2** (per-chat pin, `use_machine`, the fallback card) and **PR3** (relay and `claude_code` across machines) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
+Status: **PR1** (runner registry), **PR2** (per-chat pin, `use_machine`, the fallback card), **PR3** (relay and `claude_code` across machines) and **PR4** (UI and `pt` for machines) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
 
 ## Goal
 
@@ -95,7 +95,7 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 3. **Relay and `claude_code` across machines** (built; see "PR3 as built" below). sessionId-to-conversation map, ordered candidates, a fast-fail relay
    timeout, structured fallback reasons, `relayedBy`, hello `claudeCode` and `relayAccounts`, the `claude_code`
    resolver with resume pinned to its machine, `machine` on usage rows.
-4. **UI and `pt` for machines.** Sidebar Machines list, machine chip and sheet (move chat, set primary), server-sent
+4. **UI and `pt` for machines** (built; see "PR4 as built" below). Sidebar Machines list, machine chip and sheet (move chat, set primary), server-sent
    relay path, copy without "Mac", media tagged with its machine, multi-machine `/git`, `pt machines` and `/machine`.
 5. **Web pairing.** The device-flow claim endpoint (outside Access, rate-limited, single use, 10-minute codes),
    Settings → Add machine with caps presets, a runner that starts unpaired and keeps `runner.json` with no `mac`
@@ -163,6 +163,40 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   says the machine is gone. The daily upkeep lets both go after 30 days unused.
 - **Not here (PR4):** the server-sent relay path and the picker's copy still say "Mac". The app's prediction counts any
   online Personal machine listing the model as relaying it.
+
+## PR4 as built
+
+- **The chat's machine, from the server.** Each socket is sent a `machine` frame for the chat it watches (src/clients.ts
+  `ChatMachine`): where its next run's tools go (decideMachine, with nobody to answer a card), its own machine, where its
+  work is (`workMachine`), how it got there, why it can't move (an open project, a helper), whether it is a coding session,
+  whether its work is on the cloud machine, and, for each relayed model the picker offers, the machine the relay order
+  asks first for this chat, or null. It is sent on attach, with every `runners` frame, and after each `summaries` build
+  (a run started or ended, a message landed), only when it changed. `GET /conversations/<id>/machine` answers the same.
+- **Server-sent relay path.** The app's `answerPath` reads the frame's `relay` and stops guessing; a server too old to
+  send it is predicted as before. Restricted machines and the cloud machine never appear, as relayOrder never names them.
+- **The user's move** (`POST /conversations/<id>/machine {machine, approved?}`, `moveChat`) calls use_machine's own
+  `useMachine` with `byUser`: its refusals and trust rules, no card (the sheet asked), and the agent's next notice says
+  "the user moved it there in the app". A move use_machine would ask a card for (not the primary, not the cloud machine)
+  answers its question (`ask`) until sent with `approved`. Off the cloud machine the hand-off must run in a run
+  (releaseCloud copies the machine's work, under a card), so the route asks the agent to call use_machine, as a late
+  approval's rerun does. The primary is `PATCH /runner-tokens {primary: true}` from PR1.
+- **Machines list.** The sidebar pill's flyout is headed Machines (Settings → Devices is PR8's). With one machine of the
+  user's each row is as before; with several it adds Primary and Restricted tags, platform and "last seen". "Never
+  connected" is said as such.
+- **Chip and sheet.** Only with several machines, in the chips' row above the composer; the sheet lists the user's
+  machines and, when a chat can be kept there, the cloud machine; Make primary on each Personal machine.
+- **Copy.** "via Mac", "Mac asleep", "not on Mac", sign-in notes, the empty main chat, capture toasts, Files' empty state,
+  Projects' "Mac" label and an agent's "When the Mac sleeps" name the machine, or say "your machines", once several are
+  paired; with one they read as before.
+- **Media.** A `/file?runner=` embed is the machine's media in the app (its failure names the machine). Files lists a
+  machine's folders and then reads and opens files from that machine (`/browse` says `runnerId`).
+- **Multi-machine `/git`.** With several machines and no `?runner=`, `/git` adds `name` and `others` (each other awake
+  machine's clones). The project page names the machine ("Active on <name>") and lists the repo's other checkouts.
+- **Usage.** `report().machines` sums calls by the row's `machine`; Usage shows By machine beside By source with several.
+- **`pt`.** `pt machines [primary <m> | move <m> [--yes]]`, and `/machine [<m> [--yes]]` while attached; the status line
+  names the chat's machine with several.
+- **Not here:** a picture the agent embeds by a bare path (not a screenshot) is still read from the main chat's machine
+  first (`fileRunners`), since the message doesn't say which machine its run used.
 
 ## Risks
 
