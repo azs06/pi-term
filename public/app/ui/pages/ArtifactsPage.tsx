@@ -101,6 +101,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 			{/* A sibling of the card's link (links don't nest): the public version, in its own tab. */}
 			{item.publicUrl ? (
 				<a className="artifact-public" href={item.publicUrl} target="_blank" rel="noopener noreferrer" aria-label={badge.label} title={badge.title}>
+					<span className="artifact-live-dot" aria-hidden="true" />
 					<span className="artifact-chip-text">{badge.text}</span>
 					<Icon path={EXTERNAL_ICON} />
 				</a>

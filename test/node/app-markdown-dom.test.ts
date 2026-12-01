@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { marked } from "marked";
-import { describe, expect, it } from "vitest";
-import { liveBlocks, markdown, notesMarkdown, shortUrlLabel } from "../../public/app/lib/markdown.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { installContentHandlers, liveBlocks, markdown, notesMarkdown, shortUrlLabel } from "../../public/app/lib/markdown.ts";
 import { createSanitizer } from "../../public/app/lib/purify.ts";
 
 // Marked, then the sanitizer, then `enhance`, as the app draws a reply, run over jsdom (DOMPurify's own server-side DOM).
@@ -169,5 +169,211 @@ describe("Markdown", () => {
 		expect(links[2]?.textContent).toBe("youtube.com/watch?v=abc123");
 		expect(links[3]?.textContent).toBe("youtube.com/watch?v=xyz789");
 		expect(links[2]?.textContent).not.toBe(links[3]?.textContent);
+	});
+});
+
+describe("public link capsule", () => {
+	let installed = false;
+	const originalFetch = globalThis.fetch;
+	const originalClipboard = navigator.clipboard;
+
+	afterEach(() => {
+		document.body.innerHTML = "";
+		globalThis.fetch = originalFetch;
+		Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true });
+		vi.restoreAllMocks();
+	});
+
+	const flush = () => new Promise((resolve) => setTimeout(resolve, 25));
+
+	it("transitions an app link from trigger pill through private, public, update, and stop states", async () => {
+		if (!installed) {
+			installContentHandlers();
+			installed = true;
+		}
+		const responses: Record<string, unknown>[] = [
+			{ version: 2 },
+			{ publicUrl: "https://pi-artifacts.soikat.dev/p/bicycle/", publicVersion: 1, version: 2 },
+			{ publicUrl: "https://pi-artifacts.soikat.dev/p/bicycle/", publicVersion: 2, version: 2 },
+			{ version: 2 },
+		];
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(responses.shift()), { status: 200 }));
+		globalThis.fetch = fetchMock as unknown as typeof fetch;
+		const writeText = vi.fn(async () => {});
+		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+		// Mount an initial app share trigger matching enhance().
+		const id = "abcdefghijklmnopqrstuv";
+		const fileHtml = markdown(`[report](/files/${id}/report.pdf)`);
+		const fileBox = elements(fileHtml).find((el) => el.classList.contains("file-share")) as HTMLElement;
+		expect(fileBox.querySelector("button.share-button svg.share-icon")).not.toBeNull();
+
+		document.body.innerHTML = `<div class="body"><span class="file-share" data-app-name="bicycle"><button type="button" class="share-button" data-app-action="status"><span>Public link</span></button></span></div>`;
+		const box = document.querySelector<HTMLElement>(".file-share")!;
+
+		// 1. Check status -> Private capsule with Make public.
+		box.querySelector<HTMLButtonElement>("button[data-app-action='status']")!.click();
+		await flush();
+		expect(box.querySelector(".share-capsule")?.getAttribute("role")).toBe("group");
+		expect(box.querySelector(".share-capsule .share-status")?.textContent).toBe("Private");
+		const makePublic = box.querySelector<HTMLButtonElement>("button[data-app-action='share']")!;
+		expect(makePublic.textContent).toBe("Make public");
+
+		// 2. Make public -> Public capsule (v1) + Update to v2 + Copied + Stop.
+		makePublic.click();
+		await flush();
+		expect(writeText).toHaveBeenCalledWith("https://pi-artifacts.soikat.dev/p/bicycle/");
+		const liveLink = box.querySelector<HTMLAnchorElement>("a.share-live-link")!;
+		expect(liveLink.href).toBe("https://pi-artifacts.soikat.dev/p/bicycle/");
+		expect(liveLink.textContent).toBe("Publicv1");
+		const updateBtn = box.querySelector<HTMLButtonElement>("button[data-app-action='share']")!;
+		expect(updateBtn.textContent).toBe("Update to v2");
+		expect(box.querySelector(".share-copied")?.textContent).toBe("Copied");
+
+		// 3. Update to v2 -> Public capsule (v2), no update button left.
+		updateBtn.click();
+		await flush();
+		expect(box.querySelector("a.share-live-link")?.textContent).toBe("Publicv2");
+		expect(box.querySelector("button[data-app-action='share']")).toBeNull();
+
+		// 4. Stop -> back to Private capsule.
+		const stopBtn = box.querySelector<HTMLButtonElement>("button[data-app-action='unshare']")!;
+		expect(stopBtn.getAttribute("aria-label")).toBe("Stop sharing");
+		stopBtn.click();
+		await flush();
+		expect(box.querySelector(".share-capsule .share-status")?.textContent).toBe("Private");
+	});
+
+	it("locks all mutation buttons with aria-disabled while an update is in flight so Stop cannot race", async () => {
+		if (!installed) {
+			installContentHandlers();
+			installed = true;
+		}
+		let resolveUpdate!: (response: Response) => void;
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify({ publicUrl: "https://pi-artifacts.soikat.dev/p/bicycle/", publicVersion: 1, version: 2 }), { status: 200 }))
+			.mockImplementationOnce(
+				() =>
+					new Promise<Response>((resolve) => {
+						resolveUpdate = resolve;
+					}),
+			);
+		globalThis.fetch = fetchMock as unknown as typeof fetch;
+		Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => {}) }, configurable: true });
+
+		document.body.innerHTML = `<div class="body"><span class="file-share" data-app-name="bicycle"><button type="button" class="share-button" data-app-action="status"><span>Public link</span></button></span></div>`;
+		const box = document.querySelector<HTMLElement>(".file-share")!;
+
+		box.querySelector<HTMLButtonElement>("button[data-app-action='status']")!.click();
+		await flush();
+
+		const updateBtn = box.querySelector<HTMLButtonElement>("button[data-app-action='share']")!;
+		const stopBtn = box.querySelector<HTMLButtonElement>("button[data-app-action='unshare']")!;
+		updateBtn.focus();
+		updateBtn.click();
+
+		// Both mutation buttons are marked aria-disabled and a second click on Stop sends nothing.
+		expect(updateBtn.getAttribute("aria-disabled")).toBe("true");
+		expect(stopBtn.getAttribute("aria-disabled")).toBe("true");
+		expect(box.getAttribute("aria-busy")).toBe("true");
+		expect(document.activeElement).toBe(updateBtn);
+		stopBtn.click();
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+
+		resolveUpdate(new Response(JSON.stringify({ publicUrl: "https://pi-artifacts.soikat.dev/p/bicycle/", publicVersion: 2, version: 2 }), { status: 200 }));
+		await flush();
+
+		expect(box.hasAttribute("aria-busy")).toBe(false);
+		expect(box.querySelector("a.share-live-link")?.textContent).toBe("Publicv2");
+		expect(document.activeElement).toBe(box.querySelector("a.share-live-link"));
+		expect(document.getElementById("share-live-region")?.textContent).toContain("v2");
+	});
+
+	it("does not yank focus back if the user tabs away while a share request is pending", async () => {
+		if (!installed) {
+			installContentHandlers();
+			installed = true;
+		}
+		let resolveShare!: (response: Response) => void;
+		globalThis.fetch = vi.fn(
+			() =>
+				new Promise<Response>((resolve) => {
+					resolveShare = resolve;
+				}),
+		) as unknown as typeof fetch;
+		Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => {}) }, configurable: true });
+
+		const id = "abcdefghijklmnopqrstuv";
+		document.body.innerHTML = `<div class="body"><span class="file-share" data-file-id="${id}"><button type="button" class="share-button" data-share-action="share"><span>Get public link</span></button></span><button type="button" id="outside">Outside</button></div>`;
+		const box = document.querySelector<HTMLElement>(".file-share")!;
+		const trigger = box.querySelector<HTMLButtonElement>("button[data-share-action='share']")!;
+		const outside = document.getElementById("outside") as HTMLButtonElement;
+
+		trigger.focus();
+		trigger.click();
+		outside.focus();
+
+		resolveShare(new Response(JSON.stringify({ public: true, url: "https://pi.example/files/public/abc" }), { status: 200 }));
+		await flush();
+
+		expect(box.querySelector<HTMLAnchorElement>("a.share-live-link")?.href).toBe("https://pi.example/files/public/abc");
+		expect(document.activeElement).toBe(outside);
+
+		// Stop sharing a file returns cleanly to the Get public link trigger.
+		globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ public: false }), { status: 200 })) as unknown as typeof fetch;
+		const stopBtn = box.querySelector<HTMLButtonElement>("button[data-share-action='unshare']")!;
+		stopBtn.focus();
+		stopBtn.click();
+		await flush();
+		expect(box.querySelector("button[data-share-action='share']")?.textContent).toBe("Get public link");
+		expect(document.activeElement).toBe(box.querySelector("button[data-share-action='share']"));
+	});
+
+	it("surfaces selectable URL on clipboard failure, handles non-JSON errors, and retries cleanly", async () => {
+		if (!installed) {
+			installContentHandlers();
+			installed = true;
+		}
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify({ publicUrl: "https://pi-artifacts.soikat.dev/p/bicycle/", publicVersion: 1, version: 1 }), { status: 200 }))
+			.mockResolvedValueOnce(new Response("<html>502 Bad Gateway</html>", { status: 502 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify({ version: 1 }), { status: 200 }));
+		globalThis.fetch = fetchMock as unknown as typeof fetch;
+		Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => Promise.reject(new Error("denied"))) }, configurable: true });
+
+		document.body.innerHTML = `<div class="body"><span class="file-share" data-app-name="bicycle"><button type="button" class="share-button" data-app-action="status"><span>Public link</span></button></span></div>`;
+		const box = document.querySelector<HTMLElement>(".file-share")!;
+
+		box.querySelector<HTMLButtonElement>("button[data-app-action='status']")!.click();
+		await flush();
+
+		// Clicking Copy when clipboard rejects shows Copy failed + selectable URL input.
+		const copyBtn = [...box.querySelectorAll<HTMLButtonElement>("button.share-act")].find((b) => b.textContent?.includes("Copy"))!;
+		copyBtn.click();
+		await flush();
+		expect(copyBtn.textContent).toBe("Copy failed");
+		expect(copyBtn.classList.contains("share-error")).toBe(true);
+		const fallback = box.querySelector<HTMLInputElement>("input.share-url-fallback")!;
+		expect(fallback.value).toBe("https://pi-artifacts.soikat.dev/p/bicycle/");
+		expect(document.getElementById("share-live-region")?.textContent).toContain("Could not copy");
+
+		// Failing Stop with non-JSON 502 shows HTTP 502 (not a JSON parse error), keeps action identity, and preserves focus.
+		const stopBtn = box.querySelector<HTMLButtonElement>("button[data-app-action='unshare']")!;
+		stopBtn.focus();
+		stopBtn.click();
+		await flush();
+		expect(stopBtn.hasAttribute("aria-disabled")).toBe(false);
+		expect(stopBtn.textContent).toBe("Stop · retry");
+		expect(stopBtn.getAttribute("aria-label")).toBe("Retry: Stop sharing");
+		expect(document.activeElement).toBe(stopBtn);
+		expect(box.querySelector(".share-error-note")?.textContent).toBe("Failed: HTTP 502");
+
+		// Retrying succeeds and clears the error note.
+		stopBtn.click();
+		await flush();
+		expect(box.querySelector(".share-error-note")).toBeNull();
+		expect(box.querySelector(".share-capsule .share-status")?.textContent).toBe("Private");
 	});
 });

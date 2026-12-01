@@ -9,6 +9,7 @@ import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObje
 import { linkTo, setupChip } from "../state.js";
 import { app } from "../store/app.ts";
 import { authHeaders, refreshPublished } from "../store/queries.ts";
+import { CHECK_ICON, COPY_ICON, EXTERNAL_ICON, GLOBE_ICON, LOCK_ICON } from "../ui/common/icons.ts";
 import { Lru } from "./lru.ts";
 import { createSanitizer } from "./purify.ts";
 import { appRequest, shareRequest } from "./sanitize.ts";
@@ -235,12 +236,72 @@ export function mediaKind(path: string | undefined | null): "video" | "audio" | 
 	return undefined;
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const sharePending = new WeakSet<HTMLElement>();
+
+function ensureShareLiveRegion(): HTMLElement {
+	let region = document.getElementById("share-live-region");
+	if (!region) {
+		region = document.createElement("span");
+		region.id = "share-live-region";
+		region.className = "share-live-region";
+		region.setAttribute("role", "status");
+		region.setAttribute("aria-live", "polite");
+		region.setAttribute("aria-atomic", "true");
+		document.body.append(region);
+	}
+	return region;
+}
+
+function announceShare(message: string): void {
+	const region = ensureShareLiveRegion();
+	region.textContent = "";
+	const write = () => {
+		region.textContent = message;
+	};
+	if (typeof requestAnimationFrame === "function") requestAnimationFrame(write);
+	else setTimeout(write, 0);
+}
+
+function safePublicUrl(raw: string): string | undefined {
+	try {
+		const parsed = new URL(raw, location.href);
+		if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+	} catch {}
+	return undefined;
+}
+
+function setShareBusy(box: HTMLElement, busy: boolean): void {
+	if (busy) sharePending.add(box);
+	else sharePending.delete(box);
+	for (const btn of box.querySelectorAll<HTMLButtonElement>("button[data-share-action], button[data-app-action]")) {
+		if (busy) btn.setAttribute("aria-disabled", "true");
+		else btn.removeAttribute("aria-disabled");
+	}
+	if (busy) box.setAttribute("aria-busy", "true");
+	else box.removeAttribute("aria-busy");
+}
+
+function shareIcon(path: string, className = "share-icon"): SVGSVGElement {
+	const svg = document.createElementNS(SVG_NS, "svg");
+	svg.setAttribute("class", className);
+	svg.setAttribute("viewBox", "0 0 20 20");
+	svg.setAttribute("aria-hidden", "true");
+	const stroke = document.createElementNS(SVG_NS, "path");
+	stroke.setAttribute("d", path);
+	svg.append(stroke);
+	return svg;
+}
+
 function shareButton(action: string, label: string): HTMLButtonElement {
 	const button = document.createElement("button");
 	button.type = "button";
 	button.className = "share-button";
 	button.dataset.shareAction = action;
-	button.textContent = label;
+	button.dataset.shareLabel = label;
+	const text = document.createElement("span");
+	text.textContent = label;
+	button.append(shareIcon(GLOBE_ICON), text);
 	return button;
 }
 
@@ -249,6 +310,146 @@ function appButton(action: string, label: string): HTMLButtonElement {
 	delete button.dataset.shareAction;
 	button.dataset.appAction = action;
 	return button;
+}
+
+function capsuleAction(kind: "share" | "app", action: string, label: string, variant?: "primary" | "stop", title?: string, ariaLabel?: string): HTMLButtonElement {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = variant ? `share-seg share-act share-${variant}` : "share-seg share-act";
+	if (kind === "share") button.dataset.shareAction = action;
+	else button.dataset.appAction = action;
+	button.dataset.shareLabel = label;
+	button.textContent = label;
+	if (title) button.title = title;
+	if (ariaLabel) button.setAttribute("aria-label", ariaLabel);
+	return button;
+}
+
+function copySegment(box: HTMLElement, url: string, initiallyCopied: boolean): HTMLButtonElement {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "share-seg share-act";
+	button.title = "Copy public link";
+	let resetTimer: ReturnType<typeof setTimeout> | undefined;
+	const draw = (mode: "idle" | "copied" | "failed") => {
+		button.classList.toggle("share-copied", mode === "copied");
+		button.classList.toggle("share-error", mode === "failed");
+		const text = document.createElement("span");
+		text.textContent = mode === "copied" ? "Copied" : mode === "failed" ? "Copy failed" : "Copy";
+		button.title = mode === "failed" ? `Couldn't copy automatically: ${url}` : "Copy public link";
+		button.replaceChildren(shareIcon(mode === "copied" ? CHECK_ICON : COPY_ICON), text);
+	};
+	const flash = (mode: "copied" | "failed", ms: number) => {
+		draw(mode);
+		clearTimeout(resetTimer);
+		resetTimer = setTimeout(() => draw("idle"), ms);
+	};
+	if (initiallyCopied) flash("copied", 1800);
+	else draw("idle");
+	button.addEventListener("click", async () => {
+		box.querySelector(".share-url-fallback")?.remove();
+		const ok = Boolean(
+			await navigator.clipboard?.writeText(url).then(
+				() => true,
+				() => false,
+			),
+		);
+		if (ok) {
+			flash("copied", 1800);
+			announceShare("Public link copied to clipboard.");
+		} else {
+			flash("failed", 2600);
+			const field = document.createElement("input");
+			field.type = "text";
+			field.readOnly = true;
+			field.className = "share-url-fallback";
+			field.value = url;
+			field.setAttribute("aria-label", "Public link URL");
+			box.append(field);
+			field.focus({ preventScroll: true });
+			field.select();
+			announceShare("Could not copy public link automatically. URL selected for manual copy.");
+		}
+	});
+	return button;
+}
+
+function renderPrivateCapsule(box: HTMLElement, { focus = false, announcement }: { focus?: boolean; announcement?: string } = {}): void {
+	const capsule = document.createElement("span");
+	capsule.className = "share-capsule";
+	capsule.setAttribute("role", "group");
+	capsule.setAttribute("aria-label", "Public link");
+	const status = document.createElement("span");
+	status.className = "share-seg share-status";
+	const label = document.createElement("span");
+	label.textContent = "Private";
+	status.append(shareIcon(LOCK_ICON), label);
+	const makePublic = capsuleAction("app", "share", "Make public", "primary");
+	capsule.append(status, makePublic);
+	box.replaceChildren(capsule);
+	if (focus) makePublic.focus({ preventScroll: true });
+	if (announcement) announceShare(announcement);
+}
+
+function renderPublicCapsule(
+	box: HTMLElement,
+	{ kind, url, version, newerVersion, copied, focus = false, announcement }: { kind: "share" | "app"; url: string; version?: number; newerVersion?: number; copied: boolean; focus?: boolean; announcement?: string },
+): void {
+	const safeUrl = safePublicUrl(url);
+	if (!safeUrl) throw new Error("Invalid public URL");
+	const capsule = document.createElement("span");
+	capsule.className = "share-capsule is-public";
+	capsule.setAttribute("role", "group");
+	capsule.setAttribute("aria-label", "Public link");
+
+	const link = document.createElement("a");
+	link.className = "share-seg share-live-link";
+	link.href = safeUrl;
+	link.target = "_blank";
+	link.rel = "noopener noreferrer";
+	link.title = version !== undefined ? `Open public link (v${version})` : "Open public link";
+
+	const dot = document.createElement("span");
+	dot.className = "share-live-dot";
+	dot.setAttribute("aria-hidden", "true");
+	const label = document.createElement("span");
+	label.textContent = "Public";
+	link.append(dot, label);
+	if (version !== undefined) {
+		const ver = document.createElement("span");
+		ver.className = "share-ver";
+		ver.textContent = `v${version}`;
+		link.append(ver);
+	}
+	link.append(shareIcon(EXTERNAL_ICON, "share-icon share-out-icon"));
+
+	capsule.append(link);
+	let updateBtn: HTMLButtonElement | undefined;
+	if (kind === "app" && newerVersion !== undefined) {
+		updateBtn = capsuleAction("app", "share", `Update to v${newerVersion}`, "primary", `Update public link to v${newerVersion}`);
+		capsule.append(updateBtn);
+	}
+	capsule.append(copySegment(box, safeUrl, copied));
+	capsule.append(capsuleAction(kind, "unshare", "Stop", "stop", "Stop sharing", "Stop sharing"));
+	box.replaceChildren(capsule);
+	if (focus) (updateBtn ?? link).focus({ preventScroll: true });
+	if (announcement) announceShare(announcement);
+}
+
+function showShareError(box: HTMLElement, button: HTMLButtonElement, error: unknown): void {
+	const message = error instanceof Error ? error.message : String(error);
+	const origLabel = button.dataset.shareLabel ?? (button.textContent ?? "").trim();
+	const retryText = origLabel ? `${origLabel} · retry` : "Retry";
+	button.title = `Failed: ${message}`;
+	button.classList.add("share-error");
+	button.setAttribute("aria-label", `Retry: ${button.getAttribute("aria-label")?.replace(/^Retry:\s*/, "") || origLabel || "action"}`);
+	button.textContent = retryText;
+	box.querySelector(".share-error-note")?.remove();
+	const note = document.createElement("span");
+	note.className = "share-error-note";
+	note.setAttribute("role", "alert");
+	note.textContent = `Failed: ${message}`;
+	box.append(note);
 }
 
 /**
@@ -386,7 +587,7 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 			const box = document.createElement("span");
 			box.className = "file-share";
 			box.dataset.appName = name;
-			box.append(appButton("status", "Public link…"));
+			box.append(appButton("status", "Public link"));
 			link.after(box);
 			continue;
 		}
@@ -408,70 +609,99 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
  * control that names something other than a file id or an app name, or an action of its own, sends nothing.
  */
 export function installContentHandlers(): void {
+	ensureShareLiveRegion();
+
 	/** The share control: a public link is made (and copied) or removed only when the user asks. */
 	document.addEventListener("click", async (event) => {
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-share-action]") : null;
 		const box = button?.closest<HTMLElement>(".file-share");
 		const request = shareRequest(box?.dataset.fileId, button?.dataset.shareAction);
-		if (!button || !box || request === undefined) return;
-		button.disabled = true;
+		if (!button || !box || request === undefined || sharePending.has(box)) return;
+		box.querySelector(".share-error-note")?.remove();
+		box.querySelector(".share-url-fallback")?.remove();
+		setShareBusy(box, true);
 		try {
 			const response = await fetch(request.url, { method: request.method, headers: authHeaders() });
-			const state = (await response.json()) as { error?: string; public?: boolean; url?: string };
+			const state = (await response.json().catch(() => ({}))) as { error?: string; public?: boolean; url?: string };
 			if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
 			refreshPublished();
-			box.replaceChildren();
+			const keepFocus = box.contains(document.activeElement);
 			if (state.public && state.url) {
-				const link = Object.assign(document.createElement("a"), { href: state.url, textContent: "Public link", target: "_blank", rel: "noopener" });
-				const copied = await navigator.clipboard?.writeText(state.url).then(
-					() => true,
-					() => false,
+				const copied = Boolean(
+					await navigator.clipboard?.writeText(state.url).then(
+						() => true,
+						() => false,
+					),
 				);
-				box.append(link, copied ? " (copied) " : " ", shareButton("unshare", "Stop sharing"));
+				renderPublicCapsule(box, {
+					kind: "share",
+					url: state.url,
+					copied,
+					focus: keepFocus,
+					announcement: copied ? "Public link created and copied to clipboard." : "Public link created.",
+				});
 			} else {
-				box.append(shareButton("share", "Get public link"));
+				const trigger = shareButton("share", "Get public link");
+				box.replaceChildren(trigger);
+				if (keepFocus) trigger.focus({ preventScroll: true });
+				announceShare("Stopped sharing public link.");
 			}
 		} catch (error) {
-			button.textContent = `Failed: ${error instanceof Error ? error.message : error}. Try again`;
-			button.disabled = false;
+			showShareError(box, button, error);
+		} finally {
+			setShareBusy(box, false);
 		}
 	});
 
 	/**
 	 * An app's public link: only the user makes one (the agent can't), and it serves the version they approved; when the
-	 * agent publishes a newer one, "Update public link" moves it there.
+	 * agent publishes a newer one, "Update to v…" moves it there.
 	 */
 	document.addEventListener("click", async (event) => {
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-app-action]") : null;
 		const box = button?.closest<HTMLElement>(".file-share");
 		const action = button?.dataset.appAction;
 		const request = appRequest(box?.dataset.appName, action);
-		if (!button || !box || request === undefined) return;
-		button.disabled = true;
+		if (!button || !box || request === undefined || sharePending.has(box)) return;
+		box.querySelector(".share-error-note")?.remove();
+		box.querySelector(".share-url-fallback")?.remove();
+		setShareBusy(box, true);
 		try {
 			const response = await fetch(request.url, { method: request.method, headers: authHeaders() });
-			const state = (await response.json()) as { error?: string; publicUrl?: string; publicVersion?: number; version?: number };
+			const state = (await response.json().catch(() => ({}))) as { error?: string; publicUrl?: string; publicVersion?: number; version?: number };
 			if (!response.ok) throw new Error(state.error ?? `HTTP ${response.status}`);
 			if (request.method !== "GET") refreshPublished();
-			box.replaceChildren();
+			const keepFocus = box.contains(document.activeElement);
 			if (state.publicUrl) {
-				const link = Object.assign(document.createElement("a"), { href: state.publicUrl, textContent: `Public link (v${state.publicVersion})`, target: "_blank", rel: "noopener" });
 				const url = state.publicUrl;
-				const copied =
+				const copied = Boolean(
 					action === "share" &&
-					(await navigator.clipboard?.writeText(url).then(
-						() => true,
-						() => false,
-					));
-				box.append(link, copied ? " (copied) " : " ");
-				if ((state.version ?? 0) > (state.publicVersion ?? 0)) box.append(appButton("share", `Update public link to v${state.version}`), " ");
-				box.append(appButton("unshare", "Stop sharing"));
+						(await navigator.clipboard?.writeText(url).then(
+							() => true,
+							() => false,
+						)),
+				);
+				const newerVersion = (state.version ?? 0) > (state.publicVersion ?? 0) ? state.version : undefined;
+				const versionLabel = state.publicVersion !== undefined ? ` v${state.publicVersion}` : "";
+				renderPublicCapsule(box, {
+					kind: "app",
+					url,
+					version: state.publicVersion,
+					newerVersion,
+					copied,
+					focus: keepFocus,
+					announcement: action === "share" ? (copied ? `Public link${versionLabel} ready and copied to clipboard.` : `Public link${versionLabel} ready.`) : `Public link${versionLabel} is active.`,
+				});
 			} else {
-				box.append("Private ", appButton("share", "Make public"));
+				renderPrivateCapsule(box, {
+					focus: keepFocus,
+					announcement: action === "unshare" ? "Stopped sharing. Artifact is now private." : "Artifact is private.",
+				});
 			}
 		} catch (error) {
-			button.textContent = `Failed: ${error instanceof Error ? error.message : error}. Try again`;
-			button.disabled = false;
+			showShareError(box, button, error);
+		} finally {
+			setShareBusy(box, false);
 		}
 	});
 

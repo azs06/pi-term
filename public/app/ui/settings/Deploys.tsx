@@ -7,7 +7,7 @@ import { useState } from "react";
 import { ago } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { type CheckTone, Icon, StatusIcon } from "../common/Icon.tsx";
-import { REFRESH_ICON } from "../common/icons.ts";
+import { EXTERNAL_ICON, REFRESH_ICON } from "../common/icons.ts";
 import { type DeployBuild, deploysQuery, type DeploysAnswer } from "./types.ts";
 
 export const STATE_WORDS: Record<DeployBuild["state"], string> = { queued: "Queued", in_progress: "Deploying", success: "Deployed", failed: "Failed", cancelled: "Cancelled", none: "No build" };
@@ -104,6 +104,13 @@ export function DeploySection({ open }: { open: boolean }) {
 	// The newest commit's build, when it isn't the live one and hasn't simply succeeded: deploying now, or failed.
 	const pending = newest !== undefined && newest.sha !== live?.sha && newest.state !== "success" ? newest : undefined;
 	const failedCheck = query.isError || Boolean(answer?.error);
+	const livePill =
+		live !== undefined ? (
+			<span className="deploy-live-pill" data-guessed={status?.guessed ? "" : undefined}>
+				{!status?.guessed && <span className="deploy-live-dot" aria-hidden="true" />}
+				{status?.guessed ? "Latest success" : "Live"}
+			</span>
+		) : null;
 	const liveContent = live !== undefined ? (
 		<>
 			<span className="setting-text">
@@ -112,10 +119,14 @@ export function DeploySection({ open }: { open: boolean }) {
 				</span>
 				<BuildMeta build={live} version />
 			</span>
-			<span className="deploy-live-pill" data-guessed={status?.guessed ? "" : undefined}>
-				{!status?.guessed && <StatusIcon tone="ok" />}
-				{status?.guessed ? "Latest success" : "Live"}
-			</span>
+			{live.url ? (
+				<span className="deploy-row-end">
+					{livePill}
+					<Icon path={EXTERNAL_ICON} className="icon deploy-out" />
+				</span>
+			) : (
+				livePill
+			)}
 		</>
 	) : status?.running !== undefined ? (
 		<>
@@ -125,7 +136,10 @@ export function DeploySection({ open }: { open: boolean }) {
 					version <span className="mono">{status.running.id.slice(0, 8)}</span> · deployed by hand or from an older build
 				</small>
 			</span>
-			<span className="deploy-live-pill">Live</span>
+			<span className="deploy-live-pill">
+				<span className="deploy-live-dot" aria-hidden="true" />
+				Live
+			</span>
 		</>
 	) : failedCheck ? (
 		<>
@@ -151,7 +165,7 @@ export function DeploySection({ open }: { open: boolean }) {
 					Deployment
 				</h2>
 				<button type="button" className="deploy-check" aria-label="Check deploys again" title="Check again" disabled={checking || !open} aria-busy={checking || undefined} onClick={() => void checkAgain()}>
-					<Icon path={REFRESH_ICON} size={16} />
+					<Icon path={REFRESH_ICON} size={16} className="icon icon-spin" />
 				</button>
 			</div>
 			<div className="settings-card">
@@ -170,7 +184,10 @@ export function DeploySection({ open }: { open: boolean }) {
 							</span>
 							<BuildMeta build={pending} prefix="Newest on main" />
 						</span>
-						<BuildState build={pending} status={status ?? {}} />
+						<span className="deploy-row-end">
+							<BuildState build={pending} status={status ?? {}} />
+							<Icon path={EXTERNAL_ICON} className="icon deploy-out" />
+						</span>
 					</a>
 				)}
 				{builds
@@ -183,7 +200,10 @@ export function DeploySection({ open }: { open: boolean }) {
 								</span>
 								<BuildMeta build={build} />
 							</span>
-							<BuildState build={build} status={status ?? {}} />
+							<span className="deploy-row-end">
+								<BuildState build={build} status={status ?? {}} />
+								<Icon path={EXTERNAL_ICON} className="icon deploy-out" />
+							</span>
 						</a>
 					))}
 			</div>

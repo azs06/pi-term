@@ -51,7 +51,7 @@ function Grants({ open }: { open: boolean }) {
 						<span>Plain pushes are always allowed</span>
 						<small id="grant-push-since">{push ? `Since ${new Date(push.at).toLocaleDateString()}, on your computer and the cloud machine. A force push, a delete, or a push beside other outward commands still asks.` : ""}</small>
 					</span>
-					<button type="button" id="grant-push-revoke" className="danger" onClick={revoke}>
+					<button type="button" id="grant-push-revoke" className="ghost danger" onClick={revoke}>
 						Revoke
 					</button>
 				</div>
@@ -161,6 +161,7 @@ function BranchRule({ repo, protect }: { repo: string; protect: string[] }) {
 			</button>
 			<button
 				type="button"
+				className="ghost"
 				disabled={running === "reset"}
 				onClick={() =>
 					askToConfirm({

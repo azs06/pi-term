@@ -71,7 +71,7 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 }
 
 /** A button in a connector's row; a failure shows on the list's line, then the list reloads (app.js connectorButton). */
-function ConnectorButton({ label, run, act, className = "" }: { label: string; run: Run; act: (run: Run) => Promise<void>; className?: string }) {
+function ConnectorButton({ label, run, act, className = "ghost" }: { label: string; run: Run; act: (run: Run) => Promise<void>; className?: string }) {
 	const [running, setRunning] = useState(false);
 	return (
 		<button
@@ -119,6 +119,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 				{signsIn && !server.signedOut && (
 					<button
 						type="button"
+						className="ghost"
 						onClick={() =>
 							askToConfirm({
 								title: `Sign out of ${server.name}?`,
@@ -137,7 +138,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 				{server.source === "settings" && (
 					<button
 						type="button"
-						className="danger"
+						className="ghost danger"
 						onClick={() =>
 							askToConfirm({
 								title: `Remove ${server.name}?`,

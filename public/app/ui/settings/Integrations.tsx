@@ -230,7 +230,7 @@ type Confirm = { title: string; body: string; action: string };
  * A button on an integration's page; a failure shows on its page, then the list reloads. `confirm`: asked first in the
  * app's confirm dialog (a failure then shows there). `run` answering false: leaving for a sign-in page, so no reload.
  */
-function IntegrationButton({ label, run, className = "", confirm, disabled = false }: { label: string; run: () => unknown; className?: string; confirm?: Confirm; disabled?: boolean }) {
+function IntegrationButton({ label, run, className = "ghost", confirm, disabled = false }: { label: string; run: () => unknown; className?: string; confirm?: Confirm; disabled?: boolean }) {
 	const { shown, setNotice } = useShared();
 	const [busy, setBusy] = useState(false);
 	const go = async () => {
@@ -466,7 +466,7 @@ function KeysForm({ plugin, canStoreSecrets }: { plugin: Plugin; canStoreSecrets
 					<input type="password" autoComplete="off" spellCheck={false} placeholder={field.set ? "Saved" : ""} disabled={!canStoreSecrets} data-key={field.key} />
 				</label>
 			))}
-			<button type="submit" disabled={!canStoreSecrets || saving}>
+			<button type="submit" className="primary" disabled={!canStoreSecrets || saving}>
 				Save
 			</button>
 		</form>
@@ -622,6 +622,7 @@ function Question({ plugin, field, as }: { plugin: Plugin; field: PluginField; a
 						<button
 							key={label}
 							type="button"
+							className="ghost"
 							disabled={busy === value}
 							onClick={async () => {
 								setBusy(value);
