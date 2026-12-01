@@ -3,7 +3,13 @@ import type { GalleryItem } from "../pages/artifacts.ts";
 
 /** A coding session's branch preview (src/published.ts BranchPreview). */
 export type BranchPreview = { url: string; name: string; state: "building" | "ready" | "failed"; buildUrl?: string };
-export type Published = { items: GalleryItem[]; preview?: BranchPreview };
+/** `pending`: a session's build runs and its preview has no URL yet. */
+export type Published = { items: GalleryItem[]; preview?: BranchPreview; pending?: boolean };
+
+/** Whether the strip should ask again soon: a preview is building, or a build will bring one. */
+export function previewComing(data: Published | undefined): boolean {
+	return data?.pending === true || data?.preview?.state === "building";
+}
 
 /** How many things are online, for the chip. */
 export function liveCount(data: Published | undefined): number {

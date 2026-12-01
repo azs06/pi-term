@@ -11,7 +11,8 @@
  * current when it was made and stops after 30 minutes; `apps/<name>/previews/<token>.json` holds both.
  */
 
-export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean };
+/** `createdAt`: when the app under this name was first published (kept across versions; a name deleted and used again starts anew). */
+export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean; readonly createdAt?: number };
 
 export const APP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
@@ -65,9 +66,12 @@ export async function publishApp(bucket: R2Bucket, name: string, files: Record<s
 	}
 	if (total > MAX_APP_BYTES) throw new Error(`the files total more than ${MAX_APP_BYTES / 1024 / 1024} MB`);
 	if (!paths.includes("index.html") && !paths.includes("worker.js")) throw new Error("an app needs index.html (or a worker.js that answers its pages)");
-	const version = ((await currentApp(bucket, name))?.version ?? 0) + 1;
+	const current = await currentApp(bucket, name);
+	const version = (current?.version ?? 0) + 1;
+	// An app from before createdAt was kept has none: its first publish is unknown, so this one doesn't say it was then.
+	const createdAt = current === undefined ? now : current.createdAt;
 	for (const path of paths) await bucket.put(fileKey(name, version, path), files[path], { httpMetadata: { contentType: appContentType(path) } });
-	const manifest: AppManifest = { name, version, files: paths.sort(), updatedAt: now, hasWorker: paths.includes("worker.js") };
+	const manifest: AppManifest = { name, version, files: paths.sort(), updatedAt: now, hasWorker: paths.includes("worker.js"), ...(createdAt === undefined ? {} : { createdAt }) };
 	await bucket.put(manifestKey(name), JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
 	return manifest;
 }

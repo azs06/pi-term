@@ -6,7 +6,7 @@
  * nothing online.
  */
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { toast } from "../../lib/toast.ts";
 import { appRequest, shareRequest } from "../../lib/sanitize.ts";
 import { useConv, useTab } from "../../store/hooks.ts";
@@ -16,15 +16,15 @@ import { Icon } from "../common/Icon.tsx";
 import { CLOUD_ICON, EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, TRASH_ICON } from "../common/icons.ts";
 import { closeMenu, openMenu } from "../common/Menu.tsx";
 import { artifactDeleteAsk, type GalleryItem } from "../pages/artifacts.ts";
-import { type BranchPreview, liveCount, previewMeta, type Published, publishedMeta, shortUrl } from "./published.ts";
+import { type BranchPreview, liveCount, previewComing, previewMeta, type Published, publishedMeta, shortUrl } from "./published.ts";
 
 export const publishedQuery = (conversationId: number) =>
 	queryOptions({
 		queryKey: qk.published(conversationId),
 		queryFn: () => api<Published>(`/published?conversation=${conversationId}`),
 		staleTime: 30_000,
-		// A preview still building is asked again until it is ready.
-		refetchInterval: (query) => (query.state.data?.preview?.state === "building" ? 15_000 : false),
+		// A preview still building, or a build that has no preview URL yet, is asked again until it is done.
+		refetchInterval: (query) => (previewComing(query.state.data) ? 15_000 : false),
 	});
 
 export function PublishedChip() {
@@ -32,6 +32,14 @@ export function PublishedChip() {
 	const id = useConv((c) => c.focusId);
 	const temp = useConv((c) => c.focus.kind === "temp");
 	const { data } = useQuery({ ...publishedQuery(id), enabled: tab === "agent" && !temp });
+	// A session's run ended: it may have pushed, and a build may be starting (other runs' ends change nothing online).
+	const session = useConv((c) => c.focus.kind === "session");
+	const busy = useConv((c) => session && c.busy);
+	const wasBusy = useRef(busy);
+	useEffect(() => {
+		if (wasBusy.current && !busy && session) void queryClient.invalidateQueries({ queryKey: qk.published(id) });
+		wasBusy.current = busy;
+	}, [busy, session, id]);
 	const count = liveCount(data);
 	if (tab !== "agent" || temp || count === 0) return null;
 	const building = data?.preview?.state === "building";
@@ -41,7 +49,8 @@ export function PublishedChip() {
 			className="changes-chip published-chip"
 			aria-haspopup="menu"
 			title={`${count} online from this chat: open, share or take down`}
-			onClick={(event) => openMenu(<PublishedList conversationId={id} />, event.currentTarget.getBoundingClientRect(), { focus: "none" })}
+			// Opened from the keyboard (no pointer: detail 0), focus goes to its first row; a tap leaves it where it was.
+			onClick={(event) => openMenu(<PublishedList conversationId={id} />, event.currentTarget.getBoundingClientRect(), { focus: event.detail === 0 ? "first" : "none" })}
 		>
 			<span className={`live-dot${building ? " building" : ""}`} aria-hidden="true" />
 			<span>{count} live</span>
@@ -72,7 +81,7 @@ function Row({ icon, name, meta, url, children }: { icon: string; name: string; 
 				<Icon path={icon} size={18} />
 			</span>
 			<span className="published-text">
-				<a className="published-name" href={url} target="_blank" rel="noopener noreferrer" onClick={() => closeMenu()}>
+				<a className="published-name" role="menuitem" href={url} target="_blank" rel="noopener noreferrer" onClick={() => closeMenu()}>
 					{name}
 				</a>
 				<span className="published-meta">{meta}</span>
