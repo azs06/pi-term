@@ -284,6 +284,16 @@ describe("install.sh's screenshot browser", () => {
 		expect(existsSync(join(browser(), "current/chrome-headless-shell"))).toBe(true);
 	});
 
+	it("takes the runner's name as an argument, checked as on Linux, before stopping the runner", () => {
+		expect(install(["bad<name>"]).code).toBe(1);
+		expect(install(["a", "b"]).code).toBe(2);
+		expect(log("launchctl.log")).toEqual([]);
+		install(["studio"]);
+		expect(readFileSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist"), "utf8")).toContain("<key>PI_TERM_RUNNER</key><string>studio</string>");
+		install();
+		expect(readFileSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist"), "utf8")).toContain("<key>PI_TERM_RUNNER</key><string>mac</string>");
+	});
+
 	it("takes PI_TERM_BROWSER like the flags, a flag winning, and refuses anything else", () => {
 		install([], { PI_TERM_BROWSER: "yes" });
 		expect(choice()).toBe("yes");

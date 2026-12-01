@@ -290,6 +290,25 @@ describe("the runner's read-only folders", () => {
 		expect(at(inside, ["--ro-bind", data, data])).toBeGreaterThan(at(inside, ["--bind-try", `${data}/browser`, `${data}/browser`]));
 	});
 
+	it("binds a read-write grant inside one read-only, whatever covers the folder itself", () => {
+		const nested: Record<string, PathKind> = { ...local, [`${data}/browser`]: "dir" };
+		const look = (path: string): PathKind => nested[path] ?? "missing";
+		for (const grants of [[{ path: HOME, write: false }, { path: `${data}/browser`, write: true }], [{ path: `${data}/browser`, write: true }]]) {
+			const m = mounts(bwrapArgs(policy({ grants, readOnly: [data] }), { tmp: "/t", kind: look }));
+			expect(at(m, ["--ro-bind", `${data}/browser`, `${data}/browser`])).toBeGreaterThan(at(m, ["--bind-try", `${data}/browser`, `${data}/browser`]));
+			// Not the folder itself, which no grant shows here or only a read-only one does.
+			expect(m.some((entry) => entry[0] === "--ro-bind" && entry[2] === data)).toBe(false);
+		}
+	});
+
+	it("pins the folders holding a symlinked one, which cannot be mounted over", () => {
+		const linked: Record<string, PathKind> = { ...local, [data]: { symlink: "/elsewhere" } };
+		const m = mounts(bwrapArgs(policy({ grants: [{ path: HOME, write: true }], readOnly: [data] }), { tmp: "/t", kind: (path) => linked[path] ?? "missing" }));
+		expect(m).toContainEqual(["--bind-try", `${HOME}/.local/share`, `${HOME}/.local/share`]);
+		expect(m).toContainEqual(["--bind-try", `${HOME}/.local`, `${HOME}/.local`]);
+		expect(m.some((entry) => entry[2] === data)).toBe(false);
+	});
+
 	it("leaves one under read-only grants, or outside every grant, as it is", () => {
 		for (const grants of [[{ path: HOME, write: false }], [{ path: `${HOME}/code`, write: true }]]) {
 			const m = mounts(bwrapArgs(policy({ grants, readOnly: [data] }), { tmp: "/t", kind: has }));

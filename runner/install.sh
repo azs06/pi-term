@@ -50,8 +50,9 @@ else
 	# No "mac" default here: a second machine connecting as "mac" would evict the Mac's runner.
 	RUNNER="${NAME:-${PI_TERM_RUNNER:-}}"
 	[ -n "$RUNNER" ] || { echo "usage: $0 <name>, or set PI_TERM_RUNNER: this machine's runner id (mint its credential here with: npm run pt -- runner-token <name>). The agent works on the runner named \"mac\" (your computer): use that name if this is it and no Mac runs one" >&2; exit 1; }
-	[[ "$RUNNER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "runner name \"$RUNNER\": use letters, digits, '.', '_' or '-'" >&2; exit 1; }
 fi
+# It goes into the plist or the unit as it is.
+[[ "$RUNNER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "runner name \"$RUNNER\": use letters, digits, '.', '_' or '-'" >&2; exit 1; }
 
 [ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (mint one with: npm run pt -- runner-token $RUNNER)" >&2; exit 1; }
 "$NODE" -e 'const [major] = process.versions.node.split(".").map(Number); process.exit(major >= 24 ? 0 : 1)' \

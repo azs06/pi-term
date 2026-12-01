@@ -32,10 +32,11 @@ jobs:
       - run: npm install -g npm@10.9.2
       - run: npm ci
       # The Linux runner's sandbox. Ubuntu 24.04 lets only programs with an AppArmor profile make user namespaces; this
-      # throwaway VM lifts that, as a user's machine does with a profile. The last step fails the job if bubblewrap
-      # still can't make a sandbox, rather than let the sandboxed tests skip.
+      # throwaway VM lifts that, as a user's machine does with a profile. The last step runs the runner's own probe (the
+      # one the sandboxed tests are gated on) and fails the job if it fails, rather than let those tests skip.
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends bubblewrap passt
       - run: if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
-      - run: bwrap --ro-bind / / --proc /proc --dev /dev --unshare-user --unshare-pid --unshare-net --die-with-parent true
+      - name: The runner's sandbox probe passes, with a network for commands
+        run: node -e 'import("./runner/access.ts").then(({ probeBubblewrap }) => { const probe = probeBubblewrap(); console.log(JSON.stringify(probe)); process.exit(probe.ok && probe.network.ok ? 0 : 1); })'
       - run: npm run typecheck
       - run: npm test

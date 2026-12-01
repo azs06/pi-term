@@ -65,6 +65,9 @@ function accessHeaders(): Record<string, string> {
 	}
 }
 
+// Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
+// runner started by mistake must exit before it replaces the live one's.
+await acquireLock(join(stateDir, "runner.sock"));
 const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 
 /** Frames go to whichever connection is current. */
@@ -284,7 +287,6 @@ function connect(): void {
 	});
 }
 
-await acquireLock(join(stateDir, "runner.sock"));
 logAccess(access.summary);
 if (platform() !== "darwin" && access.policy().shell !== "container") {
 	const unavailable = access.sandboxUnavailable();

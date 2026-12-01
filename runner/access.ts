@@ -607,16 +607,22 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 	const masks = [...new Set(policy.deny)]
 		.filter((path) => mounts.some((mount) => within(path, mount.path)) && maskable(path))
 		.filter((path, _, all) => !all.some((other) => other !== path && within(path, other)));
-	// The runner's own read-only paths inside a folder commands write: bound read-only over themselves after the binds
-	// (beating a read-write grant inside them too). A missing one has a placeholder by now (`denyPlaceholders`), unless
-	// the runner could not create it, and then commands cannot either; a symlink stays as it is, unwritable only by the
-	// holders below (nothing in it runs outside the sandbox on Linux: install.sh sets up the screenshot browser on macOS
-	// only).
-	const kept = [...new Set(policy.readOnly)].filter((path) => {
-		const found = kind(path);
-		return (found === "dir" || found === "file") && mounts.some((mount) => shared(mount) && within(path, mount.path)) && !masks.some((mask) => within(path, mask));
-	});
-	for (const pinned of [...masks, ...kept]) {
+	// The runner's own read-only paths that commands could write: each inside a folder they write, and each folder they
+	// write inside one (a read-write grant there), bound read-only over itself after the binds. A missing one has a
+	// placeholder by now (`denyPlaceholders`), unless the runner could not create it, and then commands cannot either.
+	// A symlink cannot be mounted over: the folders holding it are pinned, but the link itself could be replaced (nothing
+	// in it runs outside the sandbox on Linux: install.sh sets up the screenshot browser on macOS only).
+	const readOnly = [...new Set(policy.readOnly)].filter((path) => !masks.some((mask) => within(path, mask)));
+	const inWritable = (path: string) => mounts.some((mount) => shared(mount) && within(path, mount.path));
+	const writableInside = mounts.filter((mount) => shared(mount) && readOnly.some((root) => within(mount.path, root))).map((mount) => mount.path);
+	const kept = [...new Set([...readOnly.filter(inWritable), ...writableInside])]
+		.filter((path) => {
+			const found = kind(path);
+			return found === "dir" || found === "file";
+		})
+		.sort((a, b) => depth(a) - depth(b));
+	const links = readOnly.filter((path) => typeof kind(path) === "object" && inWritable(path));
+	for (const pinned of [...masks, ...kept, ...links]) {
 		for (let dir = dirname(pinned); mounts.some((mount) => shared(mount) && within(dir, mount.path)); dir = dirname(dir)) {
 			add(dir, true);
 			if (dir === "/") break;
@@ -1081,12 +1087,13 @@ export class AccessControl {
 	}
 
 	/**
-	 * On Linux, which protected paths exist: bubblewrap masks what is there when the policy loads, so a credential folder
-	 * created later (`aws configure`) under a read-only grant reloads it.
+	 * On Linux, which protected and read-only paths exist: bubblewrap masks and binds what is there when the policy
+	 * loads, so a credential folder created later (`aws configure`) under a read-only grant reloads it, as does a
+	 * read-only folder that appears or goes away.
 	 */
 	private denyStamp(policy: AccessPolicy): string {
 		if (process.platform !== "linux" || policy.shell !== "sandbox") return "";
-		return policy.deny.map((path) => (pathKind(path) === "missing" ? 0 : 1)).join("");
+		return [...policy.deny, ...policy.readOnly].map((path) => (pathKind(path) === "missing" ? 0 : 1)).join("");
 	}
 
 	private load(): AccessPolicy {
