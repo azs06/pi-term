@@ -1499,9 +1499,10 @@ a.side-row:hover {
 .project-row-fold:focus-visible .icon {
 	opacity: 1;
 }
-/* On the chevron itself, a step more than the row's hover: what a click there does differs from the row's. */
+/* On the chevron itself, a step more than the row's hover (and than the "on screen" fill it may sit on): what a click
+   there does differs from the row's. A tint of the row's own ink, so it suits the sidebar in either theme. */
 .project-row-fold:is(:hover, :focus-visible) {
-	background: var(--side-sel);
+	background: color-mix(in srgb, var(--text) 12%, transparent);
 	color: var(--text);
 }
 .project-row-fold[aria-expanded="false"] .icon {
@@ -11525,6 +11526,8 @@ a.setup-chip:hover {
 	--bg: var(--sidebar-bg);
 	--surface: var(--sidebar-bg);
 	--surface-2: var(--sidebar-sel);
+	/* The graphite sidebar's picked fill, which rules from before this style still use (an emoji avatar's disc): this one's. */
+	--side-sel: var(--sidebar-sel);
 	--text: var(--sidebar-ink);
 	--muted: var(--sidebar-muted);
 	--rule: var(--sidebar-border);
