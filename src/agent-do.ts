@@ -41,6 +41,15 @@ import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advi
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
 import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts";
 import { type DeployStatus, deployStatus, type Running } from "./deploy/status.ts";
+import { type BranchPreview, branchPreview, dropPublished, forgetPublished, MAX_SHOWN, type PublishedRecord, previewPending, publishedRecords, recordPublished, sameIncarnation } from "./published.ts";
+import { currentApp, PUBLIC_PREFIX, publicApp } from "./apps/store.ts";
+import type { GalleryItem } from "./gallery.ts";
+
+/** A coding session's branch preview is asked of GitHub again after this long (GET /published); sooner while a build runs. */
+const PREVIEW_TTL_MS = 60_000;
+const PREVIEW_PENDING_MS = 10_000;
+/** After GitHub refuses (a rate limit, an outage), the last preview seen stands this long. */
+const PREVIEW_BACKOFF_MS = 5 * 60_000;
 import { deployStatusExtension } from "./deploy/status-tool.ts";
 
 /** How long a deploy status read is served again (deploy_status, GET /deploys). */
@@ -1396,7 +1405,10 @@ export class AgentDO extends DurableObject<Env> {
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			const screenshot = screenshotExtension();
 			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension(images, env.FILES, env.PUBLIC_URL) : undefined;
-			const files = filesExtension(() => this.shares);
+			const files = filesExtension(
+				() => this.shares,
+				(conversationId, id) => this.recordPublished(conversationId as unknown as number, "file", id),
+			);
 			// Creating and deleting repos only with approvals on: without them they would run unasked.
 			const artifacts = env.ARTIFACTS === undefined ? undefined : artifactsExtension(env.ARTIFACTS, { writes: approvals !== undefined, approvals: approvals !== undefined });
 			// The main chat's and threads' (docs/threads.md §16.3); a temporary chat's refuse what would outlive it.
@@ -1415,7 +1427,18 @@ export class AgentDO extends DurableObject<Env> {
 					},
 				};
 			});
-			const appTools = env.FILES && env.APPS_URL ? appsExtension(env.FILES, env.APPS_URL, approvals !== undefined, browserTools !== undefined, chatOf, (id) => this.jobs.ofConversation(id) !== undefined) : undefined;
+			const appTools =
+				env.FILES && env.APPS_URL
+					? appsExtension(
+							env.FILES,
+							env.APPS_URL,
+							approvals !== undefined,
+							browserTools !== undefined,
+							chatOf,
+							(id) => this.jobs.ofConversation(id) !== undefined,
+							(conversationId, name) => this.recordPublished(conversationId as unknown as number, "app", name),
+						)
+					: undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
 			// Without Claude's key (ANTHROPIC_API_KEY) there is no Opus to ask, so the tool is installed and says so, rather than
 			// quietly answering on another model: an advisor is a stronger opinion or it isn't one.
@@ -2225,6 +2248,7 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json({ configured: true, error: error instanceof Error ? error.message : String(error) }, { status: 502 });
 				}
 			}
+			if (request.method === "GET" && url.pathname === "/published") return Response.json(await this.published(Number(url.searchParams.get("conversation") ?? ROOT_CONVERSATION_ID)));
 			if (request.method === "GET" && url.pathname === "/git") {
 				// With session: a coding session's changes (the Changes panel), and with path, one file's diff.
 				const sessionId = url.searchParams.get("session");
@@ -4676,6 +4700,9 @@ export class AgentDO extends DurableObject<Env> {
 		// What it set goes with it (docs/threads.md §16.3); its background helpers' conversations hold its words, and are purged too.
 		this.reminders.cancelFor(id);
 		this.tickers.stopFor(id);
+		// Its record of what it put online; the apps and files themselves stay (the Artifacts page has them).
+		forgetPublished(this.ctx.storage.kv, id);
+		this.previews.delete(id);
 		for (const helper of await this.background.cancelFor(id)) this.conversations.queuePurge(helper as unknown as number);
 		// The purge's restart check is due in half a day: an idle object with no alarm set must still get to it.
 		await this.alarmForDeadlines();
@@ -4885,6 +4912,94 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			console.error(`purge: ${String(error)}`);
 		}
+	}
+
+	/** Branch previews read lately, by session, until `until`; `reading` while GitHub is being asked (one ask at a time). */
+	private readonly previews = new Map<number, { until: number; preview: BranchPreview | undefined; pending: boolean; reading?: Promise<{ preview?: BranchPreview; pending: boolean }> }>();
+
+	/** Whether a conversation is one of the user's chats still there (Main, a thread, a session, an agent's, a temporary one). */
+	private livingChat(conversationId: number): boolean {
+		return conversationId === (ROOT_CONVERSATION_ID as unknown as number) || this.conversations.live(conversationId) !== undefined;
+	}
+
+	/** Keep that a chat published an app or a file (src/published.ts), unless it's gone (deleted while the tool finished) or not a chat. */
+	private recordPublished(conversationId: number, kind: "app" | "file", key: string): void {
+		if (this.livingChat(conversationId)) recordPublished(this.ctx.storage.kv, conversationId, kind, key);
+	}
+
+	/**
+	 * GET /published?conversation=<id>: what the chat put online (src/published.ts), as it stands now: its newest
+	 * MAX_SHOWN apps and shared files still there (an app deleted and made again since is another's, and left out), each
+	 * with its link and public link (shaped as GET /gallery's items, so the app's actions on them are the Artifacts
+	 * page's), and a coding session's branch preview (`pending` while its build runs and has no URL yet). Records found
+	 * gone are dropped. Nothing for a chat that isn't one of the user's, or was deleted.
+	 */
+	private async published(conversationId: number): Promise<{ items: GalleryItem[]; preview?: BranchPreview; pending?: true }> {
+		if (!Number.isSafeInteger(conversationId) || conversationId <= 0 || !this.livingChat(conversationId)) return { items: [] };
+		const bucket = this.env.FILES;
+		const records = publishedRecords(this.ctx.storage.kv, conversationId).slice(0, MAX_SHOWN);
+		const items: GalleryItem[] = [];
+		const gone: PublishedRecord[] = [];
+		if (bucket !== undefined) {
+			const appsBase = this.env.APPS_URL?.replace(/\/$/, "");
+			const base = this.env.PUBLIC_URL?.replace(/\/$/, "");
+			const found = await Promise.all(
+				records.map(async (record): Promise<GalleryItem | undefined> => {
+					if (record.kind === "app") {
+						if (appsBase === undefined) return undefined;
+						const app = await currentApp(bucket, record.key);
+						if (app === undefined || !sameIncarnation(record, app)) return void gone.push(record);
+						const shared = await publicApp(bucket, app.name);
+						return { kind: "app", name: app.name, version: app.version, url: `${appsBase}/${app.name}/`, publicUrl: shared === undefined ? null : `${appsBase}/${PUBLIC_PREFIX}/${app.name}/`, publicVersion: shared?.version ?? null, updatedAt: app.updatedAt };
+					}
+					if (base === undefined) return undefined;
+					const [object] = (await bucket.list({ prefix: `files/${record.key}/`, include: ["httpMetadata", "customMetadata"] })).objects;
+					if (object === undefined) return void gone.push(record);
+					const name = object.key.split("/").slice(2).join("/");
+					const link = `${record.key}/${encodeURIComponent(name)}`;
+					const shared = (await bucket.head(`public/${record.key}`)) !== null;
+					return { kind: "file", id: record.key, name, url: `${base}/files/${link}`, publicUrl: shared ? `${base}/s/${link}` : null, contentType: object.httpMetadata?.contentType ?? "application/octet-stream", size: object.size, updatedAt: Date.parse(object.customMetadata?.sharedAt ?? "") || object.uploaded.getTime() };
+				}),
+			);
+			for (const item of found) if (item !== undefined) items.push(item);
+			dropPublished(this.ctx.storage.kv, conversationId, gone);
+		}
+		const { preview, pending } = await this.branchPreviewOf(conversationId);
+		return { items, ...(preview === undefined ? {} : { preview }), ...(pending ? { pending: true as const } : {}) };
+	}
+
+	/**
+	 * A coding session's branch preview (src/published.ts branchPreview), read through the GitHub App: one ask at a time,
+	 * kept PREVIEW_TTL_MS once a build is done, PREVIEW_PENDING_MS while one runs; after GitHub refuses (a rate limit),
+	 * the last one seen is kept PREVIEW_BACKOFF_MS before asking again.
+	 */
+	private async branchPreviewOf(conversationId: number): Promise<{ preview?: BranchPreview; pending: boolean }> {
+		const session = this.conversations.isSession(conversationId) ? this.sessions.get(conversationId) : undefined;
+		if (session === undefined || this.github === undefined) return { pending: false };
+		const kept = this.previews.get(conversationId);
+		if (kept?.reading !== undefined) return kept.reading;
+		if (kept !== undefined && Date.now() < kept.until) return { ...(kept.preview === undefined ? {} : { preview: kept.preview }), pending: kept.pending };
+		const github = this.github;
+		const keep = (preview: BranchPreview | undefined, pending: boolean, ms: number) => {
+			this.previews.set(conversationId, { until: Date.now() + ms, preview, pending });
+			return { ...(preview === undefined ? {} : { preview }), pending };
+		};
+		const reading = (async () => {
+			try {
+				const response = await github.api(`/repos/${session.repo}/commits/${encodeURIComponent(session.branch)}/check-runs?per_page=50`);
+				// A branch not pushed yet has no preview.
+				if (response.status === 404 || response.status === 422) return keep(undefined, false, PREVIEW_TTL_MS);
+				if (!response.ok) return keep(kept?.preview, false, PREVIEW_BACKOFF_MS);
+				const runs = ((await response.json()) as { check_runs?: Parameters<typeof branchPreview>[0] }).check_runs ?? [];
+				const pending = previewPending(runs);
+				const preview = branchPreview(runs, session.branch);
+				return keep(preview, pending, pending || preview?.state === "building" ? PREVIEW_PENDING_MS : PREVIEW_TTL_MS);
+			} catch {
+				return keep(kept?.preview, false, PREVIEW_BACKOFF_MS);
+			}
+		})();
+		this.previews.set(conversationId, { until: 0, preview: kept?.preview, pending: kept?.pending ?? false, reading });
+		return reading;
 	}
 
 	/**

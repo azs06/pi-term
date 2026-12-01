@@ -301,6 +301,8 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 		if (!response?.ok && response?.status !== 404) throw new Error(`Could not delete ${item.name}${response ? ` (${response.status})` : ": the server didn't answer"}.`);
 		const same = (other: GalleryItem) => (item.kind === "file" ? other.kind === "file" && other.id === item.id : other.kind !== "file" && other.name === item.name);
 		queryClient.setQueryData<GalleryItem[]>(qk.gallery, (list) => list?.filter((other) => !same(other)));
+		// The chat that published it no longer lists it.
+		void queryClient.invalidateQueries({ queryKey: ["published"] });
 		toast("info", `Deleted ${item.name}.`);
 	}
 	return (

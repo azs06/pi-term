@@ -1,4 +1,4 @@
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type FileShares, sharedFileId, type Uploader } from "./shares.ts";
 
@@ -24,8 +24,11 @@ export function bytes(size: number): string {
 	return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
-/** `share_file`: upload a file from the run's machine to the user's file storage and hand back its link; `shared_files` lists and deletes them. */
-export function filesExtension(shares: () => FileShares | undefined) {
+/**
+ * `share_file`: upload a file from the run's machine to the user's file storage and hand back its link; `shared_files` lists and deletes them.
+ * `published`: told of each file shared (its id) and the chat it was shared in (src/published.ts).
+ */
+export function filesExtension(shares: () => FileShares | undefined, published: (conversationId: ConversationId, id: string) => void = () => {}) {
 	const shareFile = defineTool({
 		name: "share_file",
 		description:
@@ -37,6 +40,8 @@ export function filesExtension(shares: () => FileShares | undefined) {
 			if (api.env === undefined) return { content: [{ type: "text", text: "No machine is available to read the file from." }], isError: true };
 			try {
 				const shared = await files.share(api.env as unknown as Uploader, args.path, context);
+				const id = sharedFileId(shared.url);
+				if (id !== undefined) published(api.conversationId, id);
 				const text = `Uploaded ${shared.name} (${bytes(shared.size)}): ${shared.url}\nPut this link in your reply. Only the user can open it; they can make a public link from the chat.`;
 				return { content: [{ type: "text", text }], details: { url: shared.url, size: shared.size } };
 			} catch (error) {
