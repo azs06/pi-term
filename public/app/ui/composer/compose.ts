@@ -10,6 +10,7 @@ import { app, pinToBottom } from "../../store/app.ts";
 import { addSending, mainLabel, sizeLabel, tagLine } from "../../state.js";
 import { addToDraft, draftByKey, dropNoteFrom, replaceDraft, setDraftText } from "../../store/chat.ts";
 import { send } from "../../store/connection.ts";
+import { draftSent } from "../../store/drafts.ts";
 import { commit, current, notify } from "../../store/conversation.ts";
 import { authHeaders } from "../../store/queries.ts";
 import type { Attachment, Draft, Mention, Photo } from "../../store/types.ts";
@@ -74,12 +75,15 @@ export function submit(steer: boolean): void {
 	const agents = mentions.flatMap((m) => (m.kind === "agent" ? [m.id] : []));
 	const text = submitText(typed, draft.attachments, mentions);
 	const requestId = crypto.randomUUID();
-	const sent = send({ type: "submit", text, steer, requestId, ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
+	// `clearsDraft`: the chat's draft is used up on every device (src/clients.ts draftSent).
+	const sent = send({ type: "submit", text, steer, requestId, clearsDraft: true, ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
 	// In the chat at once, not after the round trip to the agent. One held for a new chat not made yet isn't shown.
 	const conversationId = sent?.conversationId;
 	const photos = draft.photos.map((p) => p.url);
 	if (conversationId !== undefined) commit((s) => addSending(s, { requestId, conversationId, text }, photos));
 	replaceDraft({ text: "", photos: [], attachments: [], mentions: [] });
+	// Emptied by the send, which the server does on every device: not a change to send as well.
+	if (conversationId !== undefined) draftSent(conversationId);
 	pinToBottom();
 }
 

@@ -82,14 +82,14 @@ beforeEach(() => {
 	vi.stubGlobal("WebSocket", FakeSocket);
 });
 
-it("opens the socket with the check at load, asking for split snapshots, as this device", async () => {
+it("opens the socket with the check at load, asking for split snapshots and drafts, as this device", async () => {
 	items.set("pi-term-device", "laptop-0001");
 	const { fetch, calls } = deferredFetch();
 	vi.stubGlobal("fetch", fetch);
 	const { start } = await import("../../public/app/store/connection.ts");
 	void start({ early: true });
 	expect(FakeSocket.made).toHaveLength(1);
-	expect(FakeSocket.made[0]?.url).toBe("wss://pi.example/client?parts=1&device=laptop-0001&kind=web");
+	expect(FakeSocket.made[0]?.url).toBe("wss://pi.example/client?parts=1&drafts=1&device=laptop-0001&kind=web");
 	calls[0]?.resolve(answer(200));
 	await settle();
 	// The check passing opens no second socket.

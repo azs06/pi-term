@@ -16,12 +16,17 @@
  * dropped: a draft comes back without them, and a message that had them is never replayed without them, its words go
  * back to its chat's draft instead), and anything of the temporary chat (a reload ends it; keeping its words on the
  * device would undo what it is for). Uploaded files are references the server keeps, so a draft keeps those.
+ *
+ * The server keeps each chat's draft too, for the user's other devices (store/drafts.ts). A draft kept here says when
+ * the server's version it matched was written (`synced`), so after a reload a newer one from another device replaces it
+ * quietly rather than being offered.
  */
 import { addSending, forgetSending, heldToDraft, MAIN_CONVERSATION } from "../state.js";
 import { safeStorage } from "../lib/storage.ts";
 import { toast } from "../lib/toast.ts";
 import { app, newDraft, patch } from "./app.ts";
 import { commit, current } from "./conversation.ts";
+import { restoreSynced, syncedAt } from "./drafts.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
 import type { Attachment, Draft, Mention, Outgoing, Summary } from "./types.ts";
 
@@ -45,8 +50,11 @@ export const LISTED_THREADS = 200;
 /** Typing is written this long after it stops; leaving the page, sending, or emptying the box writes at once. */
 const WRITE_DELAY_MS = 400;
 
-/** A draft as kept: its words, tags and uploaded files; `photos` counts those left behind; `kind`, the chat's. */
-export type DraftRecord = { text: string; mentions?: Mention[]; attachments?: Attachment[]; photos?: number; kind?: string; at: number };
+/**
+ * A draft as kept: its words, tags and uploaded files; `photos` counts those left behind; `kind`, the chat's; `synced`,
+ * when the server's version it matched was written (none: changed here since, or never handed on).
+ */
+export type DraftRecord = { text: string; mentions?: Mention[]; attachments?: Attachment[]; photos?: number; kind?: string; synced?: number; at: number };
 /**
  * A message as kept: as `send()` stamped it (its chat's id in it) but its photos, which `photos` counts. `seq` orders
  * those one page kept in the same millisecond (key order in localStorage is no order).
@@ -97,12 +105,12 @@ function put(storage: Storage, key: string, value: string | undefined): boolean 
  * What of a draft is kept, or undefined when nothing is: its photos only counted (they are left behind), nothing of
  * its upload in flight or of the new chat's `open` it names (neither outlives the page). Too long, it isn't kept.
  */
-export function draftRecord(draft: Pick<Draft, "text" | "photos" | "attachments" | "mentions">, kind?: string): Omit<DraftRecord, "at"> | undefined {
+export function draftRecord(draft: Pick<Draft, "text" | "photos" | "attachments" | "mentions">, kind?: string, synced?: number): Omit<DraftRecord, "at"> | undefined {
 	const { text, photos, attachments } = draft;
 	if (!text.trim() && attachments.length === 0 && photos.length === 0) return undefined;
 	if (text.length > MAX_DRAFT_CHARS) return undefined;
 	const mentions = text.trim() ? (draft.mentions ?? []) : [];
-	return { text, ...(mentions.length > 0 && { mentions }), ...(attachments.length > 0 && { attachments }), ...(photos.length > 0 && { photos: photos.length }), ...(kind && { kind }) };
+	return { text, ...(mentions.length > 0 && { mentions }), ...(attachments.length > 0 && { attachments }), ...(photos.length > 0 && { photos: photos.length }), ...(kind && { kind }), ...(synced !== undefined && { synced }) };
 }
 
 const isAttachment = (a: unknown): a is Attachment => {
@@ -124,6 +132,7 @@ function readDraft(value: string | null, now: number): DraftRecord | undefined {
 		...(Array.isArray(kept.attachments) && { attachments: kept.attachments.filter(isAttachment) }),
 		...(Number.isSafeInteger(kept.photos) && (kept.photos ?? 0) > 0 && { photos: kept.photos }),
 		...(typeof kept.kind === "string" && { kind: kept.kind }),
+		...(typeof kept.synced === "number" && Number.isFinite(kept.synced) && { synced: kept.synced }),
 		at: kept.at,
 	};
 }
@@ -238,7 +247,8 @@ export function readOutbox(storage: Storage, now = Date.now()): { replay: SentRe
 		const why = record.photos !== undefined ? "photos" : now - record.at > OUTBOX_MAX_AGE_MS ? "late" : BARE_APPROVAL.test(record.message.text.trim()) ? "approval" : undefined;
 		if (why !== undefined) back.push({ ...record, why });
 		else {
-			const { steer: _steer, ...queued } = record.message;
+			// Nor does it empty its chat's draft again: one typed on another device since is newer than it.
+			const { steer: _steer, clearsDraft: _clears, ...queued } = record.message;
 			replay.push({ ...record, message: { ...queued, steer: false } });
 		}
 	}
@@ -327,7 +337,7 @@ function heldDrafts(): Map<number, Omit<DraftRecord, "at">> {
 	}
 	const kept = new Map<number, Omit<DraftRecord, "at">>();
 	for (const [id, draft] of drafts) {
-		const record = draftRecord(draft, kindOf(id));
+		const record = draftRecord(draft, kindOf(id), syncedAt(id, draft));
 		if (record) kept.set(id, record);
 	}
 	return kept;
@@ -404,6 +414,7 @@ export function restoreUnsent(now = Date.now()): void {
 		photos += record.photos ?? 0;
 		if (!record.text.trim() && !record.attachments?.length) continue;
 		drafts.set(id, { ...newDraft(), text: record.text, attachments: record.attachments ?? [], mentions: record.mentions ?? [] });
+		if (record.synced !== undefined) restoreSynced(id, record.synced, drafts.get(id)!);
 	}
 	for (const record of sent.replay) {
 		if (protocol.outbox.has(record.message.requestId)) continue;

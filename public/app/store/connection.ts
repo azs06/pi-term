@@ -2,7 +2,7 @@
  * The socket to the agent (/client) and the steps each frame takes before and after the reducer. The socket, its
  * backoff and its timers stay here, never in the store; `session.connected` and `session.unsent` are what the UI sees.
  * It connects as this device (store/device.ts), and tells the agent whether the page is on screen (`presence`), which
- * decides where notifications go.
+ * decides where notifications go. It hands drafts between devices (`drafts=1`, store/drafts.ts).
  */
 import { checkForUpdate } from "../lib/version.ts";
 import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, resetConversation, settleEnd, urlFocus } from "../state.js";
@@ -15,6 +15,7 @@ import { drawnWhole, forgetSeen, shownFromSeen, snapshotCame } from "./seen.ts";
 import { type ApiError, invalidateFor, queryClient, refreshSessionLists, refreshSideLists } from "./queries.ts";
 import { token, writeToken } from "./token.ts";
 import type { Frame, Outgoing } from "./types.ts";
+import { draftFrame, draftsCutOff, syncDrafts } from "./drafts.ts";
 import { keepUnsent, pruneDrafts } from "./unsent.ts";
 
 let socket: WebSocket | undefined;
@@ -155,7 +156,8 @@ function connect(): void {
 	// `parts`: a large snapshot may come in two frames, its newest entries first (src/clients.ts snapshotParts).
 	const focus = inUrl > MAIN_CONVERSATION ? `&c=${inUrl}` : "";
 	const device = `&device=${encodeURIComponent(deviceId)}&kind=${deviceKind()}`;
-	const url = `${location.origin.replace(/^http/, "ws")}/client?parts=1${focus}${device}`;
+	// `drafts`: this page sends each chat's draft and hears the chat shown's (store/drafts.ts).
+	const url = `${location.origin.replace(/^http/, "ws")}/client?parts=1&drafts=1${focus}${device}`;
 	const bearer = token();
 	let ws: WebSocket;
 	try {
@@ -183,6 +185,8 @@ function connect(): void {
 		// What waited for a new chat since overtaken by another `open`: its answer went with the old socket.
 		for (const requestId of [...protocol.heldForChat.keys()]) if (requestId !== protocol.pendingOpen?.requestId) returnHeld(requestId);
 		for (const message of protocol.outbox.values()) ws.send(JSON.stringify(message));
+		// Drafts changed while offline, after the messages: a draft typed after a send is kept after the send empties it.
+		syncDrafts();
 		// Temporary chats ended while offline (in this tab, or in one since reloaded or closed), or whose end went with the
 		// old socket: asked again until answered.
 		recallEnds();
@@ -205,6 +209,7 @@ function connect(): void {
 		const wasConnected = connected;
 		connected = false;
 		keepCutOff();
+		draftsCutOff();
 		patch("session", { connected: false });
 		// Removed in Settings on another device: off until the user is back on this one (it comes on screen, or they tap,
 		// type or send), or an open tab would put itself back on the list at once.
@@ -227,6 +232,8 @@ function connect(): void {
 
 /** One frame: the protocol's own steps, then the reducer, then what it may have changed elsewhere. */
 function onFrame(message: Frame): void {
+	// A chat's draft, or this page's own answered: nothing for the reducer.
+	if (message.type === "draft") return draftFrame(message);
 	if (message.type === "opened") {
 		// An `opened` for an `open` since overtaken by another, or the URL's chat announced while a later `open` is
 		// unanswered: its snapshot is dropped too (not the focus).

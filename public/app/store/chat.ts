@@ -32,6 +32,7 @@ import { composerInput, focusComposer } from "../lib/focus.ts";
 import { toast } from "../lib/toast.ts";
 import { app, newDraft, patch, pinToBottom } from "./app.ts";
 import { isConnected, publishOutbox, send, sendRaw } from "./connection.ts";
+import { draftEdited } from "./drafts.ts";
 import { commit, current } from "./conversation.ts";
 import { closeDrawer } from "./persist.ts";
 import { type End, type Open, PENDING_CHAT, protocol } from "./protocol.ts";
@@ -74,13 +75,19 @@ export function draftByKey(key: number): Draft | undefined {
 export function addToDraft(key: number, add: { photos?: Photo[]; attachments?: Attachment[]; busy?: number }): void {
 	const apply = (d: Draft): Draft => ({ ...d, photos: [...d.photos, ...(add.photos ?? [])], attachments: [...d.attachments, ...(add.attachments ?? [])], busy: (d.busy ?? 0) + (add.busy ?? 0) });
 	if (draft().key === key) return setDraft(apply(draft()));
-	for (const [id, kept] of protocol.drafts) if (kept.key === key) protocol.drafts.set(id, apply(kept));
+	for (const [id, kept] of protocol.drafts) {
+		if (kept.key !== key) continue;
+		protocol.drafts.set(id, apply(kept));
+		// A file that landed after its chat was left goes to the user's other devices too (the shown draft's changes do).
+		if (add.attachments?.length) draftEdited(id);
+	}
 }
 
 /** Save as note took `text` from chat `from`'s draft, which isn't on screen any more (state.js dropSavedNote). */
 export function dropNoteFrom(from: number, text: string): void {
 	// state.js types a draft's `busy` as a flag; here it counts files on their way. dropSavedNote only tests it.
 	dropSavedNote(protocol.drafts as unknown as Parameters<typeof dropSavedNote>[0], from, text);
+	draftEdited(from);
 }
 
 /** Put the composer's draft away under the chat shown, and bring out the one for chat `id`. */
@@ -283,6 +290,7 @@ export function composeIn(id: number, text: string): void {
 	};
 	if (current().focusId === id) return ready();
 	protocol.drafts.set(id, { ...(protocol.drafts.get(id) ?? newDraft()), text: value });
+	draftEdited(id);
 	// The router opens it now, or on the hashchange the URL's move fires (its listener came first, so the chat is shown).
 	window.addEventListener("hashchange", ready, { once: true });
 	goToChat(id);

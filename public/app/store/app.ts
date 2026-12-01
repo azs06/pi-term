@@ -119,6 +119,8 @@ export type UiSlice = {
 
 export type ComposerSlice = {
 	draft: Draft;
+	/** A newer draft of this chat's from another device, offered over the input (store/drafts.ts): the chip's words. */
+	offer?: { at: number; label: string; preview: string };
 	/** The model picked in the picker, until the chat's own catches up or the server refuses it. */
 	picked?: string;
 };
