@@ -176,7 +176,7 @@ async function openClient(stub: DurableObjectStub, query = "", headers: Record<s
 	};
 }
 
-const viewing = (stub: DurableObjectStub, at?: number) => run(stub, (instance) => [...(instance.clients.viewing(at === undefined ? undefined : Date.now() + at) as Set<string | undefined>)]);
+const viewing = (stub: DurableObjectStub, at?: number) => run(stub, (instance) => [...(instance.clients.viewingDevices(at === undefined ? undefined : Date.now() + at) as Set<string | undefined>)]);
 
 /** A browser's push subscription; the keys need only be well formed (the fake push service doesn't decrypt). */
 async function subscription(endpoint: string) {
@@ -253,7 +253,8 @@ describe("notifications by device", () => {
 		await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/legacy") } });
 		await openClient(stub, "?device=laptop-001&kind=web");
 
-		const notice: GitHubNotice = { repo: "azs06/pi-term", branch: "pi/x", title: "PR merged: Fix", text: "Your PR was merged.", url: "https://github.com/azs06/pi-term/pull/1" };
+		// CI failing needs the user, so it is pushed (a merge is only Today's news).
+		const notice: GitHubNotice = { repo: "azs06/pi-term", branch: "pi/x", title: "CI failed: tests", text: "tests failed on pi/x.", url: "https://github.com/azs06/pi-term/actions/runs/1", ci: { key: "azs06/pi-term|pi/x|tests", failed: true } };
 		await (stub as unknown as { githubNotice(n: GitHubNotice, id: string): Promise<void> }).githubNotice(notice, "d1");
 		await settled();
 		expect(pushed.map((p) => p.endpoint).sort()).toEqual(["https://push.example/legacy", "https://push.example/phone"]);
@@ -275,6 +276,53 @@ describe("notifications by device", () => {
 		expect(pushed).toEqual([{ endpoint: "https://push.example/new" }]);
 		expect((await call(stub, "/push/test?device=nobody-123", { body: {} })).body).toEqual({ sent: 0, dropped: 0, failed: 0 });
 		expect((await call(stub, "/push/test?device=no", { body: {} })).status).toBe(400);
+	});
+});
+
+describe("devices and chats", () => {
+	it("counts a chat as viewed only while a socket showing it is on screen, and keeps the device through a switch", async () => {
+		const stub = agent("devices-focus");
+		const thread = (await call(stub, "/conversations", { body: { kind: "thread" } })).body.id as number;
+		const laptop = await openClient(stub, `?c=${thread}&device=laptop-001&kind=web`);
+		const viewed = (id: number) => run(stub, (instance) => instance.clients.viewing(id) as boolean);
+		expect(await viewed(thread)).toBe(true);
+		expect(await viewed(1)).toBe(false);
+		// Watching it in a tab in the background is not viewing it.
+		await laptop.presence(false);
+		expect(await viewed(thread)).toBe(false);
+		await laptop.presence(true);
+		laptop.socket.send(JSON.stringify({ type: "open", conversation: "main", requestId: "to-main" }));
+		await laptop.until(() => laptop.received.some((m) => typeof m !== "string" && m.type === "opened" && m.requestId === "to-main"));
+		expect(await viewed(1)).toBe(true);
+		expect(await viewed(thread)).toBe(false);
+		// The switch kept what the socket said of its device.
+		expect(await viewing(stub)).toEqual(["laptop-001"]);
+		expect(await run(stub, (_instance, state) => state.getWebSockets("client")[0]!.deserializeAttachment())).toMatchObject({ deviceId: "laptop-001", kind: "web", visible: true });
+	});
+
+	it("pushes a thread's answer only to the devices not viewing, and none while one on screen shows the thread", async () => {
+		const stub = agent("devices-thread");
+		await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/laptop"), deviceId: "laptop-001" } });
+		await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/phone"), deviceId: "phone-0001" } });
+		const thread = (await call(stub, "/conversations", { body: { kind: "thread" } })).body.id as number;
+		// On screen, showing the main chat: the thread's answer isn't in sight, but the user is at the laptop.
+		const laptop = await openClient(stub, "?device=laptop-001&kind=web");
+
+		faux.setResponses([fauxAssistantMessage("Madrid.")]);
+		const first = await call(stub, `/submit?conversation=${thread}`, { body: { text: "Capital of Spain?" } });
+		await stub.fetch(`https://agent/wait?submission=${first.body.submissionId}`);
+		await laptop.until(() => pushed.length === 1);
+		await settled();
+		expect(pushed).toEqual([{ endpoint: "https://push.example/phone" }]);
+
+		pushed = [];
+		laptop.socket.send(JSON.stringify({ type: "open", conversation: thread }));
+		await laptop.until(() => laptop.received.some((m) => typeof m !== "string" && m.type === "opened" && m.conversationId === thread));
+		faux.setResponses([fauxAssistantMessage("Lisbon.")]);
+		const again = await call(stub, `/submit?conversation=${thread}`, { body: { text: "And Portugal?" } });
+		await stub.fetch(`https://agent/wait?submission=${again.body.submissionId}`);
+		await settled();
+		expect(pushed).toEqual([]);
 	});
 });
 
