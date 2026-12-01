@@ -116,3 +116,15 @@ it("derives live device states across Mac, Cloud, and connection transitions", (
 	]);
 	expect(deriveDevices([], true)).toEqual([{ id: "mac", name: "Mac", hostname: undefined, state: "offline", label: "asleep" }]);
 });
+
+it("shows a paired machine that is asleep or never connected as asleep, as the server now lists every paired machine", () => {
+	// /runners and the runners frame list a paired machine that isn't connected with online false (src/agent-do.ts runnerStatuses).
+	const runners = [
+		{ runnerId: "mac", hostname: "MacBook-Pro", online: false, models: [], primary: true, state: "asleep" as const },
+		{ runnerId: "work", hostname: "Work PC", online: false, models: [], name: "Work PC", state: "never" as const, restricted: true },
+	];
+	expect(deriveDevices(runners, true)).toEqual([
+		{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "offline", label: "asleep" },
+		{ id: "work", name: "Work PC", hostname: "Work PC", state: "offline", label: "asleep" },
+	]);
+});

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { approvalView, cloudWakeView } from "../../state.js";
+import { approvalView, cloudWakeView, macRunner } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { useConv, useTab } from "../../store/hooks.ts";
 import { useRoute } from "../../store/route.ts";
@@ -29,8 +29,8 @@ import { CHEVRON_DOWN } from "./text.ts";
 export function Approvals() {
 	const approvals = useConv((c) => c.approvals);
 	const summaries = useConv((c) => c.summaries);
-	// state.js macRunner: the Mac is listed only while it is connected.
-	const macOnline = useConv((c) => c.runners.some((runner) => runner.runnerId === "mac"));
+	// The Mac is listed while it is paired, connected or not (state.js macRunner): only one online counts.
+	const macOnline = useConv((c) => macRunner(c)?.online === true);
 	/** Cards answered elsewhere or past their deadline that the user dismissed. */
 	const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
 	/** The card the user opened in a stack. */
