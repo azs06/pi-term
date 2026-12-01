@@ -20,6 +20,7 @@ import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
+import { describeWsl, hostPlatform } from "./platform.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
 import { SkillsWatch } from "./skills.ts";
@@ -126,6 +127,7 @@ function defaultCwd(summary: AccessSummary): string {
 function logAccess(summary: AccessSummary): void {
 	if (summary.error) log(`access: everything denied (${summary.error})`);
 	else log(`access: ${summary.folders.map((f) => `${f.path} (${f.access})`).join(", ") || "no folders granted"}`);
+	for (const warning of access.windowsDriveWarnings()) log(`warning: ${warning}`);
 }
 
 const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}`;
@@ -287,6 +289,8 @@ function connect(): void {
 	});
 }
 
+const host = hostPlatform();
+if (host.wsl !== undefined) log(describeWsl(host.wsl));
 logAccess(access.summary);
 if (platform() !== "darwin" && access.policy().shell !== "container") {
 	const unavailable = access.sandboxUnavailable();
