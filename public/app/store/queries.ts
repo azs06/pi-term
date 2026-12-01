@@ -142,6 +142,14 @@ export function refreshSideLists(): void {
 	sideTimer = setTimeout(() => void refreshSideListsNow(), 800);
 }
 
+/**
+ * The projects' list and each project's list of sessions asked again (a session renamed, here or elsewhere): what the
+ * sidebar's session rows and a project page's sessions card draw from.
+ */
+export function refreshSessionLists(): void {
+	void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "projects" && (query.queryKey.length === 1 || query.queryKey[2] === "sessions") });
+}
+
 /** The sidebar's lists asked again now (app.js refreshGit), after an action that changed them; hidden, marked stale. */
 export async function refreshSideListsNow(): Promise<void> {
 	if (app.getState().session.connected) listed = true;

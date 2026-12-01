@@ -9,7 +9,7 @@ import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened,
 import { commit, current, receive } from "./conversation.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
 import { drawnWhole, forgetSeen, shownFromSeen, snapshotCame } from "./seen.ts";
-import { type ApiError, invalidateFor, queryClient, refreshSideLists } from "./queries.ts";
+import { type ApiError, invalidateFor, queryClient, refreshSessionLists, refreshSideLists } from "./queries.ts";
 import { token, writeToken } from "./token.ts";
 import type { Frame, Outgoing } from "./types.ts";
 import { keepUnsent, pruneDrafts } from "./unsent.ts";
@@ -266,6 +266,8 @@ function onFrame(message: Frame): void {
 	}
 	// The chats as the server lists them now: drafts kept for ones deleted since go.
 	if (message.type === "summaries") pruneDrafts();
+	// A coding session renamed (maybe on another device): its project's lists of sessions, and the projects', again.
+	if (message.type === "renamed") refreshSessionLists();
 	// A chat still opening is working or not as its row says (chat.ts openChat), until its snapshot says so itself.
 	if (message.type === "summaries" && app.getState().session.loadedFocus !== current().focusId) {
 		const row = current().summaries.find((r) => r.id === current().focusId) as { busy?: boolean } | undefined;

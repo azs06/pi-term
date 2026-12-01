@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { chatHash, MAIN_CONVERSATION, newChatInBar, settingsHash, threadHeader } from "../../state.js";
@@ -23,7 +23,7 @@ import { useShownSession } from "../projects/Bar.tsx";
 import { openChanges } from "../../store/changes.ts";
 import { newChat } from "../../store/chat.ts";
 import { CHANGES_ICON } from "../changes/ChangesChip.tsx";
-import { queryClient } from "../../store/queries.ts";
+import { refreshSessionLists } from "../../store/queries.ts";
 
 /*
  * The bar's sidebar pieces: the menu toggle, Back to Main, the thread's title and ⋯, the view's title and
@@ -114,7 +114,12 @@ export function ChatTitle() {
 	const bare = useBareHeader();
 	const focus = useConv((c) => c.focus);
 	const focusId = useConv((c) => c.focusId);
-	const editing = useStore(renaming, (s) => s.id) === focusId && bare && focus.kind === "session";
+	const asked = useStore(renaming, (s) => s.id);
+	const editing = asked === focusId && bare && focus.kind === "session";
+	// Another chat shown: a rename asked for the one before is over (its field saved what was typed as it went).
+	useEffect(() => {
+		if (asked !== undefined && asked !== focusId) renaming.setState({ id: undefined });
+	}, [asked, focusId]);
 	const name = !bare ? "" : focus.kind === "session" ? focus.title || "Coding session" : chatName(focus);
 	return (
 		<p id="chat-title" className="chat-title" hidden={!bare}>
@@ -123,21 +128,30 @@ export function ChatTitle() {
 	);
 }
 
-/** The session's name as a field: Enter or leaving it saves, Escape keeps the old name (as a thread's row renames). */
+/**
+ * The session's name as a field: Enter or leaving it saves, Escape keeps the old name (as a thread's row renames). Gone
+ * without either (another chat opened, Back): what was typed is saved, as leaving the field would have, since a field
+ * taken away by a navigation gets no blur.
+ */
 function TitleField({ id, title }: { id: number; title: string }) {
 	const input = useRef<HTMLInputElement>(null);
 	const done = useRef(false);
-	useLayoutEffect(() => {
-		input.current?.focus();
-		input.current?.select();
-	}, []);
+	/** What is typed, kept as it changes: the input may be gone by the time the field's cleanup runs. */
+	const draft = useRef(title);
 	const finish = (save: boolean) => {
 		if (done.current) return;
 		done.current = true;
-		const next = (input.current?.value ?? "").trim();
-		renaming.setState({ id: undefined });
+		const next = draft.current.trim();
+		if (renaming.getState().id === id) renaming.setState({ id: undefined });
 		if (save && next && next !== title) void renameSession(id, next);
 	};
+	const finishRef = useRef(finish);
+	finishRef.current = finish;
+	useLayoutEffect(() => {
+		input.current?.focus();
+		input.current?.select();
+		return () => finishRef.current(true);
+	}, []);
 	return (
 		<input
 			ref={input}
@@ -147,7 +161,10 @@ function TitleField({ id, title }: { id: number; title: string }) {
 			maxLength={120}
 			placeholder="Coding session"
 			aria-label="Session name"
+			onChange={(event) => void (draft.current = event.currentTarget.value)}
 			onKeyDown={(event) => {
+				// Enter that picks a candidate in an input method (Japanese, Chinese…) isn't a save.
+				if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 				if (event.key === "Enter") {
 					event.preventDefault();
 					finish(true);
@@ -165,7 +182,7 @@ function TitleField({ id, title }: { id: number; title: string }) {
 /** Rename a coding session: its bar at once, then the sidebar's and project page's lists of sessions, as the server has them. */
 async function renameSession(id: number, title: string): Promise<void> {
 	await patchChat(id, { title }, "Renamed.");
-	void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "projects" && (query.queryKey.length === 1 || query.queryKey[2] === "sessions") });
+	refreshSessionLists();
 }
 
 /**
@@ -189,7 +206,9 @@ export function ChatMore() {
 	const bare = useBareHeader();
 	const session = useShownSession();
 	const chat = useConv((c) => (bare ? c.conversations?.find((each) => each.id === c.focusId) : undefined));
-	if (!bare || (!chat && !session)) return null;
+	// A coding session renames by its conversation, so Rename is there also when its project isn't listed (removed since).
+	const sessionId = useConv((c) => (bare && c.focus.kind === "session" ? c.focusId : undefined));
+	if (!bare || (!chat && !session && sessionId === undefined)) return null;
 	return (
 		<button
 			type="button"
@@ -197,15 +216,16 @@ export function ChatMore() {
 			className="icon-button chat-more-bar"
 			aria-label="Chat menu"
 			aria-haspopup="menu"
-			title={session ? "Changes, pull request, project, rename" : "Pin, mark as unread, delete"}
-			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect())}
+			title={session ? "Changes, pull request, project, rename" : sessionId !== undefined ? "Rename" : "Pin, mark as unread, delete"}
+			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect(), sessionId)}
 		>
 			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
 }
 
-function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShownSession>, at: Rect): void {
+function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShownSession>, at: Rect, sessionId?: number): void {
+	const renameId = session?.session.conversationId ?? sessionId;
 	const unread = chat !== undefined && lastReply(chat.id) !== undefined && !(chatSummary(chat.id, summaryInputs(app.getState()), chat).unread > 0);
 	const pr = session?.session.pr;
 	const prUrl = pr !== undefined && session?.project.repo ? `https://github.com/${session.project.repo}/pull/${pr}` : undefined;
@@ -219,7 +239,7 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 			{session && <MenuRow icon={CHANGES_ICON} label="Changes" onClick={act(() => openChanges(session.session.conversationId))} />}
 			{prUrl && <MenuRow icon={LINK_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
 			{session && <MenuRow icon={FOLDER_ICON} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
-			{session && <MenuRow icon={PENCIL_ICON} label="Rename" onClick={act(() => startRename(session.session.conversationId))} />}
+			{renameId !== undefined && <MenuRow icon={PENCIL_ICON} label="Rename" onClick={act(() => startRename(renameId))} />}
 			{chat && (
 				<>
 					{session && <MenuSeparator />}

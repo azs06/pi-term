@@ -2422,7 +2422,12 @@ export class AgentDO extends DurableObject<Env> {
 					if (this.conversations.isTemp(id)) await this.keepChat(id as unknown as ConversationId);
 				}
 				if ((body.title !== undefined || body.pinned !== undefined) && this.conversations.isTemp(id)) return fail("a temporary chat has no title or pin: keep it as a chat first");
-				if (body.title !== undefined) this.conversations.rename(id, String(body.title));
+				if (body.title !== undefined) {
+					this.conversations.rename(id, String(body.title));
+					// A session's other devices: its bar, and its project's lists of sessions (it is in no chat list).
+					const renamed = this.conversations.row(id);
+					if (renamed?.kind === "session") this.clients.broadcastRenamed(id, renamed.title);
+				}
 				if (body.pinned !== undefined) this.conversations.pin(id, body.pinned === true);
 				// Every device's rows count its last reply unread again.
 				if (body.unread === true && this.conversations.markUnread(id)) this.clients.broadcastSummaries();
