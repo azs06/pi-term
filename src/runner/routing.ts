@@ -121,13 +121,17 @@ export function decideMachine(input: RoutingInput): Decision {
 	// than reach another machine's files at the same path).
 	if (input.cloud !== "none" && pref !== undefined && pref.machine === CLOUD_RUNNER && pref.kind !== "pending") return { machine: CLOUD_RUNNER, home, why: "kept" };
 	if (pref?.kind === "fallback" && online(pref.machine)) return { machine: pref.machine, home, why: "fallback" };
+	// Whether `home` is a pin of its own, to come back once the fallback ends.
+	const pinned = pref !== undefined && (pref.kind === "pin" || pref.pinned === true);
+	// A card already shown is the same offer until it is answered, even once `home` wakes meanwhile: approving it sends
+	// the run to its machine, so an approval asked while it waits is asked there.
+	if (input.attended && home !== CLOUD_RUNNER && pref?.kind === "pending" && online(pref.machine)) {
+		return { machine: pref.machine, home, why: "fallback", ask: { from: home, ...(pinned && { pinned: true as const }) } };
+	}
 	if (home !== CLOUD_RUNNER && online(home)) return { machine: home, home, why: "home" };
-	// Asleep: another awake Personal machine is offered on a card (a card already shown is the same offer), and only
-	// while someone is there to answer it.
+	// Asleep: another awake Personal machine is offered on a card, and only while someone is there to answer it.
 	if (input.attended && home !== CLOUD_RUNNER) {
-		const offered = pref?.kind === "pending" && online(pref.machine) ? pref.machine : input.machines.find((m) => m.id !== home && m.personal && m.online)?.id;
-		// Whether `home` is a pin of its own, to come back once the fallback ends.
-		const pinned = pref !== undefined && (pref.kind === "pin" || pref.pinned === true);
+		const offered = input.machines.find((m) => m.id !== home && m.personal && m.online)?.id;
 		if (offered !== undefined) return { machine: offered, home, why: "fallback", ask: { from: home, ...(pinned && { pinned: true as const }) } };
 	}
 	if (cloudUsable) return { machine: CLOUD_RUNNER, home, why: "asleep" };

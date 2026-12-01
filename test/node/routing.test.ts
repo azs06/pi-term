@@ -56,6 +56,11 @@ describe("decideMachine", () => {
 		expect(pick(decideMachine(input({ pref: pending, attended: false })))).toEqual({ machine: "cloud", why: "asleep" });
 		// Long past its two minutes (a restart that never came back to it), it counts no more.
 		expect(effectivePref({ pref: { ...pending, at: now - fallbackTiming.pendingMs - 1 }, now, cloudIdleMs: 24 * HOUR, keepsCloud: true })).toBeUndefined();
+		// The chat's own machine wakes while the card waits: the card's offer still stands, since approving it sends the run
+		// there.
+		expect(pick(decideMachine(input({ pref: pending }, { mac: true })))).toEqual({ machine: "work", why: "fallback", ask: "mac" });
+		// The card's machine went to sleep while it waits: as with no card, its own machine once awake.
+		expect(pick(decideMachine(input({ pref: pending }, { mac: true, work: false })))).toEqual({ machine: "mac", why: "home" });
 	});
 
 	it("keeps an approved fallback where it went, even once the chat's own machine wakes, until it expires", () => {

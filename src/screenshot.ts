@@ -262,6 +262,13 @@ export function svgImageCommand(dir: string): string {
 /** A machine path as a Markdown image's destination: in angle brackets when it has what would end a bare one. */
 export const markdownPath = (path: string): string => (/[\s()]/.test(path) && !/[<>\n]/.test(path) ? `<${path}>` : path);
 
+/**
+ * A path on one machine of several as a Markdown image's destination (the app's `/file?runner=`). Brackets are escaped
+ * too: `encodeURIComponent` leaves them, and a `)` would end the image.
+ */
+export const machineFilePath = (runnerId: string, path: string): string =>
+	`/file?runner=${encodeURIComponent(runnerId)}&path=${encodeURIComponent(path).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+
 /** What the model is told when an SVG can't be drawn: final, with what works instead, and never another tool to try. */
 export function svgNotShown(path: string, details: string): string {
 	const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/i, "") || "image";

@@ -84,7 +84,7 @@ import { USER_EMAIL_HEADER } from "./auth.ts";
 import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
-import { markdownPath, screenshotExtension } from "./screenshot.ts";
+import { machineFilePath, markdownPath, screenshotExtension } from "./screenshot.ts";
 import { claudeCodeExtension } from "./claude-code/extension.ts";
 import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
@@ -699,7 +699,8 @@ function accessText(access: RunnerHello["access"]): string {
  * up for this run (a later loss is a crash); `restarted`, the run has had its one restart after a crash; `tried`, when
  * its latest start began. One start a run: a start that fails is not tried again (the machine is marked unavailable),
  * a crash is restarted once. `rechoose`: the run's next call chooses its machine again (stay_on_cloud stay=true while
- * the run was on the Mac); until then the pin still says where its tools last ran.
+ * the run was on the Mac); until then the pin still says where its tools last ran. `lost`: the run's machine went away
+ * midway (leaveMac), so its next call goes to the cloud machine, which is not started yet, with no fallback card.
  */
 type Pin = {
 	readonly runnerId: string;
@@ -708,6 +709,7 @@ type Pin = {
 	readonly restarted?: boolean;
 	readonly tried?: number;
 	readonly rechoose?: true;
+	readonly lost?: true;
 };
 
 /** How a start of the cloud machine ended; `reason` is what the agent is told (no secrets). */
@@ -1520,7 +1522,7 @@ export class AgentDO extends DurableObject<Env> {
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			// With several machines, a kept screenshot is embedded by the machine that has it (`/file?runner=`).
-			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : `/file?runner=${encodeURIComponent(runnerId)}&path=${encodeURIComponent(path)}`));
+			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)));
 			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension(images, env.FILES, env.PUBLIC_URL) : undefined;
 			const files = filesExtension(
 				() => this.shares,
@@ -4059,17 +4061,25 @@ export class AgentDO extends DurableObject<Env> {
 		if (kv.get<string>(PRIMARY_KEY) === runnerId) kv.delete(PRIMARY_KEY);
 		const reset = kv.get<string[]>("forget-reset-runners");
 		if (reset?.includes(runnerId)) kv.put("forget-reset-runners", reset.filter((id) => id !== runnerId));
-		// Chats pinned to it, or fallen back to or from it, go back to the primary; a card still offering it is denied, and
-		// a move to it waiting for the next run is dropped.
+		// Chats pinned to it, or fallen back to it, go back to the primary; a card still offering it is denied, and a move to
+		// it waiting for the next run is dropped. A chat that fell back from it elsewhere stays where it went (only the user
+		// moves a chat off the cloud machine), now from the primary.
 		for (const [key, pref] of [...kv.list<MachinePref>({ prefix: PREF_KEY })]) {
 			if (pref.machine !== runnerId && (pref.kind === "pin" || pref.from !== runnerId)) continue;
+			if (pref.kind === "fallback" && pref.machine !== runnerId) {
+				const { pinned: _pinned, told: _told, ...rest } = pref;
+				kv.put(key, { ...rest, from: this.primaryRunner() ?? DEFAULT_RUNNER } satisfies MachinePref);
+				continue;
+			}
 			if (pref.kind === "pending") this.approvals.decide(pref.card, false);
 			const after = pref.kind === "pin" || pref.from === runnerId ? undefined : declined(pref);
 			if (after === undefined) kv.delete(key);
 			else kv.put(key, after);
 		}
 		for (const [key, move] of [...kv.list<MachineMove>({ prefix: "machine-move:" })]) if (move.to === runnerId) kv.delete(key);
-		for (const card of this.approvals.pending()) if (card.id.startsWith("machine-move:") && card.id.endsWith(`:${runnerId}`)) this.approvals.decide(card.id, false);
+		// Cards that would move a chat to it (use_machine's, off the cloud machine too), or run a call on it.
+		const moves = (id: string) => (id.startsWith("machine-move:") && id.endsWith(`:${runnerId}`)) || (/^cloud-(release|leave):/.test(id) && id.endsWith(`:to:${runnerId}`));
+		for (const card of this.approvals.pending()) if (moves(card.id) || card.runnerId === runnerId) this.approvals.decide(card.id, false);
 		this.clients.broadcastRunners();
 	}
 
@@ -4379,7 +4389,9 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const move = kv.get<MachineMove>(machineMoveKey(conversationId));
 		kv.delete(machineMoveKey(conversationId));
-		const attended = await this.attended(conversationId);
+		// The run's machine went away midway (leaveMac): it goes to the cloud machine, as machineOf said, with no card.
+		const lost = this.lostMidRun(before, run);
+		const attended = !lost && (await this.attended(conversationId));
 		const parent = await this.parentMachine(conversationId);
 		// The chat's own machine, checked: one that looks connected but is asleep would take the run and hang it, so one
 		// that doesn't answer is given up on. Any other machine the decision names is checked before it is used too.
@@ -4389,7 +4401,7 @@ export class AgentDO extends DurableObject<Env> {
 		const offline = new Set<string>();
 		const homeAlive = (await this.link(home)?.check()) === true;
 		if (!homeAlive) offline.add(home);
-		let decision = this.decide(conversationId, attended, parent, offline);
+		let decision: Decision = lost ? { machine: CLOUD_RUNNER, home: pinnedHome, why: "asleep" } : this.decide(conversationId, attended, parent, offline);
 		while (decision.machine !== CLOUD_RUNNER && decision.machine !== home && !offline.has(decision.machine)) {
 			if ((await this.link(decision.machine)?.check()) === true) break;
 			offline.add(decision.machine);
@@ -4518,16 +4530,19 @@ export class AgentDO extends DurableObject<Env> {
 	 * The pinned machine is asleep and another Personal machine is awake: the run waits on a card, "Use <machine>?", for
 	 * at most two minutes (`fallbackTiming.cardMs`). The preference says so meanwhile (pending: the card and the machine
 	 * it falls back from), so `machineOf` answers with the card's machine, and a restart mid-wait asks the same card
-	 * again. Approve: the run goes there, and the chat stays there (a fallback) until it expires or is moved. Deny, or no
-	 * answer: the cloud machine, as when no other machine is awake (else the pinned machine, whose calls fail).
+	 * again. The card is this run's, for this machine: a card another run left (a stop, or a restart it never came back
+	 * from) is denied, never taken as this one's answer. Approve: the run goes there, and the chat stays there (a fallback)
+	 * until it expires or is moved. Deny, no answer, or the machine asleep by then: the cloud machine, as when no other
+	 * machine is awake (else the pinned machine, whose calls fail). A move made meanwhile stands.
 	 */
 	private async fallbackCard(conversationId: ConversationId, run: number | undefined, decision: Decision, signal: AbortSignal | undefined): Promise<{ runnerId: string; why: string }> {
 		const kv = this.ctx.storage.kv;
 		const key = this.prefKeyOf(conversationId)!;
 		const ask = decision.ask!;
 		const stored = kv.get<MachinePref>(key);
-		const card = stored?.kind === "pending" && stored.machine === decision.machine ? stored.card : `machine-fallback:${conversationId}:${run ?? Date.now()}`;
+		const card = `machine-fallback:${conversationId}:${run ?? Date.now()}:${decision.machine}`;
 		if (stored?.kind !== "pending" || stored.card !== card) {
+			if (stored?.kind === "pending") this.approvals.decide(stored.card, false);
 			kv.put(key, { kind: "pending", machine: decision.machine, from: ask.from, ...(ask.pinned && { pinned: true as const }), card, at: Date.now() } satisfies MachinePref);
 		}
 		const to = this.machineName(decision.machine);
@@ -4540,20 +4555,38 @@ export class AgentDO extends DurableObject<Env> {
 			`If you don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat uses the cloud machine${this.cloud === undefined ? " (there is none here, so its tools fail until a machine is awake)" : ""}.`,
 		].join("\n");
 		const ctx = signal === undefined ? context : withAbortSignal(signal, context);
-		const answer = await this.approvals.ask(card, String(conversationId), `Use ${this.machineLabel(decision.machine)}?`, detail, ctx, { waitMs: routingTiming.cardMs, noPark: true });
-		const now = kv.get<MachinePref>(key);
-		const ours = now?.kind === "pending" && now.card === card;
-		// A move made while the card waited (use_machine, revoke) stands.
-		if (answer === "approved" && ours) {
-			kv.put(key, { kind: "fallback", machine: decision.machine, from: ask.from, ...(ask.pinned && { pinned: true as const }), since: Date.now(), usedAt: Date.now() } satisfies MachinePref);
-			return { runnerId: decision.machine, why: `${from} is asleep or offline, and the user approved using ${to} meanwhile; the chat stays there until moved back (use_machine) or unused for a day` };
-		}
-		if (ours) {
+		// The preference still waits on this card (nothing moved the chat meanwhile).
+		const ours = () => {
+			const now = kv.get<MachinePref>(key);
+			return now?.kind === "pending" && now.card === card ? now : undefined;
+		};
+		const ended = () => {
+			const now = ours();
+			if (now === undefined) return;
 			const after = declined(now);
 			if (after === undefined) kv.delete(key);
 			else kv.put(key, after);
+		};
+		let answer: "approved" | "denied" | "timed-out";
+		try {
+			answer = await this.approvals.ask(card, String(conversationId), `Use ${this.machineLabel(decision.machine)}?`, detail, ctx, { waitMs: routingTiming.cardMs, noPark: true });
+		} catch (error) {
+			// Stopped while it waited: the card goes, and nothing of it counts for the next run.
+			this.approvals.decide(card, false);
+			ended();
+			throw error;
 		}
-		const said = answer === "approved" ? "the chat's machine was changed while the user decided" : answer === "denied" ? `the user said no to using ${to} meanwhile` : `nobody answered within ${Math.round(routingTiming.cardMs / 60_000)} minutes whether to use ${to}`;
+		// A move made while the card waited (use_machine, revoke) stands: the run goes where the chat goes now.
+		if (ours() === undefined) return { runnerId: this.decide(conversationId, false, undefined).machine, why: `${from} is asleep or offline, and the chat's machine was changed while the user decided whether to use ${to}` };
+		// Approved, but the machine went to sleep meanwhile: as if no other machine were awake.
+		const usable = answer === "approved" && (await this.link(decision.machine)?.check()) === true;
+		if (usable && ours() !== undefined) {
+			kv.put(key, { kind: "fallback", machine: decision.machine, from: ask.from, ...(ask.pinned && { pinned: true as const }), since: Date.now(), usedAt: Date.now() } satisfies MachinePref);
+			return { runnerId: decision.machine, why: `${from} is asleep or offline, and the user approved using ${to} meanwhile; the chat stays there until moved back (use_machine) or unused for a day` };
+		}
+		ended();
+		const said =
+			answer === "approved" ? `${to} went to sleep before the user approved it` : answer === "denied" ? `the user said no to using ${to} meanwhile` : `nobody answered within ${Math.round(routingTiming.cardMs / 60_000)} minutes whether to use ${to}`;
 		const runnerId = this.cloud !== undefined && this.cloudUnavailable() === undefined ? CLOUD_RUNNER : decision.home;
 		return { runnerId, why: `${from} is asleep or offline, and ${said}` };
 	}
@@ -4620,14 +4653,17 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async machineOf(conversationId: ConversationId): Promise<string> {
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		if (pin !== undefined && pin.run === (await this.currentRun(conversationId)) && pin.rechoose !== true) {
+		const run = await this.currentRun(conversationId);
+		// Its machine went away midway: its next call goes to the cloud machine, with no card (leaveMac, choose).
+		if (this.lostMidRun(pin, run)) return CLOUD_RUNNER;
+		if (pin !== undefined && pin.run === run && pin.rechoose !== true) {
 			// A run on the cloud machine marked unavailable moves to a machine that is online (leaveCloud).
 			if (this.cloudUnavailable() !== undefined && pin.runnerId === CLOUD_RUNNER && !this.keptOnCloud(conversationId)) {
 				const to = this.decide(conversationId, false, undefined).machine;
 				if (to !== CLOUD_RUNNER && this.link(to)?.alive) return to;
 			}
 			// Its machine went away: the run's next call moves to the cloud machine (leaveMac).
-			if (pin.runnerId !== CLOUD_RUNNER && this.link(pin.runnerId)?.alive !== true && this.wouldUseCloud(conversationId)) return CLOUD_RUNNER;
+			if (pin.runnerId !== CLOUD_RUNNER && this.link(pin.runnerId)?.alive !== true && this.lostToCloud(conversationId)) return CLOUD_RUNNER;
 			return pin.runnerId;
 		}
 		return this.decide(conversationId, await this.attended(conversationId), await this.parentMachine(conversationId)).machine;
@@ -4716,6 +4752,22 @@ export class AgentDO extends DurableObject<Env> {
 		return this.decide(conversationId, false, undefined).machine === CLOUD_RUNNER;
 	}
 
+	/**
+	 * Whether a run whose machine went away midway moves to the cloud machine (leaveMac): wherever a run choosing now
+	 * would go (wouldUseCloud), a run under way never hops to another of the user's machines, so it goes to the cloud
+	 * machine while that is usable, unless it is a job that runs only on the machine it lost.
+	 */
+	private lostToCloud(conversationId: ConversationId): boolean {
+		if (this.wouldUseCloud(conversationId)) return true;
+		const job = this.jobs.ofConversation(conversationId);
+		return this.cloud !== undefined && this.cloudUnavailable() === undefined && (job === undefined || jobMachine(job.machine) === undefined);
+	}
+
+	/** This run's machine went away midway (leaveMac's `lost`) and the cloud machine is usable: its next call goes there. */
+	private lostMidRun(pin: Pin | undefined, run: number | undefined): boolean {
+		return pin?.lost === true && pin.run === run && this.cloud !== undefined && this.cloudUnavailable() === undefined;
+	}
+
 	/** The cloud machine's mark after a failed wake, if it has one (and there is a cloud machine). */
 	private cloudUnavailable(): CloudUnavailable | undefined {
 		return this.cloud === undefined ? undefined : this.ctx.storage.kv.get<CloudUnavailable>(CLOUD_UNAVAILABLE_KEY);
@@ -4760,9 +4812,10 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * A run pinned to one of the user's machines moves to the cloud machine once that machine is gone (asleep,
-	 * disconnected, or silent past a missed heartbeat and not answering a check), when the run may use it (wouldUseCloud:
-	 * mid-run, no fallback card is asked): its pin is dropped, so its next call chooses again, which starts the cloud
-	 * machine. Otherwise each of its calls would fail "offline". A job that runs only on that machine stays, and fails so.
+	 * disconnected, or silent past a missed heartbeat and not answering a check), when the run may use it (lostToCloud:
+	 * mid-run, no fallback card is asked, nor does it go to another of the user's machines): its pin says so (`lost`), so
+	 * its next call chooses again, which starts the cloud machine. Otherwise each of its calls would fail "offline". A job
+	 * that runs only on that machine stays, and fails so.
 	 * What the run left on the machine stays there; the notice says so.
 	 */
 	private async leaveMac(conversationId: ConversationId, run?: number): Promise<boolean> {
@@ -4773,10 +4826,11 @@ export class AgentDO extends DurableObject<Env> {
 		if (pin === undefined || pin.runnerId === CLOUD_RUNNER || pin.run !== current) return false;
 		// A call the user approved on the machine is under way: the run stays (its calls fail offline) until it ends.
 		if (this.holdsMachine(conversationId, current)) return false;
-		if ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true || !this.wouldUseCloud(conversationId)) return false;
+		if ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true || !this.lostToCloud(conversationId)) return false;
 		// Calls side by side may all get here: one moves the run, and says so once.
 		if (this.ctx.storage.kv.get<Pin>(key)?.runnerId !== pin.runnerId) return true;
-		this.ctx.storage.kv.delete(key);
+		// Chosen again at its next call (`choose`, which starts the machine), as a run going there midway: no card.
+		this.ctx.storage.kv.put(key, { runnerId: CLOUD_RUNNER, run: current, up: false, tried: Date.now(), rechoose: true, lost: true } satisfies Pin);
 		this.ranOn(conversationId, CLOUD_RUNNER);
 		const short = this.machineCalled(pin.runnerId);
 		const cloudHome = this.cloudHome();
@@ -4984,6 +5038,10 @@ export class AgentDO extends DurableObject<Env> {
 		if (await this.unattended(conversationId)) {
 			return { text: "This run is an agent's scheduled check, with nobody there, so it doesn't choose where the agent's work runs. Nothing changed; say in your report if the work belongs on another machine.", isError: true };
 		}
+		// What the watch brought is other people's words: it neither moves the chat nor puts a card in front of the user.
+		if (await this.watchWoken(String(conversationId))) {
+			return { text: "This run was started by a scheduled check that an integration's watch woke, so it doesn't choose where this chat's work runs, nor ask the user to. Nothing changed; say in your answer if the work belongs on another machine.", isError: true };
+		}
 		const target = this.machineNamed(asked);
 		if (target === undefined) {
 			const known = this.machines().map((t) => `"${this.machineLabel(t.runnerId)}" (${t.runnerId})`);
@@ -4998,6 +5056,15 @@ export class AgentDO extends DurableObject<Env> {
 		const started = pin !== undefined && pin.run === (await this.currentRun(conversationId)) && pin.rechoose !== true;
 		const from = started ? "From your next run" : "From your next tool call";
 		const stays = started ? " This run's stay where they are." : "";
+		// Where its work is before the move, for what stays behind there.
+		const was = this.workMachine(conversationId);
+		// The move replaces a fallback card still waiting: its run goes where the chat now goes (fallbackCard).
+		const moved = (next: MachinePref | undefined) => {
+			const now = kv.get<MachinePref>(key);
+			if (now?.kind === "pending") this.approvals.decide(now.card, false);
+			if (next === undefined) kv.delete(key);
+			else kv.put(key, next);
+		};
 		if (target === CLOUD_RUNNER) {
 			if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 			if (!this.keepsWorkspace) return { text: "The cloud machine keeps nothing between starts here, so a chat can't be kept on it.", isError: true };
@@ -5007,36 +5074,38 @@ export class AgentDO extends DurableObject<Env> {
 				return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Nothing changed. Call use_machine with "cloud" again once the machine is up.`, isError: true };
 			}
 			if (pref?.kind === "pin" && pref.machine === CLOUD_RUNNER) return { text: "This chat is already on the cloud machine, and stays there until moved." };
-			kv.put(key, { kind: "pin", machine: CLOUD_RUNNER, at: Date.now() } satisfies MachinePref);
+			moved({ kind: "pin", machine: CLOUD_RUNNER, at: Date.now() });
 			kv.put(machineMoveKey(conversationId), { to: CLOUD_RUNNER, why: 'use_machine moved it there ("cloud")' } satisfies MachineMove);
-			return { text: `${from}, this chat's tools use the cloud machine (started if needed, about a minute), and stay there until moved, whichever of the user's machines is awake.${stays} What was made on ${this.machineCalled(this.workMachine(conversationId))} outside ~/${WORKSPACE_FOLDER} is not there.` };
+			return { text: `${from}, this chat's tools use the cloud machine (started if needed, about a minute), and stay there until moved, whichever of the user's machines is awake.${stays} What was made on ${this.machineCalled(was)} outside ~/${WORKSPACE_FOLDER} is not there.` };
+		}
+		const restricted = !isPersonal(this.tokens.caps(target));
+		// A coding session works through GitHub, which a Restricted machine has no access to (off the cloud machine too).
+		if (restricted && this.conversations.isSession(conversationId)) {
+			return { text: `${this.machineLabel(target)} is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there. Nothing changed.`, isError: true };
 		}
 		// Off the cloud machine: the user's move, with the hand-off (one card, which names the machine).
 		const onCloud = started && pin.runnerId === CLOUD_RUNNER;
 		if (this.cloudTask(conversationId) !== undefined || (onCloud && this.keptOnCloud(conversationId))) return this.releaseCloud(conversationId, key, force, taskId, ctx, target, "use_machine");
 		if (force) return { text: "force is only for moving off the cloud machine after its hand-off failed. Nothing changed.", isError: true };
-		const restricted = !isPersonal(this.tokens.caps(target));
-		// A coding session works through GitHub, which a Restricted machine has no access to.
-		if (restricted && this.conversations.isSession(conversationId)) {
-			return { text: `${this.machineLabel(target)} is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there. Nothing changed.`, isError: true };
-		}
 		const asleep = this.link(target)?.alive !== true ? ` It is asleep now: until it wakes, this chat's runs go where a chat whose machine is asleep goes (another machine the user approves, else the cloud machine).` : "";
 		if (target === primary) {
 			if (pref === undefined) return { text: `This chat already uses ${this.machineName(primary)}, the primary machine.${asleep}` };
-			kv.delete(key);
+			moved(undefined);
 			kv.put(machineMoveKey(conversationId), { to: target, why: "use_machine moved it back to the primary machine" } satisfies MachineMove);
-			return { text: `${from}, this chat's tools use ${this.machineName(primary)}, the primary machine.${stays} What was made on ${this.machineCalled(this.workMachine(conversationId))} outside ~/${WORKSPACE_FOLDER} is not there.${asleep}` };
+			return { text: `${from}, this chat's tools use ${this.machineName(primary)}, the primary machine.${stays} What was made on ${this.machineCalled(was)} outside ~/${WORKSPACE_FOLDER} is not there.${asleep}` };
 		}
 		if (pref?.kind === "pin" && pref.machine === target) return { text: `This chat is already pinned to ${this.machineName(target)}.${asleep}` };
 		// Another machine than the primary: the user says so on a card, as a fallback card does.
 		const label = this.machineLabel(target);
 		const detail = [
-			`This chat's later runs will use ${label} instead of ${this.machineCalled(this.workMachine(conversationId)) === "the computer" ? "your computer" : this.machineCalled(this.workMachine(conversationId))}, until it is moved again.`,
+			`This chat's later runs will use ${label} instead of ${this.machineCalled(was) === "the computer" ? "your computer" : this.machineCalled(was)}, until it is moved again.`,
 			...(restricted ? [`${label} is Restricted: only the agent's file and shell tools run there (no GitHub, workspace sync or Artifacts).`] : []),
 			"Files, clones and processes don't move with the chat.",
 		].join("\n");
 		const id = `machine-move:${taskId}:${target}`;
-		const answer = await this.approvals.ask(id, String(conversationId), `Move this chat to ${label}?`, detail, ctx, { digest: await callDigest({ name: "use_machine", arguments: { machine: target } }) });
+		// Asked in an untrusted run, a late approval's rerun is held so too (resumeApproved).
+		const untrusted = await this.untrusted(String(conversationId));
+		const answer = await this.approvals.ask(id, String(conversationId), `Move this chat to ${label}?`, detail, ctx, { digest: await callDigest({ name: "use_machine", arguments: { machine: target } }), ...(untrusted && { untrusted: true as const }) });
 		if (answer === "denied") return { text: `The user said no: this chat stays where it is. Don't ask again unless the user asks.`, isError: true };
 		if (answer === "timed-out") {
 			const minutes = Math.round(approvalTiming.waitMs / 60_000);
@@ -5044,7 +5113,7 @@ export class AgentDO extends DurableObject<Env> {
 				? { text: `No answer from the user within ${minutes} min, so nothing moved. The request still waits in the app: if they approve it later, you'll be told to call use_machine with machine "${target}" again, which then goes through. Carry on where you are; don't ask again.`, isError: true }
 				: { text: `No answer from the user within ${minutes} min, so nothing moved. Ask again only if they still want it.`, isError: true };
 		}
-		kv.put(key, { kind: "pin", machine: target, at: Date.now() } satisfies MachinePref);
+		moved({ kind: "pin", machine: target, at: Date.now() });
 		kv.put(machineMoveKey(conversationId), { to: target, why: "the user approved moving it there" } satisfies MachineMove);
 		return { text: `Moved: ${from.toLowerCase()}, this chat's tools use ${this.machineName(target)}, until moved again.${stays}${restricted ? ` It is Restricted: only file and shell tools work there.` : ""}${asleep}` };
 	}
@@ -5138,7 +5207,8 @@ export class AgentDO extends DurableObject<Env> {
 				? { name: "use_machine", arguments: force ? { machine: target, force: true, failed: failure } : { machine: target } }
 				: { name: "stay_on_cloud", arguments: force ? { stay: false, force: true, failed: failure } : { stay: false } },
 		);
-		const answer = await this.approvals.ask(id, String(conversationId), force ? `Move this chat to ${yours}, leaving work behind?` : `Move this chat to ${yours}?`, detail, ctx, { digest });
+		const untrusted = await this.untrusted(String(conversationId));
+		const answer = await this.approvals.ask(id, String(conversationId), force ? `Move this chat to ${yours}, leaving work behind?` : `Move this chat to ${yours}?`, detail, ctx, { digest, ...(untrusted && { untrusted: true as const }) });
 		if (answer === "denied") return { text: "The user said no: this chat stays on the cloud machine. Carry on there; don't ask again unless the user asks.", isError: true };
 		if (answer === "timed-out") {
 			const minutes = Math.round(approvalTiming.waitMs / 60_000);
@@ -5963,8 +6033,8 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const run = await this.currentRun(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		// No machine chosen yet this run: choosing it starts it, as a first tool call would.
-		if (pin === undefined || pin.run !== run) await this.machineFor(conversationId, signal);
+		// No machine chosen yet this run (or its machine went away midway): choosing it starts it, as a first tool call would.
+		if (pin === undefined || pin.run !== run || pin.rechoose === true) await this.machineFor(conversationId, signal);
 		else {
 			await this.restartingCloud;
 			if (!this.link(CLOUD_RUNNER)?.alive) await this.restartCloud(conversationId, signal);
@@ -6065,7 +6135,7 @@ export class AgentDO extends DurableObject<Env> {
 		const pin = this.ctx.storage.kv.get<Pin>(key);
 		const run = await this.currentRun(conversationId);
 		if (pin === undefined || pin.run !== run) return { text: "The cloud machine is up again, and PiTerm uses it again: carry on." };
-		if (pin.runnerId !== CLOUD_RUNNER && (this.link(pin.runnerId)?.alive || !this.wouldUseCloud(conversationId))) {
+		if (pin.runnerId !== CLOUD_RUNNER && (this.link(pin.runnerId)?.alive || !this.lostToCloud(conversationId))) {
 			return { text: `The cloud machine is up again, and PiTerm uses it again from the next run that needs it; this run's tools stay on ${this.machineName(pin.runnerId)}.` };
 		}
 		// This run's tools are on it (the Mac was asleep), or go to it from the next call (they had no machine).
@@ -6124,7 +6194,7 @@ export class AgentDO extends DurableObject<Env> {
 		} else if (failed !== undefined) lines.push(`Its last start failed (${when(failed.at)}): ${failed.reason}.`);
 		const pin = kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === (await this.currentRun(conversationId)) && pin.rechoose !== true) {
-			const moving = pin.runnerId !== CLOUD_RUNNER && this.link(pin.runnerId)?.alive !== true && this.wouldUseCloud(conversationId);
+			const moving = pin.runnerId !== CLOUD_RUNNER && this.link(pin.runnerId)?.alive !== true && this.lostToCloud(conversationId);
 			lines.push(
 				pin.runnerId === CLOUD_RUNNER
 					? `This run's tools use the cloud machine${pin.restarted ? " (restarted once after a crash)" : ""}${mark !== undefined ? ", which is down" : ""}.`
