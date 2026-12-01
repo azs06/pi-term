@@ -331,7 +331,7 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 	 * Earlier rows asked of the server (the rows here had run out): the chat's first row and how many there were then.
 	 * When its page comes in above them, the next EARLIER_ROWS of it are drawn, the rest left behind the button.
 	 */
-	const reading = useRef<{ epoch: number; first: string; length: number } | undefined>(undefined);
+	const reading = useRef<{ epoch: number; first: string | null; length: number } | undefined>(undefined);
 	const [loading, setLoading] = useState(false);
 	const [, redraw] = useState(0);
 	const same = kept.current.epoch === epoch;
@@ -374,8 +374,10 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 		const el = scroller.ref.current;
 		if (from === 0) {
 			// Every row here is drawn: the rest are on the server.
-			if (!earlier || loading || all.length === 0) return;
-			reading.current = { epoch, first: all[0]!, length: all.length };
+			// No row at all is possible too: tool results whose calls the snapshot left out draw none. The entries' own
+			// cursor drives the read (store/history.ts), so it goes ahead.
+			if (!earlier || loading) return;
+			reading.current = { epoch, first: all[0] ?? null, length: all.length };
 			setLoading(true);
 			void loadEarlier().then((came) => {
 				if (!came) reading.current = undefined;

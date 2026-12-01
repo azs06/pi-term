@@ -112,6 +112,8 @@ export type ServerToClient =
 			readonly conversationId: number;
 			readonly snapshot: AgentEvent & { type: "snapshot" };
 			readonly truncated: number;
+			/** The view's head marker (viewHead), also when trimmed off: none for a chat never compacted. */
+			readonly head?: number;
 			/** Only the newest entries, sent first so the chat draws without waiting on the rest: the whole snapshot follows. */
 			readonly partial?: true;
 			readonly runners: readonly RunnerStatus[];
@@ -247,10 +249,21 @@ function lightSnapshot(snapshot: AgentEvent & { type: "snapshot" }): AgentEvent 
 	return entries.every((entry, i) => entry === snapshot.entries[i]) ? snapshot : { ...snapshot, entries };
 }
 
-/** An event batch's entries as clients get them (lightEntry). */
-function lightEvents(events: readonly AgentEvent[]): readonly AgentEvent[] {
+/** A tool result's message as clients get it: its images without their data (lightEntry); any other message as it is. */
+function lightMessage<T>(message: T): T {
+	const content = (message as { role?: unknown; content?: unknown } | null)?.content;
+	if ((message as { role?: unknown } | null)?.role !== "toolResult" || !Array.isArray(content) || !content.some(heavyImage)) return message;
+	return { ...message, content: content.map((block: unknown) => (heavyImage(block) ? { type: "image", mimeType: (block as { mimeType?: unknown }).mimeType, data: "", omitted: true } : block)) };
+}
+
+/** An event batch's entries as clients get them (lightEntry), and a tool result's message_start (it carries the result too). */
+export function lightEvents(events: readonly AgentEvent[]): readonly AgentEvent[] {
 	return events.map((event) => {
 		if (event.type === "snapshot") return lightSnapshot(event);
+		if (event.type === "message_start") {
+			const message = lightMessage(event.message);
+			return message === event.message ? event : { ...event, message };
+		}
 		if ((event.type === "message_end" || event.type === "entry_appended" || event.type === "tool_execution_end") && event.entry !== undefined) {
 			const entry = lightEntry(event.entry);
 			return entry === event.entry ? event : { ...event, entry };
@@ -272,6 +285,8 @@ export function historyPage(all: readonly Entry[], before: number, limit = HISTO
 	// A compacted chat's view starts with its head marker (a summary of what came before, its id newer than the entries
 	// after it), then the entries from its head in id order: the marker comes last, with the page that reaches the start.
 	const marker = all[0]?.head !== undefined ? all[0] : undefined;
+	// Before the marker itself is before the view's start: nothing.
+	if (marker !== undefined && (marker.id as unknown as number) === before) return { entries: [], more: false };
 	const entries = marker === undefined ? all : all.slice(1);
 	let end = entries.findIndex((entry) => (entry.id as unknown as number) >= before);
 	if (end < 0) end = entries.length;
@@ -286,6 +301,15 @@ export function historyPage(all: readonly Entry[], before: number, limit = HISTO
 	}
 	const page = entries.slice(from, end).map(lightEntry);
 	return { entries: from === 0 && marker !== undefined ? [lightEntry(marker), ...page] : page, more: from > 0 };
+}
+
+/**
+ * The compaction a snapshot's view starts from: its head marker's id, or none. Sent with every snapshot, also when the
+ * marker itself was trimmed off, so a client holding older entries read before a newer compaction knows to drop them.
+ */
+export function viewHead(snapshot: AgentEvent & { type: "snapshot" }): number | undefined {
+	const first = snapshot.entries[0];
+	return first?.head !== undefined ? (first.id as unknown as number) : undefined;
 }
 
 /** Drop the oldest entries until the snapshot fits, and report how many went. */
@@ -815,8 +839,9 @@ export class ClientHub {
 			this.onWatched(conversation.id);
 			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
 			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
+			const head = viewHead(stream.snapshot);
 			for (const part of takesParts(socket) ? snapshotParts(snapshot) : [{ snapshot, partial: false, left: 0 }]) {
-				send(socket, { type: "snapshot", conversationId, snapshot: part.snapshot, truncated: truncated + part.left, ...(part.partial ? { partial: true as const } : {}), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+				send(socket, { type: "snapshot", conversationId, snapshot: part.snapshot, truncated: truncated + part.left, ...(head === undefined ? {} : { head }), ...(part.partial ? { partial: true as const } : {}), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
@@ -835,8 +860,10 @@ export class ClientHub {
 				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
 				const restart = events.findLastIndex((event) => event.type === "snapshot");
 				if (restart >= 0) {
-					const fitted = fitSnapshot(events[restart] as AgentEvent & { type: "snapshot" });
-					send(socket, { type: "snapshot", conversationId, snapshot: fitted.snapshot, truncated: fitted.truncated, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+					const restarted = events[restart] as AgentEvent & { type: "snapshot" };
+					const fitted = fitSnapshot(restarted);
+					const head = viewHead(restarted);
+					send(socket, { type: "snapshot", conversationId, snapshot: fitted.snapshot, truncated: fitted.truncated, ...(head === undefined ? {} : { head }), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 				}
 				const rest = events.slice(restart + 1);
 				if (rest.length > 0) send(socket, { type: "events", conversationId, events: lightEvents(rest) });

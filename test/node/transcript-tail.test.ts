@@ -52,3 +52,9 @@ it("draws the newest EARLIER_ROWS of a page read from the server above the rows,
 	const regrouped = [...rows(300, 600), "g", ...rows(59, 1001)];
 	expect(landedAnchor(regrouped, { first: "r1000", length: 60 })).toBe(regrouped[300 - EARLIER_ROWS]);
 });
+
+it("draws a page that came when no row was drawn at all (tool results whose calls were left out)", () => {
+	const ids = rows(200, 600);
+	expect(landedAnchor(ids, { first: null, length: 0 })).toBe(`r${600 + 200 - EARLIER_ROWS}`);
+	expect(landedAnchor(rows(30, 600), { first: null, length: 0 })).toBeNull();
+});

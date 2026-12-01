@@ -1,5 +1,7 @@
+import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import { HISTORY_PAGE_BYTES, historyPage, lightEntry } from "../src/clients.ts";
+import worker, { type Env } from "../src/index.ts";
+import { HISTORY_PAGE_BYTES, historyPage, lightEntry, lightEvents, viewHead } from "../src/clients.ts";
 
 type Entry = Parameters<typeof lightEntry>[0];
 const screenshot = "A".repeat(300_000);
@@ -66,4 +68,44 @@ it("pages a compacted chat's view: its head marker leads, newer by id, and comes
 	while (page.more) page = historyPage(view, page.entries[0]!.id as unknown as number, 64 * 1024);
 	expect(page.entries[0]!.id).toBe(900);
 	expect(page.entries[1]!.id).toBe(100);
+});
+
+it("strips a tool result's images from its message_start too, not only from its entry", () => {
+	const message = { role: "toolResult", toolCallId: "t", toolName: "view_image", content: [{ type: "text", text: "shot.png:" }, { type: "image", data: screenshot, mimeType: "image/png" }], isError: false, timestamp: 1 };
+	const assistant = { role: "assistant", content: [{ type: "text", text: "hi" }] };
+	const events = [
+		{ type: "message_start", message },
+		{ type: "message_end", entry: toolResult(9) },
+		{ type: "message_start", message: assistant },
+	] as unknown as Parameters<typeof lightEvents>[0];
+	const light = lightEvents(events);
+	expect(JSON.stringify(light).length).toBeLessThan(2000);
+	expect((light[0] as unknown as { message: { content: unknown[] } }).message.content[1]).toEqual({ type: "image", mimeType: "image/png", data: "", omitted: true });
+	// Nothing to take: the same event.
+	expect(light[2]).toBe(events[2]);
+});
+
+it("pages nothing before a compacted view's head marker itself, and says which compaction a view starts from", () => {
+	const plain = (id: number) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: "x" }] }) as unknown as Entry;
+	const marker = { id: 12, conversationId: 9, kind: "pi.compaction", head: 9, data: {} } as unknown as Entry;
+	const view = [marker, plain(9), plain(10), plain(11), plain(13)];
+	expect(historyPage(view, 12)).toEqual({ entries: [], more: false });
+	expect(historyPage(view, 13).entries.map((e) => e.id)).toEqual([12, 9, 10, 11]);
+	expect(viewHead({ type: "snapshot", entries: view } as never)).toBe(12);
+	expect(viewHead({ type: "snapshot", entries: [plain(1)] } as never)).toBeUndefined();
+});
+
+it("serves a chat's history only to a signed-in client, through the Worker", async () => {
+	const testEnv = { ...env, PI_TERM_TOKEN: "client-only" } as Env;
+	const ask = (headers: Record<string, string>) => worker.fetch(new Request("https://agent/conversations/1/entries?before=5&agent=history-gate", { headers }), testEnv);
+	const refused = await ask({});
+	expect(refused.status).toBeGreaterThanOrEqual(400);
+	expect(refused.status).not.toBe(404);
+	expect((await ask({ authorization: "Bearer wrong" })).status).toBeGreaterThanOrEqual(400);
+	const allowed = await ask({ authorization: "Bearer client-only" });
+	expect(allowed.status).toBe(200);
+	expect(await allowed.json()).toEqual({ entries: [], more: false });
+	// A chat no client may open (none such, or deleted) is refused as the socket's open is.
+	const unknown = await worker.fetch(new Request("https://agent/conversations/424242/entries?before=5&agent=history-gate", { headers: { authorization: "Bearer client-only" } }), testEnv);
+	expect(unknown.status).toBe(404);
 });

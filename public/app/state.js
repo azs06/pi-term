@@ -26,6 +26,7 @@
  *   summaries: Summary[],
  *   earlier?: boolean,
  *   historyFrom?: number,
+ *   headId?: number,
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
@@ -55,10 +56,29 @@ export const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "�
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
+/**
+ * Entries in the order a chat shows them: by id, but a compaction's head marker (it summarizes what came before its head,
+ * though its id is newer than the entries after it) first, as the server's view has it.
+ * @param {Entry} a
+ * @param {Entry} b
+ */
+function byPlace(a, b) {
+	return Number(b.head !== undefined) - Number(a.head !== undefined) || a.id - b.id;
+}
+
+/**
+ * The cursor history is read back from (GET /conversations/<id>/entries?before=): the chat's oldest entry here that is
+ * not a head marker.
+ * @param {Entry[]} entries
+ */
+export function historyCursor(entries) {
+	return entries.find((e) => e.head === undefined)?.id;
+}
+
 function appendEntry(state, entry) {
 	if (!entry || state.entries.some((e) => e.id === entry.id)) return;
 	state.entries.push(entry);
-	state.entries.sort((a, b) => a.id - b.id);
+	state.entries.sort(byPlace);
 	if (entry.kind === "pt.reaction") dropArrived(state);
 }
 
@@ -202,9 +222,13 @@ function applyChange(message, change) {
  * @param {State} state
  * @param {number} conversationId
  * @param {{ entries: Entry[], more: boolean }} page
+ * @param {number} [before] the cursor it was asked from (historyCursor): a page that no longer joins is dropped
  */
-export function readEarlier(state, conversationId, page) {
+export function readEarlier(state, conversationId, page, before) {
 	if (state.focusId !== conversationId) return state;
+	// Asked before an entry that is no longer the oldest here (a snapshot came meanwhile, after a reconnect): it would no
+	// longer join, and could leave a gap behind it that nothing reads back. Dropped; the button asks again from here.
+	if (before !== undefined && historyCursor(state.entries) !== before) return state;
 	const first = state.entries[0]?.id ?? Infinity;
 	// Entries before the oldest here; a compacted chat's head marker, which leads the chat though its id is newer, once.
 	const older = page.entries.filter((e) => (e.id < first || e.head !== undefined) && !state.entries.some((held) => held.id === e.id));
@@ -230,12 +254,15 @@ export function reduce(state, message) {
 		const first = s.entries[0]?.id;
 		// A compacted chat's head marker (state.js readEarlier) is older in place though newer by id.
 		// Only when what is held joins onto the snapshot (holds its first entry): else they would show with a gap between.
-		const joins = first !== undefined && state.entries.some((e) => e.conversationId === message.conversationId && e.id === first);
+		// And only from the same compaction: one since moved the chat's start (its head), and what is held before it is gone.
+		const sameHead = (message.head ?? null) === (state.headId ?? null);
+		const joins = sameHead && first !== undefined && state.entries.some((e) => e.conversationId === message.conversationId && e.id === first);
 		const older = message.truncated > 0 && joins ? state.entries.filter((e) => e.conversationId === message.conversationId && (e.id < first || e.head !== undefined) && !s.entries.some((n) => n.id === e.id)) : [];
 		next.entries = [...older, ...s.entries];
 		// Whether the server holds entries before the oldest here (the snapshot left them out, and none read reach the start).
 		next.earlier = message.truncated > 0 && !(older.length > 0 && state.historyFrom === message.conversationId);
 		next.historyFrom = older.length > 0 ? state.historyFrom : undefined;
+		next.headId = message.head;
 		next.live = s.generation?.message ? clone(s.generation.message) : null;
 		for (const slot of s.tools ?? []) {
 			if (slot.status !== "done") next.tools.set(slot.callId, { callId: slot.callId, name: slot.name, output: slot.output ?? "", status: slot.status });
