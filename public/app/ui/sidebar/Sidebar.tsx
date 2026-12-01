@@ -25,7 +25,7 @@ type RailTip = { label: string; sub?: string; top: number };
 
 /**
  * The backdrop and the sidebar (#sidebar): Views (horizontal pill switcher, vertical icons in the rail), Agents (Main's
- * row, its threads and dedicated agents), Background runs, Projects, and a pinned footer with Devices + Settings.
+ * row, its threads and dedicated agents), Background runs, Projects, and a pinned footer with Machines (Devices.tsx) + Settings.
  * On a wide screen, collapsing shrinks it to a 56px icon rail; on a phone it slides away as a drawer.
  */
 export function Sidebar() {

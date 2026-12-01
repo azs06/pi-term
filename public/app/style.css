@@ -9173,6 +9173,41 @@ a.side-row > * {
 	flex: none;
 	color: var(--muted);
 }
+/* A row whose action can't be taken now (a device's test with its alerts off): no hover, as a row that does nothing. */
+.setting-link:disabled:hover {
+	background: transparent;
+}
+/* A row that takes something away (Remove a device): its words in red, as a destructive button's. */
+.setting-link.setting-danger {
+	color: var(--danger);
+}
+/* Settings → Devices: each device's kind, green while it is in use; its name on one line (a user agent's label can run
+   long), and when it was seen. */
+.device-row .device-kind {
+	color: var(--text);
+}
+.device-row[data-viewing="true"] .device-kind {
+	color: var(--live);
+}
+.device-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.device-list + .device-note {
+	padding-top: 8px;
+}
+/* A device's sheet sits inside Settings, whose forms run flush with their card's edge: its rename form is a card of its
+   own, so it keeps the card's padding (over the rule for those, later in this file). On a phone, the page's 16px
+   gutter, as Add project's. */
+.settings .device-sheet form.connector-form {
+	padding: 14px var(--card-pad-x);
+}
+@media (max-width: 719px) {
+	.device-sheet > .modal-body {
+		margin-inline: 8px;
+	}
+}
 /* Deployment (Settings, General): a build's state, a dot before its word; the live row's check-again button. */
 .deploy-state {
 	display: inline-flex;

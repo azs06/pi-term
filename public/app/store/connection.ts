@@ -1,10 +1,13 @@
 /*
  * The socket to the agent (/client) and the steps each frame takes before and after the reducer. The socket, its
  * backoff and its timers stay here, never in the store; `session.connected` and `session.unsent` are what the UI sees.
+ * It connects as this device (store/device.ts), and tells the agent whether the page is on screen (`presence`), which
+ * decides where notifications go.
  */
 import { checkForUpdate } from "../lib/version.ts";
 import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, resetConversation, settleEnd, urlFocus } from "../state.js";
 import { app, patch } from "./app.ts";
+import { deviceId, deviceKind, onScreen } from "./device.ts";
 import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened, recallEnds, releaseHeld, returnHeld, settledEnd, swapDraft } from "./chat.ts";
 import { commit, current, receive } from "./conversation.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
@@ -17,6 +20,13 @@ import { keepUnsent, pruneDrafts } from "./unsent.ts";
 let socket: WebSocket | undefined;
 let connected = false;
 let backoff = 500;
+
+/** The close code for a socket of a device removed in Settings (DEVICE_REMOVED_CLOSE in src/clients.ts). */
+const DEVICE_REMOVED = 4010;
+/** Closed as removed from another device: no socket until this page is in use again (backInUse, send). */
+let removed = false;
+/** The visibility last sent on this socket, so focus and visibilitychange firing together send it once. */
+let sentPresence: boolean | undefined;
 
 /** Whether the socket is open now (imperative code; components read session.connected). */
 export function isConnected(): boolean {
@@ -135,11 +145,17 @@ function connect(): void {
 	if (halted) return;
 	// One socket at a time: one still opening or open is the one (start runs again on a reconnect's recheck).
 	if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
+	// Back in use after being removed: connecting lists this device again (it was never signed out).
+	if (removed) {
+		removed = false;
+		patch("session", { removed: false });
+	}
 	// The chat shown, so the server streams it from the start (docs/threads.md §4.1), not the main chat first.
 	const inUrl = urlFocus(current().focusId);
 	// `parts`: a large snapshot may come in two frames, its newest entries first (src/clients.ts snapshotParts).
 	const focus = inUrl > MAIN_CONVERSATION ? `&c=${inUrl}` : "";
-	const url = `${location.origin.replace(/^http/, "ws")}/client?parts=1${focus}`;
+	const device = `&device=${encodeURIComponent(deviceId)}&kind=${deviceKind()}`;
+	const url = `${location.origin.replace(/^http/, "ws")}/client?parts=1${focus}${device}`;
 	const bearer = token();
 	let ws: WebSocket;
 	try {
@@ -157,6 +173,9 @@ function connect(): void {
 		if (socket !== ws) return ws.close();
 		connected = true;
 		backoff = 500;
+		// The server takes a new socket as on screen: it is told at once if it isn't.
+		sentPresence = undefined;
+		sendPresence();
 		// A chat picked while offline is in the URL above; one picked during the handshake (after the URL was built), or a
 		// new chat asked for and not yet made, is asked for again.
 		if (resendOnOpen(protocol.pendingOpen, inUrl, { sentAt: protocol.pendingOpenAt })) ws.send(JSON.stringify(protocol.pendingOpen));
@@ -176,9 +195,10 @@ function connect(): void {
 		if (opens++ > 0) void checkForUpdate(true);
 	});
 	ws.addEventListener("message", (event) => {
-		if (socket === ws) onFrame(JSON.parse(event.data as string) as Frame);
+		// The answer to a keepalive, sent by the platform without waking the agent.
+		if (socket === ws && event.data !== "pong") onFrame(JSON.parse(event.data as string) as Frame);
 	});
-	ws.addEventListener("close", () => {
+	ws.addEventListener("close", (event) => {
 		// A socket closed after another took its place (one closed on a refused token, then a new token entered): the
 		// newer one's state is not this one's to change.
 		if (socket !== ws) return;
@@ -186,6 +206,13 @@ function connect(): void {
 		connected = false;
 		keepCutOff();
 		patch("session", { connected: false });
+		// Removed in Settings on another device: off until the user is back on this one (it comes on screen, or they tap,
+		// type or send), or an open tab would put itself back on the list at once.
+		if (event.code === DEVICE_REMOVED) {
+			removed = true;
+			patch("session", { removed: true });
+			return;
+		}
 		// Repeated failures to get in at all may mean the credential was refused; recheck it before retrying.
 		// A refused token waits for another (submitToken starts again).
 		if (halted) return;
@@ -285,6 +312,8 @@ const TARGETED = new Set(["submit", "abort", "react", "configure"]);
  * undefined when it waits for a new chat to be made.
  */
 export function send(message: Outgoing): Outgoing | undefined {
+	// Sent from a removed page: connect again, which sends the outbox once open.
+	if (removed) connect();
 	const focusId = current().focusId;
 	// A new chat not made yet has no id to name: what is sent to it waits for its `opened`.
 	if (TARGETED.has(message.type) && message.conversationId === undefined && focusId === PENDING_CHAT) {
@@ -307,9 +336,30 @@ function refreshStatus(): void {
 	if (document.visibilityState === "visible") sendRaw({ type: "status" });
 }
 
+/** Tell the agent whether this device is being looked at (src/clients.ts presence), when that changed. */
+function sendPresence(visible = onScreen()): void {
+	if (!connected || visible === sentPresence) return;
+	sentPresence = visible;
+	sendRaw({ type: "presence", visible });
+}
+
+/** The page came on screen, or the user tapped or typed: a removed page connects again, any other says it is seen. */
+function backInUse(): void {
+	if (removed && onScreen()) connect();
+	else sendPresence();
+}
+
 /** The timers and listeners the connection keeps for the page's life (main.tsx, once). */
 export function installConnection(): void {
 	setInterval(refreshStatus, 30000);
 	document.addEventListener("visibilitychange", refreshStatus);
 	document.addEventListener("visibilitychange", refreshSideLists);
+	document.addEventListener("visibilitychange", backInUse);
+	addEventListener("focus", backInUse);
+	// A focused window removed from elsewhere gets no focus event when the user comes back to it; a tap or a key does.
+	addEventListener("pointerdown", backInUse, { passive: true });
+	addEventListener("keydown", backInUse);
+	addEventListener("blur", () => sendPresence());
+	// A page going away (closed, or frozen in the background on a phone) may get no visibilitychange first.
+	addEventListener("pagehide", () => sendPresence(false));
 }

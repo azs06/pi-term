@@ -44,7 +44,7 @@ export function SidebarToggle() {
 			aria-controls="sidebar"
 			aria-expanded={open}
 			aria-label="Menu"
-			title="Today, Files, Artifacts, Memory, Usage, agents, devices, projects and Settings"
+			title="Today, Files, Artifacts, Memory, Usage, agents, machines, projects and Settings"
 			ref={(el) => void (drawerEls.toggle = el)}
 			onClick={toggleSidebar}
 		>
@@ -336,10 +336,11 @@ export function PageBack() {
 export function ConnectionChip() {
 	const connected = useApp((s) => s.session.connected);
 	const unsent = useApp((s) => s.session.unsent);
+	const removed = useApp((s) => s.session.removed);
 	return (
-		<span id="connection" className="chip" role="status" hidden={connected}>
+		<span id="connection" className="chip" role="status" hidden={connected} title={removed ? "Removed from your devices in Settings on another device; connects again when you use this one" : undefined}>
 			<span className="dot" aria-hidden="true"></span>
-			<span id="connection-label">{unsent ? `Connecting · ${unsent} unsent` : "Connecting"}</span>
+			<span id="connection-label">{removed ? "Removed" : unsent ? `Connecting · ${unsent} unsent` : "Connecting"}</span>
 		</span>
 	);
 }

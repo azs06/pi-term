@@ -43,7 +43,7 @@ function DevicesMenu() {
 	const devices = useDevices();
 	return (
 		<div className="sidebar-flyout" role="presentation">
-			<div className="sidebar-flyout-head">Devices</div>
+			<div className="sidebar-flyout-head">Machines</div>
 			{devices.map((device) => (
 				<button key={device.id} type="button" className="menu-row sidebar-flyout-device" role="menuitem" onClick={closeMenu}>
 					<Icon path={DEVICE_ICONS[device.id] ?? DEVICE_ICONS.mac} />
@@ -66,9 +66,9 @@ function openDevicesMenu(at: Rect): void {
 }
 
 /**
- * #devices: docked in the sidebar footer alongside Settings. Shows one live status dot per device (Mac, Cloud, etc.)
- * and opens a live-subscribed popover with every device's full state on click, so multiple devices stay readable in
- * both the expanded sidebar and the 56px icon rail.
+ * #devices, labelled Machines (the user's own devices are Settings → Devices): docked in the sidebar footer alongside
+ * Settings. Shows one live status dot per machine (Mac, Cloud, etc.) and opens a live-subscribed popover with every
+ * machine's full state on click, so several stay readable in both the expanded sidebar and the 56px icon rail.
  */
 export const Devices = memo(function Devices() {
 	const devices = useDevices();
@@ -82,11 +82,11 @@ export const Devices = memo(function Devices() {
 			type="button"
 			id="devices"
 			className="devices-pill"
-			aria-label={`Devices: ${summary}`}
+			aria-label={`Machines: ${summary}`}
 			aria-haspopup="menu"
 			data-state={overallState}
 			title={summary}
-			data-tip={devices.length === 1 ? primary.name : "Devices"}
+			data-tip={devices.length === 1 ? primary.name : "Machines"}
 			data-tip-sub={devices.length === 1 ? primary.label : summary}
 			onClick={(event) => openDevicesMenu(event.currentTarget.getBoundingClientRect())}
 		>

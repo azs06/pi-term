@@ -51,6 +51,8 @@ export type ConvView = {
 export type SessionSlice = {
 	/** The socket is open. */
 	connected: boolean;
+	/** This device was removed in Settings on another one: off the line until it is used again (store/connection.ts). */
+	removed: boolean;
 	/** Sends not yet acknowledged (the connection chip counts them while offline). */
 	unsent: number;
 	/** The chat whose snapshot is shown (not one still loading after openChat). */
@@ -169,7 +171,7 @@ const startPrefs: PrefsSlice = { theme: "system", sidebarOpen: false, agentsOpen
 export const app = createStore<AppState>()(
 	subscribeWithSelector((): AppState => ({
 		conv: emptyView(),
-		session: { connected: false, unsent: 0, keeping: false, formerUrls: {}, pickerReset: 0, epoch: 0 },
+		session: { connected: false, removed: false, unsent: 0, keeping: false, formerUrls: {}, pickerReset: 0, epoch: 0 },
 		composer: { draft: newDraft() },
 		chats: { marks: {} },
 		prefs: startPrefs,

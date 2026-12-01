@@ -4,7 +4,7 @@
  * Connectors and Approvals, picked in the header on a wider screen (replaced, as views are) or from the Agent rows on
  * a phone (pushed, with Back in the bar), the access token a section of its own on a phone only, and a built-in
  * connector's own page under Connectors (pushed, with Back to Connectors). What it sets saves at once. Notifications
- * (pages) and Experimental (sidebar) are other regions' sections in its General.
+ * (pages) and Experimental (sidebar) are other regions' sections in its General, beside the user's Devices.
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -28,6 +28,7 @@ import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
 import { DeploySection } from "./Deploys.tsx";
+import { DevicesSection } from "./Devices.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
 import { useSettingsAt } from "./where.ts";
@@ -195,6 +196,8 @@ export function SettingsPage() {
 								<ExperimentalRow />
 							</div>
 						</section>
+						{/* Where the user talks to the agent from (src/push/devices.ts); a tap opens a device's sheet. */}
+						<DevicesSection open={ready} />
 						{/* On a phone, the Agent rows open the sections a wider screen picks in the header (PhoneSettings.dc.html). */}
 						{!twoPanes && (
 							<section className="settings-agent" data-page="general" aria-labelledby="agent-title">

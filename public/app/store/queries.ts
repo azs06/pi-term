@@ -84,6 +84,8 @@ export const qk = {
 	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */
 	deploys: ["deploys"] as const,
 	approvalGrants: ["approval-grants"] as const,
+	/** GET /devices: the browsers, Home Screen apps and pt installs the user talks to the agent from (Settings' Devices). */
+	devices: ["devices"] as const,
 	connectors: ["connectors"] as const,
 	plugins: ["plugins"] as const,
 	chatSearch: (query: string) => ["conversations", "search", query] as const,
