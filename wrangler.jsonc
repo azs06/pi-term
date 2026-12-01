@@ -33,7 +33,7 @@
 		{
 			"class_name": "Box",
 			"scheduling_policy": "durable_object",
-			"images": { "runner": { "image": "registry.cloudflare.com/7eb1725719fe2a0929ed794b456cb480/pi-term-box-runner@sha256:dee61b2b4946cc709b5726e8c0993856f0fb194af57b6a20db2f3245726e48a1" } }
+			"images": { "runner": { "image": "registry.cloudflare.com/7eb1725719fe2a0929ed794b456cb480/pi-term-box-runner@sha256:33edcdb175eca428f37b9250349649b8dc238479a4e0c91544fb373aefd3d2d3" } }
 		}
 	],
 	"vars": {
