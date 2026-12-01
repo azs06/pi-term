@@ -268,7 +268,11 @@ export const HISTORY_PAGE_BYTES = 256 * 1024;
  * a snapshot has them, oldest first. A snapshot past MAX_SNAPSHOT_BYTES leaves its oldest entries out; the app reads
  * them from here as the reader goes back.
  */
-export function historyPage(entries: readonly Entry[], before: number, limit = HISTORY_PAGE_BYTES): { entries: Entry[]; more: boolean } {
+export function historyPage(all: readonly Entry[], before: number, limit = HISTORY_PAGE_BYTES): { entries: Entry[]; more: boolean } {
+	// A compacted chat's view starts with its head marker (a summary of what came before, its id newer than the entries
+	// after it), then the entries from its head in id order: the marker comes last, with the page that reaches the start.
+	const marker = all[0]?.head !== undefined ? all[0] : undefined;
+	const entries = marker === undefined ? all : all.slice(1);
 	let end = entries.findIndex((entry) => (entry.id as unknown as number) >= before);
 	if (end < 0) end = entries.length;
 	let from = end;
@@ -280,7 +284,8 @@ export function historyPage(entries: readonly Entry[], before: number, limit = H
 		size += length;
 		from--;
 	}
-	return { entries: entries.slice(from, end).map(lightEntry), more: from > 0 };
+	const page = entries.slice(from, end).map(lightEntry);
+	return { entries: from === 0 && marker !== undefined ? [lightEntry(marker), ...page] : page, more: from > 0 };
 }
 
 /** Drop the oldest entries until the snapshot fits, and report how many went. */

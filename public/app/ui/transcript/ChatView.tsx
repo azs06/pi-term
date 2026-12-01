@@ -15,7 +15,7 @@ import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
 import { cardRuns, reportMask, RUN_MIN } from "./cards.ts";
 import { Row } from "./Rows.tsx";
-import { EARLIER_ROWS, tailOf } from "./tail.ts";
+import { EARLIER_ROWS, landedAnchor, tailOf } from "./tail.ts";
 
 /**
  * #scroller: the chat's transcript (#log) and its empty state. Hidden off the chat. Each row is its own memo'd
@@ -342,13 +342,7 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 	const landed = same && asking !== undefined && asking.epoch === epoch && all.length > 0 && all[0] !== asking.first;
 	const expanded = landed || (same && kept.current.expanded);
 	let base = !same || (settling && !expanded) ? undefined : kept.current.anchor;
-	if (landed) {
-		// Rows the page added: up to the row that was first (grouping may give that row another id: then by the count).
-		const at = all.indexOf(asking.first);
-		const added = at >= 0 ? at : Math.max(0, all.length - asking.length);
-		const to = Math.max(0, added - EARLIER_ROWS);
-		base = to === 0 ? null : (all[to] ?? null);
-	}
+	if (landed) base = landedAnchor(all, asking);
 	// Nothing to decide on before its rows come (the snapshot).
 	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, base);
 	const ids = useMemo(() => (from === 0 ? all : all.slice(from)), [all, from]);

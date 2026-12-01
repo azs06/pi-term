@@ -3,7 +3,7 @@
 
 /**
  * @typedef {{ type: string, text?: string, thinking?: string, id?: string, name?: string, arguments?: any }} Block
- * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number }} Entry
+ * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number, head?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
  * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[] }} Runner
  * @typedef {{
@@ -206,7 +206,8 @@ function applyChange(message, change) {
 export function readEarlier(state, conversationId, page) {
 	if (state.focusId !== conversationId) return state;
 	const first = state.entries[0]?.id ?? Infinity;
-	const older = page.entries.filter((e) => e.id < first);
+	// Entries before the oldest here; a compacted chat's head marker, which leads the chat though its id is newer, once.
+	const older = page.entries.filter((e) => (e.id < first || e.head !== undefined) && !state.entries.some((held) => held.id === e.id));
 	state.entries = [...older, ...state.entries];
 	state.earlier = page.more;
 	if (!page.more) state.historyFrom = conversationId;
@@ -227,7 +228,8 @@ export function reduce(state, message) {
 		const next = emptyState();
 		// Older entries read since (readEarlier) stay: the snapshot, sent again on every reconnect, has only its newest.
 		const first = s.entries[0]?.id;
-		const older = message.truncated > 0 && first !== undefined ? state.entries.filter((e) => e.conversationId === message.conversationId && e.id < first) : [];
+		// A compacted chat's head marker (state.js readEarlier) is older in place though newer by id.
+		const older = message.truncated > 0 && first !== undefined ? state.entries.filter((e) => e.conversationId === message.conversationId && (e.id < first || e.head !== undefined) && !s.entries.some((n) => n.id === e.id)) : [];
 		next.entries = [...older, ...s.entries];
 		// Whether the server holds entries before the oldest here (the snapshot left them out, and none read reach the start).
 		next.earlier = message.truncated > 0 && !(older.length > 0 && state.historyFrom === message.conversationId);

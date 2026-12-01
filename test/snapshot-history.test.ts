@@ -52,3 +52,18 @@ it("pages light entries, so screenshots don't crowd out the history", () => {
 	// Before the first: nothing.
 	expect(historyPage(entries, 1)).toEqual({ entries: [], more: false });
 });
+
+it("pages a compacted chat's view: its head marker leads, newer by id, and comes with the page that reaches the start", () => {
+	const plain = (id: number) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: "z".repeat(300) }] }) as unknown as Entry;
+	const marker = { id: 900, conversationId: 9, kind: "pi.compaction", head: 100, data: { summary: "before" } } as unknown as Entry;
+	const view = [marker, ...Array.from({ length: 2000 }, (_, i) => plain(100 + i))];
+	const first = historyPage(view, 1500, 64 * 1024);
+	expect(first.entries.length).toBeGreaterThan(0);
+	expect(first.entries.at(-1)!.id).toBe(1499);
+	expect(first.more).toBe(true);
+	expect(first.entries.some((e) => e.id === 900)).toBe(false);
+	let page = first;
+	while (page.more) page = historyPage(view, page.entries[0]!.id as unknown as number, 64 * 1024);
+	expect(page.entries[0]!.id).toBe(900);
+	expect(page.entries[1]!.id).toBe(100);
+});

@@ -209,3 +209,17 @@ it("keeps older entries read since across a snapshot of the same chat, and says 
 	reduce(other, frame([60], 59, 7));
 	expect(other.entries.map((e: { id: number }) => e.id)).toEqual([60]);
 });
+
+it("keeps a compacted chat's head marker in front of the history read, across a reconnect", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number, head?: number) => ({ id, conversationId: 1, kind: head === undefined ? "pi.user" : "pi.compaction", ...(head === undefined ? {} : { head }), model: [] });
+	const frame = (ids: number[]) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map((id) => entry(id)), agent: {} }, truncated: 10 });
+	const state = reduce(emptyState(), frame([50, 51]));
+	readEarlier(state, 1, { entries: [entry(900, 40), entry(40), entry(45)], more: false });
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([900, 40, 45, 50, 51]);
+	expect(state.earlier).toBe(false);
+	reduce(state, frame([50, 51, 52]));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([900, 40, 45, 50, 51, 52]);
+	expect(state.earlier).toBe(false);
+});
