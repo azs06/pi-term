@@ -28,16 +28,18 @@ const input = { tag: "the composer's textarea" };
 const page = { activeElement: null as unknown, visibilityState: "visible", addEventListener() {}, hasFocus: () => true };
 vi.stubGlobal("document", page);
 vi.stubGlobal("addEventListener", () => {});
-vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+// This device's storage (store/unsent.ts keeps the drafts there, with how they stand with the server's).
+const items = new Map<string, string>();
+vi.stubGlobal("localStorage", { get length() { return items.size; }, key: (i: number) => [...items.keys()][i] ?? null, getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) });
 
 const { app, newDraft, patch } = await import("../../public/app/store/app.ts");
-const { setDraftText, swapDraft } = await import("../../public/app/store/chat.ts");
+const { carryDraft, setDraftText, swapDraft } = await import("../../public/app/store/chat.ts");
 const { commit, current, resetBridge } = await import("../../public/app/store/conversation.ts");
 const drafts = await import("../../public/app/store/drafts.ts");
 const { PENDING_CHAT, protocol } = await import("../../public/app/store/protocol.ts");
 const { composerInput } = await import("../../public/app/lib/focus.ts");
 const { submit } = await import("../../public/app/ui/composer/compose.ts");
-const { draftRecord, readOutbox } = await import("../../public/app/store/unsent.ts");
+const { DRAFT_PREFIX, draftRecord, keepUnsent, keptElsewhere, readOutbox, restoreUnsent } = await import("../../public/app/store/unsent.ts");
 wire.focus = () => current().focusId;
 wire.outbox = protocol.outbox;
 const { ACTIVE_MS, decide, draftBody, draftFrame, draftsCutOff, dropOffer, installDrafts, offerLabel, offerPreview, resetDrafts, SYNC_DELAY_MS, syncDrafts, takeOffer } = drafts;
@@ -78,7 +80,21 @@ beforeEach(() => {
 	wire.connected = true;
 	away();
 	patch("composer", { draft: newDraft(), offer: undefined });
+	// What an earlier test kept on the device goes.
+	items.clear();
+	keptElsewhere(null, null);
 });
+
+/** Chat `id`'s draft as kept on this device. */
+const keptDraft = (id = 1) => JSON.parse(items.get(`${DRAFT_PREFIX}${id}`) ?? "null") as Record<string, unknown> | null;
+/** The page reloaded: nothing of the last but what it kept on the device. */
+const reload = () => {
+	resetDrafts();
+	protocol.drafts.clear();
+	protocol.outbox.clear();
+	patch("composer", { draft: newDraft(), offer: undefined });
+	restoreUnsent();
+};
 
 describe("the rules", () => {
 	it("compares a draft by its words, tags and files, never its photos; blank is nothing", () => {
@@ -107,9 +123,12 @@ describe("the rules", () => {
 		expect(decide({ ...base, active: true })).toBe("keep");
 		expect(decide({ ...base, active: true, sent: true })).toBe("take");
 		expect(decide({ ...base, dirty: true, sent: true })).toBe("keep");
-		// The server has none, and this page never heard otherwise: this page's goes up.
-		expect(decide({ ...base, known: undefined })).toBe("push");
-		expect(decide({ ...base, known: undefined, dirty: true })).toBe("keep");
+		// The server never had one, and this page never heard otherwise: this page's goes up.
+		expect(decide({ ...base, known: undefined, fresh: true })).toBe("push");
+		expect(decide({ ...base, known: undefined, dirty: true, fresh: true })).toBe("keep");
+		// It had one, emptied or sent, that this page never heard of: this page's stays here, and doesn't go back up.
+		expect(decide({ ...base, known: undefined })).toBe("keep");
+		expect(decide({ ...base, known: undefined, sent: true })).toBe("keep");
 	});
 
 	it("names the device a draft came from, this one's other tab, or none", () => {
@@ -205,7 +224,8 @@ describe("sending", () => {
 		type("send me now");
 		submit(false);
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		expect([...protocol.outbox.values()][0]).toMatchObject({ type: "submit", text: "send me now", clearsDraft: true });
+		// Saying which version of the draft it used up: the server empties none written on another device after it.
+		expect([...protocol.outbox.values()][0]).toMatchObject({ type: "submit", text: "send me now", clearsDraft: 5 });
 		expect(draftsSent().map((d) => d.text)).toEqual(["send me"]);
 		// The server empties it everywhere and says so: this page's empty box is that.
 		frame({ at: 6, draft: null, sent: true, mine: true });
@@ -244,7 +264,7 @@ describe("hearing another device's draft", () => {
 		type("mine, more");
 		phone("theirs", 6);
 		expect(composer().draft.text).toBe("mine, more");
-		expect(composer().offer).toEqual({ at: 6, label: "Newer draft from iPhone · Safari", preview: "theirs" });
+		expect(composer().offer).toEqual({ conversationId: 1, at: 6, label: "Newer draft from iPhone · Safari", preview: "theirs" });
 		// Typing on writes this page's over theirs on the server: the chip stays, to take theirs back.
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
 		answer(7);
@@ -295,6 +315,81 @@ describe("hearing another device's draft", () => {
 		expect(composer().draft.text).toBe("the phone's, newest");
 	});
 
+	it("keeps a draft this page never heard of when the server's was sent, and puts it up only where the server never had one", () => {
+		patch("composer", { draft: { ...newDraft(), text: "already sent from the phone" } });
+		frame({ at: 6, draft: null, sent: true });
+		syncDrafts();
+		expect(draftsSent()).toEqual([]);
+		expect(composer().draft.text).toBe("already sent from the phone");
+	});
+
+	it("puts what is typed back on the server when the chip is dismissed, for every device", async () => {
+		type("mine");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		phone("theirs", 6);
+		expect(composer().offer?.at).toBe(6);
+		dropOffer();
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent().map((d) => d.text)).toEqual(["mine", "mine"]);
+	});
+
+	it("puts a draft taken from the chip back on the server when this page's write is on its way", async () => {
+		type("mine");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		phone("theirs", 6);
+		type("mine, more");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "mine, more" });
+		takeOffer();
+		answer(7);
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "theirs" });
+	});
+
+	it("shows the chat on screen's offer, though another chat's was written in the same millisecond", () => {
+		type("mine");
+		phone("theirs, for Main", 6);
+		expect(composer().offer?.preview).toBe("theirs, for Main");
+		swapDraft(7);
+		commit((s) => {
+			s.focusId = 7;
+			s.focus = { kind: "thread", title: "" };
+		});
+		type("mine, in the thread");
+		frame({ conversationId: 7, at: 6, draft: { text: "theirs, for the thread", device: "phone-0001", from: "iPhone · Safari" } });
+		expect(composer().offer).toMatchObject({ conversationId: 7, preview: "theirs, for the thread" });
+	});
+
+	it("fills a box emptied by a send, its input still focused, rather than offering", async () => {
+		type("send me");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		submit(false);
+		frame({ at: 6, draft: null, sent: true, mine: true });
+		expect(page.activeElement).toBe(input);
+		phone("next, from the phone", 7);
+		expect(composer().draft.text).toBe("next, from the phone");
+		expect(composer().offer).toBeUndefined();
+	});
+
+	it("hands on what a thread gone brought to the chat shown instead", () => {
+		commit((s) => {
+			s.focusId = 7;
+			s.focus = { kind: "thread", title: "" };
+		});
+		type("for the thread gone");
+		// The `opened` for Main: the draft is carried before the focus moves.
+		carryDraft(1);
+		commit((s) => {
+			s.focusId = 1;
+			s.focus = { kind: "main", title: "" };
+		});
+		syncDrafts();
+		expect(draftsSent()).toContainEqual({ conversationId: 1, text: "for the thread gone" });
+	});
+
 	it("empties a draft unchanged here when a message was sent from another device, and keeps one changed since", () => {
 		phone("shared", 5);
 		// Focused, though not typed in lately.
@@ -310,11 +405,81 @@ describe("hearing another device's draft", () => {
 });
 
 describe("on this device", () => {
-	it("keeps when the server's version a draft matched was written, and replays a message without emptying the draft again", () => {
-		expect(draftRecord({ text: "hi", photos: [], attachments: [] }, "thread", 5)).toEqual({ text: "hi", kind: "thread", synced: 5 });
+	it("keeps when the server's version a draft matched was written, and replays a message saying which draft it used up", () => {
+		expect(draftRecord({ text: "hi", photos: [], attachments: [] }, "thread", { synced: 5 })).toEqual({ text: "hi", kind: "thread", synced: 5 });
 		expect(draftRecord({ text: "hi", photos: [], attachments: [] }, "thread")).toEqual({ text: "hi", kind: "thread" });
-		const items = new Map<string, string>([["pi-term.outbox.r1", JSON.stringify({ message: { type: "submit", requestId: "r1", conversationId: 1, text: "hello", clearsDraft: true }, at: 999_000 })]]);
+		// Emptied here after the server's was heard: kept empty until the server has it.
+		expect(draftRecord({ text: "", photos: [], attachments: [] }, "thread", { synced: 5, edited: true })).toEqual({ text: "", kind: "thread", synced: 5, edited: true });
+		expect(draftRecord({ text: "", photos: [], attachments: [] }, "thread", { synced: 5 })).toBeUndefined();
+		const items = new Map<string, string>([["pi-term.outbox.r1", JSON.stringify({ message: { type: "submit", requestId: "r1", conversationId: 1, text: "hello", clearsDraft: 5 }, at: 999_000 })]]);
 		const storage = { get length() { return items.size; }, key: (i: number) => [...items.keys()][i] ?? null, getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) } as unknown as Storage;
-		expect(readOutbox(storage, 1_000_000).replay[0]?.message).toEqual({ type: "submit", requestId: "r1", conversationId: 1, text: "hello", steer: false });
+		expect(readOutbox(storage, 1_000_000).replay[0]?.message).toEqual({ type: "submit", requestId: "r1", conversationId: 1, text: "hello", steer: false, clearsDraft: 5 });
+	});
+
+	it("keeps how a draft stands with the server's as its write is answered, so after a reload one sent elsewhere empties it", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		expect(keptDraft()).toMatchObject({ text: "hello", synced: 5 });
+		expect(keptDraft()).not.toHaveProperty("edited");
+		// Reloaded (or a second tab opened); meanwhile the phone sent it.
+		reload();
+		away();
+		expect(composer().draft.text).toBe("hello");
+		frame({ at: 6, draft: null, sent: true });
+		expect(composer().draft.text).toBe("");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent()).toHaveLength(1);
+	});
+
+	it("doesn't bring back after a reload what was deleted here before the server heard", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		wire.connected = false;
+		type("");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		// The page goes (pagehide), offline.
+		keepUnsent();
+		expect(keptDraft()).toMatchObject({ text: "", synced: 5, edited: true });
+		reload();
+		wire.connected = true;
+		frame({ at: 5, draft: { text: "hello", device: "laptop-001" } });
+		expect(composer().draft.text).toBe("");
+		expect(composer().offer).toBeUndefined();
+		// The emptied draft goes up as the socket opens.
+		syncDrafts();
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "" });
+	});
+
+	it("puts a draft changed here and not yet sent up after a reload, and offers nothing as old as what it was changed from", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		wire.connected = false;
+		type("hello, offline");
+		keepUnsent();
+		reload();
+		wire.connected = true;
+		frame({ at: 5, draft: { text: "hello", device: "laptop-001" } });
+		expect(composer().draft.text).toBe("hello, offline");
+		expect(composer().offer).toBeUndefined();
+		syncDrafts();
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello, offline" });
+	});
+
+	it("doesn't bring back after a reload the words of a message sent offline, which the server still has as the draft", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		wire.connected = false;
+		submit(false);
+		keepUnsent();
+		reload();
+		expect([...protocol.outbox.values()][0]).toMatchObject({ text: "hello", clearsDraft: 5 });
+		// Read on attach before the message replayed empties it.
+		wire.connected = true;
+		frame({ at: 5, draft: { text: "hello", device: "laptop-001" } });
+		expect(composer().draft.text).toBe("");
 	});
 });

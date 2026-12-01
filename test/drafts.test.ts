@@ -218,9 +218,10 @@ describe("drafts between devices", () => {
 		await pt.until(() => pt.received.some((m) => m.type === "ack" && m.requestId === "p1"));
 		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("remind me to call");
 
-		// A draft written just before the message, then the message: the message wins, whatever its awaits.
+		// A draft written just before the message, then the message: the message wins, whatever its awaits, though the phone
+		// hadn't heard its write was kept.
 		phone.send({ type: "draft", conversationId: 1, text: "remind me to call mum" });
-		phone.send({ type: "submit", text: "remind me to call mum", requestId: "s1", conversationId: 1, clearsDraft: true });
+		phone.send({ type: "submit", text: "remind me to call mum", requestId: "s1", conversationId: 1, clearsDraft: 0 });
 		await phone.until(() => phone.received.some((m) => m.type === "ack" && m.requestId === "s1"));
 		const sent = phone.drafts().at(-1);
 		expect(sent).toMatchObject({ conversationId: 1, draft: null, sent: true, mine: true });
@@ -231,13 +232,46 @@ describe("drafts between devices", () => {
 		expect(tablet.drafts()).toEqual([{ type: "draft", conversationId: 1, at: sent?.at, draft: null, sent: true }]);
 
 		// A draft after the message is kept after it.
-		phone.send({ type: "submit", text: "and the plumber", requestId: "s2", conversationId: 1, clearsDraft: true });
+		phone.send({ type: "submit", text: "and the plumber", requestId: "s2", conversationId: 1, clearsDraft: sent?.at });
 		phone.send({ type: "draft", conversationId: 1, text: "next" });
 		await phone.until(() => phone.received.some((m) => m.type === "ack" && m.requestId === "s2"));
 		await phone.settle();
 		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("next");
 		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
 		for (const c of [laptop, phone, pt, tablet]) c.close();
+	});
+
+	it("keeps a draft written on another device after the one a message was sent from, as when it is replayed", async () => {
+		const stub = agent("drafts-replayed");
+		faux.setResponses([fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted again.")]);
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
+		laptop.send({ type: "draft", conversationId: 1, text: "call the bank" });
+		await laptop.settle();
+		const heard = laptop.drafts().at(-1)?.at ?? 0;
+		laptop.send({ type: "submit", text: "call the bank", requestId: "r1", conversationId: 1, clearsDraft: heard });
+		await laptop.until(() => laptop.received.some((m) => m.type === "ack" && m.requestId === "r1"));
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.sent).toBe(true);
+
+		// The phone writes the next draft; the laptop's socket closed before its ack, and its new one sends the message again.
+		phone.send({ type: "draft", conversationId: 1, text: "follow up" });
+		await phone.settle();
+		laptop.close();
+		const again = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		again.send({ type: "submit", text: "call the bank", requestId: "r1", conversationId: 1, clearsDraft: heard });
+		await again.until(() => again.received.some((m) => m.type === "ack" && m.requestId === "r1"));
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("follow up");
+		expect(phone.drafts().filter((d) => d.sent === true)).toHaveLength(1);
+
+		// Sent offline after the laptop last heard the draft, and only sent on reconnecting: the phone's newer draft stays too.
+		phone.send({ type: "draft", conversationId: 1, text: "follow up, then lunch" });
+		await phone.settle();
+		again.send({ type: "submit", text: "one more", requestId: "r2", conversationId: 1, clearsDraft: heard });
+		await again.until(() => again.received.some((m) => m.type === "ack" && m.requestId === "r2"));
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("follow up, then lunch");
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+		again.close();
+		phone.close();
 	});
 
 	it("keeps no draft for a temporary chat, a deleted chat, or one too long, and says so to the writer", async () => {

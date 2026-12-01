@@ -6,8 +6,9 @@
  *
  * The last write wins, but a composer the user is typing in is never overwritten: a newer draft from another device is
  * offered instead (composer.offer, the "Newer draft from <device>" chip over the input), and taking it replaces what is
- * there. A draft this page holds as the server last had it, or an empty one, is replaced quietly. A message sent from
- * another device empties the draft here too, unless it was changed here since.
+ * there; either choice, the draft taken or the one kept, is the server's after it. A draft this page holds as the server
+ * last had it, or an empty one, is replaced quietly. A message sent from another device empties the draft here too,
+ * unless it was changed here since.
  *
  * What goes is a draft's words, its tags and its uploaded files (by reference); photos stay on this device, and taking
  * a draft keeps them. New chat's draft (no chat yet) and the temporary chat's (no other device can show it) stay here.
@@ -23,7 +24,7 @@ import { current } from "./conversation.ts";
 import { deviceId } from "./device.ts";
 import { protocol } from "./protocol.ts";
 import type { Attachment, Draft, Frame, Mention } from "./types.ts";
-import { MAX_DRAFT_CHARS } from "./unsent.ts";
+import { keepUnsent, MAX_DRAFT_CHARS } from "./unsent.ts";
 
 /** Typing is sent this long after it stops; leaving the chat or the page sends at once. */
 export const SYNC_DELAY_MS = 1_000;
@@ -36,10 +37,13 @@ export type DraftFrame = { type: "draft"; conversationId: number; at: number; dr
 /** A newer draft from another device, offered for a chat (the chip). */
 export type Offer = SentDraft & { at: number };
 /** What the chip shows for the chat on screen. */
-export type ShownOffer = { at: number; label: string; preview: string };
+export type ShownOffer = { conversationId: number; at: number; label: string; preview: string };
 
-/** The server's version of a chat's draft, as far as this page knows: when it was written, and its content. */
-type Known = { at: number; body: string };
+/**
+ * The server's version of a chat's draft, as far as this page knows: when it was written, and its content (none: a
+ * draft changed here since that version came back with a reload, and what that version held wasn't kept).
+ */
+type Known = { at: number; body?: string };
 
 const known = new Map<number, Known>();
 /** Chats whose draft was changed here and not yet sent. */
@@ -71,15 +75,17 @@ export function draftBody(draft: Partial<Content> | undefined | null): string {
  * What to do with a chat's draft from the server (`incoming`, as draftBody gives it) given this page's (`local`) and
  * the server's version this page knew before (`known`, undefined for none heard): "same", nothing to do; "take",
  * replace this page's (it is empty, or unchanged since it matched the server); "offer", show the chip (this page's
- * changed since, or is being typed in); "keep", leave it; "push", send this page's (the server has none, and this page
- * never heard otherwise). `sent`: a message emptied it, which empties a draft unchanged since even while it is typed in.
+ * changed since, or is being typed in); "keep", leave it; "push", send this page's (the server never had one, `fresh`,
+ * and this page never heard otherwise). `sent`: a message emptied it, which empties a draft unchanged since even while
+ * it is typed in. One emptied or sent that this page never heard of keeps this page's here and doesn't put it back: it
+ * may be what was sent.
  */
-export function decide({ local, known: before, incoming, active, dirty, sent = false }: { local: string; known: string | undefined; incoming: string; active: boolean; dirty: boolean; sent?: boolean }): "same" | "take" | "offer" | "keep" | "push" {
+export function decide({ local, known: before, incoming, active, dirty, sent = false, fresh = false }: { local: string; known: string | undefined; incoming: string; active: boolean; dirty: boolean; sent?: boolean; fresh?: boolean }): "same" | "take" | "offer" | "keep" | "push" {
 	if (incoming === local) return "same";
 	const clean = before !== undefined && local === before && !dirty;
 	if (incoming === "") {
 		if (clean && (sent || !active)) return "take";
-		return before === undefined && !dirty ? "push" : "keep";
+		return before === undefined && !dirty && fresh ? "push" : "keep";
 	}
 	if (!dirty && !active && (local === "" || clean)) return "take";
 	return "offer";
@@ -175,11 +181,21 @@ export function syncDrafts(): void {
 	}
 }
 
+/**
+ * When chat `id`'s draft was written as this page last heard it (0: never). A message sent from it says so: the server
+ * empties no draft written after that on another device (src/clients.ts draftSent).
+ */
+export function heardAt(id: number): number {
+	return known.get(id)?.at ?? 0;
+}
+
 /** A message was sent from chat `id`'s composer: the server empties its draft (src/clients.ts draftSent), nothing to send. */
 export function draftSent(id: number): void {
 	dirty.delete(id);
 	offers.delete(id);
-	known.set(id, { at: known.get(id)?.at ?? 0, body: "" });
+	known.set(id, { at: heardAt(id), body: "" });
+	// The box the send emptied isn't being typed in.
+	lastEdit = 0;
 	publishOffer();
 }
 
@@ -196,10 +212,12 @@ export function draftFrame(frame: Frame): void {
 		deferred.delete(id);
 		if (held !== undefined && !inflight.has(id)) judge(held);
 		if (dirty.has(id)) syncSoon();
-		return;
+		// What the server has now is kept on the device with the draft (store/unsent.ts), for after a reload.
+		return keepUnsent();
 	}
 	if (inflight.has(id)) return void deferred.set(id, message);
 	judge(message);
+	keepUnsent();
 }
 
 /** A chat's draft as the server has it: taken, offered, or left (decide), and known from now on. */
@@ -209,7 +227,7 @@ function judge(message: DraftFrame): void {
 	if (before !== undefined && message.at <= before.at) return;
 	const incoming = draftBody(message.draft);
 	const local = draftBody(localDraft(id));
-	const verdict = decide({ local, known: before?.body, incoming, active: active(id), dirty: dirty.has(id), sent: message.sent === true });
+	const verdict = decide({ local, known: before?.body, incoming, active: active(id), dirty: dirty.has(id), sent: message.sent === true, fresh: message.at === 0 });
 	known.set(id, { at: message.at, body: incoming });
 	if (verdict === "offer" && message.draft) offers.set(id, { ...message.draft, at: message.at });
 	else offers.delete(id);
@@ -227,24 +245,29 @@ export function takeOffer(id: number = current().focusId): void {
 	if (offer === undefined) return;
 	offers.delete(id);
 	setLocal(id, offer);
-	// Written over by this page since it came: the server has this page's, so it goes back.
-	if (draftBody(offer) !== known.get(id)?.body) draftEdited(id);
+	// Written over by this page since it came (or being written: its answer is on its way): the server has this page's,
+	// so it goes back.
+	if (inflight.has(id) || draftBody(offer) !== known.get(id)?.body) draftEdited(id);
 	else dirty.delete(id);
 	publishOffer();
 }
 
-/** The chip's ×: what is typed stays, and the offer goes. */
+/** The chip's ×: what is typed stays, and the offer goes. What is typed is the server's again if it isn't, for every device. */
 export function dropOffer(id: number = current().focusId): void {
-	if (offers.delete(id)) publishOffer();
+	if (!offers.delete(id)) return;
+	if (draftBody(localDraft(id)) !== known.get(id)?.body) draftEdited(id);
+	publishOffer();
 }
 
 /** Show the offer for the chat on screen, or none. */
 export function publishOffer(): void {
-	const offer = offers.get(current().focusId);
+	const id = current().focusId;
+	const offer = offers.get(id);
 	const shown = app.getState().composer.offer;
 	if (offer === undefined) return void (shown !== undefined && patch("composer", { offer: undefined }));
-	if (shown?.at === offer.at) return;
-	patch("composer", { offer: { at: offer.at, label: offerLabel(offer), preview: offerPreview(offer) } });
+	// Two chats' drafts may be written in the same millisecond: the chat tells them apart.
+	if (shown?.conversationId === id && shown.at === offer.at) return;
+	patch("composer", { offer: { conversationId: id, at: offer.at, label: offerLabel(offer), preview: offerPreview(offer) } });
 }
 
 /** The socket closed: writes on their way may not have got there, so they go again on the next; what waited goes. */
@@ -254,15 +277,46 @@ export function draftsCutOff(): void {
 	deferred.clear();
 }
 
-/** The server's version of chat `id`'s draft this page knew, when its draft still matches it (store/unsent.ts keeps it). */
-export function syncedAt(id: number, draft: Content): number | undefined {
+/** How a draft kept on this device stands with the server's: see draftSync. */
+export type DraftSync = { synced?: number; edited?: true };
+
+/**
+ * How chat `id`'s draft here stands with the server's version (store/unsent.ts keeps it with the draft): `synced`, when
+ * the version this page last heard was written; `edited`, changed here since (or never heard of there), so it goes up
+ * again after a reload. None for a draft not handed on.
+ */
+export function draftSync(id: number, draft: Partial<Content>): DraftSync {
+	if (!handsOn(id)) return {};
 	const was = known.get(id);
-	return was !== undefined && !dirty.has(id) && !inflight.has(id) && was.body === draftBody(draft) ? was.at : undefined;
+	const edited = dirty.has(id) || inflight.has(id) || was?.body !== draftBody(draft);
+	return { ...(was !== undefined && { synced: was.at }), ...(edited && { edited: true as const }) };
 }
 
-/** A draft kept on this device, brought back at load, matched the server's version written at `at`. */
-export function restoreSynced(id: number, at: number, draft: Content): void {
-	if (!known.has(id)) known.set(id, { at, body: draftBody(draft) });
+/**
+ * The chats whose draft was changed here and isn't on the server yet: one emptied is kept on the device too (as
+ * empty), so a reload doesn't bring back from the server what was deleted.
+ */
+export function editedDrafts(): number[] {
+	return [...new Set([...dirty, ...inflight.keys()])];
+}
+
+/**
+ * A draft kept on this device, brought back at load (`draft`, empty for one emptied): unchanged since the server's
+ * version written at `synced`, or changed since (`edited`), when it goes up as the socket opens and nothing as old as
+ * that version replaces it or is offered.
+ */
+export function restoreSynced(id: number, { synced, edited }: DraftSync, draft: Partial<Content>): void {
+	if (known.has(id) || !(id > 0)) return;
+	if (synced !== undefined) known.set(id, edited ? { at: synced } : { at: synced, body: draftBody(draft) });
+	if (edited) dirty.add(id);
+}
+
+/**
+ * A message kept on this device, sent again after a reload, empties chat `id`'s draft as the server had it at `at`
+ * (src/clients.ts draftSent): the server's copy of what it sent isn't put back in the box meanwhile.
+ */
+export function restoreSent(id: number, at: number): void {
+	if (!known.has(id) && id > 0) known.set(id, { at, body: "" });
 }
 
 /**
@@ -282,6 +336,8 @@ export function installDrafts(): void {
 	app.subscribe(
 		(s) => s.conv.focusId,
 		() => {
+			// The next chat's box isn't being typed in yet.
+			lastEdit = 0;
 			syncDrafts();
 			publishOffer();
 		},

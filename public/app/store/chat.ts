@@ -126,6 +126,8 @@ export function carryDraft(id: number): void {
 		attachments: [...next.attachments, ...carried.attachments],
 		mentions: [...(next.mentions ?? []), ...carried.mentions],
 	});
+	// Set while the focus is still the thread gone (the `opened` moves it after): what came along is chat `id`'s change.
+	if (carried.text || carried.attachments.length > 0) draftEdited(id);
 }
 
 /** Send what waited for a new chat to the thread made for it; one that wasn't made gets its messages back. */
