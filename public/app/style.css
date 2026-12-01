@@ -1,10 +1,11 @@
 /*
  * PiTerm's one look, light and dark. Ink on white (or near-black), a warm alabaster / dark graphite sidebar: the
- * machine's surface, which also carries the approval card's header. Five colours carry meaning and nothing else:
+ * machine's surface, which also carries the approval card's header. Six colours carry meaning and nothing else:
  *   amber  your turn: an agent waits on your answer (a chat merely ready has no dot), and its approval action;
  *          amber on white is under 3:1, so an amber mark sits on graphite or carries an ink edge
- *   green  an agent is working, and only that
- *   red    failed
+ *   green  an agent is working, or a live/public deploy indicator
+ *   red    failed or destructive
+ *   violet a merged pull request pill
  *   brand  ultramarine cobalt — Send when ready, reply/approval/integration links, checked switches
  *   ink    focus rings, selection, Stop
  * Martian Mono is for what the machine produced (times, amounts, paths, commands, ids, models, code); everything else
@@ -28,8 +29,25 @@
 	--seg-thumb-shadow: 0 0 0 1px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.08), 0 0.5px 1px rgb(16 18 20 / 0.05);
 	--badge-live-bg: #ecfdf3;
 	--badge-live-border: #bbf7d0;
+	--badge-live-ink: #0c6230;
+	--badge-live-solid: #ecfdf3;
+	--badge-live-solid-hover: #d4f3e1;
 	--badge-fail-bg: #fef2f2;
 	--badge-fail-border: #fecaca;
+	--brand-bg: #eef3ff;
+	--pr-merged-ink: #5b37b7;
+	--pr-merged-icon: #6e48c4;
+	--pr-merged-bg: #f5f2ff;
+	--pr-merged-border: #dcd2fa;
+	--pr-merged-bg-hover: #ece5ff;
+	--pr-merged-border-hover: #b69ef3;
+	--pr-merged-shadow-hover: 0 1px 3px rgb(110 72 196 / 0.16);
+	--btn-shadow: 0 1px 2px rgb(16 18 20 / 0.05), inset 0 -1px 0 rgb(16 18 20 / 0.04);
+	--btn-shadow-hover: 0 3px 8px rgb(16 18 20 / 0.09), inset 0 -1px 0 rgb(16 18 20 / 0.04);
+	--btn-primary-shadow: 0 1px 2px rgb(16 18 20 / 0.16), inset 0 1px 0 rgb(255 255 255 / 0.16);
+	--btn-primary-shadow-hover: 0 2px 6px rgb(16 18 20 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.2);
+	--btn-danger-shadow: 0 1px 2px rgb(196 40 28 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.16);
+	--btn-danger-shadow-hover: 0 3px 8px rgb(196 40 28 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.2);
 	/* The inset fill (the user's bubble, code, tool output) and a step past it (hover on a fill). */
 	--surface-2: #f3f4f6;
 	--fill-2: #e9ebee;
@@ -154,8 +172,25 @@
 		--seg-thumb-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.45);
 		--badge-live-bg: rgb(61 220 132 / 0.12);
 		--badge-live-border: rgb(61 220 132 / 0.32);
+		--badge-live-ink: #4ade80;
+		--badge-live-solid: #1a2d24;
+		--badge-live-solid-hover: #213a2e;
 		--badge-fail-bg: rgb(255 107 94 / 0.12);
 		--badge-fail-border: rgb(255 107 94 / 0.34);
+		--brand-bg: rgb(127 168 255 / 0.12);
+		--pr-merged-ink: #d4bcfa;
+		--pr-merged-icon: #c4a2f5;
+		--pr-merged-bg: rgb(196 162 245 / 0.11);
+		--pr-merged-border: rgb(196 162 245 / 0.28);
+		--pr-merged-bg-hover: rgb(196 162 245 / 0.2);
+		--pr-merged-border-hover: rgb(196 162 245 / 0.52);
+		--pr-merged-shadow-hover: 0 1px 4px rgb(0 0 0 / 0.45);
+		--btn-shadow: 0 1px 2px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.05);
+		--btn-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.08);
+		--btn-primary-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.2);
+		--btn-primary-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
+		--btn-danger-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.18);
+		--btn-danger-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
 		--surface-2: #1c1e21;
 		--fill-2: #26292d;
 		--text: #f1f2f3;
@@ -208,8 +243,25 @@
 	--seg-thumb-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.45);
 	--badge-live-bg: rgb(61 220 132 / 0.12);
 	--badge-live-border: rgb(61 220 132 / 0.32);
+	--badge-live-ink: #4ade80;
+	--badge-live-solid: #1a2d24;
+	--badge-live-solid-hover: #213a2e;
 	--badge-fail-bg: rgb(255 107 94 / 0.12);
 	--badge-fail-border: rgb(255 107 94 / 0.34);
+	--brand-bg: rgb(127 168 255 / 0.12);
+	--pr-merged-ink: #d4bcfa;
+	--pr-merged-icon: #c4a2f5;
+	--pr-merged-bg: rgb(196 162 245 / 0.11);
+	--pr-merged-border: rgb(196 162 245 / 0.28);
+	--pr-merged-bg-hover: rgb(196 162 245 / 0.2);
+	--pr-merged-border-hover: rgb(196 162 245 / 0.52);
+	--pr-merged-shadow-hover: 0 1px 4px rgb(0 0 0 / 0.45);
+	--btn-shadow: 0 1px 2px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.05);
+	--btn-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.08);
+	--btn-primary-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.2);
+	--btn-primary-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
+	--btn-danger-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.18);
+	--btn-danger-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
 	--surface-2: #1c1e21;
 	--fill-2: #26292d;
 	--text: #f1f2f3;
@@ -1674,8 +1726,8 @@ a.side-row.session-link[aria-current="page"] {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* The state's tone, on the icon and the words: red for failed; ready (checks passed) and merged in the text color, since
-   green means an agent is working. The state is in words beside it. */
+/* The state's tone, on the icon and the words: red for failed; ready (checks passed) and list-row merged in ink, while
+   session PR pills carry the violet merged tone (--pr-merged-*). */
 .pr-ready :is(.pr-icon, .pr-state) {
 	color: var(--text);
 }
@@ -2237,34 +2289,118 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--muted);
 }
 .session-pr-link {
-	padding: 3px 8px;
-	margin: -3px -8px;
-	border: 1px solid var(--card-border);
-	border-radius: 6px;
-	background: var(--pill-bg);
-	color: var(--text);
+	height: 26px;
+	padding: 0 9px 0 8px;
+	border: 1px solid var(--pill-border);
+	border-radius: 999px;
+	background: var(--card-bg);
+	color: var(--ink-2);
+	font: 500 12px/1 var(--body);
 	text-decoration: none;
+	box-shadow: 0 1px 1.5px rgb(16 18 20 / 0.04);
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 120ms cubic-bezier(0.2, 0, 0, 1);
 }
-.session-pr-link:hover {
-	background: var(--pill-bg-hover);
-	border-color: var(--pill-border-hover);
+.session-pr-link .mono {
+	font-weight: 500;
+	color: var(--text);
 }
-.session-pr-link:hover .mono {
-	text-decoration: underline;
-	text-underline-offset: 2px;
+@media (hover: hover) {
+	.session-pr-link:hover {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		color: var(--text);
+		box-shadow: 0 1px 3px rgb(16 18 20 / 0.08);
+	}
+}
+.session-pr-link:active {
+	box-shadow: none;
+}
+.session-item > .session-pr-link.pr-merged {
+	background: var(--pr-merged-bg);
+	border-color: var(--pr-merged-border);
+	color: var(--pr-merged-ink);
+}
+.session-item > .session-pr-link.pr-merged :is(.pr-icon, .session-pr-out) {
+	color: var(--pr-merged-icon);
+}
+.session-item > .session-pr-link.pr-merged .pr-state {
+	color: var(--pr-merged-ink);
+}
+@media (hover: hover) {
+	.session-item > .session-pr-link.pr-merged:hover {
+		background: var(--pr-merged-bg-hover);
+		border-color: var(--pr-merged-border-hover);
+		box-shadow: var(--pr-merged-shadow-hover);
+	}
+	.session-item > .session-pr-link.pr-merged:hover .session-pr-out {
+		opacity: 1;
+		color: var(--pr-merged-ink);
+	}
+}
+.session-item > .session-pr-link.pr-merged:active {
+	background: var(--pr-merged-bg-hover);
+	border-color: var(--pr-merged-border-hover);
+}
+.session-item > .session-pr-link.pr-done {
+	background: var(--surface-2);
+	border-color: var(--rule);
+	color: var(--muted);
+	box-shadow: none;
+}
+.session-item > .session-pr-link.pr-done .mono {
+	color: var(--muted);
+}
+@media (hover: hover) {
+	.session-item > .session-pr-link.pr-done:hover {
+		background: var(--pill-bg-hover);
+		border-color: var(--pill-border-hover);
+		color: var(--text);
+	}
+	.session-item > .session-pr-link.pr-done:hover .mono {
+		color: var(--text);
+	}
 }
 .session-pr-out {
-	width: 12px;
-	height: 12px;
-	margin-left: 2px;
+	width: 11.5px;
+	height: 11.5px;
+	margin-left: 1px;
 	color: var(--muted);
+	opacity: 0.62;
 	stroke-width: 1.75;
+	transition:
+		transform 150ms cubic-bezier(0.2, 0, 0, 1),
+		opacity 150ms ease,
+		color 150ms ease;
 }
-.session-pr-link:hover .session-pr-out {
-	color: var(--text);
+@media (hover: hover) {
+	.session-pr-link:hover .session-pr-out {
+		color: var(--text);
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	@media (hover: hover) {
+		.session-pr-link:hover {
+			transform: translateY(-0.5px);
+		}
+		.session-pr-link:hover .session-pr-out {
+			transform: translate(1.5px, -1.5px);
+		}
+	}
+	.session-pr-link:active {
+		transform: translateY(0.5px);
+	}
 }
 .session-row:hover {
-	background: color-mix(in srgb, var(--text) 7%, transparent);
+	background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.session-item:has(> .session-pr-link:hover) > .session-row {
+	background: transparent;
 }
 .session-text {
 	flex: 1;
@@ -2296,12 +2432,12 @@ a.side-row.session-link[aria-current="page"] {
 .session-pr {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
+	gap: 5px;
 	white-space: nowrap;
 }
 .session-pr .pr-icon {
-	width: 15px;
-	height: 15px;
+	width: 14px;
+	height: 14px;
 	margin: 0;
 }
 .session-item > .session-pr.pr-ready {
@@ -2451,8 +2587,8 @@ a.side-row.session-link[aria-current="page"] {
 	}
 }
 /*
- * Tinted pill action buttons (Edit, Ask Main to update, Add, Upload, Write notes): immediately readable as clickable
- * controls at rest without competing with primary CTAs.
+ * Tactile machined action buttons (Edit, Ask Main to update, Add, Upload, Write notes): crisp card surface with subtle
+ * bottom edge depth at rest, lifting cleanly with subtle icon motion on hover.
  */
 .action-pill,
 .text-button.action-pill {
@@ -2465,32 +2601,66 @@ a.side-row.session-link[aria-current="page"] {
 	margin-inline: 0;
 	border: 1px solid var(--pill-border);
 	border-radius: var(--radius);
-	background: var(--pill-bg);
+	background: var(--card-bg);
 	color: var(--text);
 	font: 500 13px/1 var(--body);
+	letter-spacing: -0.005em;
 	text-decoration: none;
-	box-shadow: var(--shadow-xs);
+	box-shadow: var(--btn-shadow);
 	white-space: nowrap;
 	cursor: pointer;
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
 .action-pill > .icon {
 	width: 14px;
 	height: 14px;
-	color: var(--ink-2);
+	color: var(--muted);
+	transition:
+		transform 180ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms ease;
 }
 .action-pill:disabled {
 	opacity: 0.45;
 	cursor: default;
+	box-shadow: none;
 }
 @media (hover: hover) {
 	.action-pill:hover:not(:disabled),
 	.text-button.action-pill:hover:not(:disabled) {
-		background: var(--pill-bg-hover);
+		background: var(--pill-bg);
 		border-color: var(--pill-border-hover);
 		color: var(--text);
+		box-shadow: var(--btn-shadow-hover);
 	}
 	.action-pill:hover:not(:disabled) > .icon {
 		color: var(--text);
+	}
+}
+.action-pill:active:not(:disabled),
+.text-button.action-pill:active:not(:disabled) {
+	box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+	@media (hover: hover) {
+		.action-pill:hover:not(:disabled),
+		.text-button.action-pill:hover:not(:disabled) {
+			transform: translateY(-1px);
+		}
+		.action-pill:hover:not(:disabled) > .icon-spin {
+			transform: rotate(45deg);
+		}
+		.action-pill:hover:not(:disabled) > .icon-plus {
+			transform: scale(1.12);
+		}
+	}
+	.action-pill:active:not(:disabled),
+	.text-button.action-pill:active:not(:disabled) {
+		transform: translateY(0.5px);
 	}
 }
 @media (pointer: coarse) {
@@ -2956,20 +3126,34 @@ textarea.project-notes-field {
 		display: inline-flex;
 		align-items: center;
 	}
-	.session-pr-link {
+	.session-item > .session-pr-link,
+	.session-item > .session-pr-link.pr-merged,
+	.session-item > .session-pr-link.pr-done {
+		height: auto;
 		min-height: 30px;
 		padding: 0 6px 0 0;
 		margin: 0;
 		border: 0;
 		border-radius: var(--radius);
 		background: none;
+		box-shadow: none;
 		outline-offset: -2px;
 	}
-	.session-pr-link:hover {
+	.session-item > .session-pr-link:hover,
+	.session-item > .session-pr-link:active,
+	.session-item > .session-pr-link.pr-merged:hover,
+	.session-item > .session-pr-link.pr-merged:active,
+	.session-item > .session-pr-link.pr-done:hover,
+	.session-item > .session-pr-link.pr-done:active {
 		background: none;
+		box-shadow: none;
+		transform: none;
 	}
 	.session-pr-link .pr-state {
 		color: var(--muted);
+	}
+	.session-item > .session-pr-link.pr-merged .pr-state {
+		color: var(--pr-merged-ink);
 	}
 	/* New session, at the page's foot where a phone's composer is: it stays there as the page scrolls under it, and on
 	   a short page it is still at the foot. The page's own foot padding is the dock's. */
@@ -3332,19 +3516,36 @@ textarea.project-notes-field {
 	gap: 6px;
 	min-height: 32px;
 	padding: 0 12px;
-	font: 400 13px/1.5 var(--body);
+	font: 500 13px/1.5 var(--body);
 	font-variant-numeric: tabular-nums;
 	color: var(--text);
-	background: var(--surface);
-	border: 1px solid var(--rule);
+	background: var(--card-bg);
+	border: 1px solid var(--pill-border);
 	border-radius: 999px;
+	box-shadow: var(--btn-shadow);
 	cursor: pointer;
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
 .changes-chip .icon {
 	color: var(--muted);
+	transition: color 150ms ease;
 }
-.changes-chip:hover {
-	border-color: color-mix(in srgb, var(--text) 30%, var(--rule));
+@media (hover: hover) {
+	.changes-chip:hover {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
+	.changes-chip:hover .icon {
+		color: var(--text);
+	}
+}
+.changes-chip:active {
+	box-shadow: none;
 }
 .changes-chip[aria-pressed="true"] {
 	border-color: var(--signal);
@@ -5175,21 +5376,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--muted);
 }
 
-.body .file-share {
-	margin-left: 8px;
-	font-size: 0.85em;
-}
-
-.body .share-button {
-	font: inherit;
-	color: inherit;
-	background: var(--surface);
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
-	padding: 1px 8px;
-	cursor: pointer;
-}
-
 /*
  * A table is a framed block as wide as its content: rules between rows only, the header quieter than the cells. Wider
  * than the screen, it scrolls sideways inside its frame.
@@ -5842,14 +6028,26 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	font: var(--type-text);
 	color: var(--text);
 	text-align: left;
-	background: transparent;
-	/* A control's edge, 3:1 on the page: the rule's grey was a hairline nobody could see as a button. */
-	border: 1px solid var(--edge);
+	background: var(--card-bg);
+	border: 1px solid var(--pill-border);
 	border-radius: var(--radius-lg);
+	box-shadow: var(--btn-shadow);
 	cursor: pointer;
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
-.starter:hover {
-	background: color-mix(in srgb, var(--text) 6%, transparent);
+@media (hover: hover) {
+	.starter:hover {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
+}
+.starter:active {
+	box-shadow: none;
 }
 
 /*
@@ -6315,11 +6513,55 @@ button:where(.ghost) {
 	background: var(--card-bg);
 	color: var(--text);
 	font: 500 14px/1 var(--body);
-	box-shadow: var(--shadow-xs);
+	box-shadow: var(--btn-shadow);
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
-button:where(.ghost:hover:not(:disabled)) {
-	background: var(--pill-bg);
-	border-color: var(--pill-border-hover);
+button:where(.ghost) .icon {
+	transition:
+		transform 180ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms ease;
+}
+@media (hover: hover) {
+	button:where(.ghost:hover:not(:disabled)) {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
+}
+button:where(.ghost:active:not(:disabled)) {
+	box-shadow: none;
+}
+button:where(.danger:not(.menu-row)) {
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 14px;
+	border: 1px solid var(--danger);
+	border-radius: var(--radius);
+	background: var(--card-bg);
+	color: var(--danger);
+	font: 500 14px/1 var(--body);
+	box-shadow: var(--btn-shadow);
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+}
+@media (hover: hover) {
+	button:where(.danger:not(.menu-row)):hover:not(:disabled) {
+		background: var(--badge-fail-bg);
+		border-color: var(--danger);
+		color: var(--danger);
+		box-shadow: var(--btn-shadow-hover);
+	}
+}
+button:where(.danger:not(.menu-row)):active:not(:disabled) {
+	box-shadow: none;
 }
 
 button:where(.primary) {
@@ -6923,18 +7165,28 @@ button:disabled {
 	padding: 0 10px;
 	border: 1px solid var(--badge-fail-border);
 	border-radius: var(--radius);
-	background: transparent;
+	background: var(--card-bg);
 	color: var(--danger);
 	font: 500 12.5px/1 var(--body);
+	box-shadow: var(--btn-shadow);
 	cursor: pointer;
-	transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+	transition:
+		color 150ms ease,
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
 @media (hover: hover) {
 	.memory-act-forget:hover:not(:disabled) {
 		color: var(--danger);
 		background: var(--badge-fail-bg);
 		border-color: var(--danger);
+		box-shadow: var(--btn-shadow-hover);
 	}
+}
+.memory-act-forget:active:not(:disabled) {
+	box-shadow: none;
 }
 .memory-prose {
 	font: 400 14.5px/1.6 var(--reading);
@@ -7675,25 +7927,31 @@ button.danger {
 .today-action .icon {
 	width: 14px;
 	height: 14px;
-	color: var(--ink-2);
+	color: var(--muted);
 }
-/* Row actions as crisp tinted pill buttons; the running block's Pause keeps its own contrast on graphite. */
+/* Row actions as crisp tactile machined buttons; the running block's Pause keeps its own contrast on graphite. */
 :is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
 	min-height: max(32px, var(--control-h-row));
 	padding: 0 11px;
 	border-color: var(--pill-border);
-	background: var(--pill-bg);
+	background: var(--card-bg);
 	color: var(--text);
 	font: 500 13px/1 var(--body);
-	box-shadow: var(--shadow-xs);
+	box-shadow: var(--btn-shadow);
 }
-:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) {
-	color: var(--text);
-	background: var(--pill-bg-hover);
-	border-color: var(--pill-border-hover);
+@media (hover: hover) {
+	:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) {
+		color: var(--text);
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
+	:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) .icon {
+		color: var(--text);
+	}
 }
-:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) .icon {
-	color: var(--text);
+:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):active:not(:disabled) {
+	box-shadow: none;
 }
 /* The notes waiting for Main, the column's last section: each note ruled above, its words, and when it was saved in the
    mono at the far edge (TodayWide.dc.html), then Write a note. */
@@ -8359,30 +8617,69 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* The card's public chip (a link of its own, over the preview's corner) and its muted private label. */
+/* The card's public pill (a link of its own, over the preview's corner) and its muted private pill. */
 .artifact-public,
 .artifact-private {
 	position: absolute;
-	top: 6px;
-	right: 6px;
+	top: 8px;
+	right: 8px;
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
-	max-width: calc(100% - 12px);
-	min-height: 24px;
-	padding: 0 8px;
-	font: var(--type-hint);
+	gap: 5px;
+	max-width: calc(100% - 16px);
+	height: 24px;
+	padding: 0 9px 0 8px;
+	font: 500 12px/1 var(--body);
 	white-space: nowrap;
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
-	background: var(--surface);
+	border: 1px solid var(--pill-border);
+	border-radius: 999px;
+	background: var(--card-bg);
+	box-shadow: var(--btn-shadow);
 }
 .artifact-public {
-	color: var(--text);
+	border-color: var(--badge-live-border);
+	background: var(--badge-live-solid);
+	color: var(--badge-live-ink);
 	text-decoration: none;
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
-.artifact-public:hover {
-	background: color-mix(in srgb, var(--text) 9%, var(--surface));
+.artifact-live-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--live-mark);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--live-mark) 22%, transparent);
+	flex: none;
+}
+@media (hover: hover) {
+	.artifact-public:hover {
+		background: var(--badge-live-solid-hover);
+		border-color: color-mix(in srgb, var(--live) 42%, var(--badge-live-border));
+		box-shadow: var(--btn-shadow-hover);
+	}
+	.artifact-public:hover .icon {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	@media (hover: hover) {
+		.artifact-public:hover {
+			transform: translateY(-0.5px);
+		}
+		.artifact-public:hover .icon {
+			transform: translate(1.5px, -1.5px);
+		}
+	}
+	.artifact-public:active {
+		transform: translateY(0.5px);
+	}
+}
+.artifact-public:active {
+	box-shadow: none;
 }
 /* A touch-sized target: the chip's hit area reaches past its border, to 44px tall. */
 .artifact-public::after {
@@ -8399,13 +8696,18 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .artifact-public .icon,
 .artifact-private .icon {
 	flex: none;
-	width: 12px;
-	height: 12px;
+	width: 11.5px;
+	height: 11.5px;
 }
-/* Private wears the same chip as Public (one treatment: its edge, the surface, the words in ink); its lock where Public
-   has the arrow out says it opens nothing. */
+.artifact-public .icon {
+	opacity: 0.75;
+	transition:
+		transform 150ms cubic-bezier(0.2, 0, 0, 1),
+		opacity 150ms ease;
+}
+/* Private wears a crisp quiet pill matching the card surface; its lock says it opens nothing. */
 .artifact-private {
-	color: var(--text);
+	color: var(--muted);
 	pointer-events: none;
 }
 /* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
@@ -8878,10 +9180,12 @@ a.side-row > * {
 	align-items: center;
 	gap: 6px;
 }
-/* A build row is a link to it: not underlined, as the other rows aren't. Its state's mark (StatusIcon) as a project's
-   Deploys list has it: amber while it builds, a green tick deployed, a red cross failed, the words red too. */
+/* A build or live row is a link to it: never underlined, as the other settings rows aren't. Its state's mark (StatusIcon)
+   as a project's Deploys list has it: amber while it builds, a green tick deployed, a red cross failed, the words red too. */
+.deploy-live,
 .deploy-build {
 	text-decoration: none;
+	transition: background-color 150ms ease;
 }
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--danger);
@@ -9531,11 +9835,17 @@ a.integration-out:hover {
 }
 .branch-rule button:not(.primary) {
 	padding: 0 12px;
-	border: 1px solid var(--border-strong, var(--rule));
+	border: 1px solid var(--pill-border);
+	background: var(--card-bg);
 	color: var(--text);
+	box-shadow: var(--btn-shadow);
 }
-.branch-rule button:not(.primary):hover {
-	background: color-mix(in srgb, var(--text) 6%, transparent);
+@media (hover: hover) {
+	.branch-rule button:not(.primary):hover:not(:disabled) {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
 }
 .branch-rule .connector-error {
 	grid-column: 1 / -1;
@@ -10236,18 +10546,32 @@ body[data-thread] .chat-status {
 	margin-top: 16px;
 }
 .chat-delete .chat-delete-actions .ghost {
-	background: transparent;
-	border-color: var(--edge);
-	box-shadow: none;
+	background: var(--card-bg);
+	border-color: var(--pill-border);
+	box-shadow: var(--btn-shadow);
 }
 .chat-delete .danger-button {
+	min-height: max(36px, var(--control-h-row));
+	padding: 0 14px;
 	background: var(--danger);
 	border-color: var(--danger);
 	color: var(--on-danger);
 	font-weight: 600;
+	box-shadow: var(--btn-danger-shadow);
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1),
+		opacity 150ms ease;
 }
-.chat-delete .danger-button:hover:not(:disabled) {
-	opacity: 0.9;
+@media (hover: hover) {
+	.chat-delete .danger-button:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--danger) 90%, var(--text));
+		box-shadow: var(--btn-danger-shadow-hover);
+	}
+}
+.chat-delete .danger-button:active:not(:disabled) {
+	box-shadow: none;
 }
 
 /*
@@ -11431,17 +11755,36 @@ a.setup-chip:hover {
 	display: block;
 	margin: 8px auto 4px;
 	padding: 8px 16px;
-	min-height: 40px;
-	border: 1px solid var(--line);
+	min-height: 36px;
+	border: 1px solid var(--pill-border);
 	border-radius: 999px;
-	background: transparent;
+	background: var(--card-bg);
 	color: var(--muted);
-	font: inherit;
-	font-size: 14px;
+	font: 500 13.5px/1 var(--body);
+	box-shadow: var(--btn-shadow);
 	cursor: pointer;
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms ease,
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
-.show-earlier:hover {
-	color: var(--text);
+@media (hover: hover) {
+	.show-earlier:hover:not(:disabled) {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		color: var(--text);
+		box-shadow: var(--btn-shadow-hover);
+	}
+}
+.show-earlier:active:not(:disabled) {
+	box-shadow: none;
+}
+@media (pointer: coarse) {
+	.show-earlier {
+		min-height: 44px;
+	}
 }
 
 /*
@@ -12562,9 +12905,26 @@ button.primary,
 	border-color: var(--primary);
 	color: var(--on-primary);
 }
+button:where(.primary:not(.round)) {
+	box-shadow: var(--btn-primary-shadow);
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1),
+		opacity 150ms ease;
+}
 button.primary:hover:not(:disabled),
 #voice.primary:not(.recording):hover {
-	opacity: 0.9;
+	opacity: 0.92;
+}
+@media (hover: hover) {
+	button:where(.primary:not(.round)):hover:not(:disabled) {
+		box-shadow: var(--btn-primary-shadow-hover);
+	}
+}
+button:where(.primary:not(.round)):active:not(:disabled) {
+	box-shadow: none;
 }
 .project-chip,
 .temp-toggle,
@@ -12928,6 +13288,242 @@ body:has(#mention-menu) .starters {
 }
 .body a.bare-link:hover::after {
 	color: var(--text);
+}
+
+/* Inline public link control beside shared files and artifacts (lib/markdown.ts): compact 24px pill -> segmented capsule. */
+.share-live-region {
+	position: fixed;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+.body .file-share {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-left: 7px;
+	vertical-align: -3px;
+	max-width: 100%;
+}
+.body .file-share .share-icon {
+	width: 13px;
+	height: 13px;
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.65;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.body .share-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 24px;
+	min-height: 0;
+	padding: 0 9px 0 7px;
+	border: 1px solid var(--pill-border);
+	border-radius: 999px;
+	background: var(--card-bg);
+	color: var(--ink-2);
+	font: 500 12px/1 var(--body);
+	letter-spacing: -0.005em;
+	box-shadow: 0 1px 1.5px rgb(16 18 20 / 0.04);
+	cursor: pointer;
+	white-space: nowrap;
+	transition:
+		background-color 140ms ease,
+		border-color 140ms ease,
+		color 140ms ease,
+		box-shadow 140ms ease,
+		transform 120ms ease;
+}
+.body .share-button .share-icon {
+	color: var(--muted);
+	transition: color 140ms ease;
+}
+@media (hover: hover) {
+	.body .share-button:hover:not([aria-disabled="true"]):not(:disabled) {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		color: var(--text);
+		box-shadow: 0 1px 3px rgb(16 18 20 / 0.08);
+	}
+	.body .share-button:hover:not([aria-disabled="true"]):not(:disabled) .share-icon {
+		color: var(--text);
+	}
+}
+.body .share-error-note {
+	font: 400 12px/1.35 var(--body);
+	color: var(--danger);
+	overflow-wrap: anywhere;
+}
+.body .share-url-fallback {
+	font: semi-condensed 400 12px/1.3 var(--mono);
+	color: var(--text);
+	background: var(--surface-2);
+	border: 1px solid var(--pill-border);
+	border-radius: 6px;
+	padding: 2px 7px;
+	min-height: 24px;
+	width: min(36ch, 100%);
+	max-width: 100%;
+}
+.body .share-capsule {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: stretch;
+	min-height: 26px;
+	border: 1px solid var(--pill-border);
+	border-radius: 13px;
+	background: var(--card-bg);
+	box-shadow: 0 1px 1.5px rgb(16 18 20 / 0.04);
+	overflow: hidden;
+	font: 500 12px/1 var(--body);
+	max-width: 100%;
+}
+.body .share-seg {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 24px;
+	padding: 0 9px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	text-decoration: none;
+	white-space: nowrap;
+	/* Draw left and top internal dividers clipped cleanly by the capsule's overflow: hidden when segments wrap. */
+	box-shadow:
+		-1px 0 0 var(--rule),
+		0 -1px 0 var(--rule);
+}
+.body .share-seg:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+	position: relative;
+	z-index: 1;
+}
+.body .share-seg .share-icon {
+	width: 12.5px;
+	height: 12.5px;
+}
+.body .share-seg.share-status {
+	padding-left: 8px;
+	background: var(--pill-bg);
+	color: var(--muted);
+}
+.body .file-share a.share-live-link {
+	padding-left: 8px;
+	background: var(--badge-live-solid);
+	color: var(--badge-live-ink);
+	text-decoration: none;
+	transition: background-color 140ms ease;
+}
+@media (hover: hover) {
+	.body .file-share a.share-live-link:hover {
+		background: var(--badge-live-solid-hover);
+		color: var(--badge-live-ink);
+	}
+	.body .file-share a.share-live-link:hover .share-out-icon {
+		opacity: 1;
+	}
+}
+.body .share-live-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--live-mark);
+	flex: none;
+}
+.body .share-ver {
+	font: semi-condensed 400 11px/1 var(--mono);
+}
+.body .share-out-icon {
+	width: 11px;
+	height: 11px;
+	opacity: 0.78;
+	transition:
+		transform 140ms ease,
+		opacity 140ms ease;
+}
+.body .share-seg.share-act {
+	cursor: pointer;
+	color: var(--ink-2);
+	background: var(--card-bg);
+	transition:
+		background-color 140ms ease,
+		color 140ms ease;
+}
+.body .share-seg.share-act.share-primary {
+	color: var(--brand);
+}
+.body .share-seg.share-act.share-copied {
+	color: var(--badge-live-ink);
+}
+.body .share-seg.share-act.share-stop {
+	color: var(--muted);
+	padding-right: 10px;
+}
+@media (hover: hover) {
+	.body .share-seg.share-act:hover:not([aria-disabled="true"]):not(:disabled) {
+		background: var(--pill-bg);
+		color: var(--text);
+	}
+	.body .share-seg.share-act.share-primary:hover:not([aria-disabled="true"]):not(:disabled) {
+		background: var(--brand-bg);
+		color: var(--brand);
+	}
+	.body .share-seg.share-act.share-stop:hover:not([aria-disabled="true"]):not(:disabled) {
+		background: var(--badge-fail-bg);
+		color: var(--danger);
+	}
+}
+/* Placed after .share-act variants so error and busy states always win on specificity and order. */
+.body .share-button.share-error,
+.body .share-seg.share-act.share-error {
+	color: var(--danger);
+	border-color: var(--badge-fail-border);
+	background: var(--badge-fail-bg);
+}
+.body .share-button[aria-disabled="true"],
+.body .share-button:disabled,
+.body .share-seg.share-act[aria-disabled="true"],
+.body .share-seg.share-act:disabled {
+	opacity: 0.6;
+	cursor: wait;
+}
+@media (pointer: coarse) {
+	.body .share-button {
+		height: 36px;
+		padding: 0 12px 0 10px;
+	}
+	.body .share-capsule {
+		min-height: 38px;
+		border-radius: 19px;
+	}
+	.body .share-seg {
+		min-height: 36px;
+		padding: 0 11px;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	.body .share-button:active:not([aria-disabled="true"]):not(:disabled) {
+		transform: translateY(0.5px);
+	}
+	@media (hover: hover) {
+		.body .file-share a.share-live-link:hover .share-out-icon {
+			transform: translate(1px, -1px);
+		}
+	}
 }
 
 /* Merged turn trace (ChatView.tsx / Rows.tsx Trace): one quiet line per finished work run, opening onto one continuous rail. */
@@ -13302,7 +13898,7 @@ body[data-thread] .bar-agent-next {
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body hr {
 	margin: 1em 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a:not(.bare-link, .card-action) {
+.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a:not(.bare-link, .card-action, .share-live-link) {
 	text-decoration-thickness: 1px;
 	text-underline-offset: 3px;
 }
@@ -14041,10 +14637,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	background: var(--primary);
 	color: var(--on-primary);
 	font: 500 14px/1 var(--body);
-	box-shadow: var(--shadow-xs);
+	box-shadow: var(--btn-primary-shadow);
 }
-:is(.page-actions, .project-head) button.primary:hover:not(:disabled) {
-	opacity: 0.9;
+@media (hover: hover) {
+	:is(.page-actions, .project-head) button.primary:hover:not(:disabled) {
+		opacity: 0.92;
+		box-shadow: var(--btn-primary-shadow-hover);
+	}
 }
 /* A destructive one keeps its red words and edge. */
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger {
@@ -14088,7 +14687,12 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		border-radius: var(--radius);
 		background: var(--card-bg);
 		color: var(--text);
-		box-shadow: var(--shadow-xs);
+		box-shadow: var(--btn-shadow);
+		transition:
+			background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+			border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+			box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+			transform 130ms cubic-bezier(0.2, 0, 0, 1);
 	}
 	.bar .tree-refresh {
 		display: none;
@@ -14105,13 +14709,15 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.bar .tree-refresh .tree-refresh-label {
 		display: inline;
 	}
-	.bar .tree-refresh:hover {
-		background: var(--pill-bg);
-		border-color: var(--pill-border-hover);
-	}
+	.bar .tree-refresh:hover,
 	:is(.page-actions, .project-page) .project-head-more:hover {
 		background: var(--pill-bg);
-		border-color: var(--edge);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
+	.bar .tree-refresh:active,
+	:is(.page-actions, .project-page) .project-head-more:active {
+		box-shadow: none;
 	}
 	.bar .tree-refresh .icon,
 	.page-actions .project-head-more .icon {
@@ -14646,7 +15252,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .settings .settings-card > button.setting-link:only-child {
 	border-radius: calc(var(--radius-lg) - 1px);
 }
-/* Deployment: header refresh button, slightly heavier live row, neutral Live pill with tick mark, mono commit metadata. */
+/* Deployment: tactile machined refresh button, clean live row without underline, emerald Live badge with dot, and hover ↗ reveal. */
 .settings .deploy-check {
 	min-width: 32px;
 	min-height: 32px;
@@ -14656,12 +15262,27 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	border-radius: var(--radius);
 	background: var(--card-bg);
 	color: var(--muted);
-	box-shadow: var(--shadow-xs);
+	box-shadow: var(--btn-shadow);
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms ease,
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
+		transform 130ms cubic-bezier(0.2, 0, 0, 1);
 }
-.settings .deploy-check:hover:not(:disabled) {
-	color: var(--text);
-	background: var(--pill-bg);
-	border-color: var(--pill-border-hover);
+.settings .deploy-check .icon {
+	transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+@media (hover: hover) {
+	.settings .deploy-check:hover:not(:disabled) {
+		color: var(--text);
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
+}
+.settings .deploy-check:active:not(:disabled) {
+	box-shadow: none;
 }
 @media (pointer: coarse) {
 	.settings .deploy-check {
@@ -14692,20 +15313,57 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .settings .deploy-error {
 	color: var(--danger);
 }
+.settings .deploy-row-end {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+}
+.settings .deploy-out {
+	width: 13px;
+	height: 13px;
+	color: var(--muted);
+	opacity: 0;
+	transition:
+		opacity 150ms ease,
+		transform 150ms cubic-bezier(0.2, 0, 0, 1),
+		color 150ms ease;
+}
+.settings a.setting-link:hover .deploy-out,
+.settings a.setting-link:focus-visible .deploy-out {
+	opacity: 1;
+	color: var(--text);
+}
+@media (hover: none) {
+	.settings .deploy-out {
+		opacity: 0.55;
+	}
+}
 .settings .deploy-live-pill {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
 	gap: 6px;
-	padding: 3px 10px;
-	border: 1px solid var(--pill-border);
+	height: 24px;
+	padding: 0 10px 0 8px;
+	border: 1px solid var(--badge-live-border);
 	border-radius: 999px;
-	background: var(--pill-bg);
-	color: var(--text);
-	font: 500 12.5px/1.2 var(--body);
+	background: var(--badge-live-bg);
+	color: var(--badge-live-ink);
+	font: 500 12px/1 var(--body);
 	white-space: nowrap;
 }
+.settings .deploy-live-dot {
+	width: 6.5px;
+	height: 6.5px;
+	border-radius: 50%;
+	background: var(--live-mark);
+	box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--live-mark) 22%, transparent);
+	flex: none;
+}
 .settings .deploy-live-pill[data-guessed] {
+	padding-inline: 10px;
+	border-color: var(--pill-border);
 	background: transparent;
 	color: var(--muted);
 }
@@ -14770,13 +15428,70 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 /* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
-:is(.page-actions, .project-page) .project-head-more,
 .project-page .session-new,
 .settings .connector-add :is(input, textarea, select) {
 	border-color: var(--edge);
 }
-.settings button.danger {
+.settings button.danger:not(.menu-row) {
 	border-color: var(--danger);
+	background: var(--card-bg);
+	color: var(--danger);
+	box-shadow: var(--btn-shadow);
+}
+@media (hover: hover) {
+	.settings button.danger:not(.menu-row):hover:not(:disabled) {
+		background: var(--badge-fail-bg);
+		border-color: var(--danger);
+		color: var(--danger);
+		box-shadow: var(--btn-shadow-hover);
+	}
+}
+/* Tactile button & row micro-motion gated cleanly under prefers-reduced-motion: no-preference so color/border feedback works for everyone. */
+@media (prefers-reduced-motion: no-preference) {
+	@media (hover: hover) {
+		button:where(.ghost, .danger:not(.menu-row)):hover:not(:disabled),
+		.changes-chip:hover,
+		.starter:hover,
+		.memory-act-forget:hover:not(:disabled),
+		.branch-rule button:not(.primary):hover:not(:disabled),
+		.show-earlier:hover:not(:disabled),
+		.bar .tree-refresh:hover,
+		:is(.page-actions, .project-page) .project-head-more:hover,
+		.settings .deploy-check:hover:not(:disabled),
+		.settings button.danger:not(.menu-row):hover:not(:disabled) {
+			transform: translateY(-1px);
+		}
+		button:where(.primary:not(.round)):hover:not(:disabled),
+		.chat-delete .danger-button:hover:not(:disabled) {
+			transform: translateY(-0.5px);
+		}
+		button:where(.ghost:hover:not(:disabled)) .icon-plus {
+			transform: scale(1.12);
+		}
+		button:where(.ghost:hover:not(:disabled)) .icon-spin,
+		.settings .deploy-check:hover:not(:disabled) .icon-spin {
+			transform: rotate(45deg);
+		}
+	}
+	button:where(.ghost, .danger:not(.menu-row)):active:not(:disabled),
+	button:where(.primary:not(.round)):active:not(:disabled),
+	.changes-chip:active,
+	.starter:active,
+	.memory-act-forget:active:not(:disabled),
+	.chat-delete .danger-button:active:not(:disabled),
+	.show-earlier:active:not(:disabled),
+	.bar .tree-refresh:active,
+	:is(.page-actions, .project-page) .project-head-more:active,
+	.settings .deploy-check:active:not(:disabled) {
+		transform: translateY(0.5px);
+	}
+	.settings .deploy-out {
+		transform: translate(-2px, 2px);
+	}
+	.settings a.setting-link:hover .deploy-out,
+	.settings a.setting-link:focus-visible .deploy-out {
+		transform: translate(0, 0);
+	}
 }
 /* A row that is itself a button (a phone's Connectors, Approvals): divider rules come from the card, not a control edge. */
 .settings .settings-card > button.setting:not([hidden]) {

@@ -685,7 +685,7 @@ function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 				<button type="button" className="primary" disabled={busy || value.trim() === "" || value === target.edit} onClick={() => void save()}>
 					Save
 				</button>
-				<button type="button" disabled={busy} onClick={onDone}>
+				<button type="button" className="ghost" disabled={busy} onClick={onDone}>
 					Cancel
 				</button>
 			</div>

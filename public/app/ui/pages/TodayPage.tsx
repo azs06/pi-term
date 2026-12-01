@@ -461,7 +461,7 @@ export function TodayPage() {
 			{/* The bar names the page; the date is its summary, then Add (Main sets reminders and jobs: it asks there). */}
 			<PageHead shown={shown} summary={dayHeading(zone, now)}>
 				<button type="button" className="ghost page-icon-button" aria-label="Set a reminder or schedule a job" aria-haspopup="menu" title="Set a reminder or schedule a job" onClick={(event) => openAddMenu(event.currentTarget.getBoundingClientRect())}>
-					<Icon path={PLUS_ICON} />
+					<Icon path={PLUS_ICON} className="icon icon-plus" />
 				</button>
 			</PageHead>
 			{data && (

@@ -701,7 +701,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 								startEdit(id);
 							}}
 						>
-							<Icon path={PLUS_ICON} />
+							<Icon path={PLUS_ICON} className="icon icon-plus" />
 							Add
 						</button>
 					)}
@@ -767,7 +767,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 					>
 						Save
 					</ProjectButton>
-					<button type="button" onClick={() => endEdit(id)}>
+					<button type="button" className="ghost" onClick={() => endEdit(id)}>
 						Cancel
 					</button>
 				</div>
@@ -1029,7 +1029,7 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 	};
 	const askButton = () => (
 		<TextButton className="action-pill" disabled={asking || asked} title={asked ? `${main} is updating them` : `${main} brings them up to date from ${project.kind === "github" ? "the sessions' pull requests and " : ""}its memory`} onClick={() => void ask()}>
-			<Icon path={REFRESH_ICON} />
+			<Icon path={REFRESH_ICON} className="icon icon-spin" />
 			{asked ? `Asked ${main}…` : `Ask ${main} to update`}
 		</TextButton>
 	);
@@ -1114,7 +1114,7 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 						</TextButton>
 					) : (
 						<button type="button" className="action-pill project-card-add" aria-label={`Write notes for the agent on ${project.name}`} title="Write notes" onClick={() => startEditing("")}>
-							<Icon path={PLUS_ICON} />
+							<Icon path={PLUS_ICON} className="icon icon-plus" />
 							Write notes
 						</button>
 					)}
