@@ -1,6 +1,6 @@
 # Multi-device: several machines, several devices
 
-Status: **PR1** (runner registry), **PR2** (per-chat pin, `use_machine`, the fallback card), **PR3** (relay and `claude_code` across machines) and **PR4** (UI and `pt` for machines) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
+Status: **PR1** (runner registry), **PR2** (per-chat pin, `use_machine`, the fallback card), **PR3** (relay and `claude_code` across machines), **PR4** (UI and `pt` for machines) and **PR5** (web pairing) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
 
 ## Goal
 
@@ -97,7 +97,7 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
    resolver with resume pinned to its machine, `machine` on usage rows.
 4. **UI and `pt` for machines** (built; see "PR4 as built" below). Sidebar Machines list, machine chip and sheet (move chat, set primary), server-sent
    relay path, copy without "Mac", media tagged with its machine, multi-machine `/git`, `pt machines` and `/machine`.
-5. **Web pairing.** The device-flow claim endpoint (outside Access, rate-limited, single use, 10-minute codes),
+5. **Web pairing** (built; see "PR5 as built" below). The device-flow claim endpoint (outside Access, rate-limited, single use, 10-minute codes),
    Settings → Add machine with caps presets, a runner that starts unpaired and keeps `runner.json` with no `mac`
    default, `pt pair`, `install.sh --pair`.
 6. **Linux runner.** bubblewrap backend from `AccessPolicy`, per-platform system and deny lists, exec gate, the file
@@ -197,6 +197,39 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   names the chat's machine with several.
 - **Not here:** a picture the agent embeds by a bare path (not a screenshot) is still read from the main chat's machine
   first (`fileRunners`), since the message doesn't say which machine its run used.
+
+## PR5 as built
+
+- **The flow.** `src/runner/pairing.ts`. The machine claims on `POST /runner/pair` (public, under the `/runner` Access
+  bypass, so the owner adds no Access app) with its hostname and platform, gets a code and a 256-bit secret, and asks
+  on `POST /runner/pair/poll` every 5 s. The user checks the code (`POST /pairing/check`: what the machine said, its
+  address and country, and the user's own), then approves it with a name and a preset, or refuses it. The credential
+  is minted when the machine next asks, and the claim is removed in the same step, so it is given out once and never
+  stored or shown in a browser.
+- **Codes.** Eight Crockford base32 characters (`ABCD-2345`, 40 bits); O, I and L read as 0, 1, 1. Ten minutes from
+  the claim, approved or not; the alarm sweeps expired claims, and nothing else of a claim is kept. Only the secret's
+  hash is stored. Before approval the machine learns only `pending`; every claim that isn't live is the same `gone`.
+- **Limits.** 20 claims waiting at once, 5 per address (CF-Connecting-IP); after 10 codes that match nothing in a 10
+  minute window, no code is looked up, approved or refused until it ends. A machine asking faster than its interval is
+  told to slow down.
+- **Trust.** The preset has no default. A claim's id, name, preset or caps fields are dropped: only the user sets them.
+  An id already paired is replaced only with `replace` (the app's "Replace and approve", `pt pair --replace`), whether
+  or not it is connected; one paired between approval and collection is refused. `cloud` is refused. The approval
+  routes take only `application/json` and refuse a browser request whose Origin isn't this origin or whose
+  Sec-Fetch-Site isn't same-origin: the Access cookie is SameSite=Lax, which a same-site page (the apps host) would
+  otherwise send with a form's POST.
+- **Runner.** `runner/pair.ts`. `runner.json` (id, name, and the Worker and agent when not the defaults) beside
+  `runner-token`; the environment still wins. A `runner-token` with no `runner.json` is `mac`, as before. Neither: the
+  runner exits saying how to pair, with no `mac` default. `--pair` refuses a state dir that already holds either file
+  (a dotfile-synced `~/.config/pi-term` would otherwise hand one machine's credential to the others), and writes
+  `runner.json` before the credential, so a crash between them never leaves a credential that reads as the Mac's.
+  `pt runner-token` keeps an existing `runner.json` naming the id it minted.
+- **`pt pair <code> --personal|--restricted [--name] [--id] [--replace] [--yes]`**, and **`install.sh --pair`**, which
+  pairs and then installs, the plist naming `runner.json`'s machine and Worker.
+- **Settings → Machines** (General) lists the user's machines and opens Add machine.
+- **With #127 (Linux runner).** Its `install.sh` takes a positional name and requires one on Linux. Combined, the id is
+  the name, else PI_TERM_RUNNER, else `runner.json`'s, else `mac` on macOS only; `--pair` runs before that and before
+  the credential check, so `install.sh --pair` needs no name on Linux.
 
 ## Risks
 
