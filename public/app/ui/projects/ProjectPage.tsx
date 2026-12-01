@@ -34,6 +34,7 @@ import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, P
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
+import { projectMachines } from "../machines/machines.ts";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
 import { FilesTree } from "./trees.tsx";
@@ -197,12 +198,11 @@ function Facts({ project }: { project: Project | undefined }) {
 				[`${plural(project.files ?? 0, "file")} · ${sizeLabel(project.bytes ?? 0)}`, false],
 			];
 	const machine = project.machine;
-	const localRunner = connected ? runners.find((r) => r.runnerId !== "cloud" && r.online) : undefined;
+	// The machine GET /git read, and with several machines the others awake with a clone of this repo too.
+	const { local: localRunner, elsewhere } = projectMachines(project.repo, git, runners, connected);
 	const onLocal = Boolean(repo && git?.machine && git.machine !== "cloud" && localRunner);
 	// The machine GET /git read, by the name the user gave it (with several machines), else as before.
 	const localName = git?.name ?? (localRunner?.runnerId === "mac" ? "Mac" : (localRunner?.hostname ?? "local computer"));
-	// With several machines, the others that are awake with a clone of this repo too.
-	const elsewhere = project.repo ? otherClonesOf(project.repo, git).map((other) => other.name) : [];
 	const onCloud = machine?.state === "ready";
 	const syncing = !uploading && machine?.state === "syncing";
 	const failed = !uploading && machine?.state === "failed";
@@ -226,8 +226,8 @@ function Facts({ project }: { project: Project | undefined }) {
 								Active on {localName}
 							</span>
 						)}
-						{elsewhere.map((name) => (
-							<span key={name} className="project-badge project-badge-live" title={`A clone of ${project.repo} on ${name}`}>
+						{elsewhere.map(({ runnerId, name }) => (
+							<span key={runnerId} className="project-badge project-badge-live" title={`A clone of ${project.repo} on ${name}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
 								Active on {name}
 							</span>

@@ -181,21 +181,27 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 
 - **The chat's machine, from the server.** Each socket is sent a `machine` frame for the chat it watches (src/clients.ts
   `ChatMachine`): where its next run's tools go (decideMachine, with nobody to answer a card), its own machine, where its
-  work is (`workMachine`), how it got there, why it can't move (an open project, a helper), whether it is a coding session,
+  work is (`workMachine`), how it got there, why it can't move (an open project, a helper, an agent without files and
+  shell, which has no use_machine to move back with), whether it is a coding session,
   whether its work is on the cloud machine, and, for each relayed model the picker offers, the machine the relay order
   asks first for this chat, or null. It is sent on attach, with every `runners` frame, and after each `summaries` build
-  (a run started or ended, a message landed), only when it changed. `GET /conversations/<id>/machine` answers the same.
+  (a run started or ended, a message landed), when a project opens or closes, and after the agent's use_machine or
+  stay_on_cloud, only when it changed. `GET /conversations/<id>/machine` answers the same.
 - **Server-sent relay path.** The app's `answerPath` reads the frame's `relay` and stops guessing; a server too old to
   send it is predicted as before. Restricted machines and the cloud machine never appear, as relayOrder never names them.
 - **The user's move** (`POST /conversations/<id>/machine {machine, approved?}`, `moveChat`) calls use_machine's own
   `useMachine` with `byUser`: its refusals and trust rules, no card (the sheet asked), and the agent's next notice says
   "the user moved it there in the app". A move use_machine would ask a card for (not the primary, not the cloud machine)
-  answers its question (`ask`) until sent with `approved`. Off the cloud machine the hand-off must run in a run
-  (releaseCloud copies the machine's work, under a card), so the route asks the agent to call use_machine, as a late
-  approval's rerun does. The primary is `PATCH /runner-tokens {primary: true}` from PR1.
+  answers its question (`ask`) until sent with `approved`. With only Restricted machines paired there is no primary, so
+  every move to one of them asks, and says it is Restricted. An agent's scheduled check or a watch-woken run under way
+  doesn't refuse the user's move (it refuses only the run's own use_machine). Off the cloud machine the hand-off must
+  run in a run (releaseCloud copies the machine's work, under a card), so the route asks the agent to call use_machine,
+  as a late approval's rerun does; only where the cloud machine keeps its work, and only to a machine awake (one asleep
+  is refused at once, and the sheet doesn't offer it). Where the cloud machine keeps nothing, a run on it finishes there
+  and the move is the next run's. The primary is `PATCH /runner-tokens {primary: true}` from PR1.
 - **Machines list.** The sidebar pill's flyout is headed Machines (Settings → Devices is PR8's). With one machine of the
   user's each row is as before; with several it adds Primary and Restricted tags, platform and "last seen". "Never
-  connected" is said as such.
+  connected" is said as such. The Mac reads as asleep when it isn't paired only while no other machine of the user's is.
 - **Chip and sheet.** Only with several machines, in the chips' row above the composer; the sheet lists the user's
   machines and, when a chat can be kept there, the cloud machine; Make primary on each Personal machine.
 - **Copy.** "via Mac", "Mac asleep", "not on Mac", sign-in notes, the empty main chat, capture toasts, Files' empty state,
@@ -204,10 +210,12 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **Media.** A `/file?runner=` embed is the machine's media in the app (its failure names the machine). Files lists a
   machine's folders and then reads and opens files from that machine (`/browse` says `runnerId`).
 - **Multi-machine `/git`.** With several machines and no `?runner=`, `/git` adds `name` and `others` (each other awake
-  machine's clones). The project page names the machine ("Active on <name>") and lists the repo's other checkouts.
+  machine's clones). The project page names the machine ("Active on <name>", the unnamed Mac as "Mac"), once a machine
+  and only while it is online, and lists the repo's other checkouts.
 - **Usage.** `report().machines` sums calls by the row's `machine`; Usage shows By machine beside By source with several.
 - **`pt`.** `pt machines [primary <m> | move <m> [--yes]]`, and `/machine [<m> [--yes]]` while attached; the status line
-  names the chat's machine with several.
+  names the chat's machine with several: its first line waits for the chat's `machine` frame, and a frame that
+  changes the line prints it again.
 - **Not here:** a picture the agent embeds by a bare path (not a screenshot) is still read from the main chat's machine
   first (`fileRunners`), since the message doesn't say which machine its run used.
 

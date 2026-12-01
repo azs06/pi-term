@@ -133,8 +133,11 @@ export type ChatMachine = {
 	readonly why: string;
 	/** "pin": the user or the agent moved it; "fallback" or "pending": a fallback card's; "primary": it follows the primary. */
 	readonly pref: "pin" | "fallback" | "pending" | "primary";
-	/** It can't be moved now: an open project keeps it on the cloud machine; a helper or a job doesn't choose. */
-	readonly locked?: "project" | "helper";
+	/**
+	 * It can't be moved now: an open project keeps it on the cloud machine; a helper or a job doesn't choose; an agent
+	 * without files and shell ("tools") runs nothing on a machine.
+	 */
+	readonly locked?: "project" | "helper" | "tools";
 	/** A coding session, which works through GitHub, so never moves to a Restricted machine. */
 	readonly session?: true;
 	/** Its work is on the cloud machine: a move off it first copies that work, which the agent does after the user's card. */

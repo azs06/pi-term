@@ -210,11 +210,15 @@ describe("other routes with several machines", () => {
 		await mintRunnerToken(stub, "work", { name: "Work laptop" });
 		await machine(stub, "work", { home: "/home/me", ...folders });
 		const git = (await (await stub.fetch("https://agent/git")).json()) as { runnerId: string; name: string; others: { runnerId: string; name: string; repos: unknown[] }[] };
-		expect(git).toMatchObject({ runnerId: "mac", name: "mac-host", others: [{ runnerId: "work", name: "Work laptop", repos: [] }] });
+		// The Mac with no name of its own is "Mac", as the Machines list calls it, not its hostname.
+		expect(git).toMatchObject({ runnerId: "mac", name: "Mac", others: [{ runnerId: "work", name: "Work laptop", repos: [] }] });
 		// One machine named by ?runner= is read alone, as before.
 		expect(await (await stub.fetch("https://agent/git?runner=work")).json()).not.toHaveProperty("others");
 		const roots = (await (await stub.fetch("https://agent/browse")).json()) as { runnerId: string; machine: string };
-		expect(roots).toMatchObject({ runnerId: "mac", machine: "mac-host" });
+		expect(roots).toMatchObject({ runnerId: "mac", machine: "Mac" });
+		// Read from the other machine, the Mac is among the others by that name too.
+		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "work", primary: true }) });
+		expect(await (await stub.fetch("https://agent/git")).json()).toMatchObject({ runnerId: "work", others: [{ runnerId: "mac", name: "Mac" }] });
 	});
 
 	it("keeps /git as it was with one Mac", async () => {
@@ -255,4 +259,115 @@ it("asleep machines keep their place in the view: a chat whose machine sleeps go
 	await waitForRunnerGone(stub, mac.hostname);
 	expect(await app.next((m) => m?.machine !== "mac")).toMatchObject({ machine: "cloud", home: "mac", why: "asleep", pref: "pin" });
 	app.socket.close();
+});
+
+describe("the user's move, against use_machine's rules and the chat's state", () => {
+	it("asks before moving to a Restricted Mac when no machine is Personal, and says it is Restricted", async () => {
+		const stub = agent("ui-move-all-restricted");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "office", { name: "Office PC", preset: "restricted" });
+		await machine(stub, "office");
+		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "mac", preset: "restricted" }) });
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "office", at: Date.now() });
+		// No primary: the Mac is no free move, though it is the stand-in.
+		const asked = await move(stub, { machine: "mac" });
+		expect(asked).toMatchObject({ status: 200, body: { ask: { what: "Move this chat to Mac?" } } });
+		expect(asked.body.ask.detail).toContain("Mac is Restricted");
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "office" });
+		// Said yes: pinned there, with no card.
+		expect(await move(stub, { machine: "mac", approved: true })).toMatchObject({ status: 200, body: { moved: "mac" } });
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
+	});
+
+	it("sends the chat's machine again when a project opens and closes", async () => {
+		const stub = agent("ui-frame-project");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		const app = await client(stub);
+		await app.next((m) => m !== null && m.locked === undefined);
+		const created = await stub.fetch("https://agent/projects", { method: "POST", body: JSON.stringify({ kind: "folder", name: "Taxes" }) });
+		const { project } = (await created.json()) as { project: { id: string } };
+		await stub.fetch(`https://agent/projects/${project.id}/open`, { method: "POST" });
+		expect(await app.next((m) => m?.locked === "project")).toMatchObject({ machine: "cloud", why: "project" });
+		await stub.fetch(`https://agent/projects/${project.id}/close`, { method: "POST" });
+		expect(await app.next((m) => m !== null && m.locked === undefined)).toMatchObject({ machine: "mac", why: "home" });
+		app.socket.close();
+	});
+
+	it("moves an agent's chat while its scheduled check runs, or a run a watch woke: the user's move isn't the run's", async () => {
+		const stub = agent("ui-move-unattended");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		await inside(stub, (instance) => {
+			instance.unattended = async () => true;
+			instance.watchWoken = async () => true;
+		});
+		expect(await move(stub, { machine: "work", approved: true })).toMatchObject({ status: 200, body: { moved: "work" } });
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
+	});
+
+	it("doesn't move an agent that runs nothing on a machine, which has no use_machine to come back with", async () => {
+		const stub = agent("ui-move-no-tools");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		const make = async (extensions: string[]) => {
+			const response = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: `Agent ${extensions.join(" ")}`, avatar: "A", purpose: "test", model: { provider: "faux", modelId: "tools" }, extensions }) });
+			expect(response.status).toBe(201);
+			return ((await response.json()) as { conversationId: number }).conversationId;
+		};
+		const web = await make(["web"]);
+		const { machine: view } = (await (await stub.fetch(`https://agent/conversations/${web}/machine`)).json()) as { machine: ChatMachine };
+		expect(view.locked).toBe("tools");
+		expect(await move(stub, { machine: "cloud" }, web)).toEqual({ status: 409, body: { error: "This agent has no files and shell tools, so nothing of it runs on a machine to move." } });
+		expect(await kvGet(stub, `machine-pref:${web}`)).toBeUndefined();
+		// One with files and shell moves as any chat does.
+		const shell = await make(["coding-tools"]);
+		const { machine: its } = (await (await stub.fetch(`https://agent/conversations/${shell}/machine`)).json()) as { machine: ChatMachine };
+		expect(its.locked).toBeUndefined();
+		expect(await move(stub, { machine: "cloud" }, shell)).toMatchObject({ status: 200, body: { moved: "cloud" } });
+	});
+
+	it("hands off the cloud machine's work to a machine awake only, saying so before any turn is spent", async () => {
+		const stub = agent("ui-move-handoff-rules");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		await mintRunnerToken(stub, "box", { name: "Linux box" });
+		// The chat's work kept on the cloud machine, and the machine asked asleep: nothing could be copied to it.
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "cloud", at: Date.now() });
+		expect(await move(stub, { machine: "box", approved: true })).toEqual({ status: 409, body: { error: "Linux box is asleep, and this chat's work on the cloud machine is copied to it before the chat moves. Try again once it is awake." } });
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "cloud" });
+	});
+
+	it("moves a chat whose run is on a cloud machine that keeps nothing with no hand-off: the run finishes there", async () => {
+		const stub = agent("ui-move-handoff-unkept");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		await inside(stub, (instance) => {
+			Object.defineProperty(instance, "keepsWorkspace", { get: () => false });
+			instance.currentRun = async () => 7;
+		});
+		await kvPut(stub, "pinned-runner", { runnerId: "cloud", run: 7 });
+		const moved = await move(stub, { machine: "work", approved: true });
+		expect(moved).toMatchObject({ status: 200, body: { moved: "work" } });
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
+	});
+
+	it("moves a thread on its own, and refuses a chat that isn't there or a method it doesn't take", async () => {
+		const stub = agent("ui-move-thread");
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Work laptop" });
+		await machine(stub, "work");
+		const { id } = (await (await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind: "thread" }) })).json()) as { id: number };
+		expect(await move(stub, { machine: "work", approved: true }, id)).toMatchObject({ status: 200, body: { moved: "work", machine: { home: "work", pref: "pin" } } });
+		expect(await kvGet(stub, `machine-pref:${id}`)).toMatchObject({ kind: "pin", machine: "work" });
+		// Main's own machine is untouched.
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+		expect((await move(stub, { machine: "work" }, 9999)).status).toBe(404);
+		expect((await stub.fetch("https://agent/conversations/main/machine", { method: "PUT", body: "{}" })).status).toBe(405);
+	});
 });

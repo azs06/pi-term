@@ -6,7 +6,7 @@
  * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number, head?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
  * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean }} Runner
- * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper", session?: true, handoff?: true, relay: Record<string, string | null> }} ChatMachine
+ * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, handoff?: true, relay: Record<string, string | null> }} ChatMachine
  * @typedef {{
  *   entries: Entry[],
  *   live: any | null,
@@ -1015,9 +1015,12 @@ export function machineLabel(runners, runnerId) {
  */
 let severalNow = false;
 
-/** Where a relayed model's login is, in words: "the Mac" with one machine of the user's, else theirs, or "your machines". */
-function loginsWhere(runnerId, runners) {
-	if (!severalNow) return "the Mac";
+/**
+ * Where a relayed model's login is, in words: "the Mac" with one machine of the user's, else theirs, or "your machines".
+ * `several`: whether several are paired, from the runners the caller reads, else as last listed.
+ */
+function loginsWhere(runnerId, runners, several = severalNow) {
+	if (!several) return "the Mac";
 	return runnerId ? machineLabel(runners ?? [], runnerId) : "your machines";
 }
 
@@ -1052,12 +1055,13 @@ export function pickerChoices(choices, current) {
  * Mac said (fixed words from its check).
  * @param {{ state: string, reason?: string }} signIn
  * @param {string} provider
+ * @param {boolean} [several] whether several machines of the user's are paired (answerPath's runners), else as last listed
  */
-function signInNote(signIn, provider) {
+function signInNote(signIn, provider, several = severalNow) {
 	const name = SIGN_IN_NAMES[provider] ?? provider;
-	const where = loginsWhere();
+	const where = loginsWhere(undefined, undefined, several);
 	const why = signIn.state === "signed-out" ? `you're signed out of ${name} in pi on ${where}` : `your ${name} sign-in on ${where} has expired`;
-	return { why, until: `until you sign in to ${name} again on ${severalNow ? "one of your machines" : "the Mac"} (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }), ...(severalNow && { said: "Your machine" }) };
+	return { why, until: `until you sign in to ${name} again on ${several ? "one of your machines" : "the Mac"} (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }), ...(several && { said: "Your machine" }) };
 }
 
 /**
@@ -1227,13 +1231,13 @@ export function pathNote(path) {
  * @param {Runner[]} [runners]
  */
 export function viaWords(runnerId = undefined, runners = undefined) {
-	if (!severalNow) return "via Mac";
+	if (!(runners === undefined ? severalNow : severalMachines(runners))) return "via Mac";
 	return `via ${runnerId ? machineLabel(runners ?? [], runnerId) : "your machines"}`;
 }
 
 /** A relayed model's tooltip: whose login answers it, and who stands in while that can't. */
 export function loginTitle(runnerId, runners, standIns) {
-	if (!severalNow) return `your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers`;
+	if (!(runners === undefined ? severalNow : severalMachines(runners))) return `your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers`;
 	return runnerId ? `your ChatGPT login on ${machineLabel(runners ?? [], runnerId)}; while it can't, ${standIns} answers` : `your ChatGPT login on your machines; while none can, ${standIns} answers`;
 }
 
@@ -1269,7 +1273,7 @@ export function answerPath(state) {
 	const relaying = told !== undefined ? told : mac?.online && !mac.restricted && mac.models?.includes(value) ? mac.runnerId : null;
 	if (relaying) return { kind: "mac", label, ...(several && { machine: relaying, via: machineLabel(runners, relaying) }) };
 	// Waking the machine won't help: its login needs signing in again, so this wins over "asleep".
-	if (signInBroken(choice)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], state: "sign-in expired", ...signInNote(choice.signIn, model.provider) };
+	if (signInBroken(choice)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], state: "sign-in expired", ...signInNote(choice.signIn, model.provider, several) };
 	if (several) {
 		// Only a Personal machine may relay: a Restricted one awake changes nothing.
 		const personal = ownMachines(runners).filter((runner) => !runner.restricted);
