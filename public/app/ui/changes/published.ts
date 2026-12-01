@@ -17,10 +17,10 @@ export function publishedMeta(item: GalleryItem): string {
 	return `${item.kind === "page" ? "Page" : "App"} · v${item.version} · ${item.publicUrl ? `public${behind}` : "only you"}`;
 }
 
-/** The preview's line: Cloudflare's, its build's state, and when it goes. */
+/** The preview's line: Cloudflare's, its build's state, and that anyone with the link can open it (PiTerm can't stop it). */
 export function previewMeta(preview: BranchPreview): string {
-	const state = preview.state === "building" ? "building" : preview.state === "failed" ? "last build failed" : "public";
-	return `Cloudflare preview · ${state} · goes when the branch merges`;
+	const state = preview.state === "building" ? "building" : preview.state === "failed" ? "last build failed" : "ready";
+	return `Cloudflare preview · ${state} · public, managed on Cloudflare`;
 }
 
 /** A link's host and path, shortened, as the row shows it. */

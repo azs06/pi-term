@@ -6,7 +6,7 @@ import { WORKERS_BUILDS_APP } from "./deploy/status.ts";
  * Build's preview URL). Apps and files are recorded by name as their tools run; GET /published answers from what is
  * live now (R2), so one deleted elsewhere (the Artifacts page, another chat, the agent) drops out. A branch preview is
  * read from the session's branch's check runs on GitHub: Cloudflare's, so the user can open it but not take it down
- * from here (it goes when the branch is merged or deleted).
+ * from here (Cloudflare keeps a branch's alias until its own limit drops it; its dashboard manages it).
  */
 
 export type PublishedRecord = { readonly kind: "app" | "file"; readonly key: string; readonly at: number };

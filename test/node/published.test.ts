@@ -38,7 +38,7 @@ it("words the strip's rows", () => {
 	expect(publishedMeta(app)).toBe("App · v4 · public (v3)");
 	expect(publishedMeta({ ...app, publicUrl: null, publicVersion: null })).toBe("App · v4 · only you");
 	expect(publishedMeta({ kind: "file", id: "x", name: "a.pdf", url: "u", publicUrl: null, contentType: "", size: 1, updatedAt: 0 })).toBe("Shared file · only you");
-	expect(previewMeta({ url: "u", name: "n", state: "building" })).toBe("Cloudflare preview · building · goes when the branch merges");
+	expect(previewMeta({ url: "u", name: "n", state: "building" })).toBe("Cloudflare preview · building · public, managed on Cloudflare");
 	expect(shortUrl("https://pi-session-site.acct.workers.dev/")).toBe("pi-session-site.acct.workers.dev");
 	expect(shortUrl("https://apps.example/demo/")).toBe("apps.example/demo");
 	expect(liveCount({ items: [app], preview: { url: "u", name: "n", state: "ready" } })).toBe(2);

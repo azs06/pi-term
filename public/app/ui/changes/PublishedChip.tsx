@@ -2,7 +2,7 @@
  * Above the composer: what this chat put online (GET /published, src/published.ts). The hosted apps the agent published
  * here, the files it shared here, and a coding session's branch preview. A tap lists them in a popover: each opens, its
  * link copies, and what PiTerm hosts can be made public or private and taken down (once confirmed). A branch preview is
- * Cloudflare's: it opens, and the list says it goes when the branch is merged or deleted. Nothing while the chat has put
+ * Cloudflare's: it opens and its build's page opens, and the list says it is public and PiTerm can't take it down. Nothing while the chat has put
  * nothing online.
  */
 import { queryOptions, useQuery } from "@tanstack/react-query";
