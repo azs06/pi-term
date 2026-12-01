@@ -2404,6 +2404,18 @@ export class AgentDO extends DurableObject<Env> {
 				}
 				return fail("not found", 404);
 			}
+			// The page of a chat's history before an entry: what its snapshot left out (src/clients.ts historyPage).
+			const history = /^\/(\d+)\/entries$/.exec(rest);
+			if (history) {
+				if (request.method !== "GET") return fail("not found", 404);
+				const before = Number(url.searchParams.get("before"));
+				if (!Number.isSafeInteger(before) || before <= 0) return fail("before must be an entry id");
+				try {
+					return Response.json(await this.clients.history(Number(history[1]), before));
+				} catch (error) {
+					return fail(error, 404);
+				}
+			}
 			const id = Number(rest.slice(1));
 			// A deleted thread can be deleted again until the purge takes it: a retry finishes a delete cut short.
 			const deletable = request.method === "DELETE" && Number.isSafeInteger(id) && id > 0 && ["thread", "session"].includes(this.conversations.row(id)?.kind ?? "");

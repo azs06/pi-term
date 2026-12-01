@@ -174,3 +174,105 @@ it("forgets the copies of chats that are gone", () => {
 	forgetSending(state, (id: number) => id === 6);
 	expect(state.sending.map((s: { requestId: string }) => s.requestId)).toEqual(["r1"]);
 });
+
+it("keeps older entries read since across a snapshot of the same chat, and says when the server holds more", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number, conversationId = 1) => ({ id, conversationId, kind: "pi.user", model: [{ role: "user", content: `m${id}` }] });
+	const frame = (ids: number[], truncated: number, conversationId = 1) => ({ type: "snapshot", conversationId, snapshot: { type: "snapshot", entries: ids.map((id) => entry(id, conversationId)), agent: {} }, truncated, runners: [], choices: [] });
+	const state = reduce(emptyState(), frame([50, 51], 49));
+	expect(state.earlier).toBe(true);
+	readEarlier(state, 1, { entries: [entry(30), entry(40)], more: true });
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([30, 40, 50, 51]);
+	expect(state.earlier).toBe(true);
+	// A reconnect's snapshot has only the newest: what was read stays, and there is still more.
+	reduce(state, frame([50, 51, 52], 49));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([30, 40, 50, 51, 52]);
+	expect(state.earlier).toBe(true);
+	// The last page: the chat is whole here, also after another snapshot.
+	readEarlier(state, 1, { entries: [entry(1), entry(40)], more: false });
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([1, 30, 40, 50, 51, 52]);
+	expect(state.earlier).toBe(false);
+	reduce(state, frame([50, 51, 52], 49));
+	expect(state.earlier).toBe(false);
+	expect(state.entries).toHaveLength(6);
+	// A page for a chat no longer shown is dropped; a snapshot that left nothing out has no earlier.
+	readEarlier(state, 7, { entries: [entry(0, 7)], more: false });
+	expect(state.entries).toHaveLength(6);
+	reduce(state, frame([1, 2], 0));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([1, 2]);
+	expect(state.earlier).toBe(false);
+	// Another chat's entries are never kept in front of this one's.
+	const other = reduce(emptyState(), frame([50], 49));
+	readEarlier(other, 1, { entries: [entry(10)], more: true });
+	other.focusId = 7;
+	reduce(other, frame([60], 59, 7));
+	expect(other.entries.map((e: { id: number }) => e.id)).toEqual([60]);
+});
+
+it("keeps a compacted chat's head marker in front of the history read, across a reconnect", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number, head?: number) => ({ id, conversationId: 1, kind: head === undefined ? "pi.user" : "pi.compaction", ...(head === undefined ? {} : { head }), model: [] });
+	const frame = (ids: number[]) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map((id) => entry(id)), agent: {} }, truncated: 10 });
+	const state = reduce(emptyState(), frame([50, 51]));
+	readEarlier(state, 1, { entries: [entry(900, 40), entry(40), entry(45)], more: false });
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([900, 40, 45, 50, 51]);
+	expect(state.earlier).toBe(false);
+	reduce(state, frame([50, 51, 52]));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([900, 40, 45, 50, 51, 52]);
+	expect(state.earlier).toBe(false);
+});
+
+it("drops the history held when a snapshot no longer joins onto it, so no gap shows", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number) => ({ id, conversationId: 1, kind: "pi.user", model: [] });
+	const frame = (ids: number[]) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map(entry), agent: {} }, truncated: 40 });
+	const state = reduce(emptyState(), frame([50, 51]));
+	readEarlier(state, 1, { entries: [entry(40)], more: true });
+	// Back after a long while: the snapshot starts at 90; 52–89 aren't held, so 40–51 go, and the server has the rest.
+	reduce(state, frame([90, 91]));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([90, 91]);
+	expect(state.earlier).toBe(true);
+});
+
+it("drops a page asked before a reconnect's snapshot moved the chat's oldest entry, so no gap is left", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number) => ({ id, conversationId: 1, kind: "pi.user", model: [] });
+	const frame = (ids: number[]) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map(entry), agent: {} }, truncated: 40 });
+	const state = reduce(emptyState(), frame([50, 51]));
+	// Asked before 50; meanwhile a reconnect's snapshot starts at 90.
+	reduce(state, frame([90, 91]));
+	readEarlier(state, 1, { entries: [entry(1), entry(49)], more: false }, 50);
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([90, 91]);
+	expect(state.earlier).toBe(true);
+	// Asked from where the chat starts now, it joins.
+	readEarlier(state, 1, { entries: [entry(80), entry(89)], more: true }, 90);
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([80, 89, 90, 91]);
+});
+
+it("drops what was read before a newer compaction, even when the snapshot still overlaps it", async () => {
+	// @ts-expect-error plain JS module shared with the browser
+	const { readEarlier } = await import("../../public/app/state.js");
+	const entry = (id: number) => ({ id, conversationId: 1, kind: "pi.user", model: [] });
+	const frame = (ids: number[], head?: number) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map(entry), agent: {} }, truncated: 40, ...(head === undefined ? {} : { head }) });
+	const state = reduce(emptyState(), frame([75, 76, 77]));
+	readEarlier(state, 1, { entries: [entry(1), entry(70), entry(74)], more: false }, 75);
+	expect(state.earlier).toBe(false);
+	// The same view again (a reconnect): what was read stays.
+	reduce(state, frame([75, 76, 77, 78]));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([1, 70, 74, 75, 76, 77, 78]);
+	// A compaction to a head at 70 (its marker 99 trimmed off): what is held before goes, and the server has the rest.
+	reduce(state, frame([75, 76, 77, 78, 99 + 1], 99));
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([75, 76, 77, 78, 100]);
+	expect(state.earlier).toBe(true);
+	expect(state.headId).toBe(99);
+});
+
+it("keeps a compaction's head marker first as live entries come in", () => {
+	const state = reduce(emptyState(), { type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: [{ id: 95, conversationId: 1, kind: "pi.compaction", head: 70 }, { id: 70, conversationId: 1, kind: "pi.user", model: [] }, { id: 94, conversationId: 1, kind: "pi.user", model: [] }], agent: {} }, truncated: 0, head: 95 });
+	reduce(state, { type: "events", conversationId: 1, events: [{ type: "entry_appended", entry: { id: 96, conversationId: 1, kind: "pi.user", model: [] } }] });
+	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([95, 70, 94, 96]);
+});

@@ -49,6 +49,31 @@ const settle = (stub: DurableObjectStub) =>
 const row = (stub: DurableObjectStub, id: number) => inside(stub, (instance) => instance.conversations.row(id));
 
 describe("the conversation index", () => {
+	it("pages a chat's history before an entry, for any chat a client may open", async () => {
+		const stub = agent("threads-history");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		faux.setResponses([fauxAssistantMessage("First answer."), fauxAssistantMessage("Second answer.")]);
+		for (const text of ["one", "two"]) {
+			const submitted = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
+			await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		}
+		await settle(stub);
+		const all = await call(stub, `/conversations/${thread.id}/entries?before=999999`);
+		expect(all.status).toBe(200);
+		expect(all.body.more).toBe(false);
+		const ids = all.body.entries.map((e: { id: number }) => e.id);
+		expect(ids.length).toBeGreaterThanOrEqual(4);
+		expect(JSON.stringify(all.body.entries)).toContain("Second answer.");
+		// Before the last: the rest, oldest first.
+		const before = await call(stub, `/conversations/${thread.id}/entries?before=${ids.at(-1)}`);
+		expect(before.body.entries.map((e: { id: number }) => e.id)).toEqual(ids.slice(0, -1));
+		// The main chat is 1; an unknown chat or a bad entry id is refused.
+		expect((await call(stub, "/conversations/1/entries?before=5")).status).toBe(200);
+		expect((await call(stub, "/conversations/987654/entries?before=5")).status).toBe(404);
+		expect((await call(stub, `/conversations/${thread.id}/entries?before=x`)).status).toBe(400);
+		expect((await call(stub, `/conversations/${thread.id}/entries?before=5`, "POST", {})).status).toBe(404);
+	});
+
 	it("creates, lists, renames, pins and deletes threads; a deleted one is gone from the list and can't be opened", async () => {
 		const stub = agent("threads-crud");
 		const first = await call(stub, "/conversations", "POST", { kind: "thread" });

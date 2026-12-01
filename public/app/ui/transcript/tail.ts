@@ -29,3 +29,16 @@ export function tailOf(ids: readonly string[], anchor: string | null | undefined
 	if (at < 0) return tailOf(ids, undefined);
 	return { from: at, anchor };
 }
+
+/**
+ * Where the drawn rows start once a page of older history read from the server (store/history.ts) has come in above
+ * them: its newest EARLIER_ROWS rows drawn, the rest left behind "Show earlier messages". `asked` is the chat's first
+ * row and its count of rows when the page was asked for; grouping may give that row another id (a tool call cut off
+ * from its answer joins it), and then the count says how many came. A row id (the anchor), or null to draw them all.
+ */
+export function landedAnchor(ids: readonly string[], asked: { first: string | null; length: number }): string | null {
+	const at = asked.first === null ? -1 : ids.indexOf(asked.first);
+	const added = at >= 0 ? at : Math.max(0, ids.length - asked.length);
+	const to = Math.max(0, added - EARLIER_ROWS);
+	return to === 0 ? null : (ids[to] ?? null);
+}

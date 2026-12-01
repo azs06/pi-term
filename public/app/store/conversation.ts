@@ -132,6 +132,7 @@ export function flush(): void {
 		ids,
 		items: rows,
 		hasItems: items.length > 0,
+		earlier: state.earlier === true,
 		busy: state.busy,
 		focusId: state.focusId,
 		focus: state.focus,
@@ -213,5 +214,5 @@ export function resetBridge(options: { schedule?: Schedule; verify?: boolean } =
 	ids = [];
 	verifyFastPath = options.verify ?? false;
 	if (options.schedule) schedule = options.schedule;
-	app.setState({ conv: { ...app.getState().conv, version: 0, ids: [], items: new Map(), hasItems: false } });
+	app.setState({ conv: { ...app.getState().conv, version: 0, ids: [], items: new Map(), hasItems: false, earlier: false } });
 }

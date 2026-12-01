@@ -3,6 +3,7 @@ import { MAIN_CONVERSATION, mainLabel, type SummaryAgent } from "../../state.js"
 import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
 import { retryChat, setDraftText } from "../../store/chat.ts";
+import { loadEarlier } from "../../store/history.ts";
 import { PENDING_CHAT } from "../../store/protocol.ts";
 import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
@@ -14,14 +15,15 @@ import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
 import { cardRuns, reportMask, RUN_MIN } from "./cards.ts";
 import { Row } from "./Rows.tsx";
-import { EARLIER_ROWS, tailOf } from "./tail.ts";
+import { EARLIER_ROWS, landedAnchor, tailOf } from "./tail.ts";
 
 /**
  * #scroller: the chat's transcript (#log) and its empty state. Hidden off the chat. Each row is its own memo'd
  * component (Rows.tsx), keyed by the chat it belongs to as well as its id: entry ids repeat across chats, and a
  * chat opened afresh starts its rows (and their folds) over.
  *
- * A long chat opens with its newest rows drawn (tail.ts, useTail); the older ones come on "Show earlier messages".
+ * A long chat opens with its newest rows drawn (tail.ts, useTail); the older ones come on "Show earlier messages", read
+ * from the server (store/history.ts) once the rows here run out and its snapshot left older ones out.
  */
 export function ChatView() {
 	const tab = useTab();
@@ -34,7 +36,9 @@ export function ChatView() {
 	// Whether the rows are the server's whole copy of the chat: not while drawn from what was kept, or from a partial
 	// snapshot, nor after the server said it couldn't send it (the loaders stop then; the rows are still not its copy).
 	const whole = useApp((s) => s.session.loadedFocus === s.conv.focusId && !s.session.partial);
-	const tail = useTail(all, epoch, scroller, !whole);
+	// More on the server than the snapshot brought: offered once its whole copy is in.
+	const earlier = useConv((c) => c.earlier) && whole;
+	const tail = useTail(all, epoch, scroller, !whole, earlier);
 	const ids = tail.ids;
 	const keys = useRowKeys(ids, epoch);
 	// Track which transcript row currently holds focus so settling a turn never unmounts an open tool or thinking fold the reader is in.
@@ -47,9 +51,9 @@ export function ChatView() {
 	const run = useRun();
 	return (
 		<div id="scroller" className="scroller" role="region" aria-label="Chat" aria-busy={loading !== undefined} hidden={tab !== "agent"} ref={scroller.ref} onScroll={scroller.onScroll}>
-			{tail.hidden > 0 && (
-				<button type="button" id="show-earlier" className="show-earlier" onClick={tail.showMore}>
-					Show earlier messages ({tail.hidden})
+			{(tail.hidden > 0 || earlier) && (
+				<button type="button" id="show-earlier" className="show-earlier" onClick={tail.showMore} disabled={tail.loading} aria-busy={tail.loading}>
+					{tail.loading ? "Loading earlier messages…" : tail.hidden > 0 ? `Show earlier messages (${tail.hidden})` : "Show earlier messages"}
 				</button>
 			)}
 			<ol
@@ -316,19 +320,29 @@ function useOpenCards(epoch: number): { ref: RefObject<HTMLOListElement | null>;
  * Render only reads the refs: what the render decided is kept by its commit (a layout effect), so a render React
  * throws away changes nothing.
  */
-function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObject<HTMLDivElement | null>; isStuck: () => boolean }, stale: boolean) {
+function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObject<HTMLDivElement | null>; isStuck: () => boolean }, stale: boolean, earlier: boolean) {
 	/** What the last committed render decided: for which chat, from which row, and whether its rows were the whole. */
 	const kept = useRef<{ epoch: number; anchor: string | null | undefined; stale: boolean; expanded: boolean }>({ epoch, anchor: undefined, stale, expanded: false });
 	/** The scroller as the last commit left it: its rows' height and where the reader was. */
 	const geometry = useRef<{ height: number; top: number } | undefined>(undefined);
 	/** "Show earlier messages" asked: the scroller as it was then. */
 	const asked = useRef<{ height: number; top: number } | undefined>(undefined);
+	/**
+	 * Earlier rows asked of the server (the rows here had run out): the chat's first row and how many there were then.
+	 * When its page comes in above them, the next EARLIER_ROWS of it are drawn, the rest left behind the button.
+	 */
+	const reading = useRef<{ epoch: number; first: string | null; length: number } | undefined>(undefined);
+	const [loading, setLoading] = useState(false);
 	const [, redraw] = useState(0);
 	const same = kept.current.epoch === epoch;
 	// The whole copy has just come, after rows drawn from what was kept or from a partial snapshot.
 	const settling = same && kept.current.stale && !stale;
-	const expanded = same && kept.current.expanded;
-	const base = !same || (settling && !expanded) ? undefined : kept.current.anchor;
+	const asking = reading.current;
+	// The server's page has come in above the rows that were first.
+	const landed = same && asking !== undefined && asking.epoch === epoch && all.length > 0 && all[0] !== asking.first;
+	const expanded = landed || (same && kept.current.expanded);
+	let base = !same || (settling && !expanded) ? undefined : kept.current.anchor;
+	if (landed) base = landedAnchor(all, asking);
 	// Nothing to decide on before its rows come (the snapshot).
 	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, base);
 	const ids = useMemo(() => (from === 0 ? all : all.slice(from)), [all, from]);
@@ -340,14 +354,16 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 	const [quiet, setQuiet] = useState(false);
 	useLayoutEffect(() => {
 		kept.current = { epoch, anchor, stale, expanded };
+		if (landed || (reading.current !== undefined && reading.current.epoch !== epoch)) reading.current = undefined;
 		const el = scroller.ref.current;
 		// Rows came above: the scroller moves by what they added (or took away), so what the reader sees stays put. Asked
-		// for, always; brought by the whole snapshot, only for a reader who scrolled up (pinned, the chat pins itself).
-		const was = asked.current ?? (settling && !scroller.isStuck() ? geometry.current : undefined);
+		// for, always (the server's page as it lands, from where the reader is then); brought by the whole snapshot, only
+		// for a reader who scrolled up (pinned, the chat pins itself).
+		const was = asked.current ?? (landed ? geometry.current : undefined) ?? (settling && !scroller.isStuck() ? geometry.current : undefined);
 		asked.current = undefined;
 		if (el && was) el.scrollTop = was.top + (el.scrollHeight - was.height);
 		if (el) geometry.current = { height: el.scrollHeight, top: el.scrollTop };
-		if (settling) setQuiet(true);
+		if (settling || landed) setQuiet(true);
 	});
 	useEffect(() => {
 		if (!quiet) return;
@@ -356,13 +372,26 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 	}, [quiet, from]);
 	const showMore = () => {
 		const el = scroller.ref.current;
+		if (from === 0) {
+			// Every row here is drawn: the rest are on the server.
+			// No row at all is possible too: tool results whose calls the snapshot left out draw none. The entries' own
+			// cursor drives the read (store/history.ts), so it goes ahead.
+			if (!earlier || loading) return;
+			reading.current = { epoch, first: all[0] ?? null, length: all.length };
+			setLoading(true);
+			void loadEarlier().then((came) => {
+				if (!came) reading.current = undefined;
+				setLoading(false);
+			});
+			return;
+		}
 		if (el) asked.current = { height: el.scrollHeight, top: el.scrollTop };
 		const to = Math.max(0, from - EARLIER_ROWS);
 		kept.current = { ...kept.current, anchor: to === 0 ? null : (all[to] ?? null), expanded: true };
 		setQuiet(true);
 		redraw((n) => n + 1);
 	};
-	return { ids, hidden: from, quiet: quiet || settling, showMore, geometry };
+	return { ids, hidden: from, quiet: quiet || settling || landed, showMore, geometry, loading };
 }
 
 /** Rows that streamed so far: each live row's key is its own, so a reply streamed after one settled can't take it. */
