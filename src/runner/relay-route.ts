@@ -88,8 +88,8 @@ const LEGACY_MACHINE = "mac";
 /**
  * The machine a resume runs on is its session's; otherwise the one named, else the chat's machine, the primary, then
  * any machine connected and signed in. Never the cloud machine, and never one without the `claudeCode` cap. A machine
- * that said it is signed out (or signed in some other way) is passed over unless named, where the call says why; one
- * too old to say is tried, and its command checks the login itself.
+ * that said it is signed out (or signed in some other way) is passed over unless named, where the call says why (while
+ * it is awake; asleep, that it is offline); one too old to say is tried, and its command checks the login itself.
  */
 export function claudeCodeOrder(input: CodeInput): CodeChoice {
 	const machine = (id: string) => input.machines.find((m) => m.id === id);
@@ -98,7 +98,8 @@ export function claudeCodeOrder(input: CodeInput): CodeChoice {
 		const m = machine(id);
 		if (m === undefined) return { kind: "refused", why: "unknown", machine: id };
 		if (!m.claudeCode) return { kind: "refused", why: "restricted", machine: id };
-		if (m.state !== undefined && m.state !== "ok") return { kind: "refused", why: "state", machine: id, state: m.state };
+		// Only while it is up: asleep, the call says so, since its sign-in may be current again by the time it wakes.
+		if (m.online && m.state !== undefined && m.state !== "ok") return { kind: "refused", why: "state", machine: id, state: m.state };
 		return { kind: "try", machines: [id], only };
 	};
 	if (input.resume !== undefined) return pinned(input.resume.machine ?? LEGACY_MACHINE, "resume");

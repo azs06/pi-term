@@ -49,4 +49,7 @@ it("predicts the relay from any of the user's machines that relays the model, ne
 	expect(answerPath(state([{ ...MAC, online: false }, WORK]))).toEqual({ kind: "mac", label: "GPT-6.1 Sol", machine: "work", via: "Work laptop" });
 	expect(answerPath(state([{ ...MAC, online: false }, { ...WORK, restricted: true }]))).toMatchObject({ kind: "fallback", state: "Mac asleep" });
 	expect(answerPath(state([{ ...MAC, online: false }, { ...CLOUD, models: ["openai/gpt-6.1-sol"] }]))).toMatchObject({ kind: "fallback" });
+	// The Mac Restricted and awake, listing the model: the server never relays through it, so a fallback answers.
+	expect(answerPath(state([{ ...MAC, restricted: true }]))).toMatchObject({ kind: "fallback", state: "not on Mac" });
+	expect(answerPath(state([{ ...MAC, restricted: true }, { ...WORK, online: false }]))).toMatchObject({ kind: "fallback" });
 });

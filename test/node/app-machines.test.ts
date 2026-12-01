@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { chatMachineLine, findMachine, machineLines, moveText, parseMachines } from "../../cli/machines.ts";
+import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, StatusLines } from "../../cli/machines.ts";
 import { machineMedia } from "../../public/app/lib/markdown.ts";
 import { answerPath, emptyState, loginTitle, machineLabel, pathNote, reduce, viaWords } from "../../public/app/state.js";
-import { chipText, deriveMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
+import { chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
 import { renderUsage } from "../../public/app/usage.js";
 
 /*
@@ -189,5 +189,104 @@ describe("pt machines", () => {
 		expect(moveText({ ask: { what: "Move this chat to Linux box?", detail: "Files don't move." } }, "Linux box", "pt machines move box --yes")).toBe("Move this chat to Linux box?\nFiles don't move.\nTo move it, run again with --yes: pt machines move box --yes");
 		expect(moveText({ moved: "box" }, "Linux box", "")).toBe("moved: this chat uses Linux box from its next run");
 		expect(moveText({ handoff: true }, "Mac", "")).toContain("asked the agent to move this chat to Mac");
+	});
+});
+
+describe("review fixes (PR #318)", () => {
+	it("shows no phantom Mac asleep when the one machine paired isn't the Mac", () => {
+		expect(deriveMachines([{ ...LINUX, online: true }, CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([
+			["box", "online"],
+			["cloud", "online"],
+		]);
+		// Nothing paired yet: the Mac reads as asleep, as before machines had tokens.
+		expect(deriveMachines([CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([
+			["mac", "asleep"],
+			["cloud", "online"],
+		]);
+	});
+
+	it("says an approved fallback is instead of the chat's machine once that one wakes, not that it sleeps", () => {
+		const fallback = { ...VIEW, machine: "box", home: "mac", work: "box", why: "fallback", pref: "fallback" as const };
+		const awakeBox = { ...LINUX, online: true };
+		expect(chipText([{ ...MAC, online: false }, awakeBox], fallback)).toEqual({ name: "Linux box", note: "Mac asleep", state: "online" });
+		expect(chipText([MAC, awakeBox], fallback)).toEqual({ name: "Linux box", note: "instead of Mac", state: "online" });
+		expect(chatMachineLine([{ ...MAC, online: false }, awakeBox], fallback)).toBe("this chat's tools run on Linux box (Mac is asleep)");
+		expect(chatMachineLine([MAC, awakeBox], fallback)).toBe("this chat's tools run on Linux box (instead of Mac)");
+		// An open project keeps the chat on the cloud machine while its own is awake: that is why, not a machine asleep.
+		expect(chatMachineLine([MAC, awakeBox, CLOUD], { ...VIEW, machine: "cloud", why: "project", locked: "project" })).toBe("this chat's tools run on the cloud machine (a project is open)");
+	});
+
+	it("offers no free move to a Restricted machine when none is Personal", () => {
+		const options = sheetOptions([{ ...MAC, primary: false, restricted: true }, OFFICE, CLOUD], { ...VIEW, machine: "office", home: "office", work: "office", pref: "pin" });
+		expect(options.map((o) => [o.id, o.primary, o.asks])).toEqual([
+			["mac", false, true],
+			["office", false, true],
+			["cloud", false, false],
+		]);
+	});
+
+	it("offers no machine asleep while the chat's work on the cloud machine must be copied to it", () => {
+		const options = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", home: "cloud", work: "cloud", why: "kept", pref: "pin", handoff: true });
+		expect(options.map((o) => [o.id, o.disabled ?? ""])).toEqual([
+			["mac", ""],
+			["box", "Asleep: the cloud machine's work is copied to it first"],
+			["cloud", ""],
+		]);
+	});
+
+	it("gives an agent that runs nothing on a machine no chip, nor anything to pick", () => {
+		const tools = { ...VIEW, locked: "tools" as const };
+		expect(showsMachineChip([MAC, LINUX, CLOUD], tools)).toBe(false);
+		expect(sheetOptions([MAC, LINUX, CLOUD], tools).every((o) => o.disabled === "This agent runs nothing on a machine")).toBe(true);
+		expect(chatMachineLine([MAC, LINUX], tools)).toBe("this agent has no files and shell tools: nothing of it runs on a machine");
+	});
+
+	it("reads the machines it is given, not the last listed, for the relay's words", () => {
+		// The last runners listed had several machines.
+		stateWith([MAC, LINUX, CLOUD]);
+		expect(viaWords("mac", [MAC, CLOUD])).toBe("via Mac");
+		expect(loginTitle("mac", [MAC, CLOUD], "Claude Sonnet 5.5")).toBe("your ChatGPT login on the Mac; while the Mac can't, Claude Sonnet 5.5 answers");
+		// A state of one Mac's, read on its own: its sign-in note says the Mac.
+		const one = { ...emptyState(), choices: [{ ...CHOICES[0], signIn: { state: "signed-out" } }, CHOICES[1]], agent: { model: { provider: "openai", modelId: "gpt-6.1-sol" } }, runners: [MAC, CLOUD], machine: { ...VIEW, relay: { "openai/gpt-6.1-sol": null } } } as never;
+		expect(answerPath(one)).toMatchObject({ why: "you're signed out of ChatGPT in pi on the Mac", until: "until you sign in to ChatGPT again on the Mac (run `pi` and log in)" });
+		expect(answerPath(one)).not.toHaveProperty("said");
+		stateWith([MAC, CLOUD]);
+	});
+
+	it("shows a project's other clones once a machine, and only on machines awake now", () => {
+		const clone = { path: "~/src/app", github: "me/app", changes: [] };
+		const git = {
+			machine: "mac-host",
+			runnerId: "mac",
+			repos: [clone],
+			github: [],
+			others: [
+				{ runnerId: "box", name: "Linux box", repos: [clone, { ...clone, path: "~/src/app-2" }] },
+				{ runnerId: "office", name: "Office PC", repos: [clone] },
+			],
+		};
+		const awakeBox = { ...LINUX, online: true };
+		expect(projectMachines("me/app", git, [MAC, awakeBox, OFFICE], true)).toEqual({ local: MAC, elsewhere: [{ runnerId: "box", name: "Linux box" }, { runnerId: "office", name: "Office PC" }] });
+		// The box went to sleep since /git was read, and the Mac /git read is asleep too: neither is active.
+		expect(projectMachines("me/app", git, [{ ...MAC, online: false }, LINUX, OFFICE], true)).toEqual({ local: undefined, elsewhere: [{ runnerId: "office", name: "Office PC" }] });
+		// Offline, nothing is said to be active.
+		expect(projectMachines("me/app", git, [MAC, awakeBox, OFFICE], false)).toEqual({ local: undefined, elsewhere: [] });
+	});
+
+	it("prints a chat's status line in pt once its machine is known, and again when its machine frame changes it", () => {
+		const lines = new StatusLines();
+		// Several machines: the snapshot's line waits for the machine frame.
+		expect(lines.shown("2 of your machines online · GPT", false)).toBeUndefined();
+		expect(lines.machine("on Mac · GPT via Mac")).toBe("on Mac · GPT via Mac");
+		// The same frame again prints nothing; one that moves the chat does, after runners printed the old place.
+		expect(lines.machine("on Mac · GPT via Mac")).toBeUndefined();
+		expect(lines.printed("on Mac · GPT via Mac")).toBe("on Mac · GPT via Mac");
+		expect(lines.machine("on Linux box · GPT via Linux box")).toBe("on Linux box · GPT via Linux box");
+		// A server that never sends it: the line owed, late; one printed already isn't again.
+		expect(lines.shown("x", false)).toBeUndefined();
+		expect(lines.late("x")).toBe("x");
+		expect(lines.late("x")).toBeUndefined();
+		// One machine: printed with the snapshot, as before.
+		expect(lines.shown("Mac online (MacBook-Pro) · GPT via Mac", true)).toBe("Mac online (MacBook-Pro) · GPT via Mac");
 	});
 });

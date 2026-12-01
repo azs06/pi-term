@@ -649,9 +649,15 @@ export class Approvals {
 		return this.deps.kv.get<CiRepository>(`${CI_PREFIX}${scope}:${repo}`) ?? (scope === MAIN_SCOPE ? this.deps.kv.get<CiRepository>(CI_PREFIX + repo) : undefined);
 	}
 
-	/** A repository approval nobody answered in time. (Other approvals time out in `ask`.) */
+	/**
+	 * A repository approval nobody answered in time, or a card that is never parked (`noPark`) past its wait: the call that
+	 * waited on it was stopped, or the object restarted away from it, so no answer can reach it any more. (Other
+	 * approvals time out in `ask`.)
+	 */
 	private expired(approval: Approval): boolean {
-		return approval.ci !== undefined && approval.decision === undefined && this.now() >= approval.at + APPROVAL_TIMEOUT_MS;
+		if (approval.decision !== undefined) return false;
+		if (approval.noPark === true) return this.now() >= approval.at + (approval.waitMs ?? approvalTiming.waitMs);
+		return approval.ci !== undefined && this.now() >= approval.at + APPROVAL_TIMEOUT_MS;
 	}
 
 	/** A parked approval left unanswered for a day. */

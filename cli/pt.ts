@@ -34,7 +34,7 @@ import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, severalMachines, transcript } from "../public/app/state.js";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
-import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines } from "./machines.ts";
+import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines, StatusLines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
 import { type ClaimSeen, claimLines, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
@@ -224,6 +224,8 @@ async function attach(chat?: string): Promise<void> {
 	/** The chat whose transcript was printed last: a snapshot of another is a switch, of the same one a resync. */
 	let shown: number | undefined;
 	let lastError: string | undefined;
+	/** Which status lines print: a chat's first waits for its machine frame, with several machines (StatusLines). */
+	const status = new StatusLines();
 	/** Which chat lines go to; made just below, before the socket's first frame can come. */
 	let focus!: ChatFocus;
 	const { session, gate } = connect(start.target, (message, current) => {
@@ -248,18 +250,30 @@ async function attach(chat?: string): Promise<void> {
 				if (shown !== undefined) printer.line(dim(`\n── ${chatLabel(state)} ──`));
 				if (items.length > recent.length) printer.line(dim(`… ${items.length - recent.length} earlier items`));
 				for (const item of recent) printItem(item);
-				console.log(dim(`\n${statusLine(state)}`));
+				// With several machines the line names the chat's machine, which its `machine` frame (just after) says.
+				const line = status.shown(statusLine(state), !severalMachines(state.runners) || state.machineOf === id);
+				if (line !== undefined) console.log(dim(`\n${line}`));
+				// A server that never sends it (one too old, or a frame that failed): the line as it is, a moment later.
+				else
+					setTimeout(() => {
+						const late = status.late(statusLine(current.state));
+						if (late !== undefined) printer.line(dim(late));
+					}, 2_000).unref();
 				// What the printer counted of the last chat's live answer isn't this one's.
 				printer.shown(state);
 				shown = id;
 			} else {
 				printer.resynced(state);
-				printer.line(dim(`(resynced) ${statusLine(state)}`));
+				printer.line(dim(`(resynced) ${status.printed(statusLine(state))}`));
 			}
 		} else if (message.type === "events") {
 			if (inFocus(state, message)) for (const event of message.events) current.state = printer.event(current.state, event);
 		} else if (message.type === "runners") {
-			printer.line(dim(statusLine(state)));
+			printer.line(dim(status.printed(statusLine(state))));
+		} else if (message.type === "machine") {
+			// Where the chat now runs (after a move, a new primary, a machine asleep): printed when it changes the line.
+			const line = inFocus(state, message) && state.machineOf === message.conversationId ? status.machine(statusLine(state)) : undefined;
+			if (line !== undefined) printer.line(dim(line));
 		} else if (message.type === "error") {
 			lastError = message.message;
 			printer.line(red(message.message));

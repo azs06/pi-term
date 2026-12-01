@@ -77,11 +77,59 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
 	});
 }
 
-/** The chat's machine in a line: where its tools run, and whose stand-in that is when it isn't its own. */
+/**
+ * The chat's machine in a line: where its tools run, and, when that isn't its own, why: an open project, or its own
+ * asleep (a fallback approved stays after that one wakes: then it is "instead of" it), as the app's chip says.
+ */
 export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineView): string {
+	if (chat.locked === "tools") return "this agent has no files and shell tools: nothing of it runs on a machine";
 	const named = (id: string) => (id === "cloud" ? "the cloud machine" : machineName(rows.find((row) => row.runnerId === id) ?? { runnerId: id }));
-	const standIn = chat.machine !== chat.work && chat.machine !== chat.home ? ` (${named(chat.home)} is asleep)` : "";
+	const awake = rows.some((row) => row.runnerId === chat.home && row.online);
+	const standIn =
+		chat.why === "project"
+			? " (a project is open)"
+			: chat.machine !== chat.home && (chat.why === "asleep" || chat.why === "fallback")
+				? chat.why === "fallback" && awake
+					? ` (instead of ${named(chat.home)})`
+					: ` (${named(chat.home)} is asleep)`
+				: "";
 	return `this chat's tools run on ${named(chat.machine)}${standIn}`;
+}
+
+/**
+ * Which status lines an attached `pt` prints as frames come: a chat's first line waits for its `machine` frame while
+ * several machines are paired (the line names the chat's machine, and its relay is the server's), and a `machine`
+ * frame that changes the line prints it again (one after `runners` says where the chat now runs).
+ */
+export class StatusLines {
+	private last: string | undefined;
+	private owed = false;
+
+	/** A new chat is shown: its line, now, or undefined while it waits for the chat's machine (`ready`: it is here). */
+	shown(line: string, ready: boolean): string | undefined {
+		this.owed = !ready;
+		if (!ready) return undefined;
+		this.last = line;
+		return line;
+	}
+
+	/** Any line printed as it was before (a resync's, the machines'): kept as the one shown last. */
+	printed(line: string): string {
+		this.owed = false;
+		this.last = line;
+		return line;
+	}
+
+	/** The machine frame never came (a server too old to send it): the line owed, if it still is. */
+	late(line: string): string | undefined {
+		return this.owed ? this.printed(line) : undefined;
+	}
+
+	/** The chat's `machine` frame came: the line, when owed or changed by it. */
+	machine(line: string): string | undefined {
+		if (!this.owed && line === this.last) return undefined;
+		return this.printed(line);
+	}
 }
 
 /**
