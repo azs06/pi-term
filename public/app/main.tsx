@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { installContentHandlers } from "./lib/markdown.ts";
 import { installEnds } from "./store/chat.ts";
 import { installConnection, start } from "./store/connection.ts";
+import { installUpdateCheck } from "./lib/version.ts";
 import { installPrefs } from "./store/persist.ts";
 import { agentsQuery, queryClient } from "./store/queries.ts";
 import { applyRoute, installRouter } from "./store/route.ts";
@@ -27,6 +28,7 @@ installEnds();
 // (which replays the outbox).
 installUnsent();
 installConnection();
+installUpdateCheck();
 // What is unread, and what this page tells the server it showed, kept current from the first frame.
 installUnread();
 installRouter();

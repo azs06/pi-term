@@ -2,6 +2,7 @@
  * The socket to the agent (/client) and the steps each frame takes before and after the reducer. The socket, its
  * backoff and its timers stay here, never in the store; `session.connected` and `session.unsent` are what the UI sees.
  */
+import { checkForUpdate } from "../lib/version.ts";
 import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, resetConversation, settleEnd, urlFocus } from "../state.js";
 import { app, patch } from "./app.ts";
 import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened, recallEnds, releaseHeld, returnHeld, settledEnd, swapDraft } from "./chat.ts";
@@ -171,6 +172,8 @@ function connect(): void {
 		protocol.seenSent.clear();
 		patch("session", { connected: true });
 		refreshSideLists();
+		// Opened again (not the page's first): a deploy restarts the agent, which closes the socket, so look for a newer build.
+		if (opens++ > 0) void checkForUpdate(true);
 	});
 	ws.addEventListener("message", (event) => {
 		if (socket === ws) onFrame(JSON.parse(event.data as string) as Frame);
@@ -293,6 +296,9 @@ export function send(message: Outgoing): Outgoing | undefined {
 	publishOutbox();
 	return sent;
 }
+
+/** How many times a socket has opened in this page's life. */
+let opens = 0;
 
 /* A sleeping Mac sends no event, so ask for fresh runner status while the app is on screen. */
 function refreshStatus(): void {

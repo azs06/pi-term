@@ -15,6 +15,7 @@ import { ConfirmDialog } from "./common/ConfirmDialog.tsx";
 import { Guard } from "./common/Guard.tsx";
 import { MenuHost } from "./common/Menu.tsx";
 import { Toast } from "./common/Toast.tsx";
+import { UpdateNotice } from "./common/UpdateNotice.tsx";
 import { AddMenu } from "./composer/AddMenu.tsx";
 import { Composer } from "./composer/Composer.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
@@ -192,6 +193,7 @@ export function App() {
 			<Guard name="the notices" quiet>
 				<Notices />
 				<Toast />
+				<UpdateNotice />
 			</Guard>
 
 			<main className="panels">
