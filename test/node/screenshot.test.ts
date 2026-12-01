@@ -8,7 +8,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
 import { marked } from "marked";
-import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, markdownPath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
+import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, machineFilePath, markdownPath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -449,6 +449,11 @@ describe("the view_image tool", () => {
 		expect(svgNotShown("/tmp/bike draft.svg", "x")).toContain("![bike draft](</tmp/bike draft.svg>)");
 		// As the chat's Markdown reads it: one image, its address the path.
 		expect(marked.parseInline(`![bike draft](${markdownPath("/tmp/bike draft.svg")})`)).toBe('<img src="/tmp/bike%20draft.svg" alt="bike draft">');
+	});
+
+	it("gives an embed by machine the chat can draw for a path with brackets", () => {
+		expect(machineFilePath("work", "/tmp/shot (1).png")).toBe("/file?runner=work&path=%2Ftmp%2Fshot%20%281%29.png");
+		expect(marked.parseInline(`![screenshot](${machineFilePath("work", "/tmp/shot (1).png")})`)).toBe('<img src="/file?runner=work&amp;path=%2Ftmp%2Fshot%20%281%29.png" alt="screenshot">');
 	});
 
 	it("checks an SVG's path before running anything", async () => {
