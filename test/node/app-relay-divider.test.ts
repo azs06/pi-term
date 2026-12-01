@@ -45,7 +45,8 @@ it("says why a fallback answered from the structured reasons, naming the machine
 
 it("predicts the relay from any of the user's machines that relays the model, never the cloud machine or a Restricted one", () => {
 	const state = (runners: object[]) => ({ ...emptyState(), choices: CHOICES, agent: { model: { provider: "openai", modelId: "gpt-6.1-sol" } }, runners }) as never;
-	expect(answerPath(state([{ ...MAC, online: false }, WORK]))).toEqual({ kind: "mac", label: "GPT-6.1 Sol" });
+	// With several machines, the one relaying it is named (the picker's "via Work laptop").
+	expect(answerPath(state([{ ...MAC, online: false }, WORK]))).toEqual({ kind: "mac", label: "GPT-6.1 Sol", machine: "work", via: "Work laptop" });
 	expect(answerPath(state([{ ...MAC, online: false }, { ...WORK, restricted: true }]))).toMatchObject({ kind: "fallback", state: "Mac asleep" });
 	expect(answerPath(state([{ ...MAC, online: false }, { ...CLOUD, models: ["openai/gpt-6.1-sol"] }]))).toMatchObject({ kind: "fallback" });
 });

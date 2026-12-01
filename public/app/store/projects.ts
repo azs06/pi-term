@@ -24,7 +24,13 @@ export type PullRequest = {
 export type Repo = { path: string; github?: string; branch?: string; ahead?: number; behind?: number; changes: Change[]; more?: boolean; prs?: PullRequest[] };
 /** A repo with the agent's PRs. */
 export type GithubRepo = { repo: string; prs: PullRequest[] };
-export type Git = { machine?: string; repos: Repo[]; github: GithubRepo[] };
+/** Another of the user's machines that is awake, and its clones (GET /git's `others`, with several machines). */
+export type OtherClones = { runnerId: string; name: string; repos: Repo[] };
+/**
+ * GET /git: `machine` is the hostname of the machine read ("cloud" for the cloud machine), `name` what the user calls
+ * it (with several machines only), and `others` the clones on their other machines that are awake.
+ */
+export type Git = { machine?: string; runnerId?: string; name?: string; repos: Repo[]; github: GithubRepo[]; others?: OtherClones[] };
 
 /** A coding session's row (src/sessions/sessions.ts SessionListing). */
 export type Session = { conversationId: number; branch: string; title?: string; pr?: number; prState?: string; updatedAt: number };
@@ -71,7 +77,7 @@ export type SheetRepo = { repo: string; private?: boolean; archived?: boolean; d
 export type SheetRepos = { repos?: SheetRepo[]; truncated?: boolean; error?: undefined } | { error: string; repos?: undefined; truncated?: undefined };
 
 /** GET /browse: the roots, a folder's entries, or a file's text. */
-export type BrowseRoots = { machine: string; roots: { path: string; resolvedPath?: string; access: string; note?: string }[] };
+export type BrowseRoots = { machine: string; runnerId?: string; roots: { path: string; resolvedPath?: string; access: string; note?: string }[] };
 export type BrowseFolder = { path: string; entries: { name: string; path: string; kind: string; size?: number; mtimeMs?: number }[]; more: boolean };
 export type BrowseFile = { path: string; text: string };
 
@@ -89,7 +95,7 @@ export const gitQuery = queryOptions({
 	queryFn: async (): Promise<Git> => {
 		const git = await getOrNothing<Partial<Git>>("/git");
 		if (!git) return queryClient.getQueryData<Git>(qk.git) ?? NO_GIT;
-		return { machine: git.machine, repos: git.repos ?? [], github: git.github ?? [] };
+		return { machine: git.machine, ...(git.runnerId && { runnerId: git.runnerId }), ...(git.name && { name: git.name }), repos: git.repos ?? [], github: git.github ?? [], ...(git.others?.length && { others: git.others }) };
 	},
 	enabled: sideListsReady,
 });

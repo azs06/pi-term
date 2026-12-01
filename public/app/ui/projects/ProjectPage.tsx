@@ -199,11 +199,14 @@ function Facts({ project }: { project: Project | undefined }) {
 	const machine = project.machine;
 	const localRunner = connected ? runners.find((r) => r.runnerId !== "cloud" && r.online) : undefined;
 	const onLocal = Boolean(repo && git?.machine && git.machine !== "cloud" && localRunner);
-	const localName = localRunner?.runnerId === "mac" ? "Mac" : (localRunner?.hostname ?? "local computer");
+	// The machine GET /git read, by the name the user gave it (with several machines), else as before.
+	const localName = git?.name ?? (localRunner?.runnerId === "mac" ? "Mac" : (localRunner?.hostname ?? "local computer"));
+	// With several machines, the others that are awake with a clone of this repo too.
+	const elsewhere = project.repo ? otherClonesOf(project.repo, git).map((other) => other.name) : [];
 	const onCloud = machine?.state === "ready";
 	const syncing = !uploading && machine?.state === "syncing";
 	const failed = !uploading && machine?.state === "failed";
-	const hasBadges = Boolean(deploy || onLocal || onCloud || syncing || uploading);
+	const hasBadges = Boolean(deploy || onLocal || elsewhere.length || onCloud || syncing || uploading);
 	return (
 		<div id="project-facts" className="project-facts">
 			<div className="project-facts-line">
@@ -223,6 +226,12 @@ function Facts({ project }: { project: Project | undefined }) {
 								Active on {localName}
 							</span>
 						)}
+						{elsewhere.map((name) => (
+							<span key={name} className="project-badge project-badge-live" title={`A clone of ${project.repo} on ${name}`}>
+								<span className="project-badge-dot" aria-hidden="true" />
+								Active on {name}
+							</span>
+						))}
 						{onCloud && (
 							<span className="project-badge project-badge-live" title={`On the cloud machine at ${project.path}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
@@ -900,15 +909,45 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 					</span>
 				</p>
 				{repo ? (
-					<RepoDetails repo={repo} machine={git?.machine} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} inCard />
+					<RepoDetails repo={repo} machine={git?.machine} machineName={git?.name} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} inCard />
 				) : prs && prs.length > 0 ? (
 					<PullRequestList repo={project.repo ?? ghProject?.repo ?? ""} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} />
 				) : (
 					<p className="project-note">No machine has a clone of it yet, and there are no open pull requests.</p>
 				)}
+				<OtherCheckouts repo={project.repo} git={git} />
 				<ProjectDeploys repo={project.repo} />
 			</div>
 		</>
+	);
+}
+
+/**
+ * The clones of a repo on the user's other machines that are awake (GET /git's `others`, with several machines): a
+ * coding session's checkout may be on any of them. Each with its machine, branch and how many files changed.
+ */
+function otherClonesOf(repo: string, git: Git | undefined): { name: string; runnerId: string; clone: Repo }[] {
+	return (git?.others ?? []).flatMap((other) => other.repos.filter((clone) => clone.github === repo).map((clone) => ({ name: other.name, runnerId: other.runnerId, clone })));
+}
+
+function OtherCheckouts({ repo, git }: { repo: string | undefined; git: Git | undefined }) {
+	const others = repo ? otherClonesOf(repo, git) : [];
+	if (!others.length) return null;
+	return (
+		<div className="repo-elsewhere">
+			<h3>On your other machines</h3>
+			<ul aria-label={`Clones of ${repo} on other machines`}>
+				{others.map(({ name, runnerId, clone }) => (
+					<li key={`${runnerId}:${clone.path}`} className="repo-meta-row">
+						<span className="repo-where-path mono" title={`${clone.path} on ${name}`}>
+							{name} · {clone.path}
+						</span>
+						<span className="mono">{clone.branch ?? "detached"}</span>
+						<span>{repoState(clone)[1]}</span>
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
 

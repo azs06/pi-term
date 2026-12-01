@@ -5,7 +5,8 @@
  * @typedef {{ type: string, text?: string, thinking?: string, id?: string, name?: string, arguments?: any }} Block
  * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number, head?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
- * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[] }} Runner
+ * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean }} Runner
+ * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper", session?: true, handoff?: true, relay: Record<string, string | null> }} ChatMachine
  * @typedef {{
  *   entries: Entry[],
  *   live: any | null,
@@ -15,6 +16,8 @@
  *   agent: any,
  *   usage: any,
  *   runners: Runner[],
+ *   machine?: ChatMachine | null,
+ *   machineOf?: number,
  *   choices: { value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
@@ -40,7 +43,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], sending: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], machine: null, choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], sending: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
 }
 
 /**
@@ -272,6 +275,10 @@ export function reduce(state, message) {
 		next.agent = s.agent ?? {};
 		next.usage = s.usage ?? next.usage;
 		next.runners = message.runners ?? [];
+		severalNow = severalMachines(next.runners);
+		// The chat's machine (its `machine` frame) comes after its snapshot; one already here for it stays.
+		next.machine = state.machineOf === message.conversationId ? state.machine : null;
+		next.machineOf = state.machineOf === message.conversationId ? state.machineOf : undefined;
 		next.choices = message.choices ?? state.choices;
 		next.plugins = message.plugins ?? state.plugins ?? [];
 		learnPluginLabels(next.plugins);
@@ -294,7 +301,12 @@ export function reduce(state, message) {
 	// The server now streams another conversation (after `open`, `/client?c=`, or a fallback to the main chat): its
 	// snapshot follows, and only its frames are kept from here on. Reactions not yet confirmed were for the one before.
 	if (message.type === "opened") {
-		if (message.conversationId !== state.focusId) state.pendingReactions = [];
+		if (message.conversationId !== state.focusId) {
+			state.pendingReactions = [];
+			// The last chat's machine isn't this one's: its own frame follows the snapshot.
+			state.machine = null;
+			state.machineOf = undefined;
+		}
 		state.focusId = message.conversationId ?? MAIN_CONVERSATION;
 		state.focus = { kind: message.kind ?? "main", title: message.title ?? "", ...(message.agentId === undefined ? {} : { agentId: message.agentId }) };
 		return state;
@@ -322,8 +334,16 @@ export function reduce(state, message) {
 		if (shown) state.focus = { ...state.focus, title: shown.agent.name };
 		return state;
 	}
+	// Where the chat shown runs its tools, and who relays its models (src/clients.ts ChatMachine): the server's word.
+	if (message.type === "machine") {
+		if (!inFocus(state, message)) return state;
+		state.machine = message.machine ?? null;
+		state.machineOf = message.conversationId;
+		return state;
+	}
 	if (message.type === "runners") {
 		state.runners = message.runners;
+		severalNow = severalMachines(state.runners ?? []);
 		if (message.choices) state.choices = message.choices;
 		return state;
 	}
@@ -958,6 +978,49 @@ export function macRunner(state) {
 	return state.runners.find((runner) => runner.runnerId === "mac");
 }
 
+/**
+ * The user's own machines (every runner but the cloud machine), as the server lists them: the primary first.
+ * @param {Runner[]} runners
+ */
+export function ownMachines(runners) {
+	return runners.filter((runner) => runner.runnerId !== "cloud");
+}
+
+/**
+ * Whether several machines of the user's are paired: only then do the words name machines (as the server's do), since
+ * with one it is the Mac, as it always was.
+ * @param {Runner[]} runners
+ */
+export function severalMachines(runners) {
+	return ownMachines(runners).length > 1;
+}
+
+/**
+ * A machine as the app names it: the name the user gave it, else "Mac" for the Mac and "Cloud" for the cloud machine
+ * (the Machines list's names before machines had names), else its hostname, else its id.
+ * @param {Runner[]} runners
+ * @param {string} runnerId
+ */
+export function machineLabel(runners, runnerId) {
+	const runner = runners.find((r) => r.runnerId === runnerId);
+	if (runner?.name) return runner.name;
+	if (runnerId === "mac") return "Mac";
+	if (runnerId === "cloud") return "Cloud";
+	return runner?.hostname || runnerId;
+}
+
+/**
+ * Whether several machines of the user's were paired when the server last listed them: the words of a model's
+ * options say "your machines" then, not "the Mac" (modelOptions and signInNote have no state of their own to ask).
+ */
+let severalNow = false;
+
+/** Where a relayed model's login is, in words: "the Mac" with one machine of the user's, else theirs, or "your machines". */
+function loginsWhere(runnerId, runners) {
+	if (!severalNow) return "the Mac";
+	return runnerId ? machineLabel(runners ?? [], runnerId) : "your machines";
+}
+
 /** A relayed provider as the user signs in to it with `pi` on the Mac. */
 const SIGN_IN_NAMES = { openai: "ChatGPT", "openai-codex": "ChatGPT", zai: "Z.ai" };
 
@@ -992,8 +1055,9 @@ export function pickerChoices(choices, current) {
  */
 function signInNote(signIn, provider) {
 	const name = SIGN_IN_NAMES[provider] ?? provider;
-	const why = signIn.state === "signed-out" ? `you're signed out of ${name} in pi on the Mac` : `your ${name} sign-in on the Mac has expired`;
-	return { why, until: `until you sign in to ${name} again on the Mac (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }) };
+	const where = loginsWhere();
+	const why = signIn.state === "signed-out" ? `you're signed out of ${name} in pi on ${where}` : `your ${name} sign-in on ${where} has expired`;
+	return { why, until: `until you sign in to ${name} again on ${severalNow ? "one of your machines" : "the Mac"} (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }), ...(severalNow && { said: "Your machine" }) };
 }
 
 /**
@@ -1008,7 +1072,7 @@ export function modelOptions(choices, current) {
 			const note = signInNote(choice.signIn, choice.value.slice(0, choice.value.indexOf("/")));
 			return { value: choice.value, label: `${choice.label} · sign-in expired`, title: `${choice.value}: ${note.why}, so ${choice.fallbacks?.[0] ?? "a fallback"} answers ${note.until}` };
 		}
-		if (choice.viaMac) return { value: choice.value, label: `${choice.label} · via Mac`, title: `${choice.value}: your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers` };
+		if (choice.viaMac) return { value: choice.value, label: `${choice.label} · ${viaWords()}`, title: `${choice.value}: ${loginTitle(undefined, undefined, standIns)}` };
 		return { value: choice.value, label: choice.label, title: choice.value };
 	});
 }
@@ -1138,10 +1202,11 @@ export function sessionRequest(pending, task, model, newId) {
  * @param {ReturnType<typeof pickerChoices>} choices
  * @param {string} current
  * @param {ReturnType<typeof answerPath>} path
+ * @param {Readonly<Record<string, string | null>>} [relay] the chat's relay machines (its `machine` frame)
  */
-export function pickerSignature(choices, current, path) {
-	const options = choices.map((choice) => [choice.value, choice.label, Boolean(choice.viaMac), choice.fallbacks ?? [], Boolean(choice.expired)]);
-	return JSON.stringify([options, current, path.kind, path.state, path.why, path.standIn, path.until, path.reason]);
+export function pickerSignature(choices, current, path, relay = undefined) {
+	const options = choices.map((choice) => [choice.value, choice.label, Boolean(choice.viaMac), choice.fallbacks ?? [], Boolean(choice.expired), relay?.[choice.value] ?? null]);
+	return JSON.stringify([options, current, path.kind, path.state, path.why, path.standIn, path.until, path.reason, path.via, severalNow]);
 }
 
 /**
@@ -1152,33 +1217,68 @@ export function pickerSignature(choices, current, path) {
 export function pathNote(path) {
 	if (path.kind !== "fallback" || !path.until) return "";
 	const why = `${path.why.charAt(0).toUpperCase()}${path.why.slice(1)}`;
-	return `${why}, so ${path.standIn ?? "a fallback"} answers ${path.until}.${path.reason ? ` The Mac said: ${path.reason}.` : ""}`;
+	return `${why}, so ${path.standIn ?? "a fallback"} answers ${path.until}.${path.reason ? ` ${path.said ?? "The Mac"} said: ${path.reason}.` : ""}`;
 }
 
 /**
- * Who will answer the next message: the chosen model itself (`direct`, or `mac` when it runs on the Mac's login), or,
- * when the Mac is asleep, doesn't relay that model, or last reported its sign-in broken, the first fallback
- * (`fallback`, with who stands in and why). The same check the server makes (the Mac is connected and lists the
- * model), so this is what will happen. `state` is a few words for the picker ("Mac asleep"); `why` says it in a
- * sentence, and `until`, for a broken sign-in, says what brings the model back (and `reason`, what the Mac said).
- * @returns {{ kind: "direct" | "mac" | "fallback", label: string, standIn?: string, why?: string, state?: string, until?: string, reason?: string }}
+ * A relayed model's words in a picker: "via Mac" with one machine of the user's; with several, the machine that relays
+ * it for this chat (the server's `relay`, from the chat's `machine` frame), else "via your machines".
+ * @param {string | null | undefined} [runnerId]
+ * @param {Runner[]} [runners]
+ */
+export function viaWords(runnerId = undefined, runners = undefined) {
+	if (!severalNow) return "via Mac";
+	return `via ${runnerId ? machineLabel(runners ?? [], runnerId) : "your machines"}`;
+}
+
+/** A relayed model's tooltip: whose login answers it, and who stands in while that can't. */
+export function loginTitle(runnerId, runners, standIns) {
+	if (!severalNow) return `your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers`;
+	return runnerId ? `your ChatGPT login on ${machineLabel(runners ?? [], runnerId)}; while it can't, ${standIns} answers` : `your ChatGPT login on your machines; while none can, ${standIns} answers`;
+}
+
+/**
+ * Who will answer the next message: the chosen model itself (`direct`, or `mac` when it runs on a machine's login), or,
+ * when no machine of the user's relays it now (asleep, not relaying that model, its sign-in broken), the first fallback
+ * (`fallback`, with who stands in and why). Which machine relays it is the server's word for this chat (`machine.relay`,
+ * src/agent-do.ts relayPaths: the relay order) when it has said; a server too old to say is predicted as before: any
+ * machine of the user's that may relay and lists the model, else the Mac. `state` is a few words for the picker ("Mac
+ * asleep"); `why` says it in a sentence, and `until`, for a broken sign-in, says what brings the model back (and
+ * `reason`, what the machine said, `said` who said it). `machine` and `via` name the relaying machine, with several machines.
+ * @returns {{ kind: "direct" | "mac" | "fallback", label: string, standIn?: string, why?: string, state?: string, until?: string, reason?: string, said?: string, via?: string, machine?: string }}
  */
 export function answerPath(state) {
 	const model = state.agent?.model;
 	if (!model) return { kind: "direct", label: "default model" };
 	const value = `${model.provider}/${model.modelId}`;
 	const label = modelLabel(state, value);
-	// Any machine of the user's that may relay and lists the model answers (the server's relay order), else the Mac's state.
-	const mac = state.runners.find((runner) => runner.runnerId !== "cloud" && !runner.restricted && runner.online && runner.models?.includes(value)) ?? macRunner(state);
-	// Relayed: a picker choice via the Mac, another model of a relayed provider (pt's /model takes any), or one the Mac lists.
+	const runners = state.runners ?? [];
+	const several = severalMachines(runners);
+	const relay = state.machine?.relay;
+	/** The server's answer for this chat: the machine that relays the model, null for none; undefined when it hasn't said. */
+	const told = relay && Object.hasOwn(relay, value) ? relay[value] : undefined;
+	const guess = runners.find((runner) => runner.runnerId !== "cloud" && !runner.restricted && runner.online && runner.models?.includes(value));
+	const mac = (told ? runners.find((runner) => runner.runnerId === told) : undefined) ?? guess ?? macRunner(state);
+	// Relayed: a picker choice via a machine, another model of a relayed provider (pt's /model takes any), or one a machine lists.
 	const choice =
 		state.choices.find((c) => c.value === value && c.viaMac) ??
 		state.choices.find((c) => c.viaMac && c.value.startsWith(`${model.provider}/`)) ??
-		(mac?.models?.includes(value) ? state.choices.find((c) => c.viaMac) ?? { fallbacks: [] } : undefined);
+		(told || mac?.models?.includes(value) ? (state.choices.find((c) => c.viaMac) ?? { fallbacks: [] }) : undefined);
 	if (choice === undefined) return { kind: "direct", label };
-	if (mac?.online && mac.models?.includes(value)) return { kind: "mac", label };
-	// Waking the Mac won't help: its login needs signing in again, so this wins over "Mac asleep".
+	const relaying = told !== undefined ? told : mac?.online && mac.models?.includes(value) ? mac.runnerId : null;
+	if (relaying) return { kind: "mac", label, ...(several && { machine: relaying, via: machineLabel(runners, relaying) }) };
+	// Waking the machine won't help: its login needs signing in again, so this wins over "asleep".
 	if (signInBroken(choice)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], state: "sign-in expired", ...signInNote(choice.signIn, model.provider) };
+	if (several) {
+		// Only a Personal machine may relay: a Restricted one awake changes nothing.
+		const personal = ownMachines(runners).filter((runner) => !runner.restricted);
+		if (personal.some((runner) => runner.online)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "none of your machines is relaying it (are their logins current?)", state: "not relayed" };
+		if (personal.length === 1) {
+			const name = machineLabel(runners, personal[0].runnerId);
+			return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: `your ${name} is asleep`, state: `${name} asleep` };
+		}
+		return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines are asleep", state: "machines asleep" };
+	}
 	return mac?.online
 		? { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac isn't relaying it (is its login current?)", state: "not on Mac" }
 		: { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac is asleep", state: "Mac asleep" };
@@ -1191,9 +1291,8 @@ export function answerPath(state) {
  * @param {string | undefined} runnerId
  */
 export function relayName(state, runnerId) {
-	if (!runnerId || state.runners.filter((runner) => runner.runnerId !== "cloud").length < 2) return undefined;
-	const runner = state.runners.find((r) => r.runnerId === runnerId);
-	return runner?.name ?? runner?.hostname ?? runnerId;
+	if (!runnerId || !severalMachines(state.runners)) return undefined;
+	return machineLabel(state.runners, runnerId);
 }
 
 /**

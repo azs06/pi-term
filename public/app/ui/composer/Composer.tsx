@@ -146,7 +146,7 @@ const Tray = memo(function Tray() {
 
 /** The fields answerPath reads: who answers the next message (the model, through the Mac or a fallback). */
 function usePath(): ReturnType<typeof answerPath> {
-	const view = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners })));
+	const view = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners, machine: c.machine })));
 	return answerPath(view);
 }
 

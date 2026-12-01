@@ -13,6 +13,7 @@ import {
 	DAY_LETTERS,
 	dollars,
 	extensionLabel,
+	severalMachines,
 	type SummaryAgent,
 	textCount,
 } from "../../state.js";
@@ -420,6 +421,8 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
  */
 function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigure?: (sectionId?: string) => void }) {
 	const choices = useConv((c) => c.choices);
+	// With several machines of the user's, any of them relays: the words say "your machines", not "the Mac".
+	const several = useConv((c) => severalMachines(c.runners));
 	const main = useMainName();
 	const { data: grants, isPending: grantsPending, isError: grantsError } = useQuery({ ...grantsQuery(sheet.id ?? ""), enabled: Boolean(sheet.id && sheet.record) });
 	if (!sheet.record) return null;
@@ -427,7 +430,13 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 
 	const models = agentModels(choices, fields.model, record);
 	const modelText = models.find(([value]) => value === fields.model)?.[1] ?? (fields.model || "Default model");
-	const sleepText = fields.whenMacSleeps === "wait" ? "Waits for the Mac when asleep" : "Uses paid model when Mac sleeps";
+	const sleepText = several
+		? fields.whenMacSleeps === "wait"
+			? "Waits for your machines when asleep"
+			: "Uses paid model when your machines sleep"
+		: fields.whenMacSleeps === "wait"
+			? "Waits for the Mac when asleep"
+			: "Uses paid model when Mac sleeps";
 
 	const briefHead = agentBriefHead(record);
 	const briefEdited = fields.brief !== undefined && fields.brief !== (record.brief ?? "");
@@ -635,6 +644,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 	const settings = sheet.mode === "settings";
 	// The open page's models follow the Mac's sign-ins as they change (a runners update), as the top bar's picker does.
 	const choices = useConv((c) => c.choices);
+	const several = useConv((c) => severalMachines(c.runners));
 	return (
 		<Section id="agent-sec-runs" title="How it runs">
 			<Field label="Model" error={errors.model} hint={settings ? "Its chat's model pill changes it too." : undefined}>
@@ -650,11 +660,11 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 				<small className="agent-limits-note">Runs are the ones it starts on its own; your messages never count, and always get an answer.</small>
 			</fieldset>
 			<fieldset className="agent-field agent-runs">
-				<legend className="agent-field-label">When the Mac sleeps</legend>
+				<legend className="agent-field-label">{several ? "When your machines sleep" : "When the Mac sleeps"}</legend>
 				{(
 					[
 						["fallback", "Use the paid model"],
-						["wait", "Wait for the Mac"],
+						["wait", several ? "Wait for one to wake" : "Wait for the Mac"],
 					] as const
 				).map(([value, label]) => (
 					<div key={value} className="agent-runs-choice">

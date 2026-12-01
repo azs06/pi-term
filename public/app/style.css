@@ -17032,3 +17032,127 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		scroll-padding-bottom: 0;
 	}
 }
+
+/* Machines (docs/multi-device.md, PR4): a machine's name with its Primary / Restricted tags, in the sidebar's Machines
+   list and the machine sheet; the chat's machine chip above the composer (several machines only). */
+.machine-name-line {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.machine-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+.machine-tag {
+	flex: none;
+	padding: 0 5px;
+	font: 500 10.5px/1.5 var(--body);
+	color: var(--muted);
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+}
+.machine-tag-restricted {
+	color: var(--amber-mark);
+	border-color: color-mix(in srgb, var(--amber-mark) 40%, transparent);
+}
+.machine-tag-current {
+	color: var(--text);
+	border-color: var(--pill-border);
+}
+.machine-chip .device-dot {
+	flex: none;
+}
+.machine-chip-name {
+	max-width: 14em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.machine-chip-note {
+	font: 400 12px/1.5 var(--mono);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.machine-sheet p {
+	margin: 0 0 8px;
+}
+.machine-sheet-note {
+	font: var(--type-hint);
+}
+.machine-options {
+	display: grid;
+	gap: 6px;
+	margin: 12px 0 4px;
+}
+.machine-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	background: var(--card-bg);
+}
+.machine-option[data-current] {
+	border-color: var(--pill-border);
+	background: var(--pill-bg);
+}
+.machine-option[data-disabled] {
+	opacity: 0.6;
+}
+.machine-option > label {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex: 1;
+	min-width: 0;
+	cursor: pointer;
+}
+.machine-sheet .machine-option input[type="radio"] {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--primary);
+}
+.machine-option-main {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+.machine-option-meta {
+	font: 400 11.5px/1.3 var(--mono);
+	color: var(--muted);
+}
+.machine-sheet .machine-make-primary {
+	flex: none;
+	min-height: 0;
+	padding: 2px 6px;
+}
+/* A coding session's repo on the user's other machines (with several): one row each, its machine, branch and changes. */
+.repo-elsewhere {
+	margin-top: 16px;
+	padding-top: 14px;
+	border-top: 1px solid var(--rule);
+}
+.repo-elsewhere > h3 {
+	margin: 0 0 6px;
+	font: 600 14px/1.3 var(--body);
+}
+.repo-elsewhere ul {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.repo-elsewhere li {
+	flex-wrap: wrap;
+	gap: 4px 10px;
+}
