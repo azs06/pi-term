@@ -308,9 +308,11 @@ What joining the machines line (PR1–PR5), the Linux line (PR6, PR7) and the de
 - **Claude Code on WSL.** PR3's `claude auth status` check drops the Windows folders from PATH, as commands get it.
 - **Settings.** General has Machines (PR5, with Add machine) and then Devices (PR8). The sidebar pill is Machines.
 - **Sandbox tools on Linux and WSL.** Nobody installs bubblewrap or passt by hand any more. `runner/access.ts`
-  `probeSandbox()` tries the machine's `bwrap` and `pasta` (from the PATH, not the working directory or a Windows drive),
-  then pi-term's static builds in `~/.local/share/pi-term/sandbox-tools/<version>/` (`runner/sandbox-tools.ts` checks
-  owner, mode, symlinks and the sha256 `runner/sandbox-tools.json` pins), takes the first that works and logs which.
+  `probeSandbox()` tries the machine's `bwrap` and `pasta` (from the PATH; no place on the way to one in the working
+  directory, in a folder commands may write, or on a Windows drive), then pi-term's static builds in
+  `~/.local/share/pi-term/sandbox-tools/<version>/` (`runner/sandbox-tools.ts` checks owner and mode from the home
+  folder down, symlinks and the sha256 `runner/sandbox-tools.json` pins, and runs the checked bytes from a 700 folder in
+  the state folder), takes the first that works and logs which.
   `install.sh` downloads them (`--sandbox-tools=auto|system|bundled`); `.github/workflows/sandbox-tools.yml` builds and
   publishes them. On Ubuntu 23.10+ AppArmor blocks any copy in a user's folder, so install.sh prints one
   `sudo apt install` of the `pi-term-sandbox` .deb (Debian's bubblewrap and passt, plus narrow AppArmor profiles).
