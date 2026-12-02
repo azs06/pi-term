@@ -906,7 +906,7 @@ function changeable(place: string, owners: readonly number[]): boolean {
 /**
  * The folders commands may write under `policy`: its read-write grants, `toolWritePaths` and the temp dirs (`scratch`;
  * a grant naming one shares the host's with commands, read-write, whatever its access says). A program the runner
- * runs outside the sandbox is never taken from one (`findProgram`).
+ * runs outside the sandbox is never taken from one this user could change (`findProgram`).
  */
 export function commandWritable(policy: Pick<AccessPolicy, "grants" | "toolWritePaths" | "scratch">): string[] {
 	return [...new Set([...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths, ...policy.scratch])].sort();
@@ -926,11 +926,13 @@ const SYSTEM_OWNERS: readonly number[] = [0];
  * None may be in the working directory (`cwd`), where a command in a granted folder could put one, as Codex does: so no
  * relative or empty PATH entry, nor one inside it (the repo's node_modules/.bin), nor a link elsewhere that leads there
  * or a link there that leads elsewhere. A working directory of / rules nothing out. Nor in a folder commands may write
- * (`writable`, `commandWritable`), which also covers a runner that runs as root. On WSL (`wsl`), none on a Windows
+ * (`writable`, `commandWritable`) when the runner is one of `owners` (it runs as root, say): only then could a command
+ * change what passed the check above. Otherwise a grant of / or /usr leaves root's /usr/bin as it was, out of commands'
+ * reach, and its programs are still taken. On WSL (`wsl`), none on a Windows
  * drive: DrvFs marks every file there executable, so any file of that name in a Windows folder on the PATH (WSL appends
  * them), or in a granted one, would do. With every place on the way out of commands' reach, running the path found runs
  * the file checked; it keeps its own name, which pasta reads (a `pasta` link to `passt` runs as pasta). A folder of that
- * name is skipped.
+ * name is skipped. `refused` collects each copy that is there but not taken, with why, for the refusal and the log.
  */
 function findProgram(
 	name: string,
@@ -939,24 +941,35 @@ function findProgram(
 	cwd = workingDirectory(),
 	writable: readonly string[] = [],
 	owners: readonly number[] = SYSTEM_OWNERS,
+	refused?: string[],
 ): string | undefined {
 	const dirs = path.split(delimiter).filter((dir) => dir.startsWith("/"));
 	const here = cwd === undefined ? undefined : canonical(cwd);
-	for (const candidate of [...dirs.map((dir) => join(dir, name)), `/usr/bin/${name}`]) {
+	// Commands run as this user: they can change a place the check below passes only when this user is one of its owners.
+	const mine = owners.includes(process.getuid?.() ?? 0);
+	for (const candidate of new Set([...dirs.map((dir) => join(dir, name)), `/usr/bin/${name}`])) {
 		const hops = symlinkHops(candidate);
 		if (hops === undefined) continue;
-		const places = [...hops.links, hops.real];
-		if (here !== undefined && here !== "/" && places.some((place) => within(place, here))) continue;
-		if (wsl !== undefined && places.some((place) => onWindowsDrive(place, wsl))) continue;
-		if (places.some((place) => writable.some((root) => within(place, root)))) continue;
-		if (places.some((place) => changeable(place, owners))) continue;
 		try {
 			if (!statSync(hops.real).isFile()) continue;
 			accessSync(hops.real, constants.X_OK);
-			return candidate;
 		} catch {
 			// Not here.
+			continue;
 		}
+		const places = [...hops.links, hops.real];
+		const why =
+			here !== undefined && here !== "/" && places.some((place) => within(place, here))
+				? "it is in the runner's working directory"
+				: wsl !== undefined && places.some((place) => onWindowsDrive(place, wsl))
+					? "it is on a Windows drive"
+					: mine && places.some((place) => writable.some((root) => within(place, root)))
+						? "it is in a folder commands may write"
+						: places.some((place) => changeable(place, owners))
+							? "it, or a folder above it, is not root's alone (owned by someone else, or writable by group or others)"
+							: undefined;
+		if (why === undefined) return candidate;
+		refused?.push(`${candidate}: ${why}`);
 	}
 	return undefined;
 }
@@ -990,27 +1003,32 @@ export type ToolSources = {
 export const bundledRunFrom = (stateDir: string) => join(stateDir, "sandbox", "tools");
 
 /** `findProgram` with `sources`' PATH, working directory, Windows drives, command-writable folders and owners. */
-const findIn = (sources: ToolSources) => (name: string) =>
-	findProgram(name, sources.path ?? process.env.PATH ?? "", sources.wsl, sources.cwd ?? workingDirectory(), sources.writable, sources.owners);
+const findIn = (sources: ToolSources) => (name: string, refused?: string[]) =>
+	findProgram(name, sources.path ?? process.env.PATH ?? "", sources.wsl, sources.cwd ?? workingDirectory(), sources.writable, sources.owners, refused);
 
 /**
  * The copies of `tool` to try, in order: the machine's own first (`findProgram`), then pi-term's bundled copy, as Codex
  * does (the other way round with `choice` "bundled"; the system's only with "system"). `skipped` says why the bundled
- * copy is not among them, when it is there but fails its checks (`unusable`) or is not there.
+ * copy is not among them, when it is there but fails its checks (`unusable`) or is not there. `refused` names the
+ * machine's copies that are there but not taken, each with why (`findProgram`).
  */
-export function toolCandidates(tool: ToolName, sources: ToolSources = {}): { readonly candidates: SandboxTool[]; readonly skipped?: string; readonly unusable?: boolean } {
-	const found = findIn(sources)(tool);
+export function toolCandidates(
+	tool: ToolName,
+	sources: ToolSources = {},
+): { readonly candidates: SandboxTool[]; readonly skipped?: string; readonly unusable?: boolean; readonly refused: readonly string[] } {
+	const refused: string[] = [];
+	const found = findIn(sources)(tool, refused);
 	const system: SandboxTool[] = found === undefined ? [] : [{ path: found, origin: "system" }];
 	const choice = sources.choice ?? "auto";
-	if (choice === "system") return { candidates: system, skipped: "not used (runner/install.sh --sandbox-tools=system)" };
+	if (choice === "system") return { candidates: system, skipped: "not used (runner/install.sh --sandbox-tools=system)", refused };
 	const runFrom = sources.runFrom;
 	const fromState = (name: ToolName): BundledTool =>
 		runFrom === undefined ? { reason: "not used without the runner's state folder to run it from", missing: true } : bundledTool(name, runFrom, { wsl: sources.wsl });
 	const copy = (sources.bundled ?? fromState)(tool);
-	if ("reason" in copy) return { candidates: system, skipped: copy.reason, unusable: copy.missing !== true };
-	if (sources.wsl !== undefined && onWindowsDrive(copy.path, sources.wsl)) return { candidates: system, skipped: `${copy.path} is on a Windows drive`, unusable: true };
+	if ("reason" in copy) return { candidates: system, skipped: copy.reason, unusable: copy.missing !== true, refused };
+	if (sources.wsl !== undefined && onWindowsDrive(copy.path, sources.wsl)) return { candidates: system, skipped: `${copy.path} is on a Windows drive`, unusable: true, refused };
 	const bundled: SandboxTool[] = [{ path: copy.path, origin: "bundled" }];
-	return { candidates: choice === "bundled" ? [...bundled, ...system] : [...system, ...bundled] };
+	return { candidates: choice === "bundled" ? [...bundled, ...system] : [...system, ...bundled], refused };
 }
 
 /**
@@ -1102,6 +1120,14 @@ const SANDBOX_PACKAGE =
 	"pi-term's bundled copies cannot help here: AppArmor allows only profiled programs, and a profile for a folder the user can write would lift the restriction for anything put there";
 
 const NO_PASTA = "no network for commands: install passt (sudo apt install passt, or sudo dnf install passt), or run runner/install.sh, which downloads pi-term's bundled pasta";
+/** `NO_PASTA`, or, when the machine has copies the runner does not take (`refused`, `findProgram`), which and why. */
+const noPasta = (refused: readonly string[]) =>
+	refused.length === 0 ? NO_PASTA : `no network for commands: the pasta on this machine is not used (${refused.join("; ")}); ${NO_PASTA.slice("no network for commands: ".length)}`;
+/** With no bubblewrap the runner takes: `bwrapFailure`'s "not installed", or which copies are there and why not them. */
+const noBwrap = (refused: readonly string[]) =>
+	refused.length === 0
+		? bwrapFailure(undefined, readSysctl)
+		: `the bubblewrap on this machine is not used (${refused.join("; ")}): run runner/install.sh, which downloads pi-term's bundled copy, or install bubblewrap from the system's packages (sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
 const NO_SETPRIV = "no network for commands: setpriv (util-linux) is missing, so pasta would outlive the runner; install util-linux";
 const NO_SETSID = "no network for commands: setsid (util-linux) is missing, needed to probe pasta safely; install util-linux";
 
@@ -1129,10 +1155,12 @@ const pastaEnv = (): NodeJS.ProcessEnv => (process.env.PATH === undefined ? {} :
  * AppArmor restricts user namespaces, pasta starts bubblewrap through a profile transition that clears them anyway
  * (packaging/pi-term-sandbox: `Px`); this keeps them out everywhere else too. The variables the access config sets
  * (`shellEnv`) are exported after it, so one set there on purpose still reaches commands. It reads `export -p`, as sh
- * prints it (`export NAME=...`) and as bash does outside POSIX mode (`declare -x NAME=...`).
+ * prints it (`export NAME=...`) and as bash does outside POSIX mode (`declare -x NAME=...`). A value of several lines
+ * prints as several, and a later one may look like a variable whose name is none (`LD_FLAGS += -static`): only a
+ * name is unset, as `unset` of anything else ends dash, and the wrapper with it.
  */
 export const LOADER_SCRUB =
-	"set -f; IFS='\n'; for v in $(export -p); do v=${v#export }; v=${v#declare -x }; case $v in LD_*=*|GCONV_PATH=*|GLIBC_TUNABLES=*) unset \"${v%%=*}\" ;; esac; done; unset IFS v; set +f\n";
+	"set -f; IFS='\n'; for v in $(export -p); do v=${v#export }; v=${v#declare -x }; case $v in LD_*=*|GCONV_PATH=*|GLIBC_TUNABLES=*) n=${v%%=*}; case $n in *[!A-Za-z0-9_]*) ;; *) unset \"$n\" ;; esac ;; esac; done; unset IFS v n; set +f\n";
 
 /**
  * Runs a pasta probe to the end, with its output. When pasta cannot set up the namespace (no /dev/net/tun, AppArmor), it
@@ -1318,9 +1346,20 @@ const upstreamOf = (tool: ToolName) => {
  * Why the bundled copy of `tool` was taken: the copies tried before it failed (`tried`), it is tried first
  * (--sandbox-tools=bundled), or there is no other.
  */
-const bundledWhy = (tool: ToolName, tried: readonly { readonly tool: SandboxTool; readonly reason: string }[], choice: ToolsChoice | undefined) =>
+const bundledWhy = (
+	tool: ToolName,
+	tried: readonly { readonly tool: SandboxTool; readonly reason: string }[],
+	choice: ToolsChoice | undefined,
+	refused: readonly string[] = [],
+) =>
 	`pi-term's bundled${upstreamOf(tool)}, ${
-		tried.length > 0 ? `as ${failures(tried).join("; ")}` : choice === "bundled" ? "as runner/install.sh --sandbox-tools=bundled tries it first" : "as there is none on the PATH"
+		tried.length > 0
+			? `as ${failures(tried).join("; ")}`
+			: choice === "bundled"
+				? "as runner/install.sh --sandbox-tools=bundled tries it first"
+				: refused.length > 0
+					? `as the machine's is not used (${refused.join("; ")})`
+					: "as there is none on the PATH"
 	}`;
 
 /**
@@ -1336,7 +1375,7 @@ export function probeSandbox(
 	const sources = options.sources ?? {};
 	const runBwrap = options.run?.bwrap ?? probeBwrapRun;
 	const runPasta = options.run?.pasta ?? ((bwrap: string, pasta: string) => probePasta(bwrap, EMPTY_POLICY, sources.path, sources.wsl, pasta, findIn(sources)));
-	const bwraps = options.bwraps === undefined ? toolCandidates("bwrap", sources) : { candidates: [...options.bwraps] };
+	const bwraps: ReturnType<typeof toolCandidates> = options.bwraps === undefined ? toolCandidates("bwrap", sources) : { candidates: [...options.bwraps], refused: [] };
 	const tried: { tool: SandboxTool; reason: string }[] = [];
 	let tool: SandboxTool | undefined;
 	for (const candidate of bwraps.candidates) {
@@ -1349,10 +1388,10 @@ export function probeSandbox(
 	}
 	const bundledNote = bwraps.skipped === undefined ? [] : [`pi-term's bundled bwrap: ${bwraps.skipped}`];
 	if (tool === undefined) {
-		const reasons = tried.length === 0 ? [bwrapFailure(undefined, readSysctl)] : tried.length === 1 && bundledNote.length === 0 ? [tried[0].reason] : failures(tried);
+		const reasons = tried.length === 0 ? [noBwrap(bwraps.refused)] : tried.length === 1 && bundledNote.length === 0 ? [tried[0].reason] : failures(tried);
 		return { ok: false, reason: [...reasons, ...bundledNote].join("; ") };
 	}
-	const why = tool.origin === "system" ? "the system's" : bundledWhy("bwrap", tried, sources.choice);
+	const why = tool.origin === "system" ? "the system's" : bundledWhy("bwrap", tried, sources.choice, bwraps.refused);
 	const notes = bwraps.unusable && bwraps.skipped !== undefined ? [`pi-term's bundled bwrap is not used: ${bwraps.skipped}`] : [];
 	const pastas = toolCandidates("pasta", sources);
 	const triedPasta: { tool: SandboxTool; reason: string }[] = [];
@@ -1371,11 +1410,11 @@ export function probeSandbox(
 	let net: string;
 	if (network === undefined || pastaTool === undefined) {
 		const pastaNote = pastas.skipped === undefined ? [] : [`pi-term's bundled pasta: ${pastas.skipped}`];
-		const reasons = triedPasta.length === 0 ? [NO_PASTA] : triedPasta.length === 1 ? [triedPasta[0].reason] : failures(triedPasta);
+		const reasons = triedPasta.length === 0 ? [noPasta(pastas.refused)] : triedPasta.length === 1 ? [triedPasta[0].reason] : failures(triedPasta);
 		network = { ok: false, reason: [...reasons, ...(triedPasta.length === 0 ? pastaNote : [])].join("; ") };
 		net = network.reason;
 	} else {
-		const pastaWhy = pastaTool.origin === "system" ? "the system's" : bundledWhy("pasta", triedPasta, sources.choice);
+		const pastaWhy = pastaTool.origin === "system" ? "the system's" : bundledWhy("pasta", triedPasta, sources.choice, pastas.refused);
 		net = `each command in its own network namespace through pasta ${pastaTool.path} (${pastaWhy})`;
 	}
 	const log = [`sandbox: bubblewrap ${tool.path} (${why}); ${net}`, ...notes].join("; ");
@@ -1456,6 +1495,16 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv): Record<string, undefined> {
 export type Confinement = { readonly command: string; readonly args: readonly string[] };
 
 /**
+ * What rules the sandbox out on Linux before any probe: WSL 1, or a state folder someone else could change
+ * (`stateFolderProblem`). The runner (`sandboxUnavailable`) and install.sh's probe (runner/sandbox-probe.ts) both ask
+ * it first, so install.sh never reports a sandbox the runner then refuses.
+ */
+export function sandboxRuledOut(policy: AccessPolicy, stateDir: string | undefined): string | undefined {
+	if (policy.wsl?.version === 1) return WSL1_UNSUPPORTED;
+	return stateDir === undefined ? undefined : stateFolderProblem(stateDir, { wsl: policy.wsl });
+}
+
+/**
  * Why commands and the file helper cannot be confined on this machine, or undefined when they can. They are never run
  * unconfined instead: on Linux the sandbox is bubblewrap, probed once (`probeForPolicy`), and again when the policy
  * changes the folders commands may write or, on WSL, the drives (`probeKey`). pi-term's bundled copies run from the
@@ -1465,9 +1514,8 @@ export type Confinement = { readonly command: string; readonly args: readonly st
 export function sandboxUnavailable(policy: AccessPolicy, stateDir?: string): string | undefined {
 	if (process.platform === "darwin" || policy.shell === "container") return undefined;
 	if (process.platform !== "linux") return `the sandbox needs macOS or Linux, not ${process.platform}`;
-	if (policy.wsl?.version === 1) return WSL1_UNSUPPORTED;
-	const folder = stateDir === undefined ? undefined : stateFolderProblem(stateDir, { wsl: policy.wsl });
-	if (folder !== undefined) return folder;
+	const ruledOut = sandboxRuledOut(policy, stateDir);
+	if (ruledOut !== undefined) return ruledOut;
 	const key = probeKey(policy);
 	if (probed === undefined || probedFor !== key) {
 		probed = probeForPolicy(policy, stateDir);

@@ -23,12 +23,14 @@ import {
 	probeBubblewrap,
 	probeKey,
 	probePasta,
+	probeSandbox,
 	sandboxResolvConf,
 	policyFrom,
 	reaches,
 	sandboxUnavailable,
 	shellCommand,
 	stateFolderProblem,
+	toolCandidates,
 	windowsDriveWarnings,
 	WSL1_UNSUPPORTED,
 	WSL_DENY,
@@ -36,6 +38,7 @@ import {
 	wslDriveStamp,
 } from "./access.ts";
 import { type HostPlatform, windowsDrives } from "./platform.ts";
+import { sandboxReport } from "./sandbox-probe.ts";
 import { vsockFilter } from "./seccomp.ts";
 
 // The folders these tests make stand in for root's (`findProgram`) and the runner's own, which no one else may write:
@@ -458,6 +461,32 @@ describe("probing pasta without util-linux", () => {
 	});
 });
 
+describe("install.sh's probe (runner/sandbox-probe.ts)", () => {
+	let dir: string | undefined;
+	afterEach(() => {
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("reports when the repo is reached through a symlinked folder, as install.sh's logical pwd gives it", () => {
+		dir = mkdtempSync(join(tmpdir(), "pi-term-probe-main-"));
+		symlinkSync(import.meta.dirname, join(dir, "runner"));
+		mkdirSync(join(dir, "state"));
+		const ran = spawnSync(process.execPath, [join(dir, "runner", "sandbox-probe.ts"), join(dir, "state")], { encoding: "utf8", timeout: 60_000 });
+		expect(ran.status, ran.stderr).toBe(0);
+		expect(ran.stdout).toMatch(/^bwrap(_error)?=./);
+	});
+
+	it("reports what the runner checks before it probes: a state folder someone else could change is no sandbox", () => {
+		dir = mkdtempSync(join(tmpdir(), "pi-term-probe-state-"));
+		const state = join(dir, "config", "pi-term");
+		mkdirSync(join(state, "sandbox"), { recursive: true });
+		chmodSync(join(dir, "config"), 0o777);
+		const working = { bwrap: () => ({ ok: true }) as const };
+		const report = sandboxReport(state, { run: working, owners: [process.getuid?.() ?? 0, 0] });
+		expect(report).toEqual([expect.stringMatching(/^bwrap_error=.* is writable by other users, so someone else could replace the shell wrapper/)]);
+	});
+});
+
 describe("the shell wrapper's environment before pasta", () => {
 	it("unsets every exported LD_* variable, GCONV_PATH and GLIBC_TUNABLES, and nothing else; the access config's, exported after it, stay", () => {
 		const script = `${LOADER_SCRUB}export LD_LIBRARY_PATH='/opt/mine'\nenv; printf 'args:%s|' "$@"`;
@@ -471,6 +500,19 @@ describe("the shell wrapper's environment before pasta", () => {
 			expect(ran.stdout).toContain("LD_LIBRARY_PATH=/opt/mine");
 			// Globbing and word splitting are back as they were for what follows.
 			expect(ran.stdout).toContain("args:one|args:two *|");
+		}
+	});
+
+	it("goes on when a line of a multi-line value looks like a variable with no name of its own: dash ends on such an unset", () => {
+		const env = { PATH: "/usr/bin:/bin", LD_PRELOAD: "/tmp/evil.so", NOTES: "build notes\nLD_FLAGS += -static\nLD_ a=b" };
+		// dash is sh on Debian and Ubuntu (and is there on macOS); the others where it is not.
+		for (const shell of ["/bin/dash", "/bin/sh", "bash"].filter((sh) => sh === "bash" || existsSync(sh))) {
+			const ran = spawnSync(shell, ["-c", `${LOADER_SCRUB}env; echo reached`], { env, encoding: "utf8" });
+			expect(ran.status, `${shell}: ${ran.stderr}`).toBe(0);
+			expect(ran.stderr, shell).not.toContain("unset");
+			expect(ran.stdout, shell).toContain("reached");
+			expect(ran.stdout.split("\n").map((line) => line.split("=")[0]), shell).not.toContain("LD_PRELOAD");
+			expect(ran.stdout, shell).toContain("LD_FLAGS += -static");
 		}
 	});
 });
@@ -558,6 +600,13 @@ describe("finding the sandbox's programs on WSL", () => {
 		for (const name of ["pasta", "setpriv", "setsid"]) writeFileSync(join(dir, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 		const onWsl = { drives: [canonical(dir)], automountRoot: "/nowhere" };
 		expect(probePasta("/bin/false", policy({}), dir, onWsl)).toEqual({ ok: false, reason: expect.stringContaining("install passt") });
+		// The drive alone rules it out: this user's files stand in for root's (`owners`), and off WSL the same copy is taken.
+		const sources = { path: dir, cwd: "/", owners: [process.getuid?.() ?? 0, 0], choice: "system" as const };
+		expect(toolCandidates("pasta", sources)).toMatchObject({ candidates: [{ path: join(dir, "pasta"), origin: "system" }], refused: [] });
+		expect(toolCandidates("pasta", { ...sources, wsl: onWsl })).toMatchObject({ candidates: [], refused: [`${join(dir, "pasta")}: it is on a Windows drive`] });
+		// And the refusal names the copy, rather than saying there is none.
+		const probe = probeSandbox({ sources: { ...sources, wsl: onWsl }, bwraps: [{ path: "/bin/true", origin: "system" }], run: { bwrap: () => ({ ok: true }) } });
+		expect(probe.ok && !probe.network.ok && probe.network.reason).toContain(`the pasta on this machine is not used (${join(dir, "pasta")}: it is on a Windows drive); install passt`);
 	});
 });
 

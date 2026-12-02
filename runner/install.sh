@@ -561,6 +561,10 @@ PACKAGE
 			rm -rf "$stage"
 			trap - EXIT INT TERM HUP
 		fi
+		if [ -z "$want" ]; then
+			echo "  runner/sandbox-tools.json pins no sha256 for $file, so it cannot be checked: update this checkout and run this again." >&2
+			return 0
+		fi
 		cat >&2 <<PACKAGE
   Download it, then check it and install it as above (a copy only root can write, checked, then installed), and run
   this again:
