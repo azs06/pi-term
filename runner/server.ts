@@ -1,6 +1,6 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import type { Result } from "@earendil-works/pi-durable/env";
+import type { Result, ShellOutputInfo } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Context as ModelContext, Models } from "@earendil-works/pi-ai";
 import {

@@ -1,5 +1,5 @@
 import { type AgentChange, type ConversationId, defineExtension, defineTool, type Harness } from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { runChild } from "../helpers/extension.ts";
 

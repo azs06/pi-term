@@ -4,11 +4,11 @@
  * first; running the operation here makes the kernel enforce the rules too, so a symlink a command swaps in between
  * that check and the operation still cannot reach a protected file.
  */
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import type { Result, TextLineReader } from "@earendil-works/pi-durable/env";
+import type { BinaryReader, DirReader, Result, TextLineReader } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { type CallFrame, type CancelFrame, decode, type ReaderHandle, type ResultFrame } from "../src/runner/protocol.ts";
+import { type CallFrame, type CancelFrame, decode, READER_METHODS, type ReaderHandle, type ReaderMethod, type ResultFrame } from "../src/runner/protocol.ts";
 import { callArgs, toResultFrame } from "./results.ts";
 import type { HelperMethod } from "./confined-files.ts";
 import { copyNew, type Destination, downloadFile, type HashedFile, hashFile, readPointerFiles } from "./media-files.ts";

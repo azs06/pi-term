@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, defineTool, type Harness, LiveDoc, type SubmissionId } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { AgentRecord } from "./agents.ts";
