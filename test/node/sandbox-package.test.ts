@@ -7,10 +7,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 /**
  * The pi-term-sandbox .deb's maintainer scripts (packaging/pi-term-sandbox), run for real against a throwaway
  * /etc/apparmor.d, cache and /proc and /sys files: each path the scripts name is one variable at the top, pointed
- * here. apparmor_parser is a stub that logs what it is asked and fails a load when STUB_FAIL names the file.
+ * here. apparmor_parser is a stub that logs the loads and unloads it is asked for (an unload by name, from stdin, as
+ * `-R <name>`) and fails a load when STUB_FAIL names the file. What the scripts read with it (a file's profile names,
+ * -N, and its variables, -D expanded-variables) comes from `names/<file>` and `vars/<file>` when a test writes them
+ * (as the real parser prints them), else from the real parser where this machine has one, else from a plain reading
+ * of the simple profiles here.
  */
 const PACKAGE = join(import.meta.dirname, "../../packaging/pi-term-sandbox");
 const SHELLS = ["sh", ...(existsSync("/bin/dash") ? ["dash"] : [])];
+const REAL_PARSER = ["/usr/sbin/apparmor_parser", "/sbin/apparmor_parser"].find((path) => existsSync(path));
 
 let root: string;
 let dest: string;
@@ -35,12 +40,29 @@ beforeEach(() => {
 	writeFileSync(
 		join(root, "stubs/apparmor_parser"),
 		`#!/bin/sh
-echo "$*" >> "${join(root, "parser.log")}"
 for last; do :; done
-case "$1" in -r) [ -n "\${STUB_FAIL:-}" ] && [ "\${last##*/}" = "$STUB_FAIL" ] && { echo "Conflicting attachment" >&2; exit 1; } ;; esac
+base="\${last##*/}"
+case "$1 $2" in
+	"-Q -N")
+		[ -f "${join(root, "names")}/$base" ] && exec cat "${join(root, "names")}/$base"
+		[ -n "${REAL_PARSER ?? ""}" ] && exec "${REAL_PARSER ?? ""}" "$@"
+		exec sed -nE 's/^profile[[:space:]]+([^[:space:]{]+).*/\\1/p; s/^(\\/[^[:space:]{]+)([[:space:]].*)?\\{.*$/\\1/p' "$last" ;;
+	"-Q -D")
+		[ -f "${join(root, "vars")}/$base" ] && exec cat "${join(root, "vars")}/$base"
+		[ -n "${REAL_PARSER ?? ""}" ] && exec "${REAL_PARSER ?? ""}" "$@"
+		exit 0 ;;
+esac
+if [ "$*" = -R ]; then
+	sed -n 's/^profile \\([^ ]*\\) {$/-R \\1/p' >> "${join(root, "parser.log")}"
+	exit 0
+fi
+echo "$*" >> "${join(root, "parser.log")}"
+case "$1" in -r) [ -n "\${STUB_FAIL:-}" ] && [ "$base" = "$STUB_FAIL" ] && { echo "Conflicting attachment" >&2; exit 1; } ;; esac
 exit 0
 `,
 	);
+	mkdirSync(join(root, "names"));
+	mkdirSync(join(root, "vars"));
 	chmodSync(join(root, "stubs/apparmor_parser"), 0o755);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -95,8 +117,8 @@ describe("the pi-term-sandbox package's maintainer scripts", () => {
 				expect(ran.output).toContain("sudo dpkg-reconfigure pi-term-sandbox");
 				expect(existsSync(ours("bwrap"))).toBe(false);
 				expect(existsSync(ours("pasta"))).toBe(false);
-				// No other file has their names, so the kernel's are this package's.
-				expect(parser()).toEqual([`-R ${ours("bwrap")}`, `-R ${ours("pasta")}`]);
+				// No other file has their names, so the kernel's are this package's: each is unloaded by name.
+				expect(parser()).toEqual(["-R bwrap", "-R unpriv_bwrap", "-R pasta", "-R unpriv_pasta"]);
 			});
 
 			it("steps aside for a file with one of its names, reloading that file rather than unloading the name", () => {
@@ -108,7 +130,8 @@ describe("the pi-term-sandbox package's maintainer scripts", () => {
 				expect(ran.code).toBe(0);
 				expect(ran.output).toContain(`${join(dest, "bwrap-userns-restrict")} already has a profile for /usr/bin/bwrap`);
 				expect(existsSync(ours("bwrap"))).toBe(false);
-				expect(parser()).not.toContain(`-R ${ours("bwrap")}`);
+				expect(parser()).not.toContain("-R bwrap");
+				expect(parser()).not.toContain("-R unpriv_bwrap");
 				expect(parser()).toContain(`-r -T -W ${join(dest, "bwrap-userns-restrict")}`);
 				// pasta is untouched by it.
 				expect(existsSync(ours("pasta"))).toBe(true);
@@ -120,7 +143,7 @@ describe("the pi-term-sandbox package's maintainer scripts", () => {
 				clearParser();
 				run("postinst", "configure", shell);
 				expect(existsSync(ours("pasta"))).toBe(false);
-				expect(parser()).toEqual(expect.arrayContaining([`-R ${ours("pasta")}`, `-r -T -W ${join(dest, "usr.bin.pasta")}`]));
+				expect(parser()).toEqual(expect.arrayContaining(["-R pasta", "-R unpriv_pasta", `-r -T -W ${join(dest, "usr.bin.pasta")}`]));
 				expect(existsSync(ours("bwrap"))).toBe(true);
 			});
 
@@ -169,12 +192,90 @@ describe("the pi-term-sandbox package's maintainer scripts", () => {
 				expect(ran.code).toBe(0);
 				expect(existsSync(ours("bwrap"))).toBe(false);
 				expect(existsSync(ours("pasta"))).toBe(false);
-				expect(parser()).toEqual([`-r -T -W ${join(dest, "bwrap-userns-restrict")}`, `-R ${ours("pasta")}`]);
+				expect(parser()).toEqual([`-r -T -W ${join(dest, "bwrap-userns-restrict")}`, "-R pasta", "-R unpriv_pasta"]);
 				expect(existsSync(join(dest, "bwrap-userns-restrict"))).toBe(true);
 				expect(existsSync(join(root, "cache/0123abcd.0/bwrap-userns-restrict"))).toBe(true);
 				expect(existsSync(join(root, "cache/0123abcd.0/pi-term-sandbox-bwrap"))).toBe(false);
 				expect(existsSync(join(root, "cache/0123abcd.0/pi-term-sandbox-pasta"))).toBe(false);
 			});
+
+			it("reads attachments as the parser does: a quoted one under another name conflicts, another folder's bwrap does not", () => {
+				// What the real parser prints for these (apparmor_parser -N): top-level names, and children as parent//child.
+				writeFileSync(join(dest, "vendor"), "/opt/vendor/bin/bwrap {\n}\nprofile bwrapper /usr/bin/bwrapper {\n}\n");
+				writeFileSync(join(root, "names/vendor"), "/opt/vendor/bin/bwrap\nbwrapper\n");
+				expect(run("postinst", "configure", shell).output).not.toContain("already has");
+				expect(existsSync(ours("bwrap"))).toBe(true);
+				writeFileSync(join(dest, "bubblewrap"), 'profile "my bub" "/usr/bin/bwrap" flags=(attach_disconnected) { # {\n  profile child {\n  }\n}\n');
+				writeFileSync(join(root, "names/bubblewrap"), "my bub\nmy bub//child\n");
+				expect(run("postinst", "configure", shell).output).toContain(`${join(dest, "bubblewrap")} already has a profile for /usr/bin/bwrap`);
+				expect(existsSync(ours("bwrap"))).toBe(false);
+			});
+
+			it("expands the parser's variables and globs in an attachment, and takes a quoted name for the name it is", () => {
+				writeFileSync(join(dest, "passt"), "@{exec_path} = /usr/{,local/}bin/pasta{,.avx2}\nprofile passt_pasta @{exec_path} {\n}\n");
+				writeFileSync(join(root, "names/passt"), "passt_pasta\n");
+				writeFileSync(join(root, "vars/passt"), '@HOME = "/home//*/" "/root/"\n@exec_path = "/usr/{,local/}bin/pasta{,.avx2}"\n');
+				expect(run("postinst", "configure", shell).output).toContain(`${join(dest, "passt")} already has a profile for /usr/bin/pasta`);
+				rmSync(join(dest, "passt"));
+				// A variable the parser never declared: the attachment could be anything, so it is not fought over.
+				writeFileSync(join(dest, "unknown"), "profile odd @{nowhere}/thing {\n}\n");
+				writeFileSync(join(root, "names/unknown"), "odd\n");
+				expect(run("postinst", "configure", shell).output).toContain(`${join(dest, "unknown")} already has a profile for /usr/bin/bwrap`);
+				rmSync(join(dest, "unknown"));
+				writeFileSync(join(dest, "quoted"), 'profile "unpriv_pasta" {\n}\n');
+				writeFileSync(join(root, "names/quoted"), "unpriv_pasta\n");
+				expect(run("postinst", "configure", shell).output).toContain(`${join(dest, "quoted")} already has a profile for /usr/bin/pasta`);
+				expect(existsSync(ours("bwrap"))).toBe(true);
+				// Headers this reads otherwise than the parser (one split over two lines): unsure, so stepped aside for.
+				rmSync(join(dest, "quoted"));
+				writeFileSync(join(dest, "split"), "profile split\n  /usr/bin/elsewhere {\n}\n");
+				writeFileSync(join(root, "names/split"), "split\n");
+				expect(run("postinst", "configure", shell).output).toContain(`${join(dest, "split")} already has a profile for /usr/bin/bwrap`);
+			});
+
+			it("on removal, unloads each of its names no other file has, and reloads the files that have the others", () => {
+				run("postinst", "configure", shell);
+				// Another file has pasta only (attached elsewhere): unpriv_pasta is this package's alone.
+				writeFileSync(join(dest, "other-pasta"), "profile pasta /opt/other/pasta {\n}\n");
+				clearParser();
+				run("postrm", "remove", shell);
+				expect(parser()).toContain("-R unpriv_pasta");
+				expect(parser()).not.toContain("-R pasta");
+				expect(parser()).toContain(`-r -T -W ${join(dest, "other-pasta")}`);
+				// The other way round: only the companion's name overlaps, and the profile attached to the program goes.
+				rmSync(join(dest, "other-pasta"));
+				run("postinst", "configure", shell);
+				writeFileSync(join(dest, "other-pasta"), "profile unpriv_pasta {\n}\n");
+				clearParser();
+				run("postrm", "remove", shell);
+				expect(parser()).toContain("-R pasta");
+				expect(parser()).not.toContain("-R unpriv_pasta");
+				expect(parser()).toContain(`-r -T -W ${join(dest, "other-pasta")}`);
+				expect(parser()).toEqual(expect.arrayContaining(["-R bwrap", "-R unpriv_bwrap"]));
+			});
+
+			it.runIf(REAL_PARSER !== undefined)("with the real parser: quoted names and attachments, children, and a profile for another folder's bwrap", () => {
+				writeFileSync(join(dest, "vendor"), "abi <abi/4.0>,\n/opt/vendor/bin/bwrap {\n}\n");
+				expect(run("postinst", "configure", shell).output).not.toContain("already has");
+				writeFileSync(join(dest, "bubblewrap"), 'abi <abi/4.0>,\nprofile "my bub" "/usr/bin/bwrap" flags=(attach_disconnected) {\n  profile child {\n  }\n}\n');
+				expect(run("postinst", "configure", shell).output).toContain(`${join(dest, "bubblewrap")} already has a profile for /usr/bin/bwrap`);
+				writeFileSync(join(dest, "passt"), "abi <abi/4.0>,\n@{exec_path} = /usr/{,local/}bin/pasta{,.avx2}\nprofile passt_pasta @{exec_path} {\n}\n");
+				expect(run("postinst", "configure", shell).output).toContain(`${join(dest, "passt")} already has a profile for /usr/bin/pasta`);
+			});
 		});
 	}
+});
+
+describe("the pi-term-sandbox package's pasta profile", () => {
+	const profile = readFileSync(join(PACKAGE, "apparmor/pi-term-sandbox-pasta"), "utf8");
+
+	it("enters bubblewrap's profile only by a safe exec (Px: LD_PRELOAD and the like are cleared), at both places it may", () => {
+		const rules = profile.split("\n").filter((line) => /\/usr\/bin\/bwrap/.test(line) && !line.trimStart().startsWith("#"));
+		expect(rules).toEqual(["  allow Px /usr/bin/bwrap,", "  allow Px /usr/bin/bwrap,"]);
+		expect(profile).not.toMatch(/^\s*(allow\s+)?(p|u|c|pu|cu)?(i)?x\s+\/usr\/bin\/bwrap/m);
+	});
+
+	it("names no profile to enter, so a bubblewrap profile of another name (the package stepped aside for) is the one taken", () => {
+		expect(profile).not.toMatch(/\/usr\/bin\/bwrap\s*->/);
+	});
 });

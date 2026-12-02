@@ -1,8 +1,8 @@
 #!/bin/sh
 # pi-term-sandbox: takes out the AppArmor profiles its postinst added (they are not dpkg's files, so they go on remove,
-# not only on purge: the permission they give leaves with the package). Only this package's files, and a profile is
-# unloaded only when no other file in /etc/apparmor.d has its name: the kernel's may then be that file's, which is
-# reloaded instead (`remove_ours`, shared with postinst).
+# not only on purge: the permission they give leaves with the package). Only this package's files; each of its profile
+# names is unloaded unless another file in /etc/apparmor.d has a profile of that name, whose file is reloaded instead,
+# as are files with a profile for the same program (`remove_ours`, shared with postinst).
 set -e
 
 DEST=/etc/apparmor.d
@@ -13,6 +13,7 @@ SECURITYFS=/sys/kernel/security/apparmor
 # --- shared with postinst (packaging/pi-term-sandbox: the copies must match) ---
 NL='
 '
+TAB='	'
 
 apparmor_running() {
 	[ "$(cat "$ENABLED" 2>/dev/null)" = Y ] && [ -d "$SECURITYFS" ] && command -v apparmor_parser >/dev/null 2>&1
@@ -20,63 +21,153 @@ apparmor_running() {
 
 # The profile names in pi-term-sandbox-$1: AppArmor's own, so a copy of Ubuntu's profile and this are one, not two.
 names() {
-	if [ "$1" = bwrap ]; then echo "bwrap|unpriv_bwrap"; else echo "pasta|unpriv_pasta"; fi
+	if [ "$1" = bwrap ]; then echo "bwrap unpriv_bwrap"; else echo "pasta unpriv_pasta"; fi
 }
 
-# Whether file $2 has a profile named as one of pi-term-sandbox-$1's.
-has_name() {
-	grep -qE "^[[:space:]]*profile[[:space:]]+($(names "$1"))([[:space:]]|\{|\$)" "$2"
+# The programs pi-term-sandbox-$1 attaches to. (The functions below name their variables by function: postinst's
+# own are global too.)
+programs() {
+	if [ "$1" = bwrap ]; then echo /usr/bin/bwrap; else echo "/usr/bin/pasta /usr/bin/pasta.avx2"; fi
 }
 
-# Whether file $2 has a profile attached to /usr/bin/$1 (or /{,usr/}bin/$1, @{bin}/$1): a profile's first line ends in
-# {, a rule's in a comma.
+# Reads a profile file's top-level headers as AppArmor's grammar has them: [profile] <name> [<attachment>] [flags=(...)]
+# {, with quoted strings and # comments. On stdin first, the parser's variables (apparmor_parser -D expanded-variables)
+# up to a line "--end--"; in PARSED, the parser's top-level names (apparmor_parser -N). Prints "<name><TAB><regex>" per
+# profile: its attachment (the name, for a profile named by a path) with the variables expanded and AppArmor's globs
+# (*, **, ?, [...], {a,b}) made an extended regex, or nothing when it attaches to nothing. Where the headers read here
+# are not the parser's names, every one of the parser's names is printed with ".*": unsure, so attached to everything.
+AWK_PROFILES='
+function esc(c) { return index("\\^$.|?*+()[]{}", c) ? "\\" c : c }
+function alt(d) { if (buf[d] == "") empty[d] = 1; else alts[d] = alts[d] (alts[d] == "" ? "" : "|") buf[d]; buf[d] = "" }
+function regex(s,    i, n, c, j, d, group) {
+	d = 0; buf[0] = ""; n = length(s)
+	for (i = 1; i <= n; i++) {
+		c = substr(s, i, 1)
+		if (c == "\\" && i < n) { i++; buf[d] = buf[d] esc(substr(s, i, 1)); continue }
+		if (c == "*") { if (substr(s, i + 1, 1) == "*") { buf[d] = buf[d] ".*"; i++ } else buf[d] = buf[d] "[^/]*"; continue }
+		if (c == "?") { buf[d] = buf[d] "[^/]"; continue }
+		if (c == "[") { j = index(substr(s, i + 1), "]"); if (j > 0) { buf[d] = buf[d] substr(s, i, j + 1); i += j; continue } }
+		if (c == "{") { d++; buf[d] = ""; alts[d] = ""; empty[d] = 0; continue }
+		if (c == "," && d > 0) { alt(d); continue }
+		if (c == "}" && d > 0) {
+			# {a,b} is (a|b); an empty alternative, as in {,usr/}, makes the group optional (no empty alternatives in ERE).
+			alt(d); group = alts[d] == "" ? "" : "(" alts[d] ")" (empty[d] ? "?" : ""); d--; buf[d] = buf[d] group; continue
+		}
+		buf[d] = buf[d] esc(c)
+	}
+	return d == 0 ? buf[0] : ".*"
+}
+function expand(s,    name) {
+	while (match(s, /@\{[A-Za-z0-9_]+\}/)) {
+		name = substr(s, RSTART + 2, RLENGTH - 3)
+		if (!(name in value)) return ""
+		s = substr(s, 1, RSTART - 1) value[name] substr(s, RSTART + RLENGTH)
+	}
+	return s
+}
+!ended {
+	if ($0 == "--end--") { ended = 1; next }
+	if (match($0, /^@[A-Za-z0-9_]+ = /)) {
+		name = substr($0, 2, RLENGTH - 4); rest = substr($0, RLENGTH + 1); vals = ""; count = 0
+		while (match(rest, /"[^"]*"/)) { vals = vals (count++ ? "," : "") substr(rest, RSTART + 1, RLENGTH - 2); rest = substr(rest, RSTART + RLENGTH) }
+		value[name] = count > 1 ? "{" vals "}" : vals
+	}
+	next
+}
+{
+	n = 0; tok = ""; intok = 0; inq = 0; line = $0; len = length(line)
+	for (i = 1; i <= len; i++) {
+		c = substr(line, i, 1)
+		if (inq) { if (c == "\\" && i < len) { i++; tok = tok substr(line, i, 1) } else if (c == "\"") inq = 0; else tok = tok c; continue }
+		if (c == "\"") { inq = 1; intok = 1; continue }
+		if (c == "#" && !intok) break
+		if (c == " " || c == "\t") { if (intok) { t[++n] = tok; tok = ""; intok = 0 } continue }
+		tok = tok c; intok = 1
+	}
+	if (intok) t[++n] = tok
+	if (n == 0) next
+	opens = 0
+	if (t[n] == "{") { opens = 1; n-- } else if (t[n] ~ /\)\{$/) { opens = 1; sub(/\{$/, "", t[n]) }
+	if (t[1] == "}") { depth--; if (opens) depth++; next }
+	if (!opens) next
+	if (depth++ > 0 || n == 0 || t[1] == "if" || t[1] == "hat" || t[1] ~ /^\^/) next
+	if (t[1] == "profile") { name = t[2]; attach = (n >= 3 && t[3] !~ /^[A-Za-z_]+=/) ? t[3] : "" } else { name = t[1]; attach = "" }
+	if (attach == "" && (name ~ /^\// || name ~ /^@\{/)) attach = name
+	found[name] = 1
+	if (attach == "") re[name] = ""
+	else { attach = expand(attach); re[name] = attach == "" ? ".*" : regex(attach) }
+}
+END {
+	m = split(ENVIRON["PARSED"], parsed, "\n")
+	same = 1
+	for (k = 1; k <= m; k++) if (parsed[k] != "" && !(parsed[k] in found)) same = 0
+	for (name in found) { known = 0; for (k = 1; k <= m; k++) if (parsed[k] == name) known = 1; if (!known) same = 0 }
+	for (k = 1; k <= m; k++) if (parsed[k] != "") print parsed[k] "\t" (same ? re[parsed[k]] : ".*")
+}
+'
+
+# The top-level profiles in file $1, one "<name><TAB><attachment regex>" line each (`AWK_PROFILES`). A file the parser
+# cannot read is one AppArmor does not load either: nothing.
+profiles() {
+	pr_names="$(apparmor_parser -Q -N "$1" 2>/dev/null)" || return 0
+	pr_vars="$(apparmor_parser -Q -D expanded-variables "$1" 2>/dev/null)" || pr_vars=""
+	printf '%s\n--end--\n' "$pr_vars" | PARSED="$(printf '%s\n' "$pr_names" | grep -v '//' || true)" awk "$AWK_PROFILES" - "$1"
+}
+
+# Whether attachment regex $2 matches one of the programs pi-term-sandbox-$1 attaches to.
 attaches() {
-	grep -qE "^[[:space:]]*(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?[^[:space:]#]*bin\}?/$1(\{[^}]*\})?([[:space:]].*)?\{[[:space:]]*(#.*)?\$" "$2"
+	[ -n "$2" ] || return 1
+	for at_program in $(programs "$1"); do
+		if printf '%s\n' "$at_program" | grep -qxE -e "$2" 2>/dev/null; then return 0; fi
+	done
+	return 1
 }
 
-# The files in /etc/apparmor.d, other than this package's, that AppArmor loads and that have a profile named as one of
-# pi-term-sandbox-$1's or attached to /usr/bin/$1, one per line. Not the ones AppArmor skips: dot files, packaging
-# leftovers (*.dpkg-old and the like), patch and editor backups (*.orig, *.rej, *~), and ones disabled in disable/.
+# The profiles in the files of /etc/apparmor.d, other than this package's, that AppArmor loads and that have one of
+# pi-term-sandbox-$1's names or attach to its program: "<file><TAB><profile name>" per line. Not the files AppArmor
+# skips: dot files, packaging leftovers (*.dpkg-old and the like), patch and editor backups (*.orig, *.rej, *~), and
+# ones disabled in disable/.
 others() {
-	for f in "$DEST"/*; do
-		[ -f "$f" ] || continue
-		base="${f##*/}"
-		case "$base" in
+	for ot_file in "$DEST"/*; do
+		[ -f "$ot_file" ] || continue
+		ot_base="${ot_file##*/}"
+		case "$ot_base" in
 			pi-term-sandbox-bwrap | pi-term-sandbox-pasta | .* | *.dpkg-new | *.dpkg-old | *.dpkg-dist | *.dpkg-bak | *.dpkg-remove | *.pacsave | *.pacnew | *.rpmnew | *.rpmsave | *.orig | *.rej | *~) continue ;;
 		esac
-		[ ! -e "$DEST/disable/$base" ] || continue
-		if has_name "$1" "$f" || attaches "$1" "$f"; then printf '%s\n' "$f"; fi
+		[ ! -e "$DEST/disable/$ot_base" ] || continue
+		profiles "$ot_file" | while IFS="$TAB" read -r ot_name ot_re; do
+			case " $(names "$1") " in
+				*" $ot_name "*) printf '%s\t%s\n' "$ot_file" "$ot_name" ;;
+				*) if attaches "$1" "$ot_re"; then printf '%s\t%s\n' "$ot_file" "$ot_name"; fi ;;
+			esac
+		done
 	done
 }
 
 # Takes pi-term-sandbox-$1 out, if it is there: deletes the file and its cache entries (only those). The kernel holds
-# one profile per name, whichever file loaded it, so its profiles are unloaded only when no other file has one of their
-# names; the other files for the program are then reloaded, so the kernel has their profiles, not this package's.
+# one profile per name, whichever file loaded it, so each of the package's names is unloaded unless another file has
+# a profile of that name; then the other files for the program are reloaded, so the kernel has their profiles, and
+# none of this package's is left loaded under a name no other file has.
 remove_ours() {
-	file="$DEST/pi-term-sandbox-$1"
-	[ -e "$file" ] || [ -e "$file.dpkg-new" ] || return 0
-	list="$(others "$1")"
-	named=""
-	set -f
-	IFS="$NL"
-	for f in $list; do
-		if has_name "$1" "$f"; then named=yes; fi
-	done
-	unset IFS
-	set +f
-	if [ -z "$named" ] && [ -e "$file" ] && apparmor_running; then
-		apparmor_parser -R "$file" >/dev/null 2>&1 || true
+	rm_file="$DEST/pi-term-sandbox-$1"
+	[ -e "$rm_file" ] || [ -e "$rm_file.dpkg-new" ] || return 0
+	rm_list="$(others "$1")"
+	if [ -e "$rm_file" ] && apparmor_running; then
+		for rm_name in $(names "$1"); do
+			if printf '%s\n' "$rm_list" | cut -f2 | grep -qxF -e "$rm_name"; then continue; fi
+			printf 'profile %s {\n}\n' "$rm_name" | apparmor_parser -R >/dev/null 2>&1 || true
+		done
 	fi
-	rm -f "$file" "$file.dpkg-new" "$CACHE"/*/"pi-term-sandbox-$1"
-	echo "pi-term-sandbox: removed $file"
+	rm -f "$rm_file" "$rm_file.dpkg-new" "$CACHE"/*/"pi-term-sandbox-$1"
+	echo "pi-term-sandbox: removed $rm_file"
 	apparmor_running || return 0
 	set -f
 	IFS="$NL"
-	for f in $list; do
-		if apparmor_parser -r -T -W "$f" >/dev/null 2>&1; then
-			echo "pi-term-sandbox: reloaded $f"
+	for rm_other in $(printf '%s\n' "$rm_list" | cut -f1 | sort -u); do
+		if apparmor_parser -r -T -W "$rm_other" >/dev/null 2>&1; then
+			echo "pi-term-sandbox: reloaded $rm_other"
 		else
-			echo "pi-term-sandbox: warning: could not reload $f (sudo apparmor_parser -r $f shows why)" >&2
+			echo "pi-term-sandbox: warning: could not reload $rm_other (sudo apparmor_parser -r $rm_other shows why)" >&2
 		fi
 	done
 	unset IFS

@@ -2,8 +2,14 @@
 # unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1, Ubuntu 23.10 and later), in the style of
 # AppArmor's bwrap-userns-restrict (pi-term-sandbox-bwrap). pasta keeps its capabilities inside the namespace it makes,
 # but nothing it runs gets any: its children are stacked with unpriv_pasta, which denies them. The one exception is
-# bubblewrap, which goes to its own profile (bwrap, beside this one) and strips them from what it runs in turn. So pasta
-# cannot be used to get a capable user namespace for an arbitrary program, as an unconfined profile for it would.
+# bubblewrap, which goes to its own profile (the one attached to /usr/bin/bwrap) and strips them from what it runs in
+# turn. So pasta cannot be used to get a capable user namespace for an arbitrary program, as an unconfined profile for
+# it would.
+#
+# The way into bubblewrap's profile is Px: a safe exec, so the kernel marks it secure and the loader drops LD_PRELOAD,
+# LD_LIBRARY_PATH and the like, which anything pasta runs could otherwise set to run its own code in bubblewrap, with
+# bubblewrap's capabilities. Px without a name takes whichever profile is attached to /usr/bin/bwrap: this package's,
+# or a profile of another name the package stepped aside for (postinst).
 #
 # The pi-term runner starts commands as: pasta -- /bin/sh -c 'exec "$@"' sh /usr/bin/bwrap ... -- /bin/bash; the shell
 # needs no capabilities, bubblewrap gets them from its profile.
@@ -28,7 +34,7 @@ profile pasta /usr/bin/pasta{,.avx2} flags=(attach_disconnected) {
   allow dbus,
   # passt's AVX2 build, which pasta runs in its own place on x86_64.
   allow ix /usr/bin/pasta.avx2,
-  allow px /usr/bin/bwrap -> bwrap,
+  allow Px /usr/bin/bwrap,
   allow px /** -> pasta//&unpriv_pasta,
 
   # Site-specific additions and overrides. See local/README for details.
@@ -49,7 +55,7 @@ profile unpriv_pasta flags=(attach_disconnected) {
   allow pivot_root,
   allow dbus,
 
-  allow px /usr/bin/bwrap -> bwrap,
+  allow Px /usr/bin/bwrap,
   allow pix /** -> &unpriv_pasta,
 
   audit deny capability,
