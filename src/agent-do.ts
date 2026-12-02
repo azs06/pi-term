@@ -85,7 +85,7 @@ import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { machineFilePath, markdownPath, screenshotExtension } from "./screenshot.ts";
-import { claudeCodeExtension, type MachineAccess } from "./claude-code/extension.ts";
+import { CLAUDE_SESSION_ID, claudeCodeExtension, type MachineAccess } from "./claude-code/extension.ts";
 import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
@@ -4300,10 +4300,12 @@ export class AgentDO extends DurableObject<Env> {
 	 * machine, else the one the agent named, else the chat's machine, the primary, then any machine connected and signed
 	 * in to Claude Code; never the cloud machine or a Restricted one. Each in turn is checked to answer, since one that
 	 * looks connected but just slept would hang the task until the watchdog gave up. One that is neither the chat's
-	 * machine nor the primary is the user's to approve first (`claudeCodeElsewhere`). With one machine of the user's,
-	 * every answer reads as before ("the Mac").
+	 * machine nor the primary is the user's to approve first (`claudeCodeElsewhere`), and is checked again once approved.
+	 * The chat's machine here is one the user approved (`approvedMachine`): a fallback card still waiting doesn't count.
+	 * With one machine of the user's, every answer reads as before ("the Mac"), and its hello's Claude Code state never
+	 * refuses the call: the command checks the login itself.
 	 */
-	private async claudeCodeMachine(conversationId: ConversationId, asked: { readonly machine?: string; readonly resume?: string }, ctx: Context, taskId: string): Promise<MachineAccess | { error: string }> {
+	private async claudeCodeMachine(conversationId: ConversationId, asked: { readonly machine?: string; readonly resume?: string; readonly task?: string; readonly folder?: string }, ctx: Context, taskId: string): Promise<MachineAccess | { error: string }> {
 		const kv = this.ctx.storage.kv;
 		const ids = this.machines().map((t) => t.runnerId);
 		if (!ids.includes(DEFAULT_RUNNER) && this.link(DEFAULT_RUNNER)?.alive) ids.push(DEFAULT_RUNNER);
@@ -4313,10 +4315,12 @@ export class AgentDO extends DurableObject<Env> {
 			return { id, claudeCode: this.tokens.caps(id).claudeCode, online: link?.alive === true, ...(state !== undefined && { state }) };
 		});
 		const named = asked.machine === undefined ? undefined : /^\s*"?(cloud|the cloud machine)"?\s*$/i.test(asked.machine) ? CLOUD_RUNNER : this.machineNamed(asked.machine);
+		// A model's resume that can't be a session id is refused before it becomes a KV key (too long a key throws).
+		if (asked.resume !== undefined && !CLAUDE_SESSION_ID.test(asked.resume)) return { error: `${JSON.stringify(asked.resume.slice(0, 80))} is not a Claude Code session id: pass the one an earlier claude_code result gave.` };
 		const session = asked.resume === undefined ? undefined : kv.get<ClaudeSession>(claudeSessionKey(asked.resume));
 		let chat: string | undefined;
 		try {
-			chat = this.workMachine(conversationId);
+			chat = this.approvedMachine(conversationId, await this.currentRun(conversationId));
 		} catch {
 			chat = undefined;
 		}
@@ -4348,17 +4352,22 @@ export class AgentDO extends DurableObject<Env> {
 			return { error: `${stateText(choice.machine!, choice.state!)}.` };
 		}
 		for (const runnerId of choice.machines) {
-			const link = this.link(runnerId);
+			let link = this.link(runnerId);
 			// A machine that looks connected but doesn't answer would hang the task until the watchdog gave up.
 			if (link?.hello === undefined || !(await link.check())) continue;
 			if (runnerId !== chat && runnerId !== primary) {
-				const refused = await this.claudeCodeElsewhere(conversationId, runnerId, taskId, ctx);
+				const refused = await this.claudeCodeElsewhere(conversationId, runnerId, taskId, ctx, asked);
 				if (refused !== undefined) return { error: refused };
+				// The card waited minutes: the machine may have been made Restricted, or gone to sleep, meanwhile.
+				if (!this.tokens.caps(runnerId).claudeCode) return { error: `${this.machineLabel(runnerId)} was made Restricted while the user decided, so Claude Code doesn't run there.` };
+				link = this.link(runnerId);
+				if (link?.hello === undefined || !(await link.check())) return { error: `${this.machineLabel(runnerId)} went offline (asleep or disconnected) while the user decided. Tell the user, or leave machine out to use another of theirs.` };
 			}
+			const hello = link.hello;
 			return {
 				runnerId,
 				label: single ? "" : `"${this.machineLabel(runnerId)}"`,
-				hello: link.hello,
+				hello,
 				exec: async (command, { cwd, timeout, onOutput }, context) => {
 					const env = new RemoteExecutionEnv(runnerId, cwd, () => this.link(runnerId));
 					const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
@@ -4371,8 +4380,9 @@ export class AgentDO extends DurableObject<Env> {
 			return { error: `${single ? "The Mac" : this.machineLabel(where)} is offline (asleep or disconnected), and the session ${asked.resume} lives there: it can be resumed only there. Tell the user, or start a new session (without resume) elsewhere.` };
 		}
 		if (choice.only === "asked") return { error: `${single ? "The Mac" : this.machineLabel(choice.machines[0]!)} is offline (asleep or disconnected). Tell the user, or leave machine out to use another of theirs.` };
-		// None to try: say why the machine it would have used can't, when that machine is up but not signed in.
-		const up = machines.find((m) => m.claudeCode && m.online && m.state !== undefined && m.state !== "ok" && (m.id === chat || m.id === this.primaryRunner())) ?? machines.find((m) => m.claudeCode && m.online && m.state !== undefined && m.state !== "ok");
+		// None to try: say why a machine that is up can't, when it said it isn't signed in (the chat's machine and the
+		// primary are always tried while they answer, and their command says why).
+		const up = machines.find((m) => m.claudeCode && m.online && m.state !== undefined && m.state !== "ok" && m.id !== chat && m.id !== primary);
 		if (up !== undefined) return { error: `${stateText(up.id, up.state!)}.` };
 		return single
 			? { error: "The Mac is offline (asleep or disconnected). claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way." }
@@ -4386,7 +4396,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * integration's watch woke is refused instead, and a card asked in an untrusted run says so. The card isn't kept
 	 * for a late answer: the task is the agent's to ask for again. Undefined once the user approved; else why not.
 	 */
-	private async claudeCodeElsewhere(conversationId: ConversationId, runnerId: string, taskId: string, ctx: Context): Promise<string | undefined> {
+	private async claudeCodeElsewhere(conversationId: ConversationId, runnerId: string, taskId: string, ctx: Context, asked: { readonly task?: string; readonly folder?: string }): Promise<string | undefined> {
 		const label = this.machineLabel(runnerId);
 		const stay = "Leave machine out to use this chat's machine or the primary";
 		// What the watch brought is other people's words: it neither runs work on another machine nor asks the user to.
@@ -4396,12 +4406,25 @@ export class AgentDO extends DurableObject<Env> {
 		if ((await this.unattended(conversationId)) || this.jobs?.ofConversation(conversationId) !== undefined) {
 			return `${label} is neither this chat's machine nor the primary, so Claude Code runs there only once the user approves, and this scheduled run has nobody there to ask. ${stay}, or say in your report what you would do there.`;
 		}
+		const flat = (text: string, n: number) => {
+			const one = text.replace(/\s+/g, " ").trim();
+			return one.length > n ? `${one.slice(0, n)}…` : one;
+		};
 		const detail = [
-			`Claude Code would work on ${label} with its own tools, in the folders the agent may use there, and its report comes back into this chat.`,
+			`Claude Code would work on ${label} with its own tools, in ${asked.folder === undefined ? "its starting folder there" : flat(asked.folder, 200)} (within the folders the agent may use there), and its report comes back into this chat.`,
+			...(asked.task === undefined ? [] : [`The task: ${flat(asked.task, 400)}`]),
 			`${label} is neither this chat's machine nor the primary. This chat stays where it is.`,
 		].join("\n");
 		const untrusted = await this.untrusted(String(conversationId));
-		const answer = await this.approvals.ask(`claude-code-machine:${taskId}:${runnerId}`, String(conversationId), `Run Claude Code on ${label}?`, detail, ctx, { runnerId, noPark: true, ...(untrusted && { untrusted: true as const }) });
+		const card = `claude-code-machine:${taskId}:${runnerId}`;
+		let answer: "approved" | "denied" | "timed-out";
+		try {
+			answer = await this.approvals.ask(card, String(conversationId), `Run Claude Code on ${label}?`, detail, ctx, { runnerId, noPark: true, ...(untrusted && { untrusted: true as const }) });
+		} catch (error) {
+			// Stopped while it waited: the card goes, rather than wait on in the app for an answer nothing would take.
+			this.approvals.decide(card, false);
+			throw error;
+		}
 		if (answer === "approved") return undefined;
 		if (answer === "denied") return `The user said no: Claude Code doesn't run on ${label}. Don't ask again unless the user asks; ${stay.charAt(0).toLowerCase()}${stay.slice(1)}.`;
 		return `No answer from the user within ${Math.round(approvalTiming.waitMs / 60_000)} min, so Claude Code didn't run on ${label}. Ask again only if they still want it there; ${stay.charAt(0).toLowerCase()}${stay.slice(1)}.`;
@@ -4964,6 +4987,17 @@ export class AgentDO extends DurableObject<Env> {
 		const after = declined(pref);
 		if (after === undefined) kv.delete(key);
 		else kv.put(key, after);
+	}
+
+	/**
+	 * The chat's machine as the user has approved it, for claude_code's card (claudeCodeMachine): workMachine's, except
+	 * that a pending fallback card counts only once it was approved for `run` (cardWaits), never while it only offers its
+	 * machine. A tool call made beside the one waiting on "Use <machine>?" would otherwise run Claude Code there unasked.
+	 */
+	private approvedMachine(conversationId: ConversationId, run: number | undefined): string {
+		const pref = effectivePref(this.routingInput(conversationId, false, undefined, new Set(), run));
+		const counted = pref?.kind === "pending" && this.approvals.find(pref.card)?.decision !== "approved" ? declined(pref) : pref;
+		return counted !== undefined && counted.kind !== "pin" ? counted.machine : this.homeOf(conversationId);
 	}
 
 	/** The machine a chat's work is on now, awake or not: a fallback's (or a pending card's) while it lasts, else its own. */

@@ -87,19 +87,23 @@ const LEGACY_MACHINE = "mac";
 
 /**
  * The machine a resume runs on is its session's; otherwise the one named, else the chat's machine, the primary, then
- * any machine connected and signed in. Never the cloud machine, and never one without the `claudeCode` cap. A machine
- * that said it is signed out (or signed in some other way) is passed over unless named, where the call says why (while
- * it is awake; asleep, that it is offline); one too old to say is tried, and its command checks the login itself.
+ * any machine connected and signed in. Never the cloud machine, and never one without the `claudeCode` cap. Another
+ * machine that said it is signed out (or signed in some other way) is passed over unless named, where the call says
+ * why (while it is awake; asleep, that it is offline). The chat's machine and the primary are never refused for what
+ * their hello said: it is rechecked only every few minutes (a `claude /login` doesn't reach it sooner), so one signed
+ * in since would be refused meanwhile. Each is tried after any machine that said it is signed in, and its command
+ * checks the login itself, as every call did with one Mac. One too old to say is tried as signed in.
  */
 export function claudeCodeOrder(input: CodeInput): CodeChoice {
 	const machine = (id: string) => input.machines.find((m) => m.id === id);
+	const own = (id: string) => id === input.chat || id === input.primary;
 	const pinned = (id: string, only: "asked" | "resume"): CodeChoice => {
 		if (id === CLOUD_RUNNER) return { kind: "refused", why: "cloud" };
 		const m = machine(id);
 		if (m === undefined) return { kind: "refused", why: "unknown", machine: id };
 		if (!m.claudeCode) return { kind: "refused", why: "restricted", machine: id };
 		// Only while it is up: asleep, the call says so, since its sign-in may be current again by the time it wakes.
-		if (m.online && m.state !== undefined && m.state !== "ok") return { kind: "refused", why: "state", machine: id, state: m.state };
+		if (!own(id) && m.online && m.state !== undefined && m.state !== "ok") return { kind: "refused", why: "state", machine: id, state: m.state };
 		return { kind: "try", machines: [id], only };
 	};
 	if (input.resume !== undefined) return pinned(input.resume.machine ?? LEGACY_MACHINE, "resume");
@@ -112,5 +116,10 @@ export function claudeCodeOrder(input: CodeInput): CodeChoice {
 	const order: string[] = [];
 	for (const id of [input.chat, input.primary]) if (fits(id) && !order.includes(id!)) order.push(id!);
 	for (const m of input.machines) if (!order.includes(m.id) && m.id !== CLOUD_RUNNER && m.claudeCode && m.online && m.state === "ok") order.push(m.id);
+	// Last, the chat's machine and the primary whatever their hello said: their command checks the login live.
+	for (const id of [input.chat, input.primary]) {
+		const m = id === undefined || id === CLOUD_RUNNER ? undefined : machine(id);
+		if (m !== undefined && m.claudeCode && m.online && !order.includes(m.id)) order.push(m.id);
+	}
 	return { kind: "try", machines: order };
 }

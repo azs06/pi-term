@@ -263,6 +263,15 @@ it("reads Claude Code's state from claude auth status, with the secrets commands
 	}
 });
 
+it("checks Claude Code with access.jsonc's shellEnv, as the commands' shell exports it", async () => {
+	let seen: NodeJS.ProcessEnv | undefined;
+	const run = async (env: NodeJS.ProcessEnv) => ((seen = env), { stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }) });
+	expect(await claudeCodeStatus(run, { PATH: "/opt/claude/bin:/usr/bin", CLAUDE_CONFIG_DIR: "/Users/me/.claude-work", ANTHROPIC_API_KEY: "sk-shell" })).toBe("ok");
+	expect(seen).toMatchObject({ PATH: "/opt/claude/bin:/usr/bin", CLAUDE_CONFIG_DIR: "/Users/me/.claude-work" });
+	// The command unsets an API key whatever set it, so the check never counts one.
+	expect(seen?.ANTHROPIC_API_KEY).toBeUndefined();
+});
+
 it("sends accounts and Claude Code's state when they change, and keeps them through a check that couldn't tell", async () => {
 	await writeFile(authPath, "{}");
 	const SIGNED: RelayStatus = { ...OK, accounts: { openai: "tag-a" }, claudeCode: "ok" };
