@@ -375,9 +375,9 @@ describe("install.sh --pair", () => {
 	}
 
 	/** install.sh run asynchronously, so the stand-in Worker in this process can answer it. */
-	const installAsync = (args: string[], extra: NodeJS.ProcessEnv) =>
+	const installAsync = (args: string[], extra: NodeJS.ProcessEnv, script = INSTALL) =>
 		new Promise<{ code: number | null; output: string }>((resolve) => {
-			const child = spawn("bash", [INSTALL, ...args], { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+			const child = spawn("bash", [script, ...args], { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"] });
 			let output = "";
 			child.stdout.on("data", (chunk) => (output += chunk));
 			child.stderr.on("data", (chunk) => (output += chunk));
@@ -427,6 +427,76 @@ describe("install.sh --pair", () => {
 		rmSync(join(home, ".config/pi-term/runner-token"));
 		expect(install(["--no-browser"]).output).toContain("--pair");
 	}, 40_000);
+
+	describe("on Linux and WSL", () => {
+		const linux = { STUB_OS: "Linux" };
+		const unit = () => readFileSync(join(home, ".config/systemd/user/pi-term-runner.service"), "utf8");
+		const wsl2 = ["os=wsl", "wsl=2", "distro=Ubuntu", "systemd=running", "interop=on", "path=/usr/bin:/bin"];
+
+		beforeEach(() => {
+			stub("systemctl", `echo "$*" >> "$HOME/systemctl.log"`);
+			stub("loginctl", `echo "$*" >> "$HOME/loginctl.log"`);
+			stub("bwrap", "exit 0");
+			stub("pasta", "exit 0");
+			stub("setsid", `exec "$@"`);
+			for (const name of ["systemctl", "loginctl"]) {
+				const found = spawnSync("bash", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout.trim();
+				if (found !== join(stubs, name)) throw new Error(`${name} is not the stub (${found}); refusing to run install.sh`);
+			}
+			rmSync(join(home, ".config/pi-term/runner-token"));
+		});
+
+		/** `reporting`'s install.sh, with the real runner/main.ts beside it (a symlink: its imports resolve from the repo). */
+		const pairing = (report: string[], repo: string) => {
+			const script = reporting(report, { repo });
+			symlinkSync(join(import.meta.dirname, "main.ts"), join(dirname(script), "main.ts"));
+			return script;
+		};
+
+		for (const [kind, report] of [
+			["plain Linux", ["os=linux"]],
+			["WSL 2", wsl2],
+		] as const) {
+			it(`pairs with no name on ${kind}, then installs the systemd unit as the paired machine`, async () => {
+				const script = pairing([...report], `repo-${kind.replace(/\W/g, "")}`);
+				const worker = await pairingWorker();
+				try {
+					const ran = await installAsync(["--pair"], { ...linux, PI_TERM_URL: worker.url }, script);
+					expect(ran.code, ran.output).toBe(0);
+					expect(ran.output).toContain("Pairing code:  ABCD-2345");
+					expect(ran.output).not.toContain("this machine's runner id");
+					expect(ran.output).toContain('installed pi-term-runner.service as runner "studio"');
+					expect(readFileSync(join(home, ".config/pi-term/runner-token"), "utf8")).toBe("ptr_studio\n");
+					expect(unit()).toContain('Environment="PI_TERM_RUNNER=studio"');
+					expect(unit()).toContain(`Environment="PI_TERM_URL=${worker.url}"`);
+					expect(log("systemctl.log")).toContain("--user restart pi-term-runner.service");
+					if (kind === "WSL 2") expect(ran.output).toContain("WSL stops this distro");
+				} finally {
+					worker.server.close();
+				}
+				// A re-run with no name and no PI_TERM_URL keeps the machine and the Worker runner.json names.
+				expect(install([], linux, script).code).toBe(0);
+				expect(unit()).toContain('Environment="PI_TERM_RUNNER=studio"');
+				expect(unit()).toContain(`Environment="PI_TERM_URL=${worker.url}"`);
+			}, 40_000);
+		}
+
+		it("takes no name with --pair, and without one or a credential says to pair", () => {
+			const both = install(["--pair", "laptop"], linux, reporting(["os=linux"]));
+			expect(both.code).toBe(2);
+			expect(both.output).toContain("--pair takes no name");
+			const none = install([], linux, reporting(["os=linux"], { repo: "repo-none" }));
+			expect(none.code).toBe(1);
+			expect(none.output).toContain("--pair");
+			// A bare credential is not "mac" here: it needs a name, or pairing.
+			writeFileSync(join(home, ".config/pi-term/runner-token"), "token\n");
+			const bare = install([], linux, reporting(["os=linux"], { repo: "repo-bare" }));
+			expect(bare.code).toBe(1);
+			expect(bare.output).toContain("this machine's runner id");
+			expect(bare.output).toContain("--pair");
+			expect(existsSync(join(home, ".config/systemd/user/pi-term-runner.service"))).toBe(false);
+		});
+	});
 });
 
 describe("install.sh on Linux", () => {
