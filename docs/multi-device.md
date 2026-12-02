@@ -165,16 +165,23 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   A second machine relaying the same model is not a fallback, so its answer has no `fallback` stamp. Sign-ins in the
   picker read as working when any machine that may relay reports them working, else as the first report (the primary's).
 - **Hello.** `claudeCode` (`ok`, `signed-out`, `other`, `missing`, from `claude auth status` with the environment
-  commands get) and `relayAccounts` (per provider, a 16-character hash of the ChatGPT account id in the login's token;
-  none for an API key). Both are optional, also ride on the `relay` frame, and are rechecked with the sign-ins (on
-  `auth.json` changes and every five minutes). A runner that doesn't send them is treated as before.
+  commands get, access.jsonc's `shellEnv` included) and `relayAccounts` (per provider, a 16-character hash of the
+  ChatGPT account id in the login's token; none for an API key). Both are optional, also ride on the `relay` frame, and
+  are rechecked with the sign-ins (on `auth.json` changes and every five minutes). A runner that doesn't send them is
+  treated as before.
 - **`claude_code`** takes `machine`. A resume goes to the machine its session ran on (KV `claude-session:<id>`, written
-  from each run's result); a session from before this was recorded ran on the Mac. A machine whose hello says Claude
-  Code isn't signed in is passed over unless named, where the tool says why; one too old to say is tried. On a machine
-  that is neither the chat's nor the primary (named, a fallback, or a resume's), the call asks the user on a card first
-  (`claude-code-machine:<task>:<machine>`, never kept for a late answer), as `use_machine`'s move there does. A run
-  nobody can be asked in (an agent's scheduled check, a job) or one an integration's watch woke is refused there
-  instead, and the card in an untrusted run says so.
+  from each run's result; an id that isn't 1–64 letters, digits, `-` or `_` is refused or not recorded); a session from
+  before this was recorded ran on the Mac. A machine whose hello says Claude Code isn't signed in is passed over for
+  one that is, and, named, the tool says why. The chat's machine and the primary are the exception: they are tried last
+  whatever their hello said, and their command checks the login itself, since the hello is rechecked only every five
+  minutes and a `claude /login` doesn't reach it sooner. So one Mac behaves as before PR3. One too old to say is tried.
+  On a machine that is neither the chat's nor the primary (named, a fallback, or a resume's), the call asks the user on
+  a card first (`claude-code-machine:<task>:<machine>`, never kept for a late answer, withdrawn on Stop), as
+  `use_machine`'s move there does. The card names the folder and the start of the task, and once approved the machine
+  is checked again (still Personal, still answering). The chat's machine counts only as the user approved it: a fallback
+  card still waiting (`pending`) doesn't make its machine the chat's. A run nobody can be asked in (an agent's scheduled
+  check, a job) or one an integration's watch woke is refused there instead, and the card in an untrusted run says so.
+  A failure the command reports names the machine it ran on once two are paired ("the Mac" with one).
 - **Generalised from the Mac:** `relayServes` (was `macServes`), `AgentCaps.machineConnected` (`macConnected` kept as an
   alias) on the hello or new models of any machine that may relay, sign-ins, and `claude_code`. With one Mac and the
   cloud machine, every order collapses to the Mac and then the API chain, and every message reads as before.
