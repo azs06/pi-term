@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { ChatMachine, ServerToClient } from "../src/clients.ts";
 import type { RunnerHello } from "../src/runner/protocol.ts";
-import { hello, mintRunnerToken, openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
+import { hello, mintReservedToken, mintRunnerToken, openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
 /*
  * The app's and pt's view of machines (docs/multi-device.md, PR4): the `machine` frame a chat's socket is sent (where
@@ -43,9 +43,9 @@ function inside<R>(stub: DurableObjectStub, fn: (instance: any, state: DurableOb
 const kvGet = (stub: DurableObjectStub, key: string) => inside(stub, (_instance, state) => state.storage.kv.get(key));
 const kvPut = (stub: DurableObjectStub, key: string, value: unknown) => inside(stub, (_instance, state) => state.storage.kv.put(key, value));
 
-/** A machine of the user's that answers checks and calls (with nothing), and relays `models`. */
-async function machine(stub: DurableObjectStub, runnerId: string, extra: Partial<RunnerHello> = {}) {
-	const socket = await openRunnerSocket(stub, runnerId);
+/** A machine of the user's that answers checks and calls (with nothing), and relays `models`; `token` if minted already. */
+async function machine(stub: DurableObjectStub, runnerId: string, extra: Partial<RunnerHello> = {}, token?: string) {
+	const socket = await openRunnerSocket(stub, runnerId, token);
 	socket.addEventListener("message", (event) => {
 		if (event.data === "pong") return;
 		const frame = JSON.parse(event.data as string);
@@ -229,6 +229,36 @@ describe("other routes with several machines", () => {
 		expect(git).not.toHaveProperty("name");
 	});
 
+	it("takes the clones of no Restricted machine for the user's GitHub projects, read first or among the others", async () => {
+		const stub = agent("ui-git-restricted-seen");
+		/** A machine with one folder, a clone of `repo`. */
+		const cloned = async (runnerId: string, repo: string, token?: string) => {
+			const socket = await openRunnerSocket(stub, runnerId, token);
+			socket.addEventListener("message", (event) => {
+				if (event.data === "pong") return;
+				const frame = JSON.parse(event.data as string);
+				if (frame.type === "check") socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: null }));
+				if (frame.type !== "call") return;
+				socket.send(JSON.stringify({ type: "output", id: frame.id, text: `# toplevel /home/me/src/app\n# origin git@github.com:${repo}.git\n# branch.head main\n` }));
+				socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
+			});
+			const greeting = hello(runnerId, { checks: true, home: "/home/me", access: { folders: [{ path: "~/src", access: "read" }] } });
+			socket.send(JSON.stringify(greeting));
+			await waitForRunner(stub, greeting.hostname);
+		};
+		await cloned("mac", "me/app");
+		// Seen while it was Personal, then made Restricted.
+		await cloned("office", "corp/secret", await mintRunnerToken(stub, "office", { name: "Office PC" }));
+		await stub.fetch("https://agent/git");
+		expect((await inside(stub, (instance) => instance.projects.seenRepos())).sort()).toEqual(["corp/secret", "me/app"]);
+		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "office", preset: "restricted" }) });
+		await stub.fetch("https://agent/git");
+		expect(await inside(stub, (instance) => instance.projects.seenRepos())).toEqual(["me/app"]);
+		// Read on its own, the same.
+		await stub.fetch("https://agent/git?runner=office");
+		expect(await inside(stub, (instance) => instance.projects.seenRepos())).toEqual(["me/app"]);
+	});
+
 	it("sums Usage by the machine that relayed each call", async () => {
 		const stub = agent("ui-usage-machines");
 		await inside(stub, (instance) => {
@@ -321,8 +351,14 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 		const web = await make(["web"]);
 		const { machine: view } = (await (await stub.fetch(`https://agent/conversations/${web}/machine`)).json()) as { machine: ChatMachine };
 		expect(view.locked).toBe("tools");
-		expect(await move(stub, { machine: "cloud" }, web)).toEqual({ status: 409, body: { error: "This agent has no files and shell tools, so nothing of it runs on a machine to move." } });
+		expect(await move(stub, { machine: "cloud" }, web)).toEqual({ status: 409, body: { error: "This agent has no files and shell tools, so it isn't moved between machines." } });
 		expect(await kvGet(stub, `machine-pref:${web}`)).toBeUndefined();
+		// One with Claude Code but no files and shell: where Claude Code runs is the agent's to name, and the refusal says so.
+		const claude = await make(["claude-code"]);
+		expect(await move(stub, { machine: "work" }, claude)).toEqual({
+			status: 409,
+			body: { error: "This agent has no files and shell tools, so it isn't moved between machines. Its Claude Code runs on the primary machine, or the one it names: ask it in the chat." },
+		});
 		// One with files and shell moves as any chat does.
 		const shell = await make(["coding-tools"]);
 		const { machine: its } = (await (await stub.fetch(`https://agent/conversations/${shell}/machine`)).json()) as { machine: ChatMachine };
@@ -369,5 +405,107 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 		expect((await move(stub, { machine: "work" }, 9999)).status).toBe(404);
 		expect((await stub.fetch("https://agent/conversations/main/machine", { method: "PUT", body: "{}" })).status).toBe(405);
+	});
+});
+
+/*
+ * A move off the cloud machine while a run is under way there (docs/multi-device.md, Moves): one the run keeps the chat
+ * there for (choose writes its fallback once the start is up) waits for that, then is the hand-off; one the run keeps
+ * nothing for (an agent's scheduled check, or a cloud machine that keeps nothing) is for the next run, and stands.
+ * Never "moved", then overwritten.
+ */
+describe("the user's move while a run is on the cloud machine", () => {
+	/** The Mac (primary) asleep, a Restricted box awake (never offered on a fallback card), the cloud's runner connected. */
+	async function asleepWithCloud(name: string) {
+		const stub = agent(name);
+		await mintRunnerToken(stub, "mac");
+		await machine(stub, "box", {}, await mintRunnerToken(stub, "box", { name: "Linux box", preset: "restricted" }));
+		await machine(stub, "cloud", {}, await mintReservedToken(stub, "cloud"));
+		return stub;
+	}
+
+	/** Run 7 chooses the cloud machine, whose start waits on the gate; `during` runs while it is starting. */
+	async function startOnCloud<T>(instance: any, state: DurableObjectState, during: () => Promise<T>): Promise<T> {
+		const kv = state.storage.kv;
+		instance.currentRun = async () => 7;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		instance.startCloud = async () => (await gate, { up: true });
+		const chosen = instance.choose(1, 7, undefined);
+		for (let i = 0; i < 200 && kv.get<{ runnerId: string }>("pinned-runner")?.runnerId !== "cloud"; i++) await sleep(5);
+		const out = await during();
+		release();
+		await chosen;
+		return out;
+	}
+
+	const post = async (instance: any, body: unknown) => {
+		const response: Response = await instance.fetch(new Request("https://agent/conversations/main/machine", { method: "POST", body: JSON.stringify(body) }));
+		return { status: response.status, body: (await response.json()) as any };
+	};
+
+	it("refuses a move while the run's cloud machine is starting, rather than say moved and have the start overwrite it", async () => {
+		const stub = await asleepWithCloud("ui-move-during-cloud-start");
+		const out = await inside(stub, async (instance, state) => {
+			const kv = state.storage.kv;
+			const during = await startOnCloud(instance, state, async () => ({ answer: await post(instance, { machine: "box", approved: true }), pref: kv.get("machine-pref") }));
+			return { ...during, afterStart: kv.get("machine-pref"), view: instance.chatMachine(1) };
+		});
+		expect(out.answer).toEqual({ status: 409, body: { error: "The cloud machine is starting for this chat's run. Try again in a minute: the move then copies this chat's work from it first." } });
+		expect(out.pref).toBeUndefined();
+		// Up, the run keeps the chat there, and the sheet's next move is the hand-off.
+		expect(out.afterStart).toMatchObject({ kind: "fallback", machine: "cloud", from: "mac" });
+		expect(out.view).toMatchObject({ handoff: true });
+	});
+
+	it("moves an agent's chat during its scheduled check on the cloud machine for the next run, with no hand-off, and the move stands", async () => {
+		const stub = await asleepWithCloud("ui-move-check-on-cloud");
+		const out = await inside(stub, async (instance, state) => {
+			const kv = state.storage.kv;
+			instance.unattended = async () => true;
+			const during = await startOnCloud(instance, state, () => post(instance, { machine: "box", approved: true }));
+			const afterStart = kv.get("machine-pref");
+			// The check is up on the cloud machine and keeps nothing there: back to the primary is a plain move too.
+			const back = await post(instance, { machine: "primary" });
+			return { during, afterStart, back, pref: kv.get("machine-pref") };
+		});
+		expect(out.during).toMatchObject({ status: 200, body: { moved: "box" } });
+		expect(out.afterStart).toMatchObject({ kind: "pin", machine: "box" });
+		expect(out.back).toMatchObject({ status: 200, body: { moved: "mac" } });
+		expect(out.back.body.handoff).toBeUndefined();
+		expect(out.pref).toBeUndefined();
+	});
+
+	it("keeps a move use_machine made while the run's cloud machine started, rather than overwrite it with the run's fallback", async () => {
+		const stub = await asleepWithCloud("ui-move-kept-over-start");
+		const out = await inside(stub, async (instance, state) => {
+			const kv = state.storage.kv;
+			const moved = await startOnCloud(instance, state, async () => {
+				// Still starting: the agent's own use_machine is refused by the rule that gives the user's move its 409.
+				const starting: { text: string; isError?: boolean } = await instance.useMachine(1, "box", false, "t0", undefined);
+				const untouched = kv.get("machine-pref");
+				// The machine's hello lands before choose() writes its fallback: the user's move then is a plain one, and stands.
+				kv.put("cloud-up-at", Date.now());
+				const late: { text: string; isError?: boolean } = await instance.useMachine(1, "box", false, "t1", undefined, true);
+				return { starting, untouched, late };
+			});
+			return { moved, pref: kv.get("machine-pref"), move: kv.get("machine-move:1") };
+		});
+		expect(out.moved.starting).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, about a minute)") });
+		expect(out.moved.untouched).toBeUndefined();
+		expect(out.moved.late.isError).toBeUndefined();
+		expect(out.pref).toMatchObject({ kind: "pin", machine: "box" });
+		// The next run's first tool result says the chat moved, and why.
+		expect(out.move).toEqual({ to: "box", why: "the user moved it there in the app" });
+	});
+
+	it("tells the app once the run's start keeps the chat on the cloud machine, not when the run ends", async () => {
+		const stub = await asleepWithCloud("ui-frame-during-run");
+		const app = await client(stub);
+		expect(await app.next((m) => m !== null)).not.toHaveProperty("handoff");
+		await inside(stub, (instance, state) => startOnCloud(instance, state, async () => {}));
+		// The run is still under way (run 7): the sheet's next move is the hand-off, and it says so.
+		expect(await app.next((m) => m?.handoff === true)).toMatchObject({ machine: "cloud", pref: "fallback" });
+		app.socket.close();
 	});
 });

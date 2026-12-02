@@ -81,12 +81,26 @@ describe("claudeCodeOrder", () => {
 		expect(claudeCodeOrder({ ...one(true), chat: "cloud" })).toEqual({ kind: "try", machines: ["mac"] });
 	});
 
+	it("one Mac whose hello says it isn't signed in: still the Mac, named, resumed or not, so its command checks the login live as before", () => {
+		const one = (state: CodeMachine["state"], extra: Partial<CodeInput> = {}): CodeInput => ({ machines: [{ id: "mac", claudeCode: true, online: true, state }], primary: "mac", chat: "mac", ...extra });
+		for (const state of ["signed-out", "other", "missing"] as const) {
+			expect(claudeCodeOrder(one(state))).toEqual({ kind: "try", machines: ["mac"] });
+			expect(claudeCodeOrder(one(state, { chat: "cloud" }))).toEqual({ kind: "try", machines: ["mac"] });
+			expect(claudeCodeOrder(one(state, { asked: "mac" }))).toEqual({ kind: "try", machines: ["mac"], only: "asked" });
+			expect(claudeCodeOrder(one(state, { resume: {} }))).toEqual({ kind: "try", machines: ["mac"], only: "resume" });
+		}
+		// With several, the same for the chat's machine and the primary, after any machine signed in.
+		expect(claudeCodeOrder(code({ chat: "linux" }, { mac: false, work: false }))).toEqual({ kind: "try", machines: ["linux"] });
+		expect(claudeCodeOrder(code({ chat: "mac" }, {}, { mac: "signed-out" }))).toEqual({ kind: "try", machines: ["work", "mac"] });
+		expect(claudeCodeOrder(code({ asked: "linux", chat: "linux" }))).toEqual({ kind: "try", machines: ["linux"], only: "asked" });
+	});
+
 	it("the chat's machine, the primary, then any connected machine signed in", () => {
 		expect(claudeCodeOrder(code({ chat: "work" }))).toEqual({ kind: "try", machines: ["work", "mac"] });
 		expect(claudeCodeOrder(code({ chat: "work" }, { mac: false }))).toEqual({ kind: "try", machines: ["work"] });
 		expect(claudeCodeOrder(code({ chat: "mac" }, { mac: false }))).toEqual({ kind: "try", machines: ["work"] });
-		// Signed out on the chat's machine: passed over. Too old to say on another: only as the chat's machine or primary.
-		expect(claudeCodeOrder(code({ chat: "linux" }))).toEqual({ kind: "try", machines: ["mac", "work"] });
+		// Signed out on the chat's machine: passed over for one signed in, and tried last (its command checks the login live).
+		expect(claudeCodeOrder(code({ chat: "linux" }))).toEqual({ kind: "try", machines: ["mac", "work", "linux"] });
 		expect(claudeCodeOrder(code({ chat: "linux" }, { mac: false }, { linux: "none", work: "none" }))).toEqual({ kind: "try", machines: ["linux"] });
 		// Restricted: never, even as the chat's machine.
 		expect(claudeCodeOrder(code({ chat: "office" }, { mac: false, work: false }))).toEqual({ kind: "try", machines: [] });

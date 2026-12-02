@@ -664,3 +664,187 @@ describe("a run that loses its machine, a card left waiting, and a removed machi
 		expect((await wait(stub, await run)).status).toBe("done");
 	});
 });
+
+describe("second review: stale cards, approvals that mean another move, and moves while the cloud machine starts", () => {
+	it("doesn't let a fallback card another run left outweigh the chat's own machine once it is awake", async () => {
+		const stub = agent("pin-stale-pending");
+		fallbackTiming.cardMs = 300; // a card asked by mistake times out rather than holding the test
+		const mac = await machine(stub, "mac");
+		await machine(stub, "work");
+		const at = Date.now() - 30_000;
+		const old = (decision?: "denied") => ({ id: "machine-fallback:1:99:work", what: "Use work-host?", detail: "", conversationId: "1", at, waitMs: 2 * 60_000, noPark: true, ...(decision && { decision, decidedAt: at }) });
+		await kvPut(stub, "machine-pref", { kind: "pending", machine: "work", from: "mac", card: "machine-fallback:1:99:work", at });
+		// Denied: where a run would go is the chat's own machine, awake.
+		await kvPut(stub, "approval:machine-fallback:1:99:work", old("denied"));
+		expect(await machineOf(stub)).toBe("mac");
+		// Still waiting, but on a run the object restarted away from: this run's own machine is awake, and no card is asked.
+		await kvPut(stub, "approval:machine-fallback:1:99:work", old());
+		script([bash("make")]);
+		expect((await wait(stub, await submit(stub, "build"))).status).toBe("done");
+		expect(mac.commands()).toEqual(["make"]);
+		expect(starts).toEqual([]);
+		expect(await approvalIds(stub)).toEqual(["machine-fallback:1:99:work"]);
+		// The old card is withdrawn, and with it the pending preference.
+		expect(await pending(stub)).toEqual([]);
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+	});
+
+	it("doesn't take a late approval of a plain move as the move off the cloud machine to the same machine", async () => {
+		const stub = agent("pin-move-digest");
+		approvalTiming.waitMs = 300; // nobody answers in time, so the cards park
+		await machine(stub, "mac");
+		await machine(stub, "work");
+		faux.setResponses([fauxAssistantMessage("hi")]);
+		await wait(stub, await submit(stub, "hi"));
+		const parked = await inside<{ text: string }>(stub, (instance) => instance.useMachine(1, "work", false, "7", BACKGROUND_CONTEXT));
+		expect(parked.text).toContain("The request still waits in the app");
+		// The chat goes to the cloud machine meanwhile; then the user approves the old card.
+		await kvPut(stub, "machine-pref", { kind: "fallback", machine: "cloud", from: "mac", since: Date.now(), usedAt: Date.now() });
+		const results = script([useMachine("work")]);
+		await answer(stub, "machine-move:7:work", true);
+		for (let i = 0; i < 500 && results.length === 0; i++) await sleep(10);
+		// The move off the cloud machine is asked on its own card (which says what the hand-off copies), not taken as approved.
+		expect(text(results[0])).toContain("No answer from the user within");
+		expect(text(results[0])).toContain("this chat stays on the cloud machine");
+		const handoff = await inside<{ resumedFrom?: unknown; what: string } | undefined>(stub, (_instance, state) => [...state.storage.kv.list<{ id: string; resumedFrom?: unknown; what: string }>({ prefix: "approval:cloud-release:" })][0]?.[1]);
+		expect(handoff).toMatchObject({ what: "Move this chat to work-host?" });
+		expect(handoff?.resumedFrom).toBeUndefined();
+		expect(starts).toEqual([]);
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "fallback", machine: "cloud" });
+	});
+
+	it("withdraws a fallback card asked once an approved call may go, when the run is stopped while it waits", async () => {
+		const stub = agent("pin-hook-card-stop");
+		const push = "cd ~/code/app && git push -u origin pi/fix 2>&1 | tail -5";
+		await asleep(stub, "mac");
+		await machine(stub, "work");
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: push })], { stopReason: "toolUse" }), fauxAssistantMessage("Stopped.")]);
+		const run = submit(stub, "push it");
+		const asked = await cardFor(stub, (c) => c.what !== undefined && /push/i.test(c.what));
+		await answer(stub, asked.id, true);
+		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
+		await stop(stub);
+		await wait(stub, await run);
+		for (let i = 0; i < 100 && (await pending(stub)).some((c) => c.id === card.id); i++) await sleep(10);
+		expect((await pending(stub)).map((c) => c.id)).not.toContain(card.id);
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+	});
+
+	it("refuses stay_on_cloud stay=true in a run an integration's watch woke, and otherwise withdraws a fallback card still waiting", async () => {
+		const stub = agent("pin-stay-watch");
+		await asleep(stub, "mac");
+		await machine(stub, "work");
+		const refused = await inside<{ text: string; isError?: boolean }>(stub, async (instance) => {
+			instance.watchWoken = async () => true;
+			try {
+				return await instance.stayOnCloud(1, true, false, "7", BACKGROUND_CONTEXT);
+			} finally {
+				delete instance.watchWoken;
+			}
+		});
+		expect(refused).toMatchObject({ isError: true, text: expect.stringContaining("an integration's watch woke") });
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+
+		script([bash("make")]);
+		const run = submit(stub, "build");
+		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
+		const moved = await inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.stayOnCloud(1, true, false, "8", BACKGROUND_CONTEXT));
+		expect(moved.isError).toBeUndefined();
+		expect((await pending(stub)).map((c) => c.id)).not.toContain(card.id);
+		const cloud = await cloudStarted(stub);
+		expect((await wait(stub, await run)).status).toBe("done");
+		expect(cloud.commands()).toEqual(["make"]);
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "cloud" });
+	});
+
+	it("refuses use_machine while this run's cloud machine is starting, rather than move with its work left behind", async () => {
+		const stub = agent("pin-move-while-starting");
+		await asleep(stub, "mac");
+		await asleep(stub, "work");
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
+		script([bash("make")]);
+		const run = submit(stub, "build");
+		for (let i = 0; i < 500 && starts.length === 0; i++) await sleep(10);
+		const said = await inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.useMachine(1, "primary", false, "x", BACKGROUND_CONTEXT));
+		expect(said).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, about a minute)") });
+		expect(said.text).toContain("Nothing changed. Call use_machine again after your next tool call there");
+		const cloud = await cloudStarted(stub);
+		expect((await wait(stub, await run)).status).toBe("done");
+		expect(cloud.commands()).toEqual(["make"]);
+		// The chat's work is on the cloud machine now: a move off it is the hand-off.
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "fallback", machine: "cloud", from: "work", pinned: true });
+		expect(await kvGet(stub, "machine-move:1")).toBeUndefined();
+	});
+
+	it("follows a move made while an approved card's machine is checked, rather than the cloud machine", async () => {
+		const stub = agent("pin-move-during-check");
+		const mac = await machine(stub, "mac");
+		await asleep(stub, "lab");
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "lab", at: Date.now() });
+		script([bash("make")]);
+		const run = submit(stub, "build");
+		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
+		// The check made once the user approves is where the move lands.
+		await inside(stub, (instance) => {
+			const link = instance.link("mac");
+			const check = link.check.bind(link);
+			link.check = async (...args: unknown[]) => {
+				link.check = check;
+				instance.movePref("machine-pref", undefined);
+				return check(...args);
+			};
+		});
+		await answer(stub, card.id, true);
+		expect((await wait(stub, await run)).status).toBe("done");
+		expect(mac.commands()).toEqual(["make"]);
+		expect(starts).toEqual([]);
+	});
+
+	it("sends a helper that chooses before its chat's run has used a machine where the chat's run goes, after the chat's card", async () => {
+		const stub = agent("pin-helper-first");
+		await asleep(stub, "mac");
+		await asleep(stub, "lab");
+		await machine(stub, "work");
+		// The chat's run is under way and has used no machine: it waits on a move card of its own.
+		script([useMachine("lab")]);
+		const run = submit(stub, "move to the lab, and have a background helper build it");
+		const move = await cardFor(stub, (c) => c.id.startsWith("machine-move:"));
+		// A background helper of the chat (as a watch-woken report's or a background start's) chooses its machine now.
+		await kvPut(stub, "helper-owner:42", 1);
+		const chosen = inside<string>(stub, (instance) => instance.machineFor(42, undefined));
+		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
+		expect(card.conversationId).toBe("1");
+		await answer(stub, card.id, true);
+		expect(await chosen).toBe("work");
+		expect((await pinOf(stub))?.runnerId).toBe("work");
+		expect(starts).toEqual([]);
+		await answer(stub, move.id, false);
+		expect((await wait(stub, await run)).status).toBe("done");
+	});
+
+	it("on revoking the primary, drops a fallback to the machine that becomes primary, and that machine's repos from Main's list", async () => {
+		const stub = agent("pin-revoke-primary");
+		await machine(stub, "mac");
+		await machine(stub, "work");
+		await kvPut(stub, "machine-pref:9", { kind: "fallback", machine: "work", from: "mac", since: Date.now(), usedAt: Date.now() });
+		await kvPut(stub, "project-seen-repos", { mac: ["me/old"], work: ["me/app"] });
+		await stub.fetch("https://agent/runner-tokens?runner=mac", { method: "DELETE" });
+		expect(await inside(stub, (instance) => instance.primaryRunner())).toBe("work");
+		expect(await kvGet(stub, "machine-pref:9")).toBeUndefined();
+		expect(await kvGet(stub, "project-seen-repos")).toEqual({ mac: [], work: ["me/app"] });
+	});
+
+	it("names a machine by its id on a card when another shows the same name, and asks for the id when a name is shared", async () => {
+		const stub = agent("pin-shared-label");
+		approvalTiming.waitMs = 200; // nobody answers
+		await machine(stub, "mac");
+		await mintRunnerToken(stub, "work", { name: "Box" });
+		await mintRunnerToken(stub, "lab", { name: "Box" });
+		await machine(stub, "work");
+		await machine(stub, "lab");
+		const said = await inside<{ text: string; isError?: boolean }[]>(stub, async (instance) => [await instance.useMachine(1, "Box", false, "7", BACKGROUND_CONTEXT), await instance.useMachine(1, "lab", false, "8", BACKGROUND_CONTEXT)]);
+		expect(said[0]).toMatchObject({ isError: true, text: expect.stringContaining('More than one of the user\'s machines is called "Box", so name it by its id') });
+		expect(await approvalIds(stub)).toEqual(["machine-move:8:lab"]);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get<{ what: string }>("approval:machine-move:8:lab")?.what)).toBe("Move this chat to Box (lab)?");
+	});
+});

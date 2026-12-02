@@ -874,7 +874,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 }
 
 /** A GitHub project's repo: where its context came from, then its clone's branch and changes and the repo's PRs. */
-function RepoCard({ project, open, onFold }: { project: Project; open: boolean; onFold: () => void }) {
+export function RepoCard({ project, open, onFold }: { project: Project; open: boolean; onFold: () => void }) {
 	const now = useNow();
 	const { data: git } = useQuery(gitQuery);
 	const { data: livePrs } = useQuery({ ...projectPrsQuery(project.id), enabled: project.kind === "github" });
@@ -893,6 +893,8 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 	// the same list and order the Sessions card draws, at a computer's count (the rail is a computer's only).
 	const listed = useQuery({ ...sessionsQuery(project.id), enabled: false }).data ?? project.sessions ?? [];
 	const sessionPrs = new Set(orderSessions(listed).slice(0, SESSIONS_SHOWN).flatMap((session) => (session.pr ? [session.pr] : [])));
+	// Cloned only on another machine: the card lists it there, and doesn't say no machine has it.
+	const others = project.repo ? otherClonesOf(project.repo, git) : [];
 	return (
 		<>
 			<FoldToggle open={open} title="Repository" summary={summary} controls="project-files-body" onToggle={onFold} />
@@ -912,10 +914,10 @@ function RepoCard({ project, open, onFold }: { project: Project; open: boolean; 
 					<RepoDetails repo={repo} machine={git?.machine} machineName={git?.name} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} inCard />
 				) : prs && prs.length > 0 ? (
 					<PullRequestList repo={project.repo ?? ghProject?.repo ?? ""} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} />
-				) : (
+				) : others.length > 0 ? null : (
 					<p className="project-note">No machine has a clone of it yet, and there are no open pull requests.</p>
 				)}
-				<OtherCheckouts repo={project.repo} git={git} />
+				<OtherCheckouts repo={project.repo} others={others} />
 				<ProjectDeploys repo={project.repo} />
 			</div>
 		</>
@@ -930,8 +932,7 @@ function otherClonesOf(repo: string, git: Git | undefined): { name: string; runn
 	return (git?.others ?? []).flatMap((other) => other.repos.filter((clone) => clone.github === repo).map((clone) => ({ name: other.name, runnerId: other.runnerId, clone })));
 }
 
-function OtherCheckouts({ repo, git }: { repo: string | undefined; git: Git | undefined }) {
-	const others = repo ? otherClonesOf(repo, git) : [];
+function OtherCheckouts({ repo, others }: { repo: string | undefined; others: { name: string; runnerId: string; clone: Repo }[] }) {
 	if (!others.length) return null;
 	return (
 		<div className="repo-elsewhere">

@@ -121,16 +121,24 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **The card** waits two minutes (`fallbackTiming.cardMs`) and is denied, not parked, when nobody answers: approving it
   later would move a chat that has carried on elsewhere. While it waits, `machineOf()` answers with the card's machine, so a
   call approved meanwhile (and its late approval's rerun) runs where the run goes once the card is approved, even if the
-  chat's own machine wakes meanwhile. The card belongs to its run: a Stop withdraws it, a card another run left is never
-  taken as an answer, and one past its wait drops out of the app. A move made while it waits stands, and a machine that
-  slept before the user approved is not used. Jobs, an agent's scheduled checks, runs an integration's watch woke, and
-  helpers never get it, and neither does a run whose machine went away midway: it goes to the cloud machine, never to
-  another of the user's machines.
+  chat's own machine wakes meanwhile. The card belongs to its run: a Stop withdraws it (one asked once an approved call may
+  go too), a card another run left is never taken as an answer (nor counts as waiting: the chat's own machine, awake, wins
+  over it), and one past its wait drops out of the app. A move made while it waits stands, and a machine that slept
+  before the user approved is not used. Jobs, an agent's scheduled checks, runs an integration's watch woke, and helpers
+  never get it, and neither does a run whose machine went away midway: it goes to the cloud machine, never to another of
+  the user's machines. A helper that chooses its machine while its chat's run has used none yet has that run choose first
+  (its card included), and follows it.
 - **Moves.** `use_machine` takes effect from the next run, or from the next tool call when this run hasn't used a machine
   yet (nothing is left behind then). Off the cloud machine it is the user's move with its hand-off, whatever the target,
   as `stay_on_cloud stay=false` was: the plan's "free to the primary" is read as needing no trust approval, not as
-  skipping the hand-off. `stay_on_cloud` keeps its own timing (the next tool call). A run an integration's watch woke
-  can't move the chat, and a coding session never goes to a Restricted machine, off the cloud machine included.
+  skipping the hand-off. Once the hand-off is done the run moves too, at its next tool call, as `stay_on_cloud stay=false`
+  does: the hand-off carried what the run made there, and what it made after would stay behind. While the run's own cloud
+  start is under way (or its machine went away and it is headed there), a move off is refused until the run has used the
+  machine, when it is the hand-off: a plain move then would leave that run's work behind. `stay_on_cloud` keeps its own
+  timing (the next tool call). A run an integration's watch woke can't move the chat (`stay_on_cloud stay=true`
+  included), and a coding session never goes to a Restricted machine, off the cloud machine included. A move denies a
+  fallback card still waiting. A card's approval covers only that card: a plain move's doesn't approve a hand-off to the
+  same machine, nor a move to a machine that has become Restricted since.
 - **Revoke.** Pins, moves and cards naming the removed machine go (calls asked on it too); a chat that fell back from
   it to another machine, the cloud machine included, stays there, now counted as from the primary.
 - **A new chat** has no preference and follows the primary: changing the primary moves such chats from their next run.
@@ -157,16 +165,23 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   A second machine relaying the same model is not a fallback, so its answer has no `fallback` stamp. Sign-ins in the
   picker read as working when any machine that may relay reports them working, else as the first report (the primary's).
 - **Hello.** `claudeCode` (`ok`, `signed-out`, `other`, `missing`, from `claude auth status` with the environment
-  commands get) and `relayAccounts` (per provider, a 16-character hash of the ChatGPT account id in the login's token;
-  none for an API key). Both are optional, also ride on the `relay` frame, and are rechecked with the sign-ins (on
-  `auth.json` changes and every five minutes). A runner that doesn't send them is treated as before.
+  commands get, access.jsonc's `shellEnv` included) and `relayAccounts` (per provider, a 16-character hash of the
+  ChatGPT account id in the login's token; none for an API key). Both are optional, also ride on the `relay` frame, and
+  are rechecked with the sign-ins (on `auth.json` changes and every five minutes). A runner that doesn't send them is
+  treated as before.
 - **`claude_code`** takes `machine`. A resume goes to the machine its session ran on (KV `claude-session:<id>`, written
-  from each run's result); a session from before this was recorded ran on the Mac. A machine whose hello says Claude
-  Code isn't signed in is passed over unless named, where the tool says why; one too old to say is tried. On a machine
-  that is neither the chat's nor the primary (named, a fallback, or a resume's), the call asks the user on a card first
-  (`claude-code-machine:<task>:<machine>`, never kept for a late answer), as `use_machine`'s move there does. A run
-  nobody can be asked in (an agent's scheduled check, a job) or one an integration's watch woke is refused there
-  instead, and the card in an untrusted run says so.
+  from each run's result; an id that isn't 1–64 letters, digits, `-` or `_` is refused or not recorded); a session from
+  before this was recorded ran on the Mac. A machine whose hello says Claude Code isn't signed in is passed over for
+  one that is, and, named, the tool says why. The chat's machine and the primary are the exception: they are tried last
+  whatever their hello said, and their command checks the login itself, since the hello is rechecked only every five
+  minutes and a `claude /login` doesn't reach it sooner. So one Mac behaves as before PR3. One too old to say is tried.
+  On a machine that is neither the chat's nor the primary (named, a fallback, or a resume's), the call asks the user on
+  a card first (`claude-code-machine:<task>:<machine>`, never kept for a late answer, withdrawn on Stop), as
+  `use_machine`'s move there does. The card names the folder and the start of the task, and once approved the machine
+  is checked again (still Personal, still answering). The chat's machine counts only as the user approved it: a fallback
+  card still waiting (`pending`) doesn't make its machine the chat's. A run nobody can be asked in (an agent's scheduled
+  check, a job) or one an integration's watch woke is refused there instead, and the card in an untrusted run says so.
+  A failure the command reports names the machine it ran on once two are paired ("the Mac" with one).
 - **Generalised from the Mac:** `relayServes` (was `macServes`), `AgentCaps.machineConnected` (`macConnected` kept as an
   alias) on the hello or new models of any machine that may relay, sign-ins, and `claude_code`. With one Mac and the
   cloud machine, every order collapses to the Mac and then the API chain, and every message reads as before.
@@ -185,8 +200,9 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   shell, which has no use_machine to move back with), whether it is a coding session,
   whether its work is on the cloud machine, and, for each relayed model the picker offers, the machine the relay order
   asks first for this chat, or null. It is sent on attach, with every `runners` frame, and after each `summaries` build
-  (a run started or ended, a message landed), when a project opens or closes, and after the agent's use_machine or
-  stay_on_cloud, only when it changed. `GET /conversations/<id>/machine` answers the same.
+  (a run started or ended, a message landed), when a project opens or closes, after the agent's use_machine or
+  stay_on_cloud, and when a run's machine choice writes the chat's preference (a fallback card asked or answered, the
+  cloud machine up), only when it changed. `GET /conversations/<id>/machine` answers the same.
 - **Server-sent relay path.** The app's `answerPath` reads the frame's `relay` and stops guessing; a server too old to
   send it is predicted as before. Restricted machines and the cloud machine never appear, as relayOrder never names them.
 - **The user's move** (`POST /conversations/<id>/machine {machine, approved?}`, `moveChat`) calls use_machine's own
@@ -196,9 +212,16 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   every move to one of them asks, and says it is Restricted. An agent's scheduled check or a watch-woken run under way
   doesn't refuse the user's move (it refuses only the run's own use_machine). Off the cloud machine the hand-off must
   run in a run (releaseCloud copies the machine's work, under a card), so the route asks the agent to call use_machine,
-  as a late approval's rerun does; only where the cloud machine keeps its work, and only to a machine awake (one asleep
-  is refused at once, and the sheet doesn't offer it). Where the cloud machine keeps nothing, a run on it finishes there
-  and the move is the next run's. The primary is `PATCH /runner-tokens {primary: true}` from PR1.
+  as a late approval's rerun does; only where the chat's work is kept on the cloud machine (its preference: the frame's
+  `handoff`), and only to a machine awake (one asleep is refused at once, and the sheet doesn't offer it). A run under
+  way on the cloud machine that keeps nothing there (an agent's scheduled check, a cloud machine that keeps nothing, a
+  start that failed) finishes there, and the move is the next run's, which nothing in that run overwrites. An attended
+  run whose cloud start is still under way keeps the chat's work there once it is up, so a move then is refused for the
+  minute it takes ("try again"), and is the hand-off after. The agent's use_machine is refused then by the same rule
+  (`cloudStarting`, one predicate for both), so neither move is written during the start; `choose()` still keeps a move
+  made in the short window after the start comes up rather than write its fallback over it. The app is never told a
+  move happened that a run then undoes. The primary is
+  `PATCH /runner-tokens {primary: true}` from PR1.
 - **Machines list.** The sidebar pill's flyout is headed Machines (Settings → Devices is PR8's). With one machine of the
   user's each row is as before; with several it adds Primary and Restricted tags, platform and "last seen". "Never
   connected" is said as such. The Mac reads as asleep when it isn't paired only while no other machine of the user's is.

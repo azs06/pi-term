@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, StatusLines } from "../../cli/machines.ts";
 import { machineMedia } from "../../public/app/lib/markdown.ts";
 import { answerPath, emptyState, loginTitle, machineLabel, pathNote, reduce, viaWords } from "../../public/app/state.js";
-import { chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
+import { canMove, chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
 import { renderUsage } from "../../public/app/usage.js";
 
 /*
@@ -237,8 +237,8 @@ describe("review fixes (PR #318)", () => {
 	it("gives an agent that runs nothing on a machine no chip, nor anything to pick", () => {
 		const tools = { ...VIEW, locked: "tools" as const };
 		expect(showsMachineChip([MAC, LINUX, CLOUD], tools)).toBe(false);
-		expect(sheetOptions([MAC, LINUX, CLOUD], tools).every((o) => o.disabled === "This agent runs nothing on a machine")).toBe(true);
-		expect(chatMachineLine([MAC, LINUX], tools)).toBe("this agent has no files and shell tools: nothing of it runs on a machine");
+		expect(sheetOptions([MAC, LINUX, CLOUD], tools).every((o) => o.disabled === "This agent has no files and shell tools")).toBe(true);
+		expect(chatMachineLine([MAC, LINUX], tools)).toBe("this agent has no files and shell tools, so it isn't moved between machines");
 	});
 
 	it("reads the machines it is given, not the last listed, for the relay's words", () => {
@@ -288,5 +288,41 @@ describe("review fixes (PR #318)", () => {
 		expect(lines.late("x")).toBeUndefined();
 		// One machine: printed with the snapshot, as before.
 		expect(lines.shown("Mac online (MacBook-Pro) · GPT via Mac", true)).toBe("Mac online (MacBook-Pro) · GPT via Mac");
+	});
+});
+
+describe("review fixes, round 2 (PR #318)", () => {
+	it("keeps the sheet's Move off for a pick that stopped being offered while the sheet was open", () => {
+		const view = { ...VIEW, machine: "cloud", home: "mac", work: "cloud", why: "kept", pref: "pin" as const };
+		const awakeBox = { ...LINUX, online: true };
+		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), "box")).toBe(true);
+		// The box went to sleep while the chat's work on the cloud machine must be copied to it.
+		expect(canMove(sheetOptions([MAC, LINUX, CLOUD], { ...view, handoff: true }), "box")).toBe(false);
+		// A project opened.
+		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], { ...view, locked: "project" }), "box")).toBe(false);
+		// Where the chat is, or nothing picked.
+		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), "cloud")).toBe(false);
+		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), undefined)).toBe(false);
+	});
+
+	it("marks no machine as the chat's in pt for an agent that runs nothing on one", () => {
+		expect(machineLines([MAC, CLOUD], { ...VIEW, locked: "tools" }, NOW)).toEqual(["  Mac (mac)  online  primary, macOS", "  Cloud (cloud)  online"]);
+	});
+
+	it("says a relayed model isn't relayed, not that the machines sleep, when every machine is Restricted", () => {
+		const restricted = [{ ...MAC, restricted: true, models: [] }, OFFICE, CLOUD];
+		const unrelayed = { ...VIEW, relay: { "openai/gpt-6.1-sol": null } };
+		expect(answerPath(stateWith(restricted, unrelayed))).toMatchObject({ kind: "fallback", state: "not relayed", why: "your machines are all Restricted, and a Restricted machine doesn't relay" });
+		// Asleep too: waking one wouldn't help.
+		expect(answerPath(stateWith([{ ...MAC, restricted: true, online: false, models: [] }, { ...OFFICE, online: false }, CLOUD], unrelayed))).toMatchObject({ state: "not relayed" });
+		stateWith([MAC, CLOUD]);
+	});
+
+	it("doesn't print pt's status line again for a machine frame that changes nothing but the run working", () => {
+		const lines = new StatusLines();
+		expect(lines.shown("Mac asleep · GPT → Claude (your Mac is asleep)", true)).toBeDefined();
+		// The run went to the cloud machine and its fallback was written: the frame changed, the machine's words didn't.
+		expect(lines.machine("Mac asleep · GPT → Claude (your Mac is asleep) · working")).toBeUndefined();
+		expect(lines.machine("on Linux box · GPT via Linux box · working")).toBe("on Linux box · GPT via Linux box · working");
 	});
 });

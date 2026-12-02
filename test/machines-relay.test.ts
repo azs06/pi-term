@@ -338,7 +338,7 @@ describe("relay", () => {
 const mark = (event: object) => `@@PI ${JSON.stringify(event)}\n`;
 
 /** A machine whose exec answers as Claude Code would: a result, and the session it ran. Records the commands it got. */
-async function coder(stub: DurableObjectStub, runnerId: string, options: { claudeCode?: RunnerHello["claudeCode"]; token?: string; session?: string } = {}) {
+async function coder(stub: DurableObjectStub, runnerId: string, options: { claudeCode?: RunnerHello["claudeCode"]; token?: string; session?: string; fail?: string } = {}) {
 	const socket = await openRunnerSocket(stub, runnerId, options.token);
 	const send = (frame: FromRunner) => (socket.readyState === WebSocket.OPEN ? socket.send(JSON.stringify(frame)) : undefined);
 	const commands: string[] = [];
@@ -350,6 +350,11 @@ async function coder(stub: DurableObjectStub, runnerId: string, options: { claud
 		if (frame.type !== "call") return;
 		if (frame.method !== "exec") return send({ type: "result", id: frame.id, ok: true, value: null });
 		commands.push(String(frame.args[0]));
+		// The command's own login check failed there (the script's text).
+		if (options.fail !== undefined) {
+			send({ type: "output", id: frame.id, text: mark({ t: "fail", why: options.fail }) });
+			return send({ type: "result", id: frame.id, ok: true, value: { exitCode: 4 } });
+		}
 		const session = options.session ?? `s-${runnerId}`;
 		send({ type: "output", id: frame.id, text: mark({ t: "init", session }) + mark({ t: "result", isError: false, text: `done on ${runnerId}`, session, turns: 1, denials: [] }) });
 		send({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } });
@@ -426,15 +431,21 @@ describe("claude_code across machines", () => {
 		expect(mac.commands).toHaveLength(0);
 	});
 
-	it("passes over a machine signed out of Claude Code for one that is signed in", async () => {
+	it("passes over a machine signed out of Claude Code for one that is signed in, and says why for another named", async () => {
 		const stub = agent("claude-signed-in");
 		const mac = await coder(stub, "mac", { claudeCode: "signed-out" });
 		const work = await coder(stub, "work", { claudeCode: "ok" });
+		const linux = await coder(stub, "linux", { claudeCode: "signed-out" });
 		expect((await claudeCode(stub, {}, "approve")).isError).toBe(false);
 		expect(mac.commands).toHaveLength(0);
 		expect(work.commands).toHaveLength(1);
-		// Named, it says why it can't.
-		expect((await claudeCode(stub, { machine: "mac" })).text).toContain("is not signed in");
+		// Named, a machine that is neither the chat's nor the primary says why it can't, with no card.
+		const named = await claudeCode(stub, { machine: "linux" });
+		expect(named).toMatchObject({ isError: true, text: expect.stringContaining("is not signed in"), card: undefined });
+		expect(linux.commands).toHaveLength(0);
+		// The primary named is tried: its hello may be minutes old, and its command checks the login live.
+		expect((await claudeCode(stub, { machine: "mac" })).isError).toBe(false);
+		expect(mac.commands).toHaveLength(1);
 	});
 
 	it("resumes a session on the machine it ran on, and fails while that machine sleeps", async () => {
@@ -523,6 +534,130 @@ describe("claude_code across machines", () => {
 		const gone = await claudeCode(stub, { resume: "sess-w" });
 		expect(gone).toMatchObject({ isError: true, text: expect.stringContaining("no longer paired") });
 		expect(work.commands).toHaveLength(1);
+	});
+});
+
+describe("claude_code across machines, second review", () => {
+	it("asks before running on a machine a fallback card only offers, though that card waits in the same turn", async () => {
+		const stub = agent("claude-pending-fallback");
+		const mac = await coder(stub, "mac", { claudeCode: "ok" });
+		mac.socket.close(1001, "lid closed");
+		await waitForRunnerGone(stub, mac.hostname);
+		const work = await coder(stub, "work", { claudeCode: "ok" });
+		// One turn, two calls run side by side: bash asks "Use work-host?", and claude_code reads the chat's machine meanwhile.
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "make" }), fauxToolCall("claude_code", { task: "fix it" })], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+		const { submissionId } = await post(stub, "/submit", { text: "go" });
+		const settled = stub.fetch(`https://agent/wait?submission=${submissionId}`);
+		const fallback = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pending", machine: "work" });
+		const asked = await cardFor(stub, (c) => c.id.startsWith("claude-code-machine:"));
+		expect(asked.runnerId).toBe("work");
+		const claudeRan = () => work.commands.some((command) => command.includes("pi-term-claude-"));
+		expect(claudeRan()).toBe(false);
+		await answerCard(stub, asked.id, false);
+		await answerCard(stub, fallback.id, true);
+		await settled;
+		// Only bash ran there, on the user's say-so; Claude Code never did.
+		expect(work.commands).toContain("make");
+		expect(claudeRan()).toBe(false);
+	});
+
+	it("still counts a fallback the user approved as the chat's machine: no second card", async () => {
+		const stub = agent("claude-approved-fallback");
+		await coder(stub, "mac", { claudeCode: "ok" }).then(async (mac) => {
+			mac.socket.close(1001, "lid closed");
+			await waitForRunnerGone(stub, mac.hostname);
+		});
+		const work = await coder(stub, "work", { claudeCode: "ok" });
+		await kvPut(stub, "machine-pref", { kind: "fallback", machine: "work", from: "mac", since: Date.now(), usedAt: Date.now() });
+		const ran = await claudeCode(stub, {});
+		expect(ran).toMatchObject({ isError: false, card: undefined });
+		expect(work.commands).toHaveLength(1);
+	});
+
+	it("one Mac whose hello says Claude Code isn't signed in: the command still goes there and checks the login itself, as before", async () => {
+		const stub = agent("claude-one-mac-stale");
+		const mac = await coder(stub, "mac", { claudeCode: "signed-out" });
+		expect(await claudeCode(stub, {})).toMatchObject({ isError: false, card: undefined });
+		expect(mac.commands).toHaveLength(1);
+		const resumed = await claudeCode(stub, { resume: "s-mac" });
+		expect(resumed.isError).toBe(false);
+		expect(mac.commands).toHaveLength(2);
+	});
+
+	it("says which machine's login failed: the Mac with one, the machine's name with several", async () => {
+		const why = "Claude Code on the Mac is not signed in; run claude, then /login, on the Mac";
+		const one = agent("claude-fail-one");
+		await coder(one, "mac", { fail: why });
+		expect((await claudeCode(one, {})).text).toBe(`Claude Code could not run: ${why}.`);
+		const several = agent("claude-fail-several");
+		await coder(several, "mac", { claudeCode: "ok" });
+		await coder(several, "work", { claudeCode: "ok", fail: why });
+		await kvPut(several, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
+		const failed = await claudeCode(several, {});
+		expect(failed.text).toBe('Claude Code could not run: Claude Code on "work-host" is not signed in; run claude, then /login, on "work-host".');
+	});
+
+	it("checks the machine again once the user approves: made Restricted, or gone to sleep, while the card waited", async () => {
+		runnerTiming.freshMs = 0;
+		runnerTiming.answerMs = 200;
+		const stub = agent("claude-card-recheck");
+		await coder(stub, "mac", { claudeCode: "ok" });
+		const work = await coder(stub, "work", { claudeCode: "ok" });
+		const linux = await coder(stub, "linux", { claudeCode: "ok" });
+		const call = async (machine: string, meanwhile: () => unknown) => {
+			let seen: { content: { text?: string }[] } | undefined;
+			faux.setResponses([
+				fauxAssistantMessage([fauxToolCall("claude_code", { task: "fix it", machine })], { stopReason: "toolUse" }),
+				(context) => {
+					seen = (context.messages as { role: string }[]).findLast((m) => m.role === "toolResult") as typeof seen;
+					return fauxAssistantMessage("done");
+				},
+			]);
+			const { submissionId } = await post(stub, "/submit", { text: "go" });
+			const settled = stub.fetch(`https://agent/wait?submission=${submissionId}`);
+			const card = await cardFor(stub, (c) => c.id.startsWith("claude-code-machine:") && c.runnerId === machine);
+			await meanwhile();
+			await answerCard(stub, card.id, true);
+			await settled;
+			return seen?.content.map((c) => c.text ?? "").join("") ?? "";
+		};
+		const restricted = await call("work", () => stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "work", preset: "restricted" }) }));
+		expect(restricted).toContain("was made Restricted while the user decided");
+		expect(work.commands).toHaveLength(0);
+		const slept = await call("linux", () => linux.sleep());
+		expect(slept).toContain("went offline (asleep or disconnected) while the user decided");
+		expect(linux.commands).toHaveLength(0);
+	});
+
+	it("withdraws its card when the run is stopped while it waits, and the card says what Claude Code would do and where", async () => {
+		const stub = agent("claude-card-stop");
+		await coder(stub, "mac", { claudeCode: "ok" });
+		const work = await coder(stub, "work", { claudeCode: "ok" });
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("claude_code", { task: "Rename the   config\nloader", folder: "~/src/app", machine: "work" })], { stopReason: "toolUse" }), fauxAssistantMessage("stopped")]);
+		const { submissionId } = await post(stub, "/submit", { text: "go" });
+		const settled = stub.fetch(`https://agent/wait?submission=${submissionId}`);
+		const card = await cardFor(stub, (c) => c.id.startsWith("claude-code-machine:"));
+		expect(card.detail).toContain("in ~/src/app (within the folders the agent may use there)");
+		expect(card.detail).toContain("The task: Rename the config loader");
+		await inside(stub, async (instance) => (await instance.harness.conversation(1, BACKGROUND_CONTEXT)).abort(BACKGROUND_CONTEXT));
+		await settled;
+		for (let i = 0; i < 100 && (await pending(stub)).some((c) => c.id === card.id); i++) await sleep(10);
+		expect((await pending(stub)).map((c) => c.id)).not.toContain(card.id);
+		expect(await kvGet(stub, `approval:${card.id}`)).toMatchObject({ decision: "denied" });
+		expect(work.commands).toHaveLength(0);
+	});
+
+	it("refuses a resume that can't be a session id, and records no session a machine names oddly", async () => {
+		const stub = agent("claude-session-ids");
+		const mac = await coder(stub, "mac", { claudeCode: "ok", session: "x".repeat(3000) });
+		const odd = await claudeCode(stub, { resume: "y".repeat(3000) });
+		expect(odd).toMatchObject({ isError: true, text: expect.stringContaining("is not a Claude Code session id") });
+		expect(mac.commands).toHaveLength(0);
+		const ran = await claudeCode(stub, {});
+		expect(ran.isError).toBe(false);
+		expect(ran.text).not.toContain("Session:");
+		expect(await kvList(stub, "claude-session:")).toEqual([]);
 	});
 });
 

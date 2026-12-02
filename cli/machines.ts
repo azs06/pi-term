@@ -72,7 +72,8 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
 		const id = row.runnerId === machineName(row) ? "" : ` (${row.runnerId})`;
 		const state = row.online ? "online" : row.runnerId === "cloud" ? "stopped" : row.state === "never" ? "never connected" : "asleep";
 		const marks = [row.primary ? "primary" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", !row.online && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
-		const here = chat?.work === row.runnerId ? "*" : " ";
+		// An agent without files and shell (locked "tools") has no machine of its own to mark.
+		const here = chat?.work === row.runnerId && chat.locked !== "tools" ? "*" : " ";
 		return `${here} ${machineName(row)}${id}  ${state}${marks.length > 0 ? `  ${marks.join(", ")}` : ""}`;
 	});
 }
@@ -82,7 +83,7 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
  * asleep (a fallback approved stays after that one wakes: then it is "instead of" it), as the app's chip says.
  */
 export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineView): string {
-	if (chat.locked === "tools") return "this agent has no files and shell tools: nothing of it runs on a machine";
+	if (chat.locked === "tools") return "this agent has no files and shell tools, so it isn't moved between machines";
 	const named = (id: string) => (id === "cloud" ? "the cloud machine" : machineName(rows.find((row) => row.runnerId === id) ?? { runnerId: id }));
 	const awake = rows.some((row) => row.runnerId === chat.home && row.online);
 	const standIn =
@@ -125,12 +126,18 @@ export class StatusLines {
 		return this.owed ? this.printed(line) : undefined;
 	}
 
-	/** The chat's `machine` frame came: the line, when owed or changed by it. */
+	/**
+	 * The chat's `machine` frame came: the line, when owed or changed by it. Not for " · working" alone: a run's frames
+	 * come while it works, and a one-Mac user's line would print again mid-answer with nothing about a machine changed.
+	 */
 	machine(line: string): string | undefined {
-		if (!this.owed && line === this.last) return undefined;
+		if (!this.owed && this.last !== undefined && steady(line) === steady(this.last)) return undefined;
 		return this.printed(line);
 	}
 }
+
+/** A status line without what changes as a run goes. */
+const steady = (line: string) => line.replace(/ · working$/, "");
 
 /**
  * The machine a word names, as the server's use_machine reads it: "primary", "cloud", or a machine by id, name or

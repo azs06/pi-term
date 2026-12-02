@@ -9,7 +9,7 @@ import { useStore } from "zustand";
 import { machineLabel } from "../../state.js";
 import { useConv, useShallow } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
-import { chipText, sheetOptions } from "./machines.ts";
+import { canMove, chipText, sheetOptions } from "./machines.ts";
 import { closeMachineSheet, machineSheet, makePrimary, submitMove } from "./sheet.ts";
 
 export function MachineSheet() {
@@ -22,7 +22,6 @@ export function MachineSheet() {
 	}, [open, shown]);
 	const name = (id: string) => (id === "cloud" ? "the cloud machine" : machineLabel(runners, id));
 	const options = machine ? sheetOptions(runners, machine) : [];
-	const current = options.find((option) => option.current);
 	const now = machine ? chipText(runners, machine) : undefined;
 	const leavingCloud = machine?.handoff === true && picked !== undefined && picked !== "cloud";
 	const submit = (event: FormEvent) => {
@@ -93,7 +92,7 @@ export function MachineSheet() {
 						<button type="button" className="ghost" onClick={() => closeMachineSheet()}>
 							Cancel
 						</button>
-						<button type="submit" className="primary" disabled={busy || picked === undefined || picked === current?.id}>
+						<button type="submit" className="primary" disabled={busy || !canMove(options, picked)}>
 							Move
 						</button>
 					</div>
