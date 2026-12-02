@@ -445,6 +445,16 @@ describe("finding the sandbox's programs on WSL", () => {
 		expect(findBwrap(path, onWsl)).toBe(join(dir, "linux", "bwrap"));
 	});
 
+	it("nor through a link on a Windows drive that leads to a Linux file: the link could be re-pointed after the probe", () => {
+		dir = mkdtempSync(join(tmpdir(), "pi-term-launchers-"));
+		for (const sub of ["win", "linux"]) mkdirSync(join(dir, sub));
+		writeFileSync(join(dir, "linux", "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		symlinkSync(join(dir, "linux", "bwrap"), join(dir, "win", "bwrap"));
+		const onWsl = { drives: [canonical(join(dir, "win"))], automountRoot: "/nowhere" };
+		expect(findBwrap(join(dir, "win"), onWsl, "/")).toBe(existsSync("/usr/bin/bwrap") ? "/usr/bin/bwrap" : undefined);
+		expect(findBwrap(`${join(dir, "win")}:${join(dir, "linux")}`, onWsl, "/")).toBe(join(dir, "linux", "bwrap"));
+	});
+
 	it.skipIf(existsSync("/usr/bin/pasta"))("gives commands no network when pasta is only on a Windows drive, rather than probing it", () => {
 		dir = mkdtempSync(join(tmpdir(), "pi-term-launchers-"));
 		for (const name of ["pasta", "setpriv", "setsid"]) writeFileSync(join(dir, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });

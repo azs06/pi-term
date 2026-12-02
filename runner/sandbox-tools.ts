@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -8,7 +8,8 @@ import { join } from "node:path";
  * sandbox. runner/sandbox-tools.json pins them: the upstream versions, their source tarballs by sha256, and each
  * binary's sha256 and download URL (a GitHub release of this repo, built by scripts/build-sandbox-tools.sh).
  * runner/install.sh downloads them into `SANDBOX_TOOLS_DIR/<version>`, inside the runner's own data folder, which no
- * command or file method may write (access.ts `readOnly`). The runner uses one only after `trustBundled` passes.
+ * command or file method may write (access.ts `readOnly`). The runner uses one only after `bundledTool` passes, and
+ * runs the bytes it checked from its own state folder.
  */
 
 export type ToolName = "bwrap" | "pasta";
@@ -101,25 +102,41 @@ export type BundledTool = { readonly path: string } | { readonly reason: string;
 export type TrustOptions = {
 	readonly home?: string;
 	readonly uid?: number;
+	/** The user's primary group: a folder above the runner's data may be writable by it (umask 002 makes that common). */
+	readonly gid?: number;
 	readonly arch?: string;
 	readonly manifest?: SandboxToolsManifest;
 };
 
+const message = (error: unknown) => ((error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : String(error)));
+
 /**
  * pi-term's copy of `tool` for this machine, if the runner may run it, else why not. The runner runs it outside every
- * sandbox (the probe, then as the sandbox's launcher), so only a copy that is exactly the pinned one, where nothing but
- * this user could have put it: at `<home>/SANDBOX_TOOLS_DIR/<version>/<tool>` with no symlink anywhere on the way (from
- * the home folder's real path), a regular file owned by this user and writable by no one else, in folders (sandbox-tools
- * and the version's) that are this user's and writable by no one else, whose sha256 is the manifest's. pasta on x86_64 runs `<itself>.avx2` when there is
- * one, so a copy with a file of that name beside it is refused too.
+ * sandbox (the probe, then as the sandbox's launcher), so only a copy that is exactly the pinned one, and only from a
+ * place nothing but this user can change.
+ *
+ * The downloaded copy, at `<home>/SANDBOX_TOOLS_DIR/<version>/<tool>`, must be reached with no symlink anywhere on the
+ * way (from the home folder's real path). The home folder and the folders above the runner's data folder must be this
+ * user's (or root's) and writable by no one else: not by others unless sticky, and by the group only when it is the
+ * user's own. From the data folder down, which install.sh makes, everything must be this user's and writable by no one
+ * else, and the copy a regular file. Then it is read once, through a descriptor opened without following a link, and its
+ * sha256 must be the manifest's.
+ *
+ * The bytes that passed are what runs: they are written to `runFrom`, a folder in the runner's state folder (mode 700,
+ * which commands can neither read nor write), and that copy's path is returned. So a swap of the downloaded copy after
+ * this check (by another user who can write a folder above it, say) changes nothing the runner runs. pasta on x86_64
+ * runs `<itself>.avx2` when there is one, so none is left beside that copy.
+ *
+ * Never throws: anything it cannot read or write makes the copy unusable, with the reason.
  */
-export function bundledTool(tool: ToolName, options: TrustOptions = {}): BundledTool {
+export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptions = {}): BundledTool {
 	const manifest = options.manifest ?? sandboxToolsManifest();
 	const arch = toolArch(options.arch);
 	if (arch === undefined) return { reason: `none for this architecture (${options.arch ?? process.arch})`, missing: true };
 	const expected = manifest.tools[tool].binaries[arch].sha256;
 	if (!expected) return { reason: `none pinned for ${arch} yet`, missing: true };
 	const uid = options.uid ?? process.getuid?.();
+	const gid = options.gid ?? process.getgid?.();
 	let home: string;
 	try {
 		home = realpathSync.native(options.home ?? homedir());
@@ -128,23 +145,63 @@ export function bundledTool(tool: ToolName, options: TrustOptions = {}): Bundled
 	}
 	const parts = [...SANDBOX_TOOLS_DIR.split("/"), manifest.version, tool];
 	const path = join(home, ...parts);
-	let dir = home;
-	for (const [i, part] of parts.entries()) {
-		dir = join(dir, part);
-		const stat = lstatSync(dir, { throwIfNoEntry: false });
-		if (stat === undefined) return { reason: `not downloaded (runner/install.sh downloads it to ${path})`, missing: true };
-		if (stat.isSymbolicLink()) return { reason: `${dir} is a symlink` };
-		const last = i === parts.length - 1;
-		if (last ? !stat.isFile() : !stat.isDirectory()) return { reason: `${dir} is not a ${last ? "regular file" : "folder"}` };
-		// From sandbox-tools down, which install.sh makes (mode 755 whatever the umask): another user who swapped one in
-		// from a folder above would own it. The folders above are the user's to arrange.
-		if (i >= 3) {
-			if (stat.uid !== uid) return { reason: `${dir} is not owned by this user` };
-			if ((stat.mode & 0o022) !== 0) return { reason: `${dir} is writable by other users` };
+	// The home folder, .local and .local/share: the user's to arrange, but no one else's to change.
+	const above = 2;
+	let data: Buffer;
+	try {
+		let dir = home;
+		for (let i = -1; i < parts.length; i++) {
+			if (i >= 0) dir = join(dir, parts[i]);
+			const stat = lstatSync(dir, { throwIfNoEntry: false });
+			if (stat === undefined) return { reason: `not downloaded (runner/install.sh downloads it to ${path})`, missing: true };
+			if (stat.isSymbolicLink()) return { reason: `${dir} is a symlink` };
+			const last = i === parts.length - 1;
+			if (last ? !stat.isFile() : !stat.isDirectory()) return { reason: `${dir} is not a ${last ? "regular file" : "folder"}` };
+			if (i < above) {
+				const sticky = (stat.mode & 0o1000) !== 0;
+				if (stat.uid !== uid && stat.uid !== 0) return { reason: `${dir} is not owned by this user or root` };
+				if ((stat.mode & 0o002) !== 0 && !sticky) return { reason: `${dir} is writable by other users` };
+				if ((stat.mode & 0o020) !== 0 && !sticky && stat.gid !== gid) return { reason: `${dir} is writable by a group that is not this user's` };
+			} else {
+				if (stat.uid !== uid) return { reason: `${dir} is not owned by this user` };
+				if ((stat.mode & 0o022) !== 0) return { reason: `${dir} is writable by other users` };
+			}
 		}
+		// The walk above checked the path; this checks the file it opens is the one it checked.
+		const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+		try {
+			const stat = fstatSync(fd);
+			if (!stat.isFile() || stat.uid !== uid || (stat.mode & 0o022) !== 0) return { reason: `${path} changed while it was checked` };
+			data = readFileSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+	} catch (error) {
+		return { reason: `${path} cannot be read (${message(error)})` };
 	}
-	if (tool === "pasta" && lstatSync(`${path}.avx2`, { throwIfNoEntry: false }) !== undefined) return { reason: `${path}.avx2 is there, which pasta would run instead` };
-	const actual = createHash("sha256").update(readFileSync(path)).digest("hex");
+	const actual = createHash("sha256").update(data).digest("hex");
 	if (actual !== expected) return { reason: `${path} is not the pinned build (sha256 ${actual}, expected ${expected})` };
-	return { path };
+	try {
+		return { path: stage(tool, data, runFrom, uid) };
+	} catch (error) {
+		return { reason: `the checked copy cannot be put in ${runFrom} to run (${message(error)})` };
+	}
+}
+
+/**
+ * Writes `data` to `<dir>/<tool>`, executable, through a new file renamed into place: a process running the old copy
+ * keeps it, and nothing ever sees half a file. `dir` is made 700 and must be a real folder of this user's.
+ */
+function stage(tool: ToolName, data: Buffer, dir: string, uid: number | undefined): string {
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const stat = lstatSync(dir);
+	if (!stat.isDirectory() || stat.uid !== uid) throw new Error(`${dir} is not a folder of this user's`);
+	if ((stat.mode & 0o777) !== 0o700) chmodSync(dir, 0o700);
+	const path = join(dir, tool);
+	const temp = join(dir, `.${tool}.${process.pid}`);
+	rmSync(temp, { force: true });
+	writeFileSync(temp, data, { mode: 0o700, flag: "wx" });
+	renameSync(temp, path);
+	if (tool === "pasta") rmSync(`${path}.avx2`, { recursive: true, force: true });
+	return path;
 }
