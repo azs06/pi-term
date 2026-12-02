@@ -1,50 +1,145 @@
 #!/bin/sh
-# pi-term-sandbox: puts the AppArmor profiles in /etc/apparmor.d where AppArmor can restrict unprivileged user
-# namespaces and its parser reads them (AppArmor 4: Debian 12's 3.0 cannot, and needs none), and loads them when AppArmor
-# is running. A profile is left out where another one in /etc/apparmor.d already has its name (Ubuntu's own
-# bwrap-userns-restrict, copied in by hand; a passt that ships a pasta profile): two would fight over the same program.
+# pi-term-sandbox: puts the AppArmor profiles in /etc/apparmor.d where AppArmor restricts unprivileged user namespaces
+# (kernel.apparmor_restrict_unprivileged_userns=1, Ubuntu 23.10 and later) and its parser reads them (AppArmor 4:
+# Debian 12's 3.0 cannot, and needs none), and loads them when AppArmor is running.
+#
+# Only while the restriction is on. The bwrap profile applies to every run of /usr/bin/bwrap on the machine, not only
+# pi-term's, and what bwrap runs gets no capabilities (so no sandbox inside it, as Flatpak and Steam's runtime may want).
+# That is the price of letting bwrap make a namespace where the restriction is on; where it is off (0), nothing needs
+# the profiles, so they are not added, and ones added before are taken out. After turning it on or off, run
+# `sudo dpkg-reconfigure pi-term-sandbox`.
+#
+# A profile is left out where another file AppArmor loads from /etc/apparmor.d already has one of its names or attaches
+# to the same program (Ubuntu's own bwrap-userns-restrict, a passt that ships a pasta profile): two would fight over it.
 set -e
 
 SRC=/usr/share/pi-term-sandbox/apparmor
 DEST=/etc/apparmor.d
+CACHE=/var/cache/apparmor
+RESTRICT=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+ENABLED=/sys/module/apparmor/parameters/enabled
+SECURITYFS=/sys/kernel/security/apparmor
+
+# --- shared with postrm (packaging/pi-term-sandbox: the copies must match) ---
+NL='
+'
 
 apparmor_running() {
-	[ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ] && [ -d /sys/kernel/security/apparmor ]
+	[ "$(cat "$ENABLED" 2>/dev/null)" = Y ] && [ -d "$SECURITYFS" ] && command -v apparmor_parser >/dev/null 2>&1
 }
 
+# The profile names in pi-term-sandbox-$1: AppArmor's own, so a copy of Ubuntu's profile and this are one, not two.
+names() {
+	if [ "$1" = bwrap ]; then echo "bwrap|unpriv_bwrap"; else echo "pasta|unpriv_pasta"; fi
+}
+
+# Whether file $2 has a profile named as one of pi-term-sandbox-$1's.
+has_name() {
+	grep -qE "^[[:space:]]*profile[[:space:]]+($(names "$1"))([[:space:]]|\{|\$)" "$2"
+}
+
+# Whether file $2 has a profile attached to /usr/bin/$1 (or /{,usr/}bin/$1, @{bin}/$1): a profile's first line ends in
+# {, a rule's in a comma.
+attaches() {
+	grep -qE "^[[:space:]]*(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?[^[:space:]#]*bin\}?/$1(\{[^}]*\})?([[:space:]].*)?\{[[:space:]]*(#.*)?\$" "$2"
+}
+
+# The files in /etc/apparmor.d, other than this package's, that AppArmor loads and that have a profile named as one of
+# pi-term-sandbox-$1's or attached to /usr/bin/$1, one per line. Not the ones AppArmor skips: dot files, packaging
+# leftovers (*.dpkg-old and the like), patch and editor backups (*.orig, *.rej, *~), and ones disabled in disable/.
+others() {
+	for f in "$DEST"/*; do
+		[ -f "$f" ] || continue
+		base="${f##*/}"
+		case "$base" in
+			pi-term-sandbox-bwrap | pi-term-sandbox-pasta | .* | *.dpkg-new | *.dpkg-old | *.dpkg-dist | *.dpkg-bak | *.dpkg-remove | *.pacsave | *.pacnew | *.rpmnew | *.rpmsave | *.orig | *.rej | *~) continue ;;
+		esac
+		[ ! -e "$DEST/disable/$base" ] || continue
+		if has_name "$1" "$f" || attaches "$1" "$f"; then printf '%s\n' "$f"; fi
+	done
+}
+
+# Takes pi-term-sandbox-$1 out, if it is there: deletes the file and its cache entries (only those). The kernel holds
+# one profile per name, whichever file loaded it, so its profiles are unloaded only when no other file has one of their
+# names; the other files for the program are then reloaded, so the kernel has their profiles, not this package's.
+remove_ours() {
+	file="$DEST/pi-term-sandbox-$1"
+	[ -e "$file" ] || [ -e "$file.dpkg-new" ] || return 0
+	list="$(others "$1")"
+	named=""
+	set -f
+	IFS="$NL"
+	for f in $list; do
+		if has_name "$1" "$f"; then named=yes; fi
+	done
+	unset IFS
+	set +f
+	if [ -z "$named" ] && [ -e "$file" ] && apparmor_running; then
+		apparmor_parser -R "$file" >/dev/null 2>&1 || true
+	fi
+	rm -f "$file" "$file.dpkg-new" "$CACHE"/*/"pi-term-sandbox-$1"
+	echo "pi-term-sandbox: removed $file"
+	apparmor_running || return 0
+	set -f
+	IFS="$NL"
+	for f in $list; do
+		if apparmor_parser -r -T -W "$f" >/dev/null 2>&1; then
+			echo "pi-term-sandbox: reloaded $f"
+		else
+			echo "pi-term-sandbox: warning: could not reload $f (sudo apparmor_parser -r $f shows why)" >&2
+		fi
+	done
+	unset IFS
+	set +f
+}
+# --- end of what is shared with postrm ---
+
 if [ "$1" = configure ]; then
-	if [ ! -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-		echo "pi-term-sandbox: this kernel's AppArmor does not restrict user namespaces; no profiles needed"
+	restrict="$(cat "$RESTRICT" 2>/dev/null || true)"
+	if [ "$restrict" != 1 ]; then
+		if [ -z "$restrict" ]; then
+			echo "pi-term-sandbox: this kernel's AppArmor does not restrict user namespaces; no profiles needed"
+		else
+			echo "pi-term-sandbox: AppArmor's user-namespace restriction is off (kernel.apparmor_restrict_unprivileged_userns=$restrict); no profiles needed. If you turn it on, run: sudo dpkg-reconfigure pi-term-sandbox"
+		fi
+		remove_ours bwrap
+		remove_ours pasta
 		exit 0
 	fi
 	if ! command -v apparmor_parser >/dev/null 2>&1; then
 		echo "pi-term-sandbox: apparmor_parser is not installed; no profiles added"
 		exit 0
 	fi
+	failed=""
 	for name in bwrap pasta; do
 		file="pi-term-sandbox-$name"
-		other="$(grep -lE "^[[:space:]]*profile[[:space:]]+${name}[[:space:]]" "$DEST"/* 2>/dev/null | grep -v "^$DEST/$file\$" | head -n 1 || true)"
+		other="$(others "$name" | head -n 1)"
 		if [ -n "$other" ]; then
-			echo "pi-term-sandbox: $other already has a profile named $name; leaving /usr/bin/$name to it"
-			if [ -e "$DEST/$file" ]; then
-				apparmor_running && apparmor_parser -R "$DEST/$file" >/dev/null 2>&1 || true
-				rm -f "$DEST/$file"
-			fi
+			echo "pi-term-sandbox: $other already has a profile for /usr/bin/$name (or one named as this package's); leaving it to that"
+			remove_ours "$name"
 			continue
 		fi
 		if ! apparmor_parser -Q -K "$SRC/$file" >/dev/null 2>&1; then
 			echo "pi-term-sandbox: this AppArmor cannot read the $name profile (it needs AppArmor 4); not added"
+			remove_ours "$name"
 			continue
 		fi
-		cp "$SRC/$file" "$DEST/$file.dpkg-new"
+		cp -- "$SRC/$file" "$DEST/$file.dpkg-new"
 		chmod 0644 "$DEST/$file.dpkg-new"
-		mv "$DEST/$file.dpkg-new" "$DEST/$file"
-		if apparmor_running; then
-			apparmor_parser -r -T -W "$DEST/$file" || echo "pi-term-sandbox: warning: could not load $DEST/$file" >&2
+		mv -- "$DEST/$file.dpkg-new" "$DEST/$file"
+		if ! apparmor_running; then
+			echo "pi-term-sandbox: added $DEST/$file; AppArmor is not running, so it loads when AppArmor starts"
+		elif error="$(apparmor_parser -r -T -W "$DEST/$file" 2>&1)"; then
 			echo "pi-term-sandbox: loaded the AppArmor profile for /usr/bin/$name ($DEST/$file)"
 		else
-			echo "pi-term-sandbox: added $DEST/$file; AppArmor is not running, so it loads when AppArmor starts"
+			echo "pi-term-sandbox: error: could not load $DEST/$file: $error" >&2
+			# Left there, it would fail AppArmor's own start at every boot.
+			remove_ours "$name"
+			failed="$failed $name"
 		fi
 	done
+	if [ -n "$failed" ]; then
+		echo "pi-term-sandbox: error: no AppArmor profile for${failed}, so the pi-term runner cannot use it here; after fixing the error above, run: sudo dpkg-reconfigure pi-term-sandbox" >&2
+	fi
 fi
 exit 0

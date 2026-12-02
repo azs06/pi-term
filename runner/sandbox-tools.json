@@ -60,7 +60,7 @@
     "version": "1",
     "image": "debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
     "file": "pi-term-sandbox_1_all.deb",
-    "sha256": "eb7ab22d61c9627662ce6797e340be1ed7e55098c4c9eda22daa5987c9d771eb",
+    "sha256": "8a6fab83bfc1b1d604b4b6a558dffd2b03abd37cb11d47fcd71b24027447b78b",
     "url": "https://github.com/azs06/pi-term/releases/download/sandbox-tools-1/pi-term-sandbox_1_all.deb"
   }
 }

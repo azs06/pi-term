@@ -14,3 +14,6 @@ Description: sandbox tools for the pi-term runner
  profiles for /usr/bin/bwrap and /usr/bin/pasta: they may create a user
  namespace, and what they run gets no capabilities in it (bubblewrap's own
  children excepted, under its profile), as AppArmor's bwrap-userns-restrict does.
+ The profiles apply to every program's use of /usr/bin/bwrap and
+ /usr/bin/pasta, so they are added only while the restriction is on; after
+ turning it on or off, run dpkg-reconfigure pi-term-sandbox.

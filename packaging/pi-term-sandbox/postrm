@@ -1,18 +1,91 @@
 #!/bin/sh
-# pi-term-sandbox: unloads and deletes the AppArmor profiles its postinst added (they are not dpkg's files, so they go
-# on remove, not only on purge: the permission they give leaves with the package).
+# pi-term-sandbox: takes out the AppArmor profiles its postinst added (they are not dpkg's files, so they go on remove,
+# not only on purge: the permission they give leaves with the package). Only this package's files, and a profile is
+# unloaded only when no other file in /etc/apparmor.d has its name: the kernel's may then be that file's, which is
+# reloaded instead (`remove_ours`, shared with postinst).
 set -e
 
 DEST=/etc/apparmor.d
+CACHE=/var/cache/apparmor
+ENABLED=/sys/module/apparmor/parameters/enabled
+SECURITYFS=/sys/kernel/security/apparmor
+
+# --- shared with postinst (packaging/pi-term-sandbox: the copies must match) ---
+NL='
+'
+
+apparmor_running() {
+	[ "$(cat "$ENABLED" 2>/dev/null)" = Y ] && [ -d "$SECURITYFS" ] && command -v apparmor_parser >/dev/null 2>&1
+}
+
+# The profile names in pi-term-sandbox-$1: AppArmor's own, so a copy of Ubuntu's profile and this are one, not two.
+names() {
+	if [ "$1" = bwrap ]; then echo "bwrap|unpriv_bwrap"; else echo "pasta|unpriv_pasta"; fi
+}
+
+# Whether file $2 has a profile named as one of pi-term-sandbox-$1's.
+has_name() {
+	grep -qE "^[[:space:]]*profile[[:space:]]+($(names "$1"))([[:space:]]|\{|\$)" "$2"
+}
+
+# Whether file $2 has a profile attached to /usr/bin/$1 (or /{,usr/}bin/$1, @{bin}/$1): a profile's first line ends in
+# {, a rule's in a comma.
+attaches() {
+	grep -qE "^[[:space:]]*(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?[^[:space:]#]*bin\}?/$1(\{[^}]*\})?([[:space:]].*)?\{[[:space:]]*(#.*)?\$" "$2"
+}
+
+# The files in /etc/apparmor.d, other than this package's, that AppArmor loads and that have a profile named as one of
+# pi-term-sandbox-$1's or attached to /usr/bin/$1, one per line. Not the ones AppArmor skips: dot files, packaging
+# leftovers (*.dpkg-old and the like), patch and editor backups (*.orig, *.rej, *~), and ones disabled in disable/.
+others() {
+	for f in "$DEST"/*; do
+		[ -f "$f" ] || continue
+		base="${f##*/}"
+		case "$base" in
+			pi-term-sandbox-bwrap | pi-term-sandbox-pasta | .* | *.dpkg-new | *.dpkg-old | *.dpkg-dist | *.dpkg-bak | *.dpkg-remove | *.pacsave | *.pacnew | *.rpmnew | *.rpmsave | *.orig | *.rej | *~) continue ;;
+		esac
+		[ ! -e "$DEST/disable/$base" ] || continue
+		if has_name "$1" "$f" || attaches "$1" "$f"; then printf '%s\n' "$f"; fi
+	done
+}
+
+# Takes pi-term-sandbox-$1 out, if it is there: deletes the file and its cache entries (only those). The kernel holds
+# one profile per name, whichever file loaded it, so its profiles are unloaded only when no other file has one of their
+# names; the other files for the program are then reloaded, so the kernel has their profiles, not this package's.
+remove_ours() {
+	file="$DEST/pi-term-sandbox-$1"
+	[ -e "$file" ] || [ -e "$file.dpkg-new" ] || return 0
+	list="$(others "$1")"
+	named=""
+	set -f
+	IFS="$NL"
+	for f in $list; do
+		if has_name "$1" "$f"; then named=yes; fi
+	done
+	unset IFS
+	set +f
+	if [ -z "$named" ] && [ -e "$file" ] && apparmor_running; then
+		apparmor_parser -R "$file" >/dev/null 2>&1 || true
+	fi
+	rm -f "$file" "$file.dpkg-new" "$CACHE"/*/"pi-term-sandbox-$1"
+	echo "pi-term-sandbox: removed $file"
+	apparmor_running || return 0
+	set -f
+	IFS="$NL"
+	for f in $list; do
+		if apparmor_parser -r -T -W "$f" >/dev/null 2>&1; then
+			echo "pi-term-sandbox: reloaded $f"
+		else
+			echo "pi-term-sandbox: warning: could not reload $f (sudo apparmor_parser -r $f shows why)" >&2
+		fi
+	done
+	unset IFS
+	set +f
+}
+# --- end of what is shared with postinst ---
 
 if [ "$1" = remove ] || [ "$1" = purge ]; then
-	for name in bwrap pasta; do
-		file="$DEST/pi-term-sandbox-$name"
-		[ -e "$file" ] || continue
-		if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ] && [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null 2>&1; then
-			apparmor_parser -R "$file" >/dev/null 2>&1 || true
-		fi
-		rm -f "$file" /var/cache/apparmor/*/"pi-term-sandbox-$name"
-	done
+	remove_ours bwrap
+	remove_ours pasta
 fi
 exit 0
