@@ -427,8 +427,11 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 			// This user's 0555 copy in a 0555 folder: the user can chmod both back. Never taken, whatever the grants
 			// (here none: the one that let commands write it was removed, and what they wrote is still there).
 			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [])).toBe(fallback);
-			// Nor anything at all under a read-write grant of /: every place is in a folder commands may write.
-			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", ["/"])).toBeUndefined();
+			// A read-write grant of / does not put root's /usr/bin in commands' reach: they run as this user. Only a runner
+			// that is itself an owner (root) could change it through the grant, and then nothing under it is taken.
+			const root = process.getuid?.() === 0;
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", ["/"])).toBe(root ? undefined : fallback);
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", ["/"], owners)).toBeUndefined();
 			// Where the owner is trusted, a copy its group could write is not, nor one under a folder its group could write.
 			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [], owners)).toBe(join(cargo, "bwrap"));
 			chmodSync(join(cargo, "bwrap"), 0o575);
@@ -446,7 +449,7 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 
 	it("takes no bundled copy without the runner's state folder to run it from, and says nothing of it", () => {
 		const { bundled: _, ...rest } = sources();
-		expect(toolCandidates("bwrap", rest)).toEqual({ candidates: [{ path: join(bin, "bwrap"), origin: "system" }], skipped: expect.stringContaining("state folder"), unusable: false });
+		expect(toolCandidates("bwrap", rest)).toEqual({ candidates: [{ path: join(bin, "bwrap"), origin: "system" }], skipped: expect.stringContaining("state folder"), unusable: false, refused: [] });
 	});
 
 	it("says --sandbox-tools=bundled, not that there is none on the PATH, when the bundled one is tried first and works", () => {
