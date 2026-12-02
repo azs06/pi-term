@@ -215,7 +215,7 @@ describe("a thread's runs", () => {
 		faux.setResponses([answer("Hello."), answer("Noted."), answer("## Goal\nRead a long note.")]);
 		titler.setResponses([fauxAssistantMessage("Long note"), fauxAssistantMessage("Long note")]);
 		// The whole chat is far below pi-durable's 20k kept word for word, which would leave nothing to summarize.
-		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1200)}`]) {
+		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1800)}`]) {
 			const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
 			await call(stub, `/wait?submission=${body.submissionId}`);
 			await settle(stub);
@@ -360,7 +360,7 @@ describe("a thread's run ends, raced", () => {
 		await inside(stub, (instance) => {
 			instance.threads.compactIfLong = () => new Promise(() => {});
 		});
-		const note = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: `Here is a long note: ${"words to keep in mind ".repeat(1200)}` });
+		const note = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text: `Here is a long note: ${"words to keep in mind ".repeat(1800)}` });
 		await call(stub, `/wait?submission=${note.body.submissionId}`);
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		const before = await row(stub, thread.id);
@@ -387,7 +387,7 @@ describe("a thread's run ends, raced", () => {
 		await inside(stub, (instance) => {
 			instance.threads.compactIfLong = async () => {};
 		});
-		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1200)}`]) {
+		for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1800)}`]) {
 			const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
 			await call(stub, `/wait?submission=${body.submissionId}`);
 			await settle(stub);
@@ -496,7 +496,7 @@ describe("a thread's run ends, across restarts and old builds", () => {
 			},
 		];
 		try {
-			for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1200)}`]) {
+			for (const text of ["hi", `Here is a long note: ${"words to keep in mind ".repeat(1800)}`]) {
 				const { body } = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
 				await call(stub, `/wait?submission=${body.submissionId}`);
 				if (text === "hi") await settle(stub);

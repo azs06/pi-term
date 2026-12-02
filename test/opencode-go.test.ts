@@ -24,7 +24,7 @@ it("serves OpenCode Go's models only with OPENCODE_API_KEY, each of the picker's
 	expect(go.map((each) => each.modelId)).toEqual(["deepseek-v4-pro", "deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash"]);
 	for (const choice of go) expect(workerDeps({}).models.getModel(choice.provider, choice.modelId), choice.modelId).toBeUndefined();
 	const { models } = workerDeps({ OPENCODE_API_KEY: "go-test" });
-	for (const choice of go) expect(models.getModel(choice.provider, choice.modelId), choice.modelId).toMatchObject({ provider: "opencode-go", baseUrl: "https://opencode.ai/zen/go/v1" });
+	for (const choice of go) expect(models.getModel(choice.provider, choice.modelId), choice.modelId).toMatchObject({ provider: "opencode-go", baseUrl: "https://opencode.ai/inference/go/openai/v1" });
 });
 
 it("answers a relayed model that can't with Go's Flash before DeepSeek's own, once the key is set", () => {
@@ -107,14 +107,14 @@ it("streams a reply with the key and the conversation's session id, stamped `ope
 	expect(reply.errorMessage).toBeUndefined();
 	expect(reply).toMatchObject({ provider: "opencode-go", model: "glm-5.3-flash", stopReason: "stop", content: [{ type: "text", text: "Hello from Go." }] });
 	const [url, init] = fetcher.mock.calls[0];
-	expect(String(url)).toBe("https://opencode.ai/zen/go/v1/chat/completions");
+	expect(String(url)).toBe("https://opencode.ai/inference/go/openai/v1/chat/completions");
 	const headers = new Headers(init?.headers);
 	expect(headers.get("authorization")).toBe("Bearer go-test");
 	// Go refuses its models to a request without one.
 	expect(headers.get("x-opencode-session")).toBe("session-7");
 	// Who is calling, as the pi coding agent says beside the session: PiTerm's own name, under pi-ai's user agent.
 	expect(headers.get("x-opencode-client")).toBe("pi-term");
-	expect(headers.get("user-agent")).toMatch(/^pi \(/);
+	expect(headers.get("user-agent")).toMatch(/^pi(\/[\d.]+)? \(/);
 	const call = callFrom(reply, "agent", 0, (provider) => provider === "openai" || provider === "openai-codex");
 	expect(call).toMatchObject({ model: "opencode-go/glm-5.3-flash", input: 1000, output: 20 });
 	expect(call?.cost).toBeCloseTo((1000 * 0.15 + 20 * 0.5) / 1e6, 10);
