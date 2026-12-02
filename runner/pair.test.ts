@@ -194,7 +194,8 @@ describe("runner/main.ts", () => {
 		expect(JSON.parse(readFileSync(join(dir, "state/runner.json"), "utf8"))).toMatchObject({ id: "studio-linux" });
 	}, 40_000);
 
-	it("connects as mac, as before, with a runner-token and no runner.json", async () => {
+	/** A Worker that records each runner's WebSocket upgrade, then drops it. */
+	async function upgradesServer() {
 		const upgrades: { url: string; authorization?: string }[] = [];
 		const server = createServer();
 		server.on("upgrade", (request, socket) => {
@@ -203,13 +204,34 @@ describe("runner/main.ts", () => {
 		});
 		servers.push(server);
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+		return { upgrades, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+	}
+
+	it.runIf(process.platform === "darwin")("connects as mac, as before, with a runner-token and no runner.json", async () => {
+		const { upgrades, url } = await upgradesServer();
 		mkdirSync(join(dir, "state"), { recursive: true });
 		writeFileSync(join(dir, "state/runner-token"), "ptr_mac\n");
-		const running = runner([], { PI_TERM_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }, 30_000);
+		const running = runner([], { PI_TERM_URL: url }, 30_000);
 		for (let i = 0; i < 300 && upgrades.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
 		for (const child of children) child.kill("SIGKILL");
 		const { out } = await running;
 		expect(upgrades[0], out).toEqual({ url: "/runner?agent=root&runner=mac", authorization: "Bearer ptr_mac" });
 		expect(existsSync(join(dir, "state/runner.json"))).toBe(false);
+	}, 40_000);
+
+	// The Linux runner's rule (#127): off macOS a bare credential would connect as the user's Mac and evict it.
+	it.skipIf(process.platform === "darwin")("off macOS, with a runner-token and no runner.json, needs PI_TERM_RUNNER rather than connect as mac", async () => {
+		const { upgrades, url } = await upgradesServer();
+		mkdirSync(join(dir, "state"), { recursive: true });
+		writeFileSync(join(dir, "state/runner-token"), "ptr_laptop\n");
+		const refused = await runner([], { PI_TERM_URL: url });
+		expect(refused.code, refused.out).toBe(78);
+		expect(refused.out).toContain("PI_TERM_RUNNER is not set");
+		expect(upgrades).toEqual([]);
+		const running = runner([], { PI_TERM_URL: url, PI_TERM_RUNNER: "laptop" }, 30_000);
+		for (let i = 0; i < 300 && upgrades.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+		for (const child of children) child.kill("SIGKILL");
+		const { out } = await running;
+		expect(upgrades[0], out).toEqual({ url: "/runner?agent=root&runner=laptop", authorization: "Bearer ptr_laptop" });
 	}, 40_000);
 });

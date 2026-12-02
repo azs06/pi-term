@@ -128,7 +128,7 @@ const relay = new RelayWatch(
 				return { models: [], signIns: {}, unsure: Object.fromEntries(relayProviders.map((provider) => [provider, "pi's model runtime didn't load"])) };
 			}),
 			// Whether claude_code can run here (the Worker chooses a machine for it by this); undefined keeps the last.
-			claudeCodeStatus(undefined, access.policy().shellEnv).catch(() => undefined),
+			claudeCodeStatus(undefined, access.policy().shellEnv, access.policy().wsl).catch(() => undefined),
 		]);
 		return { ...status, ...(claudeCode !== undefined && { claudeCode }) };
 	},

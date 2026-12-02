@@ -272,6 +272,17 @@ it("checks Claude Code with access.jsonc's shellEnv, as the commands' shell expo
 	expect(seen?.ANTHROPIC_API_KEY).toBeUndefined();
 });
 
+it("checks Claude Code on WSL with the PATH commands get, without the Windows folders WSL appends", async () => {
+	let seen: NodeJS.ProcessEnv | undefined;
+	const run = async (env: NodeJS.ProcessEnv) => ((seen = env), { stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }) });
+	const wsl = { drives: ["/mnt/c"], automountRoot: "/mnt" };
+	expect(await claudeCodeStatus(run, { PATH: "/home/me/.local/bin:/usr/bin:/mnt/c/Users/me/AppData/Roaming/npm:/mnt/d/tools" }, wsl)).toBe("ok");
+	expect(seen?.PATH).toBe("/home/me/.local/bin:/usr/bin");
+	// Off WSL the PATH is as given.
+	await claudeCodeStatus(run, { PATH: "/usr/bin:/mnt/c/tools" });
+	expect(seen?.PATH).toBe("/usr/bin:/mnt/c/tools");
+});
+
 it("sends accounts and Claude Code's state when they change, and keeps them through a check that couldn't tell", async () => {
 	await writeFile(authPath, "{}");
 	const SIGNED: RelayStatus = { ...OK, accounts: { openai: "tag-a" }, claudeCode: "ok" };
