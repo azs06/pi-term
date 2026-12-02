@@ -388,6 +388,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		workspace: typeof hello.workspace === "string" ? plain(hello.workspace, 256) : undefined,
 		git: sanitizeGit(hello.git),
 		checks: hello.checks === true ? true : undefined,
+		readers: hello.readers === true ? true : undefined,
 	};
 }
 

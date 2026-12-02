@@ -8,6 +8,7 @@ import {
 	decode,
 	ENV_METHODS,
 	encode,
+	READER_METHODS,
 	GIT_RUN_ENV,
 	RUNNER_METHODS,
 	type FromRunner,
@@ -16,7 +17,9 @@ import {
 	type NotesFrame,
 	type NotesKeepFrame,
 	type ResetSessionsFrame,
+	type OutputFrame,
 	type ReaderHandle,
+	type ReaderMethod,
 	type ResultFrame,
 	type SignIn,
 	type SignInReports,
@@ -131,10 +134,12 @@ export function signInCheck(error: unknown): { readonly passing: boolean; readon
 }
 
 /** File methods by the access they need on their path arguments (`renameFile`: both). Others take no path. */
-const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists", "uploadFile", "readRange"]);
+const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "openBinaryReader", "openDirReader", "fileInfo", "listDir", "canonicalPath", "exists", "uploadFile", "readRange"]);
 const WRITES = new Set<string>(["writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile"]);
 /** Methods that move or delete their path, and with it anything inside. */
 const MOVES = new Set<string>(["remove", "renameFile"]);
+/** Methods that open a reader, kept by the helper that opened it and served by the reader methods. */
+const OPENS = new Set<string>(["openTextLineReader", "openBinaryReader", "openDirReader"]);
 /** Methods that compute nothing from the disk, served here; every other file method runs in the confined helper. */
 const PURE = new Set<string>(["absolutePath", "joinPath"]);
 
@@ -172,7 +177,7 @@ export type RunnerHooks = { readonly beforeCall?: () => Promise<void>; readonly 
 export class RunnerServer {
 	private readonly send: (frame: FromRunner) => void;
 	private readonly inflight = new Map<number, (reason: string) => void>();
-	/** This connection's line readers, each open in a file helper under the helper's own handle. */
+	/** This connection's readers (line, binary, directory), each open in a file helper under the helper's own handle. */
 	private readonly readers = new Map<number, { helper: FileHelper; handle: ReaderHandle }>();
 	private nextReader = 1;
 	private closed = false;
@@ -238,12 +243,13 @@ export class RunnerServer {
 			error: { kind: "file", code: "permission_denied", message, path },
 		});
 
-		if (frame.method === "reader.readLine" || frame.method === "reader.close") {
+		if ((READER_METHODS as readonly string[]).includes(frame.method)) {
 			const handle = (args[0] as ReaderHandle).$reader;
 			const reader = this.readers.get(handle);
 			if (reader === undefined) return { type: "result", id: frame.id, thrown: `unknown reader ${handle}` };
 			if (frame.method === "reader.close") this.readers.delete(handle);
-			const result = await reader.helper.call(frame.method, "/", encode([reader.handle]) as unknown[], context);
+			// The reader's own arguments follow its handle, which goes to the helper as the helper's.
+			const result = await reader.helper.call(frame.method as ReaderMethod, "/", encode([reader.handle, ...args.slice(1)]) as unknown[], context);
 			if (frame.method === "reader.close") {
 				reader.helper.readers--;
 				reader.helper.idle();
@@ -297,7 +303,7 @@ export class RunnerServer {
 		// The checks above give the reasons; the confined helper makes the kernel hold the same line.
 		const helper = this.files.helper();
 		const result = { ...(await helper.call(method, frame.cwd, frame.args, context)), id: frame.id };
-		if (method === "openTextLineReader" && "ok" in result && result.ok) {
+		if (OPENS.has(method) && "ok" in result && result.ok) {
 			const handle = this.nextReader++;
 			this.readers.set(handle, { helper, handle: result.value as ReaderHandle });
 			helper.readers++;
@@ -323,7 +329,7 @@ export class RunnerServer {
 	}
 
 	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context): Promise<ResultFrame> {
-		const [command, rawOptions] = args as [string, (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
+		const [command, rawOptions] = args as [string | string[], (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
 		const { streamOutput, ...options } = rawOptions ?? {};
 		// The run's git key becomes git's settings for this command, over the shared ones; never a variable of its own.
 		if (options.env !== undefined && GIT_RUN_ENV in options.env) {
@@ -331,24 +337,34 @@ export class RunnerServer {
 			options.env = { ...env, ...(typeof run === "string" ? runExtras?.(run) : undefined) };
 		}
 		let buffer = "";
+		let stream: ShellOutputInfo["stream"] = "stdout";
+		/** What the environment left out before the buffered text (`window`): a frame says it before its text. */
+		let skipped: ShellOutputInfo["skipped"];
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const flush = () => {
+			if (timer !== undefined) clearTimeout(timer);
 			timer = undefined;
-			if (buffer === "") return;
-			const text = buffer;
+			if (buffer === "" && skipped === undefined) return;
+			const frame: OutputFrame = { type: "output", id, text: buffer, stream, ...(skipped === undefined ? {} : { skipped }) };
 			buffer = "";
-			this.reply({ type: "output", id, text });
+			skipped = undefined;
+			this.reply(frame);
 		};
 		const onOutput = streamOutput
-			? (text: string) => {
+			? (text: string, _context: Context, info: ShellOutputInfo) => {
+					// An omission sits between the text buffered so far and this chunk: it starts a frame of its own.
+					if (info.skipped !== undefined) {
+						flush();
+						skipped = info.skipped;
+					}
 					buffer += text;
+					stream = info.stream;
 					timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);
 				}
 			: undefined;
 		try {
 			return toResultFrame(id, await env.exec(command, { ...options, onOutput }, context));
 		} finally {
-			if (timer !== undefined) clearTimeout(timer);
 			flush(); // output always precedes the result
 		}
 	}
