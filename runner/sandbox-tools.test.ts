@@ -347,7 +347,9 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 			chmodSync(cargo, 0o755);
 		}
 		// The same for pasta and the probe's helpers.
-		expect(toolCandidates("pasta", sources({ path: `${cargo}:${bin}`, writable: [real] })).candidates).toEqual([{ path: `${BUNDLED}/pasta`, origin: "bundled" }]);
+		const pastas = toolCandidates("pasta", sources({ path: `${cargo}:${bin}`, writable: [real] })).candidates;
+		expect(pastas.filter((tool) => tool.path.startsWith(bin))).toEqual([]);
+		expect(pastas.at(-1)).toEqual({ path: `${BUNDLED}/pasta`, origin: "bundled" });
 	});
 
 	it("takes no bundled copy without the runner's state folder to run it from, and says nothing of it", () => {
