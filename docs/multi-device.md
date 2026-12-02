@@ -230,27 +230,33 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **Codes.** Eight Crockford base32 characters (`ABCD-2345`, 40 bits); O, I and L read as 0, 1, 1. Ten minutes from
   the claim, approved or not; the alarm sweeps expired claims, and nothing else of a claim is kept. Only the secret's
   hash is stored. Before approval the machine learns only `pending`; every claim that isn't live is the same `gone`.
-- **Limits.** 20 claims waiting at once, 5 per address (CF-Connecting-IP; an IPv6 address counts by its /64, which one
-  host can use whole); after 10 codes that match nothing in a 10 minute window, no code is looked up, approved or
+- **Limits.** 20 claims waiting at once, 5 per network (CF-Connecting-IP, counted by its IPv4 /24 or its IPv6 /48: one
+  host can use its whole /64, and a home or server is often given a /56 or a /48); after 10 codes that match nothing in a 10 minute window, no code is looked up, approved or
   refused until it ends. A machine asking faster than its interval is told to slow down. The claim gives `expiresIn`
   as well as `expiresAt`, and the runner times its wait by its own clock from it, so a clock off the Worker's neither
   gives up at once nor waits for ever.
 - **The public routes.** `/runner/pair` and `/runner/pair/poll` take only the runner's request: a POST of
   `application/json` (at most 4 KB, read no further) with no browser Origin or Sec-Fetch-Site. The Worker checks this
   before the root AgentDO is woken, and the AgentDO checks it again. So a page the user visits can't use up the claims
-  allowed from the user's address with no-cors POSTs, and a long chunked body can't fill the object's memory. Claims
-  from many networks can still fill the 20; the user can still pair with `pt runner-token` then. No Cloudflare rate
-  limiting binding or WAF rule is used (the project has none); one keyed on the address would stop that before the
-  Worker.
+  allowed from the user's address with no-cors POSTs, and a long chunked body can't fill the object's memory. Four
+  networks (four IPv4 /24s, or four IPv6 /48s) can still fill the 20, and keep them filled by claiming again every 10
+  minutes; the user can still pair with `pt runner-token` then. No per-network limit can stop that, since a claim is
+  anonymous by design, and a higher global cap would give a guessed code more claims to land on. No Cloudflare rate
+  limiting binding or WAF rule is used (the project has none). The full fix would be a short-lived ticket from Settings
+  that the machine presents with its claim, which changes the flow.
 - **Trust.** The preset has no default. A claim's id, name, preset or caps fields are dropped: only the user sets them.
   An id already paired is replaced only with `replace` (the app's "Replace and approve", `pt pair --replace`), whether
   or not it is connected. The approval records the stamp of the credential it replaces (none for a new machine), and
   the collection mints only while that is still the current one, checked in the same step as the write: a machine
   paired, re-minted or removed between approval and collection stays so, and the machine is told to pair again.
-  Removing a machine also drops codes approved as it. Only one live code may be approved as one id. `cloud` is refused. The approval
-  routes take only `application/json` and refuse a browser request whose Origin isn't this origin or whose
-  Sec-Fetch-Site isn't same-origin: the Access cookie is SameSite=Lax, which a same-site page (the apps host) would
-  otherwise send with a form's POST.
+  An approved code not yet collected also gives way to every later change the user makes to its id: removing the
+  machine (`DELETE /runner-tokens`, even for a machine approved as new, which has no credential to revoke yet; the
+  answer then says `cancelled`), minting it (`pt runner-token`), changing its name, preset or primary (`PATCH`), or
+  approving another code as it (a pairing that stopped before it collected doesn't hold the name). The code is dropped
+  and its machine is told it is gone. `cloud` is refused. The approval routes take only `application/json` and refuse
+  a browser request whose Origin isn't this origin or whose Sec-Fetch-Site isn't same-origin or none (none comes only
+  with a navigation the user starts, which can't send JSON): the Access cookie is SameSite=Lax, which a same-site page
+  (the apps host) would otherwise send with a form's POST.
 - **Runner.** `runner/pair.ts`. `runner.json` (id, name, and the Worker and agent when not the defaults) beside
   `runner-token`; the environment still wins. A `runner-token` with no `runner.json` is `mac`, as before. Neither: the
   runner exits saying how to pair, with no `mac` default. `--pair` refuses a state dir that already holds either file
