@@ -1,0 +1,50 @@
+#!/bin/sh
+# pi-term-sandbox: puts the AppArmor profiles in /etc/apparmor.d where AppArmor can restrict unprivileged user
+# namespaces and its parser reads them (AppArmor 4: Debian 12's 3.0 cannot, and needs none), and loads them when AppArmor
+# is running. A profile is left out where another one in /etc/apparmor.d already has its name (Ubuntu's own
+# bwrap-userns-restrict, copied in by hand; a passt that ships a pasta profile): two would fight over the same program.
+set -e
+
+SRC=/usr/share/pi-term-sandbox/apparmor
+DEST=/etc/apparmor.d
+
+apparmor_running() {
+	[ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ] && [ -d /sys/kernel/security/apparmor ]
+}
+
+if [ "$1" = configure ]; then
+	if [ ! -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+		echo "pi-term-sandbox: this kernel's AppArmor does not restrict user namespaces; no profiles needed"
+		exit 0
+	fi
+	if ! command -v apparmor_parser >/dev/null 2>&1; then
+		echo "pi-term-sandbox: apparmor_parser is not installed; no profiles added"
+		exit 0
+	fi
+	for name in bwrap pasta; do
+		file="pi-term-sandbox-$name"
+		other="$(grep -lE "^[[:space:]]*profile[[:space:]]+${name}[[:space:]]" "$DEST"/* 2>/dev/null | grep -v "^$DEST/$file\$" | head -n 1 || true)"
+		if [ -n "$other" ]; then
+			echo "pi-term-sandbox: $other already has a profile named $name; leaving /usr/bin/$name to it"
+			if [ -e "$DEST/$file" ]; then
+				apparmor_running && apparmor_parser -R "$DEST/$file" >/dev/null 2>&1 || true
+				rm -f "$DEST/$file"
+			fi
+			continue
+		fi
+		if ! apparmor_parser -Q -K "$SRC/$file" >/dev/null 2>&1; then
+			echo "pi-term-sandbox: this AppArmor cannot read the $name profile (it needs AppArmor 4); not added"
+			continue
+		fi
+		cp "$SRC/$file" "$DEST/$file.dpkg-new"
+		chmod 0644 "$DEST/$file.dpkg-new"
+		mv "$DEST/$file.dpkg-new" "$DEST/$file"
+		if apparmor_running; then
+			apparmor_parser -r -T -W "$DEST/$file" || echo "pi-term-sandbox: warning: could not load $DEST/$file" >&2
+			echo "pi-term-sandbox: loaded the AppArmor profile for /usr/bin/$name ($DEST/$file)"
+		else
+			echo "pi-term-sandbox: added $DEST/$file; AppArmor is not running, so it loads when AppArmor starts"
+		fi
+	done
+fi
+exit 0

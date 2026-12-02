@@ -1,0 +1,18 @@
+#!/bin/sh
+# pi-term-sandbox: unloads and deletes the AppArmor profiles its postinst added (they are not dpkg's files, so they go
+# on remove, not only on purge: the permission they give leaves with the package).
+set -e
+
+DEST=/etc/apparmor.d
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+	for name in bwrap pasta; do
+		file="$DEST/pi-term-sandbox-$name"
+		[ -e "$file" ] || continue
+		if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ] && [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null 2>&1; then
+			apparmor_parser -R "$file" >/dev/null 2>&1 || true
+		fi
+		rm -f "$file" /var/cache/apparmor/*/"pi-term-sandbox-$name"
+	done
+fi
+exit 0

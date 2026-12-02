@@ -1,0 +1,66 @@
+{
+  "version": "1",
+  "release": "sandbox-tools-1",
+  "build": {
+    "image": "alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "packages": [
+      "binutils=2.45.1-r1",
+      "coreutils-fmt=9.11-r0",
+      "gcc=15.2.0-r5",
+      "libcap-dev=2.78-r0",
+      "libcap-static=2.78-r0",
+      "linux-headers=7.0.0-r1",
+      "make=4.4.1-r4",
+      "meson=1.11.1-r0",
+      "musl-dev=1.2.6-r3",
+      "musl-utils=1.2.6-r3",
+      "pkgconf=2.5.1-r0",
+      "samurai=1.2-r8"
+    ],
+    "sourceDateEpoch": 1791980460
+  },
+  "tools": {
+    "bwrap": {
+      "upstream": "0.13.1",
+      "source": {
+        "url": "https://github.com/containers/bubblewrap/releases/download/v0.13.1/bubblewrap-0.13.1.tar.xz",
+        "sha256": "0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d"
+      },
+      "binaries": {
+        "x86_64": {
+          "sha256": "83b0ca30bc60b6f3ac15a133cc679aa5f48a5a0ed3ff2a19fe4021191d23876d",
+          "url": "https://github.com/azs06/pi-term/releases/download/sandbox-tools-1/bwrap-x86_64"
+        },
+        "aarch64": {
+          "sha256": "86d43d5d6dcdbf7da27e141b0f13f5510b18408373f5e568953c3f51d7c85bda",
+          "url": "https://github.com/azs06/pi-term/releases/download/sandbox-tools-1/bwrap-aarch64"
+        }
+      }
+    },
+    "pasta": {
+      "upstream": "2026_10_02.cba3570",
+      "source": {
+        "url": "https://passt.top/passt/snapshot/passt-2026_10_02.cba3570.tar.xz",
+        "sha256": "aa75616cc43925f0bd6c05bcfbbaecd77397c03d7bd23591b34ef535be5dfcdc"
+      },
+      "binaries": {
+        "x86_64": {
+          "sha256": "d71484c5f38fe92be731323793ac907e820b0a0e429dd8f075a76d1d54e3458e",
+          "url": "https://github.com/azs06/pi-term/releases/download/sandbox-tools-1/pasta-x86_64"
+        },
+        "aarch64": {
+          "sha256": "204d0698429cb7e82ccc5d97748678b580e14d40e7706085acab53591ef66a6a",
+          "url": "https://github.com/azs06/pi-term/releases/download/sandbox-tools-1/pasta-aarch64"
+        }
+      }
+    }
+  },
+  "deb": {
+    "package": "pi-term-sandbox",
+    "version": "1",
+    "image": "debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+    "file": "pi-term-sandbox_1_all.deb",
+    "sha256": "eb7ab22d61c9627662ce6797e340be1ed7e55098c4c9eda22daa5987c9d771eb",
+    "url": "https://github.com/azs06/pi-term/releases/download/sandbox-tools-1/pi-term-sandbox_1_all.deb"
+  }
+}

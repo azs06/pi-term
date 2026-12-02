@@ -1,0 +1,16 @@
+Package: pi-term-sandbox
+Version: @VERSION@
+Architecture: all
+Maintainer: pi-term <azs06@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: bubblewrap, passt
+Section: admin
+Priority: optional
+Homepage: https://github.com/azs06/pi-term
+Description: sandbox tools for the pi-term runner
+ Pulls in bubblewrap and passt (pasta), which the pi-term runner confines the
+ agent's shell commands with on Linux. Where AppArmor restricts unprivileged
+ user namespaces (Ubuntu 23.10 and later), it also adds narrow AppArmor
+ profiles for /usr/bin/bwrap and /usr/bin/pasta: they may create a user
+ namespace, and what they run gets no capabilities in it (bubblewrap's own
+ children excepted, under its profile), as AppArmor's bwrap-userns-restrict does.

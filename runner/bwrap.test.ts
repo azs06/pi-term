@@ -393,8 +393,10 @@ describe("the commands' network through pasta", () => {
 		const stderr = "Failed to send 55 bytes to syslog\nFailed to set up tap device in namespace\n";
 		expect(pastaFailure(stderr, () => undefined)).toBe("no network for commands: pasta cannot run them in a network namespace here: Failed to set up tap device in namespace");
 		const apparmor = pastaFailure(stderr, (name) => (name === "kernel/apparmor_restrict_unprivileged_userns" ? "1" : undefined));
-		expect(apparmor).toContain("profile pasta /usr/bin/pasta flags=(unconfined)");
-		expect(apparmor).toContain("userns");
+		// The narrow profile from the pi-term-sandbox package, never an unconfined one any program could use through pasta.
+		expect(apparmor).toContain("install the pi-term-sandbox package");
+		expect(apparmor).toContain("/usr/bin/pasta");
+		expect(apparmor).not.toContain("flags=(unconfined)");
 	});
 });
 

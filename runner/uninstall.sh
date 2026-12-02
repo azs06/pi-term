@@ -7,6 +7,14 @@ if [ "$(uname -s)" = Linux ]; then
 	systemctl --user daemon-reload 2>/dev/null || true
 	# Lingering stays on: other user services may rely on it (loginctl disable-linger turns it off).
 	echo "removed $UNIT"
+	# pi-term's bwrap and pasta, if install.sh downloaded them. The --sandbox-tools answer stays in ~/.config/pi-term with
+	# the runner's other state. Never through a symlink above them; a symlink in their place is removed itself.
+	if [ ! -L "$HOME/.local" ] && [ ! -L "$HOME/.local/share" ] && [ ! -L "$HOME/.local/share/pi-term" ] \
+		&& { [ -e "$HOME/.local/share/pi-term/sandbox-tools" ] || [ -L "$HOME/.local/share/pi-term/sandbox-tools" ]; }; then
+		rm -rf "$HOME/.local/share/pi-term/sandbox-tools"
+		rmdir "$HOME/.local/share/pi-term" 2>/dev/null || true
+		echo "removed pi-term's sandbox tools"
+	fi
 	exit 0
 fi
 LABEL=com.pi-term.runner

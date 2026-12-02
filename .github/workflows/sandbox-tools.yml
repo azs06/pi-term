@@ -1,0 +1,123 @@
+# pi-term's bundled sandbox tools for the Linux runner: static bwrap and pasta for x86_64 and aarch64, and the
+# pi-term-sandbox .deb, built by the same scripts the owner runs locally (scripts/build-sandbox-tools.sh,
+# scripts/build-deb.sh). Every file's sha256 must be the one runner/sandbox-tools.json pins, or the job fails: the
+# manifest, committed and reviewed, is what install.sh and the runner trust, so a release can only carry those bytes.
+#
+# On a pull request that touches them, it builds and checks (read-only token), and tries the result on this Ubuntu
+# 24.04 VM, with AppArmor's user-namespace restriction on and then off. On a sandbox-tools-<version> tag (pushed, or
+# chosen when running it by hand), it also attaches the files to that tag's release: the only job with a token that
+# can write.
+name: Sandbox tools
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["sandbox-tools-*"]
+  pull_request:
+    paths:
+      - runner/sandbox-tools.json
+      - scripts/build-sandbox-tools.sh
+      - scripts/build-deb.sh
+      - scripts/sandbox-tools-manifest.ts
+      - scripts/sandbox-tools/**
+      - packaging/pi-term-sandbox/**
+      - .github/workflows/sandbox-tools.yml
+
+permissions: {}
+
+concurrency:
+  group: sandbox-tools-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: A tag names the manifest's release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          release="$(node scripts/sandbox-tools-manifest.ts get release)"
+          [ "$TAG" = "$release" ] || { echo "tag $TAG, but runner/sandbox-tools.json is for $release" >&2; exit 1; }
+      # QEMU runs the aarch64 build; both images pinned by digest.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Build bwrap and pasta, and check them against the manifest
+        run: scripts/build-sandbox-tools.sh --no-cache --check --out "$RUNNER_TEMP/sandbox-tools"
+      - name: Build the .deb, and check it against the manifest
+        run: scripts/build-deb.sh --check --out "$RUNNER_TEMP/sandbox-tools"
+      # This VM is stock Ubuntu 24.04: AppArmor enforcing, kernel.apparmor_restrict_unprivileged_userns=1. The package's
+      # profiles must let the runner's own probe (bubblewrap, then pasta running bubblewrap) pass; pi-term's copies, in a
+      # folder a user can write, must not.
+      - name: With the restriction on, the package's profiles let the runner's sandbox run
+        env:
+          ASSETS: ${{ runner.temp }}/sandbox-tools/assets
+        run: |
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          sudo apt-get update -q
+          sudo apt-get install -y -q "$ASSETS/$(node scripts/sandbox-tools-manifest.ts get deb.file)"
+          sudo aa-status | grep -E 'bwrap|pasta' || true
+          node -e 'import("./runner/access.ts").then(({ probeBubblewrap }) => { const probe = probeBubblewrap("/usr/bin/bwrap"); console.log(JSON.stringify(probe)); process.exit(probe.ok && probe.network.ok ? 0 : 1); })'
+          node -e 'import("./runner/access.ts").then(({ probeBwrapRun }) => { const run = probeBwrapRun(process.argv[1]); console.log(JSON.stringify(run)); process.exit(run.ok ? 1 : 0); })' "$ASSETS/bwrap-x86_64"
+          sudo apt-get remove -y -q pi-term-sandbox
+          ! ls /etc/apparmor.d/pi-term-sandbox-* 2>/dev/null
+      - name: With the restriction off, pi-term's x86_64 bwrap and pasta run the runner's sandbox
+        env:
+          ASSETS: ${{ runner.temp }}/sandbox-tools/assets
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          node -e '
+            import("./runner/access.ts").then(({ probeSandbox }) => {
+              const bundled = (tool) => ({ path: `${process.env.ASSETS}/${tool}-x86_64` });
+              const probe = probeSandbox({ sources: { choice: "bundled", bundled } });
+              console.log(JSON.stringify(probe));
+              process.exit(probe.ok && probe.tool.origin === "bundled" && probe.network.ok && probe.pastaTool?.origin === "bundled" ? 0 : 1);
+            })'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-tools
+          path: ${{ runner.temp }}/sandbox-tools/assets/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/sandbox-tools-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandbox-tools
+          path: assets
+      # Never replaces a file already attached: a pinned version's bytes don't change.
+      - name: Attach them to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd assets && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/*
+          else
+            gh release create "$TAG" --verify-tag --title "Sandbox tools ${TAG#sandbox-tools-}" \
+              --notes "Static bwrap and pasta for pi-term's Linux runner, and the pi-term-sandbox .deb. Pinned and checked by runner/sandbox-tools.json; built by scripts/build-sandbox-tools.sh and scripts/build-deb.sh." \
+              assets/*
+          fi
