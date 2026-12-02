@@ -286,7 +286,7 @@ export function screenshotExtension() {
 			"Take a screenshot of a web page (HTML) as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, any http(s) page, or a local .html page under file:///tmp/…, ~/workspace or ~/cloud. Never an image file: for a png, jpg, gif, webp or svg file use view_image, which draws an svg for you, and show the user such a file by embedding it; a screenshot of it adds nothing. Only what's in the viewport, after the page loads and settles for 1.5 s, unless full_page asks for the whole page; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too. A screenshot is shown to you, not to the user: to show them one, give save_to and embed the kept file in your reply. On a Mac it needs the headless browser the runner's install offers; if it says screenshots aren't set up, tell the user rather than working around it.",
 		parameters: Parameters,
 		async execute(args, api, context) {
-			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			if (api.env === undefined) return out("No machine is available to take the screenshot on.", true);
 			if (!isAllowedPageUrl(args.url)) {
 				// A file:// URL has no ~: say how to spell the page's path in full, with this machine's home.
@@ -384,7 +384,7 @@ export function screenshotExtension() {
 						: page.pane
 							? `${args.url} at ${width}×${height}: the page itself doesn't scroll, so this is its viewport only. A pane inside it scrolls, and what is below the fold of that pane is not shown:`
 							: `The whole page ${args.url} at ${width} px wide, ${page.height} px tall, top to bottom in ${page.parts} part${page.parts === 1 ? "" : "s"} of up to ${FULL_PAGE_PART} px${page.cut ? " (it is longer: cut after the last part)" : ""}${left > 0 ? `; the last ${left} ${left === 1 ? "is" : "are"} left out here, being over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB together` : ""}:`;
-				return { content: [{ type: "text" as const, text: `${head}${keptText()}` }, ...images] };
+				return { output: [{ type: "text" as const, text: `${head}${keptText()}` }, ...images] };
 			} finally {
 				await removeScratch(api.env, dir);
 			}
@@ -398,7 +398,7 @@ export function screenshotExtension() {
 		// The image is usually what a command in the same reply makes: its round runs in call order, so it exists by then.
 		executionMode: "sequential",
 		async execute(args, api, context) {
-			const out = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+			const out = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
 			if (api.env === undefined) return out("No machine is available to read the image on.");
 			const extension = args.path.slice(args.path.lastIndexOf(".") + 1).toLowerCase();
 			if (!IMAGE_EXTENSIONS.has(extension) && extension !== "svg") return out("only .png, .jpg, .jpeg, .gif, .webp or .svg files");
@@ -427,7 +427,7 @@ export function screenshotExtension() {
 					if (read.value.byteLength > MAX_SCREENSHOT_BYTES) return out(svgNotShown(path, `the drawing is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB`));
 					const mimeType = imageType(read.value);
 					if (mimeType === undefined) return out(svgNotShown(path, "the drawing came out empty"));
-					return { content: [{ type: "text" as const, text: `${path} (an SVG, drawn on white at up to ${SVG_SIZE} px):` }, { type: "image" as const, data: base64(read.value), mimeType }] };
+					return { output: [{ type: "text" as const, text: `${path} (an SVG, drawn on white at up to ${SVG_SIZE} px):` }, { type: "image" as const, data: base64(read.value), mimeType }] };
 				} finally {
 					await removeScratch(api.env, dir);
 				}
@@ -438,7 +438,7 @@ export function screenshotExtension() {
 			// The type the bytes say, not the name: a provider refuses an image labelled wrongly, and the refusal would stay in the chat.
 			const mimeType = imageType(read.value);
 			if (mimeType === undefined) return out(`${path} is not a png, jpg, gif or webp image.`);
-			return { content: [{ type: "text" as const, text: `${path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
+			return { output: [{ type: "text" as const, text: `${path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
 		},
 	});
 	return defineExtension({ name: "screenshot", tools: [screenshot, viewImage] });

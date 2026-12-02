@@ -975,7 +975,7 @@ export class PluginHost {
 				// A read can run again after an interruption; a write may already have been sent.
 				replay: tool.effect === "read" ? "safe" : "unsafe",
 				execute: async (args, api, context): Promise<ToolExecutionResult> => {
-					const error = (text: string): ToolExecutionResult => ({ content: [{ type: "text", text }], isError: true });
+					const error = (text: string): ToolExecutionResult => ({ output: [{ type: "text", text }], isError: true });
 					// Removed since the chat was given it (a turn under way, a late approval): nothing of it runs.
 					if (!this.added(plugin.id)) return error(`${tool.name} can't run: ${plugin.displayName} isn't added: the user adds it in Settings → Connectors.`);
 					const setting = this.setting(tool.name);
@@ -1054,7 +1054,7 @@ export class PluginHost {
 					const text = withSent(tool.effect === "read" ? this.withReadHandoff(plugin, tool, args, framed(plugin, output)) : framed(plugin, output));
 					// What a report citing them shows as chips (src/agents/reports.ts): each item's link, title and a figure, no text.
 					const sources = this.readSources(plugin, items);
-					return { content: [{ type: "text", text }], details: { items: items.length, ...(sources.length === 0 ? {} : { sources }) }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
+					return { output: [{ type: "text", text }], details: { items: items.length, ...(sources.length === 0 ? {} : { sources }) }, ...(cost > 0 ? { usage: usageOf(cost) } : {}) };
 				},
 			}),
 		);

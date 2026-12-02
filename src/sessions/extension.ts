@@ -63,7 +63,7 @@ const Parameters = Type.Object({
 	message: Type.Optional(Type.String({ maxLength: 60_000, description: "continue: what to tell it, in full" })),
 });
 
-const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError ? { isError } : {}) });
+const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError } : {}) });
 
 const MAIN_PREFIX = "(Passed on by Main from the user's chat.)";
 

@@ -314,7 +314,7 @@ export function claudeCodeExtension(mac: () => Promise<MacAccess | undefined>) {
 			"Delegate a coding task to Claude Code on the user's Mac, using their Claude subscription: fixing a bug, implementing a change, refactoring, reviewing code or a diff, investigating a codebase. It works on its own with its own tools (minutes, not seconds) and returns its final report, a session id to continue it, and the files it changed. Only while the Mac is online; it never runs elsewhere, and sees the Mac's files and checkouts, never the cloud machine's (push work from there first). It can't push, deploy, publish or send requests that change something (those are refused and listed in its report): do those steps yourself afterwards, where the user's approvals apply. Check its work (git diff, tests) before telling the user it's done. Use it when the user asks for Claude Code, or for substantial coding work in a repo on the Mac.",
 		parameters: Parameters,
 		async execute(args, api, context) {
-			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			const access = await mac();
 			if (access === undefined) return out("The Mac is offline (asleep or disconnected). claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way.", true);
 			const folder = grantedFolder(access.hello, args.folder);

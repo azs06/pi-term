@@ -516,7 +516,7 @@ function machineExtension(
 		replay: "safe",
 		async execute(args, api, context) {
 			const { text, isError } = await stayOnCloud(api.conversationId, args.stay, args.force === true, String(api.taskId), context);
-			return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+			return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 		},
 	});
 	const machineTool =
@@ -529,7 +529,7 @@ function machineExtension(
 					replay: "safe",
 					async execute(args, api, context) {
 						const { text, isError } = await cloudMachine(api.conversationId, args.action, String(api.taskId), context);
-						return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+						return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 					},
 				});
 	return defineExtension({

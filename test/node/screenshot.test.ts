@@ -39,30 +39,30 @@ describe("the screenshot tool", () => {
 	it("returns the picture, and cleans up its folder", async () => {
 		const { env, commands } = machine(0);
 		const result = await run({ url: "http://localhost:5173/", width: 390, height: 844 }, env);
-		expect(result.content[0].text).toBe("Screenshot of http://localhost:5173/ at 390×844:");
-		expect(result.content[1]).toEqual({ type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") });
+		expect(result.output[0].text).toBe("Screenshot of http://localhost:5173/ at 390×844:");
+		expect(result.output[1]).toEqual({ type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") });
 		const dir = commands[0].match(/mkdir -p '(\/tmp\/pi-term-screenshot-[0-9a-f-]+)'/)?.[1];
 		expect(dir).toBeDefined();
 		expect(commands[1]).toBe(`rm -rf '${dir}'`);
 	});
 
 	it("says why it failed, and refuses what it can't do", async () => {
-		expect((await run({ url: "http://localhost/" })).content[0].text).toContain("No machine");
-		expect((await run({ url: "file:///etc/passwd" }, machine(0).env)).content[0].text).toContain("only http(s) URLs");
+		expect((await run({ url: "http://localhost/" })).output[0].text).toContain("No machine");
+		expect((await run({ url: "file:///etc/passwd" }, machine(0).env)).output[0].text).toContain("only http(s) URLs");
 		// A file:// URL can't say ~: the refusal spells this machine's home out.
-		expect((await run({ url: "file://~/workspace/site/index.html" }, machine(0).env)).content[0].text).toContain("with the path in full (file:///Users/me/workspace/…)");
+		expect((await run({ url: "file://~/workspace/site/index.html" }, machine(0).env)).output[0].text).toContain("with the path in full (file:///Users/me/workspace/…)");
 		const refused = machine(5, "could not open http://localhost:5999/: net::ERR_CONNECTION_REFUSED");
 		const failed = await run({ url: "http://localhost:5999/" }, refused.env);
 		expect(failed.isError).toBe(true);
-		expect(failed.content[0].text).toContain("ERR_CONNECTION_REFUSED");
+		expect(failed.output[0].text).toContain("ERR_CONNECTION_REFUSED");
 		expect(refused.commands[1]).toMatch(/^rm -rf /);
 		// Blocked by the machine's sandbox: said plainly that it can't work there, with the browser's own words after it.
 		const blocked = await run({ url: "http://localhost/" }, machine(5, "the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)").env);
-		expect(blocked.content[0].text).toMatch(/^Screenshots can't be taken on this machine: .*Retrying won't help/);
-		expect(blocked.content[0].text).toContain("Could not take the screenshot (exit 5): the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)");
-		expect(failed.content[0].text).not.toContain("can't be taken");
+		expect(blocked.output[0].text).toMatch(/^Screenshots can't be taken on this machine: .*Retrying won't help/);
+		expect(blocked.output[0].text).toContain("Could not take the screenshot (exit 5): the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)");
+		expect(failed.output[0].text).not.toContain("can't be taken");
 		const huge = await run({ url: "http://localhost/" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env);
-		expect(huge.content[0].text).toContain("smaller viewport");
+		expect(huge.output[0].text).toContain("smaller viewport");
 	});
 
 	it("opens local files only under the folders the machine allows", () => {
@@ -94,7 +94,7 @@ describe("the screenshot tool", () => {
 		const blocked = machine(NOT_SET_UP_ON_MAC, "the browser quit as it started (SIGABRT): dyld: Library not loaded (blocked by sandbox)");
 		const result = await run({ url: "http://localhost:5173/" }, blocked.env);
 		expect(result.isError).toBe(true);
-		const text: string = result.content[0].text;
+		const text: string = result.output[0].text;
 		expect(text).toBe(notSetUpOnMac("the browser quit as it started (SIGABRT): dyld: Library not loaded (blocked by sandbox)"));
 		expect(text).toMatch(/^Screenshots aren't set up on this Mac/);
 		expect(text).toContain("`./runner/install.sh --browser`");
@@ -244,14 +244,14 @@ describe("the screenshot tool's whole page and kept file", () => {
 		expect(commands[0]).toBe(screenshotCommand("http://localhost:5173/", 1280, 800, dir!, true));
 		expect(commands[0].trimEnd().endsWith(`'${dir}' '' full`)).toBe(true);
 		expect(read).toEqual([`${dir}/parts.json`, `${dir}/shot-1.png`, `${dir}/shot-2.png`, `${dir}/shot-3.png`]);
-		expect(result.content[0].text).toBe(`The whole page http://localhost:5173/ at 1280 px wide, 3500 px tall, top to bottom in 3 parts of up to ${FULL_PAGE_PART} px:`);
-		expect(result.content.slice(1).map((part: { type: string }) => part.type)).toEqual(["image", "image", "image"]);
+		expect(result.output[0].text).toBe(`The whole page http://localhost:5173/ at 1280 px wide, 3500 px tall, top to bottom in 3 parts of up to ${FULL_PAGE_PART} px:`);
+		expect(result.output.slice(1).map((part: { type: string }) => part.type)).toEqual(["image", "image", "image"]);
 		// Longer than the parts allow: said so.
 		const long = await run({ url: "http://localhost/", full_page: true }, shotMachine({ page: { parts: FULL_PAGE_PARTS, height: 20000, cut: true, pane: false } }).env);
-		expect(long.content[0].text).toContain("(it is longer: cut after the last part)");
+		expect(long.output[0].text).toContain("(it is longer: cut after the last part)");
 		// A page that doesn't scroll, with a pane that does: said as what it is, not as the whole page.
 		const pane = await run({ url: "http://localhost/", full_page: true }, shotMachine({ page: { parts: 1, height: 800, cut: false, pane: true } }).env);
-		expect(pane.content[0].text).toBe("http://localhost/ at 1280×800: the page itself doesn't scroll, so this is its viewport only. A pane inside it scrolls, and what is below the fold of that pane is not shown:");
+		expect(pane.output[0].text).toBe("http://localhost/ at 1280×800: the page itself doesn't scroll, so this is its viewport only. A pane inside it scrolls, and what is below the fold of that pane is not shown:");
 		// No manifest, or one that isn't the script's: an error, not a guess.
 		expect((await run({ url: "http://localhost/", full_page: true }, shotMachine().env)).isError).toBe(true);
 		for (const bad of [{ parts: 0, height: 10 }, { parts: FULL_PAGE_PARTS + 1, height: 10 }, { parts: "3", height: 10 }, { parts: 2 }]) expect(fullPageOf(new TextEncoder().encode(JSON.stringify(bad)))).toBeUndefined();
@@ -259,8 +259,8 @@ describe("the screenshot tool's whole page and kept file", () => {
 		// Parts too big together to show: as many as fit, how many were left out, and those not read at all.
 		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1) });
 		const shown = await run({ url: "http://localhost/", full_page: true }, big.env);
-		expect(shown.content.slice(1)).toHaveLength(1);
-		expect(shown.content[0].text).toContain("the last 2 are left out here, being over 5 MB together");
+		expect(shown.output.slice(1)).toHaveLength(1);
+		expect(shown.output[0].text).toContain("the last 2 are left out here, being over 5 MB together");
 		expect(big.read.filter((path) => path.endsWith(".png"))).toHaveLength(2);
 		// The viewport alone, as before: the same command as ever, and no manifest asked for.
 		const plain = shotMachine();
@@ -275,14 +275,14 @@ describe("the screenshot tool's whole page and kept file", () => {
 		// No command copies it: the folder is made, and the file is written as any file the agent writes.
 		expect(commands.slice(1, -1)).toEqual(["mkdir -p '/Users/me/cloud/shots'"]);
 		expect(written).toEqual(["/Users/me/cloud/shots/home page.png"]);
-		expect(result.content[0].text).toBe("Screenshot of http://localhost:5173/ at 1280×800:\nKept at /Users/me/cloud/shots/home page.png: embed it in your reply to show the user (![screenshot](</Users/me/cloud/shots/home page.png>)).");
+		expect(result.output[0].text).toBe("Screenshot of http://localhost:5173/ at 1280×800:\nKept at /Users/me/cloud/shots/home page.png: embed it in your reply to show the user (![screenshot](</Users/me/cloud/shots/home page.png>)).");
 		expect(commands.at(-1)).toMatch(/^rm -rf '\/tmp\/pi-term-screenshot-/);
 		// A whole page: a file for each part, numbered; one already there is replaced, and said to be.
 		expect(savedPaths("/tmp/page.png", 3)).toEqual(["/tmp/page-1.png", "/tmp/page-2.png", "/tmp/page-3.png"]);
 		const whole = shotMachine({ page: { parts: 2, height: 2000, cut: false, pane: false }, existing: { "/tmp/page-2.png": "file" } });
 		const parts = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/page.png" }, whole.env);
 		expect(whole.written).toEqual(["/tmp/page-1.png", "/tmp/page-2.png"]);
-		expect(parts.content[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png (replacing what was at /tmp/page-2.png): embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
+		expect(parts.output[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png (replacing what was at /tmp/page-2.png): embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
 		// Parts too big to show are still kept.
 		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1) });
 		await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/big.png" }, big.env);
@@ -294,20 +294,20 @@ describe("the screenshot tool's whole page and kept file", () => {
 		const partial = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, writeFails: (path) => (path.endsWith("-2.png") ? "no space left" : undefined) });
 		const result = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/page.png" }, partial.env);
 		expect(partial.written).toEqual(["/tmp/page-1.png"]);
-		const text: string = result.content[0].text;
+		const text: string = result.output[0].text;
 		expect(text).toContain("Kept at /tmp/page-1.png: embed it in your reply to show the user (![part 1](/tmp/page-1.png)).");
 		expect(text).toContain("The rest was not kept: /tmp/page-2.png: no space left. Don't embed what wasn't kept.");
 		expect(text).not.toContain("page-3.png");
 		// The pictures are still shown to the agent.
-		expect(result.content.slice(1)).toHaveLength(3);
+		expect(result.output.slice(1)).toHaveLength(3);
 		// A folder where the file would go: not written into, and said.
 		const folder = shotMachine({ existing: { "/tmp/home.png": "directory" } });
 		const refused = await run({ url: "http://localhost/", save_to: "/tmp/home.png" }, folder.env);
 		expect(folder.written).toEqual([]);
-		expect(refused.content[0].text).toContain("Not kept: /tmp/home.png is not a file (a folder is there). Don't embed what wasn't kept.");
+		expect(refused.output[0].text).toContain("Not kept: /tmp/home.png is not a file (a folder is there). Don't embed what wasn't kept.");
 		// Its folder can't be made: nothing is written.
 		const noFolder = shotMachine({ mkdirFails: true });
-		expect((await run({ url: "http://localhost/", save_to: "/tmp/a/b.png" }, noFolder.env)).content[0].text).toContain("Not kept: /tmp/a could not be made; is it a folder you may write?");
+		expect((await run({ url: "http://localhost/", save_to: "/tmp/a/b.png" }, noFolder.env)).output[0].text).toContain("Not kept: /tmp/a could not be made; is it a folder you may write?");
 		expect(noFolder.written).toEqual([]);
 	});
 
@@ -316,7 +316,7 @@ describe("the screenshot tool's whole page and kept file", () => {
 			const { env, commands } = shotMachine();
 			const result = await run({ url: "http://localhost/", save_to }, env);
 			expect(result.isError).toBe(true);
-			expect(result.content[0].text).toContain("save_to must be a .png path under /tmp, ~/workspace or ~/cloud");
+			expect(result.output[0].text).toContain("save_to must be a .png path under /tmp, ~/workspace or ~/cloud");
 			expect(commands).toEqual([]);
 		}
 	});
@@ -327,11 +327,11 @@ describe("the view_image tool", () => {
 
 	it("shows an image from an allowed folder", async () => {
 		const result = await view({ path: "/tmp/shots/a.PNG" }, machine(0).env);
-		expect(result.content[1]).toEqual({ type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") });
+		expect(result.output[1]).toEqual({ type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") });
 		// The bytes name the type, whatever the file is called.
-		expect((await view({ path: "/Users/me/workspace/c.jpg" }, machine(0).env)).content[1].mimeType).toBe("image/png");
+		expect((await view({ path: "/Users/me/workspace/c.jpg" }, machine(0).env)).output[1].mimeType).toBe("image/png");
 		const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
-		expect((await view({ path: "/tmp/c.png" }, machine(0, "", jpeg).env)).content[1].mimeType).toBe("image/jpeg");
+		expect((await view({ path: "/tmp/c.png" }, machine(0, "", jpeg).env)).output[1].mimeType).toBe("image/jpeg");
 		expect(imageType(new Uint8Array([...Buffer.from("RIFF"), 1, 2, 3, 4, ...Buffer.from("WEBPVP8 ")]))).toBe("image/webp");
 		expect(imageType(Buffer.from("GIF89a"))).toBe("image/gif");
 	});
@@ -342,11 +342,11 @@ describe("the view_image tool", () => {
 
 	it("takes ~ and relative paths as the machine resolves them, and checks what they resolve to", async () => {
 		const home = machine(0);
-		expect((await view({ path: "~/workspace/chart.png" }, home.env)).content[0].text).toBe("/Users/me/workspace/chart.png:");
-		expect((await view({ path: "sales/chart.png" }, home.env)).content[0].text).toBe("/Users/me/workspace/sales/chart.png:");
+		expect((await view({ path: "~/workspace/chart.png" }, home.env)).output[0].text).toBe("/Users/me/workspace/chart.png:");
+		expect((await view({ path: "sales/chart.png" }, home.env)).output[0].text).toBe("/Users/me/workspace/sales/chart.png:");
 		expect(home.read).toEqual(["/Users/me/workspace/chart.png", "/Users/me/workspace/sales/chart.png"]);
 		const out = machine(0);
-		expect((await view({ path: "~/.ssh/key.png" }, out.env)).content[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/me/.ssh/key.png is not");
+		expect((await view({ path: "~/.ssh/key.png" }, out.env)).output[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/me/.ssh/key.png is not");
 		expect((await view({ path: "/tmp/../etc/x.png" }, out.env)).isError).toBe(true);
 		expect(out.read).toEqual([]);
 	});
@@ -354,12 +354,12 @@ describe("the view_image tool", () => {
 	it("refuses other paths, other file types, big files and a missing machine", async () => {
 		expect(isAllowedImagePath("/tmp/../etc/x.png")).toBe(false);
 		expect((await view({ path: "/etc/x.png" }, machine(0).env)).isError).toBe(true);
-		expect((await view({ path: "/tmp/notes.txt" }, machine(0).env)).content[0].text).toBe("only .png, .jpg, .jpeg, .gif, .webp or .svg files");
-		expect((await view({ path: "/tmp/x.constructor" }, machine(0).env)).content[0].text).toContain("only .png");
-		expect((await view({ path: "/tmp/fake.png" }, machine(0, "", new TextEncoder().encode("not an image")).env)).content[0].text).toContain("is not a png");
+		expect((await view({ path: "/tmp/notes.txt" }, machine(0).env)).output[0].text).toBe("only .png, .jpg, .jpeg, .gif, .webp or .svg files");
+		expect((await view({ path: "/tmp/x.constructor" }, machine(0).env)).output[0].text).toContain("only .png");
+		expect((await view({ path: "/tmp/fake.png" }, machine(0, "", new TextEncoder().encode("not an image")).env)).output[0].text).toContain("is not a png");
 		expect(isAllowedImagePath("/tmp/a\\..\\b.png")).toBe(false);
-		expect((await view({ path: "/tmp/big.png" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env)).content[0].text).toContain("over 5 MB");
-		expect((await view({ path: "/tmp/a.png" })).content[0].text).toContain("No machine");
+		expect((await view({ path: "/tmp/big.png" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env)).output[0].text).toContain("over 5 MB");
+		expect((await view({ path: "/tmp/a.png" })).output[0].text).toContain("No machine");
 	});
 
 	const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
@@ -399,8 +399,8 @@ describe("the view_image tool", () => {
 		const { env, commands, contexts, read, written } = svgEnv();
 		const result = await view({ path: "~/workspace/bicycle.svg" }, env);
 		expect(result.isError).toBeUndefined();
-		expect(result.content[0].text).toBe(`/Users/me/workspace/bicycle.svg (an SVG, drawn on white at up to ${SVG_SIZE} px):`);
-		expect(result.content[1]).toEqual({ type: "image", mimeType: "image/jpeg", data: Buffer.from(JPEG).toString("base64") });
+		expect(result.output[0].text).toBe(`/Users/me/workspace/bicycle.svg (an SVG, drawn on white at up to ${SVG_SIZE} px):`);
+		expect(result.output[1]).toEqual({ type: "image", mimeType: "image/jpeg", data: Buffer.from(JPEG).toString("base64") });
 		const dir = commands[0].match(/^mkdir -p '(\/tmp\/pi-term-view-[0-9a-f-]+)'$/)?.[1];
 		expect(dir).toBeDefined();
 		// The file is read through the machine's file access (which follows a link to what it names, and checks that),
@@ -418,21 +418,21 @@ describe("the view_image tool", () => {
 		const broken = svgEnv({ exitCode: 13, output: said });
 		const result = await view({ path: "/Users/me/workspace/bicycle.svg" }, broken.env);
 		expect(result.isError).toBe(true);
-		const text: string = result.content[0].text;
+		const text: string = result.output[0].text;
 		expect(text).toBe(svgNotShown("/Users/me/workspace/bicycle.svg", said));
 		for (const told of ["Don't try screenshot", "fix the file", "reading its source", "![bicycle](/Users/me/workspace/bicycle.svg)"]) expect(text).toContain(told);
 		expect(broken.read).toEqual(["/Users/me/workspace/bicycle.svg"]);
 		expect(broken.commands.at(-1)).toMatch(/^rm -rf /);
 		// A drawing that came out as something other than a picture is no picture either, nor one too big to send.
-		expect((await view({ path: "/tmp/a.svg" }, svgEnv({ image: new TextEncoder().encode("<svg") }).env)).content[0].text).toBe(svgNotShown("/tmp/a.svg", "the drawing came out empty"));
-		expect((await view({ path: "/tmp/a.svg" }, svgEnv({ image: new Uint8Array(MAX_SCREENSHOT_BYTES + 1) }).env)).content[0].text).toBe(svgNotShown("/tmp/a.svg", "the drawing is over 5 MB"));
-		expect((await view({ path: "/tmp/a.svg" }, svgEnv({ writeFails: "no space left" }).env)).content[0].text).toBe(svgNotShown("/tmp/a.svg", "no space left"));
+		expect((await view({ path: "/tmp/a.svg" }, svgEnv({ image: new TextEncoder().encode("<svg") }).env)).output[0].text).toBe(svgNotShown("/tmp/a.svg", "the drawing came out empty"));
+		expect((await view({ path: "/tmp/a.svg" }, svgEnv({ image: new Uint8Array(MAX_SCREENSHOT_BYTES + 1) }).env)).output[0].text).toBe(svgNotShown("/tmp/a.svg", "the drawing is over 5 MB"));
+		expect((await view({ path: "/tmp/a.svg" }, svgEnv({ writeFails: "no space left" }).env)).output[0].text).toBe(svgNotShown("/tmp/a.svg", "no space left"));
 		// A file it can't read is said as such, in the reader's words, and nothing runs; one too big isn't drawn.
 		const missing = svgEnv({ source: "/tmp/gone.svg: no such file" });
-		expect((await view({ path: "/tmp/gone.svg" }, missing.env)).content[0].text).toBe("Could not read /tmp/gone.svg: /tmp/gone.svg: no such file");
+		expect((await view({ path: "/tmp/gone.svg" }, missing.env)).output[0].text).toBe("Could not read /tmp/gone.svg: /tmp/gone.svg: no such file");
 		expect(missing.commands).toEqual([]);
 		const big = svgEnv({ source: new Uint8Array(MAX_SCREENSHOT_BYTES + 1) });
-		expect((await view({ path: "/tmp/big.svg" }, big.env)).content[0].text).toBe("/tmp/big.svg is over 5 MB.");
+		expect((await view({ path: "/tmp/big.svg" }, big.env)).output[0].text).toBe("/tmp/big.svg is over 5 MB.");
 		expect(big.commands).toEqual([]);
 	});
 
@@ -446,7 +446,7 @@ describe("the view_image tool", () => {
 
 	it("checks an SVG's path before running anything", async () => {
 		const out = svgEnv();
-		expect((await view({ path: "~/.ssh/x.svg" }, out.env)).content[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/me/.ssh/x.svg is not");
+		expect((await view({ path: "~/.ssh/x.svg" }, out.env)).output[0].text).toBe("only images under /tmp, ~/workspace or ~/cloud; /Users/me/.ssh/x.svg is not");
 		expect(out.commands).toEqual([]);
 		expect(out.read).toEqual([]);
 	});

@@ -78,7 +78,7 @@ const REACT_PROMPT = `You can react to the user's message with an emoji (the rea
 /** The agent's `react` tool, in the main chat only. */
 export function reactionsExtension(deps: { root: () => Conversation; memory: () => Memory }) {
 	const isRoot = (conversationId: ConversationId) => conversationId === deps.root().id;
-	const fail = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+	const fail = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
 
 	const react = defineTool({
 		name: "react",
@@ -101,7 +101,7 @@ export function reactionsExtension(deps: { root: () => Conversation; memory: () 
 			}
 			if (entry === undefined) return fail("There is no message of the user's to react to.");
 			const details: AgentReaction = { entry, emoji: args.emoji, on: args.remove !== true };
-			return { content: [{ type: "text", text: args.remove ? `Took back ${args.emoji}.` : `Reacted ${args.emoji}.` }], details };
+			return { output: [{ type: "text", text: args.remove ? `Took back ${args.emoji}.` : `Reacted ${args.emoji}.` }], details };
 		},
 	});
 
@@ -119,7 +119,7 @@ const THREAD_REACT_PROMPT = `You can react to the user's message with an emoji (
  * (which only the main chat has). The user's reactions there carry their own line for the model (`userReaction`).
  */
 export function threadReactionsExtension(deps: { conversation: (id: ConversationId, context: Context) => Promise<Conversation | undefined> }) {
-	const fail = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+	const fail = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
 	const react = defineTool({
 		name: "react",
 		description: "React to the user's latest message with an emoji (shown on their message), or take your reaction back.",
@@ -134,7 +134,7 @@ export function threadReactionsExtension(deps: { conversation: (id: Conversation
 			const entry = conversation && ((await conversation.context(context)).entries.findLast((e) => e.kind === "pi.user")?.id as unknown as number | undefined);
 			if (entry === undefined) return fail("There is no message of the user's to react to.");
 			const details: AgentReaction = { entry, emoji: args.emoji, on: args.remove !== true };
-			return { content: [{ type: "text", text: args.remove ? `Took back ${args.emoji}.` : `Reacted ${args.emoji}.` }], details };
+			return { output: [{ type: "text", text: args.remove ? `Took back ${args.emoji}.` : `Reacted ${args.emoji}.` }], details };
 		},
 	});
 	return defineExtension({ name: "thread-reactions", tools: [react], sections: [section("reactions", () => THREAD_REACT_PROMPT)] });

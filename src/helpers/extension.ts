@@ -45,7 +45,7 @@ export type HelperDeps = {
 };
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 /** A conversation's spend, summed over its models and tools, as one Usage. */

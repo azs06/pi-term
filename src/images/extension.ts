@@ -194,7 +194,7 @@ export function imagesExtension(makers: readonly ImageMaker[], bucket: R2Bucket,
 			`Draw a picture from a text prompt and save it to the user's files (it works whether or not a machine is awake). It returns a Markdown image to put in your reply, which shows the picture in the chat. Write a full, specific prompt; put words that must appear in the image in quotes. Models, tried in this order unless you name one; if one fails the next is tried:\n${list}`,
 		parameters: Parameters,
 		async execute(args, _api, context) {
-			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			const chosen = args.model === undefined ? makers : makers.filter((maker) => maker.id === args.model);
 			if (chosen.length === 0) return out(`There is no image model "${args.model}". Choose one of: ${makers.map((m) => m.id).join(", ")}.`, true);
 			const aspect = args.aspect ?? "square";
@@ -231,7 +231,7 @@ export function imagesExtension(makers: readonly ImageMaker[], bucket: R2Bucket,
 				const unseen = args.look && !shown ? "\n(It is too large to show you here; it was saved.)" : "";
 				const text = `Drew it with ${maker.id}. Put this in your reply to show it:\n![${alt}](${url})${tried}${unseen}`;
 				return {
-					content: [{ type: "text" as const, text }, ...(shown ? [{ type: "image" as const, data, mimeType: image.mimeType }] : [])],
+					output: [{ type: "text" as const, text }, ...(shown ? [{ type: "image" as const, data, mimeType: image.mimeType }] : [])],
 					details: { url, model: maker.id, size: image.bytes.byteLength },
 				};
 			}

@@ -234,7 +234,7 @@ describe("a run a watch woke", () => {
 			const post = host.extensions()[0]!.tools!.find((tool) => tool.name === "fake_post")!;
 			const refused = await post.execute({ text: "hi" } as never, { conversationId: 5 } as never, BACKGROUND_CONTEXT);
 			expect(refused.isError).toBe(true);
-			expect(JSON.stringify(refused.content)).toMatch(/started by a scheduled check that a watch woke/);
+			expect(JSON.stringify(refused.output)).toMatch(/started by a scheduled check that a watch woke/);
 			expect((await post.execute({ text: "hi" } as never, { conversationId: 6 } as never, BACKGROUND_CONTEXT)).isError).toBeFalsy();
 			expect(sent).toEqual([`${API}/v1/posts`]);
 

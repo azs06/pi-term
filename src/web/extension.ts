@@ -58,12 +58,12 @@ export function webExtension(web: WebAccess) {
 		replay: "safe",
 		async execute(args, _api, context) {
 			if (web.search === undefined) {
-				return { content: [{ type: "text", text: "Web search is not configured on this deployment." }], isError: true };
+				return { output: [{ type: "text", text: "Web search is not configured on this deployment." }], isError: true };
 			}
 			const results = await web.search(args.query, args.limit ?? 5, context.abortSignal);
-			if (results.length === 0) return { content: [{ type: "text", text: `No results for "${args.query}".` }] };
+			if (results.length === 0) return { output: [{ type: "text", text: `No results for "${args.query}".` }] };
 			const lines = results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.description}`);
-			return { content: [{ type: "text", text: framed(`search: ${args.query}`, lines.join("\n")) }] };
+			return { output: [{ type: "text", text: framed(`search: ${args.query}`, lines.join("\n")) }] };
 		},
 	});
 
@@ -74,14 +74,14 @@ export function webExtension(web: WebAccess) {
 		replay: "safe",
 		async execute(args, _api, context) {
 			const url = httpUrl(args.url);
-			if (url === undefined) return { content: [{ type: "text", text: `Not an http(s) URL: ${args.url}` }], isError: true };
+			if (url === undefined) return { output: [{ type: "text", text: `Not an http(s) URL: ${args.url}` }], isError: true };
 			const { markdown, via, cut } = await web.fetchPage(url.href, context.abortSignal);
 			const offset = args.offset ?? 0;
 			const part = markdown.slice(offset, offset + PAGE_CHARS);
 			const rest = markdown.length - (offset + part.length);
 			const more = rest > 0 ? `\n\n[${rest} more characters: call web_fetch with offset ${offset + part.length}]` : "";
 			const end = cut && rest <= 0 ? `\n\n[The page is larger than ${PAGE_BYTES / 1024 / 1024} MB; only its start was read.]` : "";
-			return { content: [{ type: "text", text: `${framed(url.href, part)}${more}${end}` }], details: { via, chars: markdown.length, cut: cut ?? false } };
+			return { output: [{ type: "text", text: `${framed(url.href, part)}${more}${end}` }], details: { via, chars: markdown.length, cut: cut ?? false } };
 		},
 	});
 

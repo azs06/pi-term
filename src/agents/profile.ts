@@ -77,7 +77,7 @@ export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = f
 	].join("\n");
 }
 
-const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 
 export type AgentProfileDeps = {
 	readonly harness: () => Harness;
