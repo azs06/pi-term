@@ -480,11 +480,20 @@ describe("the user's move while a run is on the cloud machine", () => {
 		const stub = await asleepWithCloud("ui-move-kept-over-start");
 		const out = await inside(stub, async (instance, state) => {
 			const kv = state.storage.kv;
-			// The agent's own call, or the user's landing as the start comes up: use_machine's move, with no card to ask.
-			const moved = await startOnCloud(instance, state, async (): Promise<{ text: string; isError?: boolean }> => instance.useMachine(1, "box", false, "t1", undefined, true));
+			const moved = await startOnCloud(instance, state, async () => {
+				// Still starting: the agent's own use_machine is refused by the rule that gives the user's move its 409.
+				const starting: { text: string; isError?: boolean } = await instance.useMachine(1, "box", false, "t0", undefined);
+				const untouched = kv.get("machine-pref");
+				// The machine's hello lands before choose() writes its fallback: the user's move then is a plain one, and stands.
+				kv.put("cloud-up-at", Date.now());
+				const late: { text: string; isError?: boolean } = await instance.useMachine(1, "box", false, "t1", undefined, true);
+				return { starting, untouched, late };
+			});
 			return { moved, pref: kv.get("machine-pref"), move: kv.get("machine-move:1") };
 		});
-		expect(out.moved.isError).toBeUndefined();
+		expect(out.moved.starting).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, about a minute)") });
+		expect(out.moved.untouched).toBeUndefined();
+		expect(out.moved.late.isError).toBeUndefined();
 		expect(out.pref).toMatchObject({ kind: "pin", machine: "box" });
 		// The next run's first tool result says the chat moved, and why.
 		expect(out.move).toEqual({ to: "box", why: "the user moved it there in the app" });
