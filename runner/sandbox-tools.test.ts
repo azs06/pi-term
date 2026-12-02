@@ -427,7 +427,8 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 			// This user's 0555 copy in a 0555 folder: the user can chmod both back. Never taken, whatever the grants
 			// (here none: the one that let commands write it was removed, and what they wrote is still there).
 			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [])).toBe(fallback);
-			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", ["/"])).toBe(fallback);
+			// Nor anything at all under a read-write grant of /: every place is in a folder commands may write.
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", ["/"])).toBeUndefined();
 			// Where the owner is trusted, a copy its group could write is not, nor one under a folder its group could write.
 			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [], owners)).toBe(join(cargo, "bwrap"));
 			chmodSync(join(cargo, "bwrap"), 0o575);

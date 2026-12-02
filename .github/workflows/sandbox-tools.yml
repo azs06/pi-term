@@ -143,9 +143,10 @@ jobs:
               const ids = { resolvConf: "/dev/null", uid: process.getuid(), gid: process.getgid() };
               process.stdout.write(LOADER_SCRUB + shellCommand(probe.bwrap, bwrapArgs(policy, { tmp: "/", pasta: ids }), probe.network));
             })' > "$RUNNER_TEMP/wrapper"
-          (cd / && LD_PRELOAD="$RUNNER_TEMP/mark.so" MARK_DIR="$marks" sh "$RUNNER_TEMP/wrapper" -c true)
+          # Run by bash, whose own start loads it (bash's mark): setpriv, pasta and the sh pasta starts must leave none.
+          (cd / && LD_PRELOAD="$RUNNER_TEMP/mark.so" MARK_DIR="$marks" bash "$RUNNER_TEMP/wrapper" -c true)
           ls "$marks"
-          [ -z "$(ls -A "$marks")" ]
+          [ "$(ls -A "$marks")" = bash ]
           echo "--- removed: the profiles are unloaded, not only deleted"
           sudo apt-get remove -y -q pi-term-sandbox
           refute test -e /etc/apparmor.d/pi-term-sandbox-bwrap
