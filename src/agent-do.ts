@@ -2300,7 +2300,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		try {
 			if (url.pathname === "/runner-tokens") return await this.runnerTokens(request, url);
-			if (url.pathname.startsWith("/pairing/")) return this.approvePairing(request, url.pathname.slice("/pairing/".length));
+			if (url.pathname.startsWith("/pairing/")) return await this.approvePairing(request, url.pathname.slice("/pairing/".length));
 			if (request.method === "GET" && url.pathname === "/runners") {
 				const runners = this.runnerStatuses().map(({ runnerId, online, name, primary, state, lastSeenAt, restricted }) => {
 					const socket = currentRunnerSocket(this.ctx.getWebSockets(runnerTag(runnerId)));
@@ -4100,6 +4100,9 @@ export class AgentDO extends DurableObject<Env> {
 			// A new machine is personal unless asked otherwise; a re-paired one keeps what it had.
 			const paired = this.tokens.stamp(runnerId) !== undefined;
 			const token = await this.tokens.mint(runnerId, { name: body.name, caps: caps ?? (paired ? undefined : CAPS_PRESETS.personal) });
+			// A code approved as it and not yet collected is no longer the user's latest word on this machine. (Its collection
+			// would be refused anyway, the stamp having changed; dropped now, it holds no slot and blocks no new approval.)
+			this.pairings.forget(runnerId);
 			// Whoever holds the old credential (perhaps stolen) must not keep the connection it already has.
 			this.disconnectRunner(runnerId, "credential replaced");
 			return Response.json({ ...this.tokens.list().find((t) => t.runnerId === runnerId), token });
@@ -4115,6 +4118,8 @@ export class AgentDO extends DurableObject<Env> {
 			const before = this.tokens.caps(runnerId);
 			// The primary supplies the workspace path and the git identity: only a machine with every power may be it.
 			if (body.primary === true && !isPersonal(caps ?? before)) return Response.json({ error: "a restricted machine cannot be primary" }, { status: 400 });
+			// A code approved to replace it and not yet collected would bring back the name and preset it was approved with.
+			this.pairings.forget(runnerId);
 			if (typeof body.name === "string") this.tokens.rename(runnerId, body.name);
 			if (caps !== undefined) this.tokens.setCaps(runnerId, caps);
 			if (caps !== undefined && !isPersonal(caps) && this.ctx.storage.kv.get<string>(PRIMARY_KEY) === runnerId) this.ctx.storage.kv.delete(PRIMARY_KEY);
@@ -4134,8 +4139,11 @@ export class AgentDO extends DurableObject<Env> {
 			const runnerId = url.searchParams.get("runner") ?? "";
 			const revoked = this.tokens.revoke(runnerId);
 			this.disconnectRunner(runnerId, "credential revoked");
+			// A code approved as it and not yet collected goes too, even when nothing was revoked: a machine approved as a new
+			// one has no credential until it collects, and removing it is how the user takes that approval back.
+			const cancelled = this.pairings.forget(runnerId);
 			if (revoked && !RESERVED_RUNNER_IDS.has(runnerId)) this.forgetRunner(runnerId);
-			return Response.json({ runnerId, revoked });
+			return Response.json({ runnerId, revoked, ...(cancelled && { cancelled }) });
 		}
 		return Response.json({ error: "method not allowed" }, { status: 405 });
 	}
@@ -4232,8 +4240,9 @@ export class AgentDO extends DurableObject<Env> {
 				{ status: 409 },
 			);
 		}
-		// One credential can be current: a second code approved as the same machine would only be refused when collected.
-		if (this.pairings.approvedAs(runnerId)) return Response.json({ error: `another code is approved as "${runnerId}" and its machine hasn't collected it yet; choose another name, or wait`, runnerId }, { status: 409 });
+		// Only one credential can be current: a code approved earlier as the same machine and not yet collected (its pairing
+		// stopped before it asked, say) gives way, as the user's later approval wins. Its machine is told the code is gone.
+		this.pairings.forget(runnerId);
 		const approval: PairApproval = { runnerId, name, preset: body.preset, replace: paired !== undefined, ...(paired !== undefined && { stamp: paired.createdAt }) };
 		if (this.pairings.approve(body.code, approval) !== "ok") return gone();
 		return Response.json({ approved: true, runnerId, name, preset: body.preset, replaces: paired !== undefined });
@@ -4247,8 +4256,6 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		for (const key of [`runner-hello:${runnerId}`, `skills:${runnerId}`, `notes-skipped:${runnerId}`, runnerSeenKey(runnerId)]) kv.delete(key);
 		if (kv.get<string>(PRIMARY_KEY) === runnerId) kv.delete(PRIMARY_KEY);
-		// A code approved as it and not yet collected would pair it again.
-		this.pairings.forget(runnerId);
 		const reset = kv.get<string[]>("forget-reset-runners");
 		if (reset?.includes(runnerId)) kv.put("forget-reset-runners", reset.filter((id) => id !== runnerId));
 		// Chats pinned to it, or fallen back to it, go back to the primary; a card still offering it is denied, and a move to

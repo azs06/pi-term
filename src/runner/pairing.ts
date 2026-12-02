@@ -16,10 +16,11 @@ export const PAIR_TTL_MS = 10 * 60_000;
 /** How often the machine asks whether its code was approved. */
 export const PAIR_POLL_MS = 5_000;
 /**
- * Claims waiting at once, and from one address: what a flood of claims can store, and what a typo could land on. Codes
- * checked or approved that name no claim: ten in each window, then none until the window ends.
+ * Claims waiting at once, and from one network (addressPrefix): what a flood of claims can store, and what a typo could
+ * land on. Four networks can still hold every slot. Codes checked or approved that name no claim: ten in each window,
+ * then none until the window ends.
  */
-export const PAIR_LIMITS = { live: 20, perAddress: 5, misses: 10, windowMs: 10 * 60_000 } as const;
+export const PAIR_LIMITS = { live: 20, perNetwork: 5, misses: 10, windowMs: 10 * 60_000 } as const;
 /** A pairing request's body is a JSON object of a few short fields: more than this is refused unread. */
 export const PAIR_BODY_LIMIT = 4096;
 
@@ -119,7 +120,9 @@ export function claimFacts(body: unknown): { host?: string; os?: RunnerOs } {
  * Why a request to approve, check or refuse a code is refused as cross-site, or undefined when it isn't. The Access
  * cookie is SameSite=Lax, which a same-site page (the apps host is on the same site) still sends with a form's POST:
  * only JSON is taken (a form can't send it, and a cross-origin fetch of it must pass a CORS preflight the Worker never
- * answers), and a browser's Origin and Sec-Fetch-Site must name this origin. `pt` sends neither header.
+ * answers), and a browser's Origin must name this origin and its Sec-Fetch-Site be same-origin, or none (which a
+ * browser sends only for a navigation the user starts, such as a typed URL or a bookmark, and that can't send JSON). `pt`
+ * sends neither header.
  */
 export function crossSiteRefusal(request: Request): string | undefined {
 	if (!/^application\/json(\s*;|$)/i.test(request.headers.get("content-type") ?? "")) return "send JSON";
@@ -179,13 +182,14 @@ export async function readCapped(request: Request, limit = PAIR_BODY_LIMIT): Pro
 }
 
 /**
- * The network an address counts against for the claims allowed from one address: an IPv4 address itself, and an IPv6
- * address's /64, which is what one home or host is given (one host can use any address in it). An IPv4-mapped IPv6
- * address is its IPv4 address; anything unreadable counts as itself.
+ * The network an address counts against for the claims allowed from one network: an IPv4 address's /24, and an IPv6
+ * address's /48. One host can use any address of its /64, and a home or a small server is often given a /56 or a /48;
+ * an IPv4 /24 is the smallest block one operator is commonly given. So filling every slot takes four such networks,
+ * not four addresses. An IPv4-mapped IPv6 address counts as its IPv4 address; anything unreadable counts as itself.
  */
 export function addressPrefix(address: string): string {
-	const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address)?.[1];
-	if (mapped !== undefined) return mapped;
+	const ipv4 = /^(?:::ffff:)?(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/i.exec(address)?.[1];
+	if (ipv4 !== undefined) return `${ipv4}.0/24`;
 	if (!address.includes(":") || address.includes(".")) return address;
 	const halves = address.toLowerCase().split("::");
 	if (halves.length > 2) return address;
@@ -197,9 +201,9 @@ export function addressPrefix(address: string): string {
 	const full = [...head, ...Array<string>(halves.length === 1 ? 0 : missing).fill("0"), ...tail];
 	if (!full.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return address;
 	return `${full
-		.slice(0, 4)
+		.slice(0, 3)
 		.map((group) => group.replace(/^0+(?=.)/, ""))
-		.join(":")}::/64`;
+		.join(":")}::/48`;
 }
 
 /** The claims waiting to be approved and collected, in the AgentDO's synchronous KV, and the count of codes typed wrong. */
@@ -223,16 +227,26 @@ export class Pairings {
 		this.sweep();
 		const live = this.claims();
 		if (live.length >= PAIR_LIMITS.live) return { refused: "too many machines are waiting to be paired; try again in a few minutes" };
-		// Counted by network: a host on IPv6 has a /64 of addresses to ask from.
+		// Counted by network: a host on IPv6 has a /64 of addresses to ask from, and its operator often more.
 		const network = facts.address === undefined ? undefined : addressPrefix(facts.address);
-		if (network !== undefined && live.filter(([, claim]) => claim.address !== undefined && addressPrefix(claim.address) === network).length >= PAIR_LIMITS.perAddress) {
-			return { refused: "too many machines from this address are waiting to be paired; try again in a few minutes" };
+		if (network !== undefined && live.filter(([, claim]) => claim.address !== undefined && addressPrefix(claim.address) === network).length >= PAIR_LIMITS.perNetwork) {
+			return { refused: "too many machines from this network are waiting to be paired; try again in a few minutes" };
 		}
 		let code = newCode();
 		while (this.kv.get(CLAIM_PREFIX + code) !== undefined) code = newCode();
 		const createdAt = this.now();
 		const expiresAt = createdAt + PAIR_TTL_MS;
-		this.kv.put(CLAIM_PREFIX + code, { secretHash, createdAt, expiresAt, ...facts } satisfies StoredClaim);
+		// Each field written out: what a caller passes can never land as an approval or a secret's hash.
+		const { host, os, address, country } = facts;
+		this.kv.put(CLAIM_PREFIX + code, {
+			secretHash,
+			createdAt,
+			expiresAt,
+			...(host !== undefined && { host }),
+			...(os !== undefined && { os }),
+			...(address !== undefined && { address }),
+			...(country !== undefined && { country }),
+		} satisfies StoredClaim);
 		return { code, secret, expiresAt };
 	}
 
@@ -312,18 +326,20 @@ export class Pairings {
 		return this.kv.delete(CLAIM_PREFIX + code);
 	}
 
-	/** Whether a live code is approved as `runnerId` and not yet collected: only one may be, as only one credential can be current. */
-	approvedAs(runnerId: string): boolean {
-		return this.claims().some(([, claim]) => claim.approval?.runnerId === runnerId);
-	}
-
-	/** Remove the codes approved as `runnerId` and not yet collected, once the user removes that machine: none pairs it again. */
-	forget(runnerId: string): void {
+	/**
+	 * Remove the codes approved as `runnerId` and not yet collected; true when there were any. Called on every later
+	 * change the user makes to that id (removing it, minting it, changing it, approving another code as it): the
+	 * collection would otherwise undo it, or be refused only when the machine asks. Its machine is told the code is gone.
+	 */
+	forget(runnerId: string): boolean {
+		let forgot = false;
 		for (const [key, claim] of this.claims(true)) {
 			if (claim.approval?.runnerId !== runnerId) continue;
 			this.kv.delete(key);
 			this.polled.delete(key.slice(CLAIM_PREFIX.length));
+			forgot = true;
 		}
+		return forgot;
 	}
 
 	/** Remove every expired claim, and the count of misses once its window ends: nothing of a claim outlives it. */
