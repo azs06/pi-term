@@ -31,6 +31,7 @@ on:
       - runner/platform.ts
       - runner/install.sh
       - runner/install-report.ts
+      - runner/sandbox-probe.ts
 
 permissions: {}
 
@@ -80,32 +81,92 @@ jobs:
           if-no-files-found: error
       # This VM is stock Ubuntu 24.04: AppArmor enforcing, kernel.apparmor_restrict_unprivileged_userns=1. The package's
       # profiles must let the runner's own probe (bubblewrap, then pasta running bubblewrap) pass, where Debian's
-      # bubblewrap alone does not; pi-term's copies, in a folder a user can write, must not. Removing the package must
-      # unload the profiles again.
+      # bubblewrap alone does not; pi-term's copies, in a folder a user can write, must not. pasta must enter
+      # bubblewrap's profile only by a safe exec, so LD_PRELOAD set for pasta's child never loads into bubblewrap, and
+      # whatever profile is attached to /usr/bin/bwrap, by any name. Removing the package must unload the profiles again.
       - name: With the restriction on, the package's profiles let the runner's sandbox run
         env:
           ASSETS: ${{ runner.temp }}/sandbox-tools/assets
         run: |
           probe='import("./runner/access.ts").then(({ probeBubblewrap }) => { const probe = probeBubblewrap("/usr/bin/bwrap"); console.log(JSON.stringify(probe)); process.exit(probe.ok && probe.network.ok ? 0 : 1); })'
           bwrap_runs='import("./runner/access.ts").then(({ probeBwrapRun }) => { const run = probeBwrapRun(process.argv[1]); console.log(JSON.stringify(run)); process.exit(run.ok ? 0 : 1); })'
-          profiles() { sudo aa-status | grep -xE '[[:space:]]+(unpriv_)?(bwrap|pasta)'; }
+          # Each profile on its own: aa-status lists one name per line, indented.
+          loaded() { sudo aa-status | grep -qxE "[[:space:]]+$1"; }
           # `set -e` does not stop at a failing `! command`.
           refute() { if "$@"; then echo "expected this to fail: $*" >&2; exit 1; fi; }
+          # A library that, loaded into a program, leaves a file named as that program in $MARK_DIR.
+          cat > "$RUNNER_TEMP/mark.c" <<'C'
+          #include <limits.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unistd.h>
+          __attribute__((constructor)) static void mark(void) {
+            char exe[PATH_MAX], path[PATH_MAX];
+            const char *dir = getenv("MARK_DIR");
+            ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+            if (dir == NULL || n < 0) return;
+            exe[n] = 0;
+            snprintf(path, sizeof path, "%s/%s", dir, strrchr(exe, '/') + 1);
+            FILE *f = fopen(path, "w");
+            if (f != NULL) fclose(f);
+          }
+          C
+          gcc -shared -fPIC -o "$RUNNER_TEMP/mark.so" "$RUNNER_TEMP/mark.c"
+          marks="$RUNNER_TEMP/marks"
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1 ]
           sudo apt-get update -q
           echo "--- control: Debian's bubblewrap and passt without the package's profiles"
           sudo apt-get install -y -q bubblewrap passt
-          refute profiles
+          for p in bwrap unpriv_bwrap pasta unpriv_pasta; do refute loaded "$p"; done
           refute node -e "$bwrap_runs" /usr/bin/bwrap
           echo "--- with the package"
           sudo apt-get install -y -q "$ASSETS/$(node scripts/sandbox-tools-manifest.ts get deb.file)"
-          profiles
+          for p in bwrap unpriv_bwrap pasta unpriv_pasta; do loaded "$p"; done
           node -e "$probe"
           refute node -e "$bwrap_runs" "$ASSETS/bwrap-x86_64"
+          echo "--- LD_PRELOAD set for pasta's child reaches that child, never bubblewrap or what it runs"
+          rm -rf "$marks" && mkdir "$marks"
+          LD_PRELOAD="$RUNNER_TEMP/mark.so" MARK_DIR="$marks" /usr/bin/pasta --config-net --quiet -- \
+            /bin/sh -c 'exec "$@"' sh /usr/bin/bwrap --ro-bind / / --dev /dev --bind "$marks" "$marks" -- /bin/true
+          ls "$marks"
+          [ -e "$marks/dash" ]
+          refute test -e "$marks/bwrap"
+          refute test -e "$marks/true"
+          echo "--- the runner's shell wrapper unsets it before pasta: nothing loads it"
+          rm -rf "$marks" && mkdir "$marks"
+          node -e '
+            import("./runner/access.ts").then(({ LOADER_SCRUB, bwrapArgs, probeBubblewrap, shellCommand }) => {
+              const probe = probeBubblewrap("/usr/bin/bwrap");
+              if (!probe.ok || !probe.network.ok) process.exit(1);
+              const policy = { grants: [], deny: [], readOnly: [], toolPaths: [], toolWritePaths: [], shellEnv: {}, scratch: [], shell: "sandbox", summary: { folders: [] } };
+              const ids = { resolvConf: "/dev/null", uid: process.getuid(), gid: process.getgid() };
+              process.stdout.write(LOADER_SCRUB + shellCommand(probe.bwrap, bwrapArgs(policy, { tmp: "/", pasta: ids }), probe.network));
+            })' > "$RUNNER_TEMP/wrapper"
+          (cd / && LD_PRELOAD="$RUNNER_TEMP/mark.so" MARK_DIR="$marks" sh "$RUNNER_TEMP/wrapper" -c true)
+          ls "$marks"
+          [ -z "$(ls -A "$marks")" ]
           echo "--- removed: the profiles are unloaded, not only deleted"
           sudo apt-get remove -y -q pi-term-sandbox
-          refute ls /etc/apparmor.d/pi-term-sandbox-bwrap /etc/apparmor.d/pi-term-sandbox-pasta
-          refute profiles
+          refute test -e /etc/apparmor.d/pi-term-sandbox-bwrap
+          refute test -e /etc/apparmor.d/pi-term-sandbox-pasta
+          for p in bwrap unpriv_bwrap pasta unpriv_pasta; do refute loaded "$p"; done
+          refute node -e "$bwrap_runs" /usr/bin/bwrap
+          echo "--- a bwrap profile of another name: the package steps aside for it, and pasta still hands commands to it"
+          sed -e 's/^profile bwrap /profile bubblewrap /' -e 's/unpriv_bwrap/unpriv_bubblewrap/g' -e 's#-> bwrap//#-> bubblewrap//#' \
+            packaging/pi-term-sandbox/apparmor/pi-term-sandbox-bwrap | sudo tee /etc/apparmor.d/bubblewrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bubblewrap
+          sudo apt-get install -y -q "$ASSETS/$(node scripts/sandbox-tools-manifest.ts get deb.file)" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          grep -q "/etc/apparmor.d/bubblewrap already has a profile for /usr/bin/bwrap" "$RUNNER_TEMP/install.log"
+          refute test -e /etc/apparmor.d/pi-term-sandbox-bwrap
+          for p in bubblewrap unpriv_bubblewrap pasta unpriv_pasta; do loaded "$p"; done
+          refute loaded bwrap
+          node -e "$probe"
+          sudo apt-get remove -y -q pi-term-sandbox
+          for p in bubblewrap unpriv_bubblewrap; do loaded "$p"; done
+          for p in pasta unpriv_pasta; do refute loaded "$p"; done
+          sudo apparmor_parser -R /etc/apparmor.d/bubblewrap
+          sudo rm /etc/apparmor.d/bubblewrap
           refute node -e "$bwrap_runs" /usr/bin/bwrap
       - name: With the restriction off, pi-term's x86_64 bwrap and pasta run the runner's sandbox
         env:
