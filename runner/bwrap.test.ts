@@ -462,13 +462,16 @@ describe("the shell wrapper's environment before pasta", () => {
 	it("unsets every exported LD_* variable, GCONV_PATH and GLIBC_TUNABLES, and nothing else; the access config's, exported after it, stay", () => {
 		const script = `${LOADER_SCRUB}export LD_LIBRARY_PATH='/opt/mine'\nenv; printf 'args:%s|' "$@"`;
 		const env = { PATH: "/usr/bin:/bin", LD_PRELOAD: "/tmp/evil.so", LD_AUDIT: "/tmp/a.so", LD_NEW_THING: "1", GCONV_PATH: "/tmp/g", GLIBC_TUNABLES: "x", KEEP: "1", MULTI: "a\nexport LD_FAKE=1" };
-		const ran = spawnSync("/bin/sh", ["-c", script, "sh", "one", "two *"], { env, encoding: "utf8" });
-		const names = ran.stdout.split("\n").map((line) => line.split("=")[0]);
-		for (const gone of ["LD_PRELOAD", "LD_AUDIT", "LD_NEW_THING", "GCONV_PATH", "GLIBC_TUNABLES"]) expect(names).not.toContain(gone);
-		expect(ran.stdout).toContain("KEEP=1");
-		expect(ran.stdout).toContain("LD_LIBRARY_PATH=/opt/mine");
-		// Globbing and word splitting are back as they were for what follows.
-		expect(ran.stdout).toContain("args:one|args:two *|");
+		// sh, as pi runs the wrapper, and bash outside POSIX mode, whose `export -p` says `declare -x`.
+		for (const shell of ["/bin/sh", "bash"]) {
+			const ran = spawnSync(shell, ["-c", script, "sh", "one", "two *"], { env, encoding: "utf8" });
+			const names = ran.stdout.split("\n").map((line) => line.split("=")[0]);
+			for (const gone of ["LD_PRELOAD", "LD_AUDIT", "LD_NEW_THING", "GCONV_PATH", "GLIBC_TUNABLES"]) expect(names, shell).not.toContain(gone);
+			expect(ran.stdout).toContain("KEEP=1");
+			expect(ran.stdout).toContain("LD_LIBRARY_PATH=/opt/mine");
+			// Globbing and word splitting are back as they were for what follows.
+			expect(ran.stdout).toContain("args:one|args:two *|");
+		}
 	});
 });
 

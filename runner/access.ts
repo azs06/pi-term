@@ -1128,10 +1128,11 @@ const pastaEnv = (): NodeJS.ProcessEnv => (process.env.PATH === undefined ? {} :
  * make the dynamic loader or libc load code, so none reaches pasta, the bubblewrap it starts or the commands. Where
  * AppArmor restricts user namespaces, pasta starts bubblewrap through a profile transition that clears them anyway
  * (packaging/pi-term-sandbox: `Px`); this keeps them out everywhere else too. The variables the access config sets
- * (`shellEnv`) are exported after it, so one set there on purpose still reaches commands.
+ * (`shellEnv`) are exported after it, so one set there on purpose still reaches commands. It reads `export -p`, as sh
+ * prints it (`export NAME=...`) and as bash does outside POSIX mode (`declare -x NAME=...`).
  */
 export const LOADER_SCRUB =
-	"set -f; IFS='\n'; for v in $(export -p); do case $v in 'export LD_'*=*|'export GCONV_PATH='*|'export GLIBC_TUNABLES='*) v=${v#export }; unset \"${v%%=*}\" ;; esac; done; unset IFS v; set +f\n";
+	"set -f; IFS='\n'; for v in $(export -p); do v=${v#export }; v=${v#declare -x }; case $v in LD_*=*|GCONV_PATH=*|GLIBC_TUNABLES=*) unset \"${v%%=*}\" ;; esac; done; unset IFS v; set +f\n";
 
 /**
  * Runs a pasta probe to the end, with its output. When pasta cannot set up the namespace (no /dev/net/tun, AppArmor), it
