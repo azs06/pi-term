@@ -336,9 +336,9 @@ if (host.wsl !== undefined) log(describeWsl(host.wsl));
 logAccess(access.summary);
 if (platform() !== "darwin" && access.policy().shell !== "container") {
 	const unavailable = access.sandboxUnavailable();
-	const offline = access.networkUnavailable();
+	// Which bubblewrap and pasta, the system's or pi-term's bundled copies, and why.
 	if (unavailable !== undefined) log(`sandbox unavailable, so shell and file tools are refused: ${unavailable}`);
-	else log(offline === undefined ? "sandbox: bubblewrap, each command in its own network namespace through pasta" : `sandbox: bubblewrap; ${offline}`);
+	else log(access.sandboxDescription() ?? "sandbox: bubblewrap");
 }
 // git in the agent's shell reaches GitHub through the Worker, which holds the GitHub App's token.
 const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` }), log);

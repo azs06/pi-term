@@ -2,7 +2,7 @@
 # Installs the pi-term runner as a service that starts at login and restarts if it crashes: a launchd agent on
 # macOS, a systemd user unit on Linux (WSL 2 included, with systemd turned on). Re-run after moving the repo or
 # switching Node versions (both pin the paths).
-#   ./runner/install.sh [name] [--pair] [--browser | --no-browser]
+#   ./runner/install.sh [name] [--pair] [--browser | --no-browser] [--sandbox-tools=auto|system|bundled]
 #   name            the runner id (default PI_TERM_RUNNER, else the one runner.json names, else "mac" on macOS; on
 #                   Linux one of them is required, or --pair)
 #   --pair          pair this machine through the web first (runner/pair.ts): prints a code to approve in PiTerm's
@@ -21,9 +21,23 @@
 #   --no-browser    remove it, and remember that
 #   PI_TERM_BROWSER=yes|no does the same as the flags (a flag wins). With no terminal to ask (a script, CI) and no
 #   answer kept, the browser is skipped and not remembered, so a later run in a terminal still asks.
+#
+# Linux and WSL: the runner's sandbox is bubblewrap (bwrap), with pasta (from passt) for commands' network. It uses the
+# machine's own copies when they work, else pi-term's: static builds pinned by runner/sandbox-tools.json, which this
+# downloads (no sudo) into ~/.local/share/pi-term/sandbox-tools/<version>, checking each one's sha256 before it is made
+# executable. Where AppArmor restricts user namespaces (Ubuntu 23.10 and later) no copy in a user's folder can run, so it
+# prints the one sudo command that installs the pi-term-sandbox package instead (Debian's bubblewrap and passt, with
+# AppArmor profiles for them).
+#   --sandbox-tools=auto     the machine's own, else pi-term's (the default)
+#   --sandbox-tools=system   only the machine's own; removes pi-term's
+#   --sandbox-tools=bundled  pi-term's, downloaded whatever the machine has, and tried first
+#   The choice is kept in ~/.config/pi-term/sandbox-tools, where the runner reads it; auto keeps none.
+#   PI_TERM_SANDBOX_TOOLS_URL=<URL or folder> takes the files from there instead of the release (tests, offline
+#   installs): the release's file names (bwrap-x86_64, pasta-aarch64, pi-term-sandbox_<v>_all.deb), checked the same.
 set -euo pipefail
 
 BROWSER_CHOICE=""
+SANDBOX_TOOLS=""
 PAIR=""
 NAME=""
 for arg in "$@"; do
@@ -31,7 +45,9 @@ for arg in "$@"; do
 		--browser) BROWSER_CHOICE=yes ;;
 		--no-browser) BROWSER_CHOICE=no ;;
 		--pair) PAIR=yes ;;
-		-*) echo "unknown option: $arg (options: --pair, --browser, --no-browser)" >&2; exit 2 ;;
+		--sandbox-tools=system | --sandbox-tools=bundled | --sandbox-tools=auto) SANDBOX_TOOLS="${arg#--sandbox-tools=}" ;;
+		--sandbox-tools*) echo "--sandbox-tools takes system, bundled or auto (got: $arg)" >&2; exit 2 ;;
+		-*) echo "unknown option: $arg (options: --pair, --browser, --no-browser, --sandbox-tools=system|bundled|auto)" >&2; exit 2 ;;
 		*)
 			[ -z "$NAME" ] || { echo "one runner name only (got \"$NAME\" and \"$arg\")" >&2; exit 2; }
 			NAME="$arg"
@@ -113,6 +129,7 @@ else
 	WSL_SYSTEMD=""
 	DISTRO=""
 	UNIT_PATH="$PATH"
+	USERNS=""
 	SLOW=()
 	while IFS= read -r line; do
 		case "$line" in
@@ -121,6 +138,7 @@ else
 			systemd=*) WSL_SYSTEMD="${line#systemd=}" ;;
 			distro=*) DISTRO="${line#distro=}" ;;
 			path=*) UNIT_PATH="${line#path=}" ;;
+			userns=*) USERNS="${line#userns=}" ;;
 			slow=*) SLOW+=("${line#slow=}") ;;
 		esac
 	done <<< "$REPORT"
@@ -231,14 +249,14 @@ replace() {
 	"$NODE" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$1" "$2"
 }
 
-# Whether the folders above the browser's, up to the home folder, and any given, are real folders or not there yet.
-# Never through a symlink: the runner's sandbox won't open the browser anywhere else (runner/access.ts), and nothing is
-# written or deleted where one points.
+# Whether the folders above the runner's data (the browser, the sandbox tools), up to the home folder, and any given,
+# are real folders or not there yet. Never through a symlink: the runner won't use them anywhere else
+# (runner/access.ts, runner/sandbox-tools.ts), and nothing is written or deleted where one points.
 folders_are_real() {
 	local dir
 	for dir in "$HOME/.local" "$HOME/.local/share" "$HOME/.local/share/pi-term" "$@"; do
 		if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
-			echo "$dir is a symlink or a file; the screenshot browser goes only in real folders (move it away and run this again)" >&2
+			echo "$dir is a symlink or a file; the runner's files go only in real folders (move it away and run this again)" >&2
 			return 1
 		fi
 	done
@@ -360,72 +378,254 @@ elif [ "$BROWSER_CHOICE" = yes ]; then
 fi
 
 if [ "$OS" != Darwin ]; then
-	# Shell and file tools run under bubblewrap; without it they fail (never unconfined). Same namespaces the runner asks for.
-	# bwrap and pasta are looked up on the unit's PATH, which on WSL has no Windows folders: their files all look
-	# executable, and the probes run what they find.
-	BWRAP="$(PATH="$UNIT_PATH" command -v bwrap || true)"
-	[ -n "$BWRAP" ] || [ ! -x /usr/bin/bwrap ] || BWRAP=/usr/bin/bwrap
-	if [ -z "$BWRAP" ]; then
-		echo "warning: bubblewrap is not installed, so shell and file tools will fail on this machine." >&2
-		echo "  install it (sudo apt install bubblewrap, or sudo dnf install bubblewrap) and run this again" >&2
-	elif ! PROBE="$("$BWRAP" --ro-bind / / --proc /proc --dev /dev --unshare-user-try --unshare-pid --unshare-ipc \
-		--unshare-uts --unshare-cgroup-try --unshare-net --die-with-parent --new-session true 2>&1)"; then
-		echo "warning: bubblewrap cannot create a sandbox, so shell and file tools will fail on this machine:" >&2
-		echo "  $PROBE" >&2
-		if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
-			# Ubuntu 23.10+: AppArmor lets only profiled programs create user namespaces.
-			SHIPPED=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
-			if [ -f "$SHIPPED" ]; then
-				cat >&2 <<APPARMOR
-  AppArmor blocks unprivileged user namespaces (Ubuntu 23.10+). Load the profile Ubuntu ships, which allows bwrap's
-  namespace and confines what runs in it:
-    sudo cp $SHIPPED /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
-  then run this again.
-APPARMOR
-			else
-				cat >&2 <<APPARMOR
-  AppArmor blocks unprivileged user namespaces (Ubuntu 23.10+). An unconfined profile for bwrap allows them, but lets
-  any program create user namespaces through bwrap, weakening the restriction system-wide (close to the sysctl):
-    printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap $BWRAP flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/bwrap
-    sudo apparmor_parser -r /etc/apparmor.d/bwrap
-  (or sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0), then run this again.
-APPARMOR
+	# Shell and file tools run under bubblewrap; without it they fail (never unconfined). Each command gets its own network
+	# namespace, which pasta (from passt) connects to the internet; without it, commands still run, offline. The machine's
+	# own copies first, else pi-term's (runner/sandbox-tools.json). Which ones, and whether they work, is the runner's own
+	# probe's answer (runner/sandbox-probe.ts, as the unit runs the runner: its working directory and PATH), so this
+	# script never looks a program up, or runs one, by rules of its own.
+	MANIFEST="$REPO/runner/sandbox-tools.json"
+	SANDBOX_TOOLS_ROOT="$HOME/.local/share/pi-term/sandbox-tools"
+	STATE_DIR="$HOME/.config/pi-term"
+	SANDBOX_TOOLS_CHOICE_FILE="$STATE_DIR/sandbox-tools"
+	# Where the runner runs the copies of pi-term's it checked (runner/access.ts bundledRunFrom).
+	STAGED_TOOLS="$STATE_DIR/sandbox/tools"
+	# One value from the manifest by its dotted path, or nothing.
+	pinned() {
+		"$NODE" -e 'let v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); for (const k of process.argv[2].split(".")) v = v?.[k]; if (typeof v === "string" || typeof v === "number") process.stdout.write(String(v));' "$MANIFEST" "$1"
+	}
+	sha256_of() {
+		"$NODE" -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1])).digest("hex"))' "$1"
+	}
+	# Copies $1 (an http(s) URL, a file:// URL or a path) to $2.
+	fetch() {
+		case "$1" in
+			https://* | http://*) curl -fsSL --retry 2 -o "$2" "$1" ;;
+			file://*) cp -- "${1#file://}" "$2" ;;
+			/*) cp -- "$1" "$2" ;;
+			*) echo "not a URL or an absolute path: $1" >&2; return 1 ;;
+		esac
+	}
+	# Where a release file comes from: PI_TERM_SANDBOX_TOOLS_URL's folder or URL when set, else the manifest's URL ($2).
+	source_of() {
+		if [ -n "${PI_TERM_SANDBOX_TOOLS_URL:-}" ]; then printf '%s/%s' "${PI_TERM_SANDBOX_TOOLS_URL%/}" "$1"; else pinned "$2"; fi
+	}
+	# The runner's probe (runner/sandbox-probe.ts): sets BWRAP and PASTA to the copies the runner will use, BWRAP_FROM and
+	# PASTA_FROM to whose they are, or BWRAP_ERROR and PASTA_ERROR to why there is none. pi-term's are the copies the
+	# runner checked against the manifest and put in its state folder: what this ran is what the runner will run.
+	probe_sandbox() {
+		local report line
+		BWRAP="" BWRAP_FROM="" BWRAP_ERROR="" PASTA="" PASTA_FROM="" PASTA_ERROR=""
+		if ! report="$(cd "$REPO" && PATH="$UNIT_PATH" "$NODE" "$REPO/runner/sandbox-probe.ts" "$STATE_DIR")"; then
+			BWRAP_ERROR="runner/sandbox-probe.ts failed (its error is above)"
+			return 0
+		fi
+		while IFS= read -r line; do
+			case "$line" in
+				bwrap=*) BWRAP="${line#bwrap=}" ;;
+				bwrap_from=*) BWRAP_FROM="${line#bwrap_from=}" ;;
+				bwrap_error=*) BWRAP_ERROR="${line#bwrap_error=}" ;;
+				pasta=*) PASTA="${line#pasta=}" ;;
+				pasta_from=*) PASTA_FROM="${line#pasta_from=}" ;;
+				pasta_error=*) PASTA_ERROR="${line#pasta_error=}" ;;
+			esac
+		done <<< "$report"
+		[ "$BWRAP_FROM" = bundled ] && BWRAP_FROM="pi-term's" || BWRAP_FROM="the system's"
+		[ "$PASTA_FROM" = bundled ] && PASTA_FROM="pi-term's" || PASTA_FROM="the system's"
+	}
+	case "$(uname -m)" in
+		x86_64 | amd64) TOOLS_ARCH=x86_64 ;;
+		aarch64 | arm64) TOOLS_ARCH=aarch64 ;;
+		*) TOOLS_ARCH="" ;;
+	esac
+	TOOLS_VERSION="$(pinned version)"
+	[ -n "$TOOLS_VERSION" ] || { echo "cannot read $MANIFEST" >&2; exit 1; }
+	TOOLS_DIR="$SANDBOX_TOOLS_ROOT/$TOOLS_VERSION"
+
+	# The folders above $SANDBOX_TOOLS_ROOT, made 755 where this makes them (whatever the umask): the runner refuses pi-term's
+	# tools under a folder others could write (runner/sandbox-tools.ts). The runner's data folder is pi-term's own, so no
+	# one else may write it. Then $SANDBOX_TOOLS_ROOT itself, 755 too.
+	make_tools_root() {
+		local dir
+		folders_are_real "$SANDBOX_TOOLS_ROOT" || return 1
+		for dir in "$HOME/.local" "$HOME/.local/share" "$HOME/.local/share/pi-term" "$SANDBOX_TOOLS_ROOT"; do
+			[ -d "$dir" ] || mkdir -m 0755 "$dir" || return 1
+		done
+		chmod go-w "$HOME/.local/share/pi-term" && chmod 0755 "$SANDBOX_TOOLS_ROOT"
+	}
+
+	# Downloads pi-term's bwrap and pasta for this machine into $TOOLS_DIR, keeping a copy there that is the pinned one.
+	# Each goes to a staging folder beside it first, is checked against the manifest's sha256, made executable only then,
+	# and renamed into place (rename(2), so the runner never sees half a file, and a symlink there is replaced, not
+	# followed). Folders are made 755 whatever the umask: the runner refuses a copy others could have replaced. Other
+	# versions are removed. Returns non-zero, saying why, on any failure.
+	install_sandbox_tools() {
+		local root stage name want got from status=0
+		[ -n "$TOOLS_ARCH" ] || { echo "pi-term has no sandbox tools for this architecture ($(uname -m))" >&2; return 1; }
+		folders_are_real "$SANDBOX_TOOLS_ROOT" "$TOOLS_DIR" && make_tools_root || return 1
+		mkdir -p "$TOOLS_DIR" && chmod 0755 "$TOOLS_DIR" || return 1
+		root="$(cd "$SANDBOX_TOOLS_ROOT" && pwd -P)" || return 1
+		[ "$root" = "$(cd "$HOME" && pwd -P)/.local/share/pi-term/sandbox-tools" ] || { echo "$SANDBOX_TOOLS_ROOT is not at its own path ($root)" >&2; return 1; }
+		rm -rf "$root"/.staging.* || return 1
+		stage="$(mktemp -d "$root/.staging.XXXXXX")" || return 1
+		trap 'rm -rf "$stage"' EXIT
+		trap 'rm -rf "$stage"; exit 130' INT
+		trap 'rm -rf "$stage"; exit 143' TERM
+		trap 'rm -rf "$stage"; exit 129' HUP
+		for name in bwrap pasta; do
+			want="$(pinned "tools.$name.binaries.$TOOLS_ARCH.sha256")"
+			[ -n "$want" ] || { echo "runner/sandbox-tools.json pins no $name for $TOOLS_ARCH" >&2; status=1; break; }
+			if [ -f "$TOOLS_DIR/$name" ] && [ ! -L "$TOOLS_DIR/$name" ] && [ "$(sha256_of "$TOOLS_DIR/$name")" = "$want" ]; then
+				chmod 0755 "$TOOLS_DIR/$name" || { status=1; break; }
+				continue
 			fi
+			from="$(source_of "$name-$TOOLS_ARCH" "tools.$name.binaries.$TOOLS_ARCH.url")"
+			echo "downloading pi-term's $name ($(pinned "tools.$name.upstream"), $TOOLS_ARCH) from $from ..."
+			fetch "$from" "$stage/$name" || { echo "could not download $from" >&2; status=1; break; }
+			got="$(sha256_of "$stage/$name")"
+			if [ "$got" != "$want" ]; then
+				echo "$from is not the pinned build (sha256 $got, expected $want); not used" >&2
+				status=1
+				break
+			fi
+			chmod 0755 "$stage/$name" && replace "$stage/$name" "$TOOLS_DIR/$name" || { status=1; break; }
+		done
+		# pasta on x86_64 runs <itself>.avx2 when there is one; pi-term ships none, and the runner refuses pasta beside one.
+		rm -rf "$TOOLS_DIR/pasta.avx2" "$stage"
+		trap - EXIT INT TERM HUP
+		[ "$status" = 0 ] || return 1
+		for old in "$root"/*; do
+			[ "$(basename "$old")" = "$TOOLS_VERSION" ] || rm -rf "$old" || return 1
+		done
+		echo "pi-term's sandbox tools are in $TOOLS_DIR"
+	}
+
+	# Removes pi-term's sandbox tools: the downloads (never through a symlink above them; a symlink in their place is
+	# removed itself), and the checked copies the runner runs from its state folder (only those two names; the
+	# --sandbox-tools answer beside them stays).
+	remove_sandbox_tools() {
+		if ! folders_are_real; then
+			echo "warning: left $SANDBOX_TOOLS_ROOT alone" >&2
+		elif [ -e "$SANDBOX_TOOLS_ROOT" ] || [ -L "$SANDBOX_TOOLS_ROOT" ]; then
+			rm -rf "$SANDBOX_TOOLS_ROOT"
+			rmdir "$HOME/.local/share/pi-term" 2>/dev/null || true
+			echo "removed pi-term's sandbox tools ($SANDBOX_TOOLS_ROOT)"
+		fi
+		if [ -e "$STAGED_TOOLS/bwrap" ] || [ -e "$STAGED_TOOLS/pasta" ] || [ -L "$STAGED_TOOLS/bwrap" ] || [ -L "$STAGED_TOOLS/pasta" ]; then
+			rm -f -- "$STAGED_TOOLS/bwrap" "$STAGED_TOOLS/pasta" "$STAGED_TOOLS/pasta.avx2"
+			echo "removed the copies the runner ran them from ($STAGED_TOOLS)"
+		fi
+	}
+
+	# Where AppArmor restricts user namespaces, only profiled programs may make one, and a profile for a copy in a
+	# user's folder would let anything put there make one too. So: the pi-term-sandbox package, which needs sudo once.
+	# Downloaded here (checked against its pinned sha256) when it can be; the command to run is printed, never run.
+	# What the printed command runs as root, with the package ($1) and its sha256 ($2): copies it into a new folder only
+	# root can write (mktemp -d, under sudo's reset environment, in /tmp), checks that copy, and hands apt that same file,
+	# so nothing that can write the original can change what is checked or installed. The folder goes afterwards.
+	ROOT_INSTALL='d="$(mktemp -d)" || exit 1; cp -- "$1" "$d/pi-term-sandbox.deb" && echo "$2  $d/pi-term-sandbox.deb" | sha256sum -c - && apt install "$d/pi-term-sandbox.deb"; s=$?; rm -rf "$d"; exit "$s"'
+	offer_sandbox_package() {
+		local file want from dest stage
+		file="$(pinned deb.file)"
+		want="$(pinned deb.sha256)"
+		from="$(source_of "$file" deb.url)"
+		cat >&2 <<PACKAGE
+  AppArmor restricts unprivileged user namespaces here (kernel.apparmor_restrict_unprivileged_userns=1, Ubuntu 23.10
+  and later): only programs with a profile may create one, so pi-term's downloaded copies cannot run either, and a
+  profile for a folder you can write would lift the restriction for anything put there. The pi-term-sandbox package
+  pulls in Debian's bubblewrap and passt and adds AppArmor profiles that let only /usr/bin/bwrap and /usr/bin/pasta
+  create one, without giving what they run capabilities (as Ubuntu's own bwrap-userns-restrict does).
+PACKAGE
+		if ! command -v apt-get >/dev/null 2>&1; then
+			echo "  It is a Debian package, and this system has no apt; give bwrap and pasta AppArmor profiles that allow userns instead." >&2
+			return 0
+		fi
+		dest="$SANDBOX_TOOLS_ROOT/$file"
+		if [ -n "$want" ] && make_tools_root 2>/dev/null && rm -rf "$SANDBOX_TOOLS_ROOT"/.staging.* \
+			&& stage="$(mktemp -d "$SANDBOX_TOOLS_ROOT/.staging.XXXXXX")"; then
+			trap 'rm -rf "$stage"' EXIT
+			trap 'rm -rf "$stage"; exit 130' INT
+			trap 'rm -rf "$stage"; exit 143' TERM
+			trap 'rm -rf "$stage"; exit 129' HUP
+			if fetch "$from" "$stage/$file" 2>/dev/null && [ "$(sha256_of "$stage/$file")" = "$want" ] && chmod 0644 "$stage/$file" && replace "$stage/$file" "$dest"; then
+				rm -rf "$stage"
+				trap - EXIT INT TERM HUP
+				# The file waits in a folder this user's programs can write, and sudo may wait for a password: so the command
+				# checks a copy only root can change, and installs that copy.
+				cat >&2 <<PACKAGE
+  Install it (downloaded and checked: sha256 $want), then run this again. The command copies it into a new folder
+  only root can write, checks that copy against the same sha256, and installs that same copy:
+    sudo sh -c '$ROOT_INSTALL' sh $(printf '%q' "$dest") $want
+PACKAGE
+				return 0
+			fi
+			rm -rf "$stage"
+			trap - EXIT INT TERM HUP
+		fi
+		cat >&2 <<PACKAGE
+  Download it, then check it and install it as above (a copy only root can write, checked, then installed), and run
+  this again:
+    d="\$(mktemp -d)" && curl -fsSLo "\$d/$file" $(pinned deb.url) && sudo sh -c '$ROOT_INSTALL' sh "\$d/$file" $want
+PACKAGE
+	}
+
+	if [ -z "$SANDBOX_TOOLS" ] && [ -s "$SANDBOX_TOOLS_CHOICE_FILE" ]; then
+		SANDBOX_TOOLS="$(cat "$SANDBOX_TOOLS_CHOICE_FILE")"
+		case "$SANDBOX_TOOLS" in system | bundled) ;; *) SANDBOX_TOOLS="" ;; esac
+	fi
+	SANDBOX_TOOLS="${SANDBOX_TOOLS:-auto}"
+	if [ "$SANDBOX_TOOLS" = auto ]; then rm -f "$SANDBOX_TOOLS_CHOICE_FILE"; else echo "$SANDBOX_TOOLS" > "$SANDBOX_TOOLS_CHOICE_FILE"; fi
+	# install-report.ts reads kernel.apparmor_restrict_unprivileged_userns from /proc, as the runner does.
+	RESTRICTED=""
+	[ "$USERNS" != restricted ] || RESTRICTED=yes
+
+	# pi-term's, when the machine's are missing or fail (or asked for). Not where AppArmor restricts user namespaces,
+	# where they cannot run, unless asked for. Then the runner's probe says which copies it will use.
+	case "$SANDBOX_TOOLS" in
+		system) remove_sandbox_tools ;;
+		bundled)
+			if install_sandbox_tools; then
+				[ -z "$RESTRICTED" ] || echo "warning: AppArmor restricts user namespaces here, so pi-term's sandbox tools will probably be refused" >&2
+			else
+				echo "warning: could not install pi-term's sandbox tools (the reason is above)" >&2
+			fi
+			;;
+	esac
+	probe_sandbox
+	if [ "$SANDBOX_TOOLS" = auto ] && { [ -z "$BWRAP" ] || [ -z "$PASTA" ]; }; then
+		if [ -n "$RESTRICTED" ]; then
+			echo "not downloading pi-term's sandbox tools: AppArmor restricts user namespaces here, so they could not run (see below)" >&2
+		elif install_sandbox_tools; then
+			probe_sandbox
+		else
+			echo "warning: could not install pi-term's sandbox tools (the reason is above)" >&2
+		fi
+	fi
+
+	if [ -n "$BWRAP" ]; then
+		echo "sandbox: bubblewrap $BWRAP ($BWRAP_FROM)"
+	else
+		echo "warning: no bubblewrap here can create a sandbox, so shell and file tools will fail on this machine." >&2
+		[ -z "$BWRAP_ERROR" ] || echo "  $BWRAP_ERROR" >&2
+		if [ -n "$RESTRICTED" ]; then
+			offer_sandbox_package
+		elif [ "$SANDBOX_TOOLS" = system ]; then
+			echo "  install it (sudo apt install bubblewrap, or sudo dnf install bubblewrap) or let this download pi-term's (--sandbox-tools=auto), and run this again" >&2
 		else
 			echo "  check that user namespaces are enabled (sysctl user.max_user_namespaces, kernel.unprivileged_userns_clone)" >&2
 		fi
 	fi
-	# Each command gets its own network namespace; pasta (from passt) connects it to the internet. Without it, commands
-	# still run, with no network.
-	PASTA="$(PATH="$UNIT_PATH" command -v pasta || true)"
-	[ -n "$PASTA" ] || [ ! -x /usr/bin/pasta ] || PASTA=/usr/bin/pasta
-	if [ -z "$PASTA" ]; then
-		echo "warning: passt is not installed, so the agent's commands will have no network on this machine." >&2
-		echo "  install it (sudo apt install passt, or sudo dnf install passt) and run this again" >&2
-	else
-		# When pasta fails to set up the namespace, the child it started stays behind, holding its output: write to a
-		# file rather than a pipe, in a session of its own that is killed afterwards.
-		PROBE_OUT="$(mktemp)"
-		PATH="$UNIT_PATH" setsid "$PASTA" --config-net --foreground --quiet --log-file /dev/null -t none -u none -T none -U none -- true >"$PROBE_OUT" 2>&1 &
-		PROBE_PID=$!
-		PROBE_STATUS=0
-		wait "$PROBE_PID" || PROBE_STATUS=$?
-		kill -KILL -- "-$PROBE_PID" 2>/dev/null || true
-		PROBE="$(grep -v 'to syslog$' "$PROBE_OUT" | tail -1 || true)"
-		rm -f "$PROBE_OUT"
-	fi
-	if [ -n "$PASTA" ] && [ "$PROBE_STATUS" != 0 ]; then
-		echo "warning: pasta cannot create a network namespace, so the agent's commands will have no network on this machine:" >&2
-		echo "  $PROBE" >&2
-		if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
-			# Ubuntu 24.04's passt package profiles /usr/bin/passt only, not pasta.
-			cat >&2 <<APPARMOR
-  AppArmor blocks unprivileged user namespaces (Ubuntu 23.10+) and this pasta has no profile allowing one. Give it
-  one (it lets any program pasta runs create user namespaces, like Ubuntu's own podman profile):
-    printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile pasta $PASTA flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/pasta
-    sudo apparmor_parser -r /etc/apparmor.d/pasta
-  then run this again.
-APPARMOR
+	# pasta is probed with the bubblewrap commands run under; with none, there is nothing to say about it.
+	if [ -n "$PASTA" ]; then
+		echo "network for commands: pasta $PASTA ($PASTA_FROM)"
+	elif [ -n "$BWRAP" ]; then
+		echo "warning: no pasta here can create a network namespace, so the agent's commands will have no network on this machine." >&2
+		[ -z "$PASTA_ERROR" ] || echo "  $PASTA_ERROR" >&2
+		if [ -n "$RESTRICTED" ]; then
+			[ -z "$BWRAP" ] || offer_sandbox_package
+		elif [ "$SANDBOX_TOOLS" = system ]; then
+			echo "  install passt (sudo apt install passt, or sudo dnf install passt) or let this download pi-term's (--sandbox-tools=auto), and run this again" >&2
+		else
+			echo "  pasta needs /dev/net/tun and user namespaces" >&2
 		fi
 	fi
 

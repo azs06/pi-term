@@ -1,0 +1,231 @@
+# pi-term's bundled sandbox tools for the Linux runner: static bwrap and pasta for x86_64 and aarch64, and the
+# pi-term-sandbox .deb, built by the same scripts the owner runs locally (scripts/build-sandbox-tools.sh,
+# scripts/build-deb.sh). Every file's sha256 must be the one runner/sandbox-tools.json pins, or the job fails: the
+# manifest, committed and reviewed, is what install.sh and the runner trust, so a release can only carry those bytes.
+# The files are kept as an artifact straight after that check, before anything else runs here, and the release job
+# checks them against the tag's manifest again before it attaches exactly those files.
+#
+# On a pull request that touches them (or the runner code the test runs), it builds and checks (read-only token), and
+# tries the result on this Ubuntu 24.04 VM, with AppArmor's user-namespace restriction on and then off. On a
+# sandbox-tools-<version> tag (pushed, or chosen when running it by hand), it also attaches the files to that tag's
+# release: the only job with a token that can write.
+name: Sandbox tools
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["sandbox-tools-*"]
+  pull_request:
+    paths:
+      - runner/sandbox-tools.json
+      - scripts/build-sandbox-tools.sh
+      - scripts/build-deb.sh
+      - scripts/sandbox-tools-manifest.ts
+      - scripts/sandbox-tools/**
+      - packaging/pi-term-sandbox/**
+      - .github/workflows/sandbox-tools.yml
+      # What the test below runs: the runner's probe and the bubblewrap flags, and install.sh's side of the choice.
+      - runner/access.ts
+      - runner/sandbox-tools.ts
+      - runner/seccomp.ts
+      - runner/platform.ts
+      - runner/install.sh
+      - runner/install-report.ts
+      - runner/sandbox-probe.ts
+
+permissions: {}
+
+concurrency:
+  group: sandbox-tools-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: A tag names the manifest's release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          release="$(node scripts/sandbox-tools-manifest.ts get release)"
+          [ "$TAG" = "$release" ] || { echo "tag $TAG, but runner/sandbox-tools.json is for $release" >&2; exit 1; }
+      # QEMU runs the aarch64 build; both images pinned by digest. Not from the Actions cache, which other workflows of
+      # this repo can write: the binfmt image runs privileged.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+          cache-image: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Build bwrap and pasta, and check them against the manifest
+        run: scripts/build-sandbox-tools.sh --no-cache --check --out "$RUNNER_TEMP/sandbox-tools"
+      - name: Build the .deb, and check it against the manifest
+        run: scripts/build-deb.sh --check --out "$RUNNER_TEMP/sandbox-tools"
+      # Kept now, as checked: the steps below install and run what was built, as root.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-tools
+          path: ${{ runner.temp }}/sandbox-tools/assets/
+          if-no-files-found: error
+      # This VM is stock Ubuntu 24.04: AppArmor enforcing, kernel.apparmor_restrict_unprivileged_userns=1. The package's
+      # profiles must let the runner's own probe (bubblewrap, then pasta running bubblewrap) pass, where Debian's
+      # bubblewrap alone does not; pi-term's copies, in a folder a user can write, must not. pasta must enter
+      # bubblewrap's profile only by a safe exec, so LD_PRELOAD set for pasta's child never loads into bubblewrap, and
+      # whatever profile is attached to /usr/bin/bwrap, by any name. Removing the package must unload the profiles again.
+      - name: With the restriction on, the package's profiles let the runner's sandbox run
+        env:
+          ASSETS: ${{ runner.temp }}/sandbox-tools/assets
+        run: |
+          probe='import("./runner/access.ts").then(({ probeBubblewrap }) => { const probe = probeBubblewrap("/usr/bin/bwrap"); console.log(JSON.stringify(probe)); process.exit(probe.ok && probe.network.ok ? 0 : 1); })'
+          bwrap_runs='import("./runner/access.ts").then(({ probeBwrapRun }) => { const run = probeBwrapRun(process.argv[1]); console.log(JSON.stringify(run)); process.exit(run.ok ? 0 : 1); })'
+          # Each profile on its own: aa-status lists one name per line, indented.
+          loaded() { sudo aa-status | grep -qxE "[[:space:]]+$1"; }
+          # `set -e` does not stop at a failing `! command`.
+          refute() { if "$@"; then echo "expected this to fail: $*" >&2; exit 1; fi; }
+          # A library that, loaded into a program, leaves a file named as that program in $MARK_DIR.
+          cat > "$RUNNER_TEMP/mark.c" <<'C'
+          #include <limits.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unistd.h>
+          __attribute__((constructor)) static void mark(void) {
+            char exe[PATH_MAX], path[PATH_MAX];
+            const char *dir = getenv("MARK_DIR");
+            ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+            if (dir == NULL || n < 0) return;
+            exe[n] = 0;
+            snprintf(path, sizeof path, "%s/%s", dir, strrchr(exe, '/') + 1);
+            FILE *f = fopen(path, "w");
+            if (f != NULL) fclose(f);
+          }
+          C
+          gcc -shared -fPIC -o "$RUNNER_TEMP/mark.so" "$RUNNER_TEMP/mark.c"
+          marks="$RUNNER_TEMP/marks"
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1 ]
+          sudo apt-get update -q
+          echo "--- control: Debian's bubblewrap and passt without the package's profiles"
+          sudo apt-get install -y -q bubblewrap passt
+          for p in bwrap unpriv_bwrap pasta unpriv_pasta; do refute loaded "$p"; done
+          refute node -e "$bwrap_runs" /usr/bin/bwrap
+          echo "--- with the package"
+          sudo apt-get install -y -q "$ASSETS/$(node scripts/sandbox-tools-manifest.ts get deb.file)"
+          for p in bwrap unpriv_bwrap pasta unpriv_pasta; do loaded "$p"; done
+          node -e "$probe"
+          refute node -e "$bwrap_runs" "$ASSETS/bwrap-x86_64"
+          echo "--- LD_PRELOAD set for pasta's child reaches that child, never bubblewrap or what it runs"
+          rm -rf "$marks" && mkdir "$marks"
+          LD_PRELOAD="$RUNNER_TEMP/mark.so" MARK_DIR="$marks" /usr/bin/pasta --config-net --quiet -- \
+            /bin/sh -c 'exec "$@"' sh /usr/bin/bwrap --ro-bind / / --dev /dev --bind "$marks" "$marks" -- /bin/true
+          ls "$marks"
+          [ -e "$marks/dash" ]
+          refute test -e "$marks/bwrap"
+          refute test -e "$marks/true"
+          echo "--- the runner's shell wrapper unsets it before pasta: nothing loads it"
+          rm -rf "$marks" && mkdir "$marks"
+          node -e '
+            import("./runner/access.ts").then(({ LOADER_SCRUB, bwrapArgs, probeBubblewrap, shellCommand }) => {
+              const probe = probeBubblewrap("/usr/bin/bwrap");
+              if (!probe.ok || !probe.network.ok) process.exit(1);
+              const policy = { grants: [], deny: [], readOnly: [], toolPaths: [], toolWritePaths: [], shellEnv: {}, scratch: [], shell: "sandbox", summary: { folders: [] } };
+              const ids = { resolvConf: "/dev/null", uid: process.getuid(), gid: process.getgid() };
+              process.stdout.write(LOADER_SCRUB + shellCommand(probe.bwrap, bwrapArgs(policy, { tmp: "/", pasta: ids }), probe.network));
+            })' > "$RUNNER_TEMP/wrapper"
+          # Run by bash, whose own start loads it (bash's mark): setpriv, pasta and the sh pasta starts must leave none.
+          (cd / && LD_PRELOAD="$RUNNER_TEMP/mark.so" MARK_DIR="$marks" bash "$RUNNER_TEMP/wrapper" -c true)
+          ls "$marks"
+          [ "$(ls -A "$marks")" = bash ]
+          echo "--- removed: the profiles are unloaded, not only deleted"
+          sudo apt-get remove -y -q pi-term-sandbox
+          refute test -e /etc/apparmor.d/pi-term-sandbox-bwrap
+          refute test -e /etc/apparmor.d/pi-term-sandbox-pasta
+          for p in bwrap unpriv_bwrap pasta unpriv_pasta; do refute loaded "$p"; done
+          refute node -e "$bwrap_runs" /usr/bin/bwrap
+          echo "--- a bwrap profile of another name: the package steps aside for it, and pasta still hands commands to it"
+          sed -e 's/^profile bwrap /profile bubblewrap /' -e 's/unpriv_bwrap/unpriv_bubblewrap/g' -e 's#-> bwrap//#-> bubblewrap//#' \
+            packaging/pi-term-sandbox/apparmor/pi-term-sandbox-bwrap | sudo tee /etc/apparmor.d/bubblewrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bubblewrap
+          sudo apt-get install -y -q "$ASSETS/$(node scripts/sandbox-tools-manifest.ts get deb.file)" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          grep -q "/etc/apparmor.d/bubblewrap already has a profile for /usr/bin/bwrap" "$RUNNER_TEMP/install.log"
+          refute test -e /etc/apparmor.d/pi-term-sandbox-bwrap
+          for p in bubblewrap unpriv_bubblewrap pasta unpriv_pasta; do loaded "$p"; done
+          refute loaded bwrap
+          node -e "$probe"
+          sudo apt-get remove -y -q pi-term-sandbox
+          for p in bubblewrap unpriv_bubblewrap; do loaded "$p"; done
+          for p in pasta unpriv_pasta; do refute loaded "$p"; done
+          sudo apparmor_parser -R /etc/apparmor.d/bubblewrap
+          sudo rm /etc/apparmor.d/bubblewrap
+          refute node -e "$bwrap_runs" /usr/bin/bwrap
+      - name: With the restriction off, pi-term's x86_64 bwrap and pasta run the runner's sandbox
+        env:
+          ASSETS: ${{ runner.temp }}/sandbox-tools/assets
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          node -e '
+            import("./runner/access.ts").then(({ probeSandbox }) => {
+              const bundled = (tool) => ({ path: `${process.env.ASSETS}/${tool}-x86_64` });
+              const probe = probeSandbox({ sources: { choice: "bundled", bundled } });
+              console.log(JSON.stringify(probe));
+              process.exit(probe.ok && probe.tool.origin === "bundled" && probe.network.ok && probe.pastaTool?.origin === "bundled" ? 0 : 1);
+            })'
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/sandbox-tools-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # The tag's manifest, to check the artifact against here: this job trusts nothing the build job did after its check.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandbox-tools
+          path: ${{ runner.temp }}/assets
+      - name: Check every file against the manifest, and that there is nothing else
+        env:
+          ASSETS: ${{ runner.temp }}/assets
+        run: |
+          node scripts/sandbox-tools-manifest.ts check "$ASSETS" tools
+          node scripts/sandbox-tools-manifest.ts check "$ASSETS" deb
+          expected="$(node scripts/sandbox-tools-manifest.ts files | LC_ALL=C sort)"
+          found="$(cd "$ASSETS" && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+          [ "$expected" = "$found" ] || { echo "the artifact holds other files than the manifest's:" >&2; diff <(echo "$expected") <(echo "$found") >&2; exit 1; }
+      # Exactly the manifest's files and their sums. Never replaces a file already attached: a pinned version's bytes
+      # don't change.
+      - name: Attach them to the tag's release
+        env:
+          ASSETS: ${{ runner.temp }}/assets
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mapfile -t names < <(node scripts/sandbox-tools-manifest.ts files)
+          (cd "$ASSETS" && sha256sum -- "${names[@]}" > SHA256SUMS && cat SHA256SUMS)
+          files=("${names[@]/#/$ASSETS/}" "$ASSETS/SHA256SUMS")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}"
+          else
+            gh release create "$TAG" --verify-tag --title "Sandbox tools ${TAG#sandbox-tools-}" \
+              --notes "Static bwrap and pasta for pi-term's Linux runner, and the pi-term-sandbox .deb. Pinned and checked by runner/sandbox-tools.json; built by scripts/build-sandbox-tools.sh and scripts/build-deb.sh." \
+              "${files[@]}"
+          fi
