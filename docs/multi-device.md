@@ -1,6 +1,6 @@
 # Multi-device: several machines, several devices
 
-Status: **PR1** (runner registry), **PR2** (per-chat pin, `use_machine`, the fallback card), **PR3** (relay and `claude_code` across machines), **PR4** (UI and `pt` for machines) and **PR5** (web pairing) built, not yet merged. Everything after them is planned, not built. Started 2026-10-18.
+Status: all nine PRs are built: **PR1** (runner registry, #124), **PR2** (per-chat pin, `use_machine`, the fallback card, #314), **PR3** (relay and `claude_code` across machines, #317), **PR4** (UI and `pt` for machines, #318), **PR5** (web pairing, #319), **PR6** (Linux runner, #127), **PR7** (WSL, #315), **PR8** (client devices and smart push, #125) and **PR9** (draft handoff, #316). They are combined on the branch `feat/multi-device-runner` (see "Combined" below), which is not yet merged into main. Started 2026-10-18.
 
 ## Goal
 
@@ -77,7 +77,7 @@ Each PR targets main and ships alone. Rules for all of them: hello fields are ad
 defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and `mac` is never renamed. Order:
 1 → (2, 6, 8 in parallel) → 3 → 4 → 5 → 7 → 9.
 
-1. **Runner registry and N-runner plumbing** (in progress). No behaviour change for one Mac plus cloud: an old runner
+1. **Runner registry and N-runner plumbing** (built, #124). No behaviour change for one Mac plus cloud: an old runner
    (no `?runner`, old hello, same token file) works as before. Token `name` and `caps` (Personal/Restricted), `rename`
    and `setCaps`, `cloud` reserved, re-minting a connected id refused unless replaced on purpose, revoke cleanup
    (hello, skills, notes-skipped). KV `primary-runner`. Per-runner last-seen (`runner-seen:<id>`, written on hello and
@@ -100,13 +100,13 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 5. **Web pairing** (built; see "PR5 as built" below). The device-flow claim endpoint (outside Access, rate-limited, single use, 10-minute codes),
    Settings → Add machine with caps presets, a runner that starts unpaired and keeps `runner.json` with no `mac`
    default, `pt pair`, `install.sh --pair`.
-6. **Linux runner.** bubblewrap backend from `AccessPolicy`, per-platform system and deny lists, exec gate, the file
+6. **Linux runner** (built, #127; the README's Linux section). bubblewrap backend from `AccessPolicy`, per-platform system and deny lists, exec gate, the file
    helper no longer unconfined off macOS, systemd user unit with linger, a bwrap probe. `claude_code` works on Linux
    after this.
-7. **WSL.** Detection, `/mnt` denied unless granted, interop blocked, keep-alive notes, ext4 checks. Needs a real WSL2.
-8. **Client devices and smart push.** Device ids on `/client`, presence through visibility and heartbeat freshness,
+7. **WSL** (built, #315; the README's Windows (WSL) section; not yet run on a real WSL 2). Detection, `/mnt` denied unless granted, interop blocked, keep-alive notes, ext4 checks. Needs a real WSL2.
+8. **Client devices and smart push** (built, #125). Device ids on `/client`, presence through visibility and heartbeat freshness,
    a devices store with names, push suppressed per device being viewed, Settings → Devices, Telegram as a channel.
-9. **Draft handoff.** Per-chat drafts on the server, broadcast to other devices, a "Newer draft from <device>" chip.
+9. **Draft handoff** (built, #316). Per-chat drafts on the server, broadcast to other devices, a "Newer draft from <device>" chip.
 
 ## PR2 as built
 
@@ -222,7 +222,7 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   made in the short window after the start comes up rather than write its fallback over it. The app is never told a
   move happened that a run then undoes. The primary is
   `PATCH /runner-tokens {primary: true}` from PR1.
-- **Machines list.** The sidebar pill's flyout is headed Machines (Settings → Devices is PR8's). With one machine of the
+- **Machines list.** The sidebar pill's flyout is headed Machines (Settings → Devices is PR8's, beside Settings → Machines). With one machine of the
   user's each row is as before; with several it adds Primary and Restricted tags, platform and "last seen". "Never
   connected" is said as such. The Mac reads as asleep when it isn't paired only while no other machine of the user's is.
 - **Chip and sheet.** Only with several machines, in the chips' row above the composer; the sheet lists the user's
@@ -291,14 +291,30 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **Settings → Machines** (General) lists the user's machines and opens Add machine.
 - **With #127 (Linux runner).** Its `install.sh` takes a positional name and requires one on Linux. Combined, the id is
   the name, else PI_TERM_RUNNER, else `runner.json`'s, else `mac` on macOS only; `--pair` runs before that and before
-  the credential check, so `install.sh --pair` needs no name on Linux.
+  the credential check, so `install.sh --pair` needs no name on Linux (and refuses one: the approval names the machine).
+
+## Combined (`feat/multi-device-runner`)
+
+What joining the machines line (PR1–PR5), the Linux line (PR6, PR7) and the devices line (PR8, PR9) changed:
+
+- **Which machine a runner is.** `runner/pair.ts` `identity()`: the environment, then `runner.json`, then `mac` for a
+  bare `runner-token` on macOS only. Off macOS a bare credential with no PI_TERM_RUNNER doesn't start (it would connect
+  as the Mac and evict it). An unpaired runner exits 78 (EX_CONFIG), which the systemd unit doesn't restart.
+- **The hello.** `os` is `runner/platform.ts` `runnerOs()`: `wsl` under WSL, `linux` in a container even on a WSL
+  kernel. `sandbox` is `runnerSandbox()`: `seatbelt` on macOS, `container` where access.jsonc says (the cloud machine),
+  `bwrap` on Linux and WSL while bubblewrap can run (`sandboxUnavailable()` is undefined), else `none`.
+- **Pairing a Linux or WSL machine.** `./runner/install.sh --pair` (no name) pairs, then installs the systemd unit as
+  the machine the approval named; or `pt runner-token <name>` on that machine and `./runner/install.sh <name>`.
+- **Claude Code on WSL.** PR3's `claude auth status` check drops the Windows folders from PATH, as commands get it.
+- **Settings.** General has Machines (PR5, with Add machine) and then Devices (PR8). The sidebar pill is Machines.
 
 ## Risks
 
 - **Trust widens with pairing.** Every token gets GitHub, workspace, Artifacts and USER.md power, and minting `cloud`
   would hijack the cloud runner. Caps, the reserved id and the re-mint guard land in PR1, before web pairing (PR5).
-- **Linux runs unconfined today.** Off macOS and outside the container the file helper has no kernel sandbox. Under WSL,
-  interop and `/mnt/c` escape a Linux sandbox. Ubuntu 23.10 and later can block bwrap.
+- **Linux ran unconfined before PR6.** Off macOS and outside the container the file helper had no kernel sandbox; PR6
+  confines it under bubblewrap and refuses shell and file tools when bubblewrap can't run. Under WSL, interop and
+  `/mnt/c` escape a Linux sandbox (PR7 closes both). Ubuntu 23.10 and later can block bwrap (install.sh prints the fix).
 - **Paths are per machine.** cwd, embedded media, screenshots and the cloud's "same home" point at the wrong file after
   a move unless media is tagged with its machine and the cloud HOME is frozen.
 - **Prompt cache.** Online state or verbose grants for N machines in the prompt would break the cache on every sleep
@@ -314,6 +330,7 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   `~/.config/pi-term`, makes two machines evict each other in a loop.
 - **Availability.** systemd user units stop at logout without linger and WSL stops when idle, so those machines will
   often look asleep.
-- **Push presence.** A dead or hibernated socket counts as viewing today; presence must use heartbeat freshness.
+- **Push presence.** A dead or hibernated socket counted as viewing before PR8; presence now uses visibility and heartbeat
+  freshness (90 s).
 - **Version skew.** The Worker deploys on merge; runners update by hand and `hello.version` is never checked. Protocol
   changes stay additive until a minimum-version check exists.
