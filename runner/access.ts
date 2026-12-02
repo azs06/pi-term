@@ -19,7 +19,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
-import { detectPlatform, type HostPlatform, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
+import { detectPlatform, type HostPlatform, hostFacts, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
 import { vsockFilter } from "./seccomp.ts";
 
 /** This checkout (or the image's copy): the file helper runs from it, so its sandbox may read it. */
@@ -48,7 +48,7 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  * folder through `shellEnv` instead.
  *
  * In a cloud container, `"shell": "container"` runs commands without the macOS sandbox (the container is the sandbox),
- * as `"shellUser"` so they cannot read the runner's credentials. It has no effect on macOS.
+ * as `"shellUser"` so they cannot read the runner's credentials. It has no effect on macOS, and is refused on WSL.
  */
 
 export type FolderAccess = "read" | "read-write";
@@ -123,17 +123,18 @@ export function linuxRuntimeDeny(uid = process.getuid?.(), runtimeDir = process.
 
 /**
  * WSL's ways out of a Linux sandbox, denied even under a grant of `/`: /init, which runs Windows programs (WSL's binfmt
- * entry hands them to it); the interop servers' sockets in /run/WSL, through which it starts them; the folder WSL
- * shares between distros (`wsl`, where Docker Desktop keeps its sockets); and WSLg's (`wslg`: display, audio, and its
- * runtime folder). WSL mounts those two under the automount root (`<root>/wsl`, so /wsl with a root of /); /mnt/wsl and
- * /mnt/wslg stay denied too, where its own init mounts the first and tools look for them.
+ * entry hands them to it); the interop servers' sockets in /run/WSL, through which it starts them; /run/wsl, where
+ * virtiofs mode mounts every Windows drive together; the folder WSL shares between distros (`wsl`, where Docker Desktop
+ * keeps its sockets); and WSLg's (`wslg`: display, audio, and its runtime folder). WSL mounts those two under the
+ * automount root it booted with (`<root>/wsl`, so /wsl with a root of /), so they are denied under each of `roots`
+ * (`automountRoots`); /mnt/wsl and /mnt/wslg stay denied too, where its own init mounts the first and tools look for them.
  */
-export function wslDeny(automountRoot: string): string[] {
-	return [...new Set(["/init", "/run/WSL", "/mnt/wsl", "/mnt/wslg", join(automountRoot, "wsl"), join(automountRoot, "wslg")])];
+export function wslDeny(roots: readonly string[]): string[] {
+	return [...new Set(["/init", "/run/WSL", "/run/wsl", "/mnt/wsl", "/mnt/wslg", ...roots.flatMap((root) => [join(root, "wsl"), join(root, "wslg")])])];
 }
 
 /** `wslDeny` for the default automount root. */
-export const WSL_DENY = wslDeny("/mnt");
+export const WSL_DENY = wslDeny(["/mnt"]);
 
 /** What the policy keeps of WSL's details, or nothing off WSL. */
 function wslPolicy(host: HostPlatform): AccessPolicy["wsl"] {
@@ -296,7 +297,7 @@ export function parseJsonc(text: string): unknown {
 function denyAll(error: string, stateDir: string, host: HostPlatform): AccessPolicy {
 	return {
 		grants: [],
-		deny: [...builtInDeny(stateDir), ...(host.os === "wsl" ? wslDeny(host.wsl?.automountRoot ?? "/mnt") : [])].map((path) => canonical(expandHome(path))),
+		deny: [...builtInDeny(stateDir), ...(host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [])].map((path) => canonical(expandHome(path))),
 		readOnly: [runnerData()],
 		toolPaths: [],
 		toolWritePaths: [],
@@ -336,6 +337,13 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		return value as string[];
 	};
 	try {
+		// The container shell runs commands with no sandbox, for the cloud's container, which is the sandbox there.
+		// Detection never takes WSL for a container, so here it can only be a copied config, and would open Windows.
+		if (host.os === "wsl" && config.shell === "container") {
+			throw new Error(
+				`"shell": "container" is for the cloud's container; on WSL it would run commands without the sandbox, open to Windows through interop and the drives. Remove it`,
+			);
+		}
 		if (!Array.isArray(config.folders)) throw new Error(`"folders" must be a list`);
 		const folders = config.folders.map((entry) => {
 			const { path, access, note } = (entry ?? {}) as { path?: unknown; access?: unknown; note?: unknown };
@@ -352,7 +360,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			return canonical(expanded);
 		};
 		const runtime = process.platform === "linux" && config.shell !== "container" ? linuxRuntimeDeny() : [];
-		const wslRules = host.os === "wsl" && config.shell !== "container" ? wslDeny(host.wsl?.automountRoot ?? "/mnt") : [];
+		const wslRules = host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [];
 		const deny = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny")].map(absolute);
 		const readOnly = [runnerData()];
 		const browser = screenshotBrowserGrant(home, stateDir);
@@ -385,22 +393,31 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		if (config.shellUser !== undefined && (typeof config.shellUser !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(config.shellUser))) {
 			throw new Error(`"shellUser" must be a user name`);
 		}
-		const wsl = config.shell === "container" ? undefined : wslPolicy(host);
+		const wsl = wslPolicy(host);
 		if (wsl !== undefined) {
 			// On a Windows drive, names ignore case (DrvFs's case=off) and NTFS may give long ones 8.3 short forms
 			// (SECRET~1). bubblewrap masks the one name a rule spells, so a command could reach the path by another, and
 			// the file methods compare names as spelt too. A rule under a folder on a drive that commands see therefore
-			// refuses the config; one naming the folder itself is masked where only that name exists.
+			// refuses the config; one naming the folder itself is masked where only that name exists. Below the drive's
+			// mount point, names are compared ignoring case, so a rule spelt in another case than the grant is caught too;
+			// so is a grant inside a protected path spelt in another case, which would otherwise be mounted unmasked.
 			const drives = driveRoots(wsl);
 			const shown = [...folders.map((folder) => folder.root.path), ...toolPaths, ...toolWritePaths];
+			const folded = (path: string, drive: string) => (within(path, drive) ? drive + path.slice(drive.length).toLowerCase() : path);
 			for (const rule of [...deny, ...readOnly]) {
 				const drive = windowsDriveOf(rule, drives);
-				const holder = drive === undefined ? undefined : shown.find((root) => root !== rule && within(rule, root) && reaches(root, rule, drives));
-				if (drive !== undefined && holder !== undefined) {
+				if (drive === undefined) continue;
+				const what = deny.includes(rule) ? "protected" : "the runner's own and read-only";
+				const holder = shown.find((root) => root !== rule && within(folded(rule, drive), folded(root, drive)) && reaches(root, rule, drives));
+				if (holder !== undefined) {
 					throw new Error(
-						`${rule} is ${deny.includes(rule) ? "protected" : "the runner's own and read-only"} but inside ${holder}, on the Windows drive ${drive}, ` +
+						`${rule} is ${what} but inside ${holder}, on the Windows drive ${drive}, ` +
 							"where names ignore case and may have short 8.3 forms, so commands could reach it by another name; grant the folders beside it instead",
 					);
+				}
+				const variant = shown.find((root) => within(folded(root, drive), folded(rule, drive)) && !within(root, rule));
+				if (variant !== undefined) {
+					throw new Error(`${variant} is inside ${rule}, which is ${what}, spelt in another case on the Windows drive ${drive}, where names ignore case; spell them alike`);
 				}
 			}
 		}
@@ -806,9 +823,15 @@ export function denyPlaceholders(
 	return [...denied, ...kept];
 }
 
-/** A program on this machine: on the PATH, else where distributions put it. */
-function findProgram(name: string, path: string): string | undefined {
+/**
+ * A program on this machine: on the PATH, else where distributions put it. On WSL (`wsl`), never one on a Windows
+ * drive, by its real path: the runner runs it outside the sandbox (the probes, then as the sandbox's launcher), and
+ * DrvFs marks every file there executable, so any file of that name in a Windows folder on the PATH (WSL appends them),
+ * or in a granted one, would do.
+ */
+function findProgram(name: string, path: string, wsl?: Pick<WslInfo, "drives" | "automountRoot">): string | undefined {
 	for (const candidate of [...path.split(delimiter).filter(Boolean).map((dir) => join(dir, name)), `/usr/bin/${name}`]) {
+		if (wsl !== undefined && onWindowsDrive(canonical(candidate), wsl)) continue;
 		try {
 			accessSync(candidate, constants.X_OK);
 			return candidate;
@@ -819,8 +842,8 @@ function findProgram(name: string, path: string): string | undefined {
 	return undefined;
 }
 
-/** bubblewrap on this machine. */
-export const findBwrap = (path = process.env.PATH ?? "") => findProgram("bwrap", path);
+/** bubblewrap on this machine (on WSL, not on a Windows drive). */
+export const findBwrap = (path = process.env.PATH ?? "", wsl?: Pick<WslInfo, "drives" | "automountRoot">) => findProgram("bwrap", path, wsl);
 
 /**
  * The address commands send DNS queries to (their resolv.conf names only it): pasta forwards them to the host's
@@ -948,12 +971,12 @@ const intoSandbox = (seccomp: string | undefined) =>
  * the exit status coming back. Some pasta builds (Debian 12's) also give the command a PID namespace without its own
  * /proc, where bubblewrap fails; `unshare --mount-proc` gives it one.
  */
-export function probePasta(bwrap: string, empty: AccessPolicy, path = process.env.PATH ?? ""): CommandNetwork {
-	const pasta = findProgram("pasta", path);
+export function probePasta(bwrap: string, empty: AccessPolicy, path = process.env.PATH ?? "", wsl?: Pick<WslInfo, "drives" | "automountRoot">): CommandNetwork {
+	const pasta = findProgram("pasta", path, wsl);
 	if (pasta === undefined) return { ok: false, reason: NO_PASTA };
-	const setpriv = findProgram("setpriv", path);
+	const setpriv = findProgram("setpriv", path, wsl);
 	if (setpriv === undefined) return { ok: false, reason: NO_SETPRIV };
-	const setsid = findProgram("setsid", path);
+	const setsid = findProgram("setsid", path, wsl);
 	if (setsid === undefined) return { ok: false, reason: NO_SETSID };
 	const help = spawnSync(pasta, ["--help"], { encoding: "utf8", timeout: 10_000 });
 	const loopback = pastaLoopback(`${help.stdout ?? ""}${help.stderr ?? ""}`);
@@ -965,7 +988,7 @@ export function probePasta(bwrap: string, empty: AccessPolicy, path = process.en
 	const run = (through: string[]) => probeRun(setsid, command, [...prefix, ...args, "--", ...INTO_SANDBOX, ...through, ...inner]);
 	const direct = run([]);
 	if (direct.status === 3) return { ok: true, pasta, before, loopback, through: [] };
-	const unshare = findProgram("unshare", path);
+	const unshare = findProgram("unshare", path, wsl);
 	if (unshare !== undefined) {
 		const through = [unshare, "--mount", "--mount-proc"];
 		if (run(through).status === 3) return { ok: true, pasta, before, loopback, through };
@@ -1048,14 +1071,14 @@ const readSysctl = (name: string) => {
 /**
  * Runs `true` under the same bubblewrap flags as commands (with nothing granted, and on WSL 2 the seccomp filter), so a
  * broken setup shows at start, then checks whether commands can have a network through pasta (`probePasta`); without
- * one they still run, offline.
+ * one they still run, offline. On WSL (`wsl`), pasta and its helpers are never taken from a Windows drive (`findProgram`).
  */
-export function probeBubblewrap(bwrap = findBwrap(), seccomp?: Buffer): SandboxProbe {
+export function probeBubblewrap(bwrap = findBwrap(), seccomp?: Buffer, wsl?: Pick<WslInfo, "drives" | "automountRoot">): SandboxProbe {
 	if (bwrap === undefined) return { ok: false, reason: bwrapFailure(undefined, readSysctl) };
 	const empty: AccessPolicy = { grants: [], deny: [], readOnly: [], toolPaths: [], toolWritePaths: [], shellEnv: {}, scratch: [], shell: "sandbox", summary: { folders: [] } };
 	const filter = seccomp === undefined ? {} : { seccomp: 0 };
 	const result = spawnSync(bwrap, [...bwrapArgs(empty, { tmp: "/", chdir: "/", ...filter }), "--", "true"], { encoding: "utf8", timeout: 10_000, input: seccomp });
-	if (result.status === 0) return { ok: true, bwrap, network: probePasta(bwrap, empty) };
+	if (result.status === 0) return { ok: true, bwrap, network: probePasta(bwrap, empty, undefined, wsl) };
 	if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return { ok: false, reason: bwrapFailure(undefined, readSysctl) };
 	return { ok: false, reason: bwrapFailure(result.stderr || result.error?.message || `exit code ${result.status}`, readSysctl) };
 }
@@ -1082,7 +1105,7 @@ export function sandboxUnavailable(policy: AccessPolicy): string | undefined {
 	if (process.platform === "darwin" || policy.shell === "container") return undefined;
 	if (process.platform !== "linux") return `the sandbox needs macOS or Linux, not ${process.platform}`;
 	if (policy.wsl?.version === 1) return WSL1_UNSUPPORTED;
-	probed ??= probeBubblewrap(findBwrap(), policy.wsl !== undefined ? vsockFilter() : undefined);
+	probed ??= probeBubblewrap(findBwrap(undefined, policy.wsl), policy.wsl !== undefined ? vsockFilter() : undefined, policy.wsl);
 	return probed.ok ? undefined : probed.reason;
 }
 
@@ -1125,9 +1148,9 @@ const readText = (path: string) => {
 export function wslDriveStamp(
 	automountRoot: string,
 	mountinfo = readText("/proc/self/mountinfo"),
-	exists = (path: string) => pathKind(path) !== "missing",
+	directory = (path: string) => hostFacts.directory(path),
 ): string {
-	return windowsDrives(mountinfo, automountRoot, exists).join("\0");
+	return windowsDrives(mountinfo, automountRoot, directory).join("\0");
 }
 
 /** The policy for this machine, reloaded when the config file changes, with the sandbox files kept in step. */
@@ -1156,10 +1179,13 @@ export class AccessControl {
 	onChange: (summary: AccessSummary) => void = () => {};
 	readonly file: string;
 	private readonly stateDir: string;
+	/** What machine this is, read again at every load (the drives change). */
+	private readonly detect: () => HostPlatform;
 
-	constructor(file: string, stateDir: string) {
+	constructor(file: string, stateDir: string, detect: () => HostPlatform = () => detectPlatform()) {
 		this.file = file;
 		this.stateDir = stateDir;
+		this.detect = detect;
 		const sandboxDir = join(stateDir, "sandbox");
 		this.profilePath = join(sandboxDir, "shell.sb");
 		this.helperProfilePath = join(sandboxDir, "files.sb");
@@ -1275,12 +1301,13 @@ export class AccessControl {
 	/**
 	 * On Linux, which protected and read-only paths exist: bubblewrap masks and binds what is there when the policy
 	 * loads, so a credential folder created later (`aws configure`) under a read-only grant reloads it, as does a
-	 * read-only folder that appears or goes away. On WSL, so does a Windows drive mounted since (`wslDriveStamp`).
+	 * read-only folder that appears or goes away. On WSL, so does a Windows drive mounted since (`wslDriveStamp`):
+	 * `drives`, at a load, are the ones the policy was built from, so one mounted while it loads still differs.
 	 */
-	private denyStamp(policy: AccessPolicy): string {
+	private denyStamp(policy: AccessPolicy, drives = policy.wsl && wslDriveStamp(policy.wsl.automountRoot)): string {
 		if (process.platform !== "linux" || policy.shell !== "sandbox") return "";
 		const stamp = [...policy.deny, ...policy.readOnly].map((path) => (pathKind(path) === "missing" ? 0 : 1)).join("");
-		return policy.wsl === undefined ? stamp : `${stamp}:${wslDriveStamp(policy.wsl.automountRoot)}`;
+		return drives === undefined ? stamp : `${stamp}:${drives}`;
 	}
 
 	private load(): AccessPolicy {
@@ -1292,9 +1319,10 @@ export class AccessControl {
 		} catch {
 			text = undefined;
 		}
-		const policy = policyFrom(text, this.file, this.stateDir);
+		const host = this.detect();
+		const policy = policyFrom(text, this.file, this.stateDir, host);
 		this.writeSandbox(policy);
-		this.denied = this.denyStamp(policy);
+		this.denied = this.denyStamp(policy, host.wsl?.drives.join("\0"));
 		return policy;
 	}
 

@@ -96,6 +96,19 @@ function install(args: string[] = [], extra: NodeJS.ProcessEnv = {}, script = IN
 	return { code: ran.status, output: ran.stdout + ran.stderr };
 }
 
+/**
+ * install.sh in a repo of its own (`repo`, under the home folder) whose runner/install-report.ts prints `report`, or
+ * runs `script` instead: the real one tells what this machine is, and is tested on its own (platform.test.ts describes
+ * the machines there).
+ */
+function reporting(report: string[], { repo = "repo", script }: { repo?: string; script?: string } = {}): string {
+	const runner = join(home, repo, "runner");
+	mkdirSync(runner, { recursive: true });
+	writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8"));
+	writeFileSync(join(runner, "install-report.ts"), script ?? `console.log(${JSON.stringify(report.join("\n"))});\n`);
+	return join(runner, "install.sh");
+}
+
 const browser = () => join(home, RUNNER_BROWSER_DIR);
 const choice = () => {
 	try {
@@ -342,6 +355,8 @@ describe("install.sh's screenshot browser", () => {
 describe("install.sh on Linux", () => {
 	const linux = { STUB_OS: "Linux" };
 	const unit = () => readFileSync(join(home, ".config/systemd/user/pi-term-runner.service"), "utf8");
+	/** install.sh where install-report.ts says plain Linux, whatever this machine is. */
+	let plain: string;
 
 	beforeEach(() => {
 		// systemd is per user, like launchd: these stand in for it. bwrap and pasta work; setsid runs its command.
@@ -354,6 +369,7 @@ describe("install.sh on Linux", () => {
 			const found = spawnSync("bash", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout.trim();
 			if (found !== join(stubs, name)) throw new Error(`${name} is not the stub (${found}); refusing to run install.sh`);
 		}
+		plain = reporting(["os=linux"]);
 	});
 
 	it("needs a runner name, as letters, digits, '.', '_' or '-' (\"mac\" would evict the Mac's runner)", () => {
@@ -366,7 +382,7 @@ describe("install.sh on Linux", () => {
 	});
 
 	it("installs a systemd user unit for the named runner, starts it, and turns on lingering; launchd is left alone", () => {
-		const ran = install(["laptop"], linux);
+		const ran = install(["laptop"], linux, plain);
 		expect(ran.code).toBe(0);
 		expect(ran.output).toContain('installed pi-term-runner.service as runner "laptop"');
 		expect(unit()).toContain('Environment="PI_TERM_RUNNER=laptop"');
@@ -377,23 +393,20 @@ describe("install.sh on Linux", () => {
 		expect(log("loginctl.log")).toEqual([expect.stringMatching(/^enable-linger \S+$/)]);
 		expect(log("launchctl.log")).toEqual([]);
 		// PI_TERM_RUNNER names it too; the argument wins.
-		install([], { ...linux, PI_TERM_RUNNER: "box" });
+		install([], { ...linux, PI_TERM_RUNNER: "box" }, plain);
 		expect(unit()).toContain('Environment="PI_TERM_RUNNER=box"');
-		install(["laptop"], { ...linux, PI_TERM_RUNNER: "box" });
+		install(["laptop"], { ...linux, PI_TERM_RUNNER: "box" }, plain);
 		expect(unit()).toContain('Environment="PI_TERM_RUNNER=laptop"');
 	});
 
 	it("quotes the paths for systemd: % and $ in the repo's path are not specifiers or variables", () => {
-		const repo = join(home, "my %repo $x");
-		mkdirSync(join(repo, "runner"), { recursive: true });
-		writeFileSync(join(repo, "runner/install.sh"), readFileSync(INSTALL, "utf8"));
-		expect(install(["laptop"], linux, join(repo, "runner/install.sh")).code).toBe(0);
+		expect(install(["laptop"], linux, reporting(["os=linux"], { repo: "my %repo $x" })).code).toBe(0);
 		expect(unit()).toContain(`WorkingDirectory=${home}/my %%repo $x\n`);
 		expect(unit()).toMatch(new RegExp(`^ExecStart=".*" "${home.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}/my %%repo \\$\\$x/runner/main\\.ts"$`, "m"));
 	});
 
 	it("does not offer the screenshot browser, and says so when asked for it", () => {
-		const ran = install(["laptop", "--browser"], linux);
+		const ran = install(["laptop", "--browser"], linux, plain);
 		expect(ran.code).toBe(0);
 		expect(ran.output).toContain("screenshot browser: not on Linux");
 		expect(choice()).toBeUndefined();
@@ -402,21 +415,29 @@ describe("install.sh on Linux", () => {
 	});
 
 	it("on plain Linux, says nothing about WSL", () => {
-		// As install-report.ts says for plain Linux, whatever this machine is.
-		const runner = join(home, "repo/runner");
-		mkdirSync(runner, { recursive: true });
-		writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8"));
-		writeFileSync(join(runner, "install-report.ts"), `console.log("os=linux");\n`);
-		const ran = install(["laptop"], linux, join(runner, "install.sh"));
+		const ran = install(["laptop"], linux, plain);
 		expect(ran.code).toBe(0);
 		expect(ran.output).not.toContain("WSL");
 		expect(unit()).toContain(`Environment="PATH=${env.PATH}"`);
 	});
 
+	it("stops, with the error, when install-report.ts fails or names no Linux, rather than guess plain Linux", () => {
+		const failing = install(["laptop"], linux, reporting([], { script: `throw new Error("broken import");\n` }));
+		expect(failing.code).toBe(1);
+		expect(failing.output).toContain("broken import");
+		expect(failing.output).toContain("runner/install-report.ts failed");
+		for (const [i, report] of [[], ["wsl=2", "path=/usr/bin"], ["os=darwin"]].entries()) {
+			const odd = install(["laptop"], linux, reporting(report, { repo: `repo-${i}` }));
+			expect(odd.code).toBe(1);
+			expect(odd.output).toContain("printed no os=linux or os=wsl line");
+		}
+		expect(existsSync(join(home, ".config/systemd/user/pi-term-runner.service"))).toBe(false);
+	});
+
 	it("warns, and still installs, when bubblewrap cannot make a sandbox or pasta a network namespace", () => {
 		stub("bwrap", `echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`);
 		stub("pasta", `echo "Failed to open tun socket" >&2; exit 1`);
-		const ran = install(["laptop"], linux);
+		const ran = install(["laptop"], linux, plain);
 		expect(ran.code).toBe(0);
 		expect(ran.output).toContain("bubblewrap cannot create a sandbox");
 		expect(ran.output).toContain("bwrap: setting up uid map: Permission denied");
@@ -442,17 +463,8 @@ describe("install.sh on WSL", () => {
 		}
 	});
 
-	/**
-	 * install.sh in a repo of its own whose runner/install-report.ts prints `report` (the real one is tested on its own, in
-	 * platform.test.ts, with WSL machines described there): this machine is not WSL.
-	 */
-	function onWsl(report: string[]): string {
-		const runner = join(home, "repo/runner");
-		mkdirSync(runner, { recursive: true });
-		writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8"));
-		writeFileSync(join(runner, "install-report.ts"), `console.log(${JSON.stringify(report.join("\n"))});\n`);
-		return join(runner, "install.sh");
-	}
+	/** install.sh where install-report.ts says `report`: this machine is not WSL. */
+	const onWsl = (report: string[]) => reporting(report);
 
 	const wsl2 = (systemd: string, extra: string[] = []) => ["os=wsl", "wsl=2", "distro=Ubuntu", `systemd=${systemd}`, "interop=on", "path=/usr/bin:/bin", ...extra];
 
@@ -487,6 +499,18 @@ describe("install.sh on WSL", () => {
 		expect(ran.output).toContain("wsl.exe -d Ubuntu --exec sleep infinity");
 		expect(ran.output).toContain("nothing here changes Windows");
 		expect(log("loginctl.log")).toEqual([expect.stringMatching(/^enable-linger \S+$/)]);
+	});
+
+	it("looks bubblewrap and pasta up on the unit's PATH, without the Windows folders, whose files all look executable", () => {
+		const windows = join(home, "windows");
+		mkdirSync(windows);
+		for (const name of ["bwrap", "pasta"]) {
+			writeFileSync(join(windows, name), `#!/bin/sh\necho "ran ${name} from a Windows folder" >> "$HOME/windows.log"\nexit 0\n`, { mode: 0o755 });
+		}
+		const ran = install(["laptop"], { ...linux, PATH: `${windows}:${env.PATH}` }, onWsl(wsl2("running").map((line) => (line.startsWith("path=") ? `path=${env.PATH}` : line))));
+		expect(ran.code).toBe(0);
+		expect(log("windows.log")).toEqual([]);
+		expect(readFileSync(unitFile(), "utf8")).toContain(`Environment="PATH=${env.PATH}"`);
 	});
 
 	it("warns about the repo and granted folders on a Windows drive, and still installs", () => {

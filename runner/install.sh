@@ -69,7 +69,11 @@ if [ "$OS" = Darwin ]; then
 else
 	# WSL is Linux with differences the runner checks for (runner/install-report.ts reports them, one key=value per line):
 	# WSL 1 cannot run the sandbox, systemd is off unless /etc/wsl.conf turns it on, Windows folders are on the PATH, and
-	# the Windows drives under /mnt are slow.
+	# the Windows drives under /mnt are slow. A report that fails, or names no Linux, stops here: guessing plain Linux
+	# would skip the WSL 1 refusal and put the Windows folders on the unit's PATH.
+	REPORT="$("$NODE" "$REPO/runner/install-report.ts" "$REPO" "$ACCESS")" \
+		|| { echo "could not tell what kind of Linux this is: runner/install-report.ts failed (its error is above)" >&2; exit 1; }
+	REPORTED_OS=""
 	WSL=""
 	WSL_SYSTEMD=""
 	DISTRO=""
@@ -77,13 +81,18 @@ else
 	SLOW=()
 	while IFS= read -r line; do
 		case "$line" in
+			os=*) REPORTED_OS="${line#os=}" ;;
 			wsl=*) WSL="${line#wsl=}" ;;
 			systemd=*) WSL_SYSTEMD="${line#systemd=}" ;;
 			distro=*) DISTRO="${line#distro=}" ;;
 			path=*) UNIT_PATH="${line#path=}" ;;
 			slow=*) SLOW+=("${line#slow=}") ;;
 		esac
-	done < <("$NODE" "$REPO/runner/install-report.ts" "$REPO" "$ACCESS" 2>/dev/null || true)
+	done <<< "$REPORT"
+	if [ "$REPORTED_OS" != linux ] && [ "$REPORTED_OS" != wsl ]; then
+		echo "could not tell what kind of Linux this is: runner/install-report.ts printed no os=linux or os=wsl line (it printed: ${REPORT:-nothing})" >&2
+		exit 1
+	fi
 	if [ "$WSL" = 1 ]; then
 		echo "this is WSL 1, which has no Linux kernel namespaces, so the runner's sandbox (bubblewrap) cannot run here." >&2
 		echo "  convert the distro to WSL 2, in Windows: wsl.exe --set-version ${DISTRO:-<distro>} 2 (wsl.exe -l -v lists them); then run this again" >&2
@@ -317,7 +326,9 @@ fi
 
 if [ "$OS" != Darwin ]; then
 	# Shell and file tools run under bubblewrap; without it they fail (never unconfined). Same namespaces the runner asks for.
-	BWRAP="$(command -v bwrap || true)"
+	# bwrap and pasta are looked up on the unit's PATH, which on WSL has no Windows folders: their files all look
+	# executable, and the probes run what they find.
+	BWRAP="$(PATH="$UNIT_PATH" command -v bwrap || true)"
 	[ -n "$BWRAP" ] || [ ! -x /usr/bin/bwrap ] || BWRAP=/usr/bin/bwrap
 	if [ -z "$BWRAP" ]; then
 		echo "warning: bubblewrap is not installed, so shell and file tools will fail on this machine." >&2
@@ -351,7 +362,7 @@ APPARMOR
 	fi
 	# Each command gets its own network namespace; pasta (from passt) connects it to the internet. Without it, commands
 	# still run, with no network.
-	PASTA="$(command -v pasta || true)"
+	PASTA="$(PATH="$UNIT_PATH" command -v pasta || true)"
 	[ -n "$PASTA" ] || [ ! -x /usr/bin/pasta ] || PASTA=/usr/bin/pasta
 	if [ -z "$PASTA" ]; then
 		echo "warning: passt is not installed, so the agent's commands will have no network on this machine." >&2
@@ -360,7 +371,7 @@ APPARMOR
 		# When pasta fails to set up the namespace, the child it started stays behind, holding its output: write to a
 		# file rather than a pipe, in a session of its own that is killed afterwards.
 		PROBE_OUT="$(mktemp)"
-		setsid "$PASTA" --config-net --foreground --quiet --log-file /dev/null -t none -u none -T none -U none -- true >"$PROBE_OUT" 2>&1 &
+		PATH="$UNIT_PATH" setsid "$PASTA" --config-net --foreground --quiet --log-file /dev/null -t none -u none -T none -U none -- true >"$PROBE_OUT" 2>&1 &
 		PROBE_PID=$!
 		PROBE_STATUS=0
 		wait "$PROBE_PID" || PROBE_STATUS=$?

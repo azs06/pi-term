@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import {
 	type AccessPolicy,
 	builtInDeny,
 	bwrapArgs,
+	canonical,
 	bwrapFailure,
 	denial,
 	denyPlaceholders,
@@ -31,7 +32,7 @@ import {
 	wslDeny,
 	wslDriveStamp,
 } from "./access.ts";
-import type { HostPlatform } from "./platform.ts";
+import { type HostPlatform, windowsDrives } from "./platform.ts";
 import { vsockFilter } from "./seccomp.ts";
 
 const HOME = "/home/u";
@@ -425,6 +426,31 @@ describe("probing pasta without util-linux", () => {
 	});
 });
 
+describe("finding the sandbox's programs on WSL", () => {
+	let dir: string | undefined;
+	afterEach(() => {
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("never takes one from a Windows drive, by its real path: DrvFs marks every file there executable", () => {
+		dir = mkdtempSync(join(tmpdir(), "pi-term-launchers-"));
+		for (const sub of ["win", "link", "linux"]) mkdirSync(join(dir, sub));
+		for (const sub of ["win", "linux"]) writeFileSync(join(dir, sub, "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		symlinkSync(join(dir, "win", "bwrap"), join(dir, "link", "bwrap"));
+		const onWsl = { drives: [canonical(join(dir, "win"))], automountRoot: "/nowhere" };
+		const path = ["win", "link", "linux"].map((sub) => join(dir!, sub)).join(":");
+		expect(findBwrap(path)).toBe(join(dir, "win", "bwrap"));
+		expect(findBwrap(path, onWsl)).toBe(join(dir, "linux", "bwrap"));
+	});
+
+	it.skipIf(existsSync("/usr/bin/pasta"))("gives commands no network when pasta is only on a Windows drive, rather than probing it", () => {
+		dir = mkdtempSync(join(tmpdir(), "pi-term-launchers-"));
+		for (const name of ["pasta", "setpriv", "setsid"]) writeFileSync(join(dir, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		const onWsl = { drives: [canonical(dir)], automountRoot: "/nowhere" };
+		expect(probePasta("/bin/false", policy({}), dir, onWsl)).toEqual({ ok: false, reason: expect.stringContaining("install passt") });
+	});
+});
+
 describe("reloading when a protected path appears", () => {
 	const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 	let dir: string | undefined;
@@ -449,13 +475,35 @@ describe("reloading when a protected path appears", () => {
 		access.policy();
 		expect(access.generation).toBe(generation + 1);
 	});
+
+	it("on WSL, reloads when a drive is mounted while the policy loads: the stamp is of the drives it was built from", () => {
+		dir = mkdtempSync(join(tmpdir(), "bwrap-stamp-"));
+		const root = join(dir, "mnt");
+		mkdirSync(root);
+		const file = join(dir, "access.jsonc");
+		writeFileSync(file, JSON.stringify({ folders: [{ path: join(dir, "work"), access: "read" }] }));
+		Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+		// The first detection reads the mount table just before E: is mounted at <root>/e.
+		let loads = 0;
+		const detect = (): HostPlatform => {
+			const drives = loads++ === 0 ? [] : [join(root, "e")];
+			mkdirSync(join(root, "e"), { recursive: true });
+			return { os: "wsl", wsl: { version: 2, interop: false, systemd: { configured: false, running: false }, automountRoot: root, roots: [root], drives } };
+		};
+		const access = new AccessControl(file, join(dir, "state"), detect);
+		const generation = access.generation;
+		access.policy();
+		expect(access.generation).toBe(generation + 1);
+		expect(access.policy().wsl?.drives).toEqual([canonical(join(root, "e"))]);
+		expect(access.generation).toBe(generation + 1);
+	});
 });
 
 describe("on WSL", () => {
 	const wsl = { version: 2 as const, drives: ["/mnt/c", "/mnt/d"], automountRoot: "/mnt" };
 	const host: HostPlatform = {
 		os: "wsl",
-		wsl: { ...wsl, distro: "Ubuntu", interop: true, systemd: { configured: true, running: true } },
+		wsl: { ...wsl, roots: ["/mnt"], distro: "Ubuntu", interop: true, systemd: { configured: true, running: true } },
 	};
 	const wslFiles: Record<string, PathKind> = {
 		"/init": "file",
@@ -487,9 +535,22 @@ describe("on WSL", () => {
 		const linux = policyFrom(config, file, "/state", { os: "linux" });
 		expect(linux.deny).not.toContain("/run/WSL");
 		expect(linux.wsl).toBeUndefined();
-		const container = policyFrom(JSON.stringify({ folders: [{ path: "/", access: "read" }], shell: "container" }), file, "/state", host);
+		// A container is plain Linux to detection, even on a WSL 2 kernel: no WSL rules there.
+		const container = policyFrom(JSON.stringify({ folders: [{ path: "/", access: "read" }], shell: "container" }), file, "/state", { os: "linux", container: true });
 		expect(container.deny).not.toContain("/init");
 		expect(container.wsl).toBeUndefined();
+		expect(container.shell).toBe("container");
+	});
+
+	it("refuses the container shell on WSL, which would run commands unconfined with Windows open to them", () => {
+		const file = "/state/access.jsonc";
+		const copied = policyFrom(JSON.stringify({ folders: [{ path: "/", access: "read-write" }], shell: "container", shellUser: "agent" }), file, "/state", host);
+		expect(copied.summary.error).toContain(`"shell": "container" is for the cloud's container`);
+		expect(copied.grants).toEqual([]);
+		expect(copied.shell).toBe("sandbox");
+		expect(copied.wsl).toEqual(wsl);
+		expect(copied.deny).toContain("/run/WSL");
+		expect(denial(copied, "/mnt/c/Users/x", "write", file)).toContain("not accessible");
 	});
 
 	it("keeps a Windows drive from the file methods unless a grant names it or a folder on it", () => {
@@ -570,13 +631,13 @@ describe("on WSL", () => {
 	it("denies WSL's shared folders where the automount root puts them, / included", () => {
 		const file = "/state/access.jsonc";
 		const config = JSON.stringify({ folders: [{ path: "/", access: "read" }] });
-		const at = (root: string) => policyFrom(config, file, "/state", { os: "wsl", wsl: { ...host.wsl!, automountRoot: root, drives: [] } });
+		const at = (root: string) => policyFrom(config, file, "/state", { os: "wsl", wsl: { ...host.wsl!, automountRoot: root, roots: [root], drives: [] } });
 		expect(at("/windir").deny).toEqual(expect.arrayContaining(["/windir/wsl", "/windir/wslg", "/mnt/wsl", "/mnt/wslg"]));
 		const top = at("/");
 		expect(top.deny).toEqual(expect.arrayContaining(["/wsl", "/wslg"]));
 		expect(denial(top, "/wsl/docker-desktop/shared-sockets", "read", file)).toContain("is protected");
-		expect(policyFrom("{", file, "/state", { os: "wsl", wsl: { ...host.wsl!, automountRoot: "/" } }).deny).toContain("/wslg");
-		expect(wslDeny("/mnt")).toEqual(WSL_DENY);
+		expect(policyFrom("{", file, "/state", { os: "wsl", wsl: { ...host.wsl!, automountRoot: "/", roots: ["/"] } }).deny).toContain("/wslg");
+		expect(wslDeny(["/mnt"])).toEqual(WSL_DENY);
 	});
 
 	it("mounts no grant or tool path inside a protected path: the protected path beats it", () => {
@@ -629,6 +690,69 @@ describe("on WSL", () => {
 		expect(wslDriveStamp("/mnt", after, exists)).not.toBe(wslDriveStamp("/mnt", before, exists));
 		expect(wslDriveStamp("/mnt", before, (path) => exists(path) || path === "/mnt/f")).not.toBe(wslDriveStamp("/mnt", before, exists));
 		expect(wslDriveStamp("/mnt", before, exists)).toBe(wslDriveStamp("/mnt", before, exists));
+	});
+
+	it("refuses a protected path inside a granted drive folder spelt in another case, and a grant inside one spelt so", () => {
+		const file = "/state/access.jsonc";
+		const config = (folders: string[], extra: Record<string, unknown> = {}) =>
+			JSON.stringify({ folders: folders.map((path) => ({ path, access: "read-write" })), ...extra });
+		const lower = policyFrom(config(["/mnt/c/Users/Alice/proj"], { deny: ["/mnt/c/users/alice/proj/secrets"] }), file, "/state", host);
+		expect(lower.summary.error).toContain("/mnt/c/users/alice/proj/secrets is protected but inside /mnt/c/Users/Alice/proj, on the Windows drive /mnt/c");
+		expect(denial(lower, "/mnt/c/Users/Alice/proj/secrets/key", "read", file)).toContain("not accessible");
+		// The granted folder itself, in another case: bubblewrap would mount the grant's name and mask none.
+		const itself = policyFrom(config(["/mnt/c/Users/Alice/Proj"], { deny: ["/mnt/c/Users/Alice/proj"] }), file, "/state", host);
+		expect(itself.summary.error).toContain("/mnt/c/Users/Alice/proj is protected but inside /mnt/c/Users/Alice/Proj");
+		// A grant inside a protected folder, spelt in another case, would be mounted with nothing masked.
+		const inside = policyFrom(config(["/", "/mnt/c/users/alice/proj/src"], { deny: ["/mnt/c/Users/Alice/proj"] }), file, "/state", host);
+		expect(inside.summary.error).toContain("/mnt/c/users/alice/proj/src is inside /mnt/c/Users/Alice/proj, which is protected, spelt in another case on the Windows drive /mnt/c");
+		// Spelt alike, that grant is simply not mounted (the protected path beats it). The drive's mount point is a Linux
+		// name, compared as spelt: /mnt/C is not C:.
+		expect(policyFrom(config(["/", "/mnt/c/Users/Alice/proj/src"], { deny: ["/mnt/c/Users/Alice/proj"] }), file, "/state", host).summary.error).toBeUndefined();
+		expect(policyFrom(config(["/mnt/C/Users/Alice/proj"], { deny: ["/mnt/c/users/alice/proj/x"] }), file, "/state", host).summary.error).toBeUndefined();
+	});
+
+	it("keeps a drive mounted inside another to its own grants, in the file methods and in bubblewrap", () => {
+		const file = "/state/access.jsonc";
+		const nested = { ...wsl, drives: ["/mnt/c", "/mnt/c/mounted", "/mnt/d"] };
+		const nestedKind = (path: string): PathKind => (path === "/mnt/c/mounted" || path === "/mnt/c/Users/u/proj/e" ? "dir" : wslKind(path));
+		const p = policy({ grants: [{ path: "/mnt/c", write: true }, { path: "/mnt/c/mounted", write: false }], wsl: nested });
+		expect(denial(p, "/mnt/c/mounted/file.txt", "write", file)).toContain("read-only");
+		expect(denial(p, "/mnt/c/mounted/file.txt", "read", file)).toBeUndefined();
+		expect(denial(p, "/mnt/c/Users/x", "write", file)).toBeUndefined();
+		const m = mounts(bwrapArgs(p, { tmp: "/t", kind: nestedKind }));
+		expect(at(m, ["--ro-bind-try", "/mnt/c/mounted", "/mnt/c/mounted"])).toBeGreaterThan(at(m, ["--bind-try", "/mnt/c", "/mnt/c"]));
+		// A drive mounted in a granted folder, not granted itself: denied to the file methods, an empty folder to commands.
+		const proj = policy({ grants: [{ path: "/mnt/c/Users/u/proj", write: true }], wsl: { ...wsl, drives: ["/mnt/c", "/mnt/c/Users/u/proj/e"] } });
+		expect(denial(proj, "/mnt/c/Users/u/proj/e/x", "read", file)).toContain("is on the Windows drive /mnt/c/Users/u/proj/e");
+		const pm = mounts(bwrapArgs(proj, { tmp: "/t", kind: nestedKind }));
+		expect(at(pm, ["--tmpfs", "/mnt/c/Users/u/proj/e"])).toBeGreaterThan(at(pm, ["--bind-try", "/mnt/c/Users/u/proj", "/mnt/c/Users/u/proj"]));
+		expect(pm).toContainEqual(["--remount-ro", "/mnt/c/Users/u/proj/e"]);
+	});
+
+	it("keeps virtiofs mode's drives from a grant of /: their shared mount under /run/wsl, and one mounted off the letters", () => {
+		const file = "/state/access.jsonc";
+		const guid = "3e5a5b6c-1f2d-4c3b-9a8e-7d6c5b4a3f2e";
+		const mountinfo = [
+			"40 30 0:41 / /run/wsl/virtiofs-mounts/drvfs rw,relatime - virtiofs drvfs rw",
+			`41 30 0:41 /${guid} /mnt/c rw,noatime - virtiofs drvfs rw`,
+			"42 30 0:42 / /media/usb rw,noatime - virtiofs 8f0e1d2c-3b4a-5968-7a6b-5c4d3e2f1a0b rw",
+		].join("\n");
+		const drives = windowsDrives(mountinfo, "/mnt", (path) => path === "/mnt/c");
+		const p = policyFrom(JSON.stringify({ folders: [{ path: "/", access: "read-write" }] }), file, "/state", { os: "wsl", wsl: { ...host.wsl!, drives } });
+		expect(p.deny).toContain("/run/wsl");
+		expect(denial(p, `/run/wsl/virtiofs-mounts/drvfs/${guid}/Users/me/.ssh/id_ed25519`, "read", file)).toContain("is protected");
+		expect(denial(p, "/media/usb/x", "read", file)).toContain("is on the Windows drive /media/usb");
+		const m = mounts(bwrapArgs(p, { tmp: "/t", kind: (path) => (path === "/run/wsl" || path === "/media/usb" ? "dir" : wslKind(path)) }));
+		expect(m).toContainEqual(["--tmpfs", "/run/wsl"]);
+		expect(m).toContainEqual(["--tmpfs", "/media/usb"]);
+		expect(m).toContainEqual(["--remount-ro", "/media/usb"]);
+	});
+
+	it("denies WSL's shared folders under every root WSL may have booted with", () => {
+		const config = JSON.stringify({ folders: [{ path: "/", access: "read" }] });
+		const pending = policyFrom(config, "/state/access.jsonc", "/state", { os: "wsl", wsl: { ...host.wsl!, roots: ["/mnt", "/windir"] } });
+		expect(pending.deny).toEqual(expect.arrayContaining(["/mnt/wsl", "/mnt/wslg", "/windir/wsl", "/windir/wslg"]));
+		expect(denial(pending, "/windir/wsl/docker-desktop/x", "read", "/state/access.jsonc")).toContain("is protected");
 	});
 
 	it("drops WSL's interop variables, and loads the seccomp filter when asked", () => {

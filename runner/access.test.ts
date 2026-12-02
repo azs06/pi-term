@@ -57,7 +57,9 @@ describe("policy", () => {
 	});
 
 	it("on the cloud machine, refuses home itself but allows ~/cloud (where the AgentDO's save and restore start)", () => {
-		const p = policy({ folders: [{ path: "~/workspace", access: "read-write" }, { path: "~/cloud", access: "read-write" }], shell: "container" });
+		// The cloud machine is a container, whatever runs these tests (a WSL distro refuses the container shell).
+		const config = { folders: [{ path: "~/workspace", access: "read-write" }, { path: "~/cloud", access: "read-write" }], shell: "container" };
+		const p = policyFrom(JSON.stringify(config), "/cfg/access.jsonc", join(dir, "state"), { os: "linux", container: true });
 		expect(denial(p, homedir(), "read", "cfg")).toContain("outside the folders this cloud machine has");
 		expect(denial(p, join(homedir(), "cloud"), "read", "cfg")).toBeUndefined();
 	});

@@ -1,23 +1,29 @@
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sandboxPathFilter } from "./access.ts";
 import {
+	automountRoots,
 	describeWsl,
 	detectPlatform,
 	type HostFacts,
+	hostFacts,
 	iniValue,
 	installReport,
 	onWindowsDrive,
 	runnerOs,
+	windowsDriveOf,
 	windowsDrives,
 	withoutWindowsPath,
 } from "./platform.ts";
 
-/** A machine described by its files (contents, or "" for one that only exists) and environment. */
+/** A machine described by its files (contents, or "" for one that only exists) and environment; their parents are folders. */
 function machine(given: Record<string, string | undefined>, env: Record<string, string> = {}, platform: NodeJS.Platform = "linux"): HostFacts {
 	const files = Object.fromEntries(Object.entries(given).filter((entry): entry is [string, string] => entry[1] !== undefined));
 	const dirs = new Set(Object.keys(files).flatMap((path) => path.split("/").slice(1, -1).map((_, i, parts) => `/${parts.slice(0, i + 1).join("/")}`)));
-	return { platform, env, read: (path) => files[path], exists: (path) => path in files || dirs.has(path) };
+	return { platform, env, read: (path) => files[path], exists: (path) => path in files || dirs.has(path), directory: (path) => dirs.has(path) };
 }
 
 const WSL1_KERNEL = "Linux version 4.4.0-19041-Microsoft (Microsoft@Microsoft.com) (gcc version 5.4.0 (GCC) ) #1237-Microsoft Sat Sep 11 14:32:00 PST 2021\n";
@@ -69,6 +75,7 @@ describe("telling WSL from Linux", () => {
 				interop: true,
 				systemd: { configured: false, running: false },
 				automountRoot: "/mnt",
+				roots: ["/mnt"],
 				drives: ["/mnt/c"],
 			},
 		});
@@ -124,6 +131,26 @@ describe("telling WSL from Linux", () => {
 		expect(detectPlatform(wsl2({ "/run/WSL/1_interop": undefined }, { container: "lxc" }))).toEqual({ os: "linux", container: true });
 	});
 
+	it("WSL despite /.dockerenv or /run/.containerenv, which a distro made with docker export and wsl --import keeps", () => {
+		for (const marker of ["/.dockerenv", "/run/.containerenv"]) {
+			const imported = detectPlatform(wsl2({ [marker]: "" }));
+			expect(imported.os).toBe("wsl");
+			expect(imported.wsl).toMatchObject({ version: 2, interop: true, drives: ["/media/backup disk", "/mnt/c"] });
+			// Under a systemd service, without WSL_DISTRO_NAME: /run/WSL still tells.
+			expect(detectPlatform(wsl2({ [marker]: "" }, {})).os).toBe("wsl");
+			// WSL_DISTRO_NAME alone too.
+			expect(detectPlatform(wsl2({ [marker]: "", "/run/WSL/1_interop": undefined })).os).toBe("wsl");
+		}
+		// WSL 1 runs no containers.
+		expect(detectPlatform(machine({ "/proc/version": WSL1_KERNEL, "/.dockerenv": "" })).os).toBe("wsl");
+	});
+
+	it("a container on Docker Desktop stays one, though a privileged one that mounts binfmt_misc sees WSL's VM-wide entry", () => {
+		const docker = { "/proc/version": WSL2_KERNEL, "/.dockerenv": "", "/proc/sys/fs/binfmt_misc/WSLInterop": INTEROP };
+		expect(detectPlatform(machine(docker))).toEqual({ os: "linux", container: true });
+		expect(detectPlatform(machine({ ...docker, "/.dockerenv": undefined }, { container: "docker" }))).toEqual({ os: "linux", container: true });
+	});
+
 	it("macOS and anything else", () => {
 		expect(detectPlatform(machine({}, {}, "darwin"))).toEqual({ os: "darwin" });
 		expect(detectPlatform(machine({}, {}, "win32"))).toEqual({ os: "other" });
@@ -143,11 +170,66 @@ describe("Windows drives", () => {
 		expect(windowsDrives(undefined, "/mnt", () => false)).toEqual([]);
 	});
 
+	it("are every virtiofs mount, wherever it is: virtiofs mode's shared mount under /run/wsl, a drive mounted off the letters, a bind of a drive folder", () => {
+		// As WSL's drvfs.cpp mounts them: one virtiofs device for every drive, each a GUID-named folder of it bound to its letter.
+		const guid = "3e5a5b6c-1f2d-4c3b-9a8e-7d6c5b4a3f2e";
+		const mounts = [
+			"40 30 0:41 / /run/wsl/virtiofs-mounts/drvfs rw,relatime - virtiofs drvfs rw",
+			`41 30 0:41 /${guid} /mnt/c rw,noatime - virtiofs drvfs rw`,
+			"42 30 0:42 / /media/usb rw,noatime - virtiofs 8f0e1d2c-3b4a-5968-7a6b-5c4d3e2f1a0b rw",
+			`43 30 0:41 /${guid}/Users/me /home/me/win rw,noatime - virtiofs drvfs rw`,
+			"44 30 0:43 / /home/me/c9 rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
+		].join("\n");
+		expect(windowsDrives(mounts, "/mnt", () => false)).toEqual(["/home/me/c9", "/home/me/win", "/media/usb", "/mnt/c", "/run/wsl/virtiofs-mounts/drvfs"]);
+	});
+
+	it("count only folders at the letters: not a file or a symlink there, whose target is a Linux folder", () => {
+		expect(detectPlatform(wsl2({ "/mnt/e": "" })).wsl?.drives).toEqual(["/media/backup disk", "/mnt/c"]);
+		const dir = mkdtempSync(join(tmpdir(), "pi-term-letters-"));
+		try {
+			mkdirSync(join(dir, "c"));
+			mkdirSync(join(dir, "linux"));
+			symlinkSync(join(dir, "linux"), join(dir, "d"));
+			writeFileSync(join(dir, "e"), "");
+			const facts: HostFacts = {
+				...hostFacts,
+				platform: "linux",
+				env: { WSL_DISTRO_NAME: "Ubuntu" },
+				read: (path) => (path === "/etc/wsl.conf" ? `[automount]\nroot=${dir}\n` : path === "/proc/version" ? WSL2_KERNEL : undefined),
+			};
+			expect(detectPlatform(facts).wsl?.drives).toEqual([join(dir, "c")]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("nested: a path is on the deepest drive that holds it", () => {
+		const drives = ["/mnt/c", "/mnt/c/mounted", "/mnt/d"];
+		expect(windowsDriveOf("/mnt/c/mounted/x", drives)).toBe("/mnt/c/mounted");
+		expect(windowsDriveOf("/mnt/c/mounted", drives)).toBe("/mnt/c/mounted");
+		expect(windowsDriveOf("/mnt/c/mountedx", drives)).toBe("/mnt/c");
+		expect(windowsDriveOf("/home/x", drives)).toBeUndefined();
+	});
+
+	it("keep WSL's shared folders where the mounted drives show the root WSL booted with, not only where wsl.conf says now", () => {
+		// Booted with root=/windir, the file since edited back to the default, WSL not restarted.
+		const live = "96 66 0:72 / /windir/c rw,noatime - 9p C:\\134 rw,dirsync,aname=drvfs;path=C:\\;symlinkroot=/windir/,mmap,trans=fd";
+		const pending = detectPlatform(wsl2({ "/proc/self/mountinfo": live, "/etc/wsl.conf": "[automount]\nroot=/mnt\n" }));
+		expect(pending.wsl?.automountRoot).toBe("/mnt");
+		expect(pending.wsl?.roots).toEqual(["/mnt", "/windir"]);
+		// The symlinkroot alone (a drive mounted elsewhere, by hand), or a virtiofs drive at a letter (no options to read).
+		expect(automountRoots("1 0 0:1 / /data rw - 9p E:\\134 rw,aname=drvfs;path=E:\\;symlinkroot=/w/", undefined)).toEqual(["/mnt", "/w"]);
+		expect(automountRoots("1 0 0:1 /x /top/c rw - virtiofs drvfs rw", undefined)).toEqual(["/mnt", "/top"]);
+		// An empty root is / to WSL.
+		expect(detectPlatform(wsl2({ "/etc/wsl.conf": "[automount]\nroot=\n" })).wsl?.roots).toEqual(["/", "/mnt"]);
+		expect(detectPlatform(wsl2()).wsl?.roots).toEqual(["/mnt"]);
+	});
+
 	it("follow /etc/wsl.conf's automount root, / included", () => {
-		const moved = detectPlatform(wsl2({ "/etc/wsl.conf": "[automount]\nroot = /windir/\n", "/windir/c": "" }));
+		const moved = detectPlatform(wsl2({ "/etc/wsl.conf": "[automount]\nroot = /windir/\n", "/windir/c/Windows": "" }));
 		expect(moved.wsl?.automountRoot).toBe("/windir");
 		expect(moved.wsl?.drives).toContain("/windir/c");
-		const top = detectPlatform(wsl2({ "/etc/wsl.conf": "[automount]\nroot=/\n", "/c": "" }));
+		const top = detectPlatform(wsl2({ "/etc/wsl.conf": "[automount]\nroot=/\n", "/c/Windows": "" }));
 		expect(top.wsl?.automountRoot).toBe("/");
 		expect(top.wsl?.drives).toContain("/c");
 		expect(detectPlatform(wsl2({ "/etc/wsl.conf": "[automount]\nroot=windir\n" })).wsl?.automountRoot).toBe("/mnt");
