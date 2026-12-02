@@ -8,6 +8,10 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
 
+// The folders these tests make stand in for root's (`findProgram`) and the runner's own, which no one else may write:
+// under a umask of 002 (Ubuntu's, for a user private group) they would be group-writable, and refused.
+process.umask(0o022);
+
 /**
  * install.sh's screenshot-browser choice, run for real in a throwaway home folder. `launchctl` and `npm` are stubs
  * earlier on PATH: launchd is per user, not per home folder, so the real one would restart this Mac's runner, and the
@@ -17,13 +21,21 @@ const INSTALL = join(import.meta.dirname, "install.sh");
 const INSTALLER = join(import.meta.dirname, "browser-installer");
 /** The Chrome build install.sh pins. */
 const BUILD = /^BROWSER_BUILD=(\S+)$/m.exec(readFileSync(INSTALL, "utf8"))?.[1] ?? "";
+/** What the printed .deb command runs as root (install.sh's ROOT_INSTALL). */
+const ROOT_INSTALL = /^\tROOT_INSTALL='(.*)'$/m.exec(readFileSync(INSTALL, "utf8"))?.[1] ?? "";
+
+/**
+ * Where the throwaway home folders go: not in /tmp where there is a /var/tmp, as the runner never takes a program from
+ * a temp dir (the access config's `scratch`), and the stubs here stand in for the machine's own.
+ */
+const HOMES = existsSync("/var/tmp") ? "/var/tmp" : tmpdir();
 
 let home: string;
 let stubs: string;
 let env: NodeJS.ProcessEnv;
 
 beforeEach(() => {
-	home = mkdtempSync(join(tmpdir(), "pi-term-install-"));
+	home = mkdtempSync(join(HOMES, "pi-term-install-"));
 	stubs = join(home, "stubs");
 	mkdirSync(stubs);
 	mkdirSync(join(home, ".config/pi-term"), { recursive: true });
@@ -100,16 +112,45 @@ function install(args: string[] = [], extra: NodeJS.ProcessEnv = {}, script = IN
 }
 
 /**
+ * install.sh's runner/sandbox-probe.ts, in a `reporting` repo: the runner's own choice of copies (the real
+ * `sandboxReport`, from copies of the runner's files there, so it reads that repo's manifest), with stand-ins for the
+ * probes: a copy works when it exits 0, else its error output says why not. This user's files stand in for root's,
+ * which are all the runner takes from the machine (`findProgram`).
+ */
+const FAKE_PROBE = `import { spawnSync } from "node:child_process";
+import { sandboxReport } from "./probe-lib.ts";
+const run = (path) => {
+	const ran = spawnSync(path, [], { encoding: "utf8" });
+	return ran.status === 0 ? { ok: true } : { ok: false, reason: (ran.stderr || ran.stdout || "").trim() || \`exit code \${ran.status}\` };
+};
+const runners = {
+	bwrap: (bwrap) => run(bwrap),
+	pasta: (_bwrap, pasta) => {
+		const ran = run(pasta);
+		return ran.ok ? { ok: true, pasta, before: [], loopback: [], through: [] } : ran;
+	},
+};
+console.log(sandboxReport(process.argv[2], { run: runners, owners: [process.getuid(), 0] }).join("\\n"));
+`;
+
+/**
  * install.sh in a repo of its own (`repo`, under the home folder) whose runner/install-report.ts prints `report`, or
  * runs `script` instead: the real one tells what this machine is, and is tested on its own (platform.test.ts describes
- * the machines there).
+ * the machines there). Its runner/sandbox-probe.ts is `FAKE_PROBE`.
  */
 function reporting(report: string[], { repo = "repo", script, manifest }: { repo?: string; script?: string; manifest?: string } = {}): string {
-	const runner = join(home, repo, "runner");
+	const root = join(home, repo);
+	const runner = join(root, "runner");
+	mkdirSync(join(root, "src/runner"), { recursive: true });
 	mkdirSync(runner, { recursive: true });
+	writeFileSync(join(root, "package.json"), `{ "type": "module" }\n`);
 	writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8"));
 	writeFileSync(join(runner, "install-report.ts"), script ?? `console.log(${JSON.stringify(report.join("\n"))});\n`);
 	writeFileSync(join(runner, "sandbox-tools.json"), manifest ?? readFileSync(join(import.meta.dirname, "sandbox-tools.json"), "utf8"));
+	for (const file of ["access.ts", "sandbox-tools.ts", "platform.ts", "seccomp.ts"]) writeFileSync(join(runner, file), readFileSync(join(import.meta.dirname, file)));
+	writeFileSync(join(runner, "probe-lib.ts"), readFileSync(join(import.meta.dirname, "sandbox-probe.ts")));
+	writeFileSync(join(root, "src/runner/protocol.ts"), readFileSync(join(import.meta.dirname, "../src/runner/protocol.ts")));
+	writeFileSync(join(runner, "sandbox-probe.ts"), FAKE_PROBE);
 	return join(runner, "install.sh");
 }
 
@@ -595,9 +636,13 @@ describe("install.sh on Linux", () => {
 		// pi-term's copies were tried, and could not be had here.
 		expect(ran.output).toContain("could not download /nonexistent/pi-term-sandbox-tools/bwrap-x86_64");
 		expect(ran.output).toContain("no bubblewrap here can create a sandbox");
-		expect(ran.output).toContain(`${stubs}/bwrap: bwrap: setting up uid map: Permission denied`);
-		expect(ran.output).toContain("no pasta here can create a network namespace");
-		expect(ran.output).toContain(`${stubs}/pasta: Failed to open tun socket`);
+		expect(ran.output).toContain(`the system's ${stubs}/bwrap: bwrap: setting up uid map: Permission denied`);
+		// With no bubblewrap there is no pasta to speak of; with one, it says why pasta fails.
+		expect(ran.output).not.toContain("no pasta here");
+		stub("bwrap", "exit 0");
+		const offline = install(["laptop"], linux, plain);
+		expect(offline.output).toContain("no pasta here can create a network namespace");
+		expect(offline.output).toContain("  Failed to open tun socket");
 		expect(ran.output).toContain("installed pi-term-runner.service");
 	});
 
@@ -605,7 +650,10 @@ describe("install.sh on Linux", () => {
 		/** A folder of release files: bwrap and pasta that work (or as `bodies` says), and a .deb. */
 		let release: string;
 		const tools = () => join(home, ".local/share/pi-term/sandbox-tools");
-		const WORKS = "#!/bin/sh\nexit 0\n";
+		/** Where the runner runs pi-term's copies from once it has checked them, at its real path. */
+		const staged = (tool: string) => join(realpathSync.native(home), ".config/pi-term/sandbox/tools", tool);
+		/** A copy that works, and says where it ran from. */
+		const WORKS = `#!/bin/sh\necho "$0" >> "$HOME/ran.log"\nexit 0\n`;
 		const DEB = "!<arch>\nnot really a deb\n";
 		const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 		/** install.sh whose manifest pins these files (for `arch`), with `pins` overriding a hash. */
@@ -645,13 +693,34 @@ describe("install.sh on Linux", () => {
 			}
 			expect(statSync(tools()).mode & 0o777).toBe(0o755);
 			expect(statSync(dir).mode & 0o777).toBe(0o755);
-			expect(ran.output).toContain(`sandbox: bubblewrap ${dir}/bwrap (pi-term's)`);
-			expect(ran.output).toContain(`network for commands: pasta ${dir}/pasta (pi-term's)`);
+			expect(ran.output).toContain(`sandbox: bubblewrap ${staged("bwrap")} (pi-term's)`);
+			expect(ran.output).toContain(`network for commands: pasta ${staged("pasta")} (pi-term's)`);
 			// A re-run keeps the checked copies: nothing to download, even with the release gone.
 			rmSync(release, { recursive: true });
 			const again = install(["laptop"], fromRelease(), pinning());
 			expect(again.output).not.toContain("downloading");
-			expect(again.output).toContain(`sandbox: bubblewrap ${dir}/bwrap (pi-term's)`);
+			expect(again.output).toContain(`sandbox: bubblewrap ${staged("bwrap")} (pi-term's)`);
+		});
+
+		it("runs pi-term's copies only as the runner's checked copies in its state folder, never the downloads it verified", () => {
+			failing("bwrap");
+			failing("pasta");
+			const ran = install(["laptop"], fromRelease(), pinning());
+			expect(ran.code).toBe(0);
+			// What ran is what the runner will run: the bytes it read once and checked, from a folder only this user can change.
+			expect([...new Set(log("ran.log"))].sort()).toEqual([staged("bwrap"), staged("pasta")]);
+			expect(readFileSync(staged("bwrap"), "utf8")).toBe(WORKS);
+		});
+
+		it("never runs a machine copy the runner would refuse: one in a folder commands may write (a read-write grant)", () => {
+			const granted = join(home, "granted-bin");
+			mkdirSync(granted);
+			writeFileSync(join(granted, "bwrap"), `#!/bin/sh\necho "ran the granted bwrap" >> "$HOME/granted.log"\nexit 0\n`, { mode: 0o755 });
+			writeFileSync(join(home, ".config/pi-term/access.jsonc"), JSON.stringify({ folders: [{ path: granted, access: "read-write" }] }));
+			const ran = spawnSync("bash", [pinning(), "laptop"], { env: { ...env, ...fromRelease(), PATH: `${granted}:${env.PATH}` }, encoding: "utf8" });
+			expect(ran.status).toBe(0);
+			expect(log("granted.log")).toEqual([]);
+			expect(ran.stdout).not.toContain(`sandbox: bubblewrap ${granted}/bwrap`);
 		});
 
 		it("takes the machine's for each tool that works, and downloads nothing when both do", () => {
@@ -684,13 +753,14 @@ describe("install.sh on Linux", () => {
 			expect(ran.code).toBe(0);
 			expect(readFileSync(target, "utf8")).toBe("precious\n");
 			expect(readFileSync(join(dir, "bwrap"), "utf8")).toBe(WORKS);
-			expect(ran.output).toContain(`sandbox: bubblewrap ${dir}/bwrap (pi-term's)`);
+			expect(ran.output).toContain(`sandbox: bubblewrap ${staged("bwrap")} (pi-term's)`);
 		});
 
 		it("takes the files for this machine's architecture, and none for one pi-term has no build for", () => {
 			failing("bwrap");
 			writeFileSync(join(release, "bwrap-aarch64"), "#!/bin/sh\nexit 0 # arm\n");
 			const arm = install(["laptop"], { ...fromRelease(), STUB_ARCH: "aarch64" }, pinning({ "bwrap-aarch64": sha256("#!/bin/sh\nexit 0 # arm\n") }));
+			// The download is the arm one; the runner itself checks this machine's architecture.
 			expect(arm.output).toContain(`from ${release}/bwrap-aarch64`);
 			expect(readFileSync(join(tools(), "1/bwrap"), "utf8")).toContain("# arm");
 			const other = install(["laptop"], { ...fromRelease(), STUB_ARCH: "riscv64" }, pinning());
@@ -701,9 +771,13 @@ describe("install.sh on Linux", () => {
 			failing("bwrap");
 			expect(install(["laptop"], fromRelease(), pinning()).code).toBe(0);
 			expect(existsSync(join(tools(), "1/bwrap"))).toBe(true);
+			expect(existsSync(staged("bwrap"))).toBe(true);
 			const system = install(["laptop", "--sandbox-tools=system"], fromRelease(), pinning());
 			expect(system.code).toBe(0);
 			expect(system.output).toContain(`removed pi-term's sandbox tools (${tools()})`);
+			// And the checked copies the runner ran: none is left to run.
+			expect(existsSync(staged("bwrap"))).toBe(false);
+			expect(existsSync(staged("pasta"))).toBe(false);
 			expect(system.output).toContain("no bubblewrap here can create a sandbox");
 			expect(system.output).toContain("--sandbox-tools=auto");
 			expect(existsSync(tools())).toBe(false);
@@ -716,7 +790,7 @@ describe("install.sh on Linux", () => {
 
 		it("--sandbox-tools=bundled downloads them even when the machine's work, and uses them; anything else is refused", () => {
 			const ran = install(["laptop", "--sandbox-tools=bundled"], fromRelease(), pinning());
-			expect(ran.output).toContain(`sandbox: bubblewrap ${join(tools(), "1")}/bwrap (pi-term's)`);
+			expect(ran.output).toContain(`sandbox: bubblewrap ${staged("bwrap")} (pi-term's)`);
 			expect(readFileSync(join(home, ".config/pi-term/sandbox-tools"), "utf8").trim()).toBe("bundled");
 			const bad = install(["laptop", "--sandbox-tools=yes"], fromRelease(), pinning());
 			expect(bad.code).toBe(2);
@@ -731,8 +805,8 @@ describe("install.sh on Linux", () => {
 			expect(ran.output).toContain("not downloading pi-term's sandbox tools: AppArmor restricts user namespaces here");
 			expect(existsSync(join(tools(), "1"))).toBe(false);
 			expect(ran.output).toContain("let only /usr/bin/bwrap and /usr/bin/pasta");
-			// The command checks it again as it installs it.
-			expect(ran.output).toContain(`echo "${sha256(DEB)}  "${tools()}/pi-term-sandbox_1_all.deb | sha256sum -c - && sudo apt install ${tools()}/pi-term-sandbox_1_all.deb`);
+			// The command checks a copy only root can write, and installs that copy.
+			expect(ran.output).toContain(`sudo sh -c '${ROOT_INSTALL}' sh ${tools()}/pi-term-sandbox_1_all.deb ${sha256(DEB)}`);
 			expect(readFileSync(join(tools(), "pi-term-sandbox_1_all.deb"), "utf8")).toBe(DEB);
 			// Printed, never run.
 			expect(log("apt.log")).toEqual([]);
@@ -740,8 +814,10 @@ describe("install.sh on Linux", () => {
 			rmSync(tools(), { recursive: true });
 			writeFileSync(join(release, "pi-term-sandbox_1_all.deb"), "something else");
 			const bad = install(["laptop"], fromRelease(), pinning({}, "pinned", RESTRICTED));
-			expect(bad.output).not.toContain("sudo apt install /");
-			expect(bad.output).toMatch(/d="\$\(mktemp -d\)" && curl -fsSLo "\$d\/pi-term-sandbox_1_all\.deb" https:\/\/github\.com\/azs06\/pi-term\/releases\/download\/sandbox-tools-1\/pi-term-sandbox_1_all\.deb && echo "[0-9a-f]{64} {2}\$d\/pi-term-sandbox_1_all\.deb" \| sha256sum -c - && sudo apt install "\$d\/pi-term-sandbox_1_all\.deb"/);
+			expect(bad.output).not.toContain(`sh ${tools()}/`);
+			expect(bad.output).toContain(
+				`d="$(mktemp -d)" && curl -fsSLo "$d/pi-term-sandbox_1_all.deb" https://github.com/azs06/pi-term/releases/download/sandbox-tools-1/pi-term-sandbox_1_all.deb && sudo sh -c '${ROOT_INSTALL}' sh "$d/pi-term-sandbox_1_all.deb" ${sha256(DEB)}`,
+			);
 			expect(existsSync(join(tools(), "pi-term-sandbox_1_all.deb"))).toBe(false);
 		});
 
@@ -798,16 +874,48 @@ describe("install.sh on Linux", () => {
 			writeFileSync(join(spaced, ".config/pi-term/runner-token"), "token\n");
 			const ran = install(["laptop"], { ...fromRelease(), HOME: spaced }, script);
 			const deb = `${spaced.replaceAll(" ", "\\ ")}/.local/share/pi-term/sandbox-tools/pi-term-sandbox_1_all.deb`;
-			expect(ran.output).toContain(`sha256sum -c - && sudo apt install ${deb}`);
+			expect(ran.output).toContain(`' sh ${deb} ${sha256(DEB)}`);
 		});
 
-		it("uninstall.sh removes them, and keeps the answer", () => {
+		it("the printed .deb command installs the very copy it checked, as root, and nothing if the file was swapped", () => {
+			stub("bwrap", `echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`);
+			stub("apt-get", "exit 1");
+			const ran = install(["laptop"], fromRelease(), pinning({}, "pinned", RESTRICTED));
+			const command = /^ {4}(sudo sh -c .*)$/m.exec(ran.output)?.[1];
+			expect(command).toBeDefined();
+			// sudo runs it (as this user here); apt says which file it got, and what was in it then.
+			const fake = join(home, "fake-root");
+			mkdirSync(fake);
+			// macOS has shasum, not coreutils' sha256sum, which Debian and Ubuntu have.
+			const sha256sum = spawnSync("sh", ["-c", "command -v sha256sum"], { env }).status === 0 ? "sha256sum" : "shasum -a 256";
+			if (sha256sum !== "sha256sum") writeFileSync(join(fake, "sha256sum"), `#!/bin/sh\nexec ${sha256sum} "$@"\n`, { mode: 0o755 });
+			writeFileSync(join(fake, "sudo"), `#!/bin/sh\nexec "$@"\n`, { mode: 0o755 });
+			writeFileSync(join(fake, "apt"), `#!/bin/sh\n[ "$1" = install ] && printf '%s %s\\n' "$2" "$(${sha256sum} < "$2" | cut -d' ' -f1)" >> "$HOME/apt.log"\n`, { mode: 0o755 });
+			const paste = () => spawnSync("bash", ["-c", command!], { env: { ...env, PATH: `${fake}:${env.PATH}` }, encoding: "utf8" });
+			expect(paste().status).toBe(0);
+			const [installed, digest] = log("apt.log")[0].split(" ");
+			expect(installed).not.toBe(join(tools(), "pi-term-sandbox_1_all.deb"));
+			expect(installed).toMatch(/\/pi-term-sandbox\.deb$/);
+			expect(digest).toBe(sha256(DEB));
+			// Its folder, made for it, is gone afterwards.
+			expect(existsSync(dirname(installed))).toBe(false);
+			// Swapped while sudo waited for a password: the copy fails its check, and apt gets nothing.
+			writeFileSync(join(tools(), "pi-term-sandbox_1_all.deb"), "!<arch>\nsomething else\n");
+			const swapped = paste();
+			expect(swapped.status).not.toBe(0);
+			expect(log("apt.log")).toHaveLength(1);
+		});
+
+		it("uninstall.sh removes them, the checked copies the runner ran included, and keeps the answer", () => {
 			failing("bwrap");
 			install(["laptop", "--sandbox-tools=bundled"], fromRelease(), pinning());
 			expect(existsSync(join(tools(), "1/bwrap"))).toBe(true);
+			expect(existsSync(staged("bwrap"))).toBe(true);
 			const ran = spawnSync("bash", [join(import.meta.dirname, "uninstall.sh")], { env: { ...env, ...linux }, encoding: "utf8" });
 			expect(ran.status).toBe(0);
 			expect(existsSync(tools())).toBe(false);
+			expect(existsSync(staged("bwrap"))).toBe(false);
+			expect(existsSync(staged("pasta"))).toBe(false);
 			expect(readFileSync(join(home, ".config/pi-term/sandbox-tools"), "utf8").trim()).toBe("bundled");
 			expect(ran.stdout).not.toContain("pi-term-sandbox");
 			// The package needs sudo to remove: named, with the command.

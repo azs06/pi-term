@@ -380,12 +380,15 @@ fi
 if [ "$OS" != Darwin ]; then
 	# Shell and file tools run under bubblewrap; without it they fail (never unconfined). Each command gets its own network
 	# namespace, which pasta (from passt) connects to the internet; without it, commands still run, offline. The machine's
-	# own copies first, else pi-term's (runner/sandbox-tools.json); the runner probes the same way at start and logs which
-	# it uses (runner/access.ts probeSandbox). They are looked up on the unit's PATH, which on WSL has no Windows folders:
-	# their files all look executable, and the probes run what they find.
+	# own copies first, else pi-term's (runner/sandbox-tools.json). Which ones, and whether they work, is the runner's own
+	# probe's answer (runner/sandbox-probe.ts, as the unit runs the runner: its working directory and PATH), so this
+	# script never looks a program up, or runs one, by rules of its own.
 	MANIFEST="$REPO/runner/sandbox-tools.json"
 	SANDBOX_TOOLS_ROOT="$HOME/.local/share/pi-term/sandbox-tools"
-	SANDBOX_TOOLS_CHOICE_FILE="$HOME/.config/pi-term/sandbox-tools"
+	STATE_DIR="$HOME/.config/pi-term"
+	SANDBOX_TOOLS_CHOICE_FILE="$STATE_DIR/sandbox-tools"
+	# Where the runner runs the copies of pi-term's it checked (runner/access.ts bundledRunFrom).
+	STAGED_TOOLS="$STATE_DIR/sandbox/tools"
 	# One value from the manifest by its dotted path, or nothing.
 	pinned() {
 		"$NODE" -e 'let v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); for (const k of process.argv[2].split(".")) v = v?.[k]; if (typeof v === "string" || typeof v === "number") process.stdout.write(String(v));' "$MANIFEST" "$1"
@@ -406,43 +409,28 @@ if [ "$OS" != Darwin ]; then
 	source_of() {
 		if [ -n "${PI_TERM_SANDBOX_TOOLS_URL:-}" ]; then printf '%s/%s' "${PI_TERM_SANDBOX_TOOLS_URL%/}" "$1"; else pinned "$2"; fi
 	}
-	# The machine's $1 as the runner looks for it (runner/access.ts findProgram, which checks more): the first executable
-	# file on the unit's PATH, else /usr/bin/$1. Never through a relative or empty entry, nor from the repo (the unit's
-	# working directory), by the real path of the folder and of the file.
-	system_tool() {
-		local dir real repo entries
-		repo="$(cd "$REPO" && pwd -P)"
-		IFS=: read -r -a entries <<< "$UNIT_PATH"
-		for dir in ${entries[@]+"${entries[@]}"} /usr/bin; do
-			case "$dir" in /*) ;; *) continue ;; esac
-			[ -f "$dir/$1" ] && [ -x "$dir/$1" ] || continue
-			real="$(cd "$dir" 2>/dev/null && pwd -P)" || continue
-			case "$real/" in "$repo/"*) continue ;; esac
-			real="$(readlink -f -- "$dir/$1" 2>/dev/null)" || continue
-			case "$real" in "$repo/"*) continue ;; esac
-			printf '%s\n' "$dir/$1"
+	# The runner's probe (runner/sandbox-probe.ts): sets BWRAP and PASTA to the copies the runner will use, BWRAP_FROM and
+	# PASTA_FROM to whose they are, or BWRAP_ERROR and PASTA_ERROR to why there is none. pi-term's are the copies the
+	# runner checked against the manifest and put in its state folder: what this ran is what the runner will run.
+	probe_sandbox() {
+		local report line
+		BWRAP="" BWRAP_FROM="" BWRAP_ERROR="" PASTA="" PASTA_FROM="" PASTA_ERROR=""
+		if ! report="$(cd "$REPO" && PATH="$UNIT_PATH" "$NODE" "$REPO/runner/sandbox-probe.ts" "$STATE_DIR")"; then
+			BWRAP_ERROR="runner/sandbox-probe.ts failed (its error is above)"
 			return 0
-		done
-		return 1
-	}
-	# Whether bwrap $1 makes a sandbox with the namespaces the runner asks for; its error output otherwise.
-	bwrap_works() {
-		PROBE="$("$1" --ro-bind / / --proc /proc --dev /dev --unshare-user-try --unshare-pid --unshare-ipc \
-			--unshare-uts --unshare-cgroup-try --unshare-net --die-with-parent --new-session true 2>&1)"
-	}
-	# Whether pasta $1 makes a network namespace; its last error line otherwise. When pasta fails to set up the
-	# namespace, the child it started stays behind, holding its output: write to a file rather than a pipe, in a session
-	# of its own that is killed afterwards.
-	pasta_works() {
-		local out pid status=0
-		out="$(mktemp)"
-		PATH="$UNIT_PATH" setsid "$1" --config-net --foreground --quiet --log-file /dev/null -t none -u none -T none -U none -- true >"$out" 2>&1 &
-		pid=$!
-		wait "$pid" || status=$?
-		kill -KILL -- "-$pid" 2>/dev/null || true
-		PROBE="$(grep -v 'to syslog$' "$out" | tail -1 || true)"
-		rm -f "$out"
-		return "$status"
+		fi
+		while IFS= read -r line; do
+			case "$line" in
+				bwrap=*) BWRAP="${line#bwrap=}" ;;
+				bwrap_from=*) BWRAP_FROM="${line#bwrap_from=}" ;;
+				bwrap_error=*) BWRAP_ERROR="${line#bwrap_error=}" ;;
+				pasta=*) PASTA="${line#pasta=}" ;;
+				pasta_from=*) PASTA_FROM="${line#pasta_from=}" ;;
+				pasta_error=*) PASTA_ERROR="${line#pasta_error=}" ;;
+			esac
+		done <<< "$report"
+		[ "$BWRAP_FROM" = bundled ] && BWRAP_FROM="pi-term's" || BWRAP_FROM="the system's"
+		[ "$PASTA_FROM" = bundled ] && PASTA_FROM="pi-term's" || PASTA_FROM="the system's"
 	}
 	case "$(uname -m)" in
 		x86_64 | amd64) TOOLS_ARCH=x86_64 ;;
@@ -511,7 +499,9 @@ if [ "$OS" != Darwin ]; then
 		echo "pi-term's sandbox tools are in $TOOLS_DIR"
 	}
 
-	# Removes pi-term's sandbox tools (never through a symlink above them; a symlink in their place is removed itself).
+	# Removes pi-term's sandbox tools: the downloads (never through a symlink above them; a symlink in their place is
+	# removed itself), and the checked copies the runner runs from its state folder (only those two names; the
+	# --sandbox-tools answer beside them stays).
 	remove_sandbox_tools() {
 		if ! folders_are_real; then
 			echo "warning: left $SANDBOX_TOOLS_ROOT alone" >&2
@@ -520,11 +510,19 @@ if [ "$OS" != Darwin ]; then
 			rmdir "$HOME/.local/share/pi-term" 2>/dev/null || true
 			echo "removed pi-term's sandbox tools ($SANDBOX_TOOLS_ROOT)"
 		fi
+		if [ -e "$STAGED_TOOLS/bwrap" ] || [ -e "$STAGED_TOOLS/pasta" ] || [ -L "$STAGED_TOOLS/bwrap" ] || [ -L "$STAGED_TOOLS/pasta" ]; then
+			rm -f -- "$STAGED_TOOLS/bwrap" "$STAGED_TOOLS/pasta" "$STAGED_TOOLS/pasta.avx2"
+			echo "removed the copies the runner ran them from ($STAGED_TOOLS)"
+		fi
 	}
 
 	# Where AppArmor restricts user namespaces, only profiled programs may make one, and a profile for a copy in a
 	# user's folder would let anything put there make one too. So: the pi-term-sandbox package, which needs sudo once.
 	# Downloaded here (checked against its pinned sha256) when it can be; the command to run is printed, never run.
+	# What the printed command runs as root, with the package ($1) and its sha256 ($2): copies it into a new folder only
+	# root can write (mktemp -d, under sudo's reset environment, in /tmp), checks that copy, and hands apt that same file,
+	# so nothing that can write the original can change what is checked or installed. The folder goes afterwards.
+	ROOT_INSTALL='d="$(mktemp -d)" || exit 1; cp -- "$1" "$d/pi-term-sandbox.deb" && echo "$2  $d/pi-term-sandbox.deb" | sha256sum -c - && apt install "$d/pi-term-sandbox.deb"; s=$?; rm -rf "$d"; exit "$s"'
 	offer_sandbox_package() {
 		local file want from dest stage
 		file="$(pinned deb.file)"
@@ -551,10 +549,12 @@ PACKAGE
 			if fetch "$from" "$stage/$file" 2>/dev/null && [ "$(sha256_of "$stage/$file")" = "$want" ] && chmod 0644 "$stage/$file" && replace "$stage/$file" "$dest"; then
 				rm -rf "$stage"
 				trap - EXIT INT TERM HUP
-				# Checked again as it is installed: the file waits in a folder only this user's programs can write.
+				# The file waits in a folder this user's programs can write, and sudo may wait for a password: so the command
+				# checks a copy only root can change, and installs that copy.
 				cat >&2 <<PACKAGE
-  Install it (downloaded and checked: sha256 $want), then run this again:
-    echo "$want  "$(printf '%q' "$dest") | sha256sum -c - && sudo apt install $(printf '%q' "$dest")
+  Install it (downloaded and checked: sha256 $want), then run this again. The command copies it into a new folder
+  only root can write, checks that copy against the same sha256, and installs that same copy:
+    sudo sh -c '$ROOT_INSTALL' sh $(printf '%q' "$dest") $want
 PACKAGE
 				return 0
 			fi
@@ -562,8 +562,9 @@ PACKAGE
 			trap - EXIT INT TERM HUP
 		fi
 		cat >&2 <<PACKAGE
-  Download it, check it, and install it, then run this again:
-    d="\$(mktemp -d)" && curl -fsSLo "\$d/$file" $(pinned deb.url) && echo "$want  \$d/$file" | sha256sum -c - && sudo apt install "\$d/$file"
+  Download it, then check it and install it as above (a copy only root can write, checked, then installed), and run
+  this again:
+    d="\$(mktemp -d)" && curl -fsSLo "\$d/$file" $(pinned deb.url) && sudo sh -c '$ROOT_INSTALL' sh "\$d/$file" $want
 PACKAGE
 	}
 
@@ -577,39 +578,28 @@ PACKAGE
 	RESTRICTED=""
 	[ "$USERNS" != restricted ] || RESTRICTED=yes
 
-	# The machine's own.
-	SYSTEM_BWRAP="$(system_tool bwrap || true)"
-	SYSTEM_PASTA="$(system_tool pasta || true)"
-	BWRAP="" BWRAP_FROM="" BWRAP_ERROR="" PASTA="" PASTA_FROM="" PASTA_ERROR=""
-	if [ -n "$SYSTEM_BWRAP" ]; then
-		if bwrap_works "$SYSTEM_BWRAP"; then BWRAP="$SYSTEM_BWRAP" BWRAP_FROM="the system's"; else BWRAP_ERROR="$SYSTEM_BWRAP: $PROBE"; fi
-	fi
-	if [ -n "$SYSTEM_PASTA" ]; then
-		if pasta_works "$SYSTEM_PASTA"; then PASTA="$SYSTEM_PASTA" PASTA_FROM="the system's"; else PASTA_ERROR="$SYSTEM_PASTA: $PROBE"; fi
-	fi
-
 	# pi-term's, when the machine's are missing or fail (or asked for). Not where AppArmor restricts user namespaces,
-	# where they cannot run, unless asked for.
+	# where they cannot run, unless asked for. Then the runner's probe says which copies it will use.
 	case "$SANDBOX_TOOLS" in
 		system) remove_sandbox_tools ;;
-		bundled | auto)
-			if [ "$SANDBOX_TOOLS" = bundled ] || [ -z "$BWRAP" ] || [ -z "$PASTA" ]; then
-				if [ -n "$RESTRICTED" ] && [ "$SANDBOX_TOOLS" = auto ]; then
-					echo "not downloading pi-term's sandbox tools: AppArmor restricts user namespaces here, so they could not run (see below)" >&2
-				elif install_sandbox_tools; then
-					[ -n "$RESTRICTED" ] && echo "warning: AppArmor restricts user namespaces here, so pi-term's sandbox tools will probably be refused" >&2
-					if [ -z "$BWRAP" ] || [ "$SANDBOX_TOOLS" = bundled ]; then
-						if bwrap_works "$TOOLS_DIR/bwrap"; then BWRAP="$TOOLS_DIR/bwrap" BWRAP_FROM="pi-term's"; else BWRAP_ERROR="${BWRAP_ERROR:+$BWRAP_ERROR; }$TOOLS_DIR/bwrap: $PROBE"; fi
-					fi
-					if [ -z "$PASTA" ] || [ "$SANDBOX_TOOLS" = bundled ]; then
-						if pasta_works "$TOOLS_DIR/pasta"; then PASTA="$TOOLS_DIR/pasta" PASTA_FROM="pi-term's"; else PASTA_ERROR="${PASTA_ERROR:+$PASTA_ERROR; }$TOOLS_DIR/pasta: $PROBE"; fi
-					fi
-				else
-					echo "warning: could not install pi-term's sandbox tools (the reason is above)" >&2
-				fi
+		bundled)
+			if install_sandbox_tools; then
+				[ -z "$RESTRICTED" ] || echo "warning: AppArmor restricts user namespaces here, so pi-term's sandbox tools will probably be refused" >&2
+			else
+				echo "warning: could not install pi-term's sandbox tools (the reason is above)" >&2
 			fi
 			;;
 	esac
+	probe_sandbox
+	if [ "$SANDBOX_TOOLS" = auto ] && { [ -z "$BWRAP" ] || [ -z "$PASTA" ]; }; then
+		if [ -n "$RESTRICTED" ]; then
+			echo "not downloading pi-term's sandbox tools: AppArmor restricts user namespaces here, so they could not run (see below)" >&2
+		elif install_sandbox_tools; then
+			probe_sandbox
+		else
+			echo "warning: could not install pi-term's sandbox tools (the reason is above)" >&2
+		fi
+	fi
 
 	if [ -n "$BWRAP" ]; then
 		echo "sandbox: bubblewrap $BWRAP ($BWRAP_FROM)"
@@ -624,9 +614,10 @@ PACKAGE
 			echo "  check that user namespaces are enabled (sysctl user.max_user_namespaces, kernel.unprivileged_userns_clone)" >&2
 		fi
 	fi
+	# pasta is probed with the bubblewrap commands run under; with none, there is nothing to say about it.
 	if [ -n "$PASTA" ]; then
 		echo "network for commands: pasta $PASTA ($PASTA_FROM)"
-	else
+	elif [ -n "$BWRAP" ]; then
 		echo "warning: no pasta here can create a network namespace, so the agent's commands will have no network on this machine." >&2
 		[ -z "$PASTA_ERROR" ] || echo "  $PASTA_ERROR" >&2
 		if [ -n "$RESTRICTED" ]; then
