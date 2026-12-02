@@ -121,16 +121,24 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **The card** waits two minutes (`fallbackTiming.cardMs`) and is denied, not parked, when nobody answers: approving it
   later would move a chat that has carried on elsewhere. While it waits, `machineOf()` answers with the card's machine, so a
   call approved meanwhile (and its late approval's rerun) runs where the run goes once the card is approved, even if the
-  chat's own machine wakes meanwhile. The card belongs to its run: a Stop withdraws it, a card another run left is never
-  taken as an answer, and one past its wait drops out of the app. A move made while it waits stands, and a machine that
-  slept before the user approved is not used. Jobs, an agent's scheduled checks, runs an integration's watch woke, and
-  helpers never get it, and neither does a run whose machine went away midway: it goes to the cloud machine, never to
-  another of the user's machines.
+  chat's own machine wakes meanwhile. The card belongs to its run: a Stop withdraws it (one asked once an approved call may
+  go too), a card another run left is never taken as an answer (nor counts as waiting: the chat's own machine, awake, wins
+  over it), and one past its wait drops out of the app. A move made while it waits stands, and a machine that slept
+  before the user approved is not used. Jobs, an agent's scheduled checks, runs an integration's watch woke, and helpers
+  never get it, and neither does a run whose machine went away midway: it goes to the cloud machine, never to another of
+  the user's machines. A helper that chooses its machine while its chat's run has used none yet has that run choose first
+  (its card included), and follows it.
 - **Moves.** `use_machine` takes effect from the next run, or from the next tool call when this run hasn't used a machine
   yet (nothing is left behind then). Off the cloud machine it is the user's move with its hand-off, whatever the target,
   as `stay_on_cloud stay=false` was: the plan's "free to the primary" is read as needing no trust approval, not as
-  skipping the hand-off. `stay_on_cloud` keeps its own timing (the next tool call). A run an integration's watch woke
-  can't move the chat, and a coding session never goes to a Restricted machine, off the cloud machine included.
+  skipping the hand-off. Once the hand-off is done the run moves too, at its next tool call, as `stay_on_cloud stay=false`
+  does: the hand-off carried what the run made there, and what it made after would stay behind. While the run's own cloud
+  start is under way (or its machine went away and it is headed there), a move off is refused until the run has used the
+  machine, when it is the hand-off: a plain move then would leave that run's work behind. `stay_on_cloud` keeps its own
+  timing (the next tool call). A run an integration's watch woke can't move the chat (`stay_on_cloud stay=true`
+  included), and a coding session never goes to a Restricted machine, off the cloud machine included. A move denies a
+  fallback card still waiting. A card's approval covers only that card: a plain move's doesn't approve a hand-off to the
+  same machine, nor a move to a machine that has become Restricted since.
 - **Revoke.** Pins, moves and cards naming the removed machine go (calls asked on it too); a chat that fell back from
   it to another machine, the cloud machine included, stays there, now counted as from the primary.
 - **A new chat** has no preference and follows the primary: changing the primary moves such chats from their next run.
