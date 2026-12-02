@@ -5,6 +5,7 @@
  *   node scripts/sandbox-tools-manifest.ts get <dotted.path>       prints one value (a list one per line)
  *   node scripts/sandbox-tools-manifest.ts check <assets> tools|deb  every built file's sha256 is the manifest's, or exit 1
  *   node scripts/sandbox-tools-manifest.ts update <assets> tools|deb writes the built files' sha256 into the manifest
+ *   node scripts/sandbox-tools-manifest.ts files                    prints every release file's name, one per line
  *
  * `<assets>` holds the release's files under their release names (`bwrap-x86_64`, `pi-term-sandbox_1_all.deb`).
  */
@@ -41,6 +42,8 @@ if (command === "get") {
 		process.exit(1);
 	}
 	console.log(Array.isArray(value) ? value.join("\n") : String(value));
+} else if (command === "files") {
+	console.log([...entries(manifest, "tools"), ...entries(manifest, "deb")].map((entry) => entry.name).join("\n"));
 } else if (command === "check" || command === "update") {
 	let failed = false;
 	for (const entry of entries(manifest, which)) {
@@ -57,6 +60,6 @@ if (command === "get") {
 	}
 	process.exit(failed ? 1 : 0);
 } else {
-	console.error("usage: sandbox-tools-manifest.ts get <path> | check <assets> tools|deb | update <assets> tools|deb");
+	console.error("usage: sandbox-tools-manifest.ts get <path> | check <assets> tools|deb | update <assets> tools|deb | files");
 	process.exit(2);
 }
