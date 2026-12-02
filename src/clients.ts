@@ -644,8 +644,10 @@ export class ClientHub {
 
 	/**
 	 * A `draft` from a socket: kept (the last write wins), answered with the time it was kept at, and passed on. One with
-	 * a `base` (a page's write from before a reload, which may have got here already) is kept only if the chat's draft
-	 * is no newer than that: otherwise it is refused, and the writer hears the draft as it is now, to choose between them.
+	 * a `base` (a page's write from before a reload or a reconnect, which may have got here already) is kept only if the
+	 * chat's draft is no newer than that, or is a draft the same device wrote (its own write it never heard was kept; not
+	 * a send, which may be another tab's of what this one held): otherwise it is refused, and the writer hears the draft
+	 * as it is now, to choose.
 	 */
 	private takeDraft(socket: WebSocket, message: { readonly conversationId?: unknown; readonly base?: unknown }): void {
 		const id = message.conversationId;
@@ -654,12 +656,13 @@ export class ClientHub {
 		if (!this.draftable(id)) return refuse("that chat keeps no draft");
 		const content = cleanDraft(message);
 		if (content === undefined) return refuse("that draft is too big to hand on");
+		const attachment = attachmentOf(socket);
 		const before = this.drafts.get(id);
-		if (typeof message.base === "number" && (before?.at ?? 0) > message.base) {
+		const mine = before?.device !== undefined && before.device === attachment?.deviceId && !before.sent;
+		if (typeof message.base === "number" && (before?.at ?? 0) > message.base && !mine) {
 			refuse("that chat's draft changed since");
 			return send(socket, this.draftFrame(id, before));
 		}
-		const attachment = attachmentOf(socket);
 		const record = this.drafts.put(id, content, { device: attachment?.deviceId });
 		socket.serializeAttachment({ ...attachment, drafted: { conversationId: id, at: record.at } } satisfies ClientAttachment);
 		send(socket, { type: "draft", conversationId: id, at: record.at, draft: null, mine: true });
@@ -675,7 +678,8 @@ export class ClientHub {
 	 */
 	private draftUsed(socket: WebSocket, id: number, heard: number): number | undefined {
 		const kept = this.draftable(id) ? this.drafts.get(id) : undefined;
-		if (kept === undefined) return undefined;
+		// Nothing to use up: an empty record is left as it is, so its time still matches a write based on it.
+		if (kept === undefined || isEmptyDraft(kept)) return undefined;
 		const drafted = attachmentOf(socket)?.drafted;
 		const own = drafted?.conversationId === id && drafted.at === kept.at;
 		return kept.at > heard && !own ? undefined : kept.at;
@@ -822,11 +826,12 @@ export class ClientHub {
 			const conversation = () => this.resolve(target);
 			const conversationId = target as unknown as number;
 			if (message.type === "submit") {
+				if (typeof message.clearsDraft === "number") draftOf = conversationId;
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
-				// Read before anything is awaited: a draft the same socket sends after this message is kept after it is emptied.
+				// Read before the message's own awaits (a message naming its chat, as the app's do, has had none): a draft the
+				// same socket sends after this message is kept after it is emptied.
 				const used = typeof message.clearsDraft === "number" ? this.draftUsed(socket, conversationId, message.clearsDraft) : undefined;
-				if (typeof message.clearsDraft === "number") draftOf = conversationId;
 				let into = await conversation();
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;

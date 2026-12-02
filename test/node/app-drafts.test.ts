@@ -194,10 +194,44 @@ describe("sending", () => {
 		expect(draftsSent()).toEqual([{ conversationId: 1, text: "offline words" }]);
 		draftsCutOff();
 		syncDrafts();
+		// Only if the server's is still the one it was changed from (none here): it may have got there.
 		expect(draftsSent()).toEqual([
 			{ conversationId: 1, text: "offline words" },
-			{ conversationId: 1, text: "offline words" },
+			{ conversationId: 1, text: "offline words", base: 0 },
 		]);
+	});
+
+	it("doesn't put a write the closed socket may have lost back up over a send from another device since", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		type("hello there");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		// The socket closes before the answer (the app backgrounded); the write got there, and the laptop sent it.
+		draftsCutOff();
+		away();
+		syncDrafts();
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello there", base: 5 });
+		frame({ at: 7, draft: null, mine: true, refused: "that chat's draft changed since" });
+		frame({ at: 7, draft: null, sent: true });
+		expect(composer().draft.text).toBe("hello there");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent()).toHaveLength(3);
+	});
+
+	it("puts a refused message's draft back in the box only while the box is as the send left it", () => {
+		type("send me");
+		vi.advanceTimersByTime(SYNC_DELAY_MS);
+		answer(5);
+		submit(false);
+		// Another device's draft came, was taken, and is being edited here when the slow refusal comes.
+		away();
+		frame({ at: 8, draft: { text: "theirs", device: "phone-0001", from: "iPhone · Safari" } });
+		type("theirs, edited");
+		drafts.draftUnsent(1);
+		frame({ at: 8, draft: { text: "theirs", device: "phone-0001", from: "iPhone · Safari" } });
+		expect(composer().draft.text).toBe("theirs, edited");
+		expect(composer().offer).toBeUndefined();
 	});
 
 	it("hands on neither New chat's draft nor the temporary chat's", async () => {

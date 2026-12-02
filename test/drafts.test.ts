@@ -328,8 +328,32 @@ describe("drafts between devices", () => {
 		expect(after.find((m) => m.type === "draft")).toEqual({ type: "draft", conversationId: 1, at: heard, draft: expect.objectContaining({ text: "call the bank" }) });
 		await phone.settle();
 		expect(phone.drafts().filter((d) => d.sent === true)).toEqual([]);
+		await inside(stub, (instance) => {
+			instance.clients.beforeInput = async () => {};
+		});
+		// Refused for its photos, before anything else: the page hears the draft again too.
+		laptop.send({ type: "submit", text: "call the bank", requestId: "s2", conversationId: 1, clearsDraft: heard, images: [{ data: "AA", mimeType: "text/plain" }] });
+		await laptop.until(() => laptop.received.some((m) => m.type === "error" && (m as { requestId?: string }).requestId === "s2"));
+		await laptop.settle();
+		const refused = laptop.received.findIndex((m) => m.type === "error" && (m as { requestId?: string }).requestId === "s2");
+		expect(laptop.received.slice(refused).find((m) => m.type === "draft")).toMatchObject({ conversationId: 1, at: heard, draft: { text: "call the bank" } });
 		laptop.close();
 		phone.close();
+	});
+
+	it("leaves an emptied draft as it is when a message is sent with nothing in it to use up", async () => {
+		const stub = agent("drafts-sent-empty");
+		faux.setResponses([fauxAssistantMessage("Noted.")]);
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		laptop.send({ type: "draft", conversationId: 1, text: "" });
+		await laptop.settle();
+		const emptied = laptop.drafts().at(-1)?.at ?? 0;
+		laptop.send({ type: "submit", text: "quick one", requestId: "q1", conversationId: 1, clearsDraft: emptied });
+		await laptop.until(() => laptop.received.some((m) => m.type === "ack" && m.requestId === "q1"));
+		// Its time still matches a write from before a reload based on it.
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.at).toBe(emptied);
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+		laptop.close();
 	});
 
 	it("keeps a draft written on another device while the message was on its way in", async () => {
@@ -384,6 +408,16 @@ describe("drafts between devices", () => {
 			{ type: "draft", conversationId: 1, at: kept?.at, draft: expect.objectContaining({ text: "hello, offline", device: "phone-0001" }) },
 		]);
 		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.device).toBe("phone-0001");
+		// Newer, but the same device's own write (one it never heard was kept): kept.
+		phone.send({ type: "draft", conversationId: 1, text: "hello, offline, more", base: first });
+		await phone.settle();
+		expect(phone.drafts().at(-1)).not.toHaveProperty("refused");
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("hello, offline, more");
+		// Not over a send from that device, though: it may be another tab's, of what this one held.
+		await inside(stub, (instance) => void instance.clients.drafts.put(1, { text: "" }, { device: "phone-0001", sent: true }));
+		phone.send({ type: "draft", conversationId: 1, text: "hello, offline, more", base: first });
+		await phone.settle();
+		expect(phone.drafts().at(-2)).toMatchObject({ mine: true, refused: expect.any(String) });
 		laptop.close();
 		phone.close();
 	});

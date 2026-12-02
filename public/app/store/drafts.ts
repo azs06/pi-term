@@ -217,10 +217,13 @@ export function draftSent(id: number): void {
 
 /**
  * A message from chat `id`'s composer was refused (an `error` naming it): the server left its draft as it was, and
- * sends it next. What draftSent assumed is forgotten, so that draft is judged afresh: back in the box the send emptied.
+ * sends it next. While the box is as the send left it (empty, nothing typed since), or this page still holds what
+ * draftSent assumed, that draft is judged afresh: back in the box. Anything heard and typed since stands.
  */
 export function draftUnsent(id: number): void {
-	known.delete(id);
+	const was = known.get(id);
+	if (was === undefined) return;
+	if (was.body === "" || (!dirty.has(id) && draftBody(localDraft(id)) === "")) known.set(id, { at: was.at - 1 });
 }
 
 /** A `draft` frame: this page's write answered, or a chat's draft as the server has it now. */
@@ -298,9 +301,16 @@ export function publishOffer(): void {
 	patch("composer", { offer: { conversationId: id, at: offer.at, label: offerLabel(offer), preview: offerPreview(offer) } });
 }
 
-/** The socket closed: writes on their way may not have got there, so they go again on the next; what waited goes. */
+/**
+ * The socket closed: writes on their way may not have got there, so they go again on the next, each only if the
+ * server's draft is no newer than the version it was changed from (it may have got there, and been sent from another
+ * device since: as after a reload). What waited goes.
+ */
 export function draftsCutOff(): void {
-	for (const id of inflight.keys()) dirty.add(id);
+	for (const id of inflight.keys()) {
+		if (!based.has(id)) based.set(id, heardAt(id));
+		dirty.add(id);
+	}
 	inflight.clear();
 	deferred.clear();
 }
