@@ -162,7 +162,7 @@ export function App() {
 					<div className="bar-end">
 						{/* The project the chat works in, while one is open: a tap shows its row in the sidebar. */}
 						<ProjectChip />
-						{/* Only while this page is off the line: the machines themselves are under Devices in the sidebar. */}
+						{/* Only while this page is off the line: the machines themselves are under Machines in the sidebar. */}
 						<ConnectionChip />
 						<PageActionsSlot />
 						{/* On a project's page on a phone: its ⋯ menu, in the bar as the ChatGPT and Claude apps put it. */}

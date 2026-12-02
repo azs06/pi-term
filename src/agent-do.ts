@@ -129,6 +129,8 @@ import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, ra
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
+import { draftKey } from "./drafts.ts";
+import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { todayExtension } from "./today.ts";
@@ -1180,6 +1182,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly cloning = new Set<string>();
 	private readonly branches: Branches;
 	private push!: Push;
+	/** The browsers, phones and `pt` installs the user talks to the agent from (Settings → Devices). */
+	private readonly devices: Devices;
 	private browserTab: BrowserTab | undefined;
 	/** The user's Telegram bot; undefined until its secrets are set. */
 	private telegram: Telegram | undefined;
@@ -1291,6 +1295,17 @@ export class AgentDO extends DurableObject<Env> {
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
 		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices());
+		this.devices = new Devices(ctx.storage.kv);
+		this.clients.onDevice = (id, kind, autoLabel) => this.devices.touch(id, kind, autoLabel);
+		// Drafts follow the user between devices in every chat of theirs but a temporary one, which no other device can show.
+		this.clients.draftable = (id) => {
+			const kind = this.conversations.userConversation(id)?.kind;
+			return kind !== undefined && kind !== "temp";
+		};
+		this.clients.deviceName = (id) => {
+			const device = this.devices.get(id);
+			return device?.name ?? device?.autoLabel;
+		};
 		this.clients.onSubmitted = (conversationId) => this.submitted(conversationId);
 		this.clients.conversations = async () => (await this.conversations.list({ limit: 200 })).conversations;
 		this.clients.open = (target) => this.openConversation(target);
@@ -2198,7 +2213,7 @@ export class AgentDO extends DurableObject<Env> {
 					const late = new Promise<never>((_resolve, reject) => {
 						timer = setTimeout(() => reject(new Error(`took over ${PUSH_MS / 1000} s`)), PUSH_MS);
 					});
-					const push = this.push.notify({ title: "Reminder", body: reminder.text, tag: `c${reminder.deliverTo}:reminder-${reminder.id}`, url: this.conversationUrl(reminder.deliverTo as unknown as ConversationId) });
+					const push = this.push.notify({ title: "Reminder", body: reminder.text, tag: `c${reminder.deliverTo}:reminder-${reminder.id}`, url: this.conversationUrl(reminder.deliverTo as unknown as ConversationId) }, { skip: this.skipViewing() });
 					await Promise.race([push, late]).finally(() => clearTimeout(timer));
 				},
 				timeZone,
@@ -2219,7 +2234,7 @@ export class AgentDO extends DurableObject<Env> {
 				// A thread's ticker pushes open the thread, and only by push: Telegram is the main chat's.
 				notify: async (message, deliverTo) => {
 					if (deliverTo === undefined) return await this.notify(message);
-					if (this.conversations.lasting(deliverTo)) await this.push.notify({ ...message, url: this.conversationUrl(deliverTo as unknown as ConversationId) });
+					if (this.conversations.lasting(deliverTo)) await this.push.notify({ ...message, url: this.conversationUrl(deliverTo as unknown as ConversationId) }, { skip: this.skipViewing() });
 				},
 			});
 			this.clients.tickers = (conversationId) => this.tickers.cards(deliverToOf(conversationId));
@@ -2524,6 +2539,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
+			if (url.pathname === "/devices" || url.pathname.startsWith("/devices/")) return await this.devicesRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
@@ -6153,6 +6169,8 @@ export class AgentDO extends DurableObject<Env> {
 		const temp = this.conversations.isTemp(id);
 		await this.conversations.remove(id);
 		this.clients.evict(id as unknown as ConversationId, temp ? null : undefined);
+		// Its draft goes now, not with the purge: other devices would offer words for a chat they can't send to.
+		this.clients.forgetDraft(id);
 		this.approvals.cancel(descendants(this.ctx.storage, id).map(String));
 		this.clients.broadcastApprovals(this.pendingWithProposals());
 		// What it set goes with it (docs/threads.md §16.3); its background helpers' conversations hold its words, and are purged too.
@@ -6332,6 +6350,8 @@ export class AgentDO extends DurableObject<Env> {
 					machineMoveKey(id),
 					handoffFailedKey(id),
 					cloudMovedKey(id),
+					// What a race wrote after its delete.
+					draftKey(id),
 				],
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
@@ -7475,21 +7495,68 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Notifications for the app: `GET /push` gives the key to subscribe with; `POST /push/subscribe` takes a browser's
-	 * subscription (`{ subscription, label? }`), `POST /push/unsubscribe` an `{ endpoint }`; `POST /push/test` sends one.
+	 * subscription (`{ subscription, label?, deviceId? }`), `POST /push/unsubscribe` an `{ endpoint }`; `POST /push/test`
+	 * sends one to every device not in use, `POST /push/test?device=<id>` to that device alone (in use or not: the user
+	 * asked for it, likely from that device).
 	 */
 	private async pushRoute(request: Request, url: URL): Promise<Response> {
 		const action = url.pathname.slice("/push".length);
 		try {
 			if (request.method === "GET" && action === "") return Response.json(await this.push.status());
 			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
-			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string };
-			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label));
+			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string; deviceId?: unknown };
+			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label, deviceId(body.deviceId)));
 			if (action === "/unsubscribe") return Response.json(this.push.unsubscribe(String(body.endpoint ?? "")));
-			if (action === "/test") return Response.json(await this.push.notify({ title: "PiTerm", body: "Notifications work on this device.", tag: "test" }));
+			if (action === "/test") {
+				const message = { title: "PiTerm", body: "Notifications work on this device.", tag: "test" };
+				if (!url.searchParams.has("device")) return Response.json(await this.push.notify(message, { skip: this.skipViewing() }));
+				const only = deviceId(url.searchParams.get("device"));
+				if (only === undefined) return Response.json({ error: "not a device id" }, { status: 400 });
+				return Response.json(await this.push.notify(message, { skip: (id) => id !== only }));
+			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
 		}
+	}
+
+	/** Leaves out the devices viewing now; computed once, so every push of one notification agrees. */
+	private skipViewing(): (deviceId: string | undefined) => boolean {
+		const viewing = this.clients.viewingDevices();
+		return (id) => id !== undefined && viewing.has(id);
+	}
+
+	/**
+	 * The devices the user talks to the agent from (Settings → Devices): `GET /devices` lists them, most recently seen
+	 * first; `PATCH /devices/<id>` `{ name }` names one (empty: back to its automatic label); `DELETE /devices/<id>`
+	 * forgets one: its notifications stop and its sockets close. It is not signed out: if it connects again, it is back.
+	 */
+	private async devicesRoute(request: Request, url: URL): Promise<Response> {
+		if (url.pathname === "/devices") {
+			if (request.method !== "GET") return Response.json({ error: "not found" }, { status: 404 });
+			const viewing = this.clients.viewingDevices();
+			const online = this.clients.online();
+			const alerts = this.push.subscribedDevices();
+			const devices = this.devices
+				.list()
+				.map((d) => ({ id: d.id, kind: d.kind, name: d.name ?? null, autoLabel: d.autoLabel, lastSeenAt: Math.max(d.lastSeenAt, online.get(d.id) ?? 0), viewing: viewing.has(d.id), online: online.has(d.id), alerts: alerts.has(d.id) }))
+				.sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+			return Response.json({ devices });
+		}
+		const id = deviceId(url.pathname.slice("/devices/".length));
+		if (id === undefined || this.devices.get(id) === undefined) return Response.json({ error: "no such device" }, { status: 404 });
+		if (request.method === "PATCH") {
+			const body = (await request.json().catch(() => ({}))) as { name?: unknown };
+			const record = this.devices.rename(id, body.name);
+			return Response.json({ id, name: record?.name ?? null });
+		}
+		if (request.method === "DELETE") {
+			this.push.unsubscribeDevice(id);
+			this.clients.disconnectDevice(id);
+			this.devices.remove(id);
+			return Response.json({ deleted: true });
+		}
+		return Response.json({ error: "not found" }, { status: 404 });
 	}
 
 	/**
@@ -9090,8 +9157,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
 		if (files) this.sweepDaily("projects-swept", "projects", () => sweepProjects(files, this.ctx.storage.kv));
 		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts), saved
-		// ~/cloud tokens never fetched (src/cloud/workspace.ts), and Telegram messages' reply marks a week old (a run that
-		// never answered, aborted say).
+		// ~/cloud tokens never fetched (src/cloud/workspace.ts), Telegram messages' reply marks a week old (a run that
+		// never answered, aborted say), and drafts past their age in chats no device reads (src/drafts.ts).
 		this.sweepDaily("upkeep-done", "storage upkeep", () => {
 			const kv = this.ctx.storage.kv;
 			this.usage.prune(Date.now());
@@ -9100,6 +9167,7 @@ export class AgentDO extends DurableObject<Env> {
 			for (const [key, sticky] of [...kv.list<RelaySticky>({ prefix: RELAY_STICKY_PREFIX })]) if (!(sticky.at > Date.now() - RELAY_STICKY_KEEP_MS)) kv.delete(key);
 			for (const [key, session] of [...kv.list<ClaudeSession>({ prefix: CLAUDE_SESSION_PREFIX })]) if (!(session.at > Date.now() - CLAUDE_SESSION_KEEP_MS)) kv.delete(key);
 			for (const [key, at] of kv.list<number>({ prefix: TELEGRAM_REPLY_PREFIX })) if (typeof at !== "number" || at < Date.now() - 7 * DAY_MS) kv.delete(key);
+			this.clients.drafts.prune();
 		});
 		try {
 			this.memory.pump();
@@ -9252,8 +9320,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Push what the user would want on their phone, from one conversation's events: a scheduled job's report, a GitHub
-	 * card and an integration's notice (`pt.plugin-event`, which nothing posts yet) always; an answer only when it finishes while no app or CLI watches that conversation (whoever is
-	 * watching already sees it).
+	 * card and an integration's notice (`pt.plugin-event`, which nothing posts yet) to every device but those viewing
+	 * now; an answer only when it finishes while no device is viewing that conversation (whoever is watching already sees
+	 * it), and then to the devices not viewing any.
 	 */
 	private async notifyFrom(conversationId: ConversationId, events: readonly AgentEvent[]): Promise<void> {
 		const main = conversationId === ROOT_CONVERSATION_ID;
@@ -9318,7 +9387,7 @@ export class AgentDO extends DurableObject<Env> {
 			const went = await this.answerMentions(conversationId, answer, { inputs });
 			if (!went.shown && !this.clients.viewing(conversationId)) pushes.push({ title: "PiTerm answered", body: answer, tag: tag("answer"), url: went.origin === undefined ? url : this.conversationUrl(went.origin) });
 		}
-		for (const message of pushes) await this.push.notify(message);
+		for (const message of pushes) await this.push.notify(message, { skip: this.skipViewing() });
 		for (const reply of replies) await this.telegram?.send(reply);
 	}
 
@@ -9337,10 +9406,10 @@ export class AgentDO extends DurableObject<Env> {
 			const row = this.conversations.live(conversationId as unknown as number);
 			if (row === undefined || this.clients.viewing(conversationId)) return;
 			// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
-			if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }));
+			if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }, { skip: this.skipViewing() }));
 			const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;
 			if (row.kind === "agent" && agent === undefined) return;
-			await this.push.notify({ title: agent?.name ?? "PiTerm answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(tagged?.origin ?? conversationId) });
+			await this.push.notify({ title: agent?.name ?? "PiTerm answered", body: answer, tag: `c${conversationId}:answer`, url: this.conversationUrl(tagged?.origin ?? conversationId) }, { skip: this.skipViewing() });
 		} finally {
 			// Its marks go once the push is sent (or not wanted): a restart before then finds them, and pushes it then.
 			asked?.done();
@@ -9393,9 +9462,9 @@ export class AgentDO extends DurableObject<Env> {
 		return { push: false, done: keep };
 	}
 
-	/** Tell the user on every channel: push to their devices, and their Telegram chat when set up. */
+	/** Tell the user on every channel: push to their devices but those in use, and their Telegram chat when set up. */
 	private async notify(message: PushMessage): Promise<void> {
-		await Promise.all([this.push.notify(message), this.telegram?.send(message.body ? `${message.title}\n${message.body}` : message.title)]);
+		await Promise.all([this.push.notify(message, { skip: this.skipViewing() }), this.telegram?.send(message.body ? `${message.title}\n${message.body}` : message.title)]);
 	}
 
 	/**

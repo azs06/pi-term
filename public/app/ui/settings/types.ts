@@ -1,7 +1,7 @@
 /*
  * What Settings reads from the server: GET /connectors (src/agent-do.ts connectorView), GET /plugins
- * (src/plugins/routes.ts pluginView), GET /approval-grants, GET /branch-rules and GET /deploys; its queries over them,
- * and what its forms make of what is typed.
+ * (src/plugins/routes.ts pluginView), GET /approval-grants, GET /branch-rules, GET /deploys and GET /devices; its
+ * queries over them, and what its forms make of what is typed.
  */
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk } from "../../store/queries.ts";
@@ -129,6 +129,10 @@ export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugi
 export const grantsQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.approvalGrants, queryFn: () => api<{ grants?: Grant[] }>("/approval-grants").catch(() => ({}) as { grants?: Grant[] }), enabled: open });
 export const branchRulesQuery = (open: boolean) => queryOptions({ queryKey: qk.branchRules, queryFn: () => api<BranchRules>("/branch-rules"), enabled: open });
+
+/** One of the user's devices, from GET /devices (src/agent-do.ts devicesRoute): whether it is on screen now (`viewing`), connected, and subscribed to alerts. */
+export type Device = { id: string; kind: "web" | "pwa" | "pt"; name: string | null; autoLabel: string; lastSeenAt: number; viewing: boolean; online: boolean; alerts: boolean };
+export const devicesQuery = (open: boolean) => queryOptions({ queryKey: qk.devices, queryFn: async () => (await api<{ devices?: Device[] }>("/devices")).devices ?? [], enabled: open });
 
 /** "a, b" → ["a", "b"]: a list typed with commas. */
 export const patternList = (text: string): string[] => text.split(",").map((pattern) => pattern.trim()).filter(Boolean);

@@ -7,10 +7,11 @@ import { app } from "../../store/app.ts";
 import { replaceDraft, setDraftText } from "../../store/chat.ts";
 import { send } from "../../store/connection.ts";
 import { current } from "../../store/conversation.ts";
+import { dropOffer, takeOffer } from "../../store/drafts.ts";
 import { useApp, useConnected, useConv, useShallow, useShownAgent, useTab } from "../../store/hooks.ts";
 import type { Tab } from "../../store/types.ts";
 import { Icon } from "../common/Icon.tsx";
-import { CLOSE_ICON, MIC_ICON, PLUS_ICON, QUEUE_ICON, SEND_ICON } from "../common/icons.ts";
+import { CLOSE_ICON, DEVICE_ICON, MIC_ICON, PLUS_ICON, QUEUE_ICON, SEND_ICON } from "../common/icons.ts";
 import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
 import { taskWaitsOnYou } from "../transcript/live.ts";
 import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
@@ -36,6 +37,7 @@ export function Composer() {
 	return (
 		// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
 		<form id="composer" className={temporary ? "composer composer-temp" : "composer"} autoComplete="off" hidden={tab !== "agent"} onSubmit={onSubmit}>
+			<DraftOffer />
 			<Tray />
 			{/* The + menu's pickers: photos, the camera, any file. */}
 			<input type="file" id="photos-input" className="attach-input" accept="image/*" multiple hidden ref={pickers.photos} onChange={picked} />
@@ -112,6 +114,29 @@ function SpendRow({ label, amount }: { label: string; amount: string }) {
 		</li>
 	);
 }
+
+/* ---------- A newer draft from another device ---------- */
+
+/**
+ * The chip over the input while another device wrote this chat's draft as the user typed here (store/drafts.ts): it
+ * names that device and starts that draft's words; a tap puts that draft in place of what is typed, × keeps what is.
+ */
+export const DraftOffer = memo(function DraftOffer() {
+	const offer = useApp((s) => s.composer.offer);
+	if (!offer) return null;
+	return (
+		<div className="draft-offer">
+			<button type="button" className="draft-offer-take" title={`Use it in place of what is typed: ${offer.preview}`} onClick={() => takeOffer()}>
+				<Icon path={DEVICE_ICON} size={16} />
+				<span className="draft-offer-label">{offer.label}</span>
+				<span className="draft-offer-preview">{offer.preview}</span>
+			</button>
+			<button type="button" className="draft-offer-dismiss" aria-label="Keep what is typed" title="Keep what is typed" onClick={() => dropOffer()}>
+				<Icon path={CLOSE_ICON} size={14} />
+			</button>
+		</div>
+	);
+});
 
 /* ---------- The tray: photos and files going with the next message ---------- */
 

@@ -78,9 +78,9 @@ function openMachinesMenu(at: Rect): void {
 }
 
 /**
- * #devices: the Machines pill, docked in the sidebar footer alongside Settings. Shows one live status dot per machine
- * (Mac, Cloud, etc.) and opens a live-subscribed popover with every machine's full state on click, so multiple machines
- * stay readable in both the expanded sidebar and the 56px icon rail.
+ * #devices: the Machines pill (the user's own devices are Settings → Devices), docked in the sidebar footer alongside
+ * Settings. Shows one live status dot per machine (Mac, Cloud, etc.) and opens a live-subscribed popover with every
+ * machine's full state on click, so several machines stay readable in both the expanded sidebar and the 56px icon rail.
  */
 export const Devices = memo(function Devices() {
 	const machines = useMachines();

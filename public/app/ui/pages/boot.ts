@@ -7,6 +7,7 @@ import { createStore } from "zustand/vanilla";
 import { MAIN_CONVERSATION, parseRoute } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { closeDrawer } from "../../store/persist.ts";
+import { deviceId } from "../../store/device.ts";
 import { postJSON } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
 
@@ -33,7 +34,7 @@ export async function setupPush(): Promise<void> {
 	alerts.setState({ registration, shown: true });
 	const subscription = await registration.pushManager.getSubscription();
 	// Tell the agent again on each start: it drops devices the push service reports gone, and this one may be back.
-	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() }).catch(() => {});
+	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel(), deviceId }).catch(() => {});
 	renderAlerts(Boolean(subscription));
 }
 

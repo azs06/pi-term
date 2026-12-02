@@ -12,7 +12,9 @@ class FakeSocket {
 	static made: FakeSocket[] = [];
 	readyState = FakeSocket.CONNECTING;
 	closed = false;
-	private listeners: Record<string, (() => void)[]> = {};
+	/** What the page sent on it, parsed. */
+	sent: unknown[] = [];
+	private listeners: Record<string, ((event: unknown) => void)[]> = {};
 	constructor(
 		readonly url: string,
 		protocols: string[] = [],
@@ -21,14 +23,23 @@ class FakeSocket {
 		if (protocols.some((p) => /\s/.test(p))) throw new SyntaxError("invalid subprotocol");
 		FakeSocket.made.push(this);
 	}
-	addEventListener(type: string, listener: () => void) {
+	addEventListener(type: string, listener: (event: unknown) => void) {
 		(this.listeners[type] ??= []).push(listener);
 	}
-	send() {}
-	close() {
+	send(data: string) {
+		this.sent.push(JSON.parse(data));
+	}
+	open() {
+		this.readyState = FakeSocket.OPEN;
+		for (const listener of this.listeners.open ?? []) listener({});
+	}
+	receive(data: string) {
+		for (const listener of this.listeners.message ?? []) listener({ data });
+	}
+	close(code = 1005) {
 		this.closed = true;
 		this.readyState = 3;
-		for (const listener of this.listeners.close ?? []) listener();
+		for (const listener of this.listeners.close ?? []) listener({ code });
 	}
 }
 
@@ -66,17 +77,19 @@ beforeEach(() => {
 	vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) });
 	vi.stubGlobal("location", { origin: "https://pi.example", hash: "", reload });
 	vi.stubGlobal("navigator", { onLine: true });
-	vi.stubGlobal("document", { visibilityState: "visible", addEventListener() {} });
+	vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true, addEventListener() {} });
+	vi.stubGlobal("matchMedia", () => ({ matches: false }));
 	vi.stubGlobal("WebSocket", FakeSocket);
 });
 
-it("opens the socket with the check at load, asking for split snapshots", async () => {
+it("opens the socket with the check at load, asking for split snapshots and drafts, as this device", async () => {
+	items.set("pi-term-device", "laptop-0001");
 	const { fetch, calls } = deferredFetch();
 	vi.stubGlobal("fetch", fetch);
 	const { start } = await import("../../public/app/store/connection.ts");
 	void start({ early: true });
 	expect(FakeSocket.made).toHaveLength(1);
-	expect(FakeSocket.made[0]?.url).toBe("wss://pi.example/client?parts=1");
+	expect(FakeSocket.made[0]?.url).toBe("wss://pi.example/client?parts=1&drafts=1&device=laptop-0001&kind=web");
 	calls[0]?.resolve(answer(200));
 	await settle();
 	// The check passing opens no second socket.
@@ -170,4 +183,130 @@ it("lets no try the socket queued before a refusal start the checking again", as
 	await vi.advanceTimersByTimeAsync(30_000);
 	expect(fetch).toHaveBeenCalledTimes(1);
 	expect(FakeSocket.made).toHaveLength(sockets);
+});
+
+/** The page as installConnection sees it: whether it is visible and focused, and its document's and window's events, fired by hand. */
+function page(state: { visible: boolean; focused: boolean }) {
+	const on: Record<string, (() => void)[]> = {};
+	const listen = (type: string, listener: () => void) => void (on[type] ??= []).push(listener);
+	vi.stubGlobal("document", {
+		get visibilityState() {
+			return state.visible ? "visible" : "hidden";
+		},
+		hasFocus: () => state.focused,
+		addEventListener: listen,
+		// A second opening looks for a newer build (lib/version.ts), in the page's scripts.
+		querySelectorAll: () => [],
+	});
+	vi.stubGlobal("addEventListener", listen);
+	return (type: string) => {
+		for (const listener of on[type] ?? []) listener();
+	};
+}
+
+const presence = (socket: FakeSocket | undefined) => socket?.sent.filter((m) => (m as { type?: string }).type === "presence").map((m) => (m as { visible: boolean }).visible);
+
+it("tells the agent whether the page is on screen: on opening, on blur and focus, hidden and shown, and as it goes, each change once", async () => {
+	vi.useFakeTimers();
+	const state = { visible: true, focused: true };
+	const fire = page(state);
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	const { installConnection, start } = await import("../../public/app/store/connection.ts");
+	installConnection();
+	void start({ early: true });
+	calls[0]?.resolve(answer(200));
+	await vi.advanceTimersByTimeAsync(0);
+	const socket = FakeSocket.made[0];
+	socket?.open();
+	expect(presence(socket)).toEqual([true]);
+	// Another window in front: visible, but not what the user looks at.
+	state.focused = false;
+	fire("blur");
+	state.focused = true;
+	fire("focus");
+	// Focus and visibilitychange together, or a tap on a page already seen, say nothing more.
+	fire("visibilitychange");
+	fire("pointerdown");
+	expect(presence(socket)).toEqual([true, false, true]);
+	state.visible = false;
+	fire("visibilitychange");
+	state.visible = true;
+	fire("visibilitychange");
+	fire("pagehide");
+	expect(presence(socket)).toEqual([true, false, true, false, true, false]);
+	// The platform's answer to a keepalive is no frame for the reducer.
+	expect(() => socket?.receive("pong")).not.toThrow();
+});
+
+it("says so at once when it connects off screen", async () => {
+	vi.useFakeTimers();
+	page({ visible: false, focused: false });
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	const { start } = await import("../../public/app/store/connection.ts");
+	void start({ early: true });
+	calls[0]?.resolve(answer(200));
+	await vi.advanceTimersByTimeAsync(0);
+	FakeSocket.made[0]?.open();
+	expect(presence(FakeSocket.made[0])).toEqual([false]);
+});
+
+it("stays off the line once removed in Settings on another device, until it is used again", async () => {
+	vi.useFakeTimers();
+	const state = { visible: false, focused: false };
+	const fire = page(state);
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	const { installConnection, send, start } = await import("../../public/app/store/connection.ts");
+	const { app } = await import("../../public/app/store/app.ts");
+	installConnection();
+	void start({ early: true });
+	calls[0]?.resolve(answer(200));
+	await vi.advanceTimersByTimeAsync(0);
+	FakeSocket.made[0]?.open();
+	FakeSocket.made[0]?.close(4010);
+	expect(app.getState().session.removed).toBe(true);
+	// No retry: an open tab would put itself back on the list at once.
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect(FakeSocket.made).toHaveLength(1);
+	// Still off screen, a focus or a key changes nothing.
+	fire("focus");
+	fire("keydown");
+	expect(FakeSocket.made).toHaveLength(1);
+	// Back on screen, it connects again, and is listed again (it was never signed out).
+	state.visible = true;
+	state.focused = true;
+	fire("visibilitychange");
+	expect(FakeSocket.made).toHaveLength(2);
+	expect(app.getState().session.removed).toBe(false);
+	// Removed again: a message sent from it connects too.
+	FakeSocket.made[1]?.open();
+	FakeSocket.made[1]?.close(4010);
+	send({ type: "status" } as never);
+	expect(FakeSocket.made).toHaveLength(3);
+});
+
+it("puts a draft back in the box when the message sent from it is refused, as the server kept it", async () => {
+	vi.useFakeTimers();
+	page({ visible: true, focused: true });
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	vi.stubGlobal("crypto", { randomUUID: () => "r1" });
+	const { start } = await import("../../public/app/store/connection.ts");
+	const { app } = await import("../../public/app/store/app.ts");
+	const { submit } = await import("../../public/app/ui/composer/compose.ts");
+	void start({ early: true });
+	calls[0]?.resolve(answer(200));
+	await vi.advanceTimersByTimeAsync(0);
+	const socket = FakeSocket.made[0];
+	socket?.open();
+	socket?.receive(JSON.stringify({ type: "draft", conversationId: 1, at: 5, draft: { text: "call the bank", device: "phone-0001" } }));
+	expect(app.getState().composer.draft.text).toBe("call the bank");
+	submit(false);
+	expect(app.getState().composer.draft.text).toBe("");
+	// Refused before it was in the chat: the server left the draft, and sends it after the error.
+	socket?.receive(JSON.stringify({ type: "error", requestId: "r1", message: "unknown conversation" }));
+	socket?.receive(JSON.stringify({ type: "draft", conversationId: 1, at: 5, draft: { text: "call the bank", device: "phone-0001" } }));
+	expect(app.getState().composer.draft.text).toBe("call the bank");
 });
