@@ -185,8 +185,9 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   shell, which has no use_machine to move back with), whether it is a coding session,
   whether its work is on the cloud machine, and, for each relayed model the picker offers, the machine the relay order
   asks first for this chat, or null. It is sent on attach, with every `runners` frame, and after each `summaries` build
-  (a run started or ended, a message landed), when a project opens or closes, and after the agent's use_machine or
-  stay_on_cloud, only when it changed. `GET /conversations/<id>/machine` answers the same.
+  (a run started or ended, a message landed), when a project opens or closes, after the agent's use_machine or
+  stay_on_cloud, and when a run's machine choice writes the chat's preference (a fallback card asked or answered, the
+  cloud machine up), only when it changed. `GET /conversations/<id>/machine` answers the same.
 - **Server-sent relay path.** The app's `answerPath` reads the frame's `relay` and stops guessing; a server too old to
   send it is predicted as before. Restricted machines and the cloud machine never appear, as relayOrder never names them.
 - **The user's move** (`POST /conversations/<id>/machine {machine, approved?}`, `moveChat`) calls use_machine's own
@@ -196,9 +197,14 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
   every move to one of them asks, and says it is Restricted. An agent's scheduled check or a watch-woken run under way
   doesn't refuse the user's move (it refuses only the run's own use_machine). Off the cloud machine the hand-off must
   run in a run (releaseCloud copies the machine's work, under a card), so the route asks the agent to call use_machine,
-  as a late approval's rerun does; only where the cloud machine keeps its work, and only to a machine awake (one asleep
-  is refused at once, and the sheet doesn't offer it). Where the cloud machine keeps nothing, a run on it finishes there
-  and the move is the next run's. The primary is `PATCH /runner-tokens {primary: true}` from PR1.
+  as a late approval's rerun does; only where the chat's work is kept on the cloud machine (its preference: the frame's
+  `handoff`), and only to a machine awake (one asleep is refused at once, and the sheet doesn't offer it). A run under
+  way on the cloud machine that keeps nothing there (an agent's scheduled check, a cloud machine that keeps nothing, a
+  start that failed) finishes there, and the move is the next run's, which nothing in that run overwrites. An attended
+  run whose cloud start is still under way keeps the chat's work there once it is up, so a move then is refused for the
+  minute it takes ("try again"), and is the hand-off after; a move use_machine makes meanwhile stands over the fallback
+  the start would write. The app is never told a move happened that a run then undoes. The primary is
+  `PATCH /runner-tokens {primary: true}` from PR1.
 - **Machines list.** The sidebar pill's flyout is headed Machines (Settings → Devices is PR8's). With one machine of the
   user's each row is as before; with several it adds Primary and Restricted tags, platform and "last seen". "Never
   connected" is said as such. The Mac reads as asleep when it isn't paired only while no other machine of the user's is.

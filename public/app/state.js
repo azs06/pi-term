@@ -1278,6 +1278,8 @@ export function answerPath(state) {
 		// Only a Personal machine may relay: a Restricted one awake changes nothing.
 		const personal = ownMachines(runners).filter((runner) => !runner.restricted);
 		if (personal.some((runner) => runner.online)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "none of your machines is relaying it (are their logins current?)", state: "not relayed" };
+		// Every machine Restricted: none relays, awake or not, so waking one wouldn't help.
+		if (personal.length === 0) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines are all Restricted, and a Restricted machine doesn't relay", state: "not relayed" };
 		if (personal.length === 1) {
 			const name = machineLabel(runners, personal[0].runnerId);
 			return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: `your ${name} is asleep`, state: `${name} asleep` };

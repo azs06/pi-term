@@ -2442,8 +2442,9 @@ export class AgentDO extends DurableObject<Env> {
 					return diff === undefined ? Response.json({ error: "can't read that diff" }, { status: 404 }) : Response.json(diff);
 				}
 				const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
-				// Kept, so Main knows the sidebar's repos as projects without asking the machine (src/sessions/extension.ts).
-				this.projects.sawRepos(runnerId, repos.flatMap((repo) => (repo.github === undefined ? [] : [repo.github])));
+				// Kept, so Main knows the sidebar's repos as projects without asking the machine (src/sessions/extension.ts); none
+				// of a Restricted machine's, which has no GitHub (seesGitHub).
+				this.projects.sawRepos(runnerId, this.seesGitHub(runnerId) ? repos.flatMap((repo) => (repo.github === undefined ? [] : [repo.github])) : []);
 				const withPrs = repos.map((repo) => ({ ...repo, prs: prs.filter((pr) => pr.repo === repo.github) }));
 				// With several machines of the user's, each other one that is awake lists its clones too (`others`), and each
 				// is named as the user named it: a coding session's repo may be checked out on more than one.
@@ -4742,7 +4743,9 @@ export class AgentDO extends DurableObject<Env> {
 			// The chat's work stays there once the machine is up (a first start that fails leaves no work there to keep the
 			// chat for). An agent's scheduled check neither starts nor keeps it: one check while the Mac slept would
 			// otherwise send every later one to the cloud machine (and bill a start each), with nobody there to move it back.
-			if (up && owns && this.keepsWorkspace && !(await this.unattended(conversationId))) {
+			// A move made while the machine started (use_machine's, the user's in the app) stands, as one made while a
+			// fallback card waits does: it would otherwise be overwritten, and its notice said for nothing.
+			if (up && owns && this.keepsWorkspace && !(await this.unattended(conversationId)) && kv.get(machineMoveKey(conversationId)) === undefined) {
 				const now = Date.now();
 				const current = kv.get<MachinePref>(key);
 				if (current?.kind === "pin" && current.machine === CLOUD_RUNNER) {
@@ -4786,6 +4789,9 @@ export class AgentDO extends DurableObject<Env> {
 			// The open project on the machine before the run's first command: a folder is put there now, a repo cloned meanwhile.
 			if (up && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
 		}
+		// The chat's preference may have changed above (a fallback written or ended): the app's chip and sheet hear it now,
+		// not when the run ends.
+		this.clients.broadcastMachines();
 		return runnerId;
 	}
 
@@ -4807,6 +4813,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (stored?.kind !== "pending" || stored.card !== card) {
 			if (stored?.kind === "pending") this.approvals.decide(stored.card, false);
 			kv.put(key, { kind: "pending", machine: decision.machine, from: ask.from, ...(ask.pinned && { pinned: true as const }), card, at: Date.now() } satisfies MachinePref);
+			this.clients.broadcastMachines();
 		}
 		const to = this.machineName(decision.machine);
 		const from = this.machineCalled(ask.from);
@@ -5357,8 +5364,8 @@ export class AgentDO extends DurableObject<Env> {
 			return { text: `${this.machineLabel(target)} is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there. Nothing changed.`, isError: true };
 		}
 		// Off the cloud machine: the user's move, with the hand-off (one card, which names the machine). The user's own move
-		// comes here off the cloud machine only for a run there that keeps nothing (moveChat): it finishes there, and the
-		// move is for the next run.
+		// comes here off the cloud machine only for a run there that keeps nothing (moveChat: an agent's scheduled check, a
+		// cloud machine that keeps nothing, a start that failed): it finishes there, and the move is for the next run.
 		const onCloud = started && pin.runnerId === CLOUD_RUNNER;
 		if (this.cloudTask(conversationId) !== undefined || (!byUser && onCloud && this.keptOnCloud(conversationId))) return this.releaseCloud(conversationId, key, force, taskId, ctx, target, "use_machine");
 		if (force) return { text: "force is only for moving off the cloud machine after its hand-off failed. Nothing changed.", isError: true };
@@ -5501,7 +5508,12 @@ export class AgentDO extends DurableObject<Env> {
 		const view = this.chatMachine(conversationId);
 		const refuse = (status: number, error: string) => ({ status, body: { error } });
 		if (view === undefined || view.locked === "helper") return refuse(400, "A helper or a scheduled job doesn't choose its machine.");
-		if (view.locked === "tools") return refuse(409, "This agent has no files and shell tools, so nothing of it runs on a machine to move.");
+		if (view.locked === "tools") {
+			// Claude Code is an extension of its own: an agent with it runs that on one of the user's machines, which it names.
+			const agentId = this.conversations.agentOf(conversationId);
+			const claude = agentId !== undefined && this.agents.live(agentId)?.extensions.includes("claude-code") === true;
+			return refuse(409, `This agent has no files and shell tools, so it isn't moved between machines.${claude ? " Its Claude Code runs on the primary machine, or the one it names: ask it in the chat." : ""}`);
+		}
 		if (view.locked === "project") {
 			const project = this.projects.opened();
 			return refuse(409, `The project${project === undefined ? "" : ` "${project.name}"`} is open, which keeps this chat on the cloud machine. Close it to move the chat.`);
@@ -5516,8 +5528,10 @@ export class AgentDO extends DurableObject<Env> {
 		const pin = kv.get<Pin>(pinKey(conversationId));
 		const run = await this.currentRun(conversationId);
 		const onCloud = pin !== undefined && pin.run === run && pin.rechoose !== true && pin.runnerId === CLOUD_RUNNER;
-		// Only where the cloud machine keeps its work is there any to hand off; else a run there finishes there (useMachine).
-		if (target !== CLOUD_RUNNER && this.keepsWorkspace && (this.cloudTask(conversationId) !== undefined || (onCloud && this.keptOnCloud(conversationId)))) {
+		// Off the cloud machine, the move goes by whether the chat's work is kept there, as choose() keeps it: only then is
+		// there any to hand off (what chatMachine's `handoff` says). A run there that keeps nothing (an agent's scheduled
+		// check, ~/cloud not kept, a start that failed) finishes there, and the move is a plain one for the next run.
+		if (target !== CLOUD_RUNNER && this.cloudTask(conversationId) !== undefined) {
 			// Copied to a machine asleep, nothing could be: said now, rather than in a turn the agent spends finding out.
 			if (this.link(target)?.alive !== true) return refuse(409, `${label} is asleep, and this chat's work on the cloud machine is copied to it before the chat moves. Try again once it is awake.`);
 			// Off the cloud machine: its work is copied first, in a run (releaseCloud), and the user approves that on its card.
@@ -5527,6 +5541,12 @@ export class AgentDO extends DurableObject<Env> {
 			await chat.submit({ type: "input", content, requestId: `machine-move:user:${conversationId}:${target}:${Date.now()}` }, context);
 			await this.submitted(chat.id);
 			return { status: 202, body: { handoff: true, machine: view } };
+		}
+		// An attended run starting the cloud machine keeps the chat's work there once it is up (choose writes the fallback
+		// then): a plain move now would leave that run's work behind with no hand-off, so it waits for the start, and is
+		// the hand-off after. A start that failed (the mark) keeps nothing, and the move goes through.
+		if (target !== CLOUD_RUNNER && onCloud && !this.cameUp(pin!) && this.keepsWorkspace && this.cloudUnavailable() === undefined && !(await this.unattended(conversationId))) {
+			return refuse(409, "The cloud machine is starting for this chat's run. Try again in a minute: the move then copies this chat's work from it first.");
 		}
 		const question = this.moveQuestion(conversationId, target);
 		const already = kv.get<MachinePref>(this.prefKeyOf(conversationId)!);
@@ -5761,6 +5781,15 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Whether a machine's clones count as the user's GitHub projects (Projects `sawRepos`, which Main's prompt names and
+	 * `coding_session start` adds without asking): the cloud machine's and a Personal machine's. A Restricted machine
+	 * has no GitHub, so what it has cloned is not taken for theirs, and what it was seen with before (Personal then) goes.
+	 */
+	private seesGitHub(runnerId: string): boolean {
+		return runnerId === CLOUD_RUNNER || this.tokens.caps(runnerId).github;
+	}
+
+	/**
 	 * The clones on the user's other machines that are awake now, besides the one GET /git read (`except`), each with its
 	 * machine's id and name: none is started for this, and one that doesn't answer is left out.
 	 */
@@ -5773,7 +5802,7 @@ export class AgentDO extends DurableObject<Env> {
 				try {
 					const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
 					const repos = await repoStatuses(env, hello.access?.folders ?? [], hello.home);
-					this.projects.sawRepos(runnerId, repos.flatMap((repo) => (repo.github === undefined ? [] : [repo.github])));
+					this.projects.sawRepos(runnerId, this.seesGitHub(runnerId) ? repos.flatMap((repo) => (repo.github === undefined ? [] : [repo.github])) : []);
 					return { runnerId, name: this.machineShown(runnerId), repos };
 				} catch (error) {
 					console.warn(`git: ${runnerId} didn't list its repos: ${String(error)}`);

@@ -120,7 +120,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 	const personal = own.filter((r) => !r.restricted);
 	const primary = personal.find((r) => r.primary)?.runnerId ?? (personal.some((r) => r.runnerId === "mac") ? "mac" : personal[0]?.runnerId);
 	const where = machine.work;
-	const locked = machine.locked === "project" ? "A project is open" : machine.locked === "helper" ? "A helper follows its chat" : machine.locked === "tools" ? "This agent runs nothing on a machine" : undefined;
+	const locked = machine.locked === "project" ? "A project is open" : machine.locked === "helper" ? "A helper follows its chat" : machine.locked === "tools" ? "This agent has no files and shell tools" : undefined;
 	/** Why a machine of the user's can't be picked, besides a lock. */
 	const refused = (runner: Runner) =>
 		machine.session && runner.restricted ? "Restricted: no GitHub for a coding session" : machine.handoff && !runner.online ? "Asleep: the cloud machine's work is copied to it first" : undefined;
@@ -139,6 +139,15 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", asks: false });
 	}
 	return options;
+}
+
+/**
+ * Whether the sheet's Move can be pressed for the machine picked: one still offered, and not where the chat is. A pick
+ * the server would refuse (it became disabled while the sheet was open: a project opened, the machine slept) isn't.
+ */
+export function canMove(options: readonly SheetOption[], picked: string | undefined): boolean {
+	const option = options.find((o) => o.id === picked);
+	return option !== undefined && option.disabled === undefined && !option.current;
 }
 
 /**
