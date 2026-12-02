@@ -219,9 +219,24 @@ export function hostPlatform(): HostPlatform {
 	return detected;
 }
 
-/** The hello's `os` for this machine (PR1 sends it; until then the runner only logs it). */
+/** The hello's `os` for this machine: WSL as `wsl`, a container (even on a WSL kernel) as `linux`. */
 export function runnerOs(platform: HostPlatform = hostPlatform()): RunnerOs {
 	return platform.os;
+}
+
+/** What confines shell commands, as the hello reports it. The same values as `RunnerSandbox` in src/runner/protocol.ts. */
+export type RunnerSandbox = "seatbelt" | "bwrap" | "container" | "none";
+
+/**
+ * The hello's `sandbox`: Seatbelt on macOS, the container where access.jsonc says commands run in one (the cloud
+ * machine), bubblewrap on Linux and WSL when it can run (`unavailable` is access.ts's `sandboxUnavailable()`), else
+ * nothing: shell and file tools are refused then, never run unconfined.
+ */
+export function runnerSandbox(os: RunnerOs, shell: "sandbox" | "container", unavailable: string | undefined): RunnerSandbox {
+	if (os === "darwin") return "seatbelt";
+	if (shell === "container") return "container";
+	if ((os === "linux" || os === "wsl") && unavailable === undefined) return "bwrap";
+	return "none";
 }
 
 /** Paths at or under `<root>/<letter>`: the names WSL keeps for Windows drives. */

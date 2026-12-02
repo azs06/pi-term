@@ -24,7 +24,7 @@ import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
-import { describeWsl, hostPlatform } from "./platform.ts";
+import { describeWsl, hostPlatform, runnerOs, runnerSandbox } from "./platform.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
 import { SkillsWatch } from "./skills.ts";
@@ -57,7 +57,7 @@ if (process.argv.includes("--pair")) {
 			agent: process.env.PI_TERM_AGENT ?? "root",
 			stateDir,
 			host: process.env.PI_TERM_HOSTNAME ?? hostname(),
-			os: osFamily(),
+			os: runnerOs(),
 			headers: accessHeaders(),
 		});
 		console.log("start the runner with `node runner/main.ts`, or install it as a service with `./runner/install.sh`");
@@ -149,22 +149,11 @@ function gitIdentity(): GitIdentity | undefined {
 const git = gitIdentity();
 
 /** The OS family, so the agent knows what commands work here; WSL is Linux to node, but not to the user. */
-function osFamily(): RunnerOs {
-	if (platform() === "darwin") return "darwin";
-	if (platform() !== "linux") return "other";
-	if (process.env.WSL_DISTRO_NAME) return "wsl";
-	try {
-		return /microsoft|wsl/i.test(readFileSync("/proc/sys/kernel/osrelease", "utf8")) ? "wsl" : "linux";
-	} catch {
-		return "linux";
-	}
-}
-const os = osFamily();
+const os: RunnerOs = runnerOs();
 
-/** What confines shell commands, as access.ts runs them: Seatbelt on macOS, the container in the cloud, else nothing. */
+/** What confines shell commands, as access.ts runs them (runnerSandbox). */
 function sandbox(): RunnerSandbox {
-	if (platform() === "darwin") return "seatbelt";
-	return access.policy().shell === "container" ? "container" : "none";
+	return runnerSandbox(os, access.policy().shell, access.sandboxUnavailable());
 }
 
 /** The first read-write folder (else the first folder, else home), so tools start somewhere they may work. */

@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { RUNNER_OSES, RUNNER_SANDBOXES } from "../src/runner/protocol.ts";
 import { sandboxPathFilter } from "./access.ts";
 import {
 	automountRoots,
@@ -14,6 +15,7 @@ import {
 	installReport,
 	onWindowsDrive,
 	runnerOs,
+	runnerSandbox,
 	windowsDriveOf,
 	windowsDrives,
 	withoutWindowsPath,
@@ -155,6 +157,43 @@ describe("telling WSL from Linux", () => {
 		expect(detectPlatform(machine({}, {}, "darwin"))).toEqual({ os: "darwin" });
 		expect(detectPlatform(machine({}, {}, "win32"))).toEqual({ os: "other" });
 		expect(runnerOs({ os: "darwin" })).toBe("darwin");
+	});
+});
+
+describe("what the hello reports", () => {
+	it("os: WSL as wsl, a container on a WSL kernel as linux, so the agent is told the commands that work there", () => {
+		expect(runnerOs(detectPlatform(wsl2()))).toBe("wsl");
+		expect(runnerOs(detectPlatform(wsl2({}, {})))).toBe("wsl");
+		expect(runnerOs(detectPlatform(machine({ "/proc/version": WSL2_KERNEL, "/.dockerenv": "" })))).toBe("linux");
+		expect(runnerOs(detectPlatform(machine({ "/proc/version": UBUNTU_KERNEL })))).toBe("linux");
+		expect(runnerOs(detectPlatform(machine({}, {}, "darwin")))).toBe("darwin");
+		for (const host of [wsl2(), machine({ "/proc/version": UBUNTU_KERNEL }), machine({}, {}, "darwin"), machine({}, {}, "win32")]) {
+			expect(RUNNER_OSES).toContain(runnerOs(detectPlatform(host)));
+		}
+	});
+
+	it("sandbox: bwrap on Linux and WSL while it can run, seatbelt on macOS, the container in the cloud, else none", () => {
+		expect(runnerSandbox("linux", "sandbox", undefined)).toBe("bwrap");
+		expect(runnerSandbox("wsl", "sandbox", undefined)).toBe("bwrap");
+		// bubblewrap missing or blocked (or WSL 1): shell and file tools are refused, not confined.
+		expect(runnerSandbox("linux", "sandbox", "bubblewrap is not installed")).toBe("none");
+		expect(runnerSandbox("wsl", "sandbox", "WSL 1 has no Linux kernel namespaces")).toBe("none");
+		expect(runnerSandbox("darwin", "sandbox", undefined)).toBe("seatbelt");
+		expect(runnerSandbox("linux", "container", undefined)).toBe("container");
+		expect(runnerSandbox("other", "sandbox", undefined)).toBe("none");
+		for (const value of [runnerSandbox("linux", "sandbox", undefined), runnerSandbox("darwin", "sandbox", undefined), runnerSandbox("linux", "container", undefined), runnerSandbox("other", "sandbox", undefined)]) {
+			expect(RUNNER_SANDBOXES).toContain(value);
+		}
+	});
+
+	it("is what runner/main.ts sends (it connects as it loads, so it can't be imported here)", () => {
+		const main = readFileSync(join(import.meta.dirname, "main.ts"), "utf8");
+		expect(main).toMatch(/^const os: RunnerOs = runnerOs\(\);$/m);
+		expect(main).toContain("runnerSandbox(os, access.policy().shell, access.sandboxUnavailable())");
+		expect(main).toMatch(/^\t+os,$/m);
+		expect(main).toMatch(/^\t+sandbox: sandbox\(\),$/m);
+		expect(main).toContain("os: runnerOs(),");
+		expect(main).not.toContain("osFamily");
 	});
 });
 
