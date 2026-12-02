@@ -129,6 +129,7 @@ else
 	WSL_SYSTEMD=""
 	DISTRO=""
 	UNIT_PATH="$PATH"
+	USERNS=""
 	SLOW=()
 	while IFS= read -r line; do
 		case "$line" in
@@ -137,6 +138,7 @@ else
 			systemd=*) WSL_SYSTEMD="${line#systemd=}" ;;
 			distro=*) DISTRO="${line#distro=}" ;;
 			path=*) UNIT_PATH="${line#path=}" ;;
+			userns=*) USERNS="${line#userns=}" ;;
 			slow=*) SLOW+=("${line#slow=}") ;;
 		esac
 	done <<< "$REPORT"
@@ -395,14 +397,33 @@ if [ "$OS" != Darwin ]; then
 	fetch() {
 		case "$1" in
 			https://* | http://*) curl -fsSL --retry 2 -o "$2" "$1" ;;
-			file://*) cp "${1#file://}" "$2" ;;
-			/*) cp "$1" "$2" ;;
+			file://*) cp -- "${1#file://}" "$2" ;;
+			/*) cp -- "$1" "$2" ;;
 			*) echo "not a URL or an absolute path: $1" >&2; return 1 ;;
 		esac
 	}
 	# Where a release file comes from: PI_TERM_SANDBOX_TOOLS_URL's folder or URL when set, else the manifest's URL ($2).
 	source_of() {
 		if [ -n "${PI_TERM_SANDBOX_TOOLS_URL:-}" ]; then printf '%s/%s' "${PI_TERM_SANDBOX_TOOLS_URL%/}" "$1"; else pinned "$2"; fi
+	}
+	# The machine's $1 as the runner looks for it (runner/access.ts findProgram, which checks more): the first executable
+	# file on the unit's PATH, else /usr/bin/$1. Never through a relative or empty entry, nor from the repo (the unit's
+	# working directory), by the real path of the folder and of the file.
+	system_tool() {
+		local dir real repo entries
+		repo="$(cd "$REPO" && pwd -P)"
+		IFS=: read -r -a entries <<< "$UNIT_PATH"
+		for dir in ${entries[@]+"${entries[@]}"} /usr/bin; do
+			case "$dir" in /*) ;; *) continue ;; esac
+			[ -f "$dir/$1" ] && [ -x "$dir/$1" ] || continue
+			real="$(cd "$dir" 2>/dev/null && pwd -P)" || continue
+			case "$real/" in "$repo/"*) continue ;; esac
+			real="$(readlink -f -- "$dir/$1" 2>/dev/null)" || continue
+			case "$real" in "$repo/"*) continue ;; esac
+			printf '%s\n' "$dir/$1"
+			return 0
+		done
+		return 1
 	}
 	# Whether bwrap $1 makes a sandbox with the namespaces the runner asks for; its error output otherwise.
 	bwrap_works() {
@@ -432,6 +453,18 @@ if [ "$OS" != Darwin ]; then
 	[ -n "$TOOLS_VERSION" ] || { echo "cannot read $MANIFEST" >&2; exit 1; }
 	TOOLS_DIR="$SANDBOX_TOOLS_ROOT/$TOOLS_VERSION"
 
+	# The folders above $SANDBOX_TOOLS_ROOT, made 755 where this makes them (whatever the umask): the runner refuses pi-term's
+	# tools under a folder others could write (runner/sandbox-tools.ts). The runner's data folder is pi-term's own, so no
+	# one else may write it. Then $SANDBOX_TOOLS_ROOT itself, 755 too.
+	make_tools_root() {
+		local dir
+		folders_are_real "$SANDBOX_TOOLS_ROOT" || return 1
+		for dir in "$HOME/.local" "$HOME/.local/share" "$HOME/.local/share/pi-term" "$SANDBOX_TOOLS_ROOT"; do
+			[ -d "$dir" ] || mkdir -m 0755 "$dir" || return 1
+		done
+		chmod go-w "$HOME/.local/share/pi-term" && chmod 0755 "$SANDBOX_TOOLS_ROOT"
+	}
+
 	# Downloads pi-term's bwrap and pasta for this machine into $TOOLS_DIR, keeping a copy there that is the pinned one.
 	# Each goes to a staging folder beside it first, is checked against the manifest's sha256, made executable only then,
 	# and renamed into place (rename(2), so the runner never sees half a file, and a symlink there is replaced, not
@@ -440,8 +473,8 @@ if [ "$OS" != Darwin ]; then
 	install_sandbox_tools() {
 		local root stage name want got from status=0
 		[ -n "$TOOLS_ARCH" ] || { echo "pi-term has no sandbox tools for this architecture ($(uname -m))" >&2; return 1; }
-		folders_are_real "$SANDBOX_TOOLS_ROOT" "$TOOLS_DIR" || return 1
-		mkdir -p "$HOME/.local/share/pi-term" && mkdir -p "$TOOLS_DIR" && chmod 0755 "$SANDBOX_TOOLS_ROOT" "$TOOLS_DIR" || return 1
+		folders_are_real "$SANDBOX_TOOLS_ROOT" "$TOOLS_DIR" && make_tools_root || return 1
+		mkdir -p "$TOOLS_DIR" && chmod 0755 "$TOOLS_DIR" || return 1
 		root="$(cd "$SANDBOX_TOOLS_ROOT" && pwd -P)" || return 1
 		[ "$root" = "$(cd "$HOME" && pwd -P)/.local/share/pi-term/sandbox-tools" ] || { echo "$SANDBOX_TOOLS_ROOT is not at its own path ($root)" >&2; return 1; }
 		rm -rf "$root"/.staging.* || return 1
@@ -509,17 +542,24 @@ PACKAGE
 			return 0
 		fi
 		dest="$SANDBOX_TOOLS_ROOT/$file"
-		if [ -n "$want" ] && folders_are_real "$SANDBOX_TOOLS_ROOT" 2>/dev/null && mkdir -p "$SANDBOX_TOOLS_ROOT" && chmod 0755 "$SANDBOX_TOOLS_ROOT" \
+		if [ -n "$want" ] && make_tools_root 2>/dev/null && rm -rf "$SANDBOX_TOOLS_ROOT"/.staging.* \
 			&& stage="$(mktemp -d "$SANDBOX_TOOLS_ROOT/.staging.XXXXXX")"; then
+			trap 'rm -rf "$stage"' EXIT
+			trap 'rm -rf "$stage"; exit 130' INT
+			trap 'rm -rf "$stage"; exit 143' TERM
+			trap 'rm -rf "$stage"; exit 129' HUP
 			if fetch "$from" "$stage/$file" 2>/dev/null && [ "$(sha256_of "$stage/$file")" = "$want" ] && chmod 0644 "$stage/$file" && replace "$stage/$file" "$dest"; then
 				rm -rf "$stage"
+				trap - EXIT INT TERM HUP
+				# Checked again as it is installed: the file waits in a folder only this user's programs can write.
 				cat >&2 <<PACKAGE
   Install it (downloaded and checked: sha256 $want), then run this again:
-    sudo apt install $dest
+    echo "$want  "$(printf '%q' "$dest") | sha256sum -c - && sudo apt install $(printf '%q' "$dest")
 PACKAGE
 				return 0
 			fi
 			rm -rf "$stage"
+			trap - EXIT INT TERM HUP
 		fi
 		cat >&2 <<PACKAGE
   Download it, check it, and install it, then run this again:
@@ -533,14 +573,13 @@ PACKAGE
 	fi
 	SANDBOX_TOOLS="${SANDBOX_TOOLS:-auto}"
 	if [ "$SANDBOX_TOOLS" = auto ]; then rm -f "$SANDBOX_TOOLS_CHOICE_FILE"; else echo "$SANDBOX_TOOLS" > "$SANDBOX_TOOLS_CHOICE_FILE"; fi
+	# install-report.ts reads kernel.apparmor_restrict_unprivileged_userns from /proc, as the runner does.
 	RESTRICTED=""
-	[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || RESTRICTED=yes
+	[ "$USERNS" != restricted ] || RESTRICTED=yes
 
 	# The machine's own.
-	SYSTEM_BWRAP="$(PATH="$UNIT_PATH" command -v bwrap || true)"
-	[ -n "$SYSTEM_BWRAP" ] || [ ! -x /usr/bin/bwrap ] || SYSTEM_BWRAP=/usr/bin/bwrap
-	SYSTEM_PASTA="$(PATH="$UNIT_PATH" command -v pasta || true)"
-	[ -n "$SYSTEM_PASTA" ] || [ ! -x /usr/bin/pasta ] || SYSTEM_PASTA=/usr/bin/pasta
+	SYSTEM_BWRAP="$(system_tool bwrap || true)"
+	SYSTEM_PASTA="$(system_tool pasta || true)"
 	BWRAP="" BWRAP_FROM="" BWRAP_ERROR="" PASTA="" PASTA_FROM="" PASTA_ERROR=""
 	if [ -n "$SYSTEM_BWRAP" ]; then
 		if bwrap_works "$SYSTEM_BWRAP"; then BWRAP="$SYSTEM_BWRAP" BWRAP_FROM="the system's"; else BWRAP_ERROR="$SYSTEM_BWRAP: $PROBE"; fi

@@ -509,14 +509,15 @@ describe("install.sh on Linux", () => {
 	let plain: string;
 
 	beforeEach(() => {
-		// systemd is per user, like launchd: these stand in for it. bwrap and pasta work; setsid runs its command; AppArmor
-		// restricts nothing unless STUB_RESTRICT says so.
+		// systemd is per user, like launchd: these stand in for it. bwrap and pasta work; setsid runs its command. AppArmor
+		// restricts nothing unless the report says so (userns=restricted); sysctl, which install.sh no longer asks, would
+		// say it does.
 		stub("systemctl", `echo "$*" >> "$HOME/systemctl.log"`);
 		stub("loginctl", `echo "$*" >> "$HOME/loginctl.log"`);
 		stub("bwrap", "exit 0");
 		stub("pasta", "exit 0");
 		stub("setsid", `exec "$@"`);
-		stub("sysctl", `[ "$*" = "-n kernel.apparmor_restrict_unprivileged_userns" ] && [ -n "\${STUB_RESTRICT:-}" ] && { echo 1; exit 0; }; exit 1`);
+		stub("sysctl", `echo 1`);
 		for (const name of ["systemctl", "loginctl"]) {
 			const found = spawnSync("bash", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout.trim();
 			if (found !== join(stubs, name)) throw new Error(`${name} is not the stub (${found}); refusing to run install.sh`);
@@ -608,15 +609,17 @@ describe("install.sh on Linux", () => {
 		const DEB = "!<arch>\nnot really a deb\n";
 		const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 		/** install.sh whose manifest pins these files (for `arch`), with `pins` overriding a hash. */
-		const pinning = (pins: Record<string, string> = {}, repo = "pinned") => {
+		const pinning = (pins: Record<string, string> = {}, repo = "pinned", report = ["os=linux"]) => {
 			const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "sandbox-tools.json"), "utf8"));
 			for (const tool of ["bwrap", "pasta"]) {
 				for (const arch of ["x86_64", "aarch64"]) manifest.tools[tool].binaries[arch].sha256 = pins[`${tool}-${arch}`] ?? sha256(WORKS);
 			}
 			manifest.deb.sha256 = pins.deb ?? sha256(DEB);
-			return reporting(["os=linux"], { repo, manifest: JSON.stringify(manifest) });
+			return reporting(report, { repo, manifest: JSON.stringify(manifest) });
 		};
 		const fromRelease = () => ({ ...linux, PI_TERM_SANDBOX_TOOLS_URL: release });
+		/** install-report.ts on a kernel where AppArmor restricts unprivileged user namespaces. */
+		const RESTRICTED = ["os=linux", "userns=restricted"];
 		/** The machine's copy, first on the PATH, fails its probe (removing the stub would find a real one in /usr/bin). */
 		const failing = (name: string) => stub(name, `echo "${name}: Permission denied" >&2; exit 1`);
 
@@ -723,22 +726,79 @@ describe("install.sh on Linux", () => {
 		it("where AppArmor restricts user namespaces, downloads no binaries but the checked .deb, and prints the one sudo command", () => {
 			stub("bwrap", `echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`);
 			stub("apt-get", `echo "apt-get $*" >> "$HOME/apt.log"; exit 1`);
-			const ran = install(["laptop"], { ...fromRelease(), STUB_RESTRICT: "1" }, pinning());
+			const ran = install(["laptop"], fromRelease(), pinning({}, "pinned", RESTRICTED));
 			expect(ran.code).toBe(0);
 			expect(ran.output).toContain("not downloading pi-term's sandbox tools: AppArmor restricts user namespaces here");
 			expect(existsSync(join(tools(), "1"))).toBe(false);
 			expect(ran.output).toContain("let only /usr/bin/bwrap and /usr/bin/pasta");
-			expect(ran.output).toContain(`sudo apt install ${tools()}/pi-term-sandbox_1_all.deb`);
+			// The command checks it again as it installs it.
+			expect(ran.output).toContain(`echo "${sha256(DEB)}  "${tools()}/pi-term-sandbox_1_all.deb | sha256sum -c - && sudo apt install ${tools()}/pi-term-sandbox_1_all.deb`);
 			expect(readFileSync(join(tools(), "pi-term-sandbox_1_all.deb"), "utf8")).toBe(DEB);
 			// Printed, never run.
 			expect(log("apt.log")).toEqual([]);
 			// A .deb that is not the pinned one is not offered; the line that downloads and checks it is.
 			rmSync(tools(), { recursive: true });
 			writeFileSync(join(release, "pi-term-sandbox_1_all.deb"), "something else");
-			const bad = install(["laptop"], { ...fromRelease(), STUB_RESTRICT: "1" }, pinning());
+			const bad = install(["laptop"], fromRelease(), pinning({}, "pinned", RESTRICTED));
 			expect(bad.output).not.toContain("sudo apt install /");
 			expect(bad.output).toMatch(/d="\$\(mktemp -d\)" && curl -fsSLo "\$d\/pi-term-sandbox_1_all\.deb" https:\/\/github\.com\/azs06\/pi-term\/releases\/download\/sandbox-tools-1\/pi-term-sandbox_1_all\.deb && echo "[0-9a-f]{64} {2}\$d\/pi-term-sandbox_1_all\.deb" \| sha256sum -c - && sudo apt install "\$d\/pi-term-sandbox_1_all\.deb"/);
 			expect(existsSync(join(tools(), "pi-term-sandbox_1_all.deb"))).toBe(false);
+		});
+
+		it("looks the machine's copies up as the runner does: never through a relative or empty PATH entry, nor from the repo", () => {
+			const repo = dirname(dirname(plain));
+			const cwd = join(home, "cwd");
+			for (const dir of [join(repo, "node_modules/.bin"), join(cwd, "rel-bin"), cwd]) {
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(join(dir, "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			}
+			// A link elsewhere that leads into the repo is the repo's too.
+			const linked = join(home, "linked");
+			mkdirSync(linked);
+			symlinkSync(join(repo, "node_modules/.bin/bwrap"), join(linked, "bwrap"));
+			const PATH = `rel-bin::${join(repo, "node_modules/.bin")}:${linked}:${env.PATH}`;
+			const ran = spawnSync("bash", [plain, "laptop"], { cwd, env: { ...env, ...linux, PATH }, encoding: "utf8" });
+			expect(ran.status).toBe(0);
+			expect(ran.stdout).toContain(`sandbox: bubblewrap ${stubs}/bwrap (the system's)`);
+		});
+
+		it("makes the folders above the tools 755 under umask 002, and the runner's data folder writable by no one else", () => {
+			failing("bwrap");
+			mkdirSync(join(home, ".local"), { mode: 0o700 });
+			const script = pinning();
+			const ran = spawnSync("bash", ["-c", `umask 002; exec bash "$0" laptop`, script], { env: { ...env, ...fromRelease() }, encoding: "utf8" });
+			expect(ran.status).toBe(0);
+			// What was there is the user's to arrange; what this made is 755.
+			expect(statSync(join(home, ".local")).mode & 0o777).toBe(0o700);
+			for (const dir of [".local/share", ".local/share/pi-term", ".local/share/pi-term/sandbox-tools", ".local/share/pi-term/sandbox-tools/1"]) {
+				expect(statSync(join(home, dir)).mode & 0o777).toBe(0o755);
+			}
+			chmodSync(join(home, ".local/share/pi-term"), 0o775);
+			install(["laptop"], fromRelease(), script);
+			expect(statSync(join(home, ".local/share/pi-term")).mode & 0o777).toBe(0o755);
+		});
+
+		it("the .deb: a killed run's staging goes, an interrupt deletes its download, and the printed command is quoted", async () => {
+			stub("bwrap", `echo "bwrap: setting up uid map: Permission denied" >&2; exit 1`);
+			stub("apt-get", "exit 1");
+			stub("curl", `[ -n "\${STUB_SLOW:-}" ] && { touch "$HOME/downloading"; sleep 20; }; exit 1`);
+			mkdirSync(join(tools(), ".staging.killed"), { recursive: true });
+			const script = pinning({}, "pinned", RESTRICTED);
+			const child = spawn("bash", [script, "laptop"], { env: { ...env, ...linux, PI_TERM_SANDBOX_TOOLS_URL: "https://example.invalid", STUB_SLOW: "1" }, detached: true, stdio: "ignore" });
+			for (let waited = 0; !existsSync(join(home, "downloading")) && waited < 10_000; waited += 50) await new Promise((r) => setTimeout(r, 50));
+			const staging = () => readdirSync(tools()).filter((name) => name.startsWith(".staging."));
+			expect(staging()).toEqual([expect.not.stringMatching(/killed/)]);
+			process.kill(-child.pid!, "SIGINT");
+			const code = await new Promise((resolve) => child.on("exit", (status, signal) => resolve(status ?? signal)));
+			expect(code).toBe(130);
+			expect(staging()).toEqual([]);
+			// A home folder with a space: the command to paste is quoted.
+			const spaced = join(home, "my home");
+			mkdirSync(join(spaced, ".config/pi-term"), { recursive: true });
+			writeFileSync(join(spaced, ".config/pi-term/runner-token"), "token\n");
+			const ran = install(["laptop"], { ...fromRelease(), HOME: spaced }, script);
+			const deb = `${spaced.replaceAll(" ", "\\ ")}/.local/share/pi-term/sandbox-tools/pi-term-sandbox_1_all.deb`;
+			expect(ran.output).toContain(`sha256sum -c - && sudo apt install ${deb}`);
 		});
 
 		it("uninstall.sh removes them, and keeps the answer", () => {
@@ -749,6 +809,11 @@ describe("install.sh on Linux", () => {
 			expect(ran.status).toBe(0);
 			expect(existsSync(tools())).toBe(false);
 			expect(readFileSync(join(home, ".config/pi-term/sandbox-tools"), "utf8").trim()).toBe("bundled");
+			expect(ran.stdout).not.toContain("pi-term-sandbox");
+			// The package needs sudo to remove: named, with the command.
+			stub("dpkg-query", `[ "$1 $2 $4" = "-W -f pi-term-sandbox" ] && [ "$3" = '\${Status}' ] && printf 'install ok installed'`);
+			const withPackage = spawnSync("bash", [join(import.meta.dirname, "uninstall.sh")], { env: { ...env, ...linux }, encoding: "utf8" });
+			expect(withPackage.stdout).toContain("the pi-term-sandbox package is still installed (bubblewrap, passt, and AppArmor profiles for them); to remove it: sudo apt remove pi-term-sandbox");
 		});
 	});
 });
@@ -832,6 +897,6 @@ describe("install.sh on WSL", () => {
 		expect(report.status).toBe(0);
 		expect(report.stdout).toMatch(/^os=(darwin|linux|wsl|other)$/m);
 		const script = readFileSync(INSTALL, "utf8");
-		for (const key of ["wsl", "systemd", "distro", "path", "slow"]) expect(script).toContain(`${key}=*) `);
+		for (const key of ["wsl", "systemd", "distro", "path", "slow", "userns"]) expect(script).toContain(`${key}=*) `);
 	});
 });

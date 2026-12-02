@@ -15,6 +15,10 @@ if [ "$(uname -s)" = Linux ]; then
 		rmdir "$HOME/.local/share/pi-term" 2>/dev/null || true
 		echo "removed pi-term's sandbox tools"
 	fi
+	# The package install.sh offers where AppArmor restricts user namespaces needs sudo to remove, so it is only named.
+	if [ "$(dpkg-query -W -f '${Status}' pi-term-sandbox 2>/dev/null)" = "install ok installed" ]; then
+		echo "the pi-term-sandbox package is still installed (bubblewrap, passt, and AppArmor profiles for them); to remove it: sudo apt remove pi-term-sandbox"
+	fi
 	exit 0
 fi
 LABEL=com.pi-term.runner
