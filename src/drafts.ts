@@ -10,8 +10,9 @@
  * back later learns it went rather than keeping its own copy as the newest. A temporary chat's draft is never kept:
  * no other device can show that chat, and nothing of it is meant to outlast it.
  *
- * Bounded: at most MAX_DRAFT_CHARS of text, MAX_DRAFT_FILES files and MAX_DRAFT_TAGS tags each, MAX_DRAFTS records
- * (the oldest go first), none kept past DRAFT_MAX_AGE_MS, and a chat's record goes when the chat is deleted.
+ * Bounded: at most MAX_DRAFT_CHARS of text, MAX_DRAFT_FILES files and MAX_DRAFT_TAGS tags each (a bigger draft isn't
+ * kept at all), MAX_DRAFTS records (the oldest go first), none kept past DRAFT_MAX_AGE_MS (the daily upkeep removes
+ * those no one reads), and a chat's record goes when the chat is deleted.
  */
 
 export const DRAFT_PREFIX = "draft:";
@@ -89,16 +90,20 @@ function cleanTag(value: unknown): DraftTag | undefined {
 }
 
 /**
- * A draft a client sent, as kept: its text, and the well-formed files and tags (at most MAX_DRAFT_FILES and
- * MAX_DRAFT_TAGS; tags only with words, as the app keeps them). Undefined for one that can't be kept (no text field,
- * or text over MAX_DRAFT_CHARS). Blank text and no files is an emptied draft.
+ * A draft a client sent, as kept: its text, and the well-formed files and tags (tags only with words, as the app keeps
+ * them). Undefined for one that can't be kept whole (no text field, text over MAX_DRAFT_CHARS, more than
+ * MAX_DRAFT_FILES files or MAX_DRAFT_TAGS tags): it stays on its device, as cutting it would hand on a draft that sends
+ * without some of its files. Blank text and no files is an emptied draft.
  */
 export function cleanDraft(input: unknown): DraftContent | undefined {
 	const d = input as Record<string, unknown> | null;
 	if (typeof d?.text !== "string" || d.text.length > MAX_DRAFT_CHARS) return undefined;
-	const attachments = (Array.isArray(d.attachments) ? d.attachments : []).flatMap((f) => cleanFile(f) ?? []).slice(0, MAX_DRAFT_FILES);
+	const files = Array.isArray(d.attachments) ? d.attachments : [];
 	const words = d.text.trim() !== "";
-	const mentions = words ? (Array.isArray(d.mentions) ? d.mentions : []).flatMap((t) => cleanTag(t) ?? []).slice(0, MAX_DRAFT_TAGS) : [];
+	const tags = words && Array.isArray(d.mentions) ? d.mentions : [];
+	if (files.length > MAX_DRAFT_FILES || tags.length > MAX_DRAFT_TAGS) return undefined;
+	const attachments = files.flatMap((f) => cleanFile(f) ?? []);
+	const mentions = tags.flatMap((t) => cleanTag(t) ?? []);
 	if (!words && attachments.length === 0) return { text: "" };
 	return { text: d.text, ...(mentions.length > 0 && { mentions }), ...(attachments.length > 0 && { attachments }) };
 }
@@ -145,13 +150,22 @@ export class Drafts {
 
 	/** Room for one more record: those past their age go, then the least recently written beyond MAX_DRAFTS - 1. */
 	private makeRoom(): void {
+		const kept = this.prune();
+		kept.sort((a, b) => b[1] - a[1]);
+		for (const [key] of kept.slice(MAX_DRAFTS - 1)) this.kv.delete(key);
+	}
+
+	/**
+	 * The records past DRAFT_MAX_AGE_MS go (the AgentDO's daily upkeep, and as a chat's first record makes room): a chat
+	 * no device opens again is never read, so its draft would stay. Returns the rest, by key, with when each was written.
+	 */
+	prune(): [string, number][] {
 		const now = this.now();
 		const kept: [string, number][] = [];
 		for (const [key, record] of [...this.kv.list<DraftRecord>({ prefix: DRAFT_PREFIX })]) {
 			if (now - (record?.at ?? 0) > DRAFT_MAX_AGE_MS) this.kv.delete(key);
 			else kept.push([key, record.at]);
 		}
-		kept.sort((a, b) => b[1] - a[1]);
-		for (const [key] of kept.slice(MAX_DRAFTS - 1)) this.kv.delete(key);
+		return kept;
 	}
 }

@@ -30,6 +30,12 @@ import { keepUnsent, MAX_DRAFT_CHARS } from "./unsent.ts";
 export const SYNC_DELAY_MS = 1_000;
 /** Typed in this recently, with the input focused, the composer is being typed in: nothing replaces it, it is offered. */
 export const ACTIVE_MS = 20_000;
+/**
+ * A draft with more files or tags than the server keeps (src/drafts.ts) stays on this device, as one too long does:
+ * handed on cut, it would send from another device without some of them.
+ */
+export const MAX_DRAFT_FILES = 20;
+export const MAX_DRAFT_TAGS = 20;
 
 /** What a draft frame carries (src/clients.ts SentDraft). */
 export type SentDraft = { text: string; mentions?: Mention[]; attachments?: Attachment[]; device?: string; from?: string };
@@ -52,6 +58,12 @@ const dirty = new Set<number>();
 const inflight = new Map<number, string>();
 /** A frame that came while this page's write for its chat was on its way: judged once that write is answered. */
 const deferred = new Map<number, DraftFrame>();
+/**
+ * Drafts changed before a reload and not known to be on the server, by when the server's version they were changed
+ * from was written: each goes up as kept only if the server's is no newer (src/clients.ts takeDraft `base`). Its write
+ * may have got there before the page went, and been sent from another device since.
+ */
+const based = new Map<number, number>();
 const offers = new Map<number, Offer>();
 /** When the user last changed the draft on screen. */
 let lastEdit = 0;
@@ -145,6 +157,8 @@ function setLocal(id: number, draft: SentDraft | null): void {
 /** Chat `id`'s draft was changed here (typed, a file landed, a note took it): sent once the typing pauses. */
 export function draftEdited(id: number): void {
 	if (!handsOn(id)) return;
+	// Changed now: the last write wins, whatever the server has.
+	based.delete(id);
 	dirty.add(id);
 	syncSoon();
 }
@@ -156,7 +170,8 @@ function syncSoon(): void {
 
 /**
  * Send each draft changed here and not yet sent, unless the server has it already, its chat's last write is still on
- * its way (it goes once that is answered), or it is too long to hand on (it stays on this device). Offline, they wait
+ * its way (it goes once that is answered), or it is too big to hand on (too long, or too many files or tags: it stays
+ * on this device). Offline, they wait
  * for the socket (connection.ts sends them as it opens).
  */
 export function syncDrafts(): void {
@@ -169,11 +184,12 @@ export function syncDrafts(): void {
 		if (!handsOn(id)) continue;
 		const draft = localDraft(id);
 		const body = draftBody(draft);
-		if (body === known.get(id)?.body || (draft?.text.length ?? 0) > MAX_DRAFT_CHARS) continue;
 		const text = body === "" ? "" : (draft?.text ?? "");
 		const mentions = text.trim() ? (draft?.mentions ?? []) : [];
 		const attachments = (draft?.attachments ?? []).map(({ id: file, name, size }) => ({ id: file, name, size }));
-		if (!sendRaw({ type: "draft", conversationId: id, text, ...(mentions.length > 0 && { mentions }), ...(attachments.length > 0 && { attachments }) })) {
+		if (body === known.get(id)?.body || text.length > MAX_DRAFT_CHARS || attachments.length > MAX_DRAFT_FILES || mentions.length > MAX_DRAFT_TAGS) continue;
+		const base = based.get(id);
+		if (!sendRaw({ type: "draft", conversationId: id, text, ...(mentions.length > 0 && { mentions }), ...(attachments.length > 0 && { attachments }), ...(base !== undefined && { base }) })) {
 			dirty.add(id);
 			return;
 		}
@@ -199,6 +215,14 @@ export function draftSent(id: number): void {
 	publishOffer();
 }
 
+/**
+ * A message from chat `id`'s composer was refused (an `error` naming it): the server left its draft as it was, and
+ * sends it next. What draftSent assumed is forgotten, so that draft is judged afresh: back in the box the send emptied.
+ */
+export function draftUnsent(id: number): void {
+	known.delete(id);
+}
+
 /** A `draft` frame: this page's write answered, or a chat's draft as the server has it now. */
 export function draftFrame(frame: Frame): void {
 	const message = frame as unknown as DraftFrame;
@@ -206,7 +230,11 @@ export function draftFrame(frame: Frame): void {
 	if (typeof id !== "number") return;
 	if (message.mine) {
 		const body = message.sent ? "" : inflight.get(id);
-		if (!message.sent) inflight.delete(id);
+		if (!message.sent) {
+			inflight.delete(id);
+			// Answered: kept, or refused for a newer draft, which comes next and is judged as any other.
+			based.delete(id);
+		}
 		if (message.refused === undefined && body !== undefined && message.at > (known.get(id)?.at ?? -1)) known.set(id, { at: message.at, body });
 		const held = deferred.get(id);
 		deferred.delete(id);
@@ -278,18 +306,21 @@ export function draftsCutOff(): void {
 }
 
 /** How a draft kept on this device stands with the server's: see draftSync. */
-export type DraftSync = { synced?: number; edited?: true };
+export type DraftSync = { synced?: number; edited?: true; differs?: true };
 
 /**
  * How chat `id`'s draft here stands with the server's version (store/unsent.ts keeps it with the draft): `synced`, when
- * the version this page last heard was written; `edited`, changed here since (or never heard of there), so it goes up
- * again after a reload. None for a draft not handed on.
+ * the version this page last heard was written; `edited`, changed here and not known to be on the server (or this page
+ * never heard of the server's), so it goes up again after a reload if the server's is still that version; `differs`,
+ * not the same as that version but left so (an offer not taken, a draft kept after a send elsewhere, one too big to
+ * hand on), so it doesn't go up by itself. None for a draft not handed on.
  */
 export function draftSync(id: number, draft: Partial<Content>): DraftSync {
 	if (!handsOn(id)) return {};
 	const was = known.get(id);
-	const edited = dirty.has(id) || inflight.has(id) || was?.body !== draftBody(draft);
-	return { ...(was !== undefined && { synced: was.at }), ...(edited && { edited: true as const }) };
+	const edited = dirty.has(id) || inflight.has(id) || was === undefined;
+	const differs = !edited && was.body !== draftBody(draft);
+	return { ...(was !== undefined && { synced: was.at }), ...(edited && { edited: true as const }), ...(differs && { differs: true as const }) };
 }
 
 /**
@@ -302,13 +333,17 @@ export function editedDrafts(): number[] {
 
 /**
  * A draft kept on this device, brought back at load (`draft`, empty for one emptied): unchanged since the server's
- * version written at `synced`, or changed since (`edited`), when it goes up as the socket opens and nothing as old as
- * that version replaces it or is offered.
+ * version written at `synced`; changed since (`edited`), when it goes up as the socket opens unless the server's is
+ * newer than that version (its write may have got there, and been sent elsewhere since: then it is offered or kept
+ * here, the user's to choose); or left different (`differs`). Nothing as old as that version replaces it or is offered.
  */
-export function restoreSynced(id: number, { synced, edited }: DraftSync, draft: Partial<Content>): void {
+export function restoreSynced(id: number, { synced, edited, differs }: DraftSync, draft: Partial<Content>): void {
 	if (known.has(id) || !(id > 0)) return;
-	if (synced !== undefined) known.set(id, edited ? { at: synced } : { at: synced, body: draftBody(draft) });
-	if (edited) dirty.add(id);
+	if (synced !== undefined) known.set(id, edited || differs ? { at: synced } : { at: synced, body: draftBody(draft) });
+	if (edited) {
+		dirty.add(id);
+		based.set(id, synced ?? 0);
+	}
 }
 
 /**
@@ -356,6 +391,7 @@ export function resetDrafts(): void {
 	dirty.clear();
 	inflight.clear();
 	deferred.clear();
+	based.clear();
 	offers.clear();
 	lastEdit = 0;
 	applying = false;

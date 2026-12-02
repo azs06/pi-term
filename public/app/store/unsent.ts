@@ -18,9 +18,10 @@
  * device would undo what it is for). Uploaded files are references the server keeps, so a draft keeps those.
  *
  * The server keeps each chat's draft too, for the user's other devices (store/drafts.ts). A draft kept here says when
- * the server's version it was last heard was written (`synced`), and whether it was changed here since (`edited`): after
- * a reload a newer one from another device replaces one unchanged quietly rather than being offered, one changed goes
- * up, and nothing as old replaces either. A draft emptied here and not yet on the server is kept too, empty, so a reload
+ * the server's version it was last heard was written (`synced`), and whether it was changed here since (`edited`) or
+ * left different (`differs`): after a reload a newer one from another device replaces one unchanged quietly rather
+ * than being offered, one changed goes up unless the server's changed since that version, and nothing as old replaces
+ * any. A draft emptied here and not yet on the server is kept too, empty, so a reload
  * doesn't bring back what was deleted. A message replayed after a reload empties its chat's draft as it did when sent:
  * the server empties none written on another device since (src/clients.ts draftSent).
  */
@@ -55,9 +56,10 @@ const WRITE_DELAY_MS = 400;
 
 /**
  * A draft as kept: its words, tags and uploaded files; `photos` counts those left behind; `kind`, the chat's; `synced`,
- * when the server's version this page last heard was written; `edited`, changed here since (store/drafts.ts draftSync).
+ * when the server's version this page last heard was written; `edited`, changed here since; `differs`, left different
+ * from it (store/drafts.ts draftSync).
  */
-export type DraftRecord = { text: string; mentions?: Mention[]; attachments?: Attachment[]; photos?: number; kind?: string; synced?: number; edited?: true; at: number };
+export type DraftRecord = { text: string; mentions?: Mention[]; attachments?: Attachment[]; photos?: number; kind?: string; synced?: number; edited?: true; differs?: true; at: number };
 /**
  * A message as kept: as `send()` stamped it (its chat's id in it) but its photos, which `photos` counts. `seq` orders
  * those one page kept in the same millisecond (key order in localStorage is no order).
@@ -110,8 +112,8 @@ function put(storage: Storage, key: string, value: string | undefined): boolean 
  */
 export function draftRecord(draft: Pick<Draft, "text" | "photos" | "attachments" | "mentions">, kind?: string, sync: DraftSync = {}): Omit<DraftRecord, "at"> | undefined {
 	const { text, photos, attachments } = draft;
-	const { synced, edited } = sync;
-	const standing = { ...(synced !== undefined && { synced }), ...(edited && { edited }) };
+	const { synced, edited, differs } = sync;
+	const standing = { ...(synced !== undefined && { synced }), ...(edited && { edited }), ...(differs && { differs }) };
 	if (!text.trim() && attachments.length === 0 && photos.length === 0) {
 		// Emptied here after the server's version was heard, and not on the server yet: kept empty, for after a reload.
 		return edited && synced !== undefined ? { text: "", ...(kind && { kind }), ...standing } : undefined;
@@ -142,6 +144,7 @@ function readDraft(value: string | null, now: number): DraftRecord | undefined {
 		...(typeof kept.kind === "string" && { kind: kept.kind }),
 		...(typeof kept.synced === "number" && Number.isFinite(kept.synced) && { synced: kept.synced }),
 		...(kept.edited === true && { edited: true as const }),
+		...(kept.differs === true && { differs: true as const }),
 		at: kept.at,
 	};
 }

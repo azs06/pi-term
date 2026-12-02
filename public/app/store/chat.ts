@@ -85,9 +85,9 @@ export function addToDraft(key: number, add: { photos?: Photo[]; attachments?: A
 
 /** Save as note took `text` from chat `from`'s draft, which isn't on screen any more (state.js dropSavedNote). */
 export function dropNoteFrom(from: number, text: string): void {
-	// state.js types a draft's `busy` as a flag; here it counts files on their way. dropSavedNote only tests it.
-	dropSavedNote(protocol.drafts as unknown as Parameters<typeof dropSavedNote>[0], from, text);
-	draftEdited(from);
+	// state.js types a draft's `busy` as a flag; here it counts files on their way. dropSavedNote only tests it. Handed on
+	// only when the note's words were still there to take out.
+	if (dropSavedNote(protocol.drafts as unknown as Parameters<typeof dropSavedNote>[0], from, text)) draftEdited(from);
 }
 
 /** Put the composer's draft away under the chat shown, and bring out the one for chat `id`. */

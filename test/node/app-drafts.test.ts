@@ -38,11 +38,11 @@ const { commit, current, resetBridge } = await import("../../public/app/store/co
 const drafts = await import("../../public/app/store/drafts.ts");
 const { PENDING_CHAT, protocol } = await import("../../public/app/store/protocol.ts");
 const { composerInput } = await import("../../public/app/lib/focus.ts");
-const { submit } = await import("../../public/app/ui/composer/compose.ts");
+const { saveNote, submit } = await import("../../public/app/ui/composer/compose.ts");
 const { DRAFT_PREFIX, draftRecord, keepUnsent, keptElsewhere, readOutbox, restoreUnsent } = await import("../../public/app/store/unsent.ts");
 wire.focus = () => current().focusId;
 wire.outbox = protocol.outbox;
-const { ACTIVE_MS, decide, draftBody, draftFrame, draftsCutOff, dropOffer, installDrafts, offerLabel, offerPreview, resetDrafts, SYNC_DELAY_MS, syncDrafts, takeOffer } = drafts;
+const { ACTIVE_MS, decide, draftBody, draftFrame, draftsCutOff, dropOffer, installDrafts, MAX_DRAFT_FILES, offerLabel, offerPreview, resetDrafts, SYNC_DELAY_MS, syncDrafts, takeOffer } = drafts;
 
 const photo = { url: "data:image/jpeg;base64,AA", mimeType: "image/jpeg", data: "AA" };
 const file = { id: "f1", name: "notes.pdf", size: 2048 };
@@ -233,6 +233,20 @@ describe("sending", () => {
 		expect(composer().draft.text).toBe("");
 	});
 
+	it("keeps a draft with more files than the server keeps on this device, rather than handing it on without some", async () => {
+		type("with files");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		const files = Array.from({ length: MAX_DRAFT_FILES + 1 }, (_, i) => ({ id: `f${i}`, name: `${i}.txt`, size: i }));
+		patch("composer", { draft: { ...composer().draft, attachments: files } });
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent()).toHaveLength(1);
+		// Not the server's version, and not to go up by itself after a reload either.
+		keepUnsent();
+		expect(keptDraft()).toMatchObject({ synced: 5, differs: true });
+		expect(keptDraft()).not.toHaveProperty("edited");
+	});
+
 	it("puts a draft kept here up when the server has none and never had one this page heard of", () => {
 		patch("composer", { draft: { ...newDraft(), text: "typed in New chat" } });
 		frame({ at: 0, draft: null });
@@ -374,6 +388,28 @@ describe("hearing another device's draft", () => {
 		expect(composer().offer).toBeUndefined();
 	});
 
+	it("leaves a draft that came from another device while a note was saved from the one before it", async () => {
+		let reply: (response: Response) => void = () => {};
+		vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (reply = resolve)));
+		const saved = () => reply(new Response(JSON.stringify({ written: true }), { status: 200 }));
+		phone("note this", 5);
+		const saving = saveNote();
+		phone("the phone's next", 6);
+		expect(composer().draft.text).toBe("the phone's next");
+		saved();
+		await saving;
+		expect(composer().draft.text).toBe("the phone's next");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent()).toEqual([]);
+		// Saved with its words still there, they come out, on every device.
+		const next = saveNote();
+		saved();
+		await next;
+		expect(composer().draft.text).toBe("");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent()).toEqual([{ conversationId: 1, text: "" }]);
+	});
+
 	it("hands on what a thread gone brought to the chat shown instead", () => {
 		commit((s) => {
 			s.focusId = 7;
@@ -447,9 +483,9 @@ describe("on this device", () => {
 		frame({ at: 5, draft: { text: "hello", device: "laptop-001" } });
 		expect(composer().draft.text).toBe("");
 		expect(composer().offer).toBeUndefined();
-		// The emptied draft goes up as the socket opens.
+		// The emptied draft goes up as the socket opens, if the server's is still the one it was emptied from.
 		syncDrafts();
-		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "" });
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "", base: 5 });
 	});
 
 	it("puts a draft changed here and not yet sent up after a reload, and offers nothing as old as what it was changed from", async () => {
@@ -465,7 +501,55 @@ describe("on this device", () => {
 		expect(composer().draft.text).toBe("hello, offline");
 		expect(composer().offer).toBeUndefined();
 		syncDrafts();
-		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello, offline" });
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello, offline", base: 5 });
+	});
+
+	it("doesn't put a draft back up after a reload when its write may have got there and it was sent from another device since", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		type("hello there");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		// The page goes as its write is on its way (pagehide), and never hears it was kept.
+		keepUnsent();
+		reload();
+		away();
+		// It went up only if the server's is still the version it was changed from.
+		syncDrafts();
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello there", base: 5 });
+		// It got there before (at 6), and the laptop sent it since (at 7): refused, then the draft as it is.
+		frame({ at: 7, draft: null, mine: true, refused: "that chat's draft changed since" });
+		frame({ at: 7, draft: null, sent: true });
+		// Kept here, the user's to send or clear; not put back on every device.
+		expect(composer().draft.text).toBe("hello there");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent()).toHaveLength(3);
+		expect(keptDraft()).toMatchObject({ text: "hello there", synced: 7, differs: true });
+		reload();
+		syncDrafts();
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent()).toHaveLength(3);
+		// Typed in again, it goes up as any change does.
+		type("hello there, again");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello there, again" });
+	});
+
+	it("offers the newer draft after a reload when one was written on another device over this page's unsent change", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		wire.connected = false;
+		type("hello, offline");
+		keepUnsent();
+		reload();
+		away();
+		wire.connected = true;
+		syncDrafts();
+		frame({ at: 8, draft: null, mine: true, refused: "that chat's draft changed since" });
+		frame({ at: 8, draft: { text: "the laptop's", device: "laptop-001", from: "Mac · Chrome" } });
+		expect(composer().draft.text).toBe("hello, offline");
+		expect(composer().offer).toMatchObject({ at: 8, preview: "the laptop's" });
 	});
 
 	it("doesn't bring back after a reload the words of a message sent offline, which the server still has as the draft", async () => {

@@ -161,9 +161,11 @@ export async function saveNote(): Promise<void> {
 		const response = await fetch("/capture", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
 		const result = (await response.json()) as { written?: boolean; error?: string };
 		if (!response.ok) throw new Error(result.error ?? String(response.status));
-		// Out of the draft it came from: the composer if that chat is shown, else its kept draft (not another chat's).
-		if (current().focusId === from) setDraftText("");
-		else dropNoteFrom(from, text);
+		// Out of the draft it came from: the composer if that chat is shown, else its kept draft (not another chat's). Only
+		// while it still holds the note's words: a draft that came from another device meanwhile isn't the note, and stays.
+		if (current().focusId === from) {
+			if (app.getState().composer.draft.text.trim() === text) setDraftText("");
+		} else dropNoteFrom(from, text);
 		pinToBottom();
 		toast("info", result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.");
 	} catch (error) {

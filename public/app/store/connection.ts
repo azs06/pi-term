@@ -15,7 +15,7 @@ import { drawnWhole, forgetSeen, shownFromSeen, snapshotCame } from "./seen.ts";
 import { type ApiError, invalidateFor, queryClient, refreshSessionLists, refreshSideLists } from "./queries.ts";
 import { token, writeToken } from "./token.ts";
 import type { Frame, Outgoing } from "./types.ts";
-import { draftFrame, draftsCutOff, syncDrafts } from "./drafts.ts";
+import { draftFrame, draftsCutOff, draftUnsent, syncDrafts } from "./drafts.ts";
 import { keepUnsent, pruneDrafts } from "./unsent.ts";
 
 let socket: WebSocket | undefined;
@@ -287,6 +287,9 @@ function onFrame(message: Frame): void {
 	// A model the server refused (an agent's is checked first): the picker goes back to the one the chat has.
 	if (message.type === "error") patch("session", { pickerReset: app.getState().session.pickerReset + 1 });
 	if (message.type === "error" && message.requestId) {
+		// A message from a composer refused: its chat's draft, which the server left, comes next (store/drafts.ts).
+		const refused = protocol.outbox.get(message.requestId) as { type?: string; conversationId?: number; clearsDraft?: unknown } | undefined;
+		if (refused?.type === "submit" && typeof refused.clearsDraft === "number" && refused.conversationId !== undefined) draftUnsent(refused.conversationId);
 		protocol.outbox.delete(message.requestId);
 		publishOutbox();
 		// A refused reaction comes off the message again.

@@ -40,13 +40,16 @@ import type { SignIn } from "./runner/protocol.ts";
 export type ClientToServer =
 	/**
 	 * `mentions.agents`: the agents tagged with "@" (src/agents/mentions.ts), by id; each gets the message in its own chat
-	 * too. `clearsDraft`: sent from the chat's composer, so its draft is used up, on every device: the time (`at`) of the
-	 * chat's draft as the client last heard it, 0 for none. A draft written after that on another device is newer than the
-	 * message, and stays.
+	 * too. `clearsDraft`: sent from the chat's composer, so its draft is used up, on every device, once the message is
+	 * in: the time (`at`) of the chat's draft as the client last heard it, 0 for none. A draft written after that on
+	 * another device is newer than the message, and stays; so does one written while the message was on its way in.
 	 */
 	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number; readonly mentions?: { readonly agents?: readonly string[] }; readonly clearsDraft?: number }
-	/** Chat `conversationId`'s draft as the user left it (blank text and no files: emptied); answered by a `draft` with `mine`. */
-	| ({ readonly type: "draft"; readonly conversationId: number } & DraftContent)
+	/**
+	 * Chat `conversationId`'s draft as the user left it (blank text and no files: emptied); answered by a `draft` with
+	 * `mine`. `base`: kept only if the chat's draft was written no later than that (a write from before a reload).
+	 */
+	| ({ readonly type: "draft"; readonly conversationId: number; readonly base?: number } & DraftContent)
 	| { readonly type: "abort"; readonly conversationId?: number }
 	/** React to one of the agent's replies (transcript entry `entry`), or take it back (`on: false`); no run starts. */
 	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string; readonly conversationId?: number }
@@ -170,7 +173,7 @@ export type ServerToClient =
 	 * A chat's draft (src/drafts.ts), to a client that takes them (`?drafts=1`): the chat shown's on attach (`at` 0 and no
 	 * draft for one never written), and whenever another socket writes it; `from` names the device that did. `sent`: a
 	 * message used it up. `mine` answers this socket's own write (or its send's) with the time it was kept at, no draft
-	 * repeated; `refused` says it wasn't kept.
+	 * repeated; `refused` says it wasn't kept (refused for its `base`, it is followed by the chat's draft as it is).
 	 */
 	| { readonly type: "draft"; readonly conversationId: number; readonly at: number; readonly draft: SentDraft | null; readonly sent?: true; readonly mine?: true; readonly refused?: string }
 	/**
@@ -639,14 +642,23 @@ export class ClientHub {
 		}
 	}
 
-	/** A `draft` from a socket: kept (the last write wins), answered with the time it was kept at, and passed on. */
-	private takeDraft(socket: WebSocket, message: { readonly conversationId?: unknown }): void {
+	/**
+	 * A `draft` from a socket: kept (the last write wins), answered with the time it was kept at, and passed on. One with
+	 * a `base` (a page's write from before a reload, which may have got here already) is kept only if the chat's draft
+	 * is no newer than that: otherwise it is refused, and the writer hears the draft as it is now, to choose between them.
+	 */
+	private takeDraft(socket: WebSocket, message: { readonly conversationId?: unknown; readonly base?: unknown }): void {
 		const id = message.conversationId;
 		if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return send(socket, { type: "error", message: "a draft names its chat" });
 		const refuse = (why: string) => send(socket, { type: "draft", conversationId: id, at: this.drafts.get(id)?.at ?? 0, draft: null, mine: true, refused: why });
 		if (!this.draftable(id)) return refuse("that chat keeps no draft");
 		const content = cleanDraft(message);
-		if (content === undefined) return refuse("that draft is too long to hand on");
+		if (content === undefined) return refuse("that draft is too big to hand on");
+		const before = this.drafts.get(id);
+		if (typeof message.base === "number" && (before?.at ?? 0) > message.base) {
+			refuse("that chat's draft changed since");
+			return send(socket, this.draftFrame(id, before));
+		}
 		const attachment = attachmentOf(socket);
 		const record = this.drafts.put(id, content, { device: attachment?.deviceId });
 		socket.serializeAttachment({ ...attachment, drafted: { conversationId: id, at: record.at } } satisfies ClientAttachment);
@@ -655,19 +667,28 @@ export class ClientHub {
 	}
 
 	/**
-	 * A message sent from chat `id`'s composer used its draft up: emptied as sent, on every device (one whose own copy
-	 * changed since keeps it). Nothing to do for a chat with no draft kept, or one written after `heard` (the draft as the
-	 * client knew it) by another socket: typed on another device since, or after the message it replays (a socket that
-	 * closed before its ack, a page reloaded), and newer than it. This socket's own last write the client may not have
-	 * heard was kept yet, so that goes too.
+	 * A message from chat `id`'s composer uses its draft up: the draft it empties, read before anything is awaited, so
+	 * that a draft the same socket sends after the message is kept after it (emptyDraft then leaves it). None for a chat
+	 * with no draft kept, or one written after `heard` (the draft as the client knew it) by another socket: typed on
+	 * another device since, or after the message it replays (a socket that closed before its ack, a page reloaded), and
+	 * newer than it. This socket's own last write the client may not have heard was kept yet, so that is used up too.
 	 */
-	private draftSent(socket: WebSocket, id: number, heard: number): void {
+	private draftUsed(socket: WebSocket, id: number, heard: number): number | undefined {
 		const kept = this.draftable(id) ? this.drafts.get(id) : undefined;
-		if (kept === undefined) return;
-		const attachment = attachmentOf(socket);
-		const own = attachment?.drafted?.conversationId === id && attachment.drafted.at === kept.at;
-		if (kept.at > heard && !own) return;
-		const record = this.drafts.put(id, { text: "" }, { device: attachment?.deviceId, sent: true });
+		if (kept === undefined) return undefined;
+		const drafted = attachmentOf(socket)?.drafted;
+		const own = drafted?.conversationId === id && drafted.at === kept.at;
+		return kept.at > heard && !own ? undefined : kept.at;
+	}
+
+	/**
+	 * The message is in its chat: the draft it used up (written at `at`) is emptied as sent, on every device (one whose
+	 * own copy changed since keeps it). Not before: a message refused leaves the draft where it was. Nothing if the draft
+	 * was written again meanwhile.
+	 */
+	private emptyDraft(socket: WebSocket, id: number, at: number): void {
+		if (this.drafts.get(id)?.at !== at) return;
+		const record = this.drafts.put(id, { text: "" }, { device: attachmentOf(socket)?.deviceId, sent: true });
 		if (takesDrafts(socket)) send(socket, { type: "draft", conversationId: id, at: record.at, draft: null, sent: true, mine: true });
 		this.broadcastDraft(id, record, socket);
 	}
@@ -790,6 +811,8 @@ export class ClientHub {
 				if (this.opening.get(socket) === switched) this.opening.delete(socket);
 			});
 		}
+		// The chat whose draft a submit from its composer uses up, once read: what the page hears again if it fails.
+		let draftOf: number | undefined;
 		try {
 			// The conversation the message names, else the one this socket watches (once an `open` sent before it is done).
 			const named = "conversationId" in message ? message.conversationId : undefined;
@@ -801,14 +824,16 @@ export class ClientHub {
 			if (message.type === "submit") {
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
-				// Before anything is awaited: a draft the same socket sends after this message is kept after it is emptied.
-				if (typeof message.clearsDraft === "number") this.draftSent(socket, conversationId, message.clearsDraft);
+				// Read before anything is awaited: a draft the same socket sends after this message is kept after it is emptied.
+				const used = typeof message.clearsDraft === "number" ? this.draftUsed(socket, conversationId, message.clearsDraft) : undefined;
+				if (typeof message.clearsDraft === "number") draftOf = conversationId;
 				let into = await conversation();
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
 				// The photos took a while: a thread deleted meanwhile takes no message (nothing comes between this and the submit).
 				if (photos.length > 0) into = await conversation();
 				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
+				if (used !== undefined) this.emptyDraft(socket, conversationId, used);
 				await this.onSubmitted(into.id);
 				// The agents tagged get it in their own chats; one that can't is said, while the message stands where it was sent.
 				const { agents: tagged, over } = mentionedAgents(message.mentions);
@@ -864,6 +889,9 @@ export class ClientHub {
 			send(socket, { type: "error", message: `unknown message type` });
 		} catch (error) {
 			send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
+			// A message from a composer that wasn't taken: its draft is as it was, and the page that emptied its box hears it
+			// again (after the error, which tells it to listen: store/drafts.ts draftUnsent).
+			if (draftOf !== undefined && takesDrafts(socket) && this.draftable(draftOf)) send(socket, this.draftFrame(draftOf, this.drafts.get(draftOf)));
 		}
 	}
 

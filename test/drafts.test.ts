@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -6,7 +6,7 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/provid
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { ServerToClient } from "../src/clients.ts";
-import { cleanDraft, DRAFT_MAX_AGE_MS, draftKey, Drafts, MAX_DRAFT_CHARS, MAX_DRAFT_FILES, MAX_DRAFTS } from "../src/drafts.ts";
+import { cleanDraft, DRAFT_MAX_AGE_MS, draftKey, Drafts, MAX_DRAFT_CHARS, MAX_DRAFT_FILES, MAX_DRAFT_TAGS, MAX_DRAFTS } from "../src/drafts.ts";
 
 // Draft handoff between devices (docs/multi-device.md, PR 9): src/drafts.ts and the `draft` frames of src/clients.ts.
 
@@ -47,12 +47,16 @@ describe("what a draft keeps", () => {
 		expect(cleanDraft({ text: "", attachments: [{ id: "f1", name: "a.pdf", size: 1 }], mentions: [{ kind: "agent", id: "a1", label: "W" }] })).toEqual({ text: "", attachments: [{ id: "f1", name: "a.pdf", size: 1 }] });
 	});
 
-	it("refuses one too long to hand on, and caps the files", () => {
+	it("refuses one too long to hand on, or with more files or tags than it keeps, rather than keeping it cut", () => {
 		expect(cleanDraft({ text: "x".repeat(MAX_DRAFT_CHARS) })?.text).toHaveLength(MAX_DRAFT_CHARS);
 		expect(cleanDraft({ text: "x".repeat(MAX_DRAFT_CHARS + 1) })).toBeUndefined();
 		expect(cleanDraft({})).toBeUndefined();
-		const many = Array.from({ length: MAX_DRAFT_FILES + 5 }, (_, i) => ({ id: `f${i}`, name: `${i}.txt`, size: i }));
-		expect(cleanDraft({ text: "x", attachments: many })?.attachments).toHaveLength(MAX_DRAFT_FILES);
+		const files = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `f${i}`, name: `${i}.txt`, size: i }));
+		expect(cleanDraft({ text: "x", attachments: files(MAX_DRAFT_FILES) })?.attachments).toHaveLength(MAX_DRAFT_FILES);
+		expect(cleanDraft({ text: "x", attachments: files(MAX_DRAFT_FILES + 1) })).toBeUndefined();
+		const tags = (n: number) => Array.from({ length: n }, (_, i) => ({ kind: "agent", id: `a${i}`, label: `A${i}` }));
+		expect(cleanDraft({ text: "x", mentions: tags(MAX_DRAFT_TAGS) })?.mentions).toHaveLength(MAX_DRAFT_TAGS);
+		expect(cleanDraft({ text: "x", mentions: tags(MAX_DRAFT_TAGS + 1) })).toBeUndefined();
 	});
 });
 
@@ -96,6 +100,22 @@ describe("the draft store", () => {
 		expect(drafts.get(10)?.text).toBe("draft 10 again");
 		expect(drafts.get(500)?.text).toBe("new");
 	});
+
+	it("removes a draft past its age that no one reads, while another chat's is written every day", () => {
+		const kv = memoryKv();
+		let now = 1_000;
+		const drafts = new Drafts(kv as unknown as SyncKvStorage, () => now);
+		drafts.put(7, { text: "abandoned" });
+		drafts.put(1, { text: "day 0" });
+		for (let day = 1; day <= 35; day++) {
+			now += 24 * 60 * 60_000;
+			drafts.put(1, { text: `day ${day}` });
+			drafts.prune();
+		}
+		// Read from the storage itself: reading through the store would remove it as it read.
+		expect(kv.map.has(draftKey(7))).toBe(false);
+		expect(kv.map.has(draftKey(1))).toBe(true);
+	});
 });
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
@@ -111,6 +131,18 @@ beforeEach(() => {
 
 const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
 const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+
+it("removes drafts past their age in the daily upkeep in the alarm", async () => {
+	const stub = agent("drafts-upkeep");
+	await inside(stub, async (_instance, state) => {
+		state.storage.kv.put(draftKey(7), { text: "abandoned", at: Date.now() - DRAFT_MAX_AGE_MS - 60_000 });
+		state.storage.kv.put(draftKey(1), { text: "current", at: Date.now() - 60_000 });
+		state.storage.kv.delete("upkeep-done");
+		await state.storage.setAlarm(Date.now() + 3_600_000);
+	});
+	expect(await runDurableObjectAlarm(stub)).toBe(true);
+	expect(await inside(stub, (_instance, state) => [state.storage.kv.get(draftKey(7)), state.storage.kv.get<{ text: string }>(draftKey(1))?.text])).toEqual([undefined, "current"]);
+});
 
 const PHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 const LAPTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -271,6 +303,88 @@ describe("drafts between devices", () => {
 		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("follow up, then lunch");
 		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
 		again.close();
+		phone.close();
+	});
+
+	it("leaves the draft where it was when the message sent from it is refused, and tells the page that emptied its box", async () => {
+		const stub = agent("drafts-refused-submit");
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
+		laptop.send({ type: "draft", conversationId: 1, text: "call the bank" });
+		await laptop.settle();
+		const heard = laptop.drafts().at(-1)?.at ?? 0;
+		await phone.until(() => phone.drafts().some((d) => d.draft?.text === "call the bank"));
+		await inside(stub, (instance) => {
+			instance.clients.beforeInput = async () => {
+				throw new Error("not taken");
+			};
+		});
+		laptop.send({ type: "submit", text: "call the bank", requestId: "s1", conversationId: 1, clearsDraft: heard });
+		await laptop.until(() => laptop.received.some((m) => m.type === "error" && (m as { requestId?: string }).requestId === "s1"));
+		await laptop.settle();
+		expect(await inside(stub, (instance) => instance.clients.drafts.get(1))).toMatchObject({ text: "call the bank", at: heard });
+		// The error, then the draft as it is, for the box the send emptied.
+		const after = laptop.received.slice(laptop.received.findIndex((m) => m.type === "error" && (m as { requestId?: string }).requestId === "s1"));
+		expect(after.find((m) => m.type === "draft")).toEqual({ type: "draft", conversationId: 1, at: heard, draft: expect.objectContaining({ text: "call the bank" }) });
+		await phone.settle();
+		expect(phone.drafts().filter((d) => d.sent === true)).toEqual([]);
+		laptop.close();
+		phone.close();
+	});
+
+	it("keeps a draft written on another device while the message was on its way in", async () => {
+		const stub = agent("drafts-during-submit");
+		faux.setResponses([fauxAssistantMessage("Noted.")]);
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
+		laptop.send({ type: "draft", conversationId: 1, text: "call the bank" });
+		await laptop.settle();
+		const heard = laptop.drafts().at(-1)?.at ?? 0;
+		// The message waits on its way in (a coding session being named, photos described) until the test lets it go.
+		await inside(stub, (instance) => {
+			const opened = new Promise<void>((resolve) => (instance.letIn = resolve));
+			instance.clients.beforeInput = () => opened;
+		});
+		laptop.send({ type: "submit", text: "call the bank", requestId: "s1", conversationId: 1, clearsDraft: heard });
+		// Answered once the message is read and waiting: what comes next comes after the draft it uses up was read.
+		await laptop.settle();
+		phone.send({ type: "draft", conversationId: 1, text: "and then the dentist" });
+		await phone.settle();
+		await inside(stub, (instance) => {
+			instance.clients.beforeInput = async () => {};
+			instance.letIn();
+		});
+		await laptop.until(() => laptop.received.some((m) => m.type === "ack" && m.requestId === "s1"));
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.text).toBe("and then the dentist");
+		await phone.settle();
+		expect(phone.drafts().filter((d) => d.sent === true)).toEqual([]);
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+		laptop.close();
+		phone.close();
+	});
+
+	it("keeps a write from before a reload only if the chat's draft is no newer than the one it was changed from", async () => {
+		const stub = agent("drafts-based");
+		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
+		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
+		laptop.send({ type: "draft", conversationId: 1, text: "hello" });
+		await laptop.settle();
+		const first = laptop.drafts().at(-1)?.at ?? 0;
+		// No newer: kept.
+		phone.send({ type: "draft", conversationId: 1, text: "hello, offline", base: first });
+		await phone.settle();
+		const kept = phone.drafts().at(-1);
+		expect(kept).toMatchObject({ mine: true, draft: null });
+		expect(kept).not.toHaveProperty("refused");
+		// Newer than its base: refused, and the draft as it is follows.
+		laptop.send({ type: "draft", conversationId: 1, text: "hello, offline", base: first });
+		await laptop.settle();
+		expect(laptop.drafts().slice(-2)).toEqual([
+			{ type: "draft", conversationId: 1, at: kept?.at, draft: null, mine: true, refused: expect.any(String) },
+			{ type: "draft", conversationId: 1, at: kept?.at, draft: expect.objectContaining({ text: "hello, offline", device: "phone-0001" }) },
+		]);
+		expect((await inside(stub, (instance) => instance.clients.drafts.get(1)))?.device).toBe("phone-0001");
+		laptop.close();
 		phone.close();
 	});
 

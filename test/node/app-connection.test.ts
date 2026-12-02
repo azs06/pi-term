@@ -286,3 +286,27 @@ it("stays off the line once removed in Settings on another device, until it is u
 	send({ type: "status" } as never);
 	expect(FakeSocket.made).toHaveLength(3);
 });
+
+it("puts a draft back in the box when the message sent from it is refused, as the server kept it", async () => {
+	vi.useFakeTimers();
+	page({ visible: true, focused: true });
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	vi.stubGlobal("crypto", { randomUUID: () => "r1" });
+	const { start } = await import("../../public/app/store/connection.ts");
+	const { app } = await import("../../public/app/store/app.ts");
+	const { submit } = await import("../../public/app/ui/composer/compose.ts");
+	void start({ early: true });
+	calls[0]?.resolve(answer(200));
+	await vi.advanceTimersByTimeAsync(0);
+	const socket = FakeSocket.made[0];
+	socket?.open();
+	socket?.receive(JSON.stringify({ type: "draft", conversationId: 1, at: 5, draft: { text: "call the bank", device: "phone-0001" } }));
+	expect(app.getState().composer.draft.text).toBe("call the bank");
+	submit(false);
+	expect(app.getState().composer.draft.text).toBe("");
+	// Refused before it was in the chat: the server left the draft, and sends it after the error.
+	socket?.receive(JSON.stringify({ type: "error", requestId: "r1", message: "unknown conversation" }));
+	socket?.receive(JSON.stringify({ type: "draft", conversationId: 1, at: 5, draft: { text: "call the bank", device: "phone-0001" } }));
+	expect(app.getState().composer.draft.text).toBe("call the bank");
+});

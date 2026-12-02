@@ -7590,13 +7590,14 @@ export class AgentDO extends DurableObject<Env> {
 		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
 		if (files) this.sweepDaily("projects-swept", "projects", () => sweepProjects(files, this.ctx.storage.kv));
 		// Upkeep of this object's own storage: usage rows older than any report reaches (src/usage/ledger.ts), saved
-		// ~/cloud tokens never fetched (src/cloud/workspace.ts), and Telegram messages' reply marks a week old (a run that
-		// never answered, aborted say).
+		// ~/cloud tokens never fetched (src/cloud/workspace.ts), Telegram messages' reply marks a week old (a run that
+		// never answered, aborted say), and drafts past their age in chats no device reads (src/drafts.ts).
 		this.sweepDaily("upkeep-done", "storage upkeep", () => {
 			const kv = this.ctx.storage.kv;
 			this.usage.prune(Date.now());
 			sweepWorkspaceTokens(kv, Date.now());
 			for (const [key, at] of kv.list<number>({ prefix: TELEGRAM_REPLY_PREFIX })) if (typeof at !== "number" || at < Date.now() - 7 * DAY_MS) kv.delete(key);
+			this.clients.drafts.prune();
 		});
 		try {
 			this.memory.pump();
