@@ -3,8 +3,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type CommandNetwork, findBwrap, probeSandbox, type SandboxTool, toolCandidates } from "./access.ts";
-import { assetName, bundledTool, readManifest, SANDBOX_TOOLS_DIR, type SandboxToolsManifest, toolArch, toolsChoice } from "./sandbox-tools.ts";
+import { type CommandNetwork, commandWritable, findBwrap, probeSandbox, type SandboxTool, toolCandidates } from "./access.ts";
+import { assetName, bundledTool, isPrivateGroup, readManifest, SANDBOX_TOOLS_DIR, type SandboxToolsManifest, toolArch, toolsChoice } from "./sandbox-tools.ts";
+
+// The folders these tests make stand in for root's (`findProgram`) and the runner's own, which no one else may write:
+// under a umask of 002 (Ubuntu's, for a user private group) they would be group-writable, and refused.
+process.umask(0o022);
 
 const MANIFEST_TEXT = readFileSync(join(import.meta.dirname, "sandbox-tools.json"), "utf8");
 const manifest = () => readManifest(MANIFEST_TEXT);
@@ -75,6 +79,8 @@ describe("trusting pi-term's bundled copy", () => {
 	const BODY = "#!/bin/sh\nexit 0\n";
 	const dir = () => join(home, SANDBOX_TOOLS_DIR, pinned.version);
 	const opts = (extra = {}) => ({ home, arch: "x64", manifest: pinned, ...extra });
+	/** Where the checked copies are written: `runFrom` at its real path (tmpdir is a symlink on macOS). */
+	const ran = (tool: string) => join(realpathSync.native(home), ".config/pi-term/sandbox/tools", tool);
 	const root = process.getuid?.() === 0;
 
 	beforeEach(() => {
@@ -93,14 +99,14 @@ describe("trusting pi-term's bundled copy", () => {
 	});
 
 	it("runs the bytes it checked from the runner's state folder (700), so a swap after the check changes nothing", () => {
-		expect(bundledTool("bwrap", runFrom, opts())).toEqual({ path: join(runFrom, "bwrap") });
+		expect(bundledTool("bwrap", runFrom, opts())).toEqual({ path: ran("bwrap") });
 		expect(readFileSync(join(runFrom, "bwrap"), "utf8")).toBe(BODY);
 		expect(statSync(join(runFrom, "bwrap")).mode & 0o777).toBe(0o700);
 		expect(statSync(runFrom).mode & 0o777).toBe(0o700);
 		// Another user who can write a folder above swaps the downloaded copy after the probe: what runs is still the pinned one.
 		writeFileSync(join(dir(), "bwrap"), "#!/bin/sh\necho swapped\n", { mode: 0o755 });
 		expect(readFileSync(join(runFrom, "bwrap"), "utf8")).toBe(BODY);
-		expect(bundledTool("pasta", runFrom, opts())).toEqual({ path: join(runFrom, "pasta") });
+		expect(bundledTool("pasta", runFrom, opts())).toEqual({ path: ran("pasta") });
 		expect(readdirSync(runFrom).sort()).toEqual(["bwrap", "pasta"]);
 	});
 
@@ -120,7 +126,7 @@ describe("trusting pi-term's bundled copy", () => {
 		expect(bundledTool("bwrap", runFrom, opts())).toEqual({ reason: expect.stringMatching(new RegExp(`${pinned.version} is writable by other users$`)) });
 	});
 
-	it("checks every folder from the home folder down: none others can write, the group only if it is the user's own", () => {
+	it("checks every folder from / down: none others can write, the group only if it is the user's private group", () => {
 		const real = realpathSync.native(home);
 		const gid = process.getgid?.() ?? 0;
 		for (const folder of ["", ".local", ".local/share"]) {
@@ -129,15 +135,76 @@ describe("trusting pi-term's bundled copy", () => {
 			// Sticky: others may add their own entries, but not rename this user's.
 			chmodSync(join(home, folder), 0o1777);
 			expect(bundledTool("bwrap", runFrom, opts())).toHaveProperty("path");
-			// umask 002 with a group of the user's own is common; another group is not.
+			// umask 002 with a group of the user's own is common; another group, or a primary group others share, is not.
 			chmodSync(join(home, folder), 0o775);
-			expect(bundledTool("bwrap", runFrom, opts({ gid }))).toHaveProperty("path");
-			expect(bundledTool("bwrap", runFrom, opts({ gid: gid + 1 }))).toEqual({ reason: `${join(real, folder)} is writable by a group that is not this user's` });
+			expect(bundledTool("bwrap", runFrom, opts({ gid, privateGroup: true }))).toHaveProperty("path");
+			expect(bundledTool("bwrap", runFrom, opts({ gid, privateGroup: false }))).toEqual({ reason: `${join(real, folder)} is writable by a group that is not this user's own` });
+			expect(bundledTool("bwrap", runFrom, opts({ gid: gid + 1, privateGroup: true }))).toEqual({ reason: `${join(real, folder)} is writable by a group that is not this user's own` });
 			chmodSync(join(home, folder), 0o755);
 		}
 		// The runner's data folder is pi-term's own: no one else may write it.
 		chmodSync(join(home, ".local/share/pi-term"), 0o775);
-		expect(bundledTool("bwrap", runFrom, opts({ gid }))).toEqual({ reason: `${join(real, ".local/share/pi-term")} is writable by other users` });
+		expect(bundledTool("bwrap", runFrom, opts({ gid, privateGroup: true }))).toEqual({ reason: `${join(real, ".local/share/pi-term")} is writable by other users` });
+		chmodSync(join(home, ".local/share/pi-term"), 0o755);
+		// And the folders above the home folder, as the kernel walks them.
+		const above = mkdtempSync(join(tmpdir(), "pi-term-above-"));
+		try {
+			const nested = join(above, "home");
+			mkdirSync(join(nested, SANDBOX_TOOLS_DIR, pinned.version), { recursive: true, mode: 0o755 });
+			for (const folder of [".local", ".local/share", ".local/share/pi-term", SANDBOX_TOOLS_DIR, `${SANDBOX_TOOLS_DIR}/${pinned.version}`]) chmodSync(join(nested, folder), 0o755);
+			writeFileSync(join(nested, SANDBOX_TOOLS_DIR, pinned.version, "bwrap"), BODY, { mode: 0o755 });
+			expect(bundledTool("bwrap", runFrom, opts({ home: nested }))).toHaveProperty("path");
+			chmodSync(above, 0o777);
+			expect(bundledTool("bwrap", runFrom, opts({ home: nested }))).toEqual({ reason: `${realpathSync.native(above)} is writable by other users` });
+		} finally {
+			chmodSync(above, 0o700);
+			rmSync(above, { recursive: true, force: true });
+		}
+	});
+
+	it("tells a user private group from a shared one as pam_umask's usergroups does: named as the user, no one else in it", () => {
+		const group = "root:x:0:\nusers:x:100:alice,bob\nalice:x:1000:\nbob:x:1001:\nteam:x:1002:carol,alice\n";
+		const passwd = "alice:x:1000:1000::/home/alice:/bin/bash\nbob:x:1001:1001::/home/bob:/bin/bash\ncarol:x:1003:1002::/home/carol:/bin/bash\n";
+		expect(isPrivateGroup(1000, "alice", group, passwd)).toBe(true);
+		expect(isPrivateGroup(100, "alice", group, passwd)).toBe(false);
+		// Named as the user, but another account's primary group too, or with another member listed.
+		expect(isPrivateGroup(1000, "alice", group, `${passwd}mallory:x:1004:1000::/home/mallory:/bin/sh\n`)).toBe(false);
+		expect(isPrivateGroup(1000, "alice", group.replace("alice:x:1000:", "alice:x:1000:mallory"), passwd)).toBe(false);
+		expect(isPrivateGroup(1002, "carol", group, passwd)).toBe(false);
+		// Not in the file (a directory service), or no file: not private.
+		expect(isPrivateGroup(2000, "dave", group, passwd)).toBe(false);
+		expect(isPrivateGroup(1000, "alice", undefined, passwd)).toBe(false);
+	});
+
+	it("checks the folders above the copy it runs at their real path, and returns that path: no symlink to a folder others can write, or to a Windows drive", () => {
+		const real = realpathSync.native(home);
+		// ~/.config writable by others: another account could replace pi-term's folder under it, and the copy in it.
+		mkdirSync(join(home, ".config"), { mode: 0o755 });
+		chmodSync(join(home, ".config"), 0o777);
+		expect(bundledTool("bwrap", runFrom, opts())).toEqual({ reason: `the checked copy cannot be put in ${runFrom} to run (${join(real, ".config")} is writable by other users)` });
+		expect(existsSync(join(runFrom, "bwrap"))).toBe(false);
+		chmodSync(join(home, ".config"), 0o755);
+		// The runner's own two folders: no one else may write them.
+		mkdirSync(join(home, ".config/pi-term/sandbox"), { recursive: true, mode: 0o700 });
+		chmodSync(join(home, ".config/pi-term/sandbox"), 0o775);
+		expect(bundledTool("bwrap", runFrom, opts({ gid: process.getgid?.(), privateGroup: true }))).toEqual({ reason: expect.stringContaining(`${join(real, ".config/pi-term/sandbox")} is writable by other users`) });
+		rmSync(join(home, ".config"), { recursive: true });
+		// A symlinked ~/.config: the copy goes, and runs from, where it really is.
+		const elsewhere = join(home, "dotfiles");
+		mkdirSync(elsewhere, { mode: 0o755 });
+		symlinkSync(elsewhere, join(home, ".config"));
+		expect(bundledTool("bwrap", runFrom, opts())).toEqual({ path: join(real, "dotfiles/pi-term/sandbox/tools/bwrap") });
+		// On WSL, there it would be on a Windows drive, though its path still starts with the home folder.
+		rmSync(join(elsewhere, "pi-term"), { recursive: true });
+		const wsl = { drives: [join(real, "dotfiles")], automountRoot: "/nowhere" };
+		expect(bundledTool("bwrap", runFrom, opts({ wsl }))).toEqual({ reason: `the checked copy cannot be put in ${runFrom} to run (${join(real, "dotfiles")} is on a Windows drive)` });
+		expect(existsSync(join(elsewhere, "pi-term"))).toBe(false);
+	});
+
+	it("says the copy is unusable, never throws, when the manifest is missing, unreadable or malformed", () => {
+		for (const broken of [() => readManifest("{"), () => readManifest("{}"), () => readManifest(readFileSync(join(home, "missing.json"), "utf8"))]) {
+			expect(bundledTool("bwrap", runFrom, opts({ manifest: broken }))).toEqual({ reason: expect.stringMatching(/^runner\/sandbox-tools\.json cannot be used/) });
+		}
 	});
 
 	it("refuses a symlink anywhere on the way: the binary, its folder, or one above", () => {
@@ -166,7 +233,7 @@ describe("trusting pi-term's bundled copy", () => {
 		expect(bundledTool("bwrap", runFrom, opts())).toEqual({ reason: expect.stringContaining("is not a regular file") });
 		mkdirSync(runFrom, { recursive: true });
 		writeFileSync(join(runFrom, "pasta.avx2"), "#!/bin/sh\necho other\n", { mode: 0o755 });
-		expect(bundledTool("pasta", runFrom, opts())).toEqual({ path: join(runFrom, "pasta") });
+		expect(bundledTool("pasta", runFrom, opts())).toEqual({ path: ran("pasta") });
 		expect(existsSync(join(runFrom, "pasta.avx2"))).toBe(false);
 	});
 
@@ -222,7 +289,9 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 	});
 	afterEach(() => rmSync(bin, { recursive: true, force: true }));
 
-	const sources = (extra = {}) => ({ path: bin, cwd: "/", bundled, ...extra });
+	/** This user's own files stand in for root's here: the runner takes only root's (`findProgram`). */
+	const owners = [process.getuid?.() ?? 0, 0];
+	const sources = (extra = {}) => ({ path: bin, cwd: "/", bundled, owners, ...extra });
 
 	it("uses the system's when it works, and says so", () => {
 		const probe = probeSandbox({ sources: sources(), run: runners() });
@@ -292,9 +361,9 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 		const outside = mkdtempSync(join(tmpdir(), "pi-term-bin-"));
 		try {
 			writeFileSync(join(outside, "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-			expect(findBwrap(`${inside}:${outside}`, undefined, "/")).toBe(join(inside, "bwrap"));
-			expect(findBwrap(`${inside}:${outside}`, undefined, bin)).toBe(join(outside, "bwrap"));
-			expect(findBwrap(`node_modules/.bin::${outside}`, undefined, bin)).toBe(join(outside, "bwrap"));
+			expect(findBwrap(`${inside}:${outside}`, undefined, "/", [], owners)).toBe(join(inside, "bwrap"));
+			expect(findBwrap(`${inside}:${outside}`, undefined, bin, [], owners)).toBe(join(outside, "bwrap"));
+			expect(findBwrap(`node_modules/.bin::${outside}`, undefined, bin, [], owners)).toBe(join(outside, "bwrap"));
 		} finally {
 			rmSync(outside, { recursive: true, force: true });
 		}
@@ -310,46 +379,68 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 			const inside = join(bin, "node_modules/.bin");
 			mkdirSync(inside, { recursive: true });
 			symlinkSync(join(outside, "bwrap"), join(inside, "bwrap"));
-			expect(findBwrap(`${inside}:/nowhere`, undefined, bin)).toBe(fallback);
+			expect(findBwrap(`${inside}:/nowhere`, undefined, bin, [], owners)).toBe(fallback);
 			// A PATH folder outside that is a link into the cwd.
 			const linkedDir = join(outside, "linked-bin");
 			symlinkSync(inside, linkedDir);
-			expect(findBwrap(`${linkedDir}:/nowhere`, undefined, bin)).toBe(fallback);
+			expect(findBwrap(`${linkedDir}:/nowhere`, undefined, bin, [], owners)).toBe(fallback);
 			// A link outside, leading to one inside that leads outside again.
 			const hop = join(outside, "hop");
 			mkdirSync(hop);
 			symlinkSync(join(inside, "bwrap"), join(hop, "bwrap"));
-			expect(findBwrap(`${hop}:/nowhere`, undefined, bin)).toBe(fallback);
+			expect(findBwrap(`${hop}:/nowhere`, undefined, bin, [], owners)).toBe(fallback);
 			// Away from the cwd, the same links are fine, and the path found is the one on the PATH.
 			mkdirSync(join(bin, "other-repo"));
-			expect(findBwrap(`${hop}:/nowhere`, undefined, join(bin, "other-repo"))).toBe(join(hop, "bwrap"));
+			expect(findBwrap(`${hop}:/nowhere`, undefined, join(bin, "other-repo"), [], owners)).toBe(join(hop, "bwrap"));
 		} finally {
 			rmSync(outside, { recursive: true, force: true });
 		}
 	});
 
-	it("skips a folder named bwrap, and one in a folder commands may write that this user could change", () => {
+	it("skips a folder named bwrap, and one in a folder commands may write, the temp dirs included", () => {
 		const first = join(bin, "first");
 		mkdirSync(join(first, "bwrap"), { recursive: true });
-		expect(findBwrap(`${first}:${bin}`, undefined, "/")).toBe(join(bin, "bwrap"));
+		expect(findBwrap(`${first}:${bin}`, undefined, "/", [], owners)).toBe(join(bin, "bwrap"));
 		const cargo = join(bin, "cargo-bin");
 		mkdirSync(cargo);
 		writeFileSync(join(cargo, "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 		const real = realpathSync.native(bin);
-		expect(findBwrap(`${cargo}:${bin}`, undefined, "/", [])).toBe(join(cargo, "bwrap"));
-		expect(findBwrap(`${cargo}:${bin}`, undefined, "/", [join(real, "cargo-bin")])).toBe(join(bin, "bwrap"));
-		// A grant of / does not rule out what this user cannot change (as /usr/bin).
-		chmodSync(join(cargo, "bwrap"), 0o555);
-		chmodSync(cargo, 0o555);
-		try {
-			if (process.getuid?.() !== 0) expect(findBwrap(`${cargo}:${bin}`, undefined, "/", ["/"])).toBe(join(cargo, "bwrap"));
-		} finally {
-			chmodSync(cargo, 0o755);
-		}
+		expect(findBwrap(`${cargo}:${bin}`, undefined, "/", [], owners)).toBe(join(cargo, "bwrap"));
+		expect(findBwrap(`${cargo}:${bin}`, undefined, "/", [join(real, "cargo-bin")], owners)).toBe(join(bin, "bwrap"));
+		// A read-only grant of a temp dir still shares the host's with commands, read-write: commandWritable has it.
+		const scratch = { grants: [{ path: real, write: false }], toolWritePaths: [], scratch: [real] };
+		expect(commandWritable(scratch)).toEqual([real]);
+		expect(findBwrap(`${cargo}:${bin}`, undefined, "/", commandWritable(scratch), owners)).toBe(existsSync("/usr/bin/bwrap") ? "/usr/bin/bwrap" : undefined);
 		// The same for pasta and the probe's helpers.
 		const pastas = toolCandidates("pasta", sources({ path: `${cargo}:${bin}`, writable: [real] })).candidates;
 		expect(pastas.filter((tool) => tool.path.startsWith(bin))).toEqual([]);
 		expect(pastas.at(-1)).toEqual({ path: `${BUNDLED}/pasta`, origin: "bundled" });
+	});
+
+	it("takes a system copy only when it and every folder above it are root's and writable by no one else, so no grant, then or now, decides", () => {
+		const cargo = join(bin, "cargo-bin");
+		mkdirSync(cargo);
+		writeFileSync(join(cargo, "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o555 });
+		chmodSync(cargo, 0o555);
+		const fallback = existsSync("/usr/bin/bwrap") ? "/usr/bin/bwrap" : undefined;
+		try {
+			// This user's 0555 copy in a 0555 folder: the user can chmod both back. Never taken, whatever the grants
+			// (here none: the one that let commands write it was removed, and what they wrote is still there).
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [])).toBe(fallback);
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", ["/"])).toBe(fallback);
+			// Where the owner is trusted, a copy its group could write is not, nor one under a folder its group could write.
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [], owners)).toBe(join(cargo, "bwrap"));
+			chmodSync(join(cargo, "bwrap"), 0o575);
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [], owners)).toBe(fallback);
+			chmodSync(join(cargo, "bwrap"), 0o555);
+			chmodSync(bin, 0o775);
+			expect(findBwrap(`${cargo}:/nowhere`, undefined, "/", [], owners)).toBe(fallback);
+		} finally {
+			chmodSync(bin, 0o755);
+			chmodSync(cargo, 0o755);
+		}
+		// Where distributions put it, root's: taken.
+		if (fallback !== undefined) expect(findBwrap("/nowhere", undefined, "/", [])).toBe(fallback);
 	});
 
 	it("takes no bundled copy without the runner's state folder to run it from, and says nothing of it", () => {

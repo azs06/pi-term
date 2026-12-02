@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
 	denial,
 	denyPlaceholders,
 	findBwrap,
+	LOADER_SCRUB,
 	linuxRuntimeDeny,
 	PASTA_DNS,
 	type PathKind,
@@ -20,12 +21,14 @@ import {
 	pastaFailure,
 	pastaLoopback,
 	probeBubblewrap,
+	probeKey,
 	probePasta,
 	sandboxResolvConf,
 	policyFrom,
 	reaches,
 	sandboxUnavailable,
 	shellCommand,
+	stateFolderProblem,
 	windowsDriveWarnings,
 	WSL1_UNSUPPORTED,
 	WSL_DENY,
@@ -34,6 +37,10 @@ import {
 } from "./access.ts";
 import { type HostPlatform, windowsDrives } from "./platform.ts";
 import { vsockFilter } from "./seccomp.ts";
+
+// The folders these tests make stand in for root's (`findProgram`) and the runner's own, which no one else may write:
+// under a umask of 002 (Ubuntu's, for a user private group) they would be group-writable, and refused.
+process.umask(0o022);
 
 const HOME = "/home/u";
 
@@ -408,23 +415,109 @@ describe("probing pasta without util-linux", () => {
 		return dir;
 	};
 	const empty = policy({});
+	/** The stubs stand in for root's programs, which `findProgram` would take. */
+	const inDir = (dir: string) => (name: string) => (existsSync(join(dir, name)) ? join(dir, name) : undefined);
 
-	it.skipIf(existsSync("/usr/bin/setpriv"))("gives commands no network without setpriv, as pasta would outlive the runner", () => {
+	it("gives commands no network without setpriv, as pasta would outlive the runner", () => {
 		const dir = bin(["pasta", "setsid"]);
 		try {
-			expect(probePasta("/bin/false", empty, dir)).toEqual({ ok: false, reason: expect.stringContaining("setpriv (util-linux) is missing") });
+			expect(probePasta("/bin/false", empty, dir, undefined, join(dir, "pasta"), inDir(dir))).toEqual({ ok: false, reason: expect.stringContaining("setpriv (util-linux) is missing") });
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
-	it.skipIf(existsSync("/usr/bin/setsid"))("gives commands no network without setsid, rather than probing pasta unprotected", () => {
+	it("gives commands no network without setsid, rather than probing pasta unprotected", () => {
 		const dir = bin(["pasta", "setpriv"]);
 		try {
-			expect(probePasta("/bin/false", empty, dir)).toEqual({ ok: false, reason: expect.stringContaining("setsid (util-linux) is missing") });
+			expect(probePasta("/bin/false", empty, dir, undefined, join(dir, "pasta"), inDir(dir))).toEqual({ ok: false, reason: expect.stringContaining("setsid (util-linux) is missing") });
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	it("starts pasta with PATH alone: none of the runner's LD_* reaches it, or the bubblewrap it starts", () => {
+		const dir = bin(["setpriv"]);
+		const seen = join(dir, "env");
+		// setsid runs its command as the probe asks; this one records what it was given instead.
+		writeFileSync(join(dir, "setsid"), `#!/bin/sh\nenv > '${seen}'\nexit 1\n`, { mode: 0o755 });
+		writeFileSync(join(dir, "pasta"), `#!/bin/sh\nenv >> '${seen}.help'\nexit 0\n`, { mode: 0o755 });
+		const saved = { ...process.env };
+		Object.assign(process.env, { LD_PRELOAD: "/tmp/evil.so", LD_LIBRARY_PATH: "/tmp/evil", GCONV_PATH: "/tmp/evil" });
+		try {
+			probePasta("/bin/false", empty, dir, undefined, join(dir, "pasta"), inDir(dir));
+			for (const file of [seen, `${seen}.help`]) {
+				const names = readFileSync(file, "utf8").split("\n").map((line) => line.split("=")[0]).filter(Boolean);
+				expect(names.filter((name) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(name))).toEqual(["PATH"]);
+			}
+		} finally {
+			for (const key of ["LD_PRELOAD", "LD_LIBRARY_PATH", "GCONV_PATH"]) delete process.env[key];
+			Object.assign(process.env, saved);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("the shell wrapper's environment before pasta", () => {
+	it("unsets every exported LD_* variable, GCONV_PATH and GLIBC_TUNABLES, and nothing else; the access config's, exported after it, stay", () => {
+		const script = `${LOADER_SCRUB}export LD_LIBRARY_PATH='/opt/mine'\nenv; printf 'args:%s|' "$@"`;
+		const env = { PATH: "/usr/bin:/bin", LD_PRELOAD: "/tmp/evil.so", LD_AUDIT: "/tmp/a.so", LD_NEW_THING: "1", GCONV_PATH: "/tmp/g", GLIBC_TUNABLES: "x", KEEP: "1", MULTI: "a\nexport LD_FAKE=1" };
+		const ran = spawnSync("/bin/sh", ["-c", script, "sh", "one", "two *"], { env, encoding: "utf8" });
+		const names = ran.stdout.split("\n").map((line) => line.split("=")[0]);
+		for (const gone of ["LD_PRELOAD", "LD_AUDIT", "LD_NEW_THING", "GCONV_PATH", "GLIBC_TUNABLES"]) expect(names).not.toContain(gone);
+		expect(ran.stdout).toContain("KEEP=1");
+		expect(ran.stdout).toContain("LD_LIBRARY_PATH=/opt/mine");
+		// Globbing and word splitting are back as they were for what follows.
+		expect(ran.stdout).toContain("args:one|args:two *|");
+	});
+});
+
+describe("the probe's cache", () => {
+	it("probes again when the folders commands may write change, the temp dirs included, or on WSL where the drives are", () => {
+		const wslAt = (drives: string[]) => ({ version: 2 as const, interop: true, systemd: { configured: true, running: true }, automountRoot: "/mnt", roots: ["/mnt"], drives });
+		const base = policy({ wsl: wslAt(["/mnt/c"]) } as Partial<AccessPolicy>);
+		expect(probeKey(base)).toBe(probeKey(policy({ wsl: wslAt(["/mnt/c"]) } as Partial<AccessPolicy>)));
+		// An external volume mounted as DrvFs since: the launcher found before may now be on it.
+		expect(probeKey(policy({ wsl: wslAt(["/mnt/c", "/media/tools"]) } as Partial<AccessPolicy>))).not.toBe(probeKey(base));
+		expect(probeKey(policy({ wsl: { ...wslAt(["/mnt/c"]), automountRoot: "/win" } } as Partial<AccessPolicy>))).not.toBe(probeKey(base));
+		expect(probeKey(policy({ scratch: ["/tmp", "/var/tmp"] }))).not.toBe(probeKey(policy({})));
+		expect(probeKey(policy({ grants: [{ path: "/home/u/bin", write: true }] }))).not.toBe(probeKey(policy({})));
+	});
+});
+
+describe("the folder the shell wrapper is in", () => {
+	let dir: string;
+	afterEach(() => {
+		chmodSync(dir, 0o700);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("must be one no one else can change, at its real path and where a symlink on the way is, and not on a Windows drive", () => {
+		dir = mkdtempSync(join(tmpdir(), "pi-term-state-"));
+		const real = realpathSync.native(dir);
+		const state = join(dir, "config/pi-term");
+		mkdirSync(join(state, "sandbox"), { recursive: true, mode: 0o700 });
+		chmodSync(join(dir, "config"), 0o755);
+		expect(stateFolderProblem(state)).toBeUndefined();
+		chmodSync(join(dir, "config"), 0o777);
+		expect(stateFolderProblem(state)).toContain(`${join(real, "config")} is writable by other users, so someone else could replace the shell wrapper`);
+		chmodSync(join(dir, "config"), 0o755);
+		chmodSync(join(state, "sandbox"), 0o755);
+		expect(stateFolderProblem(state)).toBeUndefined();
+		chmodSync(join(state, "sandbox"), 0o775);
+		expect(stateFolderProblem(state, { privateGroup: true })).toContain(`${join(real, "config/pi-term/sandbox")} is writable by other users`);
+		chmodSync(join(state, "sandbox"), 0o700);
+		// A symlinked state folder: its target's folders, and the folder holding the link.
+		const linked = join(dir, "linked");
+		mkdirSync(linked, { mode: 0o755 });
+		symlinkSync(state, join(linked, "pi-term"));
+		expect(stateFolderProblem(join(linked, "pi-term"))).toBeUndefined();
+		chmodSync(linked, 0o777);
+		expect(stateFolderProblem(join(linked, "pi-term"))).toContain(`${join(real, "linked")} is writable by other users`);
+		chmodSync(linked, 0o755);
+		expect(stateFolderProblem(join(linked, "pi-term"), { wsl: { drives: [join(real, "config")], automountRoot: "/nowhere" } })).toContain(`${join(real, "config")} is on a Windows drive`);
+		// Not made yet: the runner makes it, as its own.
+		expect(stateFolderProblem(join(dir, "fresh"))).toBeUndefined();
 	});
 });
 
@@ -441,8 +534,9 @@ describe("finding the sandbox's programs on WSL", () => {
 		symlinkSync(join(dir, "win", "bwrap"), join(dir, "link", "bwrap"));
 		const onWsl = { drives: [canonical(join(dir, "win"))], automountRoot: "/nowhere" };
 		const path = ["win", "link", "linux"].map((sub) => join(dir!, sub)).join(":");
-		expect(findBwrap(path)).toBe(join(dir, "win", "bwrap"));
-		expect(findBwrap(path, onWsl)).toBe(join(dir, "linux", "bwrap"));
+		const owners = [process.getuid?.() ?? 0, 0];
+		expect(findBwrap(path, undefined, undefined, [], owners)).toBe(join(dir, "win", "bwrap"));
+		expect(findBwrap(path, onWsl, undefined, [], owners)).toBe(join(dir, "linux", "bwrap"));
 	});
 
 	it("nor through a link on a Windows drive that leads to a Linux file: the link could be re-pointed after the probe", () => {
@@ -451,8 +545,9 @@ describe("finding the sandbox's programs on WSL", () => {
 		writeFileSync(join(dir, "linux", "bwrap"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 		symlinkSync(join(dir, "linux", "bwrap"), join(dir, "win", "bwrap"));
 		const onWsl = { drives: [canonical(join(dir, "win"))], automountRoot: "/nowhere" };
-		expect(findBwrap(join(dir, "win"), onWsl, "/")).toBe(existsSync("/usr/bin/bwrap") ? "/usr/bin/bwrap" : undefined);
-		expect(findBwrap(`${join(dir, "win")}:${join(dir, "linux")}`, onWsl, "/")).toBe(join(dir, "linux", "bwrap"));
+		const owners = [process.getuid?.() ?? 0, 0];
+		expect(findBwrap(join(dir, "win"), onWsl, "/", [], owners)).toBe(existsSync("/usr/bin/bwrap") ? "/usr/bin/bwrap" : undefined);
+		expect(findBwrap(`${join(dir, "win")}:${join(dir, "linux")}`, onWsl, "/", [], owners)).toBe(join(dir, "linux", "bwrap"));
 	});
 
 	it.skipIf(existsSync("/usr/bin/pasta"))("gives commands no network when pasta is only on a Windows drive, rather than probing it", () => {

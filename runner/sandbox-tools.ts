@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { onWindowsDrive, type WslInfo } from "./platform.ts";
 
 /**
  * pi-term's own static bwrap and pasta for Linux and WSL machines that have neither, or whose copies cannot make a
@@ -99,79 +100,175 @@ export function toolsChoice(stateDir: string): ToolsChoice {
 /** The copy to run, or why there is none: `missing` when it is just not there (not downloaded, or none for this machine). */
 export type BundledTool = { readonly path: string } | { readonly reason: string; readonly missing?: true };
 
-export type TrustOptions = {
-	readonly home?: string;
+/**
+ * Whose folders the runner trusts on the way to a program it runs: this user's (`uid`) and root's. A folder its group
+ * may write passes only where that group is the user's private one (`gid`, `privateGroup`): umask 002 makes those
+ * common, and no one else is in such a group. On WSL (`wsl`), nothing on a Windows drive, whose permissions are made up.
+ */
+export type FolderOwners = {
 	readonly uid?: number;
-	/** The user's primary group: a folder above the runner's data may be writable by it (umask 002 makes that common). */
 	readonly gid?: number;
+	/** Whether `gid` is this user's alone (`isPrivateGroup`, read from /etc/group and /etc/passwd when needed and not given). */
+	readonly privateGroup?: boolean;
+	readonly wsl?: Pick<WslInfo, "drives" | "automountRoot">;
+};
+
+export type TrustOptions = FolderOwners & {
+	readonly home?: string;
 	readonly arch?: string;
-	readonly manifest?: SandboxToolsManifest;
+	/** The manifest, or how to read it (`sandboxToolsManifest`, by default). */
+	readonly manifest?: SandboxToolsManifest | (() => SandboxToolsManifest);
 };
 
 const message = (error: unknown) => ((error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : String(error)));
 
+const readText = (path: string) => {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return undefined;
+	}
+};
+
+const records = (text: string | undefined) => (text ?? "").split("\n").map((line) => line.split(":"));
+
+/**
+ * Whether group `gid` is `user`'s private group, as Debian's and Ubuntu's user private groups are (and as pam_umask's
+ * `usergroups` and login.defs' USERGROUPS_ENAB decide where umask 002 applies): named as the user, with no members
+ * but the user, and no other account's primary group. Anything it cannot tell (no entry, an unreadable file) is not.
+ */
+export function isPrivateGroup(gid: number | undefined, user: string | undefined, group = readText("/etc/group"), passwd = readText("/etc/passwd")): boolean {
+	if (gid === undefined || !user) return false;
+	const entries = records(group).filter((fields) => fields.length >= 4 && fields[2] !== "" && Number(fields[2]) === gid);
+	if (entries.length === 0 || entries.some((fields) => fields[0] !== user)) return false;
+	if (entries.some((fields) => fields[3].split(",").some((member) => member.trim() !== "" && member.trim() !== user))) return false;
+	return !records(passwd).some((fields) => fields.length >= 4 && fields[0] !== user && fields[3] !== "" && Number(fields[3]) === gid);
+}
+
+const userName = () => {
+	try {
+		return userInfo().username;
+	} catch {
+		return undefined;
+	}
+};
+
+/** `options`' owners, with this process's user and group where not given (whether that group is private is read when needed). */
+export function ownersFor(options: FolderOwners): FolderOwners {
+	return { ...options, uid: options.uid ?? process.getuid?.(), gid: options.gid ?? process.getgid?.() };
+}
+
+/**
+ * Why someone other than this user or root could change what is at `path` (absolute, and real: through no symlink),
+ * or nothing when no one can. Every folder from / down to it must be a real folder (no symlink), owned by this user or
+ * root, writable by no other user unless sticky (others may then add entries, but not rename this user's), and by its
+ * group only when that is the user's private group (`FolderOwners`); on WSL, none may be on a Windows drive. The last
+ * `own` folders are the runner's: this user's, and writable by no one else at all. With `create`, a missing folder is
+ * made (700) and checked like the others; else one that is missing is `missing`.
+ */
+export function folderProblem(path: string, owners: FolderOwners, own = 0, create = false): { readonly reason: string; readonly missing?: true } | undefined {
+	const parts = path.split("/").filter(Boolean);
+	let privateGroup = owners.privateGroup;
+	let dir = "/";
+	for (let i = -1; i < parts.length; i++) {
+		if (i >= 0) dir = join(dir, parts[i]);
+		if (owners.wsl !== undefined && onWindowsDrive(dir, owners.wsl)) return { reason: `${dir} is on a Windows drive` };
+		let stat = lstatSync(dir, { throwIfNoEntry: false });
+		if (stat === undefined && create) {
+			mkdirSync(dir, { mode: 0o700 });
+			stat = lstatSync(dir);
+		}
+		if (stat === undefined) return { reason: `${dir} is missing`, missing: true };
+		if (stat.isSymbolicLink()) return { reason: `${dir} is a symlink` };
+		if (!stat.isDirectory()) return { reason: `${dir} is not a folder` };
+		if (i >= parts.length - own) {
+			if (stat.uid !== owners.uid) return { reason: `${dir} is not owned by this user` };
+			if ((stat.mode & 0o022) !== 0) return { reason: `${dir} is writable by other users` };
+			continue;
+		}
+		const sticky = (stat.mode & 0o1000) !== 0;
+		if (stat.uid !== owners.uid && stat.uid !== 0) return { reason: `${dir} is not owned by this user or root` };
+		if ((stat.mode & 0o002) !== 0 && !sticky) return { reason: `${dir} is writable by other users` };
+		if ((stat.mode & 0o020) !== 0 && !sticky) {
+			privateGroup ??= isPrivateGroup(owners.gid, userName());
+			if (stat.gid !== owners.gid || !privateGroup) return { reason: `${dir} is writable by a group that is not this user's own` };
+		}
+	}
+	return undefined;
+}
+
+/** `path` with every symlink in the part that exists resolved, the rest as it is: where it really is, or would be made. */
+export function realOf(path: string): string {
+	let head = path;
+	const tail: string[] = [];
+	for (;;) {
+		try {
+			return join(realpathSync.native(head), ...tail.reverse());
+		} catch (error) {
+			const parent = dirname(head);
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === head) throw error;
+			tail.push(basename(head));
+			head = parent;
+		}
+	}
+}
+
 /**
  * pi-term's copy of `tool` for this machine, if the runner may run it, else why not. The runner runs it outside every
  * sandbox (the probe, then as the sandbox's launcher), so only a copy that is exactly the pinned one, and only from a
- * place nothing but this user can change.
+ * place nothing but this user (or root) can change.
  *
- * The downloaded copy, at `<home>/SANDBOX_TOOLS_DIR/<version>/<tool>`, must be reached with no symlink anywhere on the
- * way (from the home folder's real path). The home folder and the folders above the runner's data folder must be this
- * user's (or root's) and writable by no one else: not by others unless sticky, and by the group only when it is the
- * user's own. From the data folder down, which install.sh makes, everything must be this user's and writable by no one
- * else, and the copy a regular file. Then it is read once, through a descriptor opened without following a link, and its
- * sha256 must be the manifest's.
+ * The downloaded copy, at `<home>/SANDBOX_TOOLS_DIR/<version>/<tool>`, is reached from the home folder's real path,
+ * and every folder from / down to the runner's data folder must pass `folderProblem`; from the data folder down, which
+ * install.sh makes, everything must be this user's and writable by no one else, and the copy a regular file. Then it is
+ * read once, through a descriptor opened without following a link, and its sha256 must be the manifest's.
  *
  * The bytes that passed are what runs: they are written to `runFrom`, a folder in the runner's state folder (mode 700,
- * which commands can neither read nor write), and that copy's path is returned. So a swap of the downloaded copy after
- * this check (by another user who can write a folder above it, say) changes nothing the runner runs. pasta on x86_64
- * runs `<itself>.avx2` when there is one, so none is left beside that copy.
+ * which commands can neither read nor write), and that copy's real path is returned. Every folder above that copy is
+ * checked the same way first (`folderProblem`, at its real path, so a symlinked state folder that leads to a Windows
+ * drive or a folder others can write is refused). So a swap of the downloaded copy after this check (by another user
+ * who can write a folder above it, say) changes nothing the runner runs. pasta on x86_64 runs `<itself>.avx2` when
+ * there is one, so none is left beside that copy.
  *
- * Never throws: anything it cannot read or write makes the copy unusable, with the reason.
+ * Never throws: a manifest it cannot read, or anything it cannot read or write, makes the copy unusable, with the reason.
  */
 export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptions = {}): BundledTool {
-	const manifest = options.manifest ?? sandboxToolsManifest();
+	let manifest: SandboxToolsManifest;
+	try {
+		manifest = typeof options.manifest === "function" ? options.manifest() : (options.manifest ?? sandboxToolsManifest());
+	} catch (error) {
+		return { reason: `runner/sandbox-tools.json cannot be used (${error instanceof Error ? error.message : error})` };
+	}
 	const arch = toolArch(options.arch);
 	if (arch === undefined) return { reason: `none for this architecture (${options.arch ?? process.arch})`, missing: true };
 	const expected = manifest.tools[tool].binaries[arch].sha256;
 	if (!expected) return { reason: `none pinned for ${arch} yet`, missing: true };
-	const uid = options.uid ?? process.getuid?.();
-	const gid = options.gid ?? process.getgid?.();
 	let home: string;
 	try {
 		home = realpathSync.native(options.home ?? homedir());
 	} catch (error) {
 		return { reason: `the home folder cannot be read: ${error instanceof Error ? error.message : error}` };
 	}
-	const parts = [...SANDBOX_TOOLS_DIR.split("/"), manifest.version, tool];
-	const path = join(home, ...parts);
-	// The home folder, .local and .local/share: the user's to arrange, but no one else's to change.
-	const above = 2;
+	const owners = ownersFor(options);
+	const folder = join(home, SANDBOX_TOOLS_DIR, manifest.version);
+	const path = join(folder, tool);
 	let data: Buffer;
 	try {
-		let dir = home;
-		for (let i = -1; i < parts.length; i++) {
-			if (i >= 0) dir = join(dir, parts[i]);
-			const stat = lstatSync(dir, { throwIfNoEntry: false });
-			if (stat === undefined) return { reason: `not downloaded (runner/install.sh downloads it to ${path})`, missing: true };
-			if (stat.isSymbolicLink()) return { reason: `${dir} is a symlink` };
-			const last = i === parts.length - 1;
-			if (last ? !stat.isFile() : !stat.isDirectory()) return { reason: `${dir} is not a ${last ? "regular file" : "folder"}` };
-			if (i < above) {
-				const sticky = (stat.mode & 0o1000) !== 0;
-				if (stat.uid !== uid && stat.uid !== 0) return { reason: `${dir} is not owned by this user or root` };
-				if ((stat.mode & 0o002) !== 0 && !sticky) return { reason: `${dir} is writable by other users` };
-				if ((stat.mode & 0o020) !== 0 && !sticky && stat.gid !== gid) return { reason: `${dir} is writable by a group that is not this user's` };
-			} else {
-				if (stat.uid !== uid) return { reason: `${dir} is not owned by this user` };
-				if ((stat.mode & 0o022) !== 0) return { reason: `${dir} is writable by other users` };
-			}
-		}
+		// The home folder, .local and .local/share are the user's to arrange; pi-term, sandbox-tools and the version are install.sh's.
+		const problem = folderProblem(folder, owners, 3);
+		if (problem?.missing) return { reason: `not downloaded (runner/install.sh downloads it to ${path})`, missing: true };
+		if (problem !== undefined) return { reason: problem.reason };
+		const stat = lstatSync(path, { throwIfNoEntry: false });
+		if (stat === undefined) return { reason: `not downloaded (runner/install.sh downloads it to ${path})`, missing: true };
+		if (stat.isSymbolicLink()) return { reason: `${path} is a symlink` };
+		if (!stat.isFile()) return { reason: `${path} is not a regular file` };
+		if (stat.uid !== owners.uid) return { reason: `${path} is not owned by this user` };
+		if ((stat.mode & 0o022) !== 0) return { reason: `${path} is writable by other users` };
 		// The walk above checked the path; this checks the file it opens is the one it checked.
 		const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
 		try {
-			const stat = fstatSync(fd);
-			if (!stat.isFile() || stat.uid !== uid || (stat.mode & 0o022) !== 0) return { reason: `${path} changed while it was checked` };
+			const opened = fstatSync(fd);
+			if (!opened.isFile() || opened.uid !== owners.uid || (opened.mode & 0o022) !== 0) return { reason: `${path} changed while it was checked` };
 			data = readFileSync(fd);
 		} finally {
 			closeSync(fd);
@@ -182,7 +279,7 @@ export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptio
 	const actual = createHash("sha256").update(data).digest("hex");
 	if (actual !== expected) return { reason: `${path} is not the pinned build (sha256 ${actual}, expected ${expected})` };
 	try {
-		return { path: stage(tool, data, runFrom, uid) };
+		return { path: stage(tool, data, runFrom, owners) };
 	} catch (error) {
 		return { reason: `the checked copy cannot be put in ${runFrom} to run (${message(error)})` };
 	}
@@ -190,15 +287,17 @@ export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptio
 
 /**
  * Writes `data` to `<dir>/<tool>`, executable, through a new file renamed into place: a process running the old copy
- * keeps it, and nothing ever sees half a file. `dir` is made 700 and must be a real folder of this user's.
+ * keeps it, and nothing ever sees half a file. `dir` is taken at its real path, and every folder down to it must pass
+ * `folderProblem`; the last two (the state folder's `sandbox` and `tools`) are the runner's, made 700. Returns the
+ * copy's real path, which is what runs.
  */
-function stage(tool: ToolName, data: Buffer, dir: string, uid: number | undefined): string {
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const stat = lstatSync(dir);
-	if (!stat.isDirectory() || stat.uid !== uid) throw new Error(`${dir} is not a folder of this user's`);
-	if ((stat.mode & 0o777) !== 0o700) chmodSync(dir, 0o700);
-	const path = join(dir, tool);
-	const temp = join(dir, `.${tool}.${process.pid}`);
+function stage(tool: ToolName, data: Buffer, dir: string, owners: FolderOwners): string {
+	const real = realOf(dir);
+	const problem = folderProblem(real, owners, 2, true);
+	if (problem !== undefined) throw new Error(problem.reason);
+	if ((lstatSync(real).mode & 0o777) !== 0o700) chmodSync(real, 0o700);
+	const path = join(real, tool);
+	const temp = join(real, `.${tool}.${process.pid}`);
 	rmSync(temp, { force: true });
 	writeFileSync(temp, data, { mode: 0o700, flag: "wx" });
 	renameSync(temp, path);
