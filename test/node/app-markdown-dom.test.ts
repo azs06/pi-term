@@ -132,6 +132,13 @@ describe("Markdown", () => {
 		expect(html).toContain('<a href="https://example.com/docs" target="_blank" rel="noopener noreferrer">docs</a>');
 	});
 
+	it("tags an embed the server named a machine for with its path, so one that can't load says so", () => {
+		const src = `/file?runner=work&path=${encodeURIComponent("/tmp/shot (1).png")}`;
+		const image = elements(markdown(`![shot](${src})`)).find((element) => element.localName === "img") as HTMLImageElement | undefined;
+		expect(image?.getAttribute("src")).toBe(src);
+		expect(image?.dataset.machinePath).toBe("/tmp/shot (1).png");
+	});
+
 	it("is drawn by the shared sanitizer, every way", () => {
 		// markdown.ts sanitizes through lib/purify.ts: DOMPurify's defaults there (as before) would keep all of this.
 		const payload = `<input type="hidden" name="a"><img src="https://example.com/a.png" srcset="https://evil.example/x.png 2x" role="button" aria-label="Get public link" class="setup-chip" style="position:fixed">`;

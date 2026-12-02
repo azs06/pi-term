@@ -20,12 +20,15 @@ const runStatus: StatusRun = (env) =>
 /**
  * Whether Claude Code can run here on the user's subscription, for the hello (src/claude-code/ reads it to choose a
  * machine). It asks `claude auth status` with the environment commands get (the runner's, with its secrets taken
- * out, as the shell's), so a `claude` the agent's commands can't find reads as missing here too. Undefined when it
- * can't tell (a timeout, an answer it can't read): the Worker keeps what it was last told.
+ * out, plus access.jsonc's `shellEnv`, as the shell's), so a `claude` the agent's commands can't find reads as missing
+ * here too, and one found only through `shellEnv` (its PATH, CLAUDE_CONFIG_DIR) reads as it would run. Undefined when
+ * it can't tell (a timeout, an answer it can't read): the Worker keeps what it was last told.
  */
-export async function claudeCodeStatus(run: StatusRun = runStatus): Promise<ClaudeCodeState | undefined> {
+export async function claudeCodeStatus(run: StatusRun = runStatus, shellEnv: Readonly<Record<string, string>> = {}): Promise<ClaudeCodeState | undefined> {
 	const env: NodeJS.ProcessEnv = { ...process.env };
-	for (const key of [...Object.keys(scrubbedEnv(process.env)), "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) delete env[key];
+	for (const key of Object.keys(scrubbedEnv(process.env))) delete env[key];
+	Object.assign(env, shellEnv);
+	for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) delete env[key];
 	const ran = await run(env);
 	if ("code" in ran) return ran.code === "ENOENT" ? "missing" : undefined;
 	let status: { loggedIn?: unknown; authMethod?: unknown };

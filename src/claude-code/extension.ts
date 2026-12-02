@@ -41,9 +41,15 @@ export type MacAccess = MachineAccess;
  * chat's and the primary, the user approves the call on a card first (`taskId`, the call's, names it).
  */
 export type ClaudeCodeHost = {
-	readonly machine: (conversationId: number, asked: { readonly machine?: string; readonly resume?: string }, context: Context, taskId: string) => Promise<MachineAccess | { readonly error: string }>;
+	readonly machine: (conversationId: number, asked: { readonly machine?: string; readonly resume?: string; readonly task?: string; readonly folder?: string }, context: Context, taskId: string) => Promise<MachineAccess | { readonly error: string }>;
 	readonly sessionRan?: (sessionId: string, runnerId: string) => void;
 };
+
+/**
+ * What a Claude Code session id may be (they are UUIDs): a resume the agent passes and a session a machine reports are
+ * KV keys (src/agent-do.ts `claude-session:`), so anything else is refused, or not recorded.
+ */
+export const CLAUDE_SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Lines the Mac-side filter prints for the Worker; everything else is Claude Code's or the shell's own output. */
 const MARK = "@@PI ";
@@ -230,6 +236,9 @@ type Marked =
 	| { t: "status" }
 	| { t: "result"; subtype?: string; isError: boolean; text: string; session?: string; turns?: number; denials: string[] };
 
+/** The session a machine's output names, when it can be one (CLAUDE_SESSION_ID); the output is the machine's to say. */
+const sessionId = (value: unknown): string | undefined => (typeof value === "string" && CLAUDE_SESSION_ID.test(value) ? value : undefined);
+
 /** Reads the run's output as it streams: marked events, then (after `status`) `git status --short` lines. */
 export class RunReader {
 	result: Extract<Marked, { t: "result" }> | undefined;
@@ -277,7 +286,7 @@ export class RunReader {
 			return;
 		}
 		if (event.t === "init") {
-			this.session = event.session;
+			this.session = sessionId(event.session);
 			this.progress(`Claude Code started (${event.model ?? "default model"})`);
 		} else if (event.t === "tool") this.progress(`${event.name}${event.on ? `: ${event.on}` : ""}`);
 		else if (event.t === "say") this.progress(`> ${event.text}`);
@@ -286,7 +295,7 @@ export class RunReader {
 		else if (event.t === "status") this.inStatus = true;
 		else if (event.t === "result") {
 			this.result = event;
-			this.session = event.session ?? this.session;
+			this.session = sessionId(event.session) ?? this.session;
 		}
 	}
 }
@@ -336,7 +345,12 @@ export function claudeCodeExtension(host: ClaudeCodeHost) {
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
-			const access = await host.machine(api.conversationId as unknown as number, { ...(args.machine !== undefined && { machine: args.machine }), ...(args.resume !== undefined && { resume: args.resume }) }, context, String(api.taskId));
+			const access = await host.machine(
+				api.conversationId as unknown as number,
+				{ ...(args.machine !== undefined && { machine: args.machine }), ...(args.resume !== undefined && { resume: args.resume }), task: args.task, ...(args.folder !== undefined && { folder: args.folder }) },
+				context,
+				String(api.taskId),
+			);
 			if ("error" in access) return out(access.error, true);
 			const on = access.label === "" ? "" : ` on ${access.label}`;
 			const folder = grantedFolder(access.hello, args.folder);
@@ -360,7 +374,8 @@ export function claudeCodeExtension(host: ClaudeCodeHost) {
 			if (reader.session !== undefined) host.sessionRan?.(reader.session, access.runnerId);
 			const session = reader.session === undefined ? "" : `\nSession: ${reader.session} (pass it as resume to continue${on === "" ? "" : `; it continues${on}`}).`;
 			if (!ran.ok) return out(`Claude Code did not finish: ${ran.message}${session}${tail(reader)}`, true);
-			if (reader.failure !== undefined) return out(`Claude Code could not run: ${reader.failure}.`, true);
+			// The command's own checks say "the Mac", as they did with one machine; with several, the machine it ran on.
+			if (reader.failure !== undefined) return out(`Claude Code could not run: ${access.label === "" ? reader.failure : reader.failure.replaceAll("the Mac", access.label)}.`, true);
 			const result = reader.result;
 			if (result === undefined) return out(`Claude Code ended without a result (exit ${ran.exitCode}).${session}${tail(reader)}`, true);
 			const how =
