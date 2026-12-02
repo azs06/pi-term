@@ -174,6 +174,13 @@ export type Approval = {
 	readonly resumedFrom?: { readonly id: string; readonly at: number };
 	/** Server-owned: asked in an untrusted run (`ApprovalDeps.untrusted`), so a late approval's rerun run is held so too. */
 	readonly untrusted?: true;
+	/**
+	 * Server-owned: how long this card waits, when not the usual (`approvalTiming.waitMs`), and that unanswered it is
+	 * denied rather than parked. A machine fallback card (src/agent-do.ts `choose`) waits two minutes, then the run goes to
+	 * the cloud machine: approving it later would move a chat that has carried on elsewhere.
+	 */
+	readonly waitMs?: number;
+	readonly noPark?: true;
 };
 
 /**
@@ -478,9 +485,10 @@ export type ApprovalDeps = {
 	readonly machine?: (conversationId: string) => Promise<string | undefined>;
 	/**
 	 * The machine an approved shell call will run on: the run's pin, chosen (and the cloud machine started) now if the run
-	 * has none yet. Asked only once the call may go, so a denied one costs nothing; its write window opens there.
+	 * has none yet. Asked only once the call may go, so a denied one costs nothing; its write window opens there. The
+	 * call's stop signal goes with it: a fallback card the choice asks is withdrawn when the run is stopped.
 	 */
-	readonly pin?: (conversationId: string) => Promise<string | undefined>;
+	readonly pin?: (conversationId: string, signal?: AbortSignal) => Promise<string | undefined>;
 	/**
 	 * An approved shell call of this run goes ahead on `runnerId` (where it was asked, and where the pin now is): its
 	 * run's tools stay there until the call ends (`released`, from `afterTool`), so it can't run on the other machine.
@@ -642,9 +650,15 @@ export class Approvals {
 		return this.deps.kv.get<CiRepository>(`${CI_PREFIX}${scope}:${repo}`) ?? (scope === MAIN_SCOPE ? this.deps.kv.get<CiRepository>(CI_PREFIX + repo) : undefined);
 	}
 
-	/** A repository approval nobody answered in time. (Other approvals time out in `ask`.) */
+	/**
+	 * A repository approval nobody answered in time, or a card that is never parked (`noPark`) past its wait: the call that
+	 * waited on it was stopped, or the object restarted away from it, so no answer can reach it any more. (Other
+	 * approvals time out in `ask`.)
+	 */
 	private expired(approval: Approval): boolean {
-		return approval.ci !== undefined && approval.decision === undefined && this.now() >= approval.at + APPROVAL_TIMEOUT_MS;
+		if (approval.decision !== undefined) return false;
+		if (approval.noPark === true) return this.now() >= approval.at + (approval.waitMs ?? approvalTiming.waitMs);
+		return approval.ci !== undefined && this.now() >= approval.at + APPROVAL_TIMEOUT_MS;
 	}
 
 	/** A parked approval left unanswered for a day. */
@@ -928,14 +942,14 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly lead?: CardLead } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly lead?: CardLead; readonly waitMs?: number; readonly noPark?: true } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, lead } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, lead, waitMs, noPark } = call;
 			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
@@ -958,13 +972,15 @@ export class Approvals {
 				...bound,
 				...(untrusted ? { untrusted } : {}),
 				...(lead ? { lead } : {}),
+				...(waitMs !== undefined ? { waitMs } : {}),
+				...(noPark ? { noPark } : {}),
 			};
 			this.deps.kv.put(PREFIX + id, record);
 			this.deps.announce(this.pending(), record);
 		}
 		if (record.decision !== undefined) return record.decision;
 		if (record.parkedAt !== undefined) return "timed-out";
-		const left = record.at + approvalTiming.waitMs - this.now();
+		const left = record.at + (record.waitMs ?? approvalTiming.waitMs) - this.now();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let wake!: (decision: "approved" | "denied") => void;
 		const answered = new Promise<"approved" | "denied" | "timed-out">((resolve) => {
@@ -980,7 +996,7 @@ export class Approvals {
 			// An answer may have landed after the timer fired but before this ran: it stands.
 			const current = this.deps.kv.get<Approval>(PREFIX + id) ?? record;
 			if (current.decision !== undefined) return current.decision;
-			const parks = this.deps.parks?.(conversationId) === true;
+			const parks = current.noPark !== true && this.deps.parks?.(conversationId) === true;
 			this.deps.kv.put(PREFIX + id, (parks ? { ...current, parkedAt: this.now() } : { ...current, decision: "denied", decidedAt: this.now() }) satisfies Approval);
 			this.deps.announce(this.pending());
 			return result;
@@ -1073,7 +1089,7 @@ export class Approvals {
 		if (this.granted(scope, grant?.key)) {
 			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
 			// command kept running can't hold it open.
-			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId)) ?? runnerId);
+			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId, context.abortSignal)) ?? runnerId);
 			return undefined;
 		}
 		// Too long to show whole: refused, not asked with a card cut short (MAX_DETAIL_CHARS).
@@ -1124,7 +1140,7 @@ export class Approvals {
 		if (answer === "approved") {
 			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken, or gone, since):
 			// it runs only there. The same path on the other machine holds other files, and the user approved this one.
-			const runsOn = call.name === "bash" ? ((await this.deps.pin?.(conversationId)) ?? runnerId) : runnerId;
+			const runsOn = call.name === "bash" ? ((await this.deps.pin?.(conversationId, context.abortSignal)) ?? runnerId) : runnerId;
 			if (call.name === "bash" && runnerId !== undefined && runsOn !== undefined && runsOn !== runnerId) {
 				const name = (id: string) => this.deps.machineName?.(id) ?? id;
 				return {

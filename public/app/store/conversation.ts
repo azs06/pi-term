@@ -142,6 +142,7 @@ export function flush(): void {
 		tickers: state.tickers ?? EMPTY,
 		tickerSkew: state.tickerSkew ?? 0,
 		runners: state.runners,
+		machine: keep(before.machine, state.machine ?? null),
 		choices: state.choices,
 		plugins: state.plugins ?? EMPTY,
 		agent: state.agent,

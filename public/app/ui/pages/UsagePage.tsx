@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp, useConv, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { modelNamer, renderUsage } from "../../usage.js";
+import { usageMachineNamer } from "../machines/machines.ts";
 import { PageHead } from "./PageHead.tsx";
 
 /** GET /usage's report (src/usage/ledger.ts): usage.js reads the rest. */
@@ -16,7 +17,7 @@ const METRICS: [string, string][] = [
 	["tokens", "Tokens"],
 ];
 
-/** #usage: what the models cost, by day, by model and then by source (usage.js draws it), one column; the period and measure in the header. */
+/** #usage: what the models cost, by day, by model and then by source and machine (usage.js draws it), one column; the period and measure in the header. */
 export function UsagePage() {
 	const shown = useTab() === "usage";
 	// Asked for once the socket is open: before the token is entered it would be a 401, kept as the page's answer.
@@ -26,6 +27,9 @@ export function UsagePage() {
 	// Each model by the name the picker gives it, its id beside it (usage.js modelNamer).
 	const choices = useConv((c) => c.choices);
 	const name = useMemo(() => modelNamer(choices), [choices]);
+	// With several machines of the user's, each by the name the Machines list gives it (By machine); with one, none.
+	const runners = useConv((c) => c.runners);
+	const machineName = useMemo(() => usageMachineNamer(runners), [runners]);
 	// Mutable, as usage.js keeps the picked day in it between draws.
 	const view = useRef<UsageView>({ days, metric });
 	const lead = useRef<HTMLDivElement>(null);
@@ -51,14 +55,14 @@ export function UsagePage() {
 		view.current.metric = metric;
 		// Today is picked first: it is the day most likely to be asked about.
 		if (!view.current.day || !report.days.includes(view.current.day)) view.current.day = report.days.at(-1);
-		renderUsage(lead.current, rail.current, report, view.current, name);
+		renderUsage(lead.current, rail.current, report, view.current, name, machineName);
 		drawnWidth.current = lead.current.clientWidth;
-	}, [report, metric, name]);
+	}, [report, metric, name, machineName]);
 
 	// The chart is drawn at the lead's width: drawn again when that changes (the sidebar opened or closed, the window
 	// resized, the rail coming or going), the day picked kept, and the focus on it if it had it.
-	const latest = useRef({ report, name });
-	latest.current = { report, name };
+	const latest = useRef({ report, name, machineName });
+	latest.current = { report, name, machineName };
 	useEffect(() => {
 		const box = lead.current;
 		if (!box || typeof ResizeObserver === "undefined") return;
@@ -66,11 +70,11 @@ export function UsagePage() {
 		const observer = new ResizeObserver(() => {
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(() => {
-				const { report: last, name: named } = latest.current;
+				const { report: last, name: named, machineName: machines } = latest.current;
 				const width = box.clientWidth;
 				if (!last || !rail.current || width === 0 || width === drawnWidth.current) return;
 				const held = box.querySelector(".usage-figure-chart")?.contains(document.activeElement) ?? false;
-				renderUsage(box, rail.current, last, view.current, named);
+				renderUsage(box, rail.current, last, view.current, named, machines);
 				drawnWidth.current = box.clientWidth;
 				if (held) box.querySelector<SVGElement>(".usage-day.picked")?.focus();
 			});

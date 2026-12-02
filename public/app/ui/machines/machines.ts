@@ -1,0 +1,166 @@
+/*
+ * The user's machines as the app shows them (docs/multi-device.md, PR4): the sidebar's Machines list, a chat's machine
+ * chip and its sheet, and Usage's By machine. Pure, so the node tests read them. With one machine of the user's (the
+ * Mac) and the cloud machine, every word here is what the app said before machines had names.
+ */
+import { ago, machineLabel, ownMachines, severalMachines } from "../../state.js";
+import type { Git } from "../../store/projects.ts";
+import type { ChatMachine, Runner } from "../../store/types.ts";
+
+/** A machine's platform in words, from its hello's `os` (src/runner/protocol.ts RUNNER_OSES). */
+export function platformLabel(os: string | undefined): string | undefined {
+	if (os === "darwin") return "macOS";
+	if (os === "linux") return "Linux";
+	if (os === "wsl") return "Windows (WSL)";
+	return os || undefined;
+}
+
+export type MachineEntry = {
+	id: string;
+	name: string;
+	hostname?: string;
+	state: "online" | "offline" | "unknown";
+	/** The state in words: online, asleep, never connected, stopped (the cloud machine), checking (the app is offline). */
+	label: string;
+	primary?: boolean;
+	restricted?: boolean;
+	platform?: string;
+	/** "last seen 3h ago", for one of several machines that is asleep and has been seen. */
+	seen?: string;
+};
+
+/**
+ * The Machines list: the Mac first (a missing one reads as asleep, as before machines had tokens, while no other
+ * machine of the user's is paired), then the others in the server's order (the primary first), then the cloud machine. With one machine of the user's, each row is
+ * as it was (name, hostname, state); with several, a row also says which is primary or Restricted, its platform, and
+ * when one asleep was last seen.
+ */
+export function deriveMachines(runners: readonly Runner[], connected: boolean, now = Date.now()): MachineEntry[] {
+	const mac = runners.find((runner) => runner.runnerId === "mac");
+	const others = runners.filter((runner) => runner.runnerId !== "mac");
+	const several = severalMachines([...runners]);
+	const listed: { runner: Runner | undefined; id: string }[] = [{ runner: mac, id: "mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId }))];
+	// The Mac stays first while it is paired; a server listing several with another as primary puts that one first.
+	// With none called "mac" and another machine paired (a Linux box paired from the web), there is no Mac to show asleep.
+	if (mac === undefined && ownMachines([...runners]).length > 0) listed.shift();
+	return listed.map(({ runner, id }) => {
+		const state = !connected ? "unknown" : runner?.online ? "online" : "offline";
+		const never = runner?.state === "never";
+		const label = !connected ? "checking" : runner?.online ? "online" : id === "cloud" ? "stopped" : never ? "never connected" : "asleep";
+		const entry: MachineEntry = { id, name: machineLabel([...runners], id), hostname: runner?.hostname, state, label };
+		if (!several || id === "cloud") return entry;
+		return {
+			...entry,
+			...(runner?.primary && { primary: true }),
+			...(runner?.restricted && { restricted: true }),
+			...(platformLabel(runner?.os) && { platform: platformLabel(runner?.os) }),
+			...(state === "offline" && !never && runner?.lastSeenAt !== undefined && { seen: `last seen ${ago(runner.lastSeenAt, now)}` }),
+		};
+	});
+}
+
+/** For Usage's By machine: a machine's name by its runner id, while several machines of the user's are paired; else none. */
+export function usageMachineNamer(runners: readonly Runner[]): ((runnerId: string) => string) | undefined {
+	if (!severalMachines([...runners])) return undefined;
+	return (runnerId) => machineLabel([...runners], runnerId);
+}
+
+/**
+ * Whether a chat gets a machine chip: only while several machines of the user's are paired, as names appear only then,
+ * and never for an agent that runs nothing on a machine.
+ */
+export function showsMachineChip(runners: readonly Runner[], machine: ChatMachine | null | undefined): boolean {
+	return machine !== null && machine !== undefined && machine.locked !== "tools" && severalMachines([...runners]);
+}
+
+/**
+ * The chip's words: the machine the chat's tools use now, and when that isn't its own, whose stand-in it is. A fallback
+ * approved stays after its own machine wakes: it is then "instead of" that one, not while it sleeps.
+ */
+export function chipText(runners: readonly Runner[], machine: ChatMachine): { name: string; note?: string; state: "online" | "offline" } {
+	const name = machine.machine === "cloud" ? "Cloud" : machineLabel([...runners], machine.machine);
+	const online = machine.machine === "cloud" || runners.some((r) => r.runnerId === machine.machine && r.online);
+	const home = machineLabel([...runners], machine.home);
+	const homeAwake = runners.some((r) => r.runnerId === machine.home && r.online);
+	const note =
+		machine.why === "asleep" || (machine.why === "fallback" && machine.home !== machine.machine)
+			? machine.why === "fallback" && homeAwake
+				? `instead of ${home}`
+				: `${home} asleep`
+			: machine.why === "project"
+				? "project open"
+				: machine.why === "offline"
+					? "asleep"
+					: undefined;
+	return { name, ...(note && { note }), state: online ? "online" : "offline" };
+}
+
+export type SheetOption = {
+	id: string;
+	name: string;
+	/** Why it can't be picked now, if it can't. */
+	disabled?: string;
+	/** It is where the chat is (its own machine). */
+	current: boolean;
+	primary: boolean;
+	restricted: boolean;
+	state: string;
+	/** Picking it asks the user first (a move the agent would need a card for): not the primary, not the cloud machine. */
+	asks: boolean;
+};
+
+/**
+ * The machine sheet's choices: each of the user's machines, then the cloud machine when there is one. The machine the
+ * chat is on is marked; a Restricted machine is refused for a coding session, and one asleep while the chat's work on
+ * the cloud machine must be copied to it; nothing is offered while a project or a helper holds the chat. Only a
+ * Personal machine is primary (a move there asks nothing): with only Restricted ones paired, every move asks.
+ */
+export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): SheetOption[] {
+	const own = ownMachines([...runners]);
+	const personal = own.filter((r) => !r.restricted);
+	const primary = personal.find((r) => r.primary)?.runnerId ?? (personal.some((r) => r.runnerId === "mac") ? "mac" : personal[0]?.runnerId);
+	const where = machine.work;
+	const locked = machine.locked === "project" ? "A project is open" : machine.locked === "helper" ? "A helper follows its chat" : machine.locked === "tools" ? "This agent has no files and shell tools" : undefined;
+	/** Why a machine of the user's can't be picked, besides a lock. */
+	const refused = (runner: Runner) =>
+		machine.session && runner.restricted ? "Restricted: no GitHub for a coding session" : machine.handoff && !runner.online ? "Asleep: the cloud machine's work is copied to it first" : undefined;
+	const options: SheetOption[] = own.map((runner) => ({
+		id: runner.runnerId,
+		name: machineLabel([...runners], runner.runnerId),
+		...((locked ?? refused(runner)) && { disabled: locked ?? refused(runner) }),
+		current: runner.runnerId === where,
+		primary: runner.runnerId === primary,
+		restricted: runner.restricted === true,
+		state: runner.online ? "online" : runner.state === "never" ? "never connected" : "asleep",
+		asks: runner.runnerId !== primary,
+	}));
+	if (machine.cloud) {
+		const cloud = runners.find((r) => r.runnerId === "cloud");
+		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", asks: false });
+	}
+	return options;
+}
+
+/**
+ * Whether the sheet's Move can be pressed for the machine picked: one still offered, and not where the chat is. A pick
+ * the server would refuse (it became disabled while the sheet was open: a project opened, the machine slept) isn't.
+ */
+export function canMove(options: readonly SheetOption[], picked: string | undefined): boolean {
+	const option = options.find((o) => o.id === picked);
+	return option !== undefined && option.disabled === undefined && !option.current;
+}
+
+/**
+ * A project's "Active on" badges: the machine GET /git read (`local`, while it is online: by its id when the server
+ * says it, else any machine of the user's online, as before), and each other machine with a clone of the repo, once
+ * each, only while it is online now (one asleep since /git was read is left out).
+ */
+export function projectMachines(repo: string | undefined, git: Git | undefined, runners: readonly Runner[], connected: boolean): { local: Runner | undefined; elsewhere: { runnerId: string; name: string }[] } {
+	const online = (id: string) => connected && runners.some((r) => r.runnerId === id && r.online);
+	const local = !connected ? undefined : git?.runnerId ? runners.find((r) => r.runnerId === git.runnerId && r.online) : runners.find((r) => r.runnerId !== "cloud" && r.online);
+	const elsewhere = new Map<string, string>();
+	for (const other of git?.others ?? []) {
+		if (repo && online(other.runnerId) && other.repos.some((clone) => clone.github === repo)) elsewhere.set(other.runnerId, other.name);
+	}
+	return { local, elsewhere: [...elsewhere].map(([runnerId, name]) => ({ runnerId, name })) };
+}

@@ -25,7 +25,7 @@ const ScheduleParameters = Type.Object({
 	watch_github: Type.Optional(Type.String({ description: "propose: run only when this api.github.com GET path's answer changed, e.g. /repos/owner/name/pulls?state=open" })),
 	watch_plugin: Type.Optional(WatchPlugin("propose: run only when this integration's watch finds something new (the run gets that integration's read tools)")),
 	machine: Type.Optional(
-		Type.Union([Type.Literal("none"), Type.Literal("any"), Type.Literal("mac")], {
+		Type.String({
 			description:
 				'propose: "none" (default: web and GitHub tools only), "any" (files and shell on the Mac, or the cloud machine while the Mac sleeps), "mac" (only the Mac; waits for it)',
 		}),
@@ -51,7 +51,7 @@ type ScheduleArgs = {
 	watch_url?: string;
 	watch_github?: string;
 	watch_plugin?: PluginGate;
-	machine?: "none" | "any" | "mac";
+	machine?: string;
 };
 
 function text(value: string, isError = false) {

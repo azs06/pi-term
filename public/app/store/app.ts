@@ -13,7 +13,7 @@
 import { subscribeWithSelector } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
 import { emptyState, MAIN_CONVERSATION } from "../state.js";
-import type { Approval, Draft, Focus, LastMessage, Mark, Meter, Notice, Runner, State, Summary, Tab, Temp, Ticker, TranscriptItem } from "./types.ts";
+import type { Approval, ChatMachine, Draft, Focus, LastMessage, Mark, Meter, Notice, Runner, State, Summary, Tab, Temp, Ticker, TranscriptItem } from "./types.ts";
 
 /** The conversation as components see it: immutable, rebuilt once per frame with unchanged rows keeping their refs. */
 export type ConvView = {
@@ -36,6 +36,8 @@ export type ConvView = {
 	tickers: Ticker[];
 	tickerSkew: number;
 	runners: Runner[];
+	/** Where the chat shown runs its tools, and who relays its models: the server's `machine` frame (state.js ChatMachine). */
+	machine: ChatMachine | null;
 	choices: State["choices"];
 	plugins: unknown[];
 	agent: State["agent"];
@@ -152,6 +154,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 		tickers: state.tickers ?? [],
 		tickerSkew: state.tickerSkew ?? 0,
 		runners: state.runners,
+		machine: state.machine ?? null,
 		choices: state.choices,
 		plugins: state.plugins ?? [],
 		agent: state.agent,

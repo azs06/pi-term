@@ -6,28 +6,38 @@
  *   pt send <message>      send one message, stream the run, exit when it finishes
  *   pt --chat <chat> …     the same in another chat: an agent by name, a chat's id, main, new (a thread) or temp;
  *                          `pt --chat Writer "…"` sends. PI_TERM_CHAT sets it too (the flag wins).
- *   pt status              connected runners and the current model
- *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac)
+ *   pt status              paired runners and the current model
+ *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, last seen;
+ *                          `machines primary <machine>` makes one the primary, `machines move <machine> [--yes]` moves
+ *                          the chat (--chat picks which) as the app's machine sheet does, asking first where it would
+ *   pt pair <code>         approve a machine's pairing code (from `./runner/install.sh --pair` on it), as Settings → Add
+ *                          machine does: --personal or --restricted (one is required), --name <name>, --id <id>,
+ *                          --replace to re-pair a machine already paired (it names the machine it replaces first),
+ *                          --yes to approve without asking; answering no refuses the code, as the app's Not mine does
+ *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac);
+ *                          --replace to re-pair a machine that is connected, --restricted for tools only
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
  *
  * While attached: a plain line sends (or steers, while the agent is working); /queue <text> sends after the current
  * task; /stop aborts; /model <provider/id> switches model; /agents lists your agents; /agent <name> switches to one's
- * chat, /main back; /chats lists the chats, /chat <chat> opens one (as --chat takes it); /quit exits. The prompt names
- * the chat a line goes to.
+ * chat, /main back; /chats lists the chats, /chat <chat> opens one (as --chat takes it); /machine lists your machines and
+ * where the chat runs, /machine <machine> [--yes] moves the chat; /quit exits. The prompt names the chat a line goes to.
  *
  * Auth, first match wins: CF_ACCESS_CLIENT_ID + CF_ACCESS_CLIENT_SECRET (an Access service token); the service token
  * saved by scripts/setup-access.ts; a `cloudflared access login` session for the URL; the bearer token in
  * ~/.config/pi-term/token (before Access is set up).
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
-import { answerPath, emptyState, inFocus, macRunner, reduce, transcript } from "../public/app/state.js";
+import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, severalMachines, transcript } from "../public/app/state.js";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
+import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines, StatusLines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
+import { pairCode, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
@@ -155,13 +165,56 @@ function pausedNote(agent: AgentRow | undefined): string | undefined {
 
 function statusLine(state: any): string {
 	const mac = macRunner(state);
-	const macText = mac?.online ? `Mac online (${mac.hostname})` : "Mac asleep";
-	// Who answers now: the chosen model (on the Mac, for a relayed one), or a fallback while the Mac can't run it.
+	// With several machines of the user's: the one this chat's tools use (its `machine` frame), by name; else the Mac's state.
+	const several = severalMachines(state.runners);
+	const where = state.machine?.machine;
+	const macText = several
+		? where !== undefined
+			? `on ${where === "cloud" ? "the cloud machine" : machineLabel(state.runners, where)}`
+			: `${state.runners.filter((runner: MachineRow) => runner.runnerId !== "cloud" && runner.online).length} of your machines online`
+		: mac?.online
+			? `Mac online (${mac.hostname})`
+			: "Mac asleep";
+	// Who answers now: the chosen model (on a machine's login, for a relayed one), or a fallback while none can run it.
 	const path = answerPath(state);
 	const why = path.until ? `${path.why}; it answers ${path.until}` : path.why;
-	const model = path.kind === "mac" ? `${path.label} via Mac` : path.kind === "fallback" ? `${path.label} → ${path.standIn ?? "fallback"} (${why})` : path.label;
+	const model = path.kind === "mac" ? `${path.label} via ${path.via ?? "Mac"}` : path.kind === "fallback" ? `${path.label} → ${path.standIn ?? "fallback"} (${why})` : path.label;
 	const chat = chatLabel(state);
 	return `${chat === "Main" ? "" : `${chat} · `}${macText} · ${model}${state.busy ? " · working" : ""}`;
+}
+
+/** A request whose refusal is the server's own words (`{error}`), not "path: 409 {…}". */
+async function asked<T>(path: string, init: RequestInit): Promise<T> {
+	try {
+		return await api<T>(path, init);
+	} catch (error) {
+		const said = /^[^:]+: \d+ (.*)$/s.exec(error instanceof Error ? error.message : "")?.[1];
+		let reason: string | undefined;
+		try {
+			reason = said === undefined ? undefined : (JSON.parse(said) as { error?: string }).error;
+		} catch {
+			// Not JSON: the error as it came.
+		}
+		throw reason === undefined ? error : new Error(reason);
+	}
+}
+
+const machinePath = (id: number) => `/conversations/${id === MAIN_CHAT ? "main" : id}/machine`;
+
+/**
+ * The lines `pt machines` and `/machine` print for a chat: its machines and where it runs, or, with `move`, what moving
+ * it there answered (src/agent-do.ts moveChat: moved, its question first, or the agent asked to hand off the cloud's work).
+ */
+async function machinesOf(conversationId: number, move: { machine: string; yes: boolean } | undefined, again: string): Promise<string[]> {
+	if (move === undefined) {
+		const { machine, machines } = await api<{ machine: ChatMachineView | null; machines: MachineRow[] }>(machinePath(conversationId));
+		return [...(machine ? [chatMachineLine(machines, machine)] : []), ...machineLines(machines, machine ?? undefined)];
+	}
+	const rows = await api<MachineRow[]>("/runners");
+	const named = move.machine.toLowerCase() === "cloud" ? { runnerId: "cloud" } : findMachine(rows, move.machine);
+	if (named === undefined) throw new Error(`no machine "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
+	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
+	return [moveText(answer, named.runnerId === "cloud" ? "the cloud machine" : machineName(named), again)];
 }
 
 async function attach(chat?: string): Promise<void> {
@@ -172,6 +225,8 @@ async function attach(chat?: string): Promise<void> {
 	/** The chat whose transcript was printed last: a snapshot of another is a switch, of the same one a resync. */
 	let shown: number | undefined;
 	let lastError: string | undefined;
+	/** Which status lines print: a chat's first waits for its machine frame, with several machines (StatusLines). */
+	const status = new StatusLines();
 	/** Which chat lines go to; made just below, before the socket's first frame can come. */
 	let focus!: ChatFocus;
 	const { session, gate } = connect(start.target, (message, current) => {
@@ -196,18 +251,30 @@ async function attach(chat?: string): Promise<void> {
 				if (shown !== undefined) printer.line(dim(`\n── ${chatLabel(state)} ──`));
 				if (items.length > recent.length) printer.line(dim(`… ${items.length - recent.length} earlier items`));
 				for (const item of recent) printItem(item);
-				console.log(dim(`\n${statusLine(state)}`));
+				// With several machines the line names the chat's machine, which its `machine` frame (just after) says.
+				const line = status.shown(statusLine(state), !severalMachines(state.runners) || state.machineOf === id);
+				if (line !== undefined) console.log(dim(`\n${line}`));
+				// A server that never sends it (one too old, or a frame that failed): the line as it is, a moment later.
+				else
+					setTimeout(() => {
+						const late = status.late(statusLine(current.state));
+						if (late !== undefined) printer.line(dim(late));
+					}, 2_000).unref();
 				// What the printer counted of the last chat's live answer isn't this one's.
 				printer.shown(state);
 				shown = id;
 			} else {
 				printer.resynced(state);
-				printer.line(dim(`(resynced) ${statusLine(state)}`));
+				printer.line(dim(`(resynced) ${status.printed(statusLine(state))}`));
 			}
 		} else if (message.type === "events") {
 			if (inFocus(state, message)) for (const event of message.events) current.state = printer.event(current.state, event);
 		} else if (message.type === "runners") {
-			printer.line(dim(statusLine(state)));
+			printer.line(dim(status.printed(statusLine(state))));
+		} else if (message.type === "machine") {
+			// Where the chat now runs (after a move, a new primary, a machine asleep): printed when it changes the line.
+			const line = inFocus(state, message) && state.machineOf === message.conversationId ? status.machine(statusLine(state)) : undefined;
+			if (line !== undefined) printer.line(dim(line));
 		} else if (message.type === "error") {
 			lastError = message.message;
 			printer.line(red(message.message));
@@ -293,6 +360,11 @@ async function attach(chat?: string): Promise<void> {
 					const state = [row.kind, row.agent?.paused ? "paused" : undefined, row.busy ? "working" : undefined].filter(Boolean).join(", ");
 					printer.line(`${row.id === session.state.focusId ? "*" : " "} ${String(row.id).padStart(4)}  ${name}  ${dim(state)}`);
 				}
+			} else if (command === "/machine" || command === "/machines") {
+				const args = argument.split(" ").filter(Boolean);
+				const yes = args.includes("--yes") || args.includes("-y");
+				const asked = args.filter((arg) => arg !== "--yes" && arg !== "-y").join(" ");
+				for (const line of await machinesOf(focus.conversationId ?? MAIN_CHAT, asked === "" ? undefined : { machine: asked, yes }, `/machine ${asked} --yes`)) printer.line(line);
 			} else if (command === "/chat")
 				await focus.switching(async () => {
 					if (!argument.trim()) throw new Error("usage: /chat <id|main|new|temp|agent name>");
@@ -385,19 +457,80 @@ async function main(): Promise<void> {
 			// A relayed provider whose pi sign-in there is broken relays nothing until it is signed in again.
 			const broken = Object.entries((runner.signIns ?? {}) as Record<string, { state: string; reason?: string }>).filter(([, signIn]) => signIn.state !== "ok");
 			const signIns = broken.map(([provider, signIn]) => `  ${provider} ${signIn.state}${signIn.reason ? ` (${signIn.reason})` : ""}`).join("");
-			console.log(`${runner.runnerId}  ${runner.hostname}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models${signIns}`);
+			// A server that lists paired machines also names them and says which is primary; an older one lists only connected ones.
+			const name = runner.name && runner.name !== runner.runnerId ? ` (${runner.name})` : "";
+			const state = runner.state ? `  ${runner.state}${runner.primary ? ", primary" : ""}${runner.restricted ? ", restricted" : ""}` : "";
+			const host = runner.hostname ? `  ${runner.hostname}` : "";
+			console.log(`${runner.runnerId}${name}${state}${host}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models${signIns}`);
 		}
 		if (runners.length === 0) console.log("no runners connected");
 		return;
 	}
+	if (command === "machines") {
+		const parsed = parseMachines(args);
+		if (parsed.kind === "primary") {
+			const rows = await api<MachineRow[]>("/runners");
+			const named = findMachine(rows, parsed.machine);
+			if (named === undefined || named.runnerId === "cloud") throw new Error(`no machine "${parsed.machine}" of yours (${rows.filter((row) => row.runnerId !== "cloud").map((row) => machineName(row)).join(", ") || "none paired"})`);
+			await asked("/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: named.runnerId, primary: true }) });
+			console.log(`${machineName(named)} is the primary machine now: new chats use it`);
+			return;
+		}
+		const { target } = await targetFor(chat);
+		if (typeof target === "object" && "new" in target) throw new Error(`${MACHINES_USAGE}\n(a new chat has no machine yet: name one that exists)`);
+		const id = target === "main" ? MAIN_CHAT : target.id;
+		const again = `pt${chat === undefined ? "" : ` --chat ${JSON.stringify(chat)}`} machines move ${parsed.kind === "move" ? parsed.machine : ""} --yes`;
+		for (const line of await machinesOf(id, parsed.kind === "move" ? { machine: parsed.machine, yes: parsed.yes } : undefined, again)) console.log(line);
+		return;
+	}
+	if (command === "pair") {
+		const parsed = parsePair(args);
+		// JSON, as the approval routes take nothing else (src/runner/pairing.ts crossSiteRefusal).
+		const post = <T>(path: string, body: unknown) => asked<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+		const ask = (question: string) => {
+			const rl = createInterface({ input: process.stdin, output: process.stdout });
+			return new Promise<string>((resolve) => rl.question(question, resolve)).finally(() => rl.close());
+		};
+		await pairCode(parsed, { post, get: (path) => asked(path, {}), say: (line) => console.log(line), ...(process.stdin.isTTY && { ask }) });
+		return;
+	}
 	if (command === "runner-token") {
-		const runnerId = args[0] ?? "mac";
-		const { token } = await api<{ token: string }>("/runner-tokens", { method: "POST", body: JSON.stringify({ runnerId }) });
+		const flags = new Set(args.filter((arg) => arg.startsWith("--")));
+		const unknown = [...flags].filter((flag) => flag !== "--replace" && flag !== "--restricted");
+		if (unknown.length > 0) throw new Error(`unknown option ${unknown.join(", ")} (usage: pt runner-token <id> [--replace] [--restricted])`);
+		const runnerId = args.find((arg) => !arg.startsWith("--")) ?? "mac";
+		// The cloud machine's credential is minted by the agent each time it starts; a minted one would impersonate it.
+		if (runnerId === "cloud") throw new Error(`"cloud" is the cloud machine's own id; pick another name for this machine`);
+		const body = { runnerId, ...(flags.has("--replace") && { replace: true }), ...(flags.has("--restricted") && { preset: "restricted" }) };
+		const { token, caps } = await api<{ token: string; caps?: Record<string, boolean> }>("/runner-tokens", { method: "POST", body: JSON.stringify(body) }).catch((error: Error) => {
+			if (/: 409 /.test(error.message) && !flags.has("--replace")) {
+				throw new Error(`${error.message}\n"${runnerId}" is connected; pass --replace to re-pair it (the machine holding the old credential is disconnected)`);
+			}
+			throw error;
+		});
+		const restricted = caps !== undefined && !Object.values(caps).some(Boolean);
+		// A server older than presets ignores `preset` and mints a credential with every power; trust only the caps it reports.
+		if (flags.has("--restricted") && !restricted) {
+			throw new Error(`the server did not mint a restricted credential for "${runnerId}" (it may predate restricted machines); nothing was saved. Revoke it with: pt revoke-runner ${runnerId}`);
+		}
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 		const path = join(stateDir, "runner-token");
 		writeFileSync(path, `${token}\n`, { mode: 0o600 });
 		chmodSync(path, 0o600);
-		console.log(`minted a credential for runner "${runnerId}" and saved it to ${path}`);
+		// A machine paired through the web names itself in runner.json, which the runner reads before its default: the
+		// new credential's id goes there too, or the runner would present it as the machine it was.
+		const pairedPath = join(stateDir, "runner.json");
+		if (existsSync(pairedPath)) {
+			const before = (() => {
+				try {
+					return JSON.parse(readFileSync(pairedPath, "utf8")) as Record<string, unknown>;
+				} catch {
+					return {};
+				}
+			})();
+			writeFileSync(pairedPath, `${JSON.stringify({ ...before, id: runnerId, ...(before.id !== runnerId && { name: undefined }) }, null, 2)}\n`, { mode: 0o600 });
+		}
+		console.log(`minted a ${restricted ? "restricted " : ""}credential for runner "${runnerId}" and saved it to ${path}`);
 		console.log("restart the runner to use it: launchctl kickstart -k gui/$(id -u)/com.pi-term.runner");
 		return;
 	}
@@ -406,7 +539,7 @@ async function main(): Promise<void> {
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}
-	throw new Error(`unknown command "${command}" (attach, send, status, runner-token, revoke-runner)`);
+	throw new Error(`unknown command "${command}" (attach, send, status, machines, pair, runner-token, revoke-runner)`);
 }
 
 main().catch((error) => {

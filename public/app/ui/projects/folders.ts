@@ -46,6 +46,8 @@ export type FilesStore = {
 	/** Non-fatal refresh error while previously loaded data stays on screen. */
 	refreshError?: string;
 	machine?: string;
+	/** The runner id of the machine the folders were listed on (GET /browse says it): later reads ask that one, by `?runner=`. */
+	runnerId?: string;
 	/** Machine whose initial root auto-expansion has already run (so manually collapsing all roots sticks). */
 	initializedForMachine?: string;
 	roots: readonly BrowseRoot[];
@@ -94,8 +96,18 @@ const latestDirSeq = new Map<string, number>();
 /** Directories already dispatched in the current generation, preventing duplicate fetches during refresh. */
 const dispatchedInGen = new Map<string, number>();
 
+/** A file of the Files panel's machine as GET /file serves it: from the machine its folders were listed on. */
+export function machineFileUrl(path: string, runnerId = files.getState().runnerId): string {
+	return `/file?${runnerId ? `runner=${encodeURIComponent(runnerId)}&` : ""}path=${encodeURIComponent(path)}`;
+}
+
+/**
+ * GET /browse. A folder or file read after the roots asks the machine they were listed on (`?runner=`), so another
+ * machine waking meanwhile can't answer with its own file at the same path; the roots ask whichever machine serves now.
+ */
 async function browseApi<T>(params: Record<string, string>): Promise<T> {
-	const query = new URLSearchParams(params).toString();
+	const runnerId = files.getState().runnerId;
+	const query = new URLSearchParams(params.path !== undefined && runnerId ? { ...params, runner: runnerId } : params).toString();
 	const response = await fetch(`/browse${query ? `?${query}` : ""}`, { headers: authHeaders() });
 	const result = (await response.json().catch(() => ({}))) as { error?: string };
 	if (!response.ok) throw new Error(result.error ?? `${response.status}`);
@@ -245,6 +257,7 @@ export async function loadTree(): Promise<void> {
 		const result = await browseApi<BrowseRoots>({});
 		if (gen !== generation) return;
 		const nextMachine = result.machine || undefined;
+		const runnerId = result.runnerId || undefined;
 		const roots = result.roots.map((r) => ({
 			...r,
 			path: trimSlash(r.path),
@@ -252,7 +265,7 @@ export async function loadTree(): Promise<void> {
 		}));
 
 		const prevState = files.getState();
-		const machineChanged = prevState.machine !== undefined && nextMachine !== prevState.machine;
+		const machineChanged = (prevState.machine !== undefined && nextMachine !== prevState.machine) || (prevState.runnerId !== undefined && runnerId !== prevState.runnerId);
 
 		if (!roots.length) {
 			fileSeq += 1;
@@ -262,6 +275,7 @@ export async function loadTree(): Promise<void> {
 				error: undefined,
 				refreshError: undefined,
 				machine: nextMachine,
+				runnerId,
 				initializedForMachine: undefined,
 				roots: [],
 				listed: false,
@@ -301,6 +315,7 @@ export async function loadTree(): Promise<void> {
 			error: undefined,
 			refreshError: undefined,
 			machine: nextMachine,
+			runnerId,
 			initializedForMachine: nextMachine ?? "__local__",
 			roots,
 			listed: true,
@@ -341,6 +356,7 @@ export async function loadTree(): Promise<void> {
 			error: msg,
 			refreshError: undefined,
 			machine: undefined,
+			runnerId: undefined,
 			initializedForMachine: undefined,
 			roots: [],
 			listed: false,

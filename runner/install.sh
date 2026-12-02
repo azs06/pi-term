@@ -2,6 +2,12 @@
 # Installs the pi-term runner as a launchd agent: starts at login, restarts if it crashes.
 # Re-run after moving the repo or switching Node versions (the plist pins both paths).
 #
+#   --pair          pair this machine through the web first (runner/pair.ts): prints a code to approve in PiTerm's
+#                   Settings → Add machine (or with `pt pair <code>`), saves its credential and runner.json, then installs
+#
+# The runner id is PI_TERM_RUNNER, else the one runner.json names (a machine paired with --pair), else "mac" (a Mac
+# paired with `pt runner-token` before runner.json existed).
+#
 # Optional: a headless browser for the agent's screenshot tool (Google's chrome-headless-shell, about 105 MB), kept in
 # ~/.local/share/pi-term/browser. The first run asks; the answer is kept in ~/.config/pi-term/screenshot-browser and
 # not asked again. With "yes", every re-run installs the build pinned below if it isn't there and working, and removes
@@ -13,11 +19,13 @@
 set -euo pipefail
 
 BROWSER_CHOICE=""
+PAIR=""
 for arg in "$@"; do
 	case "$arg" in
 		--browser) BROWSER_CHOICE=yes ;;
 		--no-browser) BROWSER_CHOICE=no ;;
-		*) echo "unknown option: $arg (options: --browser, --no-browser)" >&2; exit 2 ;;
+		--pair) PAIR=yes ;;
+		*) echo "unknown option: $arg (options: --pair, --browser, --no-browser)" >&2; exit 2 ;;
 	esac
 done
 if [ -z "$BROWSER_CHOICE" ]; then
@@ -35,9 +43,29 @@ NODE="$(command -v node)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/pi-term-runner.log"
 
-[ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (mint one with: npm run pt -- runner-token mac)" >&2; exit 1; }
 "$NODE" -e 'const [major] = process.versions.node.split(".").map(Number); process.exit(major >= 24 ? 0 : 1)' \
 	|| { echo "node >= 24 required (found $("$NODE" --version))" >&2; exit 1; }
+# Pairing waits for the user to approve the code; it refuses a folder that holds a credential already.
+if [ -n "$PAIR" ]; then
+	PI_TERM_HOME="$HOME/.config/pi-term" "$NODE" "$REPO/runner/main.ts" --pair || exit 1
+fi
+[ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (pair this machine with: $0 --pair, or mint one with: npm run pt -- runner-token mac)" >&2; exit 1; }
+# What runner.json says (empty when there is none): the plist names the same machine and Worker the runner would. One
+# that is there but unreadable stops the install, as it stops the runner (runner/pair.ts): never a plist that says mac.
+if [ -e "$HOME/.config/pi-term/runner.json" ]; then
+	"$NODE" -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(v !== null && typeof v === "object" && typeof v.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(v.id) ? 0 : 1)' "$HOME/.config/pi-term/runner.json" 2>/dev/null \
+		|| { echo "$HOME/.config/pi-term/runner.json names no runner id: fix or remove it (and runner-token), then pair again with: $0 --pair" >&2; exit 1; }
+fi
+paired() {
+	"$NODE" -e 'try { const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (typeof v === "string") process.stdout.write(v); } catch {}' "$HOME/.config/pi-term/runner.json" "$1"
+}
+RUNNER="${PI_TERM_RUNNER:-$(paired id)}"
+RUNNER="${RUNNER:-mac}"
+URL="${PI_TERM_URL:-$(paired url)}"
+URL="${URL:-https://pi.soikat.dev}"
+# Both go into the plist as they are.
+[[ "$RUNNER" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "runner id \"$RUNNER\": use lowercase letters, digits and '-'" >&2; exit 1; }
+[[ "$URL" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~/-]*)?$ ]] || { echo "PI_TERM_URL \"$URL\" is not a plain http(s) address" >&2; exit 1; }
 
 mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
 ACCESS="$HOME/.config/pi-term/access.jsonc"
@@ -256,8 +284,8 @@ cat > "$PLIST" <<PLIST
 		<!-- launchd starts with a bare PATH; tool commands need the user's (git, brew, node, ...). -->
 		<key>PATH</key><string>$PATH</string>
 		<key>HOME</key><string>$HOME</string>
-		<key>PI_TERM_URL</key><string>${PI_TERM_URL:-https://pi.soikat.dev}</string>
-		<key>PI_TERM_RUNNER</key><string>${PI_TERM_RUNNER:-mac}</string>
+		<key>PI_TERM_URL</key><string>$URL</string>
+		<key>PI_TERM_RUNNER</key><string>$RUNNER</string>
 	</dict>
 	<key>RunAtLoad</key><true/>
 	<!-- Restart after crashes, but not after a clean exit (another runner already holds the lock). -->

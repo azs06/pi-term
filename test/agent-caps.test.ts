@@ -419,7 +419,7 @@ describe("when the Mac sleeps", () => {
 		expect((await ask(stub, conversationId, "hi")).status).toBe("done");
 		// The Mac seemed up when the work came in, and is gone by the request.
 		await inside(stub, (instance) => {
-			instance.macServes = () => true;
+			instance.relayServes = () => true;
 		});
 		expect(await deliver(stub, id, 1)).toBe("submitted");
 		await settle(stub);
@@ -631,7 +631,7 @@ describe("review fixes", () => {
 		const { id } = await make(stub, { model: CODEX, whenMacSleeps: "wait" });
 		expect(await deliver(stub, id, 1)).toBe("held");
 		const instance = await inside(stub, (inner) => inner);
-		instance.macServes = () => true;
+		instance.relayServes = () => true;
 		const restore = wrapHarness(instance, (conversation) =>
 			conversation === undefined
 				? undefined
@@ -643,14 +643,14 @@ describe("review fixes", () => {
 						},
 					}),
 		);
-		await inside(stub, (inner) => inner.agentCaps.macConnected());
+		await inside(stub, (inner) => inner.agentCaps.machineConnected());
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get<any>("agent-held:background-report:test-1"))).toMatchObject({ content: "[report 1]" });
 		restore();
 		claude.setResponses([]);
 		// Tried again once its retryAt is due.
 		const due = await inside(stub, (inner) => inner.agentCaps.nextDue());
 		instance.agentCaps.deps.now = () => due;
-		await inside(stub, (inner) => inner.agentCaps.macConnected());
+		await inside(stub, (inner) => inner.agentCaps.machineConnected());
 		await settle(stub);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get("agent-held:background-report:test-1"))).toBeUndefined();
 		expect((await record(stub, id)).today.runs).toBe(1);
@@ -710,7 +710,7 @@ describe("review fixes", () => {
 				providerId: "openai-codex",
 				name: "ChatGPT",
 				models: [model],
-				link: () => ({ model: async () => ({ ok: false, error: { message: "runner disconnected" } }) }) as any,
+				hops: () => [{ runnerId: "mac", link: { check: async () => true, model: async () => ({ ok: false, error: { message: "runner disconnected" } }) } as any }],
 				waits: () => waits,
 			});
 		const errorOf = async (waits: boolean) => {
@@ -1010,7 +1010,7 @@ describe("review fixes", () => {
 		const { id } = await make(stub, { model: CODEX, whenMacSleeps: "wait" });
 		expect(await deliver(stub, id, 1)).toBe("held");
 		const instance = await inside(stub, (inner) => inner);
-		instance.macServes = () => true;
+		instance.relayServes = () => true;
 		let submits = 0;
 		const restore = wrapHarness(instance, (conversation) =>
 			conversation === undefined
@@ -1027,12 +1027,12 @@ describe("review fixes", () => {
 						},
 					}),
 		);
-		await inside(stub, (inner) => inner.agentCaps.macConnected());
+		await inside(stub, (inner) => inner.agentCaps.machineConnected());
 		expect(submits).toBe(1);
 		const [[, reserved]] = await reservations(stub, id);
 		expect(reserved.retryAt).toBeGreaterThan(Date.now());
 		for (let i = 0; i < 2; i++) {
-			await inside(stub, (inner) => inner.agentCaps.macConnected());
+			await inside(stub, (inner) => inner.agentCaps.machineConnected());
 			await inside(stub, (inner) => inner.agentCaps.sweep());
 		}
 		expect(submits).toBe(1);
@@ -1102,8 +1102,8 @@ describe("review fixes", () => {
 			state.storage.kv.put("agent-held:background-report:test-1", { ...held, heldAt: held.heldAt - 7 * 60 * 60_000 });
 		});
 		const instance = await inside(stub, (inner) => inner);
-		instance.macServes = () => true;
-		await inside(stub, (inner) => inner.agentCaps.macConnected());
+		instance.relayServes = () => true;
+		await inside(stub, (inner) => inner.agentCaps.machineConnected());
 		await settle(stub);
 		expect(await notices(stub, conversationId)).toEqual(["Skipped: Reddit scout waited 6 h for the Mac, which stayed asleep, so report 1 didn't start a run."]);
 		expect((await record(stub, id)).today.runs).toBe(0);

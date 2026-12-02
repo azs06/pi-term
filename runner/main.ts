@@ -2,15 +2,18 @@
 /**
  * pi-term runner: keeps an outbound WebSocket to the AgentDO and executes its tool calls on this machine.
  *
- *   PI_TERM_URL     Worker URL (default https://pi.soikat.dev)
- *   PI_TERM_RUNNER  runner id (default "mac")
- *   PI_TERM_AGENT   agent name (default "root")
+ *   node runner/main.ts           run (as launchd does); `--pair` pairs this machine first (runner/pair.ts)
+ *
+ *   PI_TERM_URL     Worker URL (default: runner.json's, else https://pi.soikat.dev)
+ *   PI_TERM_RUNNER  runner id (default: runner.json's, else "mac" for a credential paired before runner.json existed)
+ *   PI_TERM_AGENT   agent name (default: runner.json's, else "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai,openai-codex,zai"; "" for none)
  *   PI_TERM_HOSTNAME  the name the agent sees for this machine (default: the hostname)
  *   PI_TERM_NOTES   the workspace folder kept in sync with the other machines (default ~/workspace)
- *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token`, `access.jsonc` (the folders the
- *                   agent may use; everything else is denied), and the single-instance lock
- *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (mint one with `pt runner-token`)
+ *   PI_TERM_HOME    state directory (default ~/.config/pi-term): holds `runner-token`, `runner.json` (this machine's id
+ *                   and name, once paired through the web), `access.jsonc` (the folders the agent may use; everything
+ *                   else is denied), and the single-instance lock
+ *   credential      PI_TERM_RUNNER_TOKEN, or <PI_TERM_HOME>/runner-token (from `--pair`, or `pt runner-token`)
  */
 import { execFileSync } from "node:child_process";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
@@ -18,7 +21,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
+import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
@@ -28,7 +31,9 @@ import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RelayWatch } from "./relay.ts";
-import { RunnerServer, relayStatus, setShellEnv } from "./server.ts";
+import { DEFAULT_URL, identity, pair } from "./pair.ts";
+import { claudeCodeStatus } from "./claude-code.ts";
+import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
 
 const VERSION = "0.1.0";
 const HEARTBEAT_MS = 25_000;
@@ -41,12 +46,35 @@ const BACKOFF_MAX_MS = 30_000;
 /** Another live process holds this runner id (close code 4000): wait long, or the two would evict each other forever. */
 const REPLACED_RETRY_MS = 5 * 60_000;
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
-const runnerId = process.env.PI_TERM_RUNNER ?? "mac";
-const agent = process.env.PI_TERM_AGENT ?? "root";
-const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
-const token = (process.env.PI_TERM_RUNNER_TOKEN ?? readFileSync(join(stateDir, "runner-token"), "utf8")).trim();
+// Pairing mode: get a credential through the web, then exit (install.sh --pair goes on to install the service).
+if (process.argv.includes("--pair")) {
+	try {
+		await pair({
+			url: (process.env.PI_TERM_URL ?? DEFAULT_URL).replace(/\/$/, ""),
+			agent: process.env.PI_TERM_AGENT ?? "root",
+			stateDir,
+			host: process.env.PI_TERM_HOSTNAME ?? hostname(),
+			os: osFamily(),
+			headers: accessHeaders(),
+		});
+		console.log("start the runner with `node runner/main.ts`, or install it as a service with `./runner/install.sh`");
+		process.exit(0);
+	} catch (error) {
+		console.error(`pairing failed: ${error instanceof Error ? error.message : String(error)}`);
+		process.exit(1);
+	}
+}
+const self = identity(process.env, stateDir);
+if ("unpaired" in self) {
+	console.error(self.unpaired);
+	process.exit(1);
+}
+if (self.warning) console.warn(self.warning);
+const { url: baseUrl, runnerId, agent, token } = self;
+/** The name the user gave this machine when pairing it, for the log. */
+const pairedName = self.name;
+const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 
 /** The Access service token, if setup-access saved one: lets the runner through Access even without a /runner bypass. */
 function accessHeaders(): Record<string, string> {
@@ -72,7 +100,9 @@ const media = new MediaSync(
 	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
 	(path, mode) => access.check(path, mode),
 );
-const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped);
+/** This machine's name, as the app shows it and as workspace conflict copies name it. */
+const machineName = process.env.PI_TERM_HOSTNAME ?? hostname();
+const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (frame) => sendCurrent(frame), log, media, helped, undefined, machineName);
 /**
  * PI_TERM_NOTES_SYNC=off: the workspace is a plain folder, never synced, whatever the agent sends. For a runner whose
  * workspace must stay its own (the evals' throwaway machines, evals/): a sync would wait for credentials, or push
@@ -85,12 +115,18 @@ const skills = new SkillsWatch(notesDir, access, log);
 const authPath = join(process.env.PI_CODING_AGENT_DIR ? expandHome(process.env.PI_CODING_AGENT_DIR) : join(homedir(), ".pi/agent"), "auth.json");
 const relay = new RelayWatch(
 	authPath,
-	(say) =>
-		relayStatus(relayProviders, say).catch((error) => {
-			// pi's runtime didn't load: that says nothing of the logins, so each keeps what was last known of it.
-			say(`could not list relay models: ${String(error)}`);
-			return { models: [], signIns: {}, unsure: Object.fromEntries(relayProviders.map((provider) => [provider, "pi's model runtime didn't load"])) };
-		}),
+	async (say) => {
+		const [status, claudeCode] = await Promise.all([
+			relayStatus(relayProviders, say).catch((error): RelayStatus => {
+				// pi's runtime didn't load: that says nothing of the logins, so each keeps what was last known of it.
+				say(`could not list relay models: ${String(error)}`);
+				return { models: [], signIns: {}, unsure: Object.fromEntries(relayProviders.map((provider) => [provider, "pi's model runtime didn't load"])) };
+			}),
+			// Whether claude_code can run here (the Worker chooses a machine for it by this); undefined keeps the last.
+			claudeCodeStatus(undefined, access.policy().shellEnv).catch(() => undefined),
+		]);
+		return { ...status, ...(claudeCode !== undefined && { claudeCode }) };
+	},
 	log,
 );
 
@@ -106,6 +142,25 @@ function gitIdentity(): GitIdentity | undefined {
 	}
 }
 const git = gitIdentity();
+
+/** The OS family, so the agent knows what commands work here; WSL is Linux to node, but not to the user. */
+function osFamily(): RunnerOs {
+	if (platform() === "darwin") return "darwin";
+	if (platform() !== "linux") return "other";
+	if (process.env.WSL_DISTRO_NAME) return "wsl";
+	try {
+		return /microsoft|wsl/i.test(readFileSync("/proc/sys/kernel/osrelease", "utf8")) ? "wsl" : "linux";
+	} catch {
+		return "linux";
+	}
+}
+const os = osFamily();
+
+/** What confines shell commands, as access.ts runs them: Seatbelt on macOS, the container in the cloud, else nothing. */
+function sandbox(): RunnerSandbox {
+	if (platform() === "darwin") return "seatbelt";
+	return access.policy().shell === "container" ? "container" : "none";
+}
 
 /** The first read-write folder (else the first folder, else home), so tools start somewhere they may work. */
 function defaultCwd(summary: AccessSummary): string {
@@ -203,17 +258,21 @@ function connect(): void {
 		if (ended || socket.readyState !== WebSocket.OPEN) return; // closed while listing; a retry is already scheduled
 		const hello = (summary: AccessSummary): RunnerHello => {
 			// The latest relay check, which a hello sent again (an access change) carries too.
-			const { models, signIns } = relay.current;
+			const { models, signIns, accounts, claudeCode } = relay.current;
 			relay.helloSent(relay.current);
 			return {
 				type: "hello",
 				runnerId,
-				hostname: process.env.PI_TERM_HOSTNAME ?? hostname(),
+				hostname: machineName,
 				platform: platform(),
+				os,
+				sandbox: sandbox(),
 				home: homedir(),
 				version: VERSION,
 				models,
 				signIns,
+				...(accounts !== undefined && { relayAccounts: accounts }),
+				...(claudeCode !== undefined && { claudeCode }),
 				access: summary,
 				defaultCwd: defaultCwd(summary),
 				workspace: notesDir,
@@ -232,7 +291,7 @@ function connect(): void {
 			logAccess(summary);
 			send(hello(summary));
 		};
-		log(`connected to ${baseUrl} as "${runnerId}" (relaying ${listed.models.length} models)`);
+		log(`connected to ${baseUrl} as ${pairedName ? `${pairedName} ("${runnerId}")` : `"${runnerId}"`} (relaying ${listed.models.length} models)`);
 		heartbeat = setInterval(() => {
 			if (Date.now() - lastPong > DEAD_AFTER_MS) {
 				abandon("heartbeat lost");
@@ -262,7 +321,7 @@ function connect(): void {
 	socket.addEventListener("close", (event) => {
 		if (ended) return; // an abandoned socket closing late: its replacement is already on the way
 		if (event.code === 4003) {
-			log("this runner's credential was revoked; mint a new one with `pt runner-token` and restart");
+			log("this runner's credential was revoked; pair it again (`node runner/main.ts --pair`) or mint a new one with `pt runner-token`, and restart");
 			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal
 		}
 		const replaced = event.code === 4000;

@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { type Decision, decideMachine, declined, effectivePref, fallbackTiming, homeMachine, type MachinePref, type RoutingInput } from "../../src/runner/routing.ts";
+
+const now = 1_000_000_000_000;
+const HOUR = 3_600_000;
+
+/** Two of the user's machines and the cloud machine: the Mac (primary) asleep unless said, the work laptop awake. */
+function input(extra: Partial<RoutingInput> = {}, online: Record<string, boolean> = {}): RoutingInput {
+	const awake = { mac: false, work: true, office: false, ...online };
+	return {
+		machines: [
+			{ id: "mac", personal: true, online: awake.mac },
+			{ id: "work", personal: true, online: awake.work },
+			{ id: "office", personal: false, online: awake.office },
+		],
+		primary: "mac",
+		cloud: "available",
+		keepsCloud: true,
+		project: false,
+		attended: true,
+		now,
+		cloudIdleMs: 24 * HOUR,
+		...extra,
+	};
+}
+
+const pick = (decision: Decision) => ({ machine: decision.machine, why: decision.why, ...(decision.ask && { ask: decision.ask.from }) });
+
+describe("decideMachine", () => {
+	it("uses the chat's own machine while it is awake: the primary, or the one it is pinned to", () => {
+		expect(pick(decideMachine(input({}, { mac: true })))).toEqual({ machine: "mac", why: "home" });
+		expect(pick(decideMachine(input({ pref: { kind: "pin", machine: "work", at: now } }, { mac: true })))).toEqual({ machine: "work", why: "home" });
+	});
+
+	it("offers another awake Personal machine on a card while the chat's own sleeps, never a Restricted one", () => {
+		expect(pick(decideMachine(input()))).toEqual({ machine: "work", why: "fallback", ask: "mac" });
+		// Only the Restricted office machine is awake: no card, the cloud machine.
+		expect(pick(decideMachine(input({}, { work: false, office: true })))).toEqual({ machine: "cloud", why: "asleep" });
+		// A pin's fallback card remembers the pin, to come back to.
+		expect(decideMachine(input({ pref: { kind: "pin", machine: "mac", at: now } })).ask).toEqual({ from: "mac", pinned: true });
+	});
+
+	it("never asks without someone there to answer: a job, a scheduled check or a helper goes to the cloud machine", () => {
+		expect(pick(decideMachine(input({ attended: false })))).toEqual({ machine: "cloud", why: "asleep" });
+		expect(pick(decideMachine(input({ job: {} })))).toEqual({ machine: "cloud", why: "asleep" });
+		// A job naming its machine waits for it, asleep or not.
+		expect(pick(decideMachine(input({ job: { only: "mac" } })))).toEqual({ machine: "mac", why: "job" });
+		// With no cloud machine, the primary (its calls fail offline).
+		expect(pick(decideMachine(input({ job: {}, cloud: "none" })))).toEqual({ machine: "mac", why: "offline" });
+	});
+
+	it("answers a pending card with the card's machine, so a call approved meanwhile is asked where the run will go", () => {
+		const pending: MachinePref = { kind: "pending", machine: "work", from: "mac", card: "machine-fallback:1:5", at: now - 30_000 };
+		expect(pick(decideMachine(input({ pref: pending })))).toEqual({ machine: "work", why: "fallback", ask: "mac" });
+		// Unattended (machineOf's view for a run under way has no card): the cloud machine, as the unanswered card ends.
+		expect(pick(decideMachine(input({ pref: pending, attended: false })))).toEqual({ machine: "cloud", why: "asleep" });
+		// Long past its two minutes (a restart that never came back to it), it counts no more.
+		expect(effectivePref({ pref: { ...pending, at: now - fallbackTiming.pendingMs - 1 }, now, cloudIdleMs: 24 * HOUR, keepsCloud: true })).toBeUndefined();
+		// The chat's own machine wakes while the card waits: the card's offer still stands, since approving it sends the run
+		// there.
+		expect(pick(decideMachine(input({ pref: pending }, { mac: true })))).toEqual({ machine: "work", why: "fallback", ask: "mac" });
+		// The card's machine went to sleep while it waits: as with no card, its own machine once awake.
+		expect(pick(decideMachine(input({ pref: pending }, { mac: true, work: false })))).toEqual({ machine: "mac", why: "home" });
+	});
+
+	it("keeps an approved fallback where it went, even once the chat's own machine wakes, until it expires", () => {
+		const fallback: MachinePref = { kind: "fallback", machine: "work", from: "mac", since: now - HOUR, usedAt: now - HOUR };
+		expect(pick(decideMachine(input({ pref: fallback }, { mac: true })))).toEqual({ machine: "work", why: "fallback" });
+		// A day unused, or three days since: back to the Mac.
+		expect(pick(decideMachine(input({ pref: { ...fallback, usedAt: now - 25 * HOUR } }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
+		expect(pick(decideMachine(input({ pref: { ...fallback, since: now - 73 * HOUR, usedAt: now - HOUR } }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
+		// Its machine asleep too: the chat's own machine if awake.
+		expect(pick(decideMachine(input({ pref: fallback }, { mac: true, work: false })))).toEqual({ machine: "mac", why: "home" });
+	});
+
+	it("keeps a chat whose work is on the cloud machine there, even while it can't start; a move there never expires", () => {
+		const cloudFallback: MachinePref = { kind: "fallback", machine: "cloud", from: "mac", since: now - 96 * HOUR, usedAt: now - HOUR };
+		// No cap since it went there (the owner's decision): four days on, used an hour ago, it stays.
+		expect(pick(decideMachine(input({ pref: cloudFallback }, { mac: true })))).toEqual({ machine: "cloud", why: "kept" });
+		expect(pick(decideMachine(input({ pref: cloudFallback, cloud: "unavailable" }, { mac: true })))).toEqual({ machine: "cloud", why: "kept" });
+		expect(pick(decideMachine(input({ pref: { ...cloudFallback, usedAt: now - 25 * HOUR } }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
+		// Without ~/cloud kept, nothing holds it there.
+		expect(pick(decideMachine(input({ pref: cloudFallback, keepsCloud: false }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
+		const moved: MachinePref = { kind: "pin", machine: "cloud", at: now - 400 * HOUR };
+		expect(pick(decideMachine(input({ pref: moved }, { mac: true })))).toEqual({ machine: "cloud", why: "kept" });
+		expect(homeMachine(input({ pref: moved }))).toBe("cloud");
+	});
+
+	it("puts an open project on the cloud machine over any pin, but not while it can't start", () => {
+		expect(pick(decideMachine(input({ project: true, pref: { kind: "pin", machine: "work", at: now } }, { mac: true })))).toEqual({ machine: "cloud", why: "project" });
+		expect(pick(decideMachine(input({ project: true, cloud: "unavailable" }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
+	});
+
+	it("sends a helper where the chat it works for runs now, while that machine is there", () => {
+		expect(pick(decideMachine(input({ attended: false, parent: "work" }, { mac: true })))).toEqual({ machine: "work", why: "parent" });
+		expect(pick(decideMachine(input({ attended: false, parent: "cloud" }, { mac: true })))).toEqual({ machine: "cloud", why: "parent" });
+		// Its chat's machine went away: as its chat would choose, with no card.
+		expect(pick(decideMachine(input({ attended: false, parent: "work" }, { mac: true, work: false })))).toEqual({ machine: "mac", why: "home" });
+	});
+
+	it("falls back to the primary for a pin on a machine no longer paired, and to the Mac's id with none paired", () => {
+		expect(homeMachine(input({ pref: { kind: "pin", machine: "gone", at: now } }))).toBe("mac");
+		expect(homeMachine({ ...input(), machines: [], primary: undefined })).toBe("mac");
+	});
+
+	it("gives back the pin a declined card fell back from, else nothing", () => {
+		expect(declined({ kind: "pending", machine: "work", from: "mac", card: "c", at: now })).toBeUndefined();
+		expect(declined({ kind: "pending", machine: "work", from: "office", pinned: true, card: "c", at: now })).toEqual({ kind: "pin", machine: "office", at: now });
+		expect(effectivePref({ pref: { kind: "fallback", machine: "work", from: "office", pinned: true, since: now - 80 * HOUR, usedAt: now }, now, cloudIdleMs: 24 * HOUR, keepsCloud: true })).toEqual({ kind: "pin", machine: "office", at: now - 80 * HOUR });
+	});
+});
