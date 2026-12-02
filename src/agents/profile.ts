@@ -1,5 +1,6 @@
-import type { Context } from "@earendil-works/chord";
-import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, GenerationTask, type Harness, hook, section, watchEvents } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, GenerationTask, type Harness, hook, section } from "@earendil-works/pi-durable";
+import { watchEvents } from "../conversations/events.ts";
 import { Type } from "typebox";
 import { answerOf, spendOf } from "../helpers/extension.ts";
 import { localDay } from "../jobs/schedule.ts";

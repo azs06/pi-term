@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
+import { type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type AgentEvent, type AgentEventStream, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";

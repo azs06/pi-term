@@ -10,7 +10,6 @@ import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type AgentChange,
 	AgentDoc,
-	type AgentEvent,
 	type Conversation,
 	type ConversationId,
 	createRegistry,
@@ -28,8 +27,8 @@ import {
 	type Submission,
 	type SubmissionId,
 	ToolTask,
-	watchEvents,
 } from "@earendil-works/pi-durable";
+import { type AgentEvent, watchEvents } from "./conversations/events.ts";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";

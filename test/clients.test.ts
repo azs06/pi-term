@@ -153,6 +153,28 @@ it("rebuilds the same transcript from live events as from a late joiner's snapsh
 	expect(fromSnapshot.runners).toEqual([{ runnerId: "mac", hostname: "test-mac", online: true, models: [] }]);
 });
 
+it("tells a client what became of each submission, a queued one too, after the run's end", async () => {
+	faux.setResponses([fauxAssistantMessage(`First answer. ${"Streaming text. ".repeat(20)}`), fauxAssistantMessage("Second answer.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-submissions"));
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "submit", text: "first", requestId: "s1" });
+	await client.next(hasEvent("message_update"));
+	client.send({ type: "submit", text: "second", requestId: "s2" });
+	await client.next((m) => m.type === "events" && m.events.some((e) => e.type === "submission" && e.record.requestId === "s2" && e.record.status === "done"));
+
+	const events = client.received.flatMap((m) => (m.type === "events" ? m.events : []));
+	const statuses = (requestId: string) => events.flatMap((e) => (e.type === "submission" && e.record.requestId === requestId ? [e.record.status] : []));
+	expect(statuses("s1").at(-1)).toBe("done");
+	expect(statuses("s2")).toEqual(["queued", "placed", "done"]);
+	// As in 1.0: a run's end comes before what it settled, and the next run starts after.
+	const order = events.flatMap((e) => (e.type === "run_end" || e.type === "run_start" || (e.type === "submission" && e.record.status !== "queued") ? [e.type === "submission" ? `${e.record.requestId}:${e.record.status}` : e.type] : []));
+	expect(order.slice(order.indexOf("run_end"))).toEqual(["run_end", "s1:done", "s2:placed", "run_start", "run_end", "s2:done"]);
+	const state = client.received.reduce((each, message) => reduce(each, message), emptyState());
+	expect(state.busy).toBe(false);
+	expect(state.inbox).toEqual([]);
+});
+
 it("answers a status request with current runner status", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("clients-status"));
 	const client = await openClient(stub);

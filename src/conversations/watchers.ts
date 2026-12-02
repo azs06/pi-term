@@ -1,7 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
-import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, LiveDoc, type ModelRef, watchEvents } from "@earendil-works/pi-durable";
+import { type Conversation, type ConversationId, type Harness, LiveDoc, type ModelRef } from "@earendil-works/pi-durable";
+import { type AgentEvent, type AgentEventStream, watchEvents } from "./events.ts";
 import { type Conversations, plainText, shortTitle } from "./conversations.ts";
 
 /**

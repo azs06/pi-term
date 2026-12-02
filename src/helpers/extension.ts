@@ -1,6 +1,7 @@
-import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, type ToolExecutionApi, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, type ToolExecutionApi, UsageDoc } from "@earendil-works/pi-durable";
+import { watchEvents } from "../conversations/events.ts";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver.ts";
 
