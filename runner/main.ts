@@ -5,7 +5,8 @@
  *   node runner/main.ts           run (as launchd does); `--pair` pairs this machine first (runner/pair.ts)
  *
  *   PI_TERM_URL     Worker URL (default: runner.json's, else https://pi.soikat.dev)
- *   PI_TERM_RUNNER  runner id (default: runner.json's, else "mac" for a credential paired before runner.json existed)
+ *   PI_TERM_RUNNER  runner id (default: runner.json's, else "mac" on macOS for a credential paired before runner.json
+ *                   existed; required elsewhere)
  *   PI_TERM_AGENT   agent name (default: runner.json's, else "root")
  *   PI_TERM_RELAY   comma-separated pi providers whose models this runner relays (default "openai,openai-codex,zai"; "" for none)
  *   PI_TERM_HOSTNAME  the name the agent sees for this machine (default: the hostname)
@@ -23,6 +24,7 @@ import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
+import { describeWsl, hostPlatform } from "./platform.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
 import { SkillsWatch } from "./skills.ts";
@@ -65,10 +67,10 @@ if (process.argv.includes("--pair")) {
 		process.exit(1);
 	}
 }
-const self = identity(process.env, stateDir);
+const self = identity(process.env, stateDir, { macDefault: platform() === "darwin" });
 if ("unpaired" in self) {
 	console.error(self.unpaired);
-	process.exit(1);
+	process.exit(78); // EX_CONFIG: restarting cannot fix it (the systemd unit's RestartPreventExitStatus)
 }
 if (self.warning) console.warn(self.warning);
 const { url: baseUrl, runnerId, agent, token } = self;
@@ -86,6 +88,9 @@ function accessHeaders(): Record<string, string> {
 	}
 }
 
+// Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
+// runner started by mistake must exit before it replaces the live one's.
+await acquireLock(join(stateDir, "runner.sock"));
 const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 
 /** Frames go to whichever connection is current. */
@@ -171,6 +176,7 @@ function defaultCwd(summary: AccessSummary): string {
 function logAccess(summary: AccessSummary): void {
 	if (summary.error) log(`access: everything denied (${summary.error})`);
 	else log(`access: ${summary.folders.map((f) => `${f.path} (${f.access})`).join(", ") || "no folders granted"}`);
+	for (const warning of access.windowsDriveWarnings()) log(`warning: ${warning}`);
 }
 
 const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}`;
@@ -336,11 +342,20 @@ function connect(): void {
 	});
 }
 
-await acquireLock(join(stateDir, "runner.sock"));
+const host = hostPlatform();
+if (host.wsl !== undefined) log(describeWsl(host.wsl));
 logAccess(access.summary);
+if (platform() !== "darwin" && access.policy().shell !== "container") {
+	const unavailable = access.sandboxUnavailable();
+	const offline = access.networkUnavailable();
+	if (unavailable !== undefined) log(`sandbox unavailable, so shell and file tools are refused: ${unavailable}`);
+	else log(offline === undefined ? "sandbox: bubblewrap, each command in its own network namespace through pasta" : `sandbox: bubblewrap; ${offline}`);
+}
 // git in the agent's shell reaches GitHub through the Worker, which holds the GitHub App's token.
 const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` }), log);
 await gitProxy.start();
+// On Linux each command has its own network namespace; the git proxy is the one host loopback port it may reach.
+access.forwardHostPorts([gitProxy.localPort]);
 setShellEnv(gitConfigEnv(gitProxy.base), (run) => gitConfigEnv(gitProxy.base, run));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
 setInterval(() => access.policy(), 30_000).unref();

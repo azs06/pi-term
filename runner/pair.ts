@@ -53,10 +53,11 @@ export function readPaired(stateDir: string): { paired?: Paired; error?: string 
 
 /**
  * Who this runner is. The environment wins, as it always has (PI_TERM_RUNNER, PI_TERM_URL, PI_TERM_AGENT,
- * PI_TERM_RUNNER_TOKEN); then runner.json; then, for a credential with no runner.json, "mac". A broken runner.json
- * stops the runner rather than fall back to "mac".
+ * PI_TERM_RUNNER_TOKEN); then runner.json; then, for a credential with no runner.json, "mac", on macOS only
+ * (`macDefault`): off macOS a credential with no name would connect as the user's Mac and evict it. A broken
+ * runner.json stops the runner rather than fall back to "mac".
  */
-export function identity(env: Env, stateDir: string): Identity {
+export function identity(env: Env, stateDir: string, { macDefault = true }: { readonly macDefault?: boolean } = {}): Identity {
 	const { paired, error } = readPaired(stateDir);
 	if (error !== undefined) return { unpaired: `${error}; fix or remove it, then ${PAIR_HINT}` };
 	const tokenPath = join(stateDir, RUNNER_TOKEN);
@@ -64,7 +65,10 @@ export function identity(env: Env, stateDir: string): Identity {
 	if (token === "") {
 		return { unpaired: paired ? `this machine was paired as "${paired.id}" but ${tokenPath} is missing; ${PAIR_HINT}` : `this machine isn't paired (no ${tokenPath}); ${PAIR_HINT}` };
 	}
-	const runnerId = env.PI_TERM_RUNNER ?? paired?.id ?? "mac";
+	const runnerId = env.PI_TERM_RUNNER ?? paired?.id ?? (macDefault ? "mac" : undefined);
+	if (runnerId === undefined) {
+		return { unpaired: `${tokenPath} has no runner.json beside it and PI_TERM_RUNNER is not set, and off macOS there is no "mac" default; set PI_TERM_RUNNER to the id its credential was minted for, or ${PAIR_HINT}` };
+	}
 	const url = (env.PI_TERM_URL ?? paired?.url ?? DEFAULT_URL).replace(/\/$/, "");
 	const agent = env.PI_TERM_AGENT ?? paired?.agent ?? "root";
 	const warning =

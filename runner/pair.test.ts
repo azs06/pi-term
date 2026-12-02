@@ -39,6 +39,14 @@ describe("which machine this runner is", () => {
 		expect(identity({ PI_TERM_RUNNER: "mac" }, dir)).toMatchObject({ runnerId: "mac", warning: expect.stringContaining('says this machine is "studio"') });
 	});
 
+	it("is mac for a bare credential on macOS only: off macOS it needs PI_TERM_RUNNER or runner.json", () => {
+		writeFileSync(join(dir, "runner-token"), "ptr_x\n");
+		expect(identity({}, dir, { macDefault: false })).toEqual({ unpaired: expect.stringContaining("PI_TERM_RUNNER is not set") });
+		expect(identity({ PI_TERM_RUNNER: "laptop" }, dir, { macDefault: false })).toMatchObject({ runnerId: "laptop", token: "ptr_x" });
+		writeFileSync(join(dir, "runner.json"), JSON.stringify({ id: "box" }));
+		expect(identity({}, dir, { macDefault: false })).toMatchObject({ runnerId: "box", token: "ptr_x" });
+	});
+
 	it("is unpaired with no credential, and never falls back to mac from a broken runner.json", () => {
 		expect(identity({}, dir)).toEqual({ unpaired: expect.stringContaining("isn't paired") });
 		expect(identity({}, dir)).toEqual({ unpaired: expect.stringContaining("--pair") });
@@ -174,7 +182,8 @@ describe("runner/main.ts", () => {
 	it("pairs with --pair and exits, then says an unpaired machine needs pairing instead of connecting as mac", async () => {
 		const worker = await fakeWorker();
 		const unpaired = await runner([], { PI_TERM_URL: worker.url });
-		expect(unpaired.code, unpaired.out).toBe(1);
+		// 78 (EX_CONFIG): the systemd unit doesn't restart it; restarting can't pair it.
+		expect(unpaired.code, unpaired.out).toBe(78);
 		expect(unpaired.out).toContain("isn't paired");
 		expect(worker.seen).toEqual([]);
 

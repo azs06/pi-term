@@ -1,6 +1,6 @@
 /**
- * Serves the runner's file methods from inside the same confinement as shell commands (the macOS sandbox, or the
- * commands' user in the cloud container), over the IPC channel the runner starts it with. The runner checks every path
+ * Serves the runner's file methods from inside the same confinement as shell commands (the macOS sandbox, bubblewrap
+ * on Linux, or the commands' user in the cloud container), over the IPC channel the runner starts it with. The runner checks every path
  * first; running the operation here makes the kernel enforce the rules too, so a symlink a command swaps in between
  * that check and the operation still cannot reach a protected file.
  */

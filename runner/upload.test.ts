@@ -6,10 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl } from "./access.ts";
+import { AccessControl, probeBubblewrap } from "./access.ts";
 import { RunnerServer } from "./server.ts";
 import { downloadFile, mediaTiming } from "./media-files.ts";
 import { MAX_RANGE_BYTES, partTiming, readRange, uploadFile } from "./upload.ts";
+
+/**
+ * File methods run in the confined file helper, and commands in the sandbox: Seatbelt on macOS; on Linux, bubblewrap,
+ * where it can make one (CI installs it). Without it, the runner refuses both rather than run them unconfined.
+ */
+const sandboxed = it.runIf(process.platform === "darwin" || (process.platform === "linux" && probeBubblewrap().ok));
 
 let dir: string;
 let server: Server;
@@ -107,7 +113,7 @@ it("gives up on a download that stops sending, however large the file", async ()
 	expect(existsSync(join(dir, "clip.mp4"))).toBe(false);
 });
 
-it("uploads through the runner only what the agent may read", async () => {
+sandboxed("uploads through the runner only what the agent may read", async () => {
 	const granted = join(dir, "granted");
 	await mkdir(join(granted, "private"), { recursive: true });
 	await writeFile(join(granted, "note.md"), "shared\n");
