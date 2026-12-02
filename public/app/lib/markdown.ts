@@ -550,7 +550,14 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 	if (!controls) return template.innerHTML;
 	for (const img of images) {
 		const src = img.getAttribute("src") ?? "";
-		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?") && !src.startsWith("/files/"));
+		// An embed the server already tagged with its machine (/file?runner=…&path=…) loads as written, and says so when
+		// that machine can't give it (asleep, removed), as a rewritten one does.
+		if (src.startsWith("/file?")) {
+			const tagged = new URLSearchParams(src.slice("/file?".length)).get("path");
+			if (tagged) (img as HTMLElement).dataset.machinePath = tagged;
+			continue;
+		}
+		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/files/"));
 		if (!local) continue;
 		let path = src;
 		try {

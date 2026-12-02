@@ -485,9 +485,10 @@ export type ApprovalDeps = {
 	readonly machine?: (conversationId: string) => Promise<string | undefined>;
 	/**
 	 * The machine an approved shell call will run on: the run's pin, chosen (and the cloud machine started) now if the run
-	 * has none yet. Asked only once the call may go, so a denied one costs nothing; its write window opens there.
+	 * has none yet. Asked only once the call may go, so a denied one costs nothing; its write window opens there. The
+	 * call's stop signal goes with it: a fallback card the choice asks is withdrawn when the run is stopped.
 	 */
-	readonly pin?: (conversationId: string) => Promise<string | undefined>;
+	readonly pin?: (conversationId: string, signal?: AbortSignal) => Promise<string | undefined>;
 	/**
 	 * An approved shell call of this run goes ahead on `runnerId` (where it was asked, and where the pin now is): its
 	 * run's tools stay there until the call ends (`released`, from `afterTool`), so it can't run on the other machine.
@@ -1088,7 +1089,7 @@ export class Approvals {
 		if (this.granted(scope, grant?.key)) {
 			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
 			// command kept running can't hold it open.
-			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId)) ?? runnerId);
+			if (grant?.key === "push") this.openPushWindow(scope, (await this.deps.pin?.(conversationId, context.abortSignal)) ?? runnerId);
 			return undefined;
 		}
 		// Too long to show whole: refused, not asked with a card cut short (MAX_DETAIL_CHARS).
@@ -1139,7 +1140,7 @@ export class Approvals {
 		if (answer === "approved") {
 			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken, or gone, since):
 			// it runs only there. The same path on the other machine holds other files, and the user approved this one.
-			const runsOn = call.name === "bash" ? ((await this.deps.pin?.(conversationId)) ?? runnerId) : runnerId;
+			const runsOn = call.name === "bash" ? ((await this.deps.pin?.(conversationId, context.abortSignal)) ?? runnerId) : runnerId;
 			if (call.name === "bash" && runnerId !== undefined && runsOn !== undefined && runsOn !== runnerId) {
 				const name = (id: string) => this.deps.machineName?.(id) ?? id;
 				return {

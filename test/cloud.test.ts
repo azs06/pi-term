@@ -1723,6 +1723,25 @@ it("an approved move carries the cloud machine's work into the synced workspace 
 	expect(cloud.answers).toHaveLength(2);
 });
 
+it("use_machine's move off the cloud machine moves the run too once the hand-off is done, so nothing it does after stays behind", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-use-machine"));
+	const { cloud, mac } = await onCloudMacAwake(
+		stub,
+		handoffMachine((dest) => `${BUSY.split("\n")[0]}\nsaved\t/Users/test/cloud/app\tcloud-app-1\nfiles\t0\t0\nwrote\tREADME.md\nwrote\tcloud-app-1/repo.bundle\nhandoff\t${dest}\n`),
+	);
+	const results = script([bash("before"), { name: "use_machine", args: { machine: "primary" } }, bash("after")]);
+	const run = submit(stub, "I'm at my Mac now: use it");
+	await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
+	expect((await wait(stub, await run)).status).toBe("done");
+	expect(cloud.calls.map((call) => call.args[0])).toContain("before");
+	expect(text(results[1])).toContain("Moved: from your next tool call this chat's tools use the user's computer; work found only on the cloud machine was carried to ~/workspace/pi-term/handoff/");
+	expect(mac.calls.map((call) => call.args[0])).toEqual(["after"]);
+	expect(cloud.calls.map((call) => call.args[0])).not.toContain("after");
+	expect(text(results[2])).toContain("This chat's tools now run on the user's computer, not the cloud machine: the user approved moving it off the cloud machine");
+	expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+});
+
 it("a hand-off that fails keeps the chat on the cloud machine; force asks the user again, naming what stays behind, and moves without it", async () => {
 	withNotes = true;
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-fails"));
