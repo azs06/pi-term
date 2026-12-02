@@ -12,7 +12,8 @@
  *                          the chat (--chat picks which) as the app's machine sheet does, asking first where it would
  *   pt pair <code>         approve a machine's pairing code (from `./runner/install.sh --pair` on it), as Settings → Add
  *                          machine does: --personal or --restricted (one is required), --name <name>, --id <id>,
- *                          --replace to re-pair a machine already paired, --yes to approve without asking
+ *                          --replace to re-pair a machine already paired (it names the machine it replaces first),
+ *                          --yes to approve without asking; answering no refuses the code, as the app's Not mine does
  *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac);
  *                          --replace to re-pair a machine that is connected, --restricted for tools only
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
@@ -36,7 +37,7 @@ import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, sever
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines, StatusLines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
-import { type ClaimSeen, claimLines, parsePair } from "./pair.ts";
+import { pairCode, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
 
 const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
@@ -486,28 +487,11 @@ async function main(): Promise<void> {
 		const parsed = parsePair(args);
 		// JSON, as the approval routes take nothing else (src/runner/pairing.ts crossSiteRefusal).
 		const post = <T>(path: string, body: unknown) => asked<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-		const claim = await post<ClaimSeen>("/pairing/check", { code: parsed.code });
-		for (const line of claimLines(claim)) console.log(line);
-		if (claim.approved) throw new Error("this code was approved already");
-		const name = parsed.name ?? claim.host;
-		if (!name) throw new Error("the machine gave no name: pass --name <name>");
-		if (!parsed.yes) {
-			if (!process.stdin.isTTY) throw new Error("not approved: pass --yes to approve without a terminal to ask in");
+		const ask = (question: string) => {
 			const rl = createInterface({ input: process.stdin, output: process.stdout });
-			const answer = await new Promise<string>((resolve) => rl.question(`Approve it as ${name}, ${parsed.preset === "personal" ? "Personal (every power)" : "Restricted (tools only)"}? [y/N] `, resolve));
-			rl.close();
-			if (!/^y(es)?$/i.test(answer.trim())) throw new Error("not approved");
-		}
-		const approved = await post<{ runnerId: string; name: string; replaces: boolean }>("/pairing/approve", {
-			code: parsed.code,
-			name,
-			preset: parsed.preset,
-			...(parsed.runnerId !== undefined && { runnerId: parsed.runnerId }),
-			...(parsed.replace && { replace: true }),
-		}).catch((error: Error) => {
-			throw /replace it$/.test(error.message) ? new Error(`${error.message}: pass --replace, or --name for another name`) : error;
-		});
-		console.log(`approved ${approved.name} ("${approved.runnerId}", ${parsed.preset === "personal" ? "Personal" : "Restricted"})${approved.replaces ? ", replacing the credential it had" : ""}; it connects once it collects its credential, within a few seconds`);
+			return new Promise<string>((resolve) => rl.question(question, resolve)).finally(() => rl.close());
+		};
+		await pairCode(parsed, { post, get: (path) => asked(path, {}), say: (line) => console.log(line), ...(process.stdin.isTTY && { ask }) });
 		return;
 	}
 	if (command === "runner-token") {

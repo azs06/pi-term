@@ -5,7 +5,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { claimLines, parsePair } from "../../cli/pair.ts";
+import { claimLines, type PairIo, pairCode, parsePair, runnerIdOf } from "../../cli/pair.ts";
+import { runnerIdFor } from "../../src/runner/pairing.ts";
+import { cleanRunnerName } from "../../src/runner/tokens.ts";
 
 let servers: Server[] = [];
 afterEach(() => {
@@ -49,7 +51,9 @@ async function worker(approve: (body: any) => { status: number; body: unknown } 
 					? { status: 200, body: { code: "ABCD-2345", host: "studio", os: "linux", address: "203.0.113.7", createdAt: Date.now(), expiresAt: Date.now() + 600_000, approved: false, you: { address: "203.0.113.7" } } }
 					: request.url === "/pairing/approve"
 						? approve(body)
-						: { status: 200, body: { runnerId: "box", token: "ptr_box", caps: { workspace: true } } };
+						: request.method === "GET" && request.url === "/runner-tokens"
+							? { status: 200, body: [{ runnerId: "mac", name: "Mac" }] }
+							: { status: 200, body: { runnerId: "box", token: "ptr_box", caps: { workspace: true } } };
 			response.writeHead(answer.status, { "content-type": "application/json" });
 			response.end(JSON.stringify(answer.body));
 		});
@@ -102,7 +106,9 @@ describe("pt pair", () => {
 		expect(refused.out).toContain("pass --replace");
 		const replaced = await pt(fake.url, ["pair", "ABCD-2345", "--personal", "--name", "Mac", "--replace", "--yes"]);
 		expect(replaced.code, replaced.out).toBe(0);
-		expect(replaced.out).toContain("replacing the credential it had");
+		expect(replaced.out).toContain('This replaces Mac ("mac")');
+		expect(replaced.out).toContain('replacing Mac ("mac")');
+		expect(fake.seen.at(-1)?.body).toEqual({ code: "ABCD-2345", name: "Mac", preset: "personal", runnerId: "mac", replace: true });
 	});
 });
 
@@ -115,5 +121,71 @@ describe("pt runner-token", () => {
 		expect(ran.code, ran.out).toBe(0);
 		expect(JSON.parse(readFileSync(join(home, "runner.json"), "utf8"))).toEqual({ id: "box", url: "https://self.example" });
 		expect(readFileSync(join(home, "runner-token"), "utf8")).toBe("ptr_box\n");
+	});
+});
+
+describe("pt pair asking the user (round 2 review fixes, PR #319)", () => {
+	/** The Worker's routes as pairCode calls them, recording each call, with a mac already paired. */
+	function fakeIo(answer?: string, paired: { runnerId: string; name?: string }[] = [{ runnerId: "mac", name: "Mac" }]) {
+		const calls: [string, unknown][] = [];
+		const said: string[] = [];
+		const asked: string[] = [];
+		const io: PairIo = {
+			post: async <T>(path: string, body: unknown) => {
+				calls.push([path, body]);
+				if (path === "/pairing/check") return { code: "ABCD-2345", host: "mac", os: "darwin", createdAt: Date.now(), expiresAt: Date.now() + 600_000, approved: false } as T;
+				if (path === "/pairing/refuse") return { refused: true } as T;
+				const sent = body as { runnerId?: string; name: string; replace?: boolean };
+				const runnerId = sent.runnerId ?? "mac";
+				return { approved: true, runnerId, name: sent.name, replaces: sent.replace === true && paired.some((t) => t.runnerId === runnerId) } as T;
+			},
+			get: async <T>(path: string) => {
+				calls.push([path, undefined]);
+				return paired as T;
+			},
+			say: (line) => said.push(line),
+			...(answer !== undefined && {
+				ask: async (question: string) => {
+					asked.push(question);
+					return answer;
+				},
+			}),
+		};
+		return { io, calls, said, asked };
+	}
+
+	it("names the paired machine --replace would replace before approving, chosen by the machine's own hostname", async () => {
+		const run = fakeIo("y");
+		await pairCode(parsePair(["ABCD-2345", "--restricted", "--replace"]), run.io);
+		expect(run.asked).toEqual(['Approve it as mac, Restricted (tools only), replacing Mac ("mac")? [y/N] ']);
+		expect(run.said).toContain('This replaces Mac ("mac"): its credential stops working once the new machine collects its own.');
+		expect(run.calls.at(-1)).toEqual(["/pairing/approve", { code: "ABCD-2345", name: "mac", preset: "restricted", runnerId: "mac", replace: true }]);
+		// Unasked (--yes), the machine's own name doesn't get to choose which machine is replaced.
+		const unasked = fakeIo();
+		await expect(pairCode(parsePair(["ABCD-2345", "--restricted", "--replace", "--yes"]), unasked.io)).rejects.toThrow(/would replace Mac \("mac"\).*pass --name or --id/);
+		expect(unasked.calls.map(([path]) => path)).toEqual(["/pairing/check", "/runner-tokens"]);
+		// --replace for a name nothing is paired as replaces nothing, and says nothing of it.
+		const fresh = fakeIo(undefined, []);
+		await pairCode(parsePair(["ABCD-2345", "--restricted", "--replace", "--yes"]), fresh.io);
+		expect(fresh.said.join("\n")).not.toContain("replac");
+	});
+
+	it("refuses the code when the user answers no, so the machine's claim ends as with the app's Not mine", async () => {
+		const run = fakeIo("n");
+		await expect(pairCode(parsePair(["ABCD-2345", "--personal"]), run.io)).rejects.toThrow(/not approved: the code is refused/);
+		expect(run.calls).toEqual([
+			["/pairing/check", { code: "ABCD-2345" }],
+			["/pairing/refuse", { code: "ABCD-2345" }],
+		]);
+		// With no terminal to ask in, nobody said no: the code is left for the user to approve or refuse.
+		const unasked = fakeIo();
+		await expect(pairCode(parsePair(["ABCD-2345", "--personal"]), unasked.io)).rejects.toThrow(/pass --yes/);
+		expect(unasked.calls.map(([path]) => path)).toEqual(["/pairing/check"]);
+	});
+
+	it("gives a name the id the Worker gives it", () => {
+		for (const name of ["Studio Mac mini", "mac", "  Box #2 ", "Ünïcödé Box", "a+b", "বাংলা মেশিন", "x".repeat(80), "--odd--", "dev.box_1"]) {
+			expect(runnerIdOf(name), name).toBe(runnerIdFor(cleanRunnerName(name)));
+		}
 	});
 });
