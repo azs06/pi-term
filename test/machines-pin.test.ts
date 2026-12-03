@@ -236,6 +236,33 @@ describe("the fallback card", () => {
 		expect(await pending(other)).toEqual([]);
 	});
 
+	it("keeps a chat put on a machine there while it sleeps: the cloud machine only on the user's say-so, and nowhere on a no", async () => {
+		const stub = agent("pin-stays-home");
+		await asleep(stub, "mac");
+		await asleep(stub, "work");
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
+		// No: the run stays on the work laptop, whose tools fail, saying it stays there. Nothing starts.
+		const refused = script([bash("make")]);
+		const first = submit(stub, "build");
+		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
+		expect(card.id.endsWith(":cloud")).toBe(true);
+		expect(card.detail).toContain("If you say no, or don't answer within 2 minutes, the chat stays on");
+		await answer(stub, card.id, false);
+		expect((await wait(stub, await first)).status).toBe("done");
+		expect(starts).toEqual([]);
+		expect(text(refused[0])).toContain("offline");
+		expect(text(refused[0])).toContain("stays there: PiTerm does not move it elsewhere by itself");
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
+		// Yes: the cloud machine, where the chat's work then is, with the work laptop to come back to.
+		script([bash("make")]);
+		const second = submit(stub, "build again");
+		await answer(stub, (await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"))).id, true);
+		const cloud = await cloudStarted(stub);
+		expect((await wait(stub, await second)).status).toBe("done");
+		expect(cloud.commands()).toEqual(["make"]);
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "fallback", machine: "cloud", from: "work", pinned: true });
+	});
+
 	it("never asks while no other Personal machine is awake: a Restricted one is not offered", async () => {
 		const stub = agent("pin-fallback-restricted");
 		await asleep(stub, "mac");
@@ -510,6 +537,19 @@ describe("a run that loses its machine, a card left waiting, and a removed machi
 		expect(await approvalIds(stub)).not.toContainEqual(expect.stringMatching(/^machine-fallback:/));
 	});
 
+	it("leaves a run where it is when its machine goes away midway and the chat was put there: its calls fail, nothing starts", async () => {
+		const stub = agent("pin-lost-midrun-stays");
+		fallbackTiming.cardMs = 300;
+		const mac = await machine(stub, "mac", {}, undefined, 2);
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "mac", at: Date.now() });
+		const results = script([bash("one"), bash("two"), bash("three")]);
+		expect((await wait(stub, await submit(stub, "build"))).status).toBe("done");
+		expect(mac.commands()).toEqual(["one", "two"]);
+		expect(starts).toEqual([]);
+		expect(text(results[2])).toContain("stays there: PiTerm does not move it elsewhere by itself");
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
+	});
+
 	it("moves a run off a fallback machine that went away midway, though the chat's own machine is awake", async () => {
 		const stub = agent("pin-lost-fallback");
 		const mac = await machine(stub, "mac");
@@ -764,6 +804,8 @@ describe("second review: stale cards, approvals that mean another move, and move
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
 		script([bash("make")]);
 		const run = submit(stub, "build");
+		// Put on the work laptop, the chat goes to the cloud machine only on the user's say-so.
+		await answer(stub, (await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"))).id, true);
 		for (let i = 0; i < 500 && starts.length === 0; i++) await sleep(10);
 		const said = await inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.useMachine(1, "primary", false, "x", BACKGROUND_CONTEXT));
 		expect(said).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, about a minute)") });

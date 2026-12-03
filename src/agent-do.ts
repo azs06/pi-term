@@ -98,7 +98,7 @@ import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } fr
 import { CAPS_PRESETS, type CapsPreset, cleanRunnerName, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { claimFacts, crossSiteRefusal, formatCode, machineRefusal, PAIR_BODY_LIMIT, type PairApproval, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, readCapped, runnerIdFor } from "./runner/pairing.ts";
 import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
-import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput } from "./runner/routing.ts";
+import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput, staysHome } from "./runner/routing.ts";
 import { repoDiff } from "./git-status.ts";
 import { CompareError, compareChanges, compareDiff } from "./github/compare.ts";
 import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
@@ -684,7 +684,7 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 		rule,
 		!hasCloud
 			? `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`
-			: `If the user's computer goes offline during a task, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the computer or retry there. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
+			: `If the user's computer goes offline during a task, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the computer or retry there. A chat put on the computer on purpose (a coding session started there, a move the user made or approved) stays instead, and its tools fail "offline" until it is awake or the user moves the chat. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
 		...(unavailable === undefined
 			? []
 			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so PiTerm does not use it until the user approves a wake. A chat whose work is there waits for it: its tools fail, and never move to the user's computer by themselves. Other chats' tools run on the user's computer, or fail while it is asleep. cloud_machine with action "start" asks the user to approve one start.`]),
@@ -713,7 +713,7 @@ function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHe
 		`Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in that machine's runner access config.`,
 		!hasCloud
 			? `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`
-			: `If a task's machine goes offline during it, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the machine or retry there. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
+			: `If a task's machine goes offline during it, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the machine or retry there. A chat put on its machine on purpose (a coding session started there, a move the user made or approved) stays instead, and its tools fail "offline" until it is awake or the user moves the chat. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
 		...(unavailable === undefined
 			? []
 			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so PiTerm does not use it until the user approves a wake. A chat whose work is there waits for it: its tools fail, and never move to another machine by themselves. Other chats' tools run on their own machines, or fail while those are asleep. cloud_machine with action "start" asks the user to approve one start.`]),
@@ -2049,7 +2049,7 @@ export class AgentDO extends DurableObject<Env> {
 										};
 							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
 							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
-							const offline = runnerId === CLOUD_RUNNER ? (standard: string) => this.cloudOffline(conversationId, standard) : (standard: string) => this.macOffline(standard);
+							const offline = runnerId === CLOUD_RUNNER ? (standard: string) => this.cloudOffline(conversationId, standard) : (standard: string) => this.macOffline(standard, conversationId, runnerId);
 							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
 						}, async (resolved) => {
 							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started
@@ -4982,7 +4982,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * again. The card is this run's, for this machine: a card another run left (a stop, or a restart it never came back
 	 * from) is denied, never taken as this one's answer. Approve: the run goes there, and the chat stays there (a fallback)
 	 * until it expires or is moved. Deny, no answer, or the machine asleep by then: the cloud machine, as when no other
-	 * machine is awake (else the pinned machine, whose calls fail). A move made meanwhile stands.
+	 * machine is awake (else the chat's own machine, whose calls fail). A chat put on its machine on purpose (`ask.pinned`)
+	 * is different: its card may offer the cloud machine, when no other machine is awake, and anything but an approval
+	 * leaves it on its own machine, asleep. A move made meanwhile stands.
 	 */
 	private async fallbackCard(conversationId: ConversationId, run: number | undefined, decision: Decision, signal: AbortSignal | undefined): Promise<{ runnerId: string; why: string }> {
 		const kv = this.ctx.storage.kv;
@@ -4997,12 +4999,18 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const to = this.machineName(decision.machine);
 		const from = this.machineCalled(ask.from);
-		const restricted = !this.tokens.caps(decision.machine).github;
+		const toCloud = decision.machine === CLOUD_RUNNER;
+		const restricted = !toCloud && !this.tokens.caps(decision.machine).github;
+		// A chat put on its machine on purpose stays there unless the user says otherwise here (routing.ts staysHome).
+		const stays = ask.pinned === true;
+		const fromName = from === "the computer" ? "your computer" : from;
 		const detail = [
-			`${from === "the computer" ? "Your computer" : from} is asleep or offline. This chat can continue on ${this.cardLabel(decision.machine)} instead, and stay there until you move it back or it goes unused for a day.`,
+			`${from === "the computer" ? "Your computer" : from} is asleep or offline. This chat can continue on ${this.cardLabel(decision.machine)} instead, and stay there until you move it back${toCloud ? "" : " or it goes unused for a day"}.`,
 			`Not there: what this chat made on ${from} outside the synced workspace, and processes started there.`,
 			...(restricted ? [`${this.cardLabel(decision.machine)} is Restricted: only the agent's file and shell tools run there.`] : []),
-			`If you don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat uses the cloud machine${this.cloud === undefined ? " (there is none here, so its tools fail until a machine is awake)" : ""}.`,
+			stays
+				? `If you say no, or don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat stays on ${fromName}: its tools fail until that is awake.`
+				: `If you don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat uses the cloud machine${this.cloud === undefined ? " (there is none here, so its tools fail until a machine is awake)" : ""}.`,
 		].join("\n");
 		const ctx = signal === undefined ? context : withAbortSignal(signal, context);
 		// The preference still waits on this card (nothing moved the chat meanwhile).
@@ -5031,8 +5039,15 @@ export class AgentDO extends DurableObject<Env> {
 		const elsewhere = () => ({ runnerId: this.decide(conversationId, false, undefined).machine, why: `${from} is asleep or offline, and the chat's machine was changed while the user decided whether to use ${to}` });
 		if (ours() === undefined) return elsewhere();
 		// Approved, but the machine went to sleep meanwhile: as if no other machine were awake.
-		const usable = answer === "approved" && (await this.link(decision.machine)?.check()) === true;
+		// The cloud machine is started by the run that goes there (choose), so it only has to be usable.
+		const usable = answer === "approved" && (toCloud ? this.cloud !== undefined && this.cloudUnavailable() === undefined : (await this.link(decision.machine)?.check()) === true);
 		if (ours() === undefined) return elsewhere();
+		if (usable && toCloud) {
+			// The chat's work is kept there once the machine is up for this run (choose writes the fallback then, over the
+			// pin this leaves): a start that fails leaves nothing there to keep the chat for.
+			ended();
+			return { runnerId: CLOUD_RUNNER, why: `${from} is asleep or offline, and the user approved using the cloud machine meanwhile; the chat stays there until the user moves it back` };
+		}
 		if (usable) {
 			kv.put(key, { kind: "fallback", machine: decision.machine, from: ask.from, ...(ask.pinned && { pinned: true as const }), since: Date.now(), usedAt: Date.now() } satisfies MachinePref);
 			return { runnerId: decision.machine, why: `${from} is asleep or offline, and the user approved using ${to} meanwhile; the chat stays there until moved back (use_machine) or unused for a day` };
@@ -5040,7 +5055,8 @@ export class AgentDO extends DurableObject<Env> {
 		ended();
 		const said =
 			answer === "approved" ? `${to} went to sleep before the user approved it` : answer === "denied" ? `the user said no to using ${to} meanwhile` : `nobody answered within ${Math.round(routingTiming.cardMs / 60_000)} minutes whether to use ${to}`;
-		const runnerId = this.cloud !== undefined && this.cloudUnavailable() === undefined ? CLOUD_RUNNER : decision.home;
+		// Put there on purpose, the chat stays (its tools fail); otherwise the cloud machine, as with no other machine awake.
+		const runnerId = !stays && this.cloud !== undefined && this.cloudUnavailable() === undefined ? CLOUD_RUNNER : decision.home;
 		return { runnerId, why: `${from} is asleep or offline, and ${said}` };
 	}
 
@@ -5258,8 +5274,18 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private lostToCloud(conversationId: ConversationId): boolean {
 		if (this.wouldUseCloud(conversationId)) return true;
+		// A chat put on its machine on purpose stays: its calls fail "offline" until the machine is back or the user moves it.
+		if (this.staysOnMachine(conversationId)) return false;
 		const job = this.jobs.ofConversation(conversationId);
 		return this.cloud !== undefined && this.cloudUnavailable() === undefined && (job === undefined || jobMachine(job.machine) === undefined);
+	}
+
+	/**
+	 * Whether the chat was put on one of the user's machines on purpose (routing.ts `staysHome`): the user's move, one
+	 * they approved for the agent, a coding session started there. It never leaves that machine without the user's answer.
+	 */
+	private staysOnMachine(conversationId: ConversationId): boolean {
+		return this.jobs.ofConversation(conversationId) === undefined && staysHome(this.routingInput(conversationId, false, undefined));
 	}
 
 	/** This run's machine went away midway (leaveMac's `lost`) and the cloud machine is usable: its next call goes there. */
@@ -6977,7 +7003,11 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/** The Mac's offline error while the cloud machine is marked unavailable: no machine is available, and why. */
-	private macOffline(standard: string): string {
+	private macOffline(standard: string, conversationId?: ConversationId, runnerId?: string): string {
+		// A chat put on this machine stays on it (staysHome): said, so the agent neither retries nor expects a move.
+		if (conversationId !== undefined && runnerId !== undefined && this.staysOnMachine(conversationId) && this.homeOf(conversationId) === runnerId) {
+			return `${standard} This chat was put on ${this.machineName(runnerId)} and stays there: PiTerm does not move it elsewhere by itself. Tell the user. They can wait until it is awake, or move the chat (the app's machine sheet, or by asking you: use_machine then asks them on a card).`;
+		}
 		const mark = this.cloudUnavailable();
 		if (mark === undefined) return standard;
 		return `No machine is available: the cloud machine failed to start at ${new Date(mark.at).toISOString()} (${mark.reason}) and the computer is asleep. PiTerm does not try the cloud machine again by itself: tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;

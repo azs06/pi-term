@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Decision, decideMachine, declined, effectivePref, fallbackTiming, homeMachine, type MachinePref, type RoutingInput } from "../../src/runner/routing.ts";
+import { type Decision, decideMachine, declined, effectivePref, fallbackTiming, homeMachine, type MachinePref, type RoutingInput, staysHome } from "../../src/runner/routing.ts";
 
 const now = 1_000_000_000_000;
 const HOUR = 3_600_000;
@@ -47,6 +47,33 @@ describe("decideMachine", () => {
 		expect(pick(decideMachine(input({ job: { only: "mac" } })))).toEqual({ machine: "mac", why: "job" });
 		// With no cloud machine, the primary (its calls fail offline).
 		expect(pick(decideMachine(input({ job: {}, cloud: "none" })))).toEqual({ machine: "mac", why: "offline" });
+	});
+
+	it("keeps a chat put on a machine there while it sleeps: a card offers another machine or the cloud, and nothing moves unasked", () => {
+		const pin: MachinePref = { kind: "pin", machine: "work", at: now };
+		const asleep = { work: false };
+		// Nobody to ask (a scheduled check, a run whose machine went away): it stays, and its tools fail.
+		expect(pick(decideMachine(input({ pref: pin, attended: false }, asleep)))).toEqual({ machine: "work", why: "offline" });
+		expect(pick(decideMachine(input({ pref: pin, attended: false }, { work: false, mac: true })))).toEqual({ machine: "work", why: "offline" });
+		// Someone there: another awake Personal machine first, else the cloud machine, each on a card.
+		expect(pick(decideMachine(input({ pref: pin }, { work: false, mac: true })))).toEqual({ machine: "mac", why: "fallback", ask: "work" });
+		expect(decideMachine(input({ pref: pin }, asleep))).toEqual({ machine: "cloud", home: "work", why: "fallback", ask: { from: "work", pinned: true } });
+		// No cloud machine to offer: it stays.
+		expect(pick(decideMachine(input({ pref: pin, cloud: "unavailable" }, asleep)))).toEqual({ machine: "work", why: "offline" });
+		// The cloud card waiting is the same offer until answered; declined, the pin is back and the chat stays.
+		const pending: MachinePref = { kind: "pending", machine: "cloud", from: "work", pinned: true, card: "c1", at: now };
+		expect(pick(decideMachine(input({ pref: pending }, asleep)))).toEqual({ machine: "cloud", why: "fallback", ask: "work" });
+		expect(pick(decideMachine(input({ pref: declined(pending), attended: false }, asleep)))).toEqual({ machine: "work", why: "offline" });
+		// Approved, the chat's work is on the cloud machine, and stays there.
+		const approved: MachinePref = { kind: "fallback", machine: "cloud", from: "work", pinned: true, since: now, usedAt: now };
+		expect(pick(decideMachine(input({ pref: approved, attended: false }, asleep)))).toEqual({ machine: "cloud", why: "kept" });
+		// A pin on the primary is one too; a chat with no preference still goes to the cloud machine by itself.
+		expect(pick(decideMachine(input({ pref: { kind: "pin", machine: "mac", at: now }, attended: false }, { work: false })))).toEqual({ machine: "mac", why: "offline" });
+		expect(pick(decideMachine(input({ attended: false }, { work: false })))).toEqual({ machine: "cloud", why: "asleep" });
+		expect(staysHome(input({ pref: pin }))).toBe(true);
+		expect(staysHome(input({}))).toBe(false);
+		expect(staysHome(input({ pref: { kind: "pin", machine: "cloud", at: now } }))).toBe(false);
+		expect(staysHome(input({ pref: { kind: "pin", machine: "gone", at: now } }))).toBe(false);
 	});
 
 	it("answers a pending card with the card's machine, so a call approved meanwhile is asked where the run will go", () => {
