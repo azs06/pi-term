@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { agentAskView, askNotSent, askNotSentBody, emptyState, groupTools, learnPluginLabels, linkTo, reportPieces, transcript } from "../../public/app/state.js";
+import { agentAskParts, agentAskView, askNotSent, askNotSentBody, emptyState, groupTools, learnPluginLabels, linkTo, reportPieces, transcript } from "../../public/app/state.js";
 
 // Main asking an agent, and the agent's answer, in Main's chat (ranked change 5 of the integrations review): the step
 // reads "Asked Scout: …", then "Scout is working…" while it does, and the answer is a card with the agent's tile, its
@@ -67,6 +67,22 @@ describe("Main's message to an agent", () => {
 		const byIntegration = transcript({ ...emptyState(), entries: [...asked, result(3, 2, "Asked Scout: Find posts … Its answer comes in here as its message after your turn")] });
 		expect(agentAskView(byIntegration[1]).state).toBe("");
 		expect(askNotSent(byIntegration[1])).toBe(false);
+	});
+
+	it("splits verb, recipient, preview, and state for the left-ruled AgentAsk row across every delivery state", () => {
+		const preview = "Find posts about Durable Objects from this week, with their points.";
+		const working = transcript({ ...emptyState(), entries: [...asked, sent], summaries: [scoutRow(true)] });
+		expect(agentAskParts(working[1])).toEqual({ verb: "Asked", who: "Scout", preview, state: "working…" });
+
+		const answer = user(5, `${header("Scout", "a1scout", "40:call9")}\n\nThree posts.`);
+		const answered = transcript({ ...emptyState(), entries: [...asked, sent, answer], summaries: [scoutRow(true)] });
+		expect(agentAskParts(answered[1])).toEqual({ verb: "Asked", who: "Scout", preview, state: "answered" });
+
+		expect(agentAskParts({ args: { action: "message", agentId: "a1scout", text: "Line one\nLine two" }, status: "running" }, new Map([["a1scout", "Scout"]]))).toEqual({ verb: "Asking", who: "Scout", preview: "Line one", state: "" });
+		expect(agentAskParts({ ...working[1], working: false, result: "Asked Scout: … It waits for the Mac to answer (up to 6 hours)." })).toEqual({ verb: "Asked", who: "Scout", preview, state: "waiting for the Mac" });
+		expect(agentAskParts({ ...working[1], working: false, result: "Scout couldn't take it now (paused or over its limit); the request is in its chat for its next turn." })).toEqual({ verb: "Asked", who: "Scout", preview, state: "waits for its next turn" });
+		expect(agentAskParts({ ...working[1], working: false, isError: true, result: "Scout is paused." })).toEqual({ verb: "Asked", who: "Scout", preview, state: "not sent" });
+		expect(agentAskParts({ ...working[1], working: false })).toEqual({ verb: "Asked", who: "Scout", preview, state: "" });
 	});
 });
 

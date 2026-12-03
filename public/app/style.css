@@ -4870,23 +4870,157 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 		padding-inline: 14px;
 	}
 }
-/* Main's message to an agent, opened: what it sent, its Markdown drawn, then Open chat. */
-.item.agent-ask .ask-why {
-	margin: 0;
-	white-space: pre-wrap;
+/*
+ * Main's message to an agent (Rows.tsx AgentAsk): a quiet left-ruled disclosure (like Trace), lighter than the Report
+ * card that answers it. Collapsed: chevron, agent tile, "Asked Name · state", single-line preview, and Open chat as a
+ * sibling pill on the right. Expanded: preview hides so the first line isn't duplicated, and what Main sent (or why it
+ * wasn't sent) sits along the 2px left rail.
+ */
+.item.agent-ask {
+	padding: 4px 0;
 }
-.item.agent-ask .ask-open {
-	margin: 8px 0 0;
+.agent-ask-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: min(100%, 640px);
+	min-width: 0;
+}
+.agent-ask-toggle {
+	appearance: none;
+	border: 0;
+	background: none;
+	padding: 2px 0;
+	margin: 0;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 32px;
+	border-radius: var(--radius);
+	font: var(--type-label);
+	color: var(--muted);
+	text-align: left;
+	cursor: pointer;
+}
+.agent-ask-toggle:disabled {
+	cursor: default;
+}
+.agent-ask-toggle:hover:not(:disabled) .agent-ask-verb {
+	color: var(--text);
+}
+.agent-ask-toggle:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+.agent-ask-toggle > .icon {
+	flex: none;
+	color: var(--muted);
+	transition: transform 0.15s;
+}
+.agent-ask-toggle[aria-expanded="true"] > .icon {
+	transform: rotate(90deg);
+}
+.agent-avatar.agent-ask-tile {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	font-size: 11px;
+}
+.agent-ask-who {
+	flex: none;
+	font: var(--type-label);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.agent-ask-verb {
+	transition: color 0.14s;
+}
+.agent-ask-name {
+	font-weight: 600;
+	color: var(--text);
+}
+.item.agent-ask .ask-state {
+	flex: none;
+	font: var(--type-hint);
+	color: var(--muted);
+	white-space: nowrap;
 }
 .item.agent-ask .ask-state:empty {
 	display: none;
 }
+.item.agent-ask:is([data-status="pending"], [data-status="running"]) .agent-ask-verb {
+	color: var(--live);
+}
 .item.agent-ask[data-error="true"] .ask-state {
 	color: var(--danger);
 }
-.item.agent-ask .session-open {
-	padding-left: 0;
+.agent-ask-preview {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.item.agent-ask[data-open="true"] .agent-ask-preview {
+	display: none;
+}
+.agent-ask-open {
+	margin-left: auto;
+}
+.agent-ask-rail {
+	max-width: min(100%, 640px);
+	margin: 4px 0 6px 6px;
+	padding: 2px 0 2px 16px;
+	border-left: 2px solid var(--rule);
+}
+.agent-ask-rail[hidden] {
+	display: none;
+}
+.item.agent-ask[data-error="true"] .agent-ask-rail {
+	border-left-color: var(--danger);
+}
+.agent-ask-sent {
+	font: 400 14.5px/1.55 var(--reading);
+	color: var(--ink-2);
+	overflow-wrap: anywhere;
+}
+.agent-ask-sent > :first-child {
+	margin-top: 0;
+}
+.agent-ask-sent > :last-child {
+	margin-bottom: 0;
+}
+.item.agent-ask .ask-why {
+	margin: 0;
+	font: var(--type-text);
+	color: var(--ink-2);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+	.agent-ask-toggle {
+		min-height: 44px;
+	}
+}
+@media (max-width: 640px) {
+	.agent-ask-bar,
+	.agent-ask-rail {
+		max-width: none;
+	}
+	.agent-ask-bar {
+		flex-wrap: wrap;
+		gap: 4px 8px;
+	}
+}
+@media (max-width: 520px) {
+	.agent-ask-preview {
+		display: none;
+	}
 }
 
 .item.assistant .body {
@@ -15671,24 +15805,24 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 
 	/* Working: staggered thought dots / LED loader dots / sparks / spores pulse softly; antenna/visor light glows gently. */
-	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-1 {
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-1 {
 		animation: face-dot 1.8s ease-in-out var(--face-phase, 0s) infinite;
 	}
-	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-2 {
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-2 {
 		animation: face-dot 1.8s ease-in-out calc(var(--face-phase, 0s) + 0.3s) infinite;
 	}
-	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-3 {
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-3 {
 		animation: face-dot 1.8s ease-in-out calc(var(--face-phase, 0s) + 0.6s) infinite;
 	}
-	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-light {
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-light {
 		animation: face-glow 2.2s ease-in-out var(--face-phase, 0s) infinite;
 	}
 
 	/* Your turn: gentle attentive perk on ears/antenna/cap + soft spark pulse. */
-	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-top {
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-top {
 		animation: face-perk 5.4s ease-in-out var(--face-phase, 0s) infinite;
 	}
-	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-spark {
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-spark {
 		animation: face-spark 2.6s ease-in-out var(--face-phase, 0s) infinite;
 	}
 

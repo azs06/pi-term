@@ -700,6 +700,27 @@ export function agentAskView(item, names) {
 }
 
 /**
+ * Structured pieces for Main's message to an agent (Rows.tsx AgentAsk): the verb, recipient, collapsed first-line
+ * preview, and state in words, matching agentAskView's delivery states while keeping the preview out of the header
+ * once opened.
+ * @param {{ args?: any, status?: string, isError?: boolean, result?: string, agentId?: string, name?: string, answered?: boolean, working?: boolean }} item
+ * @param {Map<string, string>} [names]
+ * @returns {{ verb: string, who: string, preview: string, state: string }}
+ */
+export function agentAskParts(item, names) {
+	const text = typeof item.args?.text === "string" ? item.args.text.trim() : "";
+	const preview = text.split("\n")[0];
+	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
+	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
+	if (item.status !== "done") return { verb: "Asking", who, preview, state: "" };
+	if (askNotSent(item)) return { verb: "Asked", who, preview, state: "not sent" };
+	if (item.working) return { verb: "Asked", who, preview, state: "working…" };
+	if (item.answered) return { verb: "Asked", who, preview, state: "answered" };
+	const result = item.result ?? "";
+	return { verb: "Asked", who, preview, state: /waits for the Mac/.test(result) ? "waiting for the Mac" : /couldn't take it now/.test(result) ? "waits for its next turn" : "" };
+}
+
+/**
  * Reactions by the message they are for: entry id → emoji → who reacted. The user's are `pt.reaction` entries (and the
  * app's own not yet recorded), the agent's its `react` results; a later one replaces an earlier one of the same emoji.
  */
