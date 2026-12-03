@@ -301,6 +301,8 @@ class Translator {
 	private runInputs: readonly SubmissionId[] = [];
 	/** Each submission's status as last sent, while the view names it, so a record is sent once per change. */
 	private readonly statuses = new Map<SubmissionId, string>();
+	/** The calls in the view whose start was sent or was in a snapshot: one that sleeps or waits and runs again starts once. */
+	private readonly started = new Set<string>();
 
 	private readonly harness: Harness;
 	private readonly conversation: Conversation;
@@ -318,6 +320,8 @@ class Translator {
 
 	/** What the view says of each submission it names is what a snapshot of it told: only later changes are sent. */
 	private known(view: ConversationView): void {
+		this.started.clear();
+		for (const slot of parts(view).live.tools ?? []) if (slot.status !== "pending") this.started.add(slot.callId);
 		this.statuses.clear();
 		for (const [id, place] of placesOf(parts(view))) this.statuses.set(id, SETTLED_AS[place]);
 	}
@@ -331,7 +335,7 @@ class Translator {
 		if (fresh.length > 0) this.seen = fresh.at(-1)!.id as unknown as number;
 		const was = parts(before);
 		const now = parts(after);
-		const { ending, documents } = translate(before, after, ops, fresh);
+		const { ending, documents } = translate(before, after, ops, fresh, this.started);
 		// A run starts with its inputs and ends when it is gone or another starts; an answered run's inputs empty out
 		// while its last tasks finish, so it ends with the inputs it had.
 		const run = now.live.run;
@@ -412,14 +416,18 @@ function argumentsOf(view: ConversationView, callId: string): JsonObject {
  * without a result, compaction ends, failures, the turn's end) goes before a run's end and the submissions, and
  * `documents` (the queue, the agent, usage, compaction starts) after them.
  */
-function translate(before: ConversationView, after: ConversationView, viewOps: readonly Op[], entries: readonly EntryRecord[]): { ending: AgentEvent[]; documents: AgentEvent[] } {
+function translate(before: ConversationView, after: ConversationView, viewOps: readonly Op[], entries: readonly EntryRecord[], started: Set<string>): { ending: AgentEvent[]; documents: AgentEvent[] } {
 	const was = parts(before);
 	const now = parts(after);
 	const events: AgentEvent[] = [];
 	const slotsBefore = new Map((was.live.tools ?? []).map((slot) => [slot.callId, slot]));
 	const slots = now.live.tools ?? [];
+	// A call's slot leaves the view when the call is over; an id is not used twice while it is there.
+	for (const callId of started) if (!slots.some((slot) => slot.callId === callId)) started.delete(callId);
 	for (const slot of slots) {
-		if (slot.status !== "running" || slotsBefore.get(slot.callId)?.status === "running") continue;
+		// Once per call: one that parked (sleeping, waiting) is running again, not started again.
+		if (slot.status !== "running" || started.has(slot.callId)) continue;
+		started.add(slot.callId);
 		events.push({ type: "tool_execution_start", toolCallId: slot.callId, toolName: slot.name, args: argumentsOf(after, slot.callId) });
 	}
 	const partialBefore = was.live.generation?.message as AssistantMessage | undefined;

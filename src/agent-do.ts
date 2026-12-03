@@ -949,6 +949,8 @@ type AgentSpec = {
 
 export class AgentDO extends DurableObject<Env> {
 	private harness!: Harness;
+	/** The harness's storage, for the reads the harness has no method for (a chat's newest head marker). */
+	private store!: Awaited<ReturnType<typeof openDurableObjectStorage>>;
 	private root!: Conversation;
 	/** Live runner connections by id. Rebuilt lazily from hibernated sockets after a wake. */
 	private readonly links = new Map<string, RunnerLink>();
@@ -1124,7 +1126,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.prs = new PullRequests(ctx.storage.kv);
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
-		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices());
+		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices(), (id) => this.store.findLatestHeadMarker(id, undefined, context));
 		this.clients.onSubmitted = (conversationId) => this.submitted(conversationId);
 		this.clients.conversations = async () => (await this.conversations.list({ limit: 200 })).conversations;
 		this.clients.open = (target) => this.openConversation(target);
@@ -1828,8 +1830,9 @@ export class AgentDO extends DurableObject<Env> {
 					return typeof value === "function" ? value.bind(target) : value;
 				},
 			});
+			this.store = await openDurableObjectStorage(ctx.storage);
 			this.harness = await Harness.open(
-				await openDurableObjectStorage(ctx.storage),
+				this.store,
 				{
 					models: harnessModels,
 					registry,

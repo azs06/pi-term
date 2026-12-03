@@ -126,6 +126,28 @@ it("sends a turn's end, its whole tool round and the next turn's text in order, 
 	await stream.stop();
 });
 
+it("starts a tool once, though it sleeps or waits and then runs again", async () => {
+	const { stream, commit } = await streamOf({ conversation: CONVERSATION, entries: [user(1)], docs: { "pi.live": { run: { taskId: 5, inputs: [10], turns: 0 }, tools: [{ callId: "c1", name: "bash", status: "pending", taskId: 7 }] } } });
+	const types: string[] = [];
+	stream.start(async (events) => void types.push(...events.map((event) => event.type)));
+	const status = live("tools", 0, "status");
+	for (const next of ["running", "sleeping", "running", "waiting", "running"]) commit([["s", status, next]]);
+	// The same id in a later round is another call.
+	commit([["d", live("tools")]]);
+	commit([["s", live("tools"), [{ callId: "c1", name: "bash", status: "running", taskId: 9 }]]]);
+	await tick();
+	expect(types.filter((type) => type === "tool_execution_start")).toHaveLength(2);
+	await stream.stop();
+	// One that was already past its start in the snapshot is not started again either.
+	const parked = await streamOf({ conversation: CONVERSATION, entries: [user(1)], docs: { "pi.live": { run: { taskId: 5, inputs: [10], turns: 0 }, tools: [{ callId: "c1", name: "bash", status: "sleeping", taskId: 7 }] } } });
+	const later: string[] = [];
+	parked.stream.start(async (events) => void later.push(...events.map((event) => event.type)));
+	parked.commit([["s", status, "running"]]);
+	await tick();
+	expect(later).not.toContain("tool_execution_start");
+	await parked.stream.stop();
+});
+
 it("keeps a tool's sliding output right across commits that each trim and append", async () => {
 	const slot = { callId: "c1", name: "bash", status: "running", taskId: 7, output: "0123456789" };
 	const { stream, commit } = await streamOf({ conversation: CONVERSATION, entries: [user(1)], docs: { "pi.live": { run: { taskId: 5, inputs: [10], turns: 0 }, tools: [slot] } } });

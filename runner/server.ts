@@ -372,6 +372,8 @@ export class RunnerServer {
 						flush();
 						skipped = info.skipped;
 					}
+					// A frame names one stream: text of the other starts the next frame.
+					if (buffer !== "" && info.stream !== stream) flush();
 					buffer += text;
 					stream = info.stream;
 					timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);

@@ -160,6 +160,15 @@ onMac("names each output frame's stream, and runs an argv command without a shel
 	for (const frame of outputs) expect(["stdout", "stderr"]).toContain(frame.stream);
 });
 
+onMac("puts each stream's text in frames of its own, though both come within one flush", async () => {
+	const { id, done } = call("exec", "echo out; echo err >&2; echo again", { streamOutput: true });
+	expect(await done).toMatchObject({ ok: true, value: { exitCode: 0 } });
+	const outputs = frames.filter((f): f is Extract<FromRunner, { type: "output" }> => f.type === "output" && f.id === id);
+	const of = (stream: string) => outputs.filter((f) => f.stream === stream).map((f) => f.text).join("");
+	expect(of("stderr")).toBe("err\n");
+	expect(of("stdout")).toBe("out\nagain\n");
+});
+
 onMac("confines an argv command as it does a shell command, and hands its words on unparsed", async () => {
 	// The runner's own code is outside the granted folder: the sandbox keeps commands from reading it.
 	const outside = join(import.meta.dirname, "server.ts");
