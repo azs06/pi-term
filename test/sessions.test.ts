@@ -458,7 +458,8 @@ describe("coding sessions", () => {
 		expect(cloud.calls.map((each) => each.cwd)).toEqual([dir]);
 		expect(text(seen.result)).toContain("Ran on the cloud machine.");
 		const keys = await inside(stub, (_instance, state) => ({ session: state.storage.kv.get(`machine-pref:${id}`), main: state.storage.kv.get("machine-pref") }));
-		expect(keys.session).toBeDefined();
+		// Started on the cloud machine, the session is pinned there: no day's clock sends it to the Mac.
+		expect(keys.session).toMatchObject({ kind: "pin", machine: "cloud" });
 		expect(keys.main).toBeUndefined();
 
 		// The Mac is back, but the session's work stays on the cloud machine: its Changes are read there.

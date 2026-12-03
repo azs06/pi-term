@@ -134,6 +134,10 @@ describe("decideMachine", () => {
 		const only = (extra: Partial<RoutingInput> = {}): RoutingInput => ({ ...input(extra), primary: undefined, machines: [{ id: "mac", personal: false, online: true }] });
 		expect(pick(decideMachine(only()))).toEqual({ machine: "cloud", why: "asleep" });
 		expect(pick(decideMachine(only({ job: {} })))).toEqual({ machine: "cloud", why: "asleep" });
+		// The cloud machine can't start: the run waits for it, still not on the Restricted machine. With none at all, it is all there is.
+		expect(pick(decideMachine(only({ cloud: "unavailable" })))).toEqual({ machine: "cloud", why: "offline" });
+		expect(pick(decideMachine(only({ cloud: "unavailable", job: {} })))).toEqual({ machine: "cloud", why: "offline" });
+		expect(pick(decideMachine(only({ cloud: "none" })))).toEqual({ machine: "mac", why: "offline" });
 		// Once the user moved the chat there, it is the chat's machine.
 		expect(pick(decideMachine(only({ pref: { kind: "pin", machine: "mac", at: now } })))).toEqual({ machine: "mac", why: "home" });
 		// The Mac of an install from before machines had tokens still stands in.

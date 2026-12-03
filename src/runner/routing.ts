@@ -132,7 +132,9 @@ export function decideMachine(input: RoutingInput): Decision {
 	if (input.job !== undefined) {
 		if (input.job.only !== undefined) return { machine: input.job.only, home: input.job.only, why: "job" };
 		if (follows(primary)) return { machine: primary, home: primary, why: "home" };
-		return cloudUsable ? { machine: CLOUD_RUNNER, home: primary, why: "asleep" } : { machine: primary, home: primary, why: "offline" };
+		if (cloudUsable) return { machine: CLOUD_RUNNER, home: primary, why: "asleep" };
+		// (A Restricted stand-in while the cloud machine can't start: as for a chat, below.)
+		return online(primary) && input.cloud === "unavailable" ? { machine: CLOUD_RUNNER, home: primary, why: "offline" } : { machine: primary, home: primary, why: "offline" };
 	}
 	const pref = effectivePref(input);
 	const home = homeMachine(input);
@@ -162,6 +164,10 @@ export function decideMachine(input: RoutingInput): Decision {
 	// Put there on purpose, with nobody to ask (or nothing to offer): it stays, and its tools fail until the machine wakes.
 	if (stays) return { machine: home, home, why: "offline" };
 	if (cloudUsable) return { machine: CLOUD_RUNNER, home, why: "asleep" };
+	// The stand-in is a Restricted machine (above) and the cloud machine can't start: the run waits for the cloud
+	// machine (its tools fail, saying why) rather than land on the Restricted one. With no cloud machine at all there is
+	// nowhere else, and it is used.
+	if (!pinned && home !== CLOUD_RUNNER && online(home) && !follows(home) && input.cloud === "unavailable") return { machine: CLOUD_RUNNER, home, why: "offline" };
 	return { machine: home === CLOUD_RUNNER ? primary : home, home, why: "offline" };
 }
 

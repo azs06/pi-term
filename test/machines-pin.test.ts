@@ -261,6 +261,15 @@ describe("the fallback card", () => {
 		expect(text(refused[0])).toContain("offline");
 		expect(text(refused[0])).toContain("stays there: PiTerm does not move it elsewhere by itself");
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
+		// No answer: the same.
+		fallbackTiming.cardMs = 200;
+		const silent = script([bash("make")]);
+		expect((await wait(stub, await submit(stub, "build, unanswered"))).status).toBe("done");
+		expect(text(silent[0])).toContain("stays there: PiTerm does not move it elsewhere by itself");
+		expect(starts).toEqual([]);
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
+		expect((await pending(stub)).filter((c) => c.id.startsWith("machine-fallback:"))).toEqual([]);
+		fallbackTiming.cardMs = 120_000;
 		// Yes: the cloud machine, where the chat's work then is, with the work laptop to come back to.
 		script([bash("make")]);
 		const second = submit(stub, "build again");

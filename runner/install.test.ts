@@ -955,6 +955,15 @@ describe("install.sh on WSL", () => {
 		expect(existsSync(unitFile())).toBe(false);
 	});
 
+	it("refuses WSL 1 before it pairs: no code is asked for, and no credential is left behind", () => {
+		// Nothing answers at this address: a pairing that started would fail on it, not on WSL 1.
+		const ran = install(["--pair"], { ...linux, PI_TERM_URL: "http://127.0.0.1:9" }, onWsl(["os=wsl", "wsl=1", "distro=Ubuntu-18.04", "systemd=off"]));
+		expect(ran.code).toBe(1);
+		expect(ran.output).toContain("this is WSL 1");
+		expect(ran.output).not.toContain("127.0.0.1:9");
+		expect(existsSync(unitFile())).toBe(false);
+	});
+
 	it("without systemd, says how to turn it on in /etc/wsl.conf, or to restart WSL when it is on but not running", () => {
 		stub("systemctl", "exit 1");
 		const off = install(["laptop"], linux, onWsl(wsl2("off")));

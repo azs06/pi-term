@@ -233,6 +233,22 @@ describe("this device's alerts", () => {
 		const { setupPush } = await import("../../public/app/ui/pages/boot.ts");
 		await setupPush();
 		await flush();
-		expect(posted).toEqual([{ url: "/push/subscribe", body: { subscription: subscription.toJSON(), label: "Mac", deviceId: "laptop-0001" } }]);
+		expect(posted).toEqual([{ url: "/push/subscribe", body: { subscription: subscription.toJSON(), label: "Mac", deviceId: "laptop-0001", renew: true } }]);
+	});
+
+	it("drop this browser's subscription when the agent says the device was removed in Settings", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => json({ devices: 0, removed: true })));
+		let dropped = 0;
+		const subscription = { endpoint: "https://push.example/laptop", toJSON: () => ({ endpoint: "https://push.example/laptop" }), unsubscribe: async () => (dropped++, true) };
+		const registration = { pushManager: { getSubscription: async () => subscription } };
+		vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh)", serviceWorker: { register: async () => registration } });
+		vi.stubGlobal("PushManager", class {});
+		vi.stubGlobal("Notification", { permission: "granted" });
+		vi.resetModules();
+		const { setupPush, alerts } = await import("../../public/app/ui/pages/boot.ts");
+		await setupPush();
+		await flush();
+		expect(dropped).toBe(1);
+		expect(alerts.getState().on).toBe(false);
 	});
 });

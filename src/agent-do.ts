@@ -4885,8 +4885,9 @@ export class AgentDO extends DurableObject<Env> {
 		const lasting = stored === undefined ? undefined : effectivePref({ pref: stored, now: Date.now(), cloudIdleMs: cloudTaskTiming.idleMs, keepsCloud: this.keepsWorkspace });
 		// A coding session whose first run starts on one of the user's machines is that machine's from then on (the owner's
 		// rule: started on a machine, it stays there): pinned, so it goes nowhere else while that sleeps unless the user
-		// says so. One that starts on the cloud machine is kept there as any chat's work is (below).
-		if (owns && stored === undefined && !useCloud && decision.why === "home" && this.conversations.isSession(conversationId) && runnerId === home) {
+		// says so. Only its first run (`last`): one that has run elsewhere is not moved here and pinned. One that starts on
+		// the cloud machine is pinned there the same way, once the machine is up (below).
+		if (owns && stored === undefined && !useCloud && decision.why === "home" && last === undefined && this.conversations.isSession(conversationId) && runnerId === home) {
 			kv.put(key, { kind: "pin", machine: runnerId, at: Date.now() } satisfies MachinePref);
 		}
 		let expired = false;
@@ -4957,6 +4958,10 @@ export class AgentDO extends DurableObject<Env> {
 				const current = kv.get<MachinePref>(key);
 				if (current?.kind === "pin" && current.machine === CLOUD_RUNNER) {
 					// Moved there on purpose: it stays without a fallback's clock.
+				} else if (current === undefined && last === undefined && this.conversations.isSession(conversationId)) {
+					// A coding session whose first run is here is the cloud machine's (started on cloud, it stays on cloud): a
+					// move there, with no clock, which only the user's hand-off ends.
+					kv.put(key, { kind: "pin", machine: CLOUD_RUNNER, at: now } satisfies MachinePref);
 				} else {
 					const task = this.cloudTask(conversationId);
 					const kept = current?.kind === "fallback" && current.machine === CLOUD_RUNNER ? current : undefined;
