@@ -185,6 +185,14 @@ export class ThreadWatchers {
 					if (event.type === "run_end" || (event.type === "snapshot" && event.run === undefined)) this.track(this.ended(conversation, seen, event.type === "run_end" ? event.inputs.map(String) : undefined).then(stopIfIdle));
 				}
 			});
+			// A stream that gave up (a read failed while its events were made) would never tell of the run's end: the
+			// thread is watched again, and a run that ended meanwhile is found unhandled by the new stream's snapshot.
+			void stream.closed.then((end) => {
+				if (end.kind !== "listener_error" || stopped) return;
+				stopped = true;
+				if (this.streams.get(id) === opened) this.streams.delete(id);
+				void this.watch(id);
+			});
 			this.deps.conversations.changed();
 			if (stream.snapshot.run === undefined) {
 				const upTo = seen;

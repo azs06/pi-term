@@ -1,3 +1,4 @@
+import { watchEvents } from "../src/conversations/events.ts";
 import { abortAllDurableObjects, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -54,6 +55,51 @@ const settle = (stub: DurableObjectStub) =>
 const row = (stub: DurableObjectStub, id: number) => inside(stub, (instance) => instance.conversations.row(id));
 
 describe("the conversation index", () => {
+	it("pages a compacted chat's history as its snapshot's view has it: from the real store's head marker", async () => {
+		const stub = agent("threads-history-compacted");
+		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });
+		// Answers, the thread's title and the compaction's summary all come from here.
+		faux.setResponses(Array.from({ length: 12 }, () => fauxAssistantMessage("## Goal\nAn answer.")));
+		const ask = async (text: string) => {
+			const submitted = await call(stub, `/submit?conversation=${thread.id}`, "POST", { text });
+			await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		};
+		await ask("one ".repeat(40));
+		await ask("two ".repeat(40));
+		await settle(stub);
+		const whole = () =>
+			runInDurableObject(stub, async (instance) => {
+				const inner = instance as unknown as { harness: Parameters<typeof watchEvents>[0] };
+				const stream = await watchEvents(inner.harness, thread.id, BACKGROUND_CONTEXT);
+				void stream.stop();
+				return stream.snapshot.entries.map((entry) => ({ id: entry.id as unknown as number, head: entry.head as unknown as number | undefined }));
+			});
+		await runInDurableObject(stub, async (instance) => {
+			const inner = instance as unknown as { threads: { keeping: Set<object> }; harness: { conversation(id: number, context: unknown): Promise<{ compact(options: undefined, context: unknown): Promise<unknown> }>; waitForTask(task: unknown, context: unknown): Promise<unknown> } };
+			// Keep next to nothing, so these few short entries are worth a compaction.
+			const keep = { tokens: 1 };
+			inner.threads.keeping.add(keep);
+			try {
+				const conversation = await inner.harness.conversation(thread.id, BACKGROUND_CONTEXT);
+				await inner.harness.waitForTask(await conversation.compact(undefined, BACKGROUND_CONTEXT), BACKGROUND_CONTEXT);
+			} finally {
+				inner.threads.keeping.delete(keep);
+			}
+		});
+		await ask("three");
+		await settle(stub);
+		const view = await whole();
+		// Compacted: the view starts with its marker, newer by id than what follows it.
+		expect(view[0]!.head).toBeDefined();
+		for (const before of [999999, ...view.map((entry) => entry.id), view[0]!.id + 1, 1]) {
+			const page = await call(stub, `/conversations/${thread.id}/entries?before=${before}`);
+			const marker = before === view[0]!.id ? [] : [view[0]!.id];
+			const rest = before === view[0]!.id ? [] : view.slice(1).filter((entry) => entry.id < before).map((entry) => entry.id);
+			expect(page.body.entries.map((e: { id: number }) => e.id), `before ${before}`).toEqual([...marker, ...rest]);
+			expect(page.body.more).toBe(false);
+		}
+	});
+
 	it("pages a chat's history before an entry, for any chat a client may open", async () => {
 		const stub = agent("threads-history");
 		const { body: thread } = await call(stub, "/conversations", "POST", { kind: "thread" });

@@ -918,7 +918,7 @@ export class ClientHub {
 				if (end.kind !== "listener_error" || this.streams.get(socket) !== stream) return;
 				this.unwatch(socket);
 				try {
-					socket.close(1011, "event stream stopped");
+					socket.close(4011, "event stream stopped");
 				} catch {
 					// Closed already.
 				}
