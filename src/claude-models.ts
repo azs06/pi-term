@@ -1,10 +1,31 @@
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 
 /**
- * Claude models with the user's Anthropic API key (the Worker secret ANTHROPIC_API_KEY), from pi-ai's catalog. A model
- * newer than the catalog gets an entry here until pi-ai lists it; there is none now (Haiku 5.5's went with pi-ai 1.7).
+ * Claude models with the user's Anthropic API key (the Worker secret ANTHROPIC_API_KEY), plus pi-term's own entries: for
+ * a model newer than the bundled pi-ai catalog, and for one whose catalog entry would change how pi-term's requests go.
  */
+
+/**
+ * Claude Haiku 5.5 (released 2026-10-07), from docs/models/haiku-5-5: adaptive thinking steered by effort (default
+ * medium), no sampling parameters, 1M context, 128K output. Prices are the tier for prompts up to 100K tokens; prompts
+ * over that cost five times as much, which pi-term's requests stay well under. Its docs list mid-conversation effort and
+ * system messages too; they stay off here, untried. pi-ai sends no thinking block for "off" (so Haiku thinks at its
+ * default, medium) and sends effort high for xhigh and max.
+ *
+ * pi-ai 1.7 lists the model with another entry: "off" turns thinking off, xhigh and max are sent as such, and prompts
+ * over 100K tokens are priced at their tier. This entry stays in its place (the user's choice, 2026-12-03), so the jobs
+ * model and the photo describer answer as they did; taking the catalog's is deleting this one.
+ */
+const HAIKU_5_5: Model<Api> = {
+	...ANTHROPIC_MODELS["claude-sonnet-5-5"],
+	id: "claude-haiku-5-5",
+	name: "Claude Haiku 5.5",
+	cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+	thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null },
+	compat: { forceAdaptiveThinking: true, supportsTemperature: false, supportsStrictTools: true },
+} as Model<Api>;
 
 type CacheControl = Record<string, unknown>;
 type Block = { type?: string; text?: string; cache_control?: CacheControl };
@@ -43,12 +64,13 @@ function withSettledView<T extends { onPayload?: (payload: unknown, model: Model
 }
 
 /**
- * pi-ai's Anthropic provider. A model named in `outputLimits` writes at
+ * pi-ai's Anthropic provider, with the models its catalog doesn't have yet. A model named in `outputLimits` writes at
  * most what its function gives for the model's prices, in tokens (thinking and answer together): the advisor's
  * (src/advisor/extension.ts `advisorMaxTokens`), whose one reply is how it keeps to its spend.
  */
 export function claudeProvider(outputLimits: Readonly<Record<string, (cost: Model<Api>["cost"]) => number>> = {}): Provider<Api> {
 	const base = anthropicProvider() as unknown as Provider<Api>;
+	const own = [HAIKU_5_5];
 	const limited = (model: Model<Api>): Model<Api> => {
 		const limit = outputLimits[model.id];
 		return limit === undefined ? model : { ...model, maxTokens: Math.min(model.maxTokens, limit(model.cost)) };
@@ -59,7 +81,8 @@ export function claudeProvider(outputLimits: Readonly<Record<string, (cost: Mode
 		baseUrl: base.baseUrl,
 		headers: base.headers,
 		auth: base.auth,
-		getModels: () => base.getModels().map(limited),
+		// pi-term's entry for a model goes in place of the catalog's.
+		getModels: () => [...base.getModels().filter((model) => !own.some((mine) => mine.id === model.id)), ...own].map(limited),
 		stream: (model, context, options) => base.stream(model, context, withSettledView(options)),
 		streamSimple: (model, context, options) => base.streamSimple(model, context, withSettledView(options)),
 	};
