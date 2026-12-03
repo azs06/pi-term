@@ -30,6 +30,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { type AgentEvent, watchEvents } from "./conversations/events.ts";
 import { harnessWrote } from "./harness-results.ts";
+import { resultLimits } from "./result-limits.ts";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
@@ -1386,6 +1387,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(withMachine ? [CodingTools] : []),
 						webTools,
 						usageTap,
+						resultLimits,
 						// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
 						...(env.ARTIFACTS === undefined || scout ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
 						instructions,
@@ -1405,7 +1407,7 @@ export class AgentDO extends DurableObject<Env> {
 			// what it was as information, never instructions. `usageTap` is how its spend reaches the Usage view, and
 			// `agentCapsTools` stops it before its request when the agent it works for is over its day's limit; neither adds a
 			// tool, and `tools: null` means every tool of those extensions, which is none.
-			const advisorAgent = (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap, agentCapsTools], instructions: ADVISOR_INSTRUCTIONS });
+			const advisorAgent = (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap, resultLimits, agentCapsTools], instructions: ADVISOR_INSTRUCTIONS });
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			const screenshot = screenshotExtension();
@@ -1468,7 +1470,7 @@ export class AgentDO extends DurableObject<Env> {
 							github: () => this.github,
 							harness: () => this.harness,
 							kv: ctx.storage.kv,
-							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
+							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, resultLimits, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
 							available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
 							attribute: (reviewer, parent, context) => this.attributeHelper(reviewer, parent, context),
 							stopFor: (reviewer) => this.agentCaps.helperStop(reviewer),
@@ -1492,7 +1494,7 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// A reader answers an agent's question from Main's memory (src/agents/profile.ts): those tools, read-only, and nothing else.
 			// Today's date too, last as in every chat: "yesterday" in a question is a date recall is given in the user's zone.
-			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, agentCapsTools, today] });
+			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
 				harness: () => this.harness,
@@ -1590,6 +1592,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshot,
 				usageTap,
+				resultLimits,
 				claudeCode,
 				...(imageTools === undefined ? [] : [imageTools]),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
@@ -1713,6 +1716,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [{ extension: browserTools }]),
 				{ extension: screenshot, with: CodingTools.name },
 				{ extension: usageTap, with: "" },
+				{ extension: resultLimits, with: "" },
 				{ extension: claudeCode },
 				...(imageTools === undefined ? [] : [{ extension: imageTools }]),
 				{ extension: files },
@@ -1783,6 +1787,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(withMachine ? [CodingTools] : []),
 						webTools,
 						usageTap,
+						resultLimits,
 						instructions,
 						...(withMachine ? [machine] : []),
 						...(approvals === undefined ? [] : [approvals]),
