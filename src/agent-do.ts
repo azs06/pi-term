@@ -1407,7 +1407,7 @@ export class AgentDO extends DurableObject<Env> {
 			// what it was as information, never instructions. `usageTap` is how its spend reaches the Usage view, and
 			// `agentCapsTools` stops it before its request when the agent it works for is over its day's limit; neither adds a
 			// tool, and `tools: null` means every tool of those extensions, which is none.
-			const advisorAgent = (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap, resultLimits, agentCapsTools], instructions: ADVISOR_INSTRUCTIONS });
+			const advisorAgent = (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap, agentCapsTools], instructions: ADVISOR_INSTRUCTIONS });
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			const screenshot = screenshotExtension();
