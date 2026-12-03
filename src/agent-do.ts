@@ -543,9 +543,10 @@ function machineExtension(
 				afterTool(call, result, api) {
 					const runnerId = pinned(api.conversationId);
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
-					// A call the harness refused before it started (blocked, bad arguments) reached no machine: nothing ran
-					// there, nothing changed there, and the notices wait for a call that does run.
-					if (harnessWrote(result) === "never-ran") return undefined;
+					// Only a call that ran to its end, as before pi-durable 1.5 called this for the results the harness writes
+					// itself. One it refused (blocked, bad arguments) or that was stopped while it waited to be approved reached
+					// no machine; one cut off on the way says so itself. The notices wait for a call that does run.
+					if (harnessWrote(result) !== undefined) return undefined;
 					ran(api.conversationId, runnerId);
 					// What the call changed on the cloud machine is kept now, so a crash loses at most the call running then.
 					if (runnerId === CLOUD_RUNNER && call.name !== "read") changedOnCloud();

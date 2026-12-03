@@ -14,7 +14,7 @@ it("replaces images that are together too large to store with a line each, in th
 	const big = image(MAX_RESULT_IMAGE_CHARS + 1);
 	const kept = { severity: "info" as const, code: "image", message: "Read image file [image/png]." };
 	const result = withoutOversizedImages({ output: [big], structuredOutput: big, diagnostics: [kept], details: { n: 1 } })!;
-	expect(result.output).toEqual([{ type: "text", text: expect.stringContaining("An image (image/png, 1.0 MB) is not shown") }]);
+	expect(result.output).toEqual([{ type: "text", text: expect.stringContaining("An image (image/png, 1.4 MB) is not shown") }]);
 	expect(result.structuredOutput).toEqual(expect.stringContaining("is not shown"));
 	expect(result).toMatchObject({ diagnostics: [kept], details: { n: 1 } });
 	// Several that only together are too large all go; the text beside them stays, in place.
@@ -37,7 +37,8 @@ it("guards a real limit: the Durable Object's SQLite refuses a value over 2 MB, 
 	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("result-limits"));
 	await runInDurableObject(stub, (_instance, state) => {
 		state.storage.sql.exec("CREATE TABLE IF NOT EXISTS probe (v TEXT)");
-		const row = (chars: number) => JSON.stringify({ role: "toolResult", content: [image(chars)] });
+		// A row as full as the guard allows: the images, and the most text the harness keeps beside them.
+		const row = (chars: number) => JSON.stringify({ role: "toolResult", content: [{ type: "text", text: "x".repeat(50 * 1024) }, image(chars)], details: { note: "y".repeat(50 * 1024) } });
 		expect(() => state.storage.sql.exec("INSERT INTO probe (v) VALUES (?)", row(MAX_RESULT_IMAGE_CHARS))).not.toThrow();
 		// What pi-durable's read returns without the guard: an image of up to 4.5 MB of base64.
 		expect(() => state.storage.sql.exec("INSERT INTO probe (v) VALUES (?)", row(2.2 * 1024 * 1024))).toThrow(/too big/i);

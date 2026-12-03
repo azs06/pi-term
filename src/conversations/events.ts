@@ -122,11 +122,12 @@ export interface AgentEventStream {
 /** The view's window: more entries than one commit adds. */
 const WINDOW = { min: 50, max: 400 } as const;
 /**
- * How many commits a stream may be behind before it gets a snapshot instead (1.0 kept 100). A streamed answer commits
- * about ten times a second, and a snapshot reads the whole active transcript, so this allows a listener well over a
- * minute of one before it costs that.
+ * How many commits a stream may be behind before it gets a snapshot instead, as in 1.0. Each one waiting keeps its
+ * view, which holds that commit's own copy of whatever is streaming (an answer's text, a tool's output window of up to
+ * 50 KB), and every socket, watcher and job has a queue of its own in the one Durable Object: 100 bounds that at a few
+ * MB a stream. A streamed answer commits about ten times a second, so this is a listener some ten seconds behind.
  */
-export const MAX_PENDING = 1000;
+export const MAX_PENDING = 100;
 const PAGE = 200;
 
 type Parts = { live: LiveState; inbox: InboxState | undefined; agent: AgentState | undefined; usage: UsageState | undefined };

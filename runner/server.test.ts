@@ -1,10 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
-import { RunnerServer, setShellEnv } from "./server.ts";
+import { shellCommandOf, RunnerServer, setShellEnv } from "./server.ts";
 
 let dir: string;
 let frames: FromRunner[];
@@ -175,6 +176,18 @@ onMac("confines an argv command as it does a shell command, and hands its words 
 	expect(await read(["/usr/bin/printf", "%s|", "a  b", "it's", "$HOME", "*", "-n"])).toEqual({ exitCode: 0, text: "a  b|it's|$HOME|*|-n|" });
 	// A list that is not a program and its arguments is refused, never handed to a shell.
 	for (const bad of [[], ["ls", 1], { 0: "ls" }]) expect(await call("exec", bad, {}).done).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
+});
+
+it("turns a program and its arguments into one exec for the confined shell, each word quoted", () => {
+	expect(shellCommandOf("ls -l | wc")).toBe("ls -l | wc");
+	for (const bad of [[], ["ls", 1], { 0: "ls" }, undefined, 7]) expect(shellCommandOf(bad)).toBeUndefined();
+	// bash, as the wrapper runs it, gives the program exactly the words: nothing split, expanded or run.
+	const words = ["a  b", "it's", "$HOME", "*", "-n", "$(touch /tmp/pi-term-never)", "; echo no", ""];
+	const ran = spawnSync("/bin/bash", ["-c", shellCommandOf(["/usr/bin/printf", "%s|", ...words])!], { encoding: "utf8" });
+	expect(ran.stdout).toBe(`${words.join("|")}|`);
+	// The program replaces the shell: a builtin or a function of that name never stands in for it.
+	expect(spawnSync("/bin/bash", ["-c", "shopt"], { encoding: "utf8" }).status).toBe(0);
+	expect(spawnSync("/bin/bash", ["-c", shellCommandOf(["shopt"])!], { encoding: "utf8" }).status).not.toBe(0);
 });
 
 it("treats null option arguments as omitted", async () => {

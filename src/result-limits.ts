@@ -1,11 +1,12 @@
 import { defineExtension, hook, type ToolExecutionResult, ToolTask } from "@earendil-works/pi-durable";
-import { MAX_PHOTO_CHARS } from "./photos.ts";
 
 /**
- * The most base64 a tool result's images may hold together: a transcript row holds 2 MB (a Durable Object's SQLite
- * refuses a larger value), and a result is one row, as a message's photos are (src/photos.ts).
+ * The most base64 a tool result's images may hold together. A result is one transcript row, and a row holds 2 MB (a
+ * Durable Object's SQLite refuses a larger value): this leaves 190 KB for the result's text, which the harness bounds
+ * at 50 KB, its diagnostics and details. Higher than a message's photos get (src/photos.ts), so that a screenshot that
+ * was stored before still is.
  */
-export const MAX_RESULT_IMAGE_CHARS = MAX_PHOTO_CHARS;
+export const MAX_RESULT_IMAGE_CHARS = 1_900_000;
 
 const sizeOf = (chars: number) => `${((chars * 0.75) / (1024 * 1024)).toFixed(1)} MB`;
 
