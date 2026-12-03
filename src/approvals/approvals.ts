@@ -6,6 +6,7 @@ import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
 import type { CardLead, PluginCall } from "../plugins/types.ts";
 import { gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
+import { harnessWrote } from "../harness-results.ts";
 
 /**
  * Approvals for outward actions: a tool call that acts outside the user's machine and chat (pushing code to a remote
@@ -465,7 +466,7 @@ export type ApprovalDeps = {
 	readonly ownerEmail?: () => string | undefined;
 	/**
 	 * Whether a tool call is still running, so an approved push keeps its write window only while it really runs: a
-	 * cancelled or interrupted call never reaches `afterTool`, which would otherwise close it.
+	 * call cut short by a restart may never reach `afterTool`, which would otherwise close it.
 	 */
 	readonly toolRunning?: (conversationId: string, taskId: string) => Promise<boolean>;
 	/** Whether an unanswered approval in this conversation parks (stays answerable) instead of being denied: the user's lasting chats. */
@@ -766,10 +767,16 @@ export class Approvals {
 		this.openPushWindow(scope, runnerId);
 	}
 
-	private pushEnded(taskId: string): void {
+	/**
+	 * An approved push's call ended. One that ran to its end keeps the window open from now (`completed`); one the
+	 * harness ended itself (refused before it started, cancelled, cut off) is only forgotten, as when it stops without
+	 * saying so (`pushRecentlyApproved`): the window it opened at its start runs out by itself.
+	 */
+	private pushEnded(taskId: string, completed: boolean): void {
 		const running = this.deps.kv.get<RunningPush>(PUSH_RUNNING_PREFIX + taskId);
 		if (running === undefined) return;
 		this.deps.kv.delete(PUSH_RUNNING_PREFIX + taskId);
+		if (!completed) return;
 		// One from before scopes is its conversation's owner's: Main's on any machine, as before; an agent's on none it can name.
 		const scope = running.scope ?? this.scopeOf(running.conversationId);
 		if (running.scope === undefined && scope === MAIN_SCOPE) this.deps.kv.put(PUSH_APPROVED_KEY, this.now() + PUSH_WINDOW_MS);
@@ -1165,8 +1172,8 @@ export class Approvals {
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: (call, api, context) => this.check(call, api, context),
-					afterTool: (_call, _result, api) => {
-						this.pushEnded(String(api.taskId));
+					afterTool: (_call, result, api) => {
+						this.pushEnded(String(api.taskId), harnessWrote(result) === undefined);
 						this.deps.released?.(String(api.conversationId), String(api.taskId));
 						return undefined;
 					},
