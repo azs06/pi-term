@@ -3,8 +3,8 @@
  * frame re-renders only the rows that changed (while a reply streams, just the live one). React keeps each row's
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
-import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentAskView, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
@@ -159,6 +159,11 @@ function useAgentName(agentId: unknown): string | undefined {
 	return useConv((c) => (typeof agentId === "string" ? c.summaries.find((row) => row.agent?.id === agentId)?.agent?.name : undefined));
 }
 
+/** An agent's sidebar record by id (referentially stable while summaries don't change), for tile and name before a call settles. */
+function useAgentMeta(agentId: unknown) {
+	return useConv((c) => (typeof agentId === "string" ? c.summaries.find((row) => row.agent?.id === agentId)?.agent : undefined));
+}
+
 function User({ item }: { item: UserItem }) {
 	return (
 		<li className="item user" {...pressHandlers(item)}>
@@ -287,25 +292,44 @@ function openOnTap(event: MouseEvent<HTMLElement>, link: string): void {
 }
 
 /**
- * Main's message to an agent: one folded line, "Asked Scout: …", then "Scout is working…" while it does; opened, all
- * of what Main sent (or why it wasn't sent) and a link to the agent's chat.
+ * Main's message to an agent: a quiet left-ruled disclosure (like Trace) so an outgoing handoff stays lighter than the
+ * Report card that answers it. Collapsed: chevron, agent tile, "Asked Name · state", single-line preview, and Open chat
+ * as a sibling pill on the right. Expanded: preview hides so the first line isn't duplicated, and what Main sent (or why
+ * it wasn't sent) sits along the left rail.
  */
 function AgentAsk({ item }: { item: AgentAskItem }) {
-	const agentId = item.args?.agentId;
-	const name = useAgentName(agentId);
-	const view = agentAskView(item, name !== undefined ? new Map([[agentId as string, name]]) : undefined);
+	const [open, setOpen] = useState(false);
+	const panelId = useId();
+	const agentId = item.agentId ?? item.args?.agentId;
+	const agent = useAgentMeta(agentId);
+	const parts = agentAskParts(item, agent?.name !== undefined && typeof item.args?.agentId === "string" ? new Map([[item.args.agentId, agent.name]]) : undefined);
+	const tile = item.tile ?? (agent ? { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }), ...(agent.face && { face: agent.face }) } : { name: parts.who });
 	const notSent = askNotSent(item);
 	const why = notSent ? askNotSentBody(item) : undefined;
+	const bodyText = String(item.args?.text ?? "");
+	const hasBody = Boolean(why || bodyText.trim());
 	return (
-		// Not sent: "· not sent" in the colour of a failure, not of a step that went.
-		<li className="item agent-ask" data-status={item.status} data-working={String(Boolean(item.working))} data-error={notSent ? "true" : undefined}>
-			<details className="ask-card">
-				<summary>
+		// Not sent: "· not sent" and the left rail in the colour of a failure, not of a step that went.
+		<li className="item agent-ask" data-status={item.status} data-working={String(Boolean(item.working))} data-error={notSent ? "true" : undefined} data-open={open ? "true" : undefined}>
+			<div className="agent-ask-bar">
+				<button type="button" className="agent-ask-toggle" aria-expanded={open} aria-controls={hasBody ? panelId : undefined} disabled={!hasBody} onClick={() => setOpen((v) => !v)}>
 					<Icon path={CHEVRON_RIGHT} size={14} />
-					<span className="ask-question">{view.line}</span>
-					<span className="ask-state">{view.state ? `· ${view.state}` : ""}</span>
-				</summary>
-				<div className="body">
+					<Avatar agent={tile} className="agent-avatar agent-tile agent-ask-tile" />
+					<span className="agent-ask-who">
+						<span className="agent-ask-verb">{parts.verb}</span> <span className="agent-ask-name">{parts.who}</span>
+					</span>
+					{parts.state && <span className="ask-state">{`· ${parts.state}`}</span>}
+					{parts.preview && <span className="agent-ask-preview">{parts.preview}</span>}
+				</button>
+				{item.chat !== undefined && (
+					<a className="report-open agent-ask-open" href={chatHash(item.chat)} aria-label={`Open ${parts.who}'s chat`}>
+						Open chat
+						<Icon path={CHEVRON_RIGHT_ICON} size={14} />
+					</a>
+				)}
+			</div>
+			{hasBody && (
+				<div id={panelId} className="agent-ask-rail" hidden={!open}>
 					{why ? (
 						<p className="ask-why">
 							{why.text}
@@ -320,17 +344,10 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 						</p>
 					) : (
 						// What Main sent, as it wrote it: its formatting drawn, nothing in it a link (it may quote what it read).
-						<Quoted className="ask-sent" text={String(item.args?.text ?? "")} />
-					)}
-					{item.chat !== undefined && (
-						<p className="ask-open">
-							<a className="session-open" href={chatHash(item.chat)}>
-								Open chat
-							</a>
-						</p>
+						<Quoted className="body agent-ask-sent" text={bodyText} />
 					)}
 				</div>
-			</details>
+			)}
 		</li>
 	);
 }
