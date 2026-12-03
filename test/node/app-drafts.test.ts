@@ -191,14 +191,33 @@ describe("sending", () => {
 		expect(draftsSent()).toEqual([]);
 		wire.connected = true;
 		syncDrafts();
-		expect(draftsSent()).toEqual([{ conversationId: 1, text: "offline words" }]);
+		// Changed offline: only if the server's is still the one it was changed from (none here).
+		expect(draftsSent()).toEqual([{ conversationId: 1, text: "offline words", base: 0 }]);
 		draftsCutOff();
 		syncDrafts();
 		// Only if the server's is still the one it was changed from (none here): it may have got there.
 		expect(draftsSent()).toEqual([
-			{ conversationId: 1, text: "offline words" },
+			{ conversationId: 1, text: "offline words", base: 0 },
 			{ conversationId: 1, text: "offline words", base: 0 },
 		]);
+	});
+
+	it("doesn't put a draft changed offline back up over a send from another device since", async () => {
+		type("hello");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		answer(5);
+		// Offline, the draft is changed; meanwhile the laptop sends it, and the server empties it.
+		wire.connected = false;
+		type("hello there");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		wire.connected = true;
+		syncDrafts();
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello there", base: 5 });
+		// Typed online, the last write still wins.
+		frame({ at: 7, draft: null, mine: true, refused: "that chat's draft changed since" });
+		type("hello again");
+		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
+		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello again" });
 	});
 
 	it("doesn't put a write the closed socket may have lost back up over a send from another device since", async () => {

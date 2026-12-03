@@ -153,8 +153,11 @@ describe("the user's move of a chat", () => {
 		// No card was asked: the sheet's question was the approval.
 		const pending = (await (await stub.fetch("https://agent/approvals")).json()) as { pending: unknown[] };
 		expect(pending.pending).toEqual([]);
-		// Back to the primary and to the cloud machine: free, as for the agent.
+		// The primary by name: the user's own move asks nothing, and the chat is put on it (it stays there while it sleeps).
 		expect(await move(stub, { machine: "primary" })).toMatchObject({ status: 200, body: { moved: "mac" } });
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
+		// Automatic: it follows the primary again, with no machine of its own.
+		expect(await move(stub, { machine: "auto" })).toMatchObject({ status: 200, body: { moved: "auto", machine: { pref: "primary", home: "mac" } } });
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 		app.socket.close();
 	});
@@ -277,17 +280,30 @@ describe("other routes with several machines", () => {
 	});
 });
 
-it("asleep machines keep their place in the view: a chat whose machine sleeps goes to the cloud machine", async () => {
+it("asleep machines keep their place in the view: a chat that follows the primary goes to the cloud machine", async () => {
 	const stub = agent("ui-frame-asleep");
+	const mac = await machine(stub, "mac");
+	await mintRunnerToken(stub, "work", { name: "Work laptop" });
+	await machine(stub, "work");
+	const app = await client(stub);
+	await app.next((m) => m?.machine === "mac");
+	mac.socket.close(1001, "lid closed");
+	await waitForRunnerGone(stub, mac.hostname);
+	expect(await app.next((m) => m?.machine !== "mac")).toMatchObject({ machine: "cloud", home: "mac", why: "asleep", pref: "primary" });
+	app.socket.close();
+});
+
+it("a chat put on a machine stays there in the view while it sleeps, never the cloud machine by itself", async () => {
+	const stub = agent("ui-frame-asleep-pinned");
 	const mac = await machine(stub, "mac");
 	await mintRunnerToken(stub, "work", { name: "Work laptop" });
 	await machine(stub, "work");
 	await kvPut(stub, "machine-pref", { kind: "pin", machine: "mac", at: Date.now() });
 	const app = await client(stub);
-	await app.next((m) => m?.machine === "mac");
+	await app.next((m) => m?.machine === "mac" && m.why === "home");
 	mac.socket.close(1001, "lid closed");
 	await waitForRunnerGone(stub, mac.hostname);
-	expect(await app.next((m) => m?.machine !== "mac")).toMatchObject({ machine: "cloud", home: "mac", why: "asleep", pref: "pin" });
+	expect(await app.next((m) => m?.why !== "home")).toMatchObject({ machine: "mac", home: "mac", why: "offline", pref: "pin" });
 	app.socket.close();
 });
 
@@ -473,7 +489,7 @@ describe("the user's move while a run is on the cloud machine", () => {
 		expect(out.afterStart).toMatchObject({ kind: "pin", machine: "box" });
 		expect(out.back).toMatchObject({ status: 200, body: { moved: "mac" } });
 		expect(out.back.body.handoff).toBeUndefined();
-		expect(out.pref).toBeUndefined();
+		expect(out.pref).toMatchObject({ kind: "pin", machine: "mac" });
 	});
 
 	it("keeps a move use_machine made while the run's cloud machine started, rather than overwrite it with the run's fallback", async () => {

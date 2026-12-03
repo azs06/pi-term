@@ -75,9 +75,81 @@ fi
 
 "$NODE" -e 'const [major] = process.versions.node.split(".").map(Number); process.exit(major >= 24 ? 0 : 1)' \
 	|| { echo "node >= 24 required (found $("$NODE" --version))" >&2; exit 1; }
+# What this machine must have to run the runner (on Linux: no WSL 1, a systemd user session), and where its service
+# goes. Checked before a machine is paired (--pair), so one that can't run the runner isn't left paired, with a
+# credential and no service; otherwise once its name is known, as before.
+PLATFORM_CHECKED=""
+check_platform() {
+	[ -z "$PLATFORM_CHECKED" ] || return 0
+	PLATFORM_CHECKED=yes
+	ACCESS="$HOME/.config/pi-term/access.jsonc"
+
+	if [ "$OS" = Darwin ]; then
+		LABEL=com.pi-term.runner
+		PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+		LOG="$HOME/Library/Logs/pi-term-runner.log"
+		mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
+	else
+		# WSL is Linux with differences the runner checks for (runner/install-report.ts reports them, one key=value per line):
+		# WSL 1 cannot run the sandbox, systemd is off unless /etc/wsl.conf turns it on, Windows folders are on the PATH, and
+		# the Windows drives under /mnt are slow. A report that fails, or names no Linux, stops here: guessing plain Linux
+		# would skip the WSL 1 refusal and put the Windows folders on the unit's PATH.
+		REPORT="$("$NODE" "$REPO/runner/install-report.ts" "$REPO" "$ACCESS")" \
+			|| { echo "could not tell what kind of Linux this is: runner/install-report.ts failed (its error is above)" >&2; exit 1; }
+		REPORTED_OS=""
+		WSL=""
+		WSL_SYSTEMD=""
+		DISTRO=""
+		UNIT_PATH="$PATH"
+		USERNS=""
+		SLOW=()
+		while IFS= read -r line; do
+			case "$line" in
+				os=*) REPORTED_OS="${line#os=}" ;;
+				wsl=*) WSL="${line#wsl=}" ;;
+				systemd=*) WSL_SYSTEMD="${line#systemd=}" ;;
+				distro=*) DISTRO="${line#distro=}" ;;
+				path=*) UNIT_PATH="${line#path=}" ;;
+				userns=*) USERNS="${line#userns=}" ;;
+				slow=*) SLOW+=("${line#slow=}") ;;
+			esac
+		done <<< "$REPORT"
+		if [ "$REPORTED_OS" != linux ] && [ "$REPORTED_OS" != wsl ]; then
+			echo "could not tell what kind of Linux this is: runner/install-report.ts printed no os=linux or os=wsl line (it printed: ${REPORT:-nothing})" >&2
+			exit 1
+		fi
+		if [ "$WSL" = 1 ]; then
+			echo "this is WSL 1, which has no Linux kernel namespaces, so the runner's sandbox (bubblewrap) cannot run here." >&2
+			echo "  convert the distro to WSL 2, in Windows: wsl.exe --set-version ${DISTRO:-<distro>} 2 (wsl.exe -l -v lists them); then run this again" >&2
+			exit 1
+		fi
+		for folder in ${SLOW[@]+"${SLOW[@]}"}; do
+			echo "warning: $folder is on a Windows drive: slow for git and builds, and its file permissions are not real. Keep it in the Linux file system (such as ~/code) instead" >&2
+		done
+		UNIT=pi-term-runner.service
+		UNIT_FILE="$HOME/.config/systemd/user/$UNIT"
+		if ! systemctl --user show-environment >/dev/null 2>&1; then
+			if [ "$WSL" = 2 ] && [ "$WSL_SYSTEMD" = configured ]; then
+				echo "systemd is turned on in /etc/wsl.conf but not running yet: restart WSL (in Windows: wsl.exe --shutdown), open the distro again, and run this again" >&2
+			elif [ "$WSL" = 2 ] && [ "$WSL_SYSTEMD" != running ]; then
+				cat >&2 <<-SYSTEMD
+	systemd is off in this WSL distro, and the runner runs as a systemd user unit. Turn it on in /etc/wsl.conf:
+	  printf '[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf
+	(or add systemd=true to its [boot] section if it has one), restart WSL (in Windows: wsl.exe --shutdown), open the
+	distro again, and run this again. Until then you can run the runner by hand: PI_TERM_RUNNER=${NAME:-${PI_TERM_RUNNER:-<name>}} node runner/main.ts
+	SYSTEMD
+			else
+				echo "no systemd user session (systemctl --user fails); log in through a normal session or ssh, not su/sudo" >&2
+			fi
+			exit 1
+		fi
+		mkdir -p "$(dirname "$UNIT_FILE")"
+	fi
+}
 # Pairing waits for the user to approve the code; it refuses a folder that holds a credential already. It runs before
 # the name is looked for: the approval names the machine, in runner.json.
 if [ -n "$PAIR" ]; then
+	check_platform
 	PI_TERM_HOME="$HOME/.config/pi-term" "$NODE" "$REPO/runner/main.ts" --pair || exit 1
 fi
 [ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (pair this machine with: $0 --pair, or mint one with: npm run pt -- runner-token ${NAME:-${PI_TERM_RUNNER:-<name>}})" >&2; exit 1; }
@@ -110,69 +182,7 @@ if [ -n "$PAIRED_ID" ] && [ "$RUNNER" != "$PAIRED_ID" ]; then
 	echo "warning: installing as \"$RUNNER\", but $HOME/.config/pi-term/runner.json says this machine is \"$PAIRED_ID\" and its credential is for that id" >&2
 fi
 
-ACCESS="$HOME/.config/pi-term/access.jsonc"
-
-if [ "$OS" = Darwin ]; then
-	LABEL=com.pi-term.runner
-	PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-	LOG="$HOME/Library/Logs/pi-term-runner.log"
-	mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
-else
-	# WSL is Linux with differences the runner checks for (runner/install-report.ts reports them, one key=value per line):
-	# WSL 1 cannot run the sandbox, systemd is off unless /etc/wsl.conf turns it on, Windows folders are on the PATH, and
-	# the Windows drives under /mnt are slow. A report that fails, or names no Linux, stops here: guessing plain Linux
-	# would skip the WSL 1 refusal and put the Windows folders on the unit's PATH.
-	REPORT="$("$NODE" "$REPO/runner/install-report.ts" "$REPO" "$ACCESS")" \
-		|| { echo "could not tell what kind of Linux this is: runner/install-report.ts failed (its error is above)" >&2; exit 1; }
-	REPORTED_OS=""
-	WSL=""
-	WSL_SYSTEMD=""
-	DISTRO=""
-	UNIT_PATH="$PATH"
-	USERNS=""
-	SLOW=()
-	while IFS= read -r line; do
-		case "$line" in
-			os=*) REPORTED_OS="${line#os=}" ;;
-			wsl=*) WSL="${line#wsl=}" ;;
-			systemd=*) WSL_SYSTEMD="${line#systemd=}" ;;
-			distro=*) DISTRO="${line#distro=}" ;;
-			path=*) UNIT_PATH="${line#path=}" ;;
-			userns=*) USERNS="${line#userns=}" ;;
-			slow=*) SLOW+=("${line#slow=}") ;;
-		esac
-	done <<< "$REPORT"
-	if [ "$REPORTED_OS" != linux ] && [ "$REPORTED_OS" != wsl ]; then
-		echo "could not tell what kind of Linux this is: runner/install-report.ts printed no os=linux or os=wsl line (it printed: ${REPORT:-nothing})" >&2
-		exit 1
-	fi
-	if [ "$WSL" = 1 ]; then
-		echo "this is WSL 1, which has no Linux kernel namespaces, so the runner's sandbox (bubblewrap) cannot run here." >&2
-		echo "  convert the distro to WSL 2, in Windows: wsl.exe --set-version ${DISTRO:-<distro>} 2 (wsl.exe -l -v lists them); then run this again" >&2
-		exit 1
-	fi
-	for folder in ${SLOW[@]+"${SLOW[@]}"}; do
-		echo "warning: $folder is on a Windows drive: slow for git and builds, and its file permissions are not real. Keep it in the Linux file system (such as ~/code) instead" >&2
-	done
-	UNIT=pi-term-runner.service
-	UNIT_FILE="$HOME/.config/systemd/user/$UNIT"
-	if ! systemctl --user show-environment >/dev/null 2>&1; then
-		if [ "$WSL" = 2 ] && [ "$WSL_SYSTEMD" = configured ]; then
-			echo "systemd is turned on in /etc/wsl.conf but not running yet: restart WSL (in Windows: wsl.exe --shutdown), open the distro again, and run this again" >&2
-		elif [ "$WSL" = 2 ] && [ "$WSL_SYSTEMD" != running ]; then
-			cat >&2 <<SYSTEMD
-systemd is off in this WSL distro, and the runner runs as a systemd user unit. Turn it on in /etc/wsl.conf:
-  printf '[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf
-(or add systemd=true to its [boot] section if it has one), restart WSL (in Windows: wsl.exe --shutdown), open the
-distro again, and run this again. Until then you can run the runner by hand: PI_TERM_RUNNER=$RUNNER node runner/main.ts
-SYSTEMD
-		else
-			echo "no systemd user session (systemctl --user fails); log in through a normal session or ssh, not su/sudo" >&2
-		fi
-		exit 1
-	fi
-	mkdir -p "$(dirname "$UNIT_FILE")"
-fi
+check_platform
 
 # Stop the runner and wait until it has exited (bootstrapping while the old one is still going fails).
 stop_runner() {

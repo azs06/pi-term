@@ -34,7 +34,14 @@ export async function setupPush(): Promise<void> {
 	alerts.setState({ registration, shown: true });
 	const subscription = await registration.pushManager.getSubscription();
 	// Tell the agent again on each start: it drops devices the push service reports gone, and this one may be back.
-	if (subscription && Notification.permission === "granted") postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel(), deviceId }).catch(() => {});
+	// `renew`: not the user turning them on. A device removed in Settings stays removed: its browser subscription goes too.
+	if (subscription && Notification.permission === "granted") {
+		const answer = await postJSON<{ removed?: boolean }>("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel(), deviceId, renew: true }).catch(() => undefined);
+		if (answer?.removed === true) {
+			await subscription.unsubscribe().catch(() => false);
+			return renderAlerts(false);
+		}
+	}
 	renderAlerts(Boolean(subscription));
 }
 

@@ -95,6 +95,9 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 	return { name, ...(note && { note }), state: online ? "online" : "offline" };
 }
 
+/** The sheet's "Automatic" choice, as the server's move takes it (use_machine "auto"). */
+export const AUTO_MACHINE = "auto";
+
 export type SheetOption = {
 	id: string;
 	name: string;
@@ -114,6 +117,11 @@ export type SheetOption = {
  * chat is on is marked; a Restricted machine is refused for a coding session, and one asleep while the chat's work on
  * the cloud machine must be copied to it; nothing is offered while a project or a helper holds the chat. Only a
  * Personal machine is primary (a move there asks nothing): with only Restricted ones paired, every move asks.
+ *
+ * First comes "Automatic" (id "auto"), while there is a primary and the chat is no coding session: the chat follows the
+ * primary, and goes to the cloud machine by itself while that sleeps. It is where a chat with no machine of its own is
+ * (`pref: "primary"`), so the primary's own row can then be picked: that puts the chat on it, where it stays while it
+ * sleeps too (src/runner/routing.ts staysHome).
  */
 export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): SheetOption[] {
 	const own = ownMachines([...runners]);
@@ -124,16 +132,25 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 	/** Why a machine of the user's can't be picked, besides a lock. */
 	const refused = (runner: Runner) =>
 		machine.session && runner.restricted ? "Restricted: no GitHub for a coding session" : machine.handoff && !runner.online ? "Asleep: the cloud machine's work is copied to it first" : undefined;
+	// The chat has no machine of its own: it follows the primary ("Automatic" is where it is).
+	const follows = machine.pref === "primary" && primary !== undefined && !machine.session;
 	const options: SheetOption[] = own.map((runner) => ({
 		id: runner.runnerId,
 		name: machineLabel([...runners], runner.runnerId),
 		...((locked ?? refused(runner)) && { disabled: locked ?? refused(runner) }),
-		current: runner.runnerId === where,
+		current: runner.runnerId === where && !follows,
 		primary: runner.runnerId === primary,
 		restricted: runner.restricted === true,
 		state: runner.online ? "online" : runner.state === "never" ? "never connected" : "asleep",
 		asks: runner.runnerId !== primary,
 	}));
+	if (primary !== undefined && !machine.session) {
+		const name = machineLabel([...runners], primary);
+		const runner = own.find((r) => r.runnerId === primary);
+		// Off the cloud machine it is the hand-off to the primary, as that machine's own row is.
+		const off = locked ?? (runner === undefined ? undefined : refused(runner));
+		options.unshift({ id: AUTO_MACHINE, name: "Automatic", ...(off && { disabled: off }), current: follows, primary: false, restricted: false, state: `${name} while it's awake${machine.cloud ? ", Cloud while it sleeps" : ""}`, asks: false });
+	}
 	if (machine.cloud) {
 		const cloud = runners.find((r) => r.runnerId === "cloud");
 		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", asks: false });

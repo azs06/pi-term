@@ -15,9 +15,10 @@ user isn't looking and a half-typed message follows them.
 | Topic | Decision |
 |---|---|
 | Machines | Several of the user's own machines run as runners at once, beside the cloud machine. |
-| Routing | Each chat (and task) is pinned to one machine and never switches mid-run. A new chat uses the primary machine. The user or the agent can move a chat. |
+| Routing | Each chat (and task) is pinned to one machine and never switches mid-run. A new chat uses the primary machine. The user can move a chat; the agent only with the user's yes. |
+| Stays where it started (2026-12-03) | A chat put on one of the user's machines on purpose (the user's move, a move they approved for the agent, a coding session whose first run used it) stays on that machine. While it sleeps, the chat goes nowhere by itself: an attended run asks a card (another awake Personal machine, else the cloud), and a no, no answer, or nobody there leaves it on its machine, whose tools fail until it wakes. A chat with no machine of its own ("Automatic") follows the primary, and still goes to the cloud by itself while the primary sleeps. This replaces the Fallback row for chats put on a machine. |
 | Fallback | Pinned machine asleep and another personal machine awake: a card asks "use <machine>?". Approve continues there; deny goes to the cloud; no answer in 2 minutes goes to the cloud. No other machine awake: the cloud. After an approval the chat stays there even when the Mac wakes; the agent is told, and moving back to the primary is free. |
-| Agent moves | Free to the primary or the cloud. Any other named machine needs an approval card. |
+| Agent moves | Every move the agent makes asks the user on a card first, the primary and the cloud included (2026-12-03; it was free to those two). The user's own move from the machine sheet asks nothing more than the sheet does. |
 | Trust | Two presets, Personal and Restricted, stored as per-capability toggles. Restricted is tools only: no GitHub, workspace sync, Artifacts, USER.md or relay. |
 | Relay | Any machine with a login relays subscription models and runs `claude_code`. Order: the chat's machine, the primary, any other (same account first), then the API chain. The relay machine is independent of the tool machine and sticky per chat. |
 | Platforms | macOS, then Linux (systemd, bubblewrap sandbox), then Windows through WSL. |
@@ -59,7 +60,17 @@ A Restricted machine still runs the agent's file and shell tools within its own 
   answer in 2 minutes: the cloud. Jobs never get the card; they go straight to the cloud (or wait, for a named machine).
 - **Stickiness.** A fallback stays until it expires (the cloud's 1 day idle, 3 days at most). An explicit move by the
   user or the agent never expires.
-- **Moves.** `use_machine(name | "cloud" | "primary")` takes effect from the next run. `stay_on_cloud` stays as an alias.
+- **A chat put on a machine stays (2026-12-03).** `staysHome` in `src/runner/routing.ts`: the preference is a pin on
+  one of the user's machines (or a fallback from one). Its machine asleep, `decideMachine` asks a card only for an
+  attended run, offering another awake Personal machine, else the cloud machine; otherwise the run stays on its own
+  machine (`why: "offline"`) and its tools fail with an error that says the chat stays there. The card's no or timeout
+  leaves it there too, and a run that loses the machine midway is not moved to the cloud machine (`lostToCloud`). A
+  coding session is pinned to the machine its first run uses (`choose`), a pre-token Mac included.
+- **Moves.** `use_machine(name | "cloud" | "primary" | "auto")` takes effect from the next run, and always asks the
+  user on a card (`moveCard`). With several machines, "primary" pins the chat to the primary; "auto" (the sheet's
+  **Automatic**) clears the preference, so the chat follows the primary and goes to the cloud machine by itself while it
+  sleeps. With one computer, "primary" is as before (no preference). `stay_on_cloud` stays as an alias; its stay=true
+  asks too, unless the chat's work is on the cloud machine already.
 - **Prompt.** The machine section lists every paired machine (name, platform, home, grants, primary marker) and no
   online state, so sleep and wake don't break the prompt cache. State changes go into tool-result notices.
 

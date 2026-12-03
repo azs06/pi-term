@@ -446,7 +446,9 @@ it("goes back to the cloud machine when the agent asks to, though the Mac is awa
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-stay-true"));
 	const mac = await runner(stub, MAC);
 	faux.setResponses([fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: true })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+	const move = approveMove(stub);
 	expect((await wait(stub, await submit(stub, "get the ticker work back"))).status).toBe("done");
+	expect(await move).toMatchObject({ what: "Move this chat to the cloud machine?" });
 	expect(starts).toEqual([]); // a tool that changes nothing on a machine starts none
 
 	scriptBash(1);
@@ -727,6 +729,19 @@ type Card = { id: string; kind?: string; what?: string; detail?: string; convers
 const allCards = async (stub: DurableObjectStub) => ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: Card[] }).pending;
 const cards = async (stub: DurableObjectStub) => ((await (await stub.fetch("https://agent/approvals")).json()) as { pending: Card[] }).pending.filter((card) => card.kind === "cloud-wake");
 /** The cloud wake card, once one is asked (and, with `parked`, once nobody waits on it any more). */
+/** The agent's own move asks the user first (stay_on_cloud stay=true, use_machine): says yes to that card once it is asked. */
+async function approveMove(stub: DurableObjectStub): Promise<Card> {
+	for (let i = 0; i < 1500; i++) {
+		const found = (await allCards(stub)).find((each) => each.id.startsWith("machine-move:"));
+		if (found !== undefined) {
+			await answer(stub, found.id, true);
+			return found;
+		}
+		await sleep(10);
+	}
+	throw new Error("no move card was asked");
+}
+
 async function card(stub: DurableObjectStub, parked = false): Promise<Card> {
 	for (let i = 0; i < 500; i++) {
 		const [found] = await cards(stub);
@@ -841,7 +856,9 @@ it("after a failed start, a chat whose work is on the cloud machine waits for it
 	cloudTiming.startMs = 100;
 	const mac = await runner(stub, MAC_WITH_GIT);
 	faux.setResponses([fauxAssistantMessage([fauxToolCall("stay_on_cloud", { stay: true })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+	const move = approveMove(stub);
 	expect((await wait(stub, await submit(stub, "back to the cloud work"))).status).toBe("done");
+	await move;
 
 	startError = "container failed to start";
 	const results = scriptBash(2);
@@ -1627,6 +1644,7 @@ it("stay_on_cloud stay=true takes effect at the next tool call: a run on the Mac
 	const mac = await runner(stub, MAC);
 	const results = script([bash("on the mac"), { name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, bash("on the cloud")]);
 	const submitted = submit(stub, "back to the cloud work, now");
+	await approveMove(stub);
 	const cloud = await cloudStarted(stub);
 	expect((await wait(stub, await submitted)).status).toBe("done");
 	expect(mac.calls.map((call) => call.args[0])).toEqual(["on the mac"]);
@@ -1641,6 +1659,7 @@ it("stay_on_cloud stay=true before any tool call: the run's first machine call g
 	const mac = await runner(stub, MAC);
 	const results = script([{ name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, bash("on the cloud")]);
 	const submitted = submit(stub, "back to the cloud work");
+	await approveMove(stub);
 	const cloud = await cloudStarted(stub);
 	expect((await wait(stub, await submitted)).status).toBe("done");
 	expect(cloud.calls.map((call) => call.args[0])).toEqual(["on the cloud"]);

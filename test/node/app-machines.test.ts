@@ -63,21 +63,33 @@ describe("the machine chip and sheet", () => {
 		expect(chipText([MAC, LINUX], { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" })).toEqual({ name: "Cloud", note: "Linux box asleep", state: "online" });
 	});
 
-	it("offers each machine and the cloud machine, marks the chat's, and refuses a Restricted one to a coding session", () => {
+	it("offers Automatic, each machine and the cloud machine, marks the chat's, and refuses a Restricted one to a coding session", () => {
 		const options = sheetOptions([MAC, LINUX, OFFICE, CLOUD], VIEW);
+		// A chat with no machine of its own is on Automatic: the primary's own row can be picked, to put the chat on it.
 		expect(options.map((o) => [o.id, o.current, o.primary, o.restricted, o.asks, o.disabled ?? ""])).toEqual([
-			["mac", true, true, false, false, ""],
+			["auto", true, false, false, false, ""],
+			["mac", false, true, false, false, ""],
 			["box", false, false, false, true, ""],
 			["office", false, false, true, true, ""],
 			["cloud", false, false, false, false, ""],
 		]);
+		expect(options[0]).toMatchObject({ name: "Automatic", state: "Mac while it's awake, Cloud while it sleeps" });
+		expect(canMove(options, "mac")).toBe(true);
+		// Put on the primary, the chat is there, and Automatic can be picked instead.
+		const pinned = sheetOptions([MAC, LINUX, OFFICE, CLOUD], { ...VIEW, pref: "pin" });
+		expect(pinned.filter((o) => o.current).map((o) => o.id)).toEqual(["mac"]);
+		expect(canMove(pinned, "auto")).toBe(true);
+		// A coding session has one machine: no Automatic.
 		const session = sheetOptions([MAC, LINUX, OFFICE, CLOUD], { ...VIEW, session: true });
+		expect(session.map((o) => o.id)).toEqual(["mac", "box", "office", "cloud"]);
+		expect(session.find((o) => o.id === "mac")?.current).toBe(true);
 		expect(session.find((o) => o.id === "office")?.disabled).toBe("Restricted: no GitHub for a coding session");
 		// An open project holds the chat on the cloud machine: nothing can be picked.
 		const locked = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", work: "cloud", why: "project", locked: "project" });
 		expect(locked.every((o) => o.disabled === "A project is open")).toBe(true);
 		// No cloud machine that keeps its work: it isn't offered.
-		expect(sheetOptions([MAC, LINUX], { ...VIEW, cloud: undefined }).map((o) => o.id)).toEqual(["mac", "box"]);
+		expect(sheetOptions([MAC, LINUX], { ...VIEW, cloud: undefined }).map((o) => o.id)).toEqual(["auto", "mac", "box"]);
+		expect(sheetOptions([MAC, LINUX], { ...VIEW, cloud: undefined })[0]?.state).toBe("Mac while it's awake");
 	});
 });
 
@@ -228,6 +240,7 @@ describe("review fixes (PR #318)", () => {
 	it("offers no machine asleep while the chat's work on the cloud machine must be copied to it", () => {
 		const options = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", home: "cloud", work: "cloud", why: "kept", pref: "pin", handoff: true });
 		expect(options.map((o) => [o.id, o.disabled ?? ""])).toEqual([
+			["auto", ""],
 			["mac", ""],
 			["box", "Asleep: the cloud machine's work is copied to it first"],
 			["cloud", ""],

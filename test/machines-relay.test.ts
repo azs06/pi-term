@@ -537,6 +537,24 @@ describe("claude_code across machines", () => {
 	});
 });
 
+describe("claude_code across machines, third review", () => {
+	it("goes on to the primary when the user says no to another machine, rather than not running at all", async () => {
+		const stub = agent("claude-denied-then-primary");
+		// The primary's hello says signed out (it may be minutes old), so the signed-in work laptop is tried first, on a card.
+		const mac = await coder(stub, "mac", { claudeCode: "signed-out" });
+		const work = await coder(stub, "work", { claudeCode: "ok" });
+		const ran = await claudeCode(stub, {}, "deny");
+		expect(ran.card?.runnerId).toBe("work");
+		expect(work.commands).toHaveLength(0);
+		expect(mac.commands).toHaveLength(1);
+		expect(ran.isError).toBe(false);
+		// Named, the no is the answer.
+		const named = await claudeCode(stub, { machine: "work" }, "deny");
+		expect(named).toMatchObject({ isError: true, text: expect.stringContaining("The user said no") });
+		expect(mac.commands).toHaveLength(1);
+	});
+});
+
 describe("claude_code across machines, second review", () => {
 	it("asks before running on a machine a fallback card only offers, though that card waits in the same turn", async () => {
 		const stub = agent("claude-pending-fallback");

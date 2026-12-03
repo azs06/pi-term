@@ -375,6 +375,13 @@ describe("/devices", () => {
 		expect((await call(stub, "/devices")).body.devices.map((d: { id: string }) => d.id)).toEqual(["pt-host-01"]);
 		expect((await call(stub, "/push")).body.devices).toBe(0);
 		expect((await call(stub, "/devices/phone-0001", { method: "DELETE" })).status).toBe(404);
+		// Removed, its browser starting again doesn't subscribe it again (the app's `renew`); turning alerts on there does.
+		const again = { subscription: await subscription("https://push.example/phone"), deviceId: "phone-0001" };
+		expect((await call(stub, "/push/subscribe", { body: { ...again, renew: true } })).body).toEqual({ devices: 0, removed: true });
+		expect((await call(stub, "/push")).body.devices).toBe(0);
+		expect((await call(stub, "/push/subscribe", { body: again })).body).toEqual({ devices: 1 });
+		expect((await call(stub, "/push/subscribe", { body: { ...again, renew: true } })).body).toEqual({ devices: 1 });
+		await call(stub, "/push/unsubscribe", { body: { endpoint: "https://push.example/phone" } });
 
 		// Not signed out: connecting again lists it again, as new.
 		await openClient(stub, "?device=phone-0001&kind=pwa", { "user-agent": iphone });

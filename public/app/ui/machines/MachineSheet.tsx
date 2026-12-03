@@ -2,14 +2,15 @@
  * #machine-sheet: where a chat's tools run (docs/multi-device.md, PR4), opened from its machine chip. It lists the
  * user's machines and the cloud machine; picking one and Move moves the chat (sheet.ts submitMove, the server's
  * use_machine path). A move the agent would need a card for asks the card's question here first, and Move again
- * approves it. A machine can also be made primary.
+ * approves it. A machine can also be made primary. "Automatic" has the chat follow the primary; a machine picked by
+ * name is the chat's own, where it stays while that sleeps too.
  */
 import { type FormEvent, useEffect } from "react";
 import { useStore } from "zustand";
 import { machineLabel } from "../../state.js";
 import { useConv, useShallow } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
-import { canMove, chipText, sheetOptions } from "./machines.ts";
+import { AUTO_MACHINE, canMove, chipText, sheetOptions } from "./machines.ts";
 import { closeMachineSheet, machineSheet, makePrimary, submitMove } from "./sheet.ts";
 
 export function MachineSheet() {
@@ -20,13 +21,13 @@ export function MachineSheet() {
 	useEffect(() => {
 		if (open && !shown) closeMachineSheet();
 	}, [open, shown]);
-	const name = (id: string) => (id === "cloud" ? "the cloud machine" : machineLabel(runners, id));
+	const name = (id: string) => (id === "cloud" ? "the cloud machine" : id === AUTO_MACHINE ? "your primary machine while it's awake" : machineLabel(runners, id));
 	const options = machine ? sheetOptions(runners, machine) : [];
 	const now = machine ? chipText(runners, machine) : undefined;
 	const leavingCloud = machine?.handoff === true && picked !== undefined && picked !== "cloud";
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
-		void submitMove(name, (id) => id !== "cloud" && !runners.some((r) => r.runnerId === id && r.online));
+		void submitMove(name, (id) => id !== "cloud" && id !== AUTO_MACHINE && !runners.some((r) => r.runnerId === id && r.online));
 	};
 	return (
 		<Dialog id="machine-sheet" className="token machine-sheet" aria-labelledby="machine-sheet-title" open={shown} closeOnBackdrop onClose={() => closeMachineSheet()}>
@@ -59,7 +60,7 @@ export function MachineSheet() {
 					{now && (
 						<p className="machine-sheet-now">
 							Its tools run on {now.name}
-							{now.note ? ` (${now.note})` : ""}. A move takes effect from its next run.
+							{now.note ? ` (${now.note})` : ""}. A move takes effect from its next run. On a machine you pick, the chat stays there while it sleeps too.
 						</p>
 					)}
 					{machine?.locked === "project" && <p className="machine-sheet-note">A project is open, which keeps this chat on the cloud machine. Close it to move the chat.</p>}
@@ -78,7 +79,7 @@ export function MachineSheet() {
 										<span className="machine-option-meta">{option.disabled ?? option.state}</span>
 									</span>
 								</label>
-								{option.id !== "cloud" && !option.primary && !option.restricted && (
+								{option.id !== "cloud" && option.id !== AUTO_MACHINE && !option.primary && !option.restricted && (
 									<button type="button" className="text-button machine-make-primary" disabled={busy} onClick={() => void makePrimary(option.id, option.name)}>
 										Make primary
 									</button>
