@@ -35,6 +35,12 @@ it("answers a relayed model that can't with Go's Flash before DeepSeek's own, on
 	expect(both.jobModel).toEqual(JOB_MODEL);
 });
 
+it("starts a new chat or agent on a model the Worker's own keys answer, never a relayed one", () => {
+	expect(workerDeps({}).model).toEqual(FALLBACK_MODEL);
+	expect(workerDeps({ OPENCODE_API_KEY: "go-test" }).model).toEqual(GO_FALLBACK_MODEL);
+	expect(workerDeps({ OPENCODE_API_KEY: "go-test", ANTHROPIC_API_KEY: "sk-ant-test" }).model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+});
+
 it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's Flash with a session id without it", () => {
 	const error = vi.spyOn(console, "error").mockImplementation(() => {});
 	const flash = { provider: "deepseek", modelId: "deepseek-flash" };
