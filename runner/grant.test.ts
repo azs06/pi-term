@@ -1,0 +1,164 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseJsonc } from "./access.ts";
+import { applyGrants, normalizeGrantPath, removeGrant } from "./grant.ts";
+
+let root: string;
+let savedHome: string | undefined;
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "pi-term-grant-"));
+	savedHome = process.env.HOME;
+	process.env.HOME = root;
+});
+
+afterEach(() => {
+	if (savedHome === undefined) delete process.env.HOME;
+	else process.env.HOME = savedHome;
+	rmSync(root, { recursive: true, force: true });
+});
+
+describe("runner/grant.ts", () => {
+	it("normalizes absolute and ~/ paths and rejects relative or empty paths", () => {
+		expect(normalizeGrantPath("~/pi-term-sessions/")).toBe("~/pi-term-sessions");
+		expect(normalizeGrantPath("~")).toBe("~");
+		expect(normalizeGrantPath("/tmp/work///")).toBe("/tmp/work");
+		for (const bad of ["", "   ", "relative/path", "./code", "../up"]) {
+			expect(() => normalizeGrantPath(bad)).toThrow(/must be absolute or start with/);
+		}
+	});
+
+	it("preserves user comments, keys, and notes when adding/updating grants, skips writes on no-op, and keeps mode 0600", () => {
+		const configDir = join(root, ".config/pi-term");
+		const accessFile = join(configDir, "access.jsonc");
+		mkdirSync(configDir, { recursive: true });
+		writeFileSync(
+			accessFile,
+			`{
+  // Keep this top comment!
+  "folders": [
+    { "path": "~/workspace", "access": "read-write" }, // synced notes
+    { "path": "~/code", "access": "read", "note": "repos" }
+  ],
+  // Tool write paths comment
+  "toolWritePaths": ["~/.codex"],
+  /* keychain note */
+  "keychain": true
+}
+`,
+			{ mode: 0o600 },
+		);
+
+		const first = applyGrants(
+			accessFile,
+			[
+				{ path: "~/pi-term-sessions", access: "read-write" },
+				{ path: "~/code", access: "read-write" },
+				{ path: "~/workspace", access: "read-write" },
+				{ path: "~/docs", access: "read" },
+			],
+			configDir,
+			root,
+			join(root, "unrelated-runner"),
+		);
+		expect(first.added).toEqual([
+			{ path: "~/pi-term-sessions", access: "read-write" },
+			{ path: "~/docs", access: "read" },
+		]);
+		expect(first.updated).toEqual([{ path: "~/code", access: "read-write" }]);
+		expect(existsSync(join(root, "pi-term-sessions"))).toBe(true);
+		expect(existsSync(join(root, "docs"))).toBe(false);
+		expect(statSync(accessFile).mode & 0o777).toBe(0o600);
+
+		const raw = readFileSync(accessFile, "utf8");
+		expect(raw).toContain("// Keep this top comment!");
+		expect(raw).toContain("// synced notes");
+		expect(raw).toContain("// Tool write paths comment");
+		expect(raw).toContain("/* keychain note */");
+		expect(raw).toContain('"keychain": true');
+
+		const doc = parseJsonc(raw) as { folders: { path: string; access: string; note?: string }[]; keychain: boolean };
+		expect(doc.folders).toEqual([
+			{ path: "~/workspace", access: "read-write" },
+			{ path: "~/code", access: "read-write", note: "repos" },
+			{ path: "~/pi-term-sessions", access: "read-write" },
+			{ path: "~/docs", access: "read" },
+		]);
+		expect(doc.keychain).toBe(true);
+
+		// Re-applying identical grants is a true no-op: file text stays byte-for-byte identical.
+		const beforeNoop = readFileSync(accessFile, "utf8");
+		const noop = applyGrants(accessFile, [{ path: "~/pi-term-sessions/", access: "read-write" }], configDir, root, join(root, "unrelated-runner"));
+		expect(noop.added).toEqual([]);
+		expect(noop.updated).toEqual([]);
+		expect(readFileSync(accessFile, "utf8")).toBe(beforeNoop);
+	});
+
+	it("refuses protected paths and read-write grants covering the runner's own checkout, and warns on git repos, overlaps, and workspace downgrade", () => {
+		const configDir = join(root, ".config/pi-term");
+		const accessFile = join(configDir, "access.jsonc");
+		const runnerCheckout = join(root, "code/pi-term");
+		const repo = join(root, "repos/my-app");
+		const worktree = join(root, "repos/my-worktree");
+		mkdirSync(configDir, { recursive: true });
+		mkdirSync(join(runnerCheckout, ".git"), { recursive: true });
+		mkdirSync(join(repo, ".git"), { recursive: true });
+		mkdirSync(worktree, { recursive: true });
+		writeFileSync(join(worktree, ".git"), "gitdir: ../my-app/.git/worktrees/wt\n");
+		const initial = '{\n  "folders": [\n    { "path": "~/workspace", "access": "read-write" },\n    { "path": "~/projects/secret", "access": "read", "note": "Read-only archive" }\n  ]\n}\n';
+		writeFileSync(accessFile, initial, { mode: 0o600 });
+
+		// Direct read-write on the runner's own checkout (or inside it) is still refused.
+		expect(() => applyGrants(accessFile, [{ path: "~/code/pi-term", access: "read-write" }], configDir, root, runnerCheckout)).toThrow(/runner's own checkout/);
+		expect(() => applyGrants(accessFile, [{ path: "~/code/pi-term/runner", access: "read-write" }], configDir, root, runnerCheckout)).toThrow(/runner's own checkout/);
+		// Granting a parent working folder (~/code) read-write succeeds AND automatically keeps ~/code/pi-term read-only!
+		const parentGrant = applyGrants(accessFile, [{ path: "~/code", access: "read-write" }], configDir, root, runnerCheckout);
+		expect(parentGrant.added).toEqual([
+			{ path: "~/code", access: "read-write" },
+			{ path: "~/code/pi-term", access: "read", note: "Read-only: the runner runs from it" },
+		]);
+		expect(parentGrant.warnings.some((w) => w.includes("kept ~/code/pi-term read-only"))).toBe(true);
+		// Refuses removing the read-only guard on ~/code/pi-term while ~/code is read-write, and refuses removing ~/workspace.
+		expect(() => removeGrant(accessFile, "~/code/pi-term", configDir, root, runnerCheckout)).toThrow(/cannot remove read-only grant/);
+		expect(() => removeGrant(accessFile, "~/workspace", configDir, root, runnerCheckout)).toThrow(/cannot remove ~\/workspace/);
+		// Removing ~/code first works, then removing ~/code/pi-term works too.
+		expect(removeGrant(accessFile, "~/code", configDir, root, runnerCheckout).removed).toBe("~/code");
+		expect(removeGrant(accessFile, "~/code/pi-term", configDir, root, runnerCheckout).removed).toBe("~/code/pi-term");
+
+		// Refuses granting inside protected path (~/.config/pi-term or ~/.ssh) and leaves no stray dir.
+		expect(() => applyGrants(accessFile, [{ path: join(configDir, "sub"), access: "read-write" }], configDir, root, runnerCheckout)).toThrow(/protected path/);
+		expect(existsSync(join(configDir, "sub"))).toBe(false);
+
+		// Warns on git repo (.git dir), linked worktree (.git file), and ~/workspace downgrade.
+		const res = applyGrants(
+			accessFile,
+			[
+				{ path: "~/repos/my-app", access: "read-write" },
+				{ path: "~/repos/my-worktree", access: "read-write" },
+				{ path: "~/workspace", access: "read" },
+			],
+			configDir,
+			root,
+			runnerCheckout,
+		);
+		expect(res.warnings.some((w) => w.includes("inside git repository") && w.includes("my-app"))).toBe(true);
+		expect(res.warnings.some((w) => w.includes("inside git repository") && w.includes("my-worktree"))).toBe(true);
+		expect(res.warnings.some((w) => w.includes("downgrading ~/workspace to read-only"))).toBe(true);
+	});
+
+	it("runs when invoked via a symlinked repo path", () => {
+		const linkDir = join(root, "repo with space");
+		symlinkSync(resolve(import.meta.dirname, ".."), linkDir);
+		const accessFile = join(root, ".config/pi-term/access.jsonc");
+		const ran = spawnSync(process.execPath, [join(linkDir, "runner/grant.ts"), accessFile, "read-write", "~/pi-term-sessions"], {
+			env: { ...process.env, HOME: root },
+			encoding: "utf8",
+		});
+		expect(ran.status).toBe(0);
+		expect(readFileSync(accessFile, "utf8")).toContain('"~/pi-term-sessions"');
+		expect(existsSync(join(root, "pi-term-sessions"))).toBe(true);
+	});
+});

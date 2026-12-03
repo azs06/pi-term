@@ -256,3 +256,51 @@ it("ends once: stopped, aborted, when its listener throws, and after the last co
 	expect(await ended.stream.closed).toEqual({ kind: "ended" });
 	expect(heard.batches).toHaveLength(2);
 });
+
+it("does not scan conversation.entries() on attach or overflow resnapshot, and preserves window metadata", async () => {
+	let entryReads = 0;
+	let observer: { advance(call: unknown, context: Context): void; end(end: unknown): void } | undefined;
+	const compaction = { id: 105, conversationId: 1, kind: "pi.compaction", head: 103, data: { summary: "old" } };
+	let view: { conversation: typeof CONVERSATION; before?: number; entries: unknown[]; docs: Record<string, unknown> } = {
+		conversation: CONVERSATION,
+		before: 100,
+		entries: [user(101), user(102), user(103), user(104), compaction, user(106)],
+		docs: { "pi.live": {}, "pi.usage": { a: 0 } },
+	};
+	const harness = {
+		conversation: async () => ({
+			id: 1,
+			entries: async () => {
+				entryReads++;
+				throw new Error("watchEvents should never scan conversation.entries()");
+			},
+		}),
+		submission: async () => undefined,
+		observeConversation: async (_id: unknown, given: typeof observer) => {
+			observer = given;
+			return { value: view, detach: () => {} };
+		},
+	};
+	const stream = await watchEvents(harness as never, 1 as never, BACKGROUND_CONTEXT);
+	expect(entryReads).toBe(0);
+	// In-window compaction marker leads, summarized entries (< 103) are excluded, and `before` (100 < 103) is cleared.
+	expect(stream.snapshot.entries.map((e) => e.id)).toEqual([105, 103, 104, 106]);
+	expect(stream.snapshot.tail).toBe(106);
+	expect(stream.snapshot.before).toBeUndefined();
+
+	// Overflow resnapshot also uses view.entries directly with zero storage reads.
+	const heard = busyListener(stream);
+	view = { ...view, docs: { "pi.live": {}, "pi.usage": { a: 1 } } };
+	observer!.advance({ kind: "value", value: view, ops: [["s", ["docs", "pi.usage", "a"], 1]], retired: false }, BACKGROUND_CONTEXT);
+	await tick();
+	for (let n = 0; n <= MAX_PENDING; n++) {
+		view = { ...view, before: 200, entries: [user(201), user(202)], docs: { "pi.live": {}, "pi.usage": { a: n + 2 } } };
+		observer!.advance({ kind: "value", value: view, ops: [["s", ["docs", "pi.usage", "a"], n + 2]], retired: false }, BACKGROUND_CONTEXT);
+	}
+	heard.release();
+	await tick();
+	expect(entryReads).toBe(0);
+	const resnap = heard.batches.flat().find((e) => e.type === "snapshot");
+	expect(resnap).toMatchObject({ type: "snapshot", tail: 202, before: 200, entries: [{ id: 201 }, { id: 202 }] });
+	await stream.stop();
+});

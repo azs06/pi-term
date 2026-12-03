@@ -364,13 +364,18 @@ describe("install.sh's screenshot browser", () => {
 	// BSD script(1) gives the script a terminal. Its input must be a pipe, not Node's socket (hence cat). The answer waits
 	// for the question, and the input stays open until the run is over: script turns its end into an EOF that can reach
 	// the terminal before the answer does.
-	const asked = (answer: string) =>
+	const asked = (answer: string, folderAnswer = "") =>
 		new Promise<string>((resolve) => {
 			const child = spawn("bash", ["-c", 'cat | script -q /dev/null bash "$0"', INSTALL], { env });
 			let output = "";
+			let answeredFolder = false;
 			let answered = false;
 			child.stdout.on("data", (chunk) => {
 				output += chunk;
+				if (!answeredFolder && output.includes("[y/path/N]")) {
+					answeredFolder = true;
+					child.stdin.write(`${folderAnswer}\n`);
+				}
 				if (!answered && output.includes("[y/N]")) {
 					answered = true;
 					child.stdin.write(`${answer}\n`);
@@ -394,6 +399,24 @@ describe("install.sh's screenshot browser", () => {
 		await asked("y");
 		expect(choice()).toBe("yes");
 		expect(existsSync(join(browser(), "current/chrome-headless-shell"))).toBe(true);
+	}, 30_000);
+
+	it("--grant and --grant-read add folders to access.jsonc and reject invalid paths", () => {
+		const ran = install(["--no-browser", "--grant", "~/pi-term-sessions", "--grant-read=~/refs"]);
+		expect(ran.code).toBe(0);
+		const text = readFileSync(join(home, ".config/pi-term/access.jsonc"), "utf8");
+		expect(text).toContain('"~/workspace"');
+		expect(text).toContain('"~/pi-term-sessions"');
+		expect(text).toContain('"~/refs"');
+		expect(existsSync(join(home, "pi-term-sessions"))).toBe(true);
+		expect(install(["--no-browser", "--grant", "relative/bad"]).code).toBe(2);
+	});
+
+	it.runIf(process.platform === "darwin")("in a terminal on fresh install, typing y at the folder prompt grants ~/pi-term-sessions", async () => {
+		const output = await asked("", "y");
+		expect(output).toContain("Local coding sessions (optional)");
+		expect(readFileSync(join(home, ".config/pi-term/access.jsonc"), "utf8")).toContain('"~/pi-term-sessions"');
+		expect(existsSync(join(home, "pi-term-sessions"))).toBe(true);
 	}, 30_000);
 });
 

@@ -51,6 +51,7 @@ export type Project = {
 	/** Main was asked to update the notes (Ask Main to update) and hasn't yet: when. */
 	notesAskedAt?: number | null;
 	context?: { files?: string[]; cachedAt: number; error?: string | null } | null;
+	localPaths?: Record<string, string>;
 	machine?: { state: string; error?: string | null };
 	files?: number;
 	bytes?: number;

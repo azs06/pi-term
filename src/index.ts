@@ -290,7 +290,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/");
 		if (!isData && !accessConfigured(env)) return shellResponse(await env.ASSETS.fetch(request), url);
 
 		const identity = await authorizeClient(request, env);
@@ -300,7 +300,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/")) return agent(identity);
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/")) return agent(identity);
 		// DELETE /files/<id>[/<name>]: the user removes a shared file, and its public link with it.
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);

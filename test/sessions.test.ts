@@ -986,3 +986,347 @@ describe("GitHub news of a session", () => {
 		expect(((await call(stub, "/activity")).body as { events: unknown[] }).events).toHaveLength(3);
 	});
 });
+
+describe("session checkout preconditions and unfit machines", () => {
+	const UNFIT_MAC: RunnerHello = {
+		type: "hello",
+		runnerId: "mac",
+		hostname: "test-mac",
+		platform: "darwin",
+		home: "/Users/test",
+		workspace: "/Users/test/workspace",
+		version: "test",
+		access: { folders: [{ path: "~/workspace", access: "read-write" }, { path: "~/code/pi-term", access: "read" }] },
+		defaultCwd: "/Users/test/workspace",
+	};
+
+	it("routes a fresh session to cloud when the online Mac only grants ~/workspace (read-write) and read-only folders, and pins only after checkout succeeds", async () => {
+		const stub = agent("sessions-unfit-to-cloud");
+		const mac = await runner(stub, UNFIT_MAC);
+		const project = await addRepo(stub);
+		const seen = scriptBash("pwd");
+
+		const started = call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Audit SEO" });
+		for (let i = 0; i < 500 && starts.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+		const cloud = await runner(stub, CLOUD, starts[0].token);
+		const id = (await started).body.session.conversationId as number;
+		await settle(stub);
+
+		// Mac received zero prepare or bash calls; cloud prepared the checkout, ran bash there, and pinned the session.
+		expect(mac.prepared).toEqual([]);
+		expect(mac.calls).toEqual([]);
+		expect(cloud.prepared).toHaveLength(1);
+		expect(cloud.calls.map((each) => each.cwd)).toEqual([`/Users/test/cloud/sessions/me/app/${id}-pi-audit-seo`]);
+		expect(seen.system).toContain("no writable checkout folder outside the synced workspace");
+		expect(seen.system).not.toContain("whichever machine your first tool call runs on");
+		const pref = await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`));
+		expect(pref).toMatchObject({ kind: "pin", machine: "cloud" });
+	});
+
+	it("fails tool calls cleanly without running in ~/workspace or pinning when Mac is unfit and no cloud machine exists", async () => {
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(faux.provider);
+			return { models, model: { provider: "faux", modelId: "tools" }, memory: { settleMs: 0 }, github: fakeGitHub };
+		});
+		const stub = agent("sessions-unfit-no-cloud");
+		const mac = await runner(stub, UNFIT_MAC);
+		const project = await addRepo(stub);
+		const seen = scriptBash("touch should-not-run");
+
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Audit SEO" });
+		const id = started.body.session.conversationId as number;
+		await settle(stub);
+
+		expect(mac.prepared).toEqual([]);
+		expect(mac.calls).toEqual([]);
+		expect(seen.result?.isError).toBe(true);
+		expect(text(seen.result)).toContain("no read-write folder outside ~/workspace");
+		// Failed checkout must NOT pin the session.
+		const pref = await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`));
+		expect(pref).toBeUndefined();
+	});
+
+	it("preserves an existing session pin on an unfit Mac, fails cleanly without running in ~/workspace, and succeeds once a writable folder is granted", async () => {
+		const stub = agent("sessions-pinned-unfit-mac");
+		const mac = await runner(stub, UNFIT_MAC);
+		const project = await addRepo(stub);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Existing pinned" });
+		const id = started.body.session.conversationId as number;
+		// Simulate an existing session already pinned to `mac` before the fix (like session 18182).
+		await inside(stub, (_instance, state) => state.storage.kv.put(`machine-pref:${id}`, { kind: "pin", machine: "mac", at: Date.now() }));
+
+		// First attempt: must NOT silently move to cloud, must NOT run bash in ~/workspace, must fail clearly.
+		const first = scriptBash("pwd");
+		const sub1 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "check pwd" });
+		await call(stub, `/wait?submission=${sub1.body.submissionId}`);
+		await settle(stub);
+		expect(starts).toEqual([]);
+		expect(mac.calls).toEqual([]);
+		expect(first.result?.isError).toBe(true);
+		expect(text(first.result)).toContain("no read-write folder outside ~/workspace");
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`))).toMatchObject({ kind: "pin", machine: "mac" });
+
+		// User grants ~/pi-term-sessions locally; Mac sends updated hello.
+		const fitHello: RunnerHello = {
+			...UNFIT_MAC,
+			access: { folders: [...UNFIT_MAC.access!.folders, { path: "~/pi-term-sessions", access: "read-write" }] },
+		};
+		mac.socket.send(JSON.stringify(fitHello));
+		await until(async () => (await inside(stub, (instance) => instance.runnerStatuses().find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions)) === true, "mac hello updated");
+
+		// Second attempt: checkout prepares and bash executes inside the checkout dir on Mac!
+		const second = scriptBash("pwd");
+		const sub2 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "try again" });
+		await call(stub, `/wait?submission=${sub2.body.submissionId}`);
+		await settle(stub);
+		expect(mac.prepared).toHaveLength(1);
+		expect(mac.calls.map((c) => c.cwd)).toEqual([`/Users/test/pi-term-sessions/me/app/${id}-pi-existing-pinned`]);
+		expect(second.result?.isError).toBe(false);
+	});
+
+	it("fails simultaneous first calls cleanly when git clone fails without pinning, and pins once a retry succeeds", async () => {
+		const stub = agent("sessions-clone-fail-retry");
+		let failClone = true;
+		const socket = await openRunnerSocket(stub, MAC.runnerId);
+		const prepared: CallFrame[] = [];
+		const calls: CallFrame[] = [];
+		socket.addEventListener("message", (event) => {
+			if (event.data === "pong") return;
+			const frame = JSON.parse(event.data as string);
+			if (frame.type !== "call") return;
+			const command = String(frame.args[0]);
+			const answer = (value: Record<string, unknown>, output?: string) => {
+				if (output !== undefined) socket.send(JSON.stringify({ type: "output", id: frame.id, text: output }));
+				socket.send(JSON.stringify({ type: "result", id: frame.id, ...value }));
+			};
+			if (command.includes("git clone --quiet --filter=blob:none")) {
+				prepared.push(frame);
+				if (failClone) return answer({ ok: true, value: { exitCode: 3 } }, "git clone failed\n");
+				const branch = /branch='([^']+)'/.exec(command)?.[1];
+				return answer({ ok: true, value: { exitCode: 0 } }, `ready ${branch} abc1234 - - 0\n`);
+			}
+			calls.push(frame);
+			answer({ ok: true, value: { exitCode: 0 } }, "ok\n");
+		});
+		socket.send(JSON.stringify(MAC));
+		await waitForRunner(stub, MAC.hostname);
+
+		const project = await addRepo(stub);
+		const seenFail: { results?: Message[] } = {};
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("bash", { command: "echo one" }), fauxToolCall("bash", { command: "echo two" })], { stopReason: "toolUse" }),
+			(context) => {
+				const messages = context.messages as unknown as Message[];
+				seenFail.results = messages.filter((m) => m.role === "toolResult");
+				return fauxAssistantMessage("clone failed");
+			},
+		]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Clone retry" });
+		const id = started.body.session.conversationId as number;
+		await settle(stub);
+
+		// One shared prepare attempt failed; BOTH parallel bash calls failed cleanly; ZERO user commands hit Mac; NOT pinned.
+		expect(prepared).toHaveLength(1);
+		expect(calls).toEqual([]);
+		expect(seenFail.results).toHaveLength(2);
+		expect(seenFail.results!.every((r) => r.isError === true && text(r).includes("git clone failed"))).toBe(true);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`))).toBeUndefined();
+
+		// Retry after clone succeeds -> prepares once more, runs bash in checkout, and pins to Mac!
+		failClone = false;
+		const seenOk = scriptBash("echo ok");
+		const sub = await call(stub, `/submit?conversation=${id}`, "POST", { text: "retry" });
+		await call(stub, `/wait?submission=${sub.body.submissionId}`);
+		await settle(stub);
+		expect(prepared).toHaveLength(2);
+		expect(calls.map((c) => c.cwd)).toEqual([`/Users/test/code/pi-term-sessions/me/app/${id}-pi-clone-retry`]);
+		expect(seenOk.result?.isError).toBe(false);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`))).toMatchObject({ kind: "pin", machine: "mac" });
+	});
+
+	it("refuses moving a coding session to a Personal machine with no checkout folder", async () => {
+		const stub = agent("sessions-refuse-move-unfit");
+		await runner(stub, UNFIT_MAC);
+		const project = await addRepo(stub);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Move test" });
+		const id = started.body.session.conversationId as number;
+		const moved = await call(stub, `/conversations/${id}/machine`, "POST", { machine: "mac" });
+		expect(moved.status).toBe(409);
+		expect(moved.body.error).toContain("writable folder outside ~/workspace");
+	});
+
+	it("prefers a dedicated ~/pi-term-sessions grant over ~/code, and hardens prepareScript against git repos and occupied destinations", () => {
+		const record = { conversationId: 9, repo: "me/app", branch: "pi/x", base: "main" };
+		const both: RunnerHello = {
+			...MAC,
+			defaultCwd: "/Users/test/code",
+			access: { folders: [{ path: "~/workspace", access: "read-write" }, { path: "~/code", access: "read-write" }, { path: "~/pi-term-sessions", access: "read-write" }] },
+		};
+		expect(checkoutPath(record, both, false)).toEqual({ dir: "/Users/test/pi-term-sessions/me/app/9-pi-x", root: "/Users/test/pi-term-sessions" });
+		const script = prepareScript(record, "/Users/test/pi-term-sessions/me/app/9-pi-x");
+		expect(script).toContain('[ ! -e "$dir/.git" ]');
+		expect(script).toContain("git rev-parse --is-inside-work-tree");
+		expect(script).toContain("mktemp -d");
+		expect(script).toContain("checkout path already exists and is not a git repo");
+		expect(script).toContain("https://github.com/me/app");
+	});
+
+	it("never runs a session tool outside its checkout when a runner starts offline and reconnects mid-run", async () => {
+		let hitApi!: () => void;
+		const apiHit = new Promise<void>((resolve) => (hitApi = resolve));
+		let resumeApi!: () => void;
+		const apiResume = new Promise<void>((resolve) => (resumeApi = resolve));
+		const reconnectingGitHub = {
+			api: async (path: string) => {
+				if (path === "/repos/me/app/reconnect-now") {
+					hitApi();
+					await apiResume;
+					return Response.json({ ok: true }, { status: 200 });
+				}
+				return fakeGitHub.api(path);
+			},
+		} as unknown as GitHubApp;
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(faux.provider);
+			return { models, model: { provider: "faux", modelId: "tools" }, memory: { settleMs: 0 }, github: reconnectingGitHub };
+		});
+		const stub = agent("sessions-offline-reconnect-precondition");
+		// Connect then disconnect Mac so it's known/asleep, no cloud runner configured.
+		const firstMac = await runner(stub, MAC);
+		firstMac.socket.close();
+		await waitForRunnerGone(stub, MAC.hostname);
+
+		const project = await addRepo(stub);
+		const resultsSeen: Message[] = [];
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("bash", { command: "echo first" })], { stopReason: "toolUse" }),
+			(context) => {
+				const messages = context.messages as unknown as Message[];
+				resultsSeen.push(messages.findLast((m) => m.role === "toolResult")!);
+				// Pause mid-run via github_api so the test can reconnect Mac before the next bash call in the SAME run.
+				return fauxAssistantMessage([fauxToolCall("github_api", { path: "/repos/me/app/reconnect-now" })], { stopReason: "toolUse" });
+			},
+			fauxAssistantMessage([fauxToolCall("bash", { command: "echo second" })], { stopReason: "toolUse" }),
+			(context) => {
+				const messages = context.messages as unknown as Message[];
+				resultsSeen.push(messages.findLast((m) => m.role === "toolResult")!);
+				return fauxAssistantMessage("done");
+			},
+		]);
+
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Reconnect mid-run" });
+		const id = started.body.session.conversationId as number;
+		await apiHit;
+		const reconnectedMac = await runner(stub, MAC);
+		resumeApi();
+		await settle(stub);
+
+		// First call failed offline without running anything; after Mac reconnected mid-run, second call re-resolved,
+		// prepared the checkout, and ran inside it (never falling back to ~/workspace)!
+		expect(resultsSeen[0]?.isError).toBe(true);
+		expect(text(resultsSeen[0])).toContain("offline");
+		expect(reconnectedMac.prepared).toHaveLength(1);
+		expect(reconnectedMac.calls.map((c) => c.cwd)).toEqual([`/Users/test/code/pi-term-sessions/me/app/${id}-pi-reconnect-mid-run`]);
+		expect(resultsSeen[1]?.isError).toBe(false);
+	});
+
+	it("uses a project's configured local folder directly when granted read-write, without letting other projects clone inside it", async () => {
+		const stub = agent("sessions-project-local-path");
+		const projectOnlyMac: RunnerHello = {
+			...UNFIT_MAC,
+			access: {
+				folders: [
+					{ path: "~/workspace", access: "read-write" },
+					{ path: "~/code/dokane-website", access: "read-write", note: "Project: me/app" },
+				],
+			},
+		};
+		const mac = await runner(stub, projectOnlyMac);
+		const appProject = await addRepo(stub, "me/app");
+		const otherProject = await addRepo(stub, "me/other");
+
+		// Configure local path for me/app on mac via PUT /projects/:id.
+		const patched = await call(stub, `/projects/${appProject.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/dokane-website" } });
+		expect(patched.status).toBe(200);
+		expect(patched.body.project.localPaths).toEqual({ mac: "~/code/dokane-website" });
+
+		// Session for me/app routes directly to mac and runs in /Users/test/code/dokane-website (direct mode accepts SSH & HTTPS origins)!
+		const seenApp = scriptBash("pwd");
+		const startedApp = await call(stub, `/projects/${appProject.id}/sessions`, "POST", { task: "Audit SEO" });
+		expect(startedApp.status).toBe(201);
+		await settle(stub);
+		expect(mac.prepared).toHaveLength(1);
+		expect(String(mac.prepared[0]!.args[0])).toContain("git@github\\.com:");
+		expect(mac.calls.map((c) => c.cwd)).toEqual(["/Users/test/code/dokane-website"]);
+		expect(seenApp.result?.isError).toBe(false);
+
+		// Meanwhile, a session for me/other (no localPath, and no generic working folder) does NOT clone inside dokane-website; it routes to cloud!
+		const seenOther = scriptBash("pwd");
+		const startedOther = call(stub, `/projects/${otherProject.id}/sessions`, "POST", { task: "Other work" });
+		for (let i = 0; i < 500 && starts.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+		const cloud = await runner(stub, CLOUD, starts[0].token);
+		const otherId = (await startedOther).body.session.conversationId as number;
+		await settle(stub);
+		expect(mac.prepared).toHaveLength(1); // still only me/app!
+		expect(cloud.calls.map((c) => c.cwd)).toEqual([`/Users/test/cloud/sessions/me/other/${otherId}-pi-other-work`]);
+		expect(seenOther.result?.isError).toBe(false);
+	});
+
+	it("manages machine folders via POST/DELETE /machines/:id/folders and enforces same-origin and online checks", async () => {
+		const stub = agent("sessions-machine-folders-route");
+		const jsonCall = async (path: string, method: string, body: unknown) => {
+			const response = await stub.fetch(`https://agent${path}`, {
+				method,
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			return { status: response.status, body: (await response.json()) as any };
+		};
+		// Offline -> 409
+		const offlineRes = await jsonCall("/machines/mac/folders", "POST", { path: "~/pi-term-sessions", access: "read-write" });
+		expect(offlineRes.status).toBe(409);
+
+		// Cloud -> 400
+		const cloudRes = await jsonCall("/machines/cloud/folders", "POST", { path: "~/extra", access: "read-write" });
+		expect(cloudRes.status).toBe(400);
+
+		// Connect a fake runner that handles `access-grant` frames.
+		const socket = await openRunnerSocket(stub, UNFIT_MAC.runnerId);
+		const currentFolders: { path: string; access: "read" | "read-write"; note?: string }[] = [...UNFIT_MAC.access!.folders];
+		socket.addEventListener("message", (event) => {
+			if (event.data === "pong") return;
+			const frame = JSON.parse(event.data as string);
+			if (frame.type === "access-grant") {
+				if (frame.action === "add") {
+					currentFolders.push({ path: frame.path, access: frame.access ?? "read-write", ...(frame.note ? { note: frame.note } : {}) });
+				} else if (frame.action === "remove") {
+					const idx = currentFolders.findIndex((f) => f.path === frame.path);
+					if (idx >= 0) currentFolders.splice(idx, 1);
+				}
+				socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { warnings: [], access: { folders: [...currentFolders] } } }));
+			}
+		});
+		socket.send(JSON.stringify(UNFIT_MAC));
+		await waitForRunner(stub, UNFIT_MAC.hostname);
+
+		// Cross-site Origin -> 403
+		const crossSite = await stub.fetch("https://agent/machines/mac/folders", {
+			method: "POST",
+			headers: { origin: "https://evil.example", "content-type": "application/json" },
+			body: JSON.stringify({ path: "~/pi-term-sessions", access: "read-write" }),
+		});
+		expect(crossSite.status).toBe(403);
+
+		// Valid POST adds ~/pi-term-sessions and updates canHostSessions to true immediately!
+		const added = await jsonCall("/machines/mac/folders", "POST", { path: "~/pi-term-sessions", access: "read-write" });
+		expect(added.status).toBe(200);
+		expect(added.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(true);
+
+		// Valid DELETE removes ~/pi-term-sessions and reverts canHostSessions to false!
+		const removed = await jsonCall("/machines/mac/folders", "DELETE", { path: "~/pi-term-sessions" });
+		expect(removed.status).toBe(200);
+		expect(removed.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(false);
+	});
+});

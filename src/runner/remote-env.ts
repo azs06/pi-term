@@ -24,6 +24,7 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { join, resolve } from "./posix-path.ts";
 import {
+	type AccessGrantFrame,
 	type CallMethod,
 	decode,
 	encode,
@@ -145,6 +146,24 @@ export class RunnerLink {
 	/** Stream one model request through the runner; `onEvent` sees each event, the promise settles at the end. */
 	model(request: Omit<ModelFrame, "type" | "id">, signal: AbortSignal | undefined, onEvent: (event: Record<string, unknown>) => void): Promise<Settled> {
 		return this.request((id) => ({ type: "model", id, ...request }), signal, { onEvent });
+	}
+
+	/** Ask the runner to add, update, or remove a folder grant in its local access.jsonc (user-only route). */
+	async accessGrant(request: Omit<AccessGrantFrame, "type" | "id">, timeoutMs = 10_000): Promise<Settled> {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				this.request((id) => ({ type: "access-grant", id, ...request }), undefined, {}),
+				new Promise<Settled>((resolve) => {
+					timer = setTimeout(
+						() => resolve({ ok: false, error: { kind: "exec", code: "timeout", message: "The runner did not answer the folder update in time." } }),
+						timeoutMs,
+					);
+				}),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	private request(

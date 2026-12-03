@@ -153,54 +153,124 @@ export class Sessions {
  */
 const checkoutName = (record: Pick<SessionRecord, "conversationId" | "branch">) => `${record.conversationId}-${record.branch.replaceAll("/", "-")}`;
 
+const normalizePosix = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
+const withinPosix = (path: string, root: string) => path === root || (root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`));
+
+function expandHelloPath(path: string, home: string): string {
+	const cleanHome = normalizePosix(home);
+	if (path === "~") return cleanHome;
+	if (path.startsWith("~/")) return normalizePosix(`${cleanHome}/${path.slice(2)}`);
+	return normalizePosix(path);
+}
+
+/**
+ * Effective access for `targetPath` on a runner according to its reported `hello.access.folders`, using
+ * most-specific-grant-wins (matching `runner/access.ts`).
+ */
+export function effectiveFolderAccess(targetPath: string, hello: RunnerHello | undefined): "read" | "read-write" | undefined {
+	if (hello === undefined) return undefined;
+	const target = expandHelloPath(targetPath, hello.home);
+	const matches = (hello.access?.folders ?? [])
+		.map((each) => ({ path: expandHelloPath(each.path, hello.home), access: each.access }))
+		.filter((each) => withinPosix(target, each.path));
+	if (matches.length === 0) return undefined;
+	const maxLen = Math.max(...matches.map((each) => each.path.length));
+	const specific = matches.filter((each) => each.path.length === maxLen);
+	return specific.some((each) => each.access === "read-write") ? "read-write" : "read";
+}
+
 /**
  * Where a session's checkout is on a machine, and the folder its preparing script starts in (one the machine grants, so
- * the runner lets the script run there). The cloud machine: under ~/cloud, saved when it stops. The Mac: under a
- * read-write folder its runner grants, the one its tools start in when that is one, never the synced notes folder (a
- * clone there would be pushed through notes sync, `.git`, builds and all). None when no folder is left to put it in.
+ * the runner lets the script run there). The cloud machine: under ~/cloud, saved when it stops. On a user's machine:
+ * - if the project has a configured `localPath` on this machine and it has effective `read-write` access (outside
+ *   `~/workspace`), use that folder directly (`direct: true`);
+ * - otherwise, under a read-write folder its runner grants (preferring a dedicated `.../pi-term-sessions` folder, then
+ *   the folder tools start in, then the first usable grant), never the synced notes folder.
+ * Returns `undefined` when no usable folder is granted.
  */
-export function checkoutPath(record: Pick<SessionRecord, "conversationId" | "repo" | "branch">, hello: RunnerHello | undefined, cloud: boolean): { readonly dir: string; readonly root: string } | undefined {
+export function checkoutPath(
+	record: Pick<SessionRecord, "conversationId" | "repo" | "branch">,
+	hello: RunnerHello | undefined,
+	cloud: boolean,
+	localPath?: string,
+): { readonly dir: string; readonly root: string; readonly direct?: true } | undefined {
 	if (hello === undefined) return undefined;
-	const home = hello.home.replace(/\/+$/, "");
-	const expand = (path: string) => (path === "~" ? home : path.startsWith("~/") ? `${home}/${path.slice(2)}` : path).replace(/\/+$/, "");
-	let root: string;
-	if (cloud) root = `${home}/cloud`;
-	else {
-		// A folder that holds the notes folder (home, say) is fine: the checkout goes beside it, not in it.
-		const synced = expand(hello.workspace ?? "~/workspace");
-		const usable = (hello.access?.folders ?? [])
-			.filter((each) => each.access === "read-write")
-			.map((each) => expand(each.path))
-			.filter((path) => {
-				const sessions = `${path}/pi-term-sessions`;
-				return sessions !== synced && !sessions.startsWith(`${synced}/`) && !synced.startsWith(`${sessions}/`);
-			});
-		const start = hello.defaultCwd?.replace(/\/+$/, "");
-		const found = usable.find((path) => start !== undefined && (start === path || start.startsWith(`${path}/`))) ?? usable[0];
-		if (found === undefined) return undefined;
-		root = found;
+	const home = normalizePosix(hello.home);
+	const expand = (path: string) => expandHelloPath(path, home);
+	if (cloud) {
+		const root = `${home}/cloud`;
+		return { dir: `${root}/sessions/${record.repo}/${checkoutName(record)}`, root };
 	}
-	const base = cloud ? `${root}/sessions` : `${root}/pi-term-sessions`;
-	return { dir: `${base}/${record.repo}/${checkoutName(record)}`, root };
+	const synced = expand(hello.workspace ?? "~/workspace");
+	if (localPath !== undefined) {
+		const dir = expand(localPath);
+		if (!withinPosix(dir, synced) && !withinPosix(synced, dir) && effectiveFolderAccess(dir, hello) === "read-write") {
+			// Start the preparing script in the matching grant root (which exists even if `dir` is a new subfolder).
+			const matching = (hello.access?.folders ?? [])
+				.filter((each) => each.access === "read-write")
+				.map((each) => expand(each.path))
+				.filter((grant) => withinPosix(dir, grant))
+				.sort((a, b) => b.length - a.length);
+			return { dir, root: matching[0] ?? dir, direct: true };
+		}
+	}
+	// A folder that holds the notes folder (home, say) is fine: the checkout goes beside it, not in it.
+	// Project-specific folders (granted with note "Project: ...") are used for their own project's `localPath`,
+	// never as a generic `pi-term-sessions` host for other repos.
+	const usable = (hello.access?.folders ?? [])
+		.filter((each) => each.access === "read-write" && !each.note?.startsWith("Project: "))
+		.map((each) => expand(each.path))
+		.filter((path) => {
+			const sessions = path.endsWith("/pi-term-sessions") ? path : `${path}/pi-term-sessions`;
+			return !withinPosix(sessions, synced) && !withinPosix(synced, sessions) && effectiveFolderAccess(sessions, hello) === "read-write";
+		});
+	const dedicated = usable.find((path) => path.endsWith("/pi-term-sessions"));
+	const start = hello.defaultCwd ? normalizePosix(hello.defaultCwd) : undefined;
+	const found = dedicated ?? usable.find((path) => start !== undefined && withinPosix(start, path)) ?? usable[0];
+	if (found === undefined) return undefined;
+	const base = found.endsWith("/pi-term-sessions") ? found : `${found}/pi-term-sessions`;
+	return { dir: `${base}/${record.repo}/${checkoutName(record)}`, root: found };
+}
+
+const PROBE_SESSION = { conversationId: 0, repo: "o/r", branch: "pi/probe" } as const;
+
+/** Whether a non-cloud runner's reported hello grants a read-write folder usable for coding-session checkouts. */
+export function hasCheckoutFolder(hello: RunnerHello | undefined, localPath?: string): boolean {
+	return checkoutPath(PROBE_SESSION, hello, false, localPath) !== undefined;
 }
 
 /**
  * Prepare a session's checkout in `dir` (docs/coding-sessions.md §3), idempotent: a partial clone unless there is one,
  * a fetch, then the branch: a local one is kept as it is (it may hold commits not pushed yet), else the remote one,
- * tracked, else a new one from `origin/<base>`. Its last line is `ready <branch> <commit> <ahead> <behind> <changed>`;
- * it exits 3 when the clone failed and 4 when the branch could not be checked out. git reaches GitHub through pi-term's
- * proxy (the runner sets it up), so no token.
+ * tracked, else a new one from `origin/<base>`. When `direct` is true (using a project's configured local folder),
+ * accepts both HTTPS and SSH GitHub `origin` URLs and skips switching if already on `$branch`. Its last line is
+ * `ready <branch> <commit> <ahead> <behind> <changed>`; it exits 3 when the clone/origin failed and 4 when the branch
+ * could not be checked out.
  */
-export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "base">, dir: string): string {
+export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "base">, dir: string, direct = false): string {
 	const url = `https://github.com/${record.repo}.git`;
+	const expectedOrigin = `https://github.com/${record.repo.toLowerCase()}`;
 	const base = record.base === "HEAD" ? "origin/HEAD" : `origin/${record.base}`;
+	const originNorm = direct
+		? `origin=$(git remote get-url origin 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -E 's#^ssh://git@github\\.com/#https://github.com/#; s#^git@github\\.com:#https://github.com/#; s#\\.git$##' || true)`
+		: `origin=$(git remote get-url origin 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/\\.git$//' || true)`;
 	return [
 		`dir=${quote(dir)}; branch=${quote(record.branch)}`,
-		// A folder there without a clone (one cut short before) is replaced whole: mv into it would nest the clone.
-		`if [ ! -d "$dir/.git" ]; then mkdir -p "$(dirname "$dir")" && tmp="$dir.pi-term-clone" && rm -rf "$tmp" && git clone --quiet --filter=blob:none ${quote(url)} "$tmp" && rm -rf "$dir" && mv "$tmp" "$dir" || { echo "git clone failed"; exit 3; }; fi`,
+		`if [ ! -e "$dir/.git" ]; then`,
+		`  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "refusing to clone inside an existing git repository ($(pwd)): grant a folder outside git repos (e.g. ~/pi-term-sessions)"; exit 3; fi`,
+		`  if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then echo "checkout path already exists and is not a git repo: $dir"; exit 3; fi`,
+		`  mkdir -p "$(dirname "$dir")" || { echo "git clone failed"; exit 3; }`,
+		`  tmp=$(mktemp -d "$(dirname "$dir")/.pi-term-clone.XXXXXX") || { echo "git clone failed"; exit 3; }`,
+		`  git clone --quiet --filter=blob:none ${quote(url)} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`  [ ! -e "$dir" ] || rmdir "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`  mv "$tmp" "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`fi`,
 		`cd "$dir" || exit 3`,
+		originNorm,
+		`[ "$origin" = ${quote(expectedOrigin)} ] || { echo "existing checkout at $dir points to \${origin:-no origin}, expected ${url}"; exit 3; }`,
 		`git fetch --quiet origin 2>&1 | tail -1`,
-		`if git show-ref --verify --quiet "refs/heads/$branch"; then git checkout --quiet "$branch"`,
+		`if [ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ]; then :`,
+		`elif git show-ref --verify --quiet "refs/heads/$branch"; then git checkout --quiet "$branch"`,
 		`elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git checkout --quiet -b "$branch" --track "origin/$branch"`,
 		`else git checkout --quiet -b "$branch" ${quote(base)}; fi 2>&1 | tail -1`,
 		`[ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ] || { echo "could not check out $branch"; exit 4; }`,
@@ -230,20 +300,36 @@ export function sessionHeader(
 	record: SessionRecord,
 	project: { readonly name: string },
 	pr: { readonly state: string; readonly url: string } | undefined,
-	paths: { readonly mac?: string; readonly cloud?: string; readonly machines?: readonly { readonly name: string; readonly dir: string }[] },
+	paths: {
+		readonly mac?: string;
+		readonly cloud?: string;
+		readonly machines?: readonly { readonly name: string; readonly dir: string }[];
+		readonly macUnfit?: boolean;
+		readonly unfitMachines?: readonly string[];
+	},
 ): string {
 	const where = [
 		...(paths.machines !== undefined ? paths.machines.map(({ name, dir }) => `${dir} on the user's machine "${name}"`) : paths.mac === undefined ? [] : [`${paths.mac} on the user's computer`]),
 		paths.cloud === undefined ? undefined : `${paths.cloud} on the cloud machine`,
 	].filter((each) => each !== undefined);
+	const unfitNote =
+		paths.unfitMachines !== undefined && paths.unfitMachines.length > 0
+			? ` No writable checkout folder outside the synced workspace is granted on ${paths.unfitMachines.map((name) => `"${name}"`).join(", ")}.`
+			: paths.macUnfit === true
+				? " The user's computer grants no writable checkout folder outside the synced workspace."
+				: "";
+	const checkoutLine =
+		where.length === 0
+			? `Its checkout is made on the machine your first tool call runs on, and your tools start in it.${unfitNote}`
+			: where.length === 1
+				? `Its checkout is ${where[0]}; PiTerm prepares it there (clone, fetch, the branch) and your tools start in it. Work in that folder, not in other clones.${unfitNote}`
+				: `Its checkout is ${where.join(", or ")}, whichever machine your first tool call runs on; PiTerm prepares it there (clone, fetch, the branch) and your tools start in it. Work in that folder, not in other clones.${unfitNote}`;
 	const lines = [
 		`This chat is a coding session in the user's project "${project.name}", the GitHub repo ${record.repo}: one piece of work on the branch ${record.branch} (from ${record.base === "HEAD" ? "the default branch" : record.base}). Keep to it; other work belongs in a session of its own, which the user or Main starts.`,
 		record.pr === undefined
 			? `When the work is ready, push the branch and open a pull request from it with github_pr (head ${record.branch}): it is linked to this session.`
 			: `Its pull request is #${record.pr}${pr === undefined ? "" : ` (${pr.state}, ${pr.url})`}: push to ${record.branch} to update it.`,
-		where.length === 0
-			? "Its checkout is made on the machine your first tool call runs on, and your tools start in it."
-			: `Its checkout is ${where.join(", or ")}, whichever machine your first tool call runs on; PiTerm prepares it there (clone, fetch, the branch) and your tools start in it. Work in that folder, not in other clones.`,
+		checkoutLine,
 		`${paths.machines !== undefined ? "A session stays on the machine its first run used. While that machine sleeps its tools fail, unless the user approves another of their machines or the cloud machine on a card; it then stays there after its own wakes, until it is moved back (use_machine)" : "A session stays on the machine its first run used. Started on the computer, its tools fail while the computer sleeps unless the user approves the cloud machine on a card; it then stays there after the computer wakes, until the user moves it back. Started on the cloud machine, it stays there until the user moves it"}; each machine has its own checkout: commit and push your branch before your turn ends, or the work stays on the machine it was done on. The first tool result on a machine says where its checkout stands.`,
 	];
 	return lines.join(" ");

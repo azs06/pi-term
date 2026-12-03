@@ -149,4 +149,37 @@ describe("decideMachine", () => {
 		expect(declined({ kind: "pending", machine: "work", from: "office", pinned: true, card: "c", at: now })).toEqual({ kind: "pin", machine: "office", at: now });
 		expect(effectivePref({ pref: { kind: "fallback", machine: "work", from: "office", pinned: true, since: now - 80 * HOUR, usedAt: now }, now, cloudIdleMs: 24 * HOUR, keepsCloud: true })).toEqual({ kind: "pin", machine: "office", at: now - 80 * HOUR });
 	});
+
+	it("skips an unfit online machine for an unpinned session, and keeps a pinned session's home with why='unfit'", () => {
+		const unfitPrimary = (extra: Partial<RoutingInput> = {}, workOnline = false, workUnfit = false): RoutingInput => ({
+			...input(extra),
+			machines: [
+				{ id: "mac", personal: true, online: true, unfit: true },
+				{ id: "work", personal: true, online: workOnline, ...(workUnfit ? { unfit: true } : {}) },
+				{ id: "office", personal: false, online: true, unfit: true },
+			],
+		});
+		// Unpinned session on unfit primary with only cloud fit -> routes to cloud with why: "unfit" (not "asleep").
+		expect(decideMachine(unfitPrimary())).toEqual({ machine: "cloud", home: "mac", why: "unfit" });
+		// Another fit Personal machine awake -> offers it on a card flagged unfit.
+		expect(decideMachine(unfitPrimary({}, true, false))).toEqual({ machine: "work", home: "mac", why: "fallback", ask: { from: "mac", unfit: true } });
+		// Unattended (e.g. prediction or helper) skips card and goes straight to cloud.
+		expect(decideMachine(unfitPrimary({ attended: false }, true, false))).toEqual({ machine: "cloud", home: "mac", why: "unfit" });
+		// No cloud and no other fit machine -> stays on primary with why: "unfit".
+		expect(decideMachine(unfitPrimary({ cloud: "none" }))).toEqual({ machine: "mac", home: "mac", why: "unfit" });
+		// Existing pinned session on an unfit online machine keeps its pin and never auto-moves or shows a sleep card.
+		const pinned: MachinePref = { kind: "pin", machine: "mac", at: now };
+		expect(decideMachine(unfitPrimary({ pref: pinned }, true, false))).toEqual({ machine: "mac", home: "mac", why: "unfit" });
+		expect(decideMachine(unfitPrimary({ pref: pinned, attended: false }, true, false))).toEqual({ machine: "mac", home: "mac", why: "unfit" });
+		// Existing pinned session on an unfit ASLEEP machine still offers the normal asleep fallback card when attended.
+		const unfitAsleep = (extra: Partial<RoutingInput> = {}): RoutingInput => ({
+			...input(extra),
+			machines: [
+				{ id: "mac", personal: true, online: false, unfit: true },
+				{ id: "work", personal: true, online: false },
+			],
+		});
+		expect(decideMachine(unfitAsleep({ pref: pinned }))).toEqual({ machine: "cloud", home: "mac", why: "fallback", ask: { from: "mac", pinned: true } });
+		expect(decideMachine(unfitAsleep({ pref: pinned, attended: false }))).toEqual({ machine: "mac", home: "mac", why: "offline" });
+	});
 });

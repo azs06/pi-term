@@ -452,6 +452,23 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 	}
 }
 
+/**
+ * Read-only grants strictly nested inside a read-write grant: under most-specific-grant-wins, these stay read-only even
+ * though an ancestor folder is writable, and their ancestor directories must be pinned so they cannot be renamed away.
+ */
+function nestedReadOnlyGrants(policy: AccessPolicy): string[] {
+	const drives = driveRoots(policy.wsl);
+	const writable = policy.grants.filter((grant) => grant.write);
+	return policy.grants
+		.filter(
+			(grant) =>
+				!grant.write &&
+				!writable.some((same) => same.path === grant.path) &&
+				writable.some((parent) => parent.path !== grant.path && within(grant.path, parent.path) && reaches(parent.path, grant.path, drives)),
+		)
+		.map((grant) => grant.path);
+}
+
 /** Why `path` may not be used for `mode`, or undefined when it may. `path` must be absolute. */
 export function denial(policy: AccessPolicy, path: string, mode: "read" | "write", file: string): string | undefined {
 	const real = canonical(path);
@@ -471,7 +488,10 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 		}
 		return `${shown} is outside the folders granted to the agent; the user can add it to ${file}`;
 	}
-	if (mode === "write" && !grants.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
+	// Most-specific grant wins: a narrower "read" grant inside a "read-write" parent keeps that subfolder read-only.
+	const maxLen = Math.max(...grants.map((grant) => grant.path.length));
+	const specific = grants.filter((grant) => grant.path.length === maxLen);
+	if (mode === "write" && !specific.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
 	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files)`;
 	return undefined;
 }
@@ -482,7 +502,7 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
  */
 export function protectedInside(policy: AccessPolicy, path: string): string | undefined {
 	const real = canonical(path);
-	return [...policy.deny, ...policy.readOnly].find((root) => root !== real && within(root, real));
+	return [...policy.deny, ...policy.readOnly, ...nestedReadOnlyGrants(policy)].find((root) => root !== real && within(root, real));
 }
 
 /** SBPL string literal. */
@@ -518,15 +538,24 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		}
 	}
 	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths, ...policy.scratch];
+	const nestedReadOnly = nestedReadOnlyGrants(policy);
 	// Folders between a writable root and a protected or read-only path inside it: entries may be added to them, but they
 	// stay put.
 	const holders = new Set<string>();
-	for (const denied of [...policy.deny, ...policy.readOnly]) {
+	for (const denied of [...policy.deny, ...policy.readOnly, ...nestedReadOnly]) {
 		for (let dir = dirname(denied); dir !== denied && writable.some((root) => within(dir, root)); dir = dirname(dir)) {
 			holders.add(dir);
 			if (dir === "/") break;
 		}
 	}
+	// Emit grant write rules parent-before-child so Seatbelt's last-matching-rule semantics enforce most-specific-grant-wins.
+	const orderedGrants = [...policy.grants].sort((a, b) => a.path.length - b.path.length || Number(a.write) - Number(b.write));
+	const grantWriteRules: string[] = [];
+	for (const grant of orderedGrants) {
+		if (grant.write) grantWriteRules.push(`(allow file-write* (subpath ${sb(grant.path)}))`);
+		else if (nestedReadOnly.includes(grant.path)) grantWriteRules.push(`(deny file-write* (subpath ${sb(grant.path)}))`);
+	}
+	const baseWritable = [...policy.toolWritePaths, ...policy.scratch];
 	const lines = [
 		"(version 1)",
 		"(allow default)",
@@ -542,7 +571,9 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		// An allow with no filter would allow everything, so an empty list adds no rule.
 		...(readable.length > 0 ? [`(allow file-read* ${readable.map((path) => `(subpath ${sb(path)})`).join(" ")})`] : []),
 		"(deny file-write*)",
-		`(allow file-write* ${writable.map((path) => `(subpath ${sb(path)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))`,
+		`(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/") (regex #"^/dev/ttys"))`,
+		...grantWriteRules,
+		...(baseWritable.length > 0 ? [`(allow file-write* ${baseWritable.map((path) => `(subpath ${sb(path)})`).join(" ")})`] : []),
 	];
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
 	if (policy.readOnly.length > 0) lines.push(`(deny file-write* ${policy.readOnly.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
@@ -669,8 +700,10 @@ const depth = (path: string) => (path === "/" ? 0 : path.split("/").length - 1);
  * The bubblewrap arguments (before `--` and the program) for shell commands, or with `extraReads` the file helper, on
  * Linux: the same policy as `seatbeltProfile`. The new root holds only what is mounted: system folders read-only,
  * grants and tool paths read-only or read-write, and the temp dirs. Mounts go parents first, as a later mount hides
- * what is under it; a read-only path inside another bound host folder is left to it (any writable grant makes a path
- * writable, as in `denial`, and under a read-only one bubblewrap could not create the mount point). Protected paths are masked last so they beat every grant: an empty read-only folder over a folder,
+ * what is under it; a read-only grant inside a read-write grant is bound read-only over itself (most-specific grant
+ * wins, as in `denial`), while read-only tool paths and `extraReads` inside another bound host folder are left to it
+ * (under a read-only mount bubblewrap could not create the mount point). Protected paths are masked last so they beat
+ * every grant: an empty read-only folder over a folder,
  * /dev/null over a file. A missing one inside a read-write mount is masked too (bubblewrap leaves an empty folder on the
  * user's disk for it), or commands could create it; one only under read-only mounts cannot be created, and the runner
  * reloads when it appears. The runner's read-only paths inside a read-write mount are bound read-only over themselves,
@@ -721,12 +754,22 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 		else add(path, true, options.tmp);
 	}
 	const shared = (mount: Mount) => mount.write && mount.source === mount.path;
+	const nestedReadOnly = nestedReadOnlyGrants(policy).filter(
+		(path) => open(path) && (kind(path) === "dir" || kind(path) === "file"),
+	);
+	/** Whether `path` is writable after accounting for narrower read-only grants inside writable parents. */
+	const effectivelyWritable = (path: string) => {
+		const rwMounts = mounts.filter((mount) => shared(mount) && covers(mount, path));
+		if (rwMounts.length === 0) return false;
+		const deepestRw = Math.max(...rwMounts.map((mount) => mount.path.length));
+		return !nestedReadOnly.some((ro) => within(path, ro) && reaches(ro, path, drives) && ro.length > deepestRw);
+	};
 	// A missing path is masked where commands could create it, in a host folder they write; root's folders and the
 	// temp dirs are left alone, as bubblewrap could not make the mount point there (or would leave it in /tmp).
 	const maskable = (path: string) =>
 		kind(path) !== "missing" ||
 		(!options.uncreatable?.has(path) &&
-			mounts.some((mount) => shared(mount) && covers(mount, path)) &&
+			effectivelyWritable(path) &&
 			![...policy.scratch, "/run", "/var/run"].some((root) => within(path, root)));
 	// Masks: protected paths that can be seen, the outermost only (nothing can be mounted inside a mask).
 	const masks = [...new Set(policy.deny)]
@@ -740,18 +783,18 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 	// refuses them when any folder on the way is a symlink (`bundledTool`), and runs only the bytes it checked, copied to
 	// its state folder. A real data folder is bound read-only here from the next start.
 	const readOnly = [...new Set(policy.readOnly)].filter((path) => !masks.some((mask) => within(path, mask)));
-	const inWritable = (path: string) => mounts.some((mount) => shared(mount) && covers(mount, path));
 	const writableInside = mounts.filter((mount) => shared(mount) && readOnly.some((root) => within(mount.path, root))).map((mount) => mount.path);
-	const kept = [...new Set([...readOnly.filter(inWritable), ...writableInside])]
+	const kept = [...new Set([...readOnly.filter(effectivelyWritable), ...writableInside])]
 		.filter((path) => {
 			const found = kind(path);
 			return found === "dir" || found === "file";
 		})
 		.sort((a, b) => depth(a) - depth(b));
-	const links = readOnly.filter((path) => typeof kind(path) === "object" && inWritable(path));
-	for (const pinned of [...masks, ...kept, ...links]) {
+	const links = readOnly.filter((path) => typeof kind(path) === "object" && effectivelyWritable(path));
+	const activeNestedReadOnly = nestedReadOnly.filter((path) => !masks.some((mask) => within(path, mask)));
+	for (const pinned of [...masks, ...kept, ...links, ...activeNestedReadOnly]) {
 		for (let dir = dirname(pinned); mounts.some((mount) => shared(mount) && covers(mount, dir)); dir = dirname(dir)) {
-			add(dir, true);
+			if (effectivelyWritable(dir)) add(dir, true);
 			if (dir === "/") break;
 		}
 	}
@@ -770,11 +813,13 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 		const seen = byPath.get(mount.path);
 		if (seen === undefined || (mount.write && !seen.write)) byPath.set(mount.path, mount);
 	}
+	const nestedReadOnlySet = new Set(activeNestedReadOnly);
 	const ordered = [...byPath.values()]
 		.filter(
 			(mount) =>
 				mount.write ||
 				mount.source !== mount.path ||
+				nestedReadOnlySet.has(mount.path) ||
 				!mounts.some((other) => other.source === other.path && other.path !== mount.path && covers(other, mount.path)),
 		)
 		.sort((a, b) => depth(a.path) - depth(b.path));
@@ -1612,6 +1657,13 @@ export class AccessControl {
 
 	get summary(): AccessSummary {
 		return this.policy().summary;
+	}
+
+	/** Force an immediate reload of the access config (e.g. after an in-process grant edit) and notify `onChange`. */
+	reload(): AccessSummary {
+		this.current = this.load();
+		this.onChange(this.current.summary);
+		return this.current.summary;
 	}
 
 	/** The current policy; re-read if the file changed since the last call. */

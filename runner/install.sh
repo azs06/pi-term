@@ -2,12 +2,14 @@
 # Installs the pi-term runner as a service that starts at login and restarts if it crashes: a launchd agent on
 # macOS, a systemd user unit on Linux (WSL 2 included, with systemd turned on). Re-run after moving the repo or
 # switching Node versions (both pin the paths).
-#   ./runner/install.sh [name] [--pair] [--browser | --no-browser] [--sandbox-tools=auto|system|bundled]
+#   ./runner/install.sh [name] [--pair] [--grant <path>] [--grant-read <path>] [--browser | --no-browser] [--sandbox-tools=auto|system|bundled]
 #   name            the runner id (default PI_TERM_RUNNER, else the one runner.json names, else "mac" on macOS; on
 #                   Linux one of them is required, or --pair)
 #   --pair          pair this machine through the web first (runner/pair.ts): prints a code to approve in PiTerm's
 #                   Settings → Add machine (or with `pt pair <code>`), saves its credential and runner.json, then installs.
 #                   The approval names the machine, so it takes no name.
+#   --grant <path>       grant a read-write folder in ~/.config/pi-term/access.jsonc (repeatable; e.g. ~/pi-term-sessions)
+#   --grant-read <path>  grant a read-only folder in ~/.config/pi-term/access.jsonc (repeatable)
 #
 # The runner id is the name given, else PI_TERM_RUNNER, else the one runner.json names (a machine paired with --pair),
 # else "mac" on macOS (a Mac paired with `pt runner-token` before runner.json existed). Off macOS there is no "mac"
@@ -40,14 +42,33 @@ BROWSER_CHOICE=""
 SANDBOX_TOOLS=""
 PAIR=""
 NAME=""
-for arg in "$@"; do
+GRANTS=()
+while [ $# -gt 0 ]; do
+	arg="$1"
+	shift
 	case "$arg" in
 		--browser) BROWSER_CHOICE=yes ;;
 		--no-browser) BROWSER_CHOICE=no ;;
 		--pair) PAIR=yes ;;
+		--grant)
+			[ $# -gt 0 ] || { echo "--grant requires a path (e.g. --grant ~/pi-term-sessions)" >&2; exit 2; }
+			GRANTS+=("read-write" "$1")
+			shift
+			;;
+		--grant=*)
+			GRANTS+=("read-write" "${arg#--grant=}")
+			;;
+		--grant-read)
+			[ $# -gt 0 ] || { echo "--grant-read requires a path (e.g. --grant-read ~/code)" >&2; exit 2; }
+			GRANTS+=("read" "$1")
+			shift
+			;;
+		--grant-read=*)
+			GRANTS+=("read" "${arg#--grant-read=}")
+			;;
 		--sandbox-tools=system | --sandbox-tools=bundled | --sandbox-tools=auto) SANDBOX_TOOLS="${arg#--sandbox-tools=}" ;;
 		--sandbox-tools*) echo "--sandbox-tools takes system, bundled or auto (got: $arg)" >&2; exit 2 ;;
-		-*) echo "unknown option: $arg (options: --pair, --browser, --no-browser, --sandbox-tools=system|bundled|auto)" >&2; exit 2 ;;
+		-*) echo "unknown option: $arg (options: --pair, --grant <path>, --grant-read <path>, --browser, --no-browser, --sandbox-tools=system|bundled|auto)" >&2; exit 2 ;;
 		*)
 			[ -z "$NAME" ] || { echo "one runner name only (got \"$NAME\" and \"$arg\")" >&2; exit 2; }
 			NAME="$arg"
@@ -218,7 +239,9 @@ if [ -e "$ACCESS" ] && ! grep -q -e '"~/workspace"' -e "\"$HOME/workspace\"" "$A
 fi
 
 # The folders the agent may use; everything else is denied. Written once, never overwritten.
+FRESH_ACCESS=""
 if [ ! -e "$ACCESS" ]; then
+	FRESH_ACCESS=yes
 	mkdir -p "$HOME/workspace" "$(dirname "$ACCESS")"
 	cat > "$ACCESS" <<ACCESS
 {
@@ -230,7 +253,23 @@ if [ ! -e "$ACCESS" ]; then
 }
 ACCESS
 	chmod 600 "$ACCESS"
-	echo "wrote $ACCESS (grants ~/workspace only; edit it to grant more)"
+	echo "wrote $ACCESS (grants ~/workspace only; edit it or re-run with --grant <path> to grant more)"
+fi
+# On a fresh interactive install with no --grant flags, optionally ask whether to grant a folder for local coding sessions.
+if [ -n "$FRESH_ACCESS" ] && [ "${#GRANTS[@]}" -eq 0 ] && [ -t 0 ]; then
+	cat <<ASK
+
+Local coding sessions (optional): coding sessions need a read-write folder outside ~/workspace (each session uses a separate clone; push to share work).
+ASK
+	read -r -p "Grant one now? Enter a path, y for ~/pi-term-sessions, or press Enter to skip (add later with --grant <path>). [y/path/N] " SESSION_GRANT || SESSION_GRANT=""
+	case "$SESSION_GRANT" in
+		"" | n | N | no | NO) ;;
+		y | Y | yes | YES) GRANTS+=("read-write" "~/pi-term-sessions") ;;
+		*) GRANTS+=("read-write" "$SESSION_GRANT") ;;
+	esac
+fi
+if [ "${#GRANTS[@]}" -gt 0 ]; then
+	"$NODE" "$REPO/runner/grant.ts" "$ACCESS" "${GRANTS[@]}" || exit 2
 fi
 # The screenshot browser. It lives outside every folder the agent may be granted, and the runner's sandbox lets commands
 # read it but not write it (runner/access.ts); the screenshot tool looks for it at $BROWSER_DIR/current

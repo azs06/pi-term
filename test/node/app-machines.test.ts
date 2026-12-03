@@ -338,4 +338,24 @@ describe("review fixes, round 2 (PR #318)", () => {
 		expect(lines.machine("Mac asleep · GPT → Claude (your Mac is asleep) · working")).toBeUndefined();
 		expect(lines.machine("on Linux box · GPT via Linux box · working")).toBe("on Linux box · GPT via Linux box · working");
 	});
+
+	it("describes an unfit session machine accurately in the chip, sheet, and pt status line", () => {
+		const unfitMac = { ...MAC, canHostSessions: false };
+		const fitBox = { ...LINUX, online: true, canHostSessions: true };
+		// Routed to cloud because primary has no checkout folder.
+		const onCloud = { ...VIEW, machine: "cloud", home: "mac", work: "mac", why: "unfit", session: true as const };
+		expect(chipText([unfitMac, CLOUD], onCloud)).toEqual({ name: "Cloud", note: "Mac has no checkout folder", state: "online" });
+		expect(chatMachineLine([unfitMac, CLOUD], onCloud)).toBe("this chat's tools run on the cloud machine (Mac has no checkout folder)");
+		// Pinned on unfit Mac.
+		const onMac = { ...VIEW, machine: "mac", home: "mac", work: "mac", why: "unfit", pref: "pin" as const, session: true as const };
+		expect(chipText([unfitMac, CLOUD], onMac)).toEqual({ name: "Mac", note: "no checkout folder", state: "online" });
+		expect(chatMachineLine([unfitMac, CLOUD], onMac)).toBe("this chat's tools run on Mac (no checkout folder)");
+		// Machine sheet disables unfit Personal machine for coding sessions, but keeps it enabled for normal chats.
+		const sessionOpts = sheetOptions([unfitMac, fitBox, CLOUD], onMac);
+		expect(sessionOpts.find((o) => o.id === "mac")?.disabled).toContain("No writable folder outside ~/workspace");
+		expect(sessionOpts.find((o) => o.id === "box")?.disabled).toBeUndefined();
+		expect(sessionOpts.find((o) => o.id === "cloud")?.disabled).toBeUndefined();
+		const normalOpts = sheetOptions([unfitMac, fitBox, CLOUD], { ...VIEW, machine: "mac", home: "mac", work: "mac" });
+		expect(normalOpts.find((o) => o.id === "mac")?.disabled).toBeUndefined();
+	});
 });

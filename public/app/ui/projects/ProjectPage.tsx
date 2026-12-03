@@ -35,6 +35,7 @@ import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { projectMachines } from "../machines/machines.ts";
+import { machineLabel, ownMachines } from "../../state.js";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
 import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
 import { FilesTree } from "./trees.tsx";
@@ -353,6 +354,11 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 				<section id="project-instructions" className="project-card project-fold" aria-label="Instructions" data-open={project ? String(folds.has("instructions") || editingInstructions) : undefined}>
 					{project && <Instructions project={project} unfolded={folds.has("instructions")} onFold={() => fold("instructions")} />}
 				</section>
+				{project && github && (
+					<section id="project-local-folder" className="project-card" aria-label="Local folder">
+						<LocalFolder project={project} />
+					</section>
+				)}
 				{/* A folder's files are its work: in the main column. */}
 				{!github && files}
 				{/* The agent's notes with the work they are about, at the reading measure (a rail's 300px made them long). */}
@@ -1179,6 +1185,159 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 					</TextButton>
 					{askButton()}
 				</div>
+			</div>
+		</>
+	);
+}
+
+/* ---------- Per-project local folder (GitHub projects) ---------- */
+
+function normGrant(path: string): string {
+	return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+function withinGrant(path: string, root: string): boolean {
+	const p = normGrant(path);
+	const r = normGrant(root);
+	return p === r || (r === "/" ? p.startsWith("/") : p.startsWith(`${r}/`));
+}
+
+function hasReadWriteGrant(folders: readonly { path: string; access: "read" | "read-write" }[] | undefined, target: string): boolean {
+	if (!folders || !target) return false;
+	const matches = folders.filter((f) => withinGrant(target, f.path));
+	if (matches.length === 0) return false;
+	const maxLen = Math.max(...matches.map((f) => normGrant(f.path).length));
+	return matches.filter((f) => normGrant(f.path).length === maxLen).some((f) => f.access === "read-write");
+}
+
+function LocalFolder({ project }: { project: Project }) {
+	const runners = useConv((c) => c.runners);
+	const personal = ownMachines([...runners]).filter((r) => !r.restricted);
+	const [drafts, setDrafts] = useState<Record<string, string>>({});
+	const [busy, setBusy] = useState<string | null>(null);
+	const [error, setError] = useState<string>();
+
+	useEffect(() => {
+		setDrafts({});
+		setError(undefined);
+	}, [project.id]);
+
+	if (personal.length === 0) return null;
+
+	const save = async (runnerId: string, online: boolean, folders: readonly { path: string; access: "read" | "read-write" }[] | undefined) => {
+		const raw = (drafts[runnerId] ?? project.localPaths?.[runnerId] ?? "").trim();
+		setBusy(runnerId);
+		setError(undefined);
+		try {
+			await api(`/projects/${project.id}`, {
+				method: "PUT",
+				body: JSON.stringify({ localPath: { runnerId, path: raw === "" ? null : raw } }),
+			});
+			if (raw !== "" && online && !hasReadWriteGrant(folders, raw)) {
+				const granted = await api<{ warnings?: string[] }>(`/machines/${encodeURIComponent(runnerId)}/folders`, {
+					method: "POST",
+					body: JSON.stringify({ path: raw, access: "read-write", note: `Project: ${project.repo ?? project.name}` }),
+				});
+				const warn = granted.warnings?.[0];
+				toast("info", warn ? `Saved & granted ${raw}. ${warn}` : `Saved & granted ${raw} (read-write).`);
+			} else if (raw === "") {
+				toast("info", "Cleared local folder.");
+			} else if (!online) {
+				toast("info", "Saved local folder. Connect the machine to grant read-write access.");
+			} else {
+				toast("info", `Saved local folder ${raw}.`);
+			}
+			setDrafts((prev) => {
+				const next = { ...prev };
+				delete next[runnerId];
+				return next;
+			});
+			await refetchProjects();
+		} catch (failed) {
+			setError((failed as Error).message);
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	const clear = async (runnerId: string) => {
+		setBusy(runnerId);
+		setError(undefined);
+		try {
+			await api(`/projects/${project.id}`, {
+				method: "PUT",
+				body: JSON.stringify({ localPath: { runnerId, path: null } }),
+			});
+			setDrafts((prev) => {
+				const next = { ...prev };
+				delete next[runnerId];
+				return next;
+			});
+			await refetchProjects();
+			toast("info", "Cleared local folder.");
+		} catch (failed) {
+			setError((failed as Error).message);
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	return (
+		<>
+			<CardHead title="Local folder" />
+			<div className="project-card-body">
+				<p className="project-hint">Optional local repo path per machine. When set and granted read-write, coding sessions work directly in this folder instead of cloning into your working folder.</p>
+				<div className="project-local-rows">
+					{personal.map((runner) => {
+						const saved = project.localPaths?.[runner.runnerId] ?? "";
+						const value = drafts[runner.runnerId] ?? saved;
+						const granted = saved !== "" && hasReadWriteGrant(runner.folders, saved);
+						const working = busy === runner.runnerId;
+						return (
+							<form
+								key={runner.runnerId}
+								className="project-local-row"
+								onSubmit={(event) => {
+									event.preventDefault();
+									void save(runner.runnerId, runner.online, runner.folders);
+								}}
+							>
+								<span className="project-local-machine">
+									{machineLabel([...runners], runner.runnerId)}
+									{saved && (
+										<small className="project-local-state">
+											{granted ? " · read-write granted" : runner.online ? " · not granted yet" : " · offline"}
+										</small>
+									)}
+								</span>
+								<div className="project-local-controls">
+									<input
+										type="text"
+										value={value}
+										onChange={(e) => setDrafts((prev) => ({ ...prev, [runner.runnerId]: e.currentTarget.value }))}
+										placeholder={`~/code/${project.name}`}
+										aria-label={`Local folder for ${project.name} on ${machineLabel([...runners], runner.runnerId)}`}
+										disabled={working}
+										spellCheck={false}
+									/>
+									<button type="submit" className="action-pill" disabled={working}>
+										{value.trim() && runner.online && !hasReadWriteGrant(runner.folders, value.trim()) ? "Save & grant" : "Save"}
+									</button>
+									{saved && (
+										<button type="button" className="action-pill" disabled={working} onClick={() => void clear(runner.runnerId)}>
+											Clear
+										</button>
+									)}
+								</div>
+							</form>
+						);
+					})}
+				</div>
+				{error && (
+					<small className="machine-folder-error" role="alert">
+						{error}
+					</small>
+				)}
 			</div>
 		</>
 	);

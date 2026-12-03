@@ -89,11 +89,15 @@ export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineVi
 	const standIn =
 		chat.why === "project"
 			? " (a project is open)"
-			: chat.machine !== chat.home && (chat.why === "asleep" || chat.why === "fallback")
-				? chat.why === "fallback" && awake
-					? ` (instead of ${named(chat.home)})`
-					: ` (${named(chat.home)} is asleep)`
-				: "";
+			: chat.why === "unfit"
+				? chat.machine !== chat.home
+					? ` (${named(chat.home)} has no checkout folder)`
+					: " (no checkout folder)"
+				: chat.machine !== chat.home && (chat.why === "asleep" || chat.why === "fallback")
+					? chat.why === "fallback" && awake
+						? ` (instead of ${named(chat.home)})`
+						: ` (${named(chat.home)} is asleep)`
+					: "";
 	return `this chat's tools run on ${named(chat.machine)}${standIn}`;
 }
 

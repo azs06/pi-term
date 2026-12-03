@@ -4,7 +4,7 @@ import { repoKey } from "../github/branches.ts";
 import type { TrackedPr } from "../github/prs.ts";
 import { deleteFile, listTrash, putFile, readFile, restoreFile } from "./files.ts";
 import { fetchRepo, GitHubFailed, listInstallationRepos, listOpenPullRequests } from "./github.ts";
-import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView } from "./projects.ts";
+import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView, validLocalPath } from "./projects.ts";
 
 /**
  * The app's `/projects` routes (README "Projects", HTTP API). The AgentDO owns what they need (`deps`): the storage,
@@ -31,6 +31,8 @@ export type ProjectsRouteDeps = {
 	askNotes(project: Project, requestId: string | undefined): Promise<Project>;
 	/** Tracked pull requests for `repo` (from webhook/agent KV), used to enrich live GitHub PRs with CI/review state. */
 	prs?(repo: string): readonly TrackedPr[];
+	/** Called when a project's per-machine local path changes so clients get refreshed machine availability. */
+	onLocalPathChanged?(): void;
 };
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
@@ -139,7 +141,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		if (request.method !== "PUT") return fail("Use PUT or DELETE here.", 405);
 		const body = await jsonBody(request);
 		if (body === undefined) return fail("Send a JSON object.");
-		const change: { name?: string; instructions?: string } = {};
+		const change: { name?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> } = {};
 		if (body.name !== undefined) {
 			if (project.kind !== "folder") return fail("A GitHub project is named after its repo.");
 			const name = projectName(body.name);
@@ -151,6 +153,24 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			if (body.instructions.length > MAX_PROJECT_INSTRUCTIONS) return fail(`Instructions are at most ${MAX_PROJECT_INSTRUCTIONS.toLocaleString("en-US")} characters.`);
 			change.instructions = body.instructions;
 		}
+		if (body.localPath !== undefined) {
+			if (project.kind !== "github") return fail("Local paths are for GitHub projects.");
+			const entry = body.localPath as { runnerId?: unknown; path?: unknown } | null;
+			if (entry === null || typeof entry !== "object") return fail("localPath must be { runnerId, path }.");
+			const runnerId = typeof entry.runnerId === "string" ? entry.runnerId.trim() : "";
+			if (runnerId === "" || runnerId === "cloud" || runnerId.length > 64 || !/^[a-z0-9-]+$/i.test(runnerId)) {
+				return fail("localPath.runnerId must name one of your machines.");
+			}
+			const next: Record<string, string> = { ...(project.localPaths ?? {}) };
+			if (entry.path === null || entry.path === "") {
+				delete next[runnerId];
+			} else {
+				const checked = validLocalPath(entry.path);
+				if (typeof checked !== "string") return fail(checked.error);
+				next[runnerId] = checked;
+			}
+			change.localPaths = next;
+		}
 		// The agent's notes, corrected by the user: against the revision the page read (notesRevision), so an edit made over
 		// notes the agent rewrote meanwhile is refused rather than dropping its update (409, with the notes as they are).
 		if (body.notes !== undefined) {
@@ -160,7 +180,9 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			const saved = projects.setNotes(project.id, body.notes.trim(), "user", body.notesRevision as number | undefined);
 			if (saved === "conflict") return Response.json({ error: "The agent changed the notes since you opened them: copy your changes, and edit them again.", project: await view(projects.get(project.id)!) }, { status: 409 });
 		}
-		return Response.json({ project: await view(projects.update(project.id, change)!) });
+		const updated = projects.update(project.id, change)!;
+		if (change.localPaths !== undefined) deps.onLocalPathChanged?.();
+		return Response.json({ project: await view(updated) });
 	}
 
 	if (part === "open" && sub === undefined) {
