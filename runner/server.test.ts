@@ -159,6 +159,24 @@ onMac("names each output frame's stream, and runs an argv command without a shel
 	for (const frame of outputs) expect(["stdout", "stderr"]).toContain(frame.stream);
 });
 
+onMac("confines an argv command as it does a shell command, and hands its words on unparsed", async () => {
+	// The runner's own code is outside the granted folder: the sandbox keeps commands from reading it.
+	const outside = join(import.meta.dirname, "server.ts");
+	const read = async (command: string | string[]) => {
+		const { id, done } = call("exec", command, { streamOutput: true });
+		const result = (await done) as { ok: boolean; value?: { exitCode: number } };
+		const text = frames.filter((f): f is Extract<FromRunner, { type: "output" }> => f.type === "output" && f.id === id).map((f) => f.text).join("");
+		return { exitCode: result.value?.exitCode, text };
+	};
+	expect(await read(`/bin/cat '${outside}'`)).toMatchObject({ exitCode: 1, text: expect.stringContaining("Operation not permitted") });
+	expect(await read(["/bin/cat", outside])).toMatchObject({ exitCode: 1, text: expect.stringContaining("Operation not permitted") });
+	expect(await read(["/bin/sh", "-c", `/bin/cat '${outside}'`])).toMatchObject({ exitCode: 1, text: expect.stringContaining("Operation not permitted") });
+	// Each word arrives as given: no splitting, no expansion, and a quote is only a quote.
+	expect(await read(["/usr/bin/printf", "%s|", "a  b", "it's", "$HOME", "*", "-n"])).toEqual({ exitCode: 0, text: "a  b|it's|$HOME|*|-n|" });
+	// A list that is not a program and its arguments is refused, never handed to a shell.
+	for (const bad of [[], ["ls", 1], { 0: "ls" }]) expect(await call("exec", bad, {}).done).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
+});
+
 it("treats null option arguments as omitted", async () => {
 	const result = await call("createTempDir", undefined).done;
 	expect(result).toMatchObject({ ok: true });

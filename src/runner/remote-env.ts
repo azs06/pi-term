@@ -316,11 +316,13 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		return Promise.resolve({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: this.offlineText?.(standard) ?? standard } });
 	}
 
-	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: OutputListener): Promise<Settled> {
+	/** `refuse` answers for the runner the call would go to, once it is known (after a reconnect too), instead of sending it. */
+	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: OutputListener, refuse?: (hello: RunnerHello | undefined) => Settled | undefined): Promise<Settled> {
 		const run = async () => {
 			if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
 			const link = this.liveLink();
-			return link === undefined ? this.offline() : link.call(method, this.cwd, args, context, onOutput);
+			if (link === undefined) return this.offline();
+			return refuse?.(link.hello) ?? link.call(method, this.cwd, args, context, onOutput);
 		};
 		return this.gate === undefined ? run() : this.gate(run);
 	}
@@ -526,13 +528,16 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	}
 
 	/**
-	 * A command given as an argv array runs without a shell; a runner too old to run one so (no `readers` in its hello)
-	 * refuses it here rather than handing it to a shell.
+	 * A command given as an argv array runs without the shell parsing it (the runner quotes each word for its confined
+	 * shell: runner/server.ts `shellCommandOf`). A runner too old for that (no `readers` in its hello) would hand the
+	 * list to a shell as one mangled string, so it is refused here: for the runner that answers, which after a
+	 * reconnect is not the one that was there before.
 	 */
 	async exec(command: string | readonly string[], options: ShellExecOptions | undefined, context: Context): Promise<Result<ShellExecResult, ExecutionError>> {
-		if (typeof command !== "string" && this.liveLink() !== undefined && this.online?.readers !== true) {
-			return err(new ExecutionError("spawn_error", `The runner "${this.runnerId}" is too old to run a command without a shell; update it and try again.`));
-		}
+		const tooOld = (hello: RunnerHello | undefined): Settled | undefined =>
+			typeof command === "string" || hello?.readers === true
+				? undefined
+				: { ok: false, error: { kind: "exec", code: "spawn_error", message: `The runner "${this.runnerId}" is too old to run a command without a shell; update it and try again.` } };
 		const { onOutput, ...rest } = options ?? {};
 		const extra = await this.execEnv?.();
 		const settled = await this.call(
@@ -540,6 +545,7 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 			[command, { ...rest, ...(extra !== undefined && { env: { ...rest.env, ...extra } }), streamOutput: onOutput !== undefined }],
 			context,
 			onOutput && ((text, info) => onOutput(text, context, info)),
+			tooOld,
 		);
 		return toExecResult(settled);
 	}

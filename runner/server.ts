@@ -174,6 +174,19 @@ function execError(id: number, code: string, message: string): ResultFrame {
 export type RunnerHooks = { readonly beforeCall?: () => Promise<void>; readonly afterChange?: () => void };
 
 /** Serves one connection's calls. Create a new one per connection and `close()` it when the socket closes. */
+/**
+ * The command as the confined shell runs it. Every command goes through the access wrapper (runner/access.ts: the
+ * sandbox on a Mac, the agent's user on the cloud machine, the access config's variables), and NodeExecutionEnv gives
+ * the wrapper only a string: a list it would start itself, outside all of that. So a program and its arguments become
+ * one `exec` of them, each quoted: the shell parses nothing of theirs, and the program runs confined in its place.
+ * Undefined for anything else (an empty list, a member that is not a string).
+ */
+export function shellCommandOf(command: unknown): string | undefined {
+	if (typeof command === "string") return command;
+	if (!Array.isArray(command) || command.length === 0 || !command.every((word) => typeof word === "string")) return undefined;
+	return `exec -- ${command.map((word: string) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ")}`;
+}
+
 export class RunnerServer {
 	private readonly send: (frame: FromRunner) => void;
 	private readonly inflight = new Map<number, (reason: string) => void>();
@@ -329,7 +342,9 @@ export class RunnerServer {
 	}
 
 	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context): Promise<ResultFrame> {
-		const [command, rawOptions] = args as [string | string[], (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
+		const [given, rawOptions] = args as [unknown, (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
+		const command = shellCommandOf(given);
+		if (command === undefined) return execError(id, "spawn_error", "A command is a string, or a program and its arguments as a list of strings.");
 		const { streamOutput, ...options } = rawOptions ?? {};
 		// The run's git key becomes git's settings for this command, over the shared ones; never a variable of its own.
 		if (options.env !== undefined && GIT_RUN_ENV in options.env) {

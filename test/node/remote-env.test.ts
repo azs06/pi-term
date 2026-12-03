@@ -141,6 +141,17 @@ it("refuses to watch files, and an argv command on a runner too old to run one w
 	expect(calls.map((call) => call.method)).toEqual(["exec"]);
 });
 
+it("refuses an argv command for the old runner a reconnect brings, which was not there to ask before", async () => {
+	const { link, calls } = answeringLink(HELLO, () => ({ exitCode: 0 }));
+	let current: typeof link | undefined;
+	const env = new RemoteExecutionEnv("cloud", "/root", () => current, async () => {
+		current = link;
+	});
+	const argv = await env.exec(["ls", "-l"], undefined, BACKGROUND_CONTEXT);
+	expect(argv.ok ? undefined : argv.error.message).toContain("too old to run a command without a shell");
+	expect(calls).toEqual([]);
+});
+
 it("hands on each output chunk's stream and what the runner left out", async () => {
 	const { link } = answeringLink({ ...HELLO, readers: true }, (frame, own) => {
 		own.handle({ type: "output", id: frame.id, text: "a\n", stream: "stderr" });
