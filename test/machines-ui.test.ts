@@ -153,8 +153,11 @@ describe("the user's move of a chat", () => {
 		// No card was asked: the sheet's question was the approval.
 		const pending = (await (await stub.fetch("https://agent/approvals")).json()) as { pending: unknown[] };
 		expect(pending.pending).toEqual([]);
-		// Back to the primary and to the cloud machine: free, as for the agent.
+		// The primary by name: the user's own move asks nothing, and the chat is put on it (it stays there while it sleeps).
 		expect(await move(stub, { machine: "primary" })).toMatchObject({ status: 200, body: { moved: "mac" } });
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
+		// Automatic: it follows the primary again, with no machine of its own.
+		expect(await move(stub, { machine: "auto" })).toMatchObject({ status: 200, body: { moved: "auto", machine: { pref: "primary", home: "mac" } } });
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 		app.socket.close();
 	});
@@ -486,7 +489,7 @@ describe("the user's move while a run is on the cloud machine", () => {
 		expect(out.afterStart).toMatchObject({ kind: "pin", machine: "box" });
 		expect(out.back).toMatchObject({ status: 200, body: { moved: "mac" } });
 		expect(out.back.body.handoff).toBeUndefined();
-		expect(out.pref).toBeUndefined();
+		expect(out.pref).toMatchObject({ kind: "pin", machine: "mac" });
 	});
 
 	it("keeps a move use_machine made while the run's cloud machine started, rather than overwrite it with the run's fallback", async () => {

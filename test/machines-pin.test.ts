@@ -344,7 +344,7 @@ describe("use_machine", () => {
 		const elsewhere = submit(stub, "elsewhere");
 		expect((await approveMove(stub)).what).toBe("Move this chat to the cloud machine?");
 		expect((await wait(stub, await elsewhere)).status).toBe("done");
-		expect(text(unknown[0])).toContain('There is no machine "toaster". Use "primary", "cloud", or one of the user\'s machines: "mac-host" (mac), "Work laptop" (work).');
+		expect(text(unknown[0])).toContain('There is no machine "toaster". Use "primary", "auto", "cloud", or one of the user\'s machines: "mac-host" (mac), "Work laptop" (work).');
 		// Nothing ran on a machine yet in that run, so it took effect at once.
 		expect(text(unknown[1])).toContain("From your next tool call, this chat's tools use the cloud machine");
 		expect(text(unknown[1])).toContain('What was made on "Work laptop" outside ~/workspace is not there.');
@@ -373,6 +373,20 @@ describe("use_machine", () => {
 		}
 		expect(work.commands()).toEqual(["ls", "ls"]);
 		expect(starts).toEqual([]);
+
+		// "primary" puts the chat on the primary, where it stays; "auto" has it follow the primary again. Both ask.
+		const named = script([useMachine("primary")]);
+		const first = submit(stub, "on my Mac");
+		await approveMove(stub);
+		expect((await wait(stub, await first)).status).toBe("done");
+		expect(text(named[0])).toContain("It stays there, while that sleeps too, until moved again");
+		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
+		const auto = script([useMachine("auto")]);
+		const second = submit(stub, "wherever");
+		expect((await approveMove(stub)).what).toBe("Have this chat follow your primary machine?");
+		expect((await wait(stub, await second)).status).toBe("done");
+		expect(text(auto[0])).toContain("It follows the primary again, and goes to the cloud machine while that sleeps.");
+		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 	});
 
 	it("is refused while an open project keeps the chat on the cloud machine, and for a helper", async () => {
