@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { FileError, FileInfo, Result } from "@earendil-works/pi-durable/env";
 import type { UploadResult } from "../runner/protocol.ts";
 import { type GalleryItem, sharedFiles } from "../gallery.ts";

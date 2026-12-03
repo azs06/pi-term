@@ -1,5 +1,6 @@
-import type { Context } from "@earendil-works/chord";
-import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, GenerationTask, type Harness, hook, section, watchEvents } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, GenerationTask, type Harness, hook, section } from "@earendil-works/pi-durable";
+import { watchEvents } from "../conversations/events.ts";
 import { Type } from "typebox";
 import { answerOf, spendOf } from "../helpers/extension.ts";
 import { localDay } from "../jobs/schedule.ts";
@@ -77,7 +78,7 @@ export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = f
 	].join("\n");
 }
 
-const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 
 export type AgentProfileDeps = {
 	readonly harness: () => Harness;

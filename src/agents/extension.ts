@@ -133,7 +133,7 @@ export const fromMain = (ref: string) => messageHeader("Main", "main", ref);
 const FRAMED = ["[pi-term, not the user", "[Message from agent", "[Question from", BACKGROUND_REPORT_PREFIX];
 export const framedInput = (text: string) => FRAMED.some((prefix) => text.startsWith(prefix));
 
-const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 /** A message that went to an agent: the app's step names it, and says while it works (public/app/state.js `agentAsk`). */
 const sentTo = (text: string, agent: Pick<AgentRecord, "id" | "name">) => ({ ...out(text), details: { agentId: agent.id, agentName: agent.name } });
 

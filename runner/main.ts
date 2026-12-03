@@ -273,6 +273,7 @@ function connect(): void {
 				workspace: notesDir,
 				git,
 				checks: true,
+				readers: true,
 			};
 		};
 		notes.connected();

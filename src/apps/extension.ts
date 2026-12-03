@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type ChatOf, mainChatOnly } from "../conversations/deliver.ts";
@@ -38,7 +38,7 @@ const parameters = (canShare: boolean, canDemo: boolean) =>
 export type PublishDemo = (machine: unknown, name: string, folder: string, context: Context) => Promise<{ version: number; files: readonly string[]; bytes: number }>;
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 /**

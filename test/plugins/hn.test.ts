@@ -84,7 +84,8 @@ const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch) => {
 async function run(host: PluginHost, name: string, args: Record<string, unknown>): Promise<ToolExecutionResult & { text: string }> {
 	const tool = host.extensions()[0]!.tools!.find((each) => each.name === name)!;
 	const result = await tool.execute(args as never, { conversationId: 5 } as never, BACKGROUND_CONTEXT);
-	return { ...result, text: (result.content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("") };
+	if (result.kind !== undefined) throw new Error(`${name} parked`);
+	return { ...result, text: (result.output ?? []).map((block) => (block.type === "text" ? block.text : "")).join("") };
 }
 
 describe("the Hacker News plugin", () => {

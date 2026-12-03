@@ -134,7 +134,7 @@ function runAll(stub: DurableObjectStub, calls: readonly (readonly [string, Reco
 			calls.map(async ([name, args]) => {
 				const tool = instance.plugins.extensions()[0].tools.find((each: { name: string }) => each.name === name);
 				const result = await tool.execute(args, { conversationId: 5 }, BACKGROUND_CONTEXT);
-				return { isError: result.isError === true, text: (result.content ?? []).map((block: { text?: string }) => block.text ?? "").join("") };
+				return { isError: result.isError === true, text: (result.output ?? []).map((block: { text?: string }) => block.text ?? "").join("") };
 			}),
 		),
 	);

@@ -58,18 +58,18 @@ describe("the activity Today shows", () => {
 			activity.record({ id: "github:a", kind: "pr", outcome: "merged", title: "PR #245 merged", text: '#245 "PiTerm everywhere" was merged.', url: "https://github.com/me/app/pull/245", repo: "me/app", pr: 245, at: now - 3_600_000 });
 			activity.record({ id: "github:b", kind: "ci", outcome: "failed", title: "CI failed", text: "tests failed.", repo: "me/app", branch: "pi/x", at: now - 7_200_000 });
 			const extension = activityExtension({ activity: () => activity, timeZone: () => "Asia/Dhaka", now: () => now });
-			const tool = (extension as unknown as { tools: { execute(args: unknown, api: unknown): Promise<{ content: { text: string }[]; isError?: boolean }> }[] }).tools[0]!;
+			const tool = (extension as unknown as { tools: { execute(args: unknown, api: unknown): Promise<{ output: { text: string }[]; isError?: boolean }> }[] }).tools[0]!;
 			const all = await tool.execute({}, { conversationId: ROOT_CONVERSATION_ID });
-			expect(all.content[0]!.text).toContain("Activity in the last 48 hours (Asia/Dhaka)");
-			expect(all.content[0]!.text).toContain("17:00 · merged · me/app PR #245: PR #245 merged");
-			expect(all.content[0]!.text).toContain("https://github.com/me/app/pull/245");
+			expect(all.output[0]!.text).toContain("Activity in the last 48 hours (Asia/Dhaka)");
+			expect(all.output[0]!.text).toContain("17:00 · merged · me/app PR #245: PR #245 merged");
+			expect(all.output[0]!.text).toContain("https://github.com/me/app/pull/245");
 			const one = await tool.execute({ pr: 245 }, { conversationId: ROOT_CONVERSATION_ID });
-			expect(one.content[0]!.text).not.toContain("CI failed");
-			expect((await tool.execute({ hours: 1 }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).not.toContain("CI failed");
-			expect((await tool.execute({ job: "none" }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).toBe("Nothing recorded in the last 48 hours for that.");
+			expect(one.output[0]!.text).not.toContain("CI failed");
+			expect((await tool.execute({ hours: 1 }, { conversationId: ROOT_CONVERSATION_ID })).output[0]!.text).not.toContain("CI failed");
+			expect((await tool.execute({ job: "none" }, { conversationId: ROOT_CONVERSATION_ID })).output[0]!.text).toBe("Nothing recorded in the last 48 hours for that.");
 			// Nothing recorded for a PR is not nothing happened: its state is unknown, and the tool says so.
-			expect((await tool.execute({ pr: 300 }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).toBe("Nothing recorded in the last 48 hours for that. That leaves the PR's current state unknown: check it on GitHub.");
-			expect((await tool.execute({ repo: "me/other" }, { conversationId: ROOT_CONVERSATION_ID })).content[0]!.text).toContain("That leaves its PRs' current state unknown: check them on GitHub.");
+			expect((await tool.execute({ pr: 300 }, { conversationId: ROOT_CONVERSATION_ID })).output[0]!.text).toBe("Nothing recorded in the last 48 hours for that. That leaves the PR's current state unknown: check it on GitHub.");
+			expect((await tool.execute({ repo: "me/other" }, { conversationId: ROOT_CONVERSATION_ID })).output[0]!.text).toContain("That leaves its PRs' current state unknown: check them on GitHub.");
 			expect((extension as unknown as { tools: { description: string }[] }).tools[0]!.description).toContain("nothing for a PR leaves its state unknown, not unchanged");
 			expect((await tool.execute({}, { conversationId: 7 })).isError).toBe(true);
 		});

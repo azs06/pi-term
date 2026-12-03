@@ -1,7 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
-import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, LiveDoc, type ModelRef, watchEvents } from "@earendil-works/pi-durable";
+import { type Conversation, type ConversationId, type Harness, LiveDoc, type ModelRef } from "@earendil-works/pi-durable";
+import { type AgentEvent, type AgentEventStream, watchEvents } from "./events.ts";
 import { type Conversations, plainText, shortTitle } from "./conversations.ts";
 
 /**
@@ -183,6 +184,14 @@ export class ThreadWatchers {
 					// A snapshot (an overflow) may hide a run's end: one with no run handles what is unhandled.
 					if (event.type === "run_end" || (event.type === "snapshot" && event.run === undefined)) this.track(this.ended(conversation, seen, event.type === "run_end" ? event.inputs.map(String) : undefined).then(stopIfIdle));
 				}
+			});
+			// A stream that gave up (a read failed while its events were made) would never tell of the run's end: the
+			// thread is watched again, and a run that ended meanwhile is found unhandled by the new stream's snapshot.
+			void stream.closed.then((end) => {
+				if (end.kind !== "listener_error" || stopped) return;
+				stopped = true;
+				if (this.streams.get(id) === opened) this.streams.delete(id);
+				void this.watch(id);
 			});
 			this.deps.conversations.changed();
 			if (stream.snapshot.run === undefined) {

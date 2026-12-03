@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { resolve } from "node:path";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { CallFrame, CallMethod, CancelFrame, ResultFrame } from "../src/runner/protocol.ts";
 import { type AccessControl, scrubbedEnv } from "./access.ts";
 

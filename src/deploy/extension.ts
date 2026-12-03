@@ -19,7 +19,7 @@ const Parameters = Type.Object({
 type Run = { status: string; conclusion: string | null; html_url: string; created_at: string; display_title?: string; head_sha: string };
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 async function json<T>(response: Response, what: string): Promise<T> {

@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, GenerationTask, type HookApi, hook, ProviderDoc } from "@earendil-works/pi-durable";
 import { callFrom, type UsageLedger } from "./ledger.ts";
 

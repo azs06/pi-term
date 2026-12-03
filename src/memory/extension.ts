@@ -1,4 +1,4 @@
-import type { Context as ChordContext } from "@earendil-works/chord";
+import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import {
 	type Conversation,
@@ -138,8 +138,8 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 		parameters: ZoomParameters,
 		replay: "safe",
 		async execute(args, api) {
-			if (!reads(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
-			return { content: [{ type: "text", text: memory().zoom(args.id, args.n) }] };
+			if (!reads(api.conversationId)) return { output: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
+			return { output: [{ type: "text", text: memory().zoom(args.id, args.n) }] };
 		},
 	});
 
@@ -149,8 +149,8 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 		parameters: DateParameters,
 		replay: "safe",
 		async execute(args, api) {
-			if (!reads(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
-			return { content: [{ type: "text", text: memory().date(args.id) }] };
+			if (!reads(api.conversationId)) return { output: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
+			return { output: [{ type: "text", text: memory().date(args.id) }] };
 		},
 	});
 
@@ -160,13 +160,13 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 		parameters: RecallParameters,
 		replay: "safe",
 		async execute(args, api, context) {
-			if (!reads(api.conversationId)) return { content: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
+			if (!reads(api.conversationId)) return { output: [{ type: "text", text: "Memory is only available in the main chat." }], isError: true };
 			// The main chat's run is in its request word for word, so recall leaves it out. A reader's run is its own: cut
 			// at it, recall would lose Main's newest messages (store.ts `firstIndexFromEntry`), so it reads all of them.
 			const firstEntry = isRoot(api.conversationId) ? (await runUnderway(api, context)).firstEntry : undefined;
 			const runEntry = firstEntry as unknown as number | undefined;
 			const text = memory().recall(args.query, { kind: args.kind as LogKind | undefined, since: args.since, until: args.until, olderThan: args.older_than, limit: args.limit, runEntry });
-			return { content: [{ type: "text", text }] };
+			return { output: [{ type: "text", text }] };
 		},
 	});
 
@@ -176,15 +176,15 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 			`Propose permanently erasing messages from the conversation's storage (transcript, records, memory). Use it only when the user asks you to forget something. First find exactly the stretch with recall and zoom; propose no more than it. Nothing is erased until the user confirms by sending the code you are given; they see what will go first. A later message that repeats the text word for word goes with it, but a paraphrase does not: look for those and propose them too. Files (the workspace, the standing instructions in ~/${WORKSPACE_FOLDER}/${INSTRUCTIONS_FILE}, shared files) are separate: change those with your file tools if the user wants.`,
 		parameters: ForgetParameters,
 		async execute(args, api) {
-			if (!isRoot(api.conversationId) || propose === undefined) return { content: [{ type: "text", text: "Forgetting is only available in the main chat." }], isError: true };
+			if (!isRoot(api.conversationId) || propose === undefined) return { output: [{ type: "text", text: "Forgetting is only available in the main chat." }], isError: true };
 			try {
 				const plan = propose(args.id, args.n);
 				const repeated = plan.repeating > 0 ? `, plus ${plan.repeating} later message${plan.repeating === 1 ? "" : "s"} repeating it word for word` : "";
 				const agents = (plan.agentCopies ?? 0) > 0 ? ` Copies in the user's agents (${plan.agentCopies} in their chats, briefs or notes) are erased too, leaving the rest of what they say.` : "";
 				const text = `Proposed: forget ${plan.messages} message${plan.messages === 1 ? "" : "s"} (${memory().timeZone} time) from ${localTime(plan.first, memory().timeZone)} to ${localTime(plan.last, memory().timeZone)}${repeated}.${agents} Nothing is erased yet. Tell the user what this covers, by topic and without repeating it, and that to go ahead they send exactly: confirm forget ${plan.code} (valid for an hour). It is erased once this turn ends; PiTerm restarts for a moment to do it. Text already sent to a model provider can't be recalled.`;
-				return { content: [{ type: "text", text }] };
+				return { output: [{ type: "text", text }] };
 			} catch (error) {
-				return { content: [{ type: "text", text: `Could not propose that: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
+				return { output: [{ type: "text", text: `Could not propose that: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
 			}
 		},
 	});

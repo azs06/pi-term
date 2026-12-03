@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
+import { applySqliteMigrations, SQLITE_MIGRATIONS, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { DurableObjectSqliteDatabase } from "../src/storage/do-sqlite.ts";
 
 function inProbe(fn: (db: DurableObjectSqliteDatabase) => Promise<void>) {
@@ -59,5 +60,28 @@ it("rejects handles used after the transaction settles", async () => {
 			leaked = tx;
 		});
 		await expect(leaked.run("INSERT INTO t (v) VALUES (1)")).rejects.toThrow(/no longer active/);
+	});
+});
+
+it("counts the rows a statement changed, as SQLite does (not index writes), also inside a transaction", async () => {
+	await inProbe(async (db) => {
+		await db.exec("CREATE TABLE t (v INTEGER); CREATE INDEX t_v ON t (v)");
+		expect(await db.runCounted("INSERT INTO t (v) VALUES (1), (2), (3)")).toBe(3);
+		expect(await db.runCounted("UPDATE t SET v = v + 10 WHERE v > ?", 1)).toBe(2);
+		expect(await db.runCounted("DELETE FROM t WHERE v = ?", 99)).toBe(0);
+		expect(await db.transaction((tx) => tx.runCounted("DELETE FROM t"))).toBe(3);
+	});
+});
+
+it("migrates a database pi-durable 1.0 wrote (schema 1) to schema 2 in place, keeping its tasks", async () => {
+	await inProbe(async (db) => {
+		await applySqliteMigrations(db, SQLITE_MIGRATIONS.slice(0, 1));
+		const record = JSON.stringify({ id: 5, conversationId: 1, kind: "pi.tool", version: 1, state: { status: "terminal" } });
+		await db.run("INSERT INTO tasks (id, conversation_id, kind, status, abort_requested, background, record) VALUES (?, ?, ?, ?, ?, ?, ?)", 5, 1, "pi.tool", "terminal", 0, 0, record);
+		await SqliteStorage.open(db);
+		expect(await db.get("SELECT version FROM durable_schema")).toEqual({ version: 2 });
+		expect(await db.all("SELECT id, kind, status, record FROM tasks")).toEqual([{ id: 5, kind: "pi.tool", status: "terminal", record }]);
+		// The status schema 2 adds.
+		expect(await db.runCounted("UPDATE tasks SET status = 'sleeping' WHERE id = 5")).toBe(1);
 	});
 });

@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { type AgentEvent, type AgentEventStream, type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID, watchEvents } from "@earendil-works/pi-durable";
+import { type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type AgentEvent, type AgentEventStream, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
@@ -417,6 +418,42 @@ export function historyPage(all: readonly Entry[], before: number, limit = HISTO
 }
 
 /**
+ * The same page as `historyPage` gives of the chat's whole view, read from storage without the rest of the view: only
+ * the page's own entries, newest first from the one before `before`, and one more to know that older ones are left.
+ * `marker` is the chat's newest head marker (none: the chat was never compacted); the view starts at its head.
+ */
+export async function readHistoryPage(conversation: Pick<Conversation, "entries">, marker: Entry | undefined, before: number, limit = HISTORY_PAGE_BYTES): Promise<{ entries: Entry[]; more: boolean }> {
+	if (marker !== undefined && (marker.id as unknown as number) === before) return { entries: [], more: false };
+	const newestFirst: Entry[] = [];
+	let size = 0;
+	let more = false;
+	let cursor: Parameters<Conversation["entries"]>[2];
+	if (before > 1) {
+		scan: do {
+			const read = await conversation.entries({ maxEntryId: (before - 1) as never, ...(marker?.head === undefined ? {} : { minEntryId: marker.head }) }, HISTORY_READ, cursor, context);
+			for (const entry of read.items) {
+				// Head markers are not the view's entries: the newest goes first, an older one's range is in the view itself.
+				if (entry.head !== undefined) continue;
+				const next = lightEntry(entry);
+				const length = bytes(next) + 1;
+				if (newestFirst.length > 0 && size + length > limit) {
+					more = true;
+					break scan;
+				}
+				size += length;
+				newestFirst.push(next);
+			}
+			cursor = read.next;
+		} while (cursor !== undefined);
+	}
+	const page = newestFirst.reverse();
+	return { entries: !more && marker !== undefined ? [lightEntry(marker), ...page] : page, more };
+}
+
+/** How many entries one read of a history page asks storage for. */
+const HISTORY_READ = 100;
+
+/**
  * The compaction a snapshot's view starts from: its head marker's id, or none. Sent with every snapshot, also when the
  * marker itself was trimmed off, so a client holding older entries read before a newer compaction knows to drop them.
  */
@@ -480,6 +517,8 @@ export class ClientHub {
 		private readonly resolve: (id: ConversationId) => Promise<Conversation>,
 		private readonly runners: () => RunnerStatus[],
 		private readonly choices: () => ModelChoice[] = () => [],
+		/** The conversation's newest head marker (the compaction its view starts from), or none. */
+		private readonly headMarker: (id: ConversationId) => Promise<Entry | undefined> = async () => undefined,
 	) {
 		this.drafts = new Drafts(ctx.storage.kv);
 	}
@@ -1088,17 +1127,12 @@ export class ClientHub {
 
 	/**
 	 * GET /conversations/<id>/entries?before=<entry>: the page of a chat's history before an entry (historyPage), for a
-	 * chat whose snapshot left its oldest entries out. Any chat a client may open (the main chat's id is 1); read from
-	 * the same view a snapshot is, so the page joins onto it.
+	 * chat whose snapshot left its oldest entries out. Any chat a client may open (the main chat's id is 1). Only the
+	 * page is read (readHistoryPage), not the chat's whole view as a snapshot is: the same entries, so the page joins on.
 	 */
 	async history(id: number, before: number): Promise<{ entries: Entry[]; more: boolean }> {
 		const conversation = await this.resolve(id as unknown as ConversationId);
-		const stream = await watchEvents(this.harness(), conversation.id, context);
-		try {
-			return historyPage(stream.snapshot.entries, before);
-		} finally {
-			void stream.stop();
-		}
+		return readHistoryPage(conversation, await this.headMarker(conversation.id), before);
 	}
 
 	private unwatch(socket: WebSocket): void {
@@ -1204,6 +1238,17 @@ export class ClientHub {
 				}
 				const rest = events.slice(restart + 1);
 				if (rest.length > 0) send(socket, { type: "events", conversationId, events: lightEvents(rest) });
+			});
+			// A stream that gave up (a read failed while its events were made) sends nothing more, and the client would show
+			// a chat that stands still. Its socket closes instead: the app connects again and starts from a snapshot.
+			void stream.closed.then((end) => {
+				if (end.kind !== "listener_error" || this.streams.get(socket) !== stream) return;
+				this.unwatch(socket);
+				try {
+					socket.close(4011, "event stream stopped");
+				} catch {
+					// Closed already.
+				}
 			});
 		} catch (error) {
 			if (stale()) return;

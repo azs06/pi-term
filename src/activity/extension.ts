@@ -27,17 +27,17 @@ export function activityExtension(deps: { readonly activity: () => Activity; rea
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args, api) {
-			if (api.conversationId !== ROOT_CONVERSATION_ID) return { content: [{ type: "text" as const, text: "activity is the main chat's." }], isError: true };
+			if (api.conversationId !== ROOT_CONVERSATION_ID) return { output: [{ type: "text" as const, text: "activity is the main chat's." }], isError: true };
 			const hours = args.hours ?? 48;
 			const now = deps.now?.() ?? Date.now();
 			const events = deps.activity().list({ since: now - hours * 3_600_000, ...(args.repo ? { repo: args.repo.trim() } : {}), ...(args.pr === undefined ? {} : { pr: args.pr }), ...(args.job ? { jobId: args.job.trim() } : {}) });
 			// Nothing recorded is not nothing happened (a delivery missed, the App added later): for a PR, said so.
 			const unknown = args.pr !== undefined ? " That leaves the PR's current state unknown: check it on GitHub." : args.repo ? " That leaves its PRs' current state unknown: check them on GitHub." : "";
-			if (events.length === 0) return { content: [{ type: "text" as const, text: `Nothing recorded in the last ${hours} hours${args.repo || args.pr || args.job ? " for that" : ""}.${unknown}` }] };
+			if (events.length === 0) return { output: [{ type: "text" as const, text: `Nothing recorded in the last ${hours} hours${args.repo || args.pr || args.job ? " for that" : ""}.${unknown}` }] };
 			const zone = deps.timeZone();
 			const lines = events.slice(0, SHOWN).map((event) => `- ${activityLine(event, zone)}`);
 			const more = events.length > SHOWN ? `\n…and ${events.length - SHOWN} older; narrow it with repo, pr, job or hours.` : "";
-			return { content: [{ type: "text" as const, text: `Activity in the last ${hours} hours (${zone}), newest first:\n${lines.join("\n")}${more}` }] };
+			return { output: [{ type: "text" as const, text: `Activity in the last ${hours} hours (${zone}), newest first:\n${lines.join("\n")}${more}` }] };
 		},
 	});
 	return defineExtension({ name: "activity", tools: [tool] });

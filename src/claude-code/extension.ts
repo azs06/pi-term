@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { OUTWARD_COMMANDS } from "../approvals/shell.ts";
@@ -344,7 +344,7 @@ export function claudeCodeExtension(host: ClaudeCodeHost) {
 			"Delegate a coding task to Claude Code on the user's Mac (or another of their own machines: machine), using their Claude subscription: fixing a bug, implementing a change, refactoring, reviewing code or a diff, investigating a codebase. It works on its own with its own tools (minutes, not seconds) and returns its final report, a session id to continue it, and the files it changed. Only while that machine is online; it never runs on the cloud machine, and sees that machine's files and checkouts, never the cloud machine's (push work from there first). It can't push, deploy, publish or send requests that change something (those are refused and listed in its report): do those steps yourself afterwards, where the user's approvals apply. Check its work (git diff, tests) before telling the user it's done. Use it when the user asks for Claude Code, or for substantial coding work in a repo on the Mac.",
 		parameters: Parameters,
 		async execute(args, api, context) {
-			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			const access = await host.machine(
 				api.conversationId as unknown as number,
 				{ ...(args.machine !== undefined && { machine: args.machine }), ...(args.resume !== undefined && { resume: args.resume }), task: args.task, ...(args.folder !== undefined && { folder: args.folder }) },

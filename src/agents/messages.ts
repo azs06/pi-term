@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, defineTool, type Harness, LiveDoc, type SubmissionId } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { AgentRecord } from "./agents.ts";
@@ -266,7 +266,7 @@ export type AgentCommsDeps = {
 	readonly push: (from: AgentRecord, conversationId: ConversationId) => Promise<void>;
 };
 
-const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 
 /** One agent as `list_agents` shows it: no brief, notes, spend or chat. */
 function listLine(agent: AgentRecord, self: string): string {

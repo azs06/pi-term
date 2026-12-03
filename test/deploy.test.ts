@@ -36,16 +36,16 @@ beforeEach(() => {
 
 it("reports status, refuses a commit that isn't on main, and deploys a merged one once approved", async () => {
 	const ext = deployExtension(() => fakeGitHub(dispatched) as never, "azs06/pi-term");
-	const tool = ext.tools![0] as unknown as { execute: (args: unknown, api: unknown) => Promise<{ content: { text: string }[]; isError?: boolean }> };
+	const tool = ext.tools![0] as unknown as { execute: (args: unknown, api: unknown) => Promise<{ output: { text: string }[]; isError?: boolean }> };
 	const status = await tool.execute({ action: "status" }, { conversationId: ROOT_CONVERSATION_ID });
-	expect(status.content[0].text).toContain(`main is at ${MAIN} (Merge pull request #42)`);
-	expect(status.content[0].text).toContain("bbbbbbb completed/success https://gh/run/1");
+	expect(status.output[0].text).toContain(`main is at ${MAIN} (Merge pull request #42)`);
+	expect(status.output[0].text).toContain("bbbbbbb completed/success https://gh/run/1");
 	const refused = await tool.execute({ action: "request", sha: BRANCH }, { conversationId: ROOT_CONVERSATION_ID });
 	expect(refused.isError).toBe(true);
-	expect(refused.content[0].text).toContain("is not on main (diverged)");
+	expect(refused.output[0].text).toContain("is not on main (diverged)");
 	expect(dispatched).toEqual([]);
 	const ok = await tool.execute({ action: "request", sha: OLD }, { conversationId: ROOT_CONVERSATION_ID });
-	expect(ok.content[0].text).toContain("Deploy of bbbbbbb started");
+	expect(ok.output[0].text).toContain("Deploy of bbbbbbb started");
 	expect(dispatched).toEqual([{ ref: "main", inputs: { sha: OLD } }]);
 });
 
