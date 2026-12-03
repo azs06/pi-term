@@ -140,6 +140,12 @@ async function cardFor(stub: DurableObjectStub, match: (card: Card) => boolean):
 	throw new Error("no such card was asked");
 }
 const answer = (stub: DurableObjectStub, id: string, approve: boolean) => stub.fetch(`https://agent/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ approve }) });
+/** The agent's own move asks the user first: says yes to that card once it is asked. */
+const approveMove = async (stub: DurableObjectStub) => {
+	const card = await cardFor(stub, (c) => c.id.startsWith("machine-move:"));
+	await answer(stub, card.id, true);
+	return card;
+};
 const machineOf = (stub: DurableObjectStub, conversation = 1) => inside<string>(stub, (instance) => instance.machineOf(conversation));
 /** Every approval record kept, answered or not, by id. */
 const approvalIds = (stub: DurableObjectStub) => inside<string[]>(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "approval:" })].map(([key]) => key.slice("approval:".length)));
@@ -183,11 +189,13 @@ describe("the fallback card", () => {
 		expect(mac.commands()).toEqual([]);
 		expect(work.commands()).toContain("git status");
 		expect(text(next[0])).toContain('is online again, but this chat stays on the user\'s machine "work-host"');
-		expect(text(next[0])).toContain('call use_machine with "primary" (no approval needed; from the next run)');
+		expect(text(next[0])).toContain('call use_machine with "primary" (it asks the user; from the next run)');
 
-		// Moving back to the primary is free, and takes effect from the next run.
+		// Moving back to the primary asks the user too (the agent never moves a chat by itself), and takes effect from the next run.
 		const moved = script([bash("pwd"), useMachine("primary"), bash("git log")]);
-		expect((await wait(stub, await submit(stub, "back to the Mac"))).status).toBe("done");
+		const back = submit(stub, "back to the Mac");
+		expect((await approveMove(stub)).what).toBe("Move this chat to mac-host?");
+		expect((await wait(stub, await back)).status).toBe("done");
 		expect(text(moved[1])).toContain("From your next run, this chat's tools use the user's machine \"mac-host\", the primary machine. This run's stay where they are.");
 		// What is left behind is on the machine it moves from, not the one it moves to.
 		expect(text(moved[1])).toContain('What was made on "work-host" outside ~/workspace is not there.');
@@ -197,7 +205,7 @@ describe("the fallback card", () => {
 		const last = script([bash("ls")]);
 		expect((await wait(stub, await submit(stub, "list"))).status).toBe("done");
 		expect(mac.commands()).toEqual(["ls"]);
-		expect(text(last[0])).toContain("use_machine moved it back to the primary machine");
+		expect(text(last[0])).toContain("the user approved moving it back to the primary machine");
 	});
 
 	it("sends the run to the cloud machine on Deny, or with no answer in two minutes", async () => {
@@ -331,15 +339,40 @@ describe("use_machine", () => {
 		expect(work.commands()).toEqual(["make"]);
 		expect(text(next[0])).toContain("the user approved moving it there");
 
-		// An unknown machine is refused with the names it may use; "cloud" needs no card.
+		// An unknown machine is refused with the names it may use; "cloud" asks the user as any move does.
 		const unknown = script([useMachine("toaster"), useMachine("cloud")]);
-		expect((await wait(stub, await submit(stub, "elsewhere"))).status).toBe("done");
+		const elsewhere = submit(stub, "elsewhere");
+		expect((await approveMove(stub)).what).toBe("Move this chat to the cloud machine?");
+		expect((await wait(stub, await elsewhere)).status).toBe("done");
 		expect(text(unknown[0])).toContain('There is no machine "toaster". Use "primary", "cloud", or one of the user\'s machines: "mac-host" (mac), "Work laptop" (work).');
 		// Nothing ran on a machine yet in that run, so it took effect at once.
 		expect(text(unknown[1])).toContain("From your next tool call, this chat's tools use the cloud machine");
 		expect(text(unknown[1])).toContain('What was made on "Work laptop" outside ~/workspace is not there.');
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "cloud" });
 		expect(await pending(stub)).toEqual([]);
+	});
+
+	it("never moves a chat without the user's yes, to the primary or the cloud machine either", async () => {
+		const stub = agent("pin-use-asks-always");
+		await machine(stub, "mac");
+		const work = await machine(stub, "work");
+		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
+		for (const [to, what] of [
+			["primary", "Move this chat to mac-host?"],
+			["cloud", "Move this chat to the cloud machine?"],
+		] as const) {
+			const results = script([useMachine(to), bash("ls")]);
+			const run = submit(stub, `move to ${to}`);
+			const card = await cardFor(stub, (c) => c.id.startsWith("machine-move:"));
+			expect(card.what).toBe(what);
+			await answer(stub, card.id, false);
+			expect((await wait(stub, await run)).status).toBe("done");
+			expect(results[0].isError).toBe(true);
+			expect(text(results[0])).toContain("The user said no: this chat stays where it is.");
+			expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
+		}
+		expect(work.commands()).toEqual(["ls", "ls"]);
+		expect(starts).toEqual([]);
 	});
 
 	it("is refused while an open project keeps the chat on the cloud machine, and for a helper", async () => {
@@ -616,7 +649,8 @@ describe("a run that loses its machine, a card left waiting, and a removed machi
 		const run = submit(stub, "build");
 		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
 		expect(card.what).toBe("Use mac-host?");
-		const moved = await inside<{ text: string }>(stub, (instance) => instance.useMachine(1, "primary", false, "x", BACKGROUND_CONTEXT));
+		// The user's own move, from the app's sheet.
+		const moved = await inside<{ text: string }>(stub, (instance) => instance.useMachine(1, "primary", false, "x", BACKGROUND_CONTEXT, true));
 		expect(moved.text).toContain("From your next tool call, this chat's tools use the user's machine \"mac-host\", the primary machine.");
 		expect((await wait(stub, await run)).status).toBe("done");
 		expect(mac.commands()).toEqual(["make"]);
@@ -788,7 +822,9 @@ describe("second review: stale cards, approvals that mean another move, and move
 		script([bash("make")]);
 		const run = submit(stub, "build");
 		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
-		const moved = await inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.stayOnCloud(1, true, false, "8", BACKGROUND_CONTEXT));
+		const moving = inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.stayOnCloud(1, true, false, "8", BACKGROUND_CONTEXT));
+		await approveMove(stub);
+		const moved = await moving;
 		expect(moved.isError).toBeUndefined();
 		expect((await pending(stub)).map((c) => c.id)).not.toContain(card.id);
 		const cloud = await cloudStarted(stub);

@@ -596,7 +596,7 @@ function machineExtension(
 	const stay = defineTool({
 		name: "stay_on_cloud",
 		description:
-			"Where this chat's tools run while the user's computer is awake (use_machine's older name; use_machine \"cloud\" or \"primary\" does the same from the next run). A chat whose work went to the cloud machine stays there until the user moves it. stay=true: use the cloud machine again (where this chat's earlier work is), from your next tool call. stay=false: only when the user asks to continue on their computer, never because the work looks done; it asks them in the app, and on approval first copies work found only on the cloud machine into the synced workspace, then moves the chat. force=true (with stay=false): only after such a copy failed and the user still wants to move; it asks them again, naming what stays behind.",
+			"Where this chat's tools run while the user's computer is awake (use_machine's older name; use_machine \"cloud\" or \"primary\" does the same from the next run). A chat whose work went to the cloud machine stays there until the user moves it. stay=true: use the cloud machine again (where this chat's earlier work is), from your next tool call; it asks the user in the app first, unless the chat's work is there already. stay=false: only when the user asks to continue on their computer, never because the work looks done; it asks them in the app, and on approval first copies work found only on the cloud machine into the synced workspace, then moves the chat. force=true (with stay=false): only after such a copy failed and the user still wants to move; it asks them again, naming what stays behind.",
 		parameters: Type.Object({
 			stay: Type.Boolean({ description: "true: use the cloud machine; false: ask the user to move this chat to their computer" }),
 			force: Type.Optional(Type.Boolean({ description: "with stay=false, after a failed copy: move without it (asks the user again)" })),
@@ -610,7 +610,7 @@ function machineExtension(
 	const use = defineTool({
 		name: "use_machine",
 		description:
-			'Move this chat to another machine, from its next run (this run stays where it is). "primary": the user\'s primary machine, and "cloud": the cloud machine, need no approval; any other of the user\'s machines (by name or id, as the system prompt lists them) asks the user in the app first. Use it when the user asks, or after a fallback, to go back where the work is. Moving off the cloud machine asks the user and first copies its work into the synced workspace, then moves this run too, from its next tool call (force=true: only after that copy failed and the user still wants to move). Files, clones and processes don\'t move with the chat: each machine has its own.',
+			'Move this chat to another machine, from its next run (this run stays where it is). "primary": the user\'s primary machine, "cloud": the cloud machine, or any other of the user\'s machines (by name or id, as the system prompt lists them). Every move asks the user in the app first: you never move a chat by yourself. Use it only when the user asks for work on another machine, or to go back where the work is after a fallback. Moving off the cloud machine asks the user and first copies its work into the synced workspace, then moves this run too, from its next tool call (force=true: only after that copy failed and the user still wants to move). Files, clones and processes don\'t move with the chat: each machine has its own.',
 		parameters: Type.Object({
 			machine: Type.String({ description: 'The machine: "primary", "cloud", or one of the user\'s machines by name or id' }),
 			force: Type.Optional(Type.Boolean({ description: "off the cloud machine, after a failed copy: move without it (asks the user again)" })),
@@ -704,7 +704,7 @@ function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHe
 	const lines = [
 		`Your tools (read, write, edit, bash) run on one machine per task. The user's machines:`,
 		...listed,
-		`A chat uses its own machine (the primary, unless moved) when it is awake. When that one is asleep, the user may approve another of their machines on a card, and otherwise the chat uses ${hasCloud ? "the cloud machine" : "nothing until one wakes (its tools fail)"}. A chat that went elsewhere stays there even after its machine wakes, until it is moved back or goes unused for a day, and a chat whose work went to the cloud machine stays there even while that can't start (its tools then fail). use_machine moves a chat from its next run: "primary"${hasCloud ? ' and "cloud" need' : " needs"} no approval, any other machine asks the user. Each machine has its own files and home: a path from one names nothing (or something else) on another, so don't carry paths across. Each tool result notes where it ran, and a move's result says what is not there.`,
+		`A chat uses its own machine (the primary, unless moved) when it is awake. When that one is asleep, the user may approve another of their machines on a card, and otherwise the chat uses ${hasCloud ? "the cloud machine" : "nothing until one wakes (its tools fail)"}. A chat that went elsewhere stays there even after its machine wakes, until it is moved back or goes unused for a day, and a chat whose work went to the cloud machine stays there even while that can't start (its tools then fail). A chat put on a machine on purpose (the user's move, one they approved for you, a coding session started there) stays there even while it sleeps: its tools then fail unless the user approves another machine on a card. use_machine moves a chat from its next run, and always asks the user first: you never move a chat by yourself. Each machine has its own files and home: a path from one names nothing (or something else) on another, so don't carry paths across. Each tool result notes where it ran, and a move's result says what is not there.`,
 		...(macs.length > 0 ? [bsdText(`${macs.join(", ")} ${macs.length === 1 ? "is a Mac, so its" : "are Macs, so their"} shell tools are BSD's`)] : []),
 		...toolUseText(),
 	];
@@ -5101,10 +5101,10 @@ export class AgentDO extends DurableObject<Env> {
 		);
 	}
 
-	/** How the agent moves a chat back to `home` (said after a fallback): free to the primary, a card for another machine. */
+	/** How the agent moves a chat back to `home` (said after a fallback): use_machine, which asks the user. */
 	private backText(home: string): string {
 		return home === this.primaryRunner() || this.single()
-			? `To move it back, call use_machine with "primary" (no approval needed; from the next run).`
+			? `To move it back, call use_machine with "primary" (it asks the user; from the next run).`
 			: `To move it back, call use_machine with "${home}" (it asks the user; from the next run).`;
 	}
 
@@ -5571,6 +5571,12 @@ export class AgentDO extends DurableObject<Env> {
 		if (mark !== undefined && this.cloudTask(conversationId) === undefined) {
 			return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Nothing changed: this chat's tools use the user's computer. Call stay_on_cloud with stay=true again once the machine is up.`, isError: true };
 		}
+		// The agent's own move asks the user first, as use_machine "cloud" does (moveCard), unless the chat is there already.
+		const now = kv.get<MachinePref>(key);
+		if (!(now?.kind === "pin" && now.machine === CLOUD_RUNNER) && this.cloudTask(conversationId) === undefined) {
+			const refused = await this.moveCard(conversationId, CLOUD_RUNNER, taskId, ctx);
+			if (refused !== undefined) return refused;
+		}
 		this.movePref(key, { kind: "pin", machine: CLOUD_RUNNER, at: Date.now() });
 		if (mark !== undefined) return { text: `This chat's work stays on the cloud machine, but the machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: its tools fail until then. cloud_machine with action "start" asks them.` };
 		// At once: a run on the Mac chooses again at its next call (DeferredExecutionEnv's `moved`); one that has used no
@@ -5639,8 +5645,12 @@ export class AgentDO extends DurableObject<Env> {
 				return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Nothing changed. Call use_machine with "cloud" again once the machine is up.`, isError: true };
 			}
 			if (pref?.kind === "pin" && pref.machine === CLOUD_RUNNER) return { text: "This chat is already on the cloud machine, and stays there until moved." };
+			if (!byUser) {
+				const refused = await this.moveCard(conversationId, CLOUD_RUNNER, taskId, ctx);
+				if (refused !== undefined) return refused;
+			}
 			moved({ kind: "pin", machine: CLOUD_RUNNER, at: Date.now() });
-			kv.put(machineMoveKey(conversationId), { to: CLOUD_RUNNER, why: byUser ? "the user moved it there in the app" : 'use_machine moved it there ("cloud")' } satisfies MachineMove);
+			kv.put(machineMoveKey(conversationId), { to: CLOUD_RUNNER, why: byUser ? "the user moved it there in the app" : "the user approved moving it there" } satisfies MachineMove);
 			return { text: `${from}, this chat's tools use the cloud machine (started if needed, about a minute), and stay there until moved, whichever of the user's machines is awake.${stays} What was made on ${this.machineCalled(was)} outside ~/${WORKSPACE_FOLDER} is not there.` };
 		}
 		const restricted = !isPersonal(this.tokens.caps(target));
@@ -5667,34 +5677,51 @@ export class AgentDO extends DurableObject<Env> {
 		const asleep = this.link(target)?.alive !== true ? ` It is asleep now: until it wakes, this chat's runs go where a chat whose machine is asleep goes (another machine the user approves, else the cloud machine).` : "";
 		if (target === primary) {
 			if (pref === undefined) return { text: `This chat already uses ${this.machineName(primary)}, the primary machine.${asleep}` };
+			if (!byUser) {
+				const refused = await this.moveCard(conversationId, target, taskId, ctx);
+				if (refused !== undefined) return refused;
+			}
 			moved(undefined);
-			kv.put(machineMoveKey(conversationId), { to: target, why: byUser ? "the user moved it back to the primary machine in the app" : "use_machine moved it back to the primary machine" } satisfies MachineMove);
+			kv.put(machineMoveKey(conversationId), { to: target, why: byUser ? "the user moved it back to the primary machine in the app" : "the user approved moving it back to the primary machine" } satisfies MachineMove);
 			return { text: `${from}, this chat's tools use ${this.machineName(primary)}, the primary machine.${stays} What was made on ${this.machineCalled(was)} outside ~/${WORKSPACE_FOLDER} is not there.${asleep}` };
 		}
 		if (pref?.kind === "pin" && pref.machine === target) return { text: `This chat is already pinned to ${this.machineName(target)}.${asleep}` };
 		// Another machine than the primary: the user says so on a card, as a fallback card does.
-		const label = this.cardLabel(target);
+		if (!byUser) {
+			const refused = await this.moveCard(conversationId, target, taskId, ctx);
+			if (refused !== undefined) return refused;
+		}
+		moved({ kind: "pin", machine: target, at: Date.now() });
+		kv.put(machineMoveKey(conversationId), { to: target, why: byUser ? "the user moved it there in the app" : "the user approved moving it there" } satisfies MachineMove);
+		return { text: `Moved: ${from.toLowerCase()}, this chat's tools use ${this.machineName(target)}, until moved again.${stays}${restricted ? ` It is Restricted: only file and shell tools work there.` : ""}${asleep}` };
+	}
+
+	/**
+	 * The agent's own move of a chat asks the user first, on a card (the owner's rule, 2026-12-03: the agent never moves a
+	 * chat by itself, to any machine, the primary and the cloud machine included). Approved: nothing is returned, and
+	 * the caller makes the move. Otherwise what the agent is told. A late approval lets the same use_machine call through
+	 * when it is made again (its digest), as stay_on_cloud's is told to do too.
+	 */
+	private async moveCard(conversationId: ConversationId, target: string, taskId: string, ctx: Context): Promise<{ text: string; isError: true } | undefined> {
+		const toCloud = target === CLOUD_RUNNER;
+		const restricted = !toCloud && !isPersonal(this.tokens.caps(target));
+		const label = toCloud ? "the cloud machine" : this.single() ? "your computer" : this.cardLabel(target);
+		const was = this.machineCalled(this.workMachine(conversationId));
 		const detail = [
-			`This chat's later runs will use ${label} instead of ${this.machineCalled(was) === "the computer" ? "your computer" : this.machineCalled(was)}, until it is moved again.`,
+			`This chat's later runs will use ${label} instead of ${was === "the computer" ? "your computer" : was}, until it is moved again.`,
 			...(restricted ? [`${label} is Restricted: only the agent's file and shell tools run there (no GitHub, workspace sync or Artifacts).`] : []),
 			"Files, clones and processes don't move with the chat.",
 		].join("\n");
 		const id = `machine-move:${taskId}:${target}`;
 		// Asked in an untrusted run, a late approval's rerun is held so too (resumeApproved).
 		const untrusted = await this.untrusted(String(conversationId));
-		const answer = byUser
-			? "approved"
-			: await this.approvals.ask(id, String(conversationId), `Move this chat to ${label}?`, detail, ctx, { digest: await callDigest({ name: "use_machine", arguments: { machine: target, ...(restricted && { restricted: true }) } }), ...(untrusted && { untrusted: true as const }) });
+		const answer = await this.approvals.ask(id, String(conversationId), `Move this chat to ${label}?`, detail, ctx, { digest: await callDigest({ name: "use_machine", arguments: { machine: target, ...(restricted && { restricted: true }) } }), ...(untrusted && { untrusted: true as const }) });
+		if (answer === "approved") return undefined;
 		if (answer === "denied") return { text: `The user said no: this chat stays where it is. Don't ask again unless the user asks.`, isError: true };
-		if (answer === "timed-out") {
-			const minutes = Math.round(approvalTiming.waitMs / 60_000);
-			return this.parks(conversationId)
-				? { text: `No answer from the user within ${minutes} min, so nothing moved. The request still waits in the app: if they approve it later, you'll be told to call use_machine with machine "${target}" again, which then goes through. Carry on where you are; don't ask again.`, isError: true }
-				: { text: `No answer from the user within ${minutes} min, so nothing moved. Ask again only if they still want it.`, isError: true };
-		}
-		moved({ kind: "pin", machine: target, at: Date.now() });
-		kv.put(machineMoveKey(conversationId), { to: target, why: byUser ? "the user moved it there in the app" : "the user approved moving it there" } satisfies MachineMove);
-		return { text: `Moved: ${from.toLowerCase()}, this chat's tools use ${this.machineName(target)}, until moved again.${stays}${restricted ? ` It is Restricted: only file and shell tools work there.` : ""}${asleep}` };
+		const minutes = Math.round(approvalTiming.waitMs / 60_000);
+		return this.parks(conversationId)
+			? { text: `No answer from the user within ${minutes} min, so nothing moved. The request still waits in the app: if they approve it later, you'll be told to call use_machine with machine "${target}" again, which then goes through. Carry on where you are; don't ask again.`, isError: true }
+			: { text: `No answer from the user within ${minutes} min, so nothing moved. Ask again only if they still want it.`, isError: true };
 	}
 
 	/**
