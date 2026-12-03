@@ -222,9 +222,18 @@ export function readyText(out: string): string | undefined {
  * The opening lines of a session's section (the project's instructions, notes and context follow): what it is for,
  * where its checkout is on each machine, and the rule that keeps its work from being stranded on one.
  */
-export function sessionHeader(record: SessionRecord, project: { readonly name: string }, pr: { readonly state: string; readonly url: string } | undefined, paths: { readonly mac?: string; readonly cloud?: string }): string {
+/**
+ * `paths`: where its checkout goes on each machine. `mac` is the user's one machine ("the user's computer") when they
+ * have one; with several, `machines` names each of theirs, the primary first, and `mac` is not used.
+ */
+export function sessionHeader(
+	record: SessionRecord,
+	project: { readonly name: string },
+	pr: { readonly state: string; readonly url: string } | undefined,
+	paths: { readonly mac?: string; readonly cloud?: string; readonly machines?: readonly { readonly name: string; readonly dir: string }[] },
+): string {
 	const where = [
-		paths.mac === undefined ? undefined : `${paths.mac} on the user's computer`,
+		...(paths.machines !== undefined ? paths.machines.map(({ name, dir }) => `${dir} on the user's machine "${name}"`) : paths.mac === undefined ? [] : [`${paths.mac} on the user's computer`]),
 		paths.cloud === undefined ? undefined : `${paths.cloud} on the cloud machine`,
 	].filter((each) => each !== undefined);
 	const lines = [
@@ -235,7 +244,7 @@ export function sessionHeader(record: SessionRecord, project: { readonly name: s
 		where.length === 0
 			? "Its checkout is made on the machine your first tool call runs on, and your tools start in it."
 			: `Its checkout is ${where.join(", or ")}, whichever machine your first tool call runs on; PiTerm prepares it there (clone, fetch, the branch) and your tools start in it. Work in that folder, not in other clones.`,
-		"A session goes to the cloud machine when the computer sleeps, and stays there after it wakes until the user moves it back; each machine has its own checkout: commit and push your branch before your turn ends, or the work stays on the machine it was done on. The first tool result on a machine says where its checkout stands.",
+		`${paths.machines !== undefined ? "A session stays on the machine its first run used. While that machine sleeps its tools fail, unless the user approves another of their machines or the cloud machine on a card; it then stays there after its own wakes, until it is moved back (use_machine)" : "A session stays on the machine its first run used. Started on the computer, its tools fail while the computer sleeps unless the user approves the cloud machine on a card; it then stays there after the computer wakes, until the user moves it back. Started on the cloud machine, it stays there until the user moves it"}; each machine has its own checkout: commit and push your branch before your turn ends, or the work stays on the machine it was done on. The first tool result on a machine says where its checkout stands.`,
 	];
 	return lines.join(" ");
 }

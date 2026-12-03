@@ -8,8 +8,14 @@ import { api, qk, sideListsReady } from "../../store/queries.ts";
 import { SideHeading, SideRow } from "../common/Icon.tsx";
 import { closeMenu, openMenu, type Rect } from "../common/Menu.tsx";
 
-/** A helper running in the background (GET /helpers): what it was asked, where, since when. */
-type Run = { id: string; title: string; task: string; machine: boolean; startedAt: number; deliverTo?: number };
+/**
+ * A helper running in the background (GET /helpers): what it was asked, where, since when. `where`: with several
+ * machines paired, the one its tools use (by name); with one, it reads "Mac", as before.
+ */
+type Run = { id: string; title: string; task: string; machine: boolean; where?: string; startedAt: number; deliverTo?: number };
+
+/** Where a run's tools are, as its row says it. */
+const runWhere = (run: Run): string => (run.machine ? (run.where ?? "Mac") : "cloud");
 
 /**
  * The background runs: asked again when a frame says they may have changed (store/queries.ts refreshSideLists), when
@@ -35,7 +41,7 @@ function openRunFlyout(run: Run, now: number, at: Rect): void {
 			<div className="sidebar-flyout-head">
 				<span>{run.title}</span>
 				<span className="sidebar-flyout-meta">
-					{run.machine ? "Mac" : "cloud"} · {elapsed(run.startedAt, now)}
+					{runWhere(run)} · {elapsed(run.startedAt, now)}
 				</span>
 			</div>
 			<button type="button" className="menu-row sidebar-flyout-note" role="menuitem" onClick={closeMenu}>
@@ -88,14 +94,14 @@ const RunRow = memo(function RunRow({ run, rail }: { run: Run; rail: boolean }) 
 				name={run.title}
 				title={plainWords(run.task)}
 				data-tip={run.title}
-				data-tip-sub={`${run.machine ? "Mac" : "cloud"} · ${elapsed(run.startedAt, now)}`}
+				data-tip-sub={`${runWhere(run)} · ${elapsed(run.startedAt, now)}`}
 				onClick={(event) => {
 					if (!rail) return;
 					event.preventDefault();
 					openRunFlyout(run, now, event.currentTarget.getBoundingClientRect());
 				}}
 				details={[
-					["run-where", run.machine ? "Mac" : "cloud"],
+					["run-where", runWhere(run)],
 					["run-time", elapsed(run.startedAt, now)],
 				]}
 			>

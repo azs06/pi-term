@@ -211,6 +211,27 @@ export function shownParts(parts: readonly OutputPart[], failed: boolean, notes 
 	return failed && !notes ? parts.filter((part) => part.kind === "text") : [...parts];
 }
 
+/** pi-term's note naming the machine a call ran on (src/agent-do.ts afterTool): "Ran on the cloud machine.", and so on. */
+const RAN_ON = /^Ran on (.+)\.$/;
+
+/**
+ * Where a call ran, as its opened card labels it: from pi-term's "Ran on …" note, the user's own words for it ("your
+ * computer" with one machine, a machine's name with several, "the cloud machine"). Undefined when no note says.
+ */
+export function ranOnLabel(parts: readonly OutputPart[] | undefined): string | undefined {
+	const note = parts?.findLast((part) => part.kind === "note" && part.level === "info" && RAN_ON.test(part.text));
+	const where = note === undefined ? undefined : RAN_ON.exec(note.text)![1]!;
+	if (where === undefined) return undefined;
+	if (where === "the user's computer") return "Ran on your computer";
+	const named = /^the user's machine "(.+)"$/.exec(where);
+	return `Ran on ${named ? named[1] : where}`;
+}
+
+/** The notes an opened call lists: all but the "Ran on …" one, which its label says (ranOnLabel). */
+export function withoutRanOn(parts: readonly OutputPart[]): OutputPart[] {
+	return parts.filter((part) => !(part.kind === "note" && part.level === "info" && RAN_ON.test(part.text)));
+}
+
 /** The button under an opened call's output: Show notes / Hide notes on a failed call with notes to show, else none. */
 export function notesToggle(parts: readonly OutputPart[] | undefined, failed: boolean, open: boolean): string | undefined {
 	if (!failed || !parts?.some((part) => part.kind === "note")) return undefined;

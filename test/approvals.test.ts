@@ -109,6 +109,22 @@ it("keeps a push's approval open for a few minutes only", async () => {
 	});
 });
 
+it("keeps a push's approval to the machine it ran on", async () => {
+	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("push-window-machines"));
+	await runInDurableObject(stub, async (_instance, state) => {
+		const now = 1000;
+		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {}, toolRunning: async () => true });
+		state.storage.kv.put("push-approved-until:main:mac", now + PUSH_WINDOW_MS);
+		expect(await approvals.pushRecentlyApproved("main", "mac")).toBe(true);
+		expect(await approvals.pushRecentlyApproved("main", "work")).toBe(false);
+		state.storage.kv.put("push-running:9", { at: now, conversationId: "1", scope: "main", runnerId: "mac" });
+		expect(await approvals.pushRecentlyApproved("main", "work")).toBe(false);
+		// A running push recorded before machines were told apart counts for any.
+		state.storage.kv.put("push-running:10", { at: now, conversationId: "1" });
+		expect(await approvals.pushRecentlyApproved("main", "work")).toBe(true);
+	});
+});
+
 it("keeps the window open after a push that ran to its end, and only forgets one the harness ended itself", async () => {
 	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("push-ended"));
 	await runInDurableObject(stub, async (_instance, state) => {
@@ -593,6 +609,12 @@ describe("waiting for the user", () => {
 		if (ended) await gitRunKey(stub, {});
 		return (stub as unknown as Lender).artifactsRemote("mac", await mintRunnerToken(stub), "dumps", scope, key);
 	};
+	/** A write from the same chat's run on another of the user's machines. */
+	const lendOn = async (name: string, runnerId: string) => {
+		const stub = env.AGENT.get(env.AGENT.idFromName(name));
+		const key = await gitRunKey(stub, { 1: 10 }, 1, runnerId);
+		return (stub as unknown as Lender).artifactsRemote(runnerId, await mintRunnerToken(stub, runnerId), "dumps", "write", key);
+	};
 
 	it("runs the call once the user approves", async () => {
 		// Before any push is approved, the Worker gets no write token for an artifact repo (a push from a script, say).
@@ -604,6 +626,8 @@ describe("waiting for the user", () => {
 		expect(await lend("approve", "write")).toMatchObject({ status: 503 });
 		// Once the run that pushes has ended, nothing covers its write (a process the run left behind, say).
 		expect(await lend("approve", "write", true)).toMatchObject({ status: 403 });
+		// The push ran on the Mac: another machine of the user's gets no write token from it, even for the same run.
+		expect(await lendOn("approve", "work")).toMatchObject({ status: 403, error: expect.stringContaining("needs the user's approval") });
 	});
 
 
@@ -625,6 +649,9 @@ describe("waiting for the user", () => {
 		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
 		expect(text()).not.toContain("approval");
 		expect(text()).not.toContain("denied");
+		// The window it opened is the Mac's, where the push ran: another machine gets no write token from it.
+		expect(await lend("always", "write")).toMatchObject({ status: 503 });
+		expect(await lendOn("always", "work")).toMatchObject({ status: 403, error: expect.stringContaining("needs the user's approval") });
 
 		expect((await stub.fetch("https://agent/approval-grants?kind=push", { method: "DELETE" })).status).toBe(200);
 		expect(await grants()).toEqual([]);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl } from "./access.ts";
+import { AccessControl, probeBubblewrap } from "./access.ts";
 import { shellCommandOf, RunnerServer, setShellEnv } from "./server.ts";
 
 let dir: string;
@@ -34,10 +34,15 @@ function call(method: CallFrame["method"], ...args: unknown[]): { id: number; do
 	return { id, done };
 }
 
-/** Shell commands need the macOS sandbox; a Linux runner uses the container shell, which these tests do not set up. */
+/**
+ * File methods run in the confined file helper, and commands in the sandbox: Seatbelt on macOS; on Linux, bubblewrap,
+ * where it can make one (CI installs it). Without it, the runner refuses both rather than run them unconfined.
+ */
+const sandboxed = it.runIf(process.platform === "darwin" || (process.platform === "linux" && probeBubblewrap().ok));
+/** Tests that read macOS's own words for a denial, or its paths. */
 const onMac = it.runIf(process.platform === "darwin");
 
-onMac("runs a command in the call's cwd and streams output before the result", async () => {
+sandboxed("runs a command in the call's cwd and streams output before the result", async () => {
 	const { id, done } = call("exec", "pwd; echo second line", { streamOutput: true });
 	expect(await done).toEqual({ type: "result", id, ok: true, value: { exitCode: 0 } });
 	const outputs = frames.filter((f) => f.type === "output" && f.id === id).map((f) => (f as { text: string }).text);
@@ -46,7 +51,7 @@ onMac("runs a command in the call's cwd and streams output before the result", a
 	expect(frames.at(-1)?.type).toBe("result"); // output never trails the result
 });
 
-onMac("turns a command's run key into the run's git settings, never a variable of its own", async () => {
+sandboxed("turns a command's run key into the run's git settings, never a variable of its own", async () => {
 	setShellEnv({ GIT_CONFIG_COUNT: "1" }, (run) => ({ GIT_CONFIG_COUNT: "2", GIT_CONFIG_VALUE_1: run }));
 	try {
 		const { done } = call("exec", 'echo "count=$GIT_CONFIG_COUNT key=$GIT_CONFIG_VALUE_1 var=${PI_TERM_GIT_RUN-unset} own=$OWN"', { streamOutput: true, env: { PI_TERM_GIT_RUN: "1.abc", OWN: "kept" } });
@@ -62,7 +67,7 @@ onMac("turns a command's run key into the run's git settings, never a variable o
 	}
 });
 
-onMac("adds the shell variables the runner sets (git's GitHub route) to commands, without credentials", async () => {
+sandboxed("adds the shell variables the runner sets (git's GitHub route) to commands, without credentials", async () => {
 	process.env.PI_TERM_TEST_TOKEN = "secret";
 	setShellEnv({ GIT_CONFIG_COUNT: "1" });
 	try {
@@ -76,11 +81,11 @@ onMac("adds the shell variables the runner sets (git's GitHub route) to commands
 	}
 });
 
-onMac("reports a non-zero exit code as a successful result", async () => {
+sandboxed("reports a non-zero exit code as a successful result", async () => {
 	expect(await call("exec", "exit 3", {}).done).toMatchObject({ ok: true, value: { exitCode: 3 } });
 });
 
-onMac("cancels a running command", async () => {
+sandboxed("cancels a running command", async () => {
 	const { id, done } = call("exec", "sleep 30", {});
 	await new Promise((resolve) => setTimeout(resolve, 200));
 	const started = Date.now();
@@ -90,7 +95,7 @@ onMac("cancels a running command", async () => {
 	expect(result).toMatchObject({ ok: false, error: { kind: "exec", code: "aborted" } });
 });
 
-it("writes and reads text and binary files relative to cwd", async () => {
+sandboxed("writes and reads text and binary files relative to cwd", async () => {
 	expect(await call("writeFile", "notes/a.txt", "hello").done).toMatchObject({ ok: true }); // creates the parent
 	expect(await readFile(join(dir, "notes/a.txt"), "utf8")).toBe("hello");
 	expect(await call("readTextFile", "notes/a.txt").done).toMatchObject({ ok: true, value: "hello" });
@@ -100,14 +105,14 @@ it("writes and reads text and binary files relative to cwd", async () => {
 	expect(binary).toEqual({ type: "result", id: binary.id, ok: true, value: { $bytes: "AP8H" } });
 });
 
-it("maps filesystem failures to file errors", async () => {
+sandboxed("maps filesystem failures to file errors", async () => {
 	expect(await call("readTextFile", "missing.txt").done).toMatchObject({
 		ok: false,
 		error: { kind: "file", code: "not_found" },
 	});
 });
 
-it("serves line readers through handles", async () => {
+sandboxed("serves line readers through handles", async () => {
 	await call("writeFile", "lines.txt", "one\ntwo\n").done;
 	const opened = await call("openTextLineReader", "lines.txt").done;
 	expect(opened).toMatchObject({ ok: true, value: { $reader: expect.any(Number) } });
@@ -190,7 +195,7 @@ it("turns a program and its arguments into one exec for the confined shell, each
 	expect(spawnSync("/bin/bash", ["-c", shellCommandOf(["shopt"])!], { encoding: "utf8" }).status).not.toBe(0);
 });
 
-it("treats null option arguments as omitted", async () => {
+sandboxed("treats null option arguments as omitted", async () => {
 	const result = await call("createTempDir", undefined).done;
 	expect(result).toMatchObject({ ok: true });
 	expect((result as { value: string }).value).not.toContain("null");

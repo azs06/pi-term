@@ -5769,6 +5769,13 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	font: 400 13px/1.5 var(--body);
 	margin-top: 4px;
 }
+/* Where the call ran ("Ran on Work laptop"), under its output: quiet, as the notes are. */
+.tool-ran-on {
+	display: block;
+	font: 400 12px/1.4 var(--body);
+	color: var(--muted);
+	margin-top: 4px;
+}
 
 /* An agent's question to Main's memory (Main.dc.html): a quiet bordered line, its answer under it when opened. */
 .ask-card {
@@ -6279,6 +6286,98 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/*
+ * A newer draft from another device (Composer.tsx DraftOffer), over the input: a pill as the changes chip is, naming the
+ * device and starting the draft's words, which give way first on a narrow screen; × beside it.
+ */
+.draft-offer {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+.draft-offer-take {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: 0 1 auto;
+	min-width: 0;
+	min-height: 32px;
+	padding: 0 12px 0 10px;
+	font: 500 13px/1.5 var(--body);
+	color: var(--text);
+	background: var(--card-bg);
+	border: 1px solid var(--pill-border);
+	border-radius: 999px;
+	box-shadow: var(--btn-shadow);
+	transition:
+		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+.draft-offer-take .icon {
+	flex: none;
+	color: var(--signal);
+}
+/* A long device name (up to 60 characters) gives way too, once the words have. */
+.draft-offer-label {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.draft-offer-preview {
+	flex: 0 1000 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 400;
+	color: var(--muted);
+}
+.draft-offer-preview:empty {
+	display: none;
+}
+@media (hover: hover) {
+	.draft-offer-take:hover {
+		background: var(--pill-bg);
+		border-color: var(--pill-border-hover);
+		box-shadow: var(--btn-shadow-hover);
+	}
+}
+.draft-offer-take:active {
+	box-shadow: none;
+}
+.draft-offer-dismiss {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 32px;
+	height: 32px;
+	min-height: 0;
+	padding: 0;
+	border-color: transparent;
+	border-radius: 50%;
+	color: var(--muted);
+}
+@media (hover: hover) {
+	.draft-offer-dismiss:hover {
+		color: var(--text);
+		background: color-mix(in srgb, var(--text) 8%, transparent);
+	}
+}
+@media (pointer: coarse) {
+	.draft-offer-take {
+		min-height: 40px;
+	}
+	.draft-offer-dismiss {
+		width: 44px;
+		height: 44px;
+	}
 }
 .item .photos {
 	display: flex;
@@ -9172,6 +9271,41 @@ a.side-row > * {
 .setting-link .icon {
 	flex: none;
 	color: var(--muted);
+}
+/* A row whose action can't be taken now (a device's test with its alerts off): no hover, as a row that does nothing. */
+.setting-link:disabled:hover {
+	background: transparent;
+}
+/* A row that takes something away (Remove a device): its words in red, as a destructive button's. */
+.setting-link.setting-danger {
+	color: var(--danger);
+}
+/* Settings → Devices: each device's kind, green while it is in use; its name on one line (a user agent's label can run
+   long), and when it was seen. */
+.device-row .device-kind {
+	color: var(--text);
+}
+.device-row[data-viewing="true"] .device-kind {
+	color: var(--live);
+}
+.device-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.device-list + .device-note {
+	padding-top: 8px;
+}
+/* A device's sheet sits inside Settings, whose forms run flush with their card's edge: its rename form is a card of its
+   own, so it keeps the card's padding (over the rule for those, later in this file). On a phone, the page's 16px
+   gutter, as Add project's. */
+.settings .device-sheet form.connector-form {
+	padding: 14px var(--card-pad-x);
+}
+@media (max-width: 719px) {
+	.device-sheet > .modal-body {
+		margin-inline: 8px;
+	}
 }
 /* Deployment (Settings, General): a build's state, a dot before its word; the live row's check-again button. */
 .deploy-state {
@@ -17024,4 +17158,233 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.project-page:has(> .session-dock) {
 		scroll-padding-bottom: 0;
 	}
+}
+
+/* Machines (docs/multi-device.md, PR4): a machine's name with its Primary / Restricted tags, in the sidebar's Machines
+   list and the machine sheet; the chat's machine chip above the composer (several machines only). */
+.machine-name-line {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.machine-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+.machine-tag {
+	flex: none;
+	padding: 0 5px;
+	font: 500 10.5px/1.5 var(--body);
+	color: var(--muted);
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+}
+.machine-tag-restricted {
+	color: var(--amber-mark);
+	border-color: color-mix(in srgb, var(--amber-mark) 40%, transparent);
+}
+.machine-tag-current {
+	color: var(--text);
+	border-color: var(--pill-border);
+}
+.machine-chip .device-dot {
+	flex: none;
+}
+.machine-chip-name {
+	max-width: 14em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.machine-chip-note {
+	font: 400 12px/1.5 var(--mono);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.machine-sheet p {
+	margin: 0 0 8px;
+}
+.machine-sheet-note {
+	font: var(--type-hint);
+}
+.machine-options {
+	display: grid;
+	gap: 6px;
+	margin: 12px 0 4px;
+}
+.machine-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	background: var(--card-bg);
+}
+.machine-option[data-current] {
+	border-color: var(--pill-border);
+	background: var(--pill-bg);
+}
+.machine-option[data-disabled] {
+	opacity: 0.6;
+}
+.machine-option > label {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex: 1;
+	min-width: 0;
+	cursor: pointer;
+}
+.machine-sheet .machine-option input[type="radio"] {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--primary);
+}
+.machine-option-main {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+.machine-option-meta {
+	font: 400 11.5px/1.3 var(--mono);
+	color: var(--muted);
+}
+.machine-sheet .machine-make-primary {
+	flex: none;
+	min-height: 0;
+	padding: 2px 6px;
+}
+/* Settings → Machines and Add machine (PR5): a code in the mono face, spaced so it reads as typed; what the machine
+   said of itself in a two-column list; the warning in amber; the presets as the machine sheet's choices, with none
+   picked until the user picks one. A sheet inside Settings keeps its form's card padding, as a device's sheet does. */
+.machine-row .machine-name {
+	font: var(--type-text);
+}
+.pair-code {
+	font-family: var(--mono);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.settings .add-machine form.connector-form,
+.settings .add-machine .pair-done {
+	padding: 14px var(--card-pad-x);
+}
+.add-machine .sheet-note code {
+	font: 400 12.5px/1.4 var(--mono);
+	overflow-wrap: anywhere;
+}
+.pair-facts {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 6px 14px;
+	margin: 0;
+	font: var(--type-text);
+}
+.pair-facts dt {
+	color: var(--muted);
+}
+.pair-facts dd {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.pair-facts small[data-same] {
+	color: var(--text);
+}
+.pair-warning {
+	margin: 0;
+	padding: 8px 10px;
+	font: var(--type-hint);
+	color: var(--text);
+	border: 1px solid color-mix(in srgb, var(--amber-mark) 45%, transparent);
+	border-radius: var(--radius);
+	background: color-mix(in srgb, var(--amber-mark) 10%, transparent);
+}
+.add-machine .pair-presets {
+	margin: 0;
+	padding-top: 14px;
+}
+.pair-presets-label {
+	font: var(--type-label);
+}
+.pair-presets .machine-option[data-picked] {
+	border-color: var(--pill-border);
+	background: var(--pill-bg);
+}
+/* Drawn here, as the form's inputs are: the browser's own radio is near invisible on the dark card. */
+.add-machine .machine-option input[type="radio"] {
+	appearance: none;
+	flex: none;
+	width: 18px;
+	height: 18px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 1.5px solid var(--muted);
+	border-radius: 50%;
+	background: transparent;
+}
+.add-machine .machine-option input[type="radio"]:checked {
+	border-color: var(--text);
+	background: radial-gradient(circle, var(--text) 0 4px, transparent 4.5px);
+}
+.pair-preset-about {
+	font: var(--type-hint);
+	color: var(--muted);
+}
+.pair-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 8px;
+}
+.pair-done {
+	display: grid;
+	gap: 12px;
+	padding: 14px;
+}
+.pair-done p {
+	margin: 0;
+	font: var(--type-text);
+}
+.pair-done button {
+	justify-self: start;
+	min-height: var(--control-h);
+	padding: 0 14px;
+}
+@media (max-width: 719px) {
+	.add-machine > .modal-body {
+		margin-inline: 8px;
+	}
+}
+/* A coding session's repo on the user's other machines (with several): one row each, its machine, branch and changes. */
+.repo-elsewhere {
+	margin-top: 16px;
+	padding-top: 14px;
+	border-top: 1px solid var(--rule);
+}
+.repo-elsewhere > h3 {
+	margin: 0 0 6px;
+	font: 600 14px/1.3 var(--body);
+}
+.repo-elsewhere ul {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.repo-elsewhere li {
+	flex-wrap: wrap;
+	gap: 4px 10px;
 }

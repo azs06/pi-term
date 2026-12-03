@@ -135,10 +135,11 @@ export function PullRequestList({ repo, prs, sessionPrs, openTotal, openMore }: 
  * changed files' tree is drawn (a folded sidebar row draws it once it is first unfolded: until then nothing needs it).
  * `inCard`: structured Repository card layout on the project page.
  */
-export function RepoDetails({ repo, tree = true, machine, prs, sessionPrs, openTotal, openMore, inCard = false }: { repo: Repo; tree?: boolean; machine?: string; prs?: readonly PullRequest[]; sessionPrs?: ReadonlySet<number>; openTotal?: number; openMore?: boolean; inCard?: boolean }) {
+export function RepoDetails({ repo, tree = true, machine, machineName, prs, sessionPrs, openTotal, openMore, inCard = false }: { repo: Repo; tree?: boolean; machine?: string; machineName?: string; prs?: readonly PullRequest[]; sessionPrs?: ReadonlySet<number>; openTotal?: number; openMore?: boolean; inCard?: boolean }) {
 	const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 	const count = repo.changes.length + (repo.more ? "+" : "");
-	const where = machine === "cloud" ? "Cloud" : machine ? "Mac" : undefined;
+	// The machine's name as the user gave it with several machines (GET /git's `name`); with one, the Mac, as always.
+	const where = machine === "cloud" ? "Cloud" : machine ? (machineName ?? "Mac") : undefined;
 	const prList = prs ?? repo.prs ?? [];
 	return (
 		<>

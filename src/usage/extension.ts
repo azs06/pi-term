@@ -1,5 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { type ConversationId, defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import { type ConversationId, defineExtension, GenerationTask, type HookApi, hook, ProviderDoc } from "@earendil-works/pi-durable";
 import { callFrom, type UsageLedger } from "./ledger.ts";
 
 /**
@@ -13,19 +14,36 @@ export type ChatSource = { readonly source: "thread" } | { readonly source: "age
  * job run, a helper): they are all one Harness, and a conversation's agent lists this extension. `viaMac` names the
  * providers relayed through the Mac's own login, which pi-term isn't billed for. `chatOf`: what a conversation other
  * than the main chat is to the ledger, when it is one of the user's: another chat (docs/threads.md) or an agent's
- * (§18.11, with its id), counted apart from the main chat and from side work.
+ * (§18.11, with its id), counted apart from the main chat and from side work. `session`: told each conversation's
+ * provider session before its requests and after its answers, since that id is all a relayed request carries
+ * (src/agent-do.ts orders the relaying machines by the chat's); this extension is the one every conversation has.
  */
 export function usageExtension(
 	ledger: () => UsageLedger | undefined,
 	root: () => ConversationId,
 	viaMac: (provider: string) => boolean,
 	chatOf: (conversationId: ConversationId) => ChatSource | undefined = () => undefined,
+	session: (sessionId: string, conversationId: ConversationId) => void = () => {},
 ) {
+	/** Tell `session` whose provider session this is (made at a conversation's first request, so known after it). */
+	const noteSession = async (api: HookApi, context: Context) => {
+		try {
+			const sessionId = (await api.snapshot(ProviderDoc, api.conversationId, context))?.sessionId;
+			if (sessionId !== undefined) session(sessionId, api.conversationId);
+		} catch (error) {
+			console.warn(`provider session not noted: ${String(error)}`);
+		}
+	};
 	return defineExtension({
 		name: "usage",
 		hooks: [
 			hook(GenerationTask, {
-				afterResponse(message: AssistantMessage, api) {
+				beforeRequest: async (_request, api, context) => {
+					await noteSession(api, context);
+					return undefined;
+				},
+				async afterResponse(message: AssistantMessage, api, context) {
+					await noteSession(api, context);
 					try {
 						const chat = api.conversationId === root() ? { source: "chat" as const } : (chatOf(api.conversationId) ?? { source: "side" as const });
 						const call = callFrom(message, chat.source, Date.now(), viaMac);

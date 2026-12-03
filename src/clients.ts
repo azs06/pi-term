@@ -5,7 +5,10 @@ import { type AgentEvent, type AgentEventStream, watchEvents } from "./conversat
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
+import { cleanDraft, type DraftContent, type DraftRecord, Drafts, isEmptyDraft } from "./drafts.ts";
 import { type Photo, validPhotos } from "./photos.ts";
+import { cleanLabel, deviceId, type DeviceKind, deviceKind, labelFromUserAgent } from "./push/devices.ts";
+import type { RunnerOs } from "./runner/protocol.ts";
 import { userReaction } from "./reactions.ts";
 import type { SignIn } from "./runner/protocol.ts";
 
@@ -28,11 +31,27 @@ import type { SignIn } from "./runner/protocol.ts";
  *
  * A temporary chat (`open {new: "temp"}`) is watched like a thread but listed nowhere. It ends on `end`, or once no
  * socket has watched it for a grace period (`onUnwatched`), and `keep` makes it a thread (docs/threads.md §7).
+ *
+ * A client names its device (`?device=<id>&kind=web|pwa|pt`), and says whether it is on screen (`presence`); a device
+ * is viewing while one of its sockets is visible and was heard from lately. Notifications skip devices that are viewing.
+ *
+ * A client that hands drafts between devices says so (`?drafts=1`): it sends a chat's draft as the user types (`draft`),
+ * and hears the draft of the chat it shows, on attach and whenever another socket writes it (src/drafts.ts).
  */
 
 export type ClientToServer =
-	/** `mentions.agents`: the agents tagged with "@" (src/agents/mentions.ts), by id; each gets the message in its own chat too. */
-	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number; readonly mentions?: { readonly agents?: readonly string[] } }
+	/**
+	 * `mentions.agents`: the agents tagged with "@" (src/agents/mentions.ts), by id; each gets the message in its own chat
+	 * too. `clearsDraft`: sent from the chat's composer, so its draft is used up, on every device, once the message is
+	 * in: the time (`at`) of the chat's draft as the client last heard it, 0 for none. A draft written after that on
+	 * another device is newer than the message, and stays; so does one written while the message was on its way in.
+	 */
+	| { readonly type: "submit"; readonly text: string; readonly requestId?: string; readonly steer?: boolean; readonly images?: readonly Photo[]; readonly conversationId?: number; readonly mentions?: { readonly agents?: readonly string[] }; readonly clearsDraft?: number }
+	/**
+	 * Chat `conversationId`'s draft as the user left it (blank text and no files: emptied); answered by a `draft` with
+	 * `mine`. `base`: kept only if the chat's draft was written no later than that (a write from before a reload).
+	 */
+	| ({ readonly type: "draft"; readonly conversationId: number; readonly base?: number } & DraftContent)
 	| { readonly type: "abort"; readonly conversationId?: number }
 	/** React to one of the agent's replies (transcript entry `entry`), or take it back (`on: false`); no run starts. */
 	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string; readonly conversationId?: number }
@@ -40,6 +59,8 @@ export type ClientToServer =
 	| { readonly type: "status" }
 	/** Stop a live ticker and unpin its card (src/ticker/), from its × button. */
 	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
+	/** Whether the client is on screen: sent on connect and whenever that changes (tab hidden, window blurred, page left). */
+	| { readonly type: "presence"; readonly visible: boolean }
 	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string; readonly conversationId?: number }
 	/**
 	 * Watch another conversation: a thread or temporary chat by id, the main chat, or a new thread or temporary chat (on
@@ -86,6 +107,17 @@ export type RunnerStatus = {
 	readonly hostname: string;
 	readonly online: boolean;
 	readonly models: readonly string[];
+	/** The name the user gave the machine, if any. */
+	readonly name?: string;
+	/** The machine tools and the workspace default to. */
+	readonly primary?: boolean;
+	/** "asleep": paired and heard from before, not now; "never": paired but never connected. */
+	readonly state?: "online" | "asleep" | "never";
+	readonly os?: RunnerOs;
+	/** When the machine last said hello or went away (ms). */
+	readonly lastSeenAt?: number;
+	/** The machine lacks some powers (workspace, relay, GitHub, instructions, Claude Code): only tools run there. */
+	readonly restricted?: boolean;
 };
 
 /** A model offered in the app's picker. */
@@ -102,6 +134,37 @@ export type ModelChoice = {
 	 * Absent until a Mac new enough to say has connected. The app hides a choice whose sign-in isn't `ok`.
 	 */
 	readonly signIn?: SignIn;
+};
+
+/**
+ * Where one chat's tools run, as the app's machine chip shows it (docs/multi-device.md, PR4), and which machine relays
+ * each relayed model for it: the server's own routing and relay order, so the app doesn't guess. Sent for the chat a
+ * socket watches (the `machine` frame), on attach and whenever the machines or the chat's runs change.
+ */
+export type ChatMachine = {
+	/** Where its next run's tools go now: its own machine while that is awake, else where a chat whose machine sleeps goes. */
+	readonly machine: string;
+	/** Its own machine: the one it was moved to, else the primary. */
+	readonly home: string;
+	/** Where its work is, awake or not: a fallback's machine while it lasts, else its own (the sheet marks this one). */
+	readonly work: string;
+	/** A chat can be kept on the cloud machine here (there is one, and it keeps ~/cloud between starts). */
+	readonly cloud?: true;
+	/** How it got `machine` (src/runner/routing.ts Decision `why`). */
+	readonly why: string;
+	/** "pin": the user or the agent moved it; "fallback" or "pending": a fallback card's; "primary": it follows the primary. */
+	readonly pref: "pin" | "fallback" | "pending" | "primary";
+	/**
+	 * It can't be moved now: an open project keeps it on the cloud machine; a helper or a job doesn't choose; an agent
+	 * without files and shell ("tools") runs nothing on a machine.
+	 */
+	readonly locked?: "project" | "helper" | "tools";
+	/** A coding session, which works through GitHub, so never moves to a Restricted machine. */
+	readonly session?: true;
+	/** Its work is on the cloud machine: a move off it first copies that work, which the agent does after the user's card. */
+	readonly handoff?: true;
+	/** For each relayed model the picker offers: the machine that relays it for this chat now, null when none does. */
+	readonly relay: Readonly<Record<string, string | null>>;
 };
 
 /** An integration as the app names it: an agent's chip for it says its name. */
@@ -124,6 +187,8 @@ export type ServerToClient =
 	  }
 	| { readonly type: "events"; readonly conversationId: number; readonly events: readonly AgentEvent[] }
 	| { readonly type: "runners"; readonly runners: readonly RunnerStatus[]; readonly choices: readonly ModelChoice[] }
+	/** Where the chat a socket watches runs its tools, and who relays its models (ChatMachine); none for a chat without one. */
+	| { readonly type: "machine"; readonly conversationId: number; readonly machine: ChatMachine | null }
 	| {
 			readonly type: "ack";
 			readonly conversationId: number;
@@ -151,6 +216,13 @@ export type ServerToClient =
 	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */
 	| { readonly type: "conversations"; readonly list: readonly ConversationSummary[] }
 	/**
+	 * A chat's draft (src/drafts.ts), to a client that takes them (`?drafts=1`): the chat shown's on attach (`at` 0 and no
+	 * draft for one never written), and whenever another socket writes it; `from` names the device that did. `sent`: a
+	 * message used it up. `mine` answers this socket's own write (or its send's) with the time it was kept at, no draft
+	 * repeated; `refused` says it wasn't kept (refused for its `base`, it is followed by the chat's draft as it is).
+	 */
+	| { readonly type: "draft"; readonly conversationId: number; readonly at: number; readonly draft: SentDraft | null; readonly sent?: true; readonly mine?: true; readonly refused?: string }
+	/**
 	 * A coding session was renamed (on any device): its title as saved. Sessions aren't in `conversations` or `summaries`,
 	 * so this is how a device showing it, or listing its project's sessions, hears of the new name.
 	 */
@@ -162,9 +234,23 @@ export type ServerToClient =
 	 */
 	| { readonly type: "summaries"; readonly list: readonly ConversationSummary[] };
 
+/** A draft as a client hears it: its content, the device that wrote it, and that device's name. */
+export type SentDraft = DraftContent & { readonly device?: string; readonly from?: string };
+
 export const CLIENT_TAG = "client";
 /** Offered by the web app; the server selects it (other offered protocols may carry a bearer token). */
 export const CLIENT_SUBPROTOCOL = "pi-term";
+
+/** The close code for a socket whose device the user removed in Settings; the client may connect again, and is then new. */
+export const DEVICE_REMOVED_CLOSE = 4010;
+
+/**
+ * How recently a visible socket must have been heard from to count as viewing. The app asks for runner status every 30s
+ * while on screen, and `pt` attach pings every 30s (answered without waking the object), so this allows two misses.
+ */
+export const VIEWING_MS = 90_000;
+
+export const deviceTag = (id: string) => `device:${id}`;
 
 /** Snapshots above this are trimmed from the oldest entries; WebSocket frames have a size limit. */
 const MAX_SNAPSHOT_BYTES = 768 * 1024;
@@ -189,28 +275,50 @@ export function mentionedAgents(mentions: unknown): { agents: string[]; over: nu
 	return { agents: ids.slice(0, MAX_MENTIONED_AGENTS), over: Math.max(0, ids.length - MAX_MENTIONED_AGENTS) };
 }
 
-/** What a client socket keeps across hibernation: the conversation it watches. None means the main chat. */
+/**
+ * What a client socket keeps across hibernation: the conversation it watches (none means the main chat), and its device
+ * and presence. A socket without `heardAt` comes from before devices: nothing says whether it is on screen.
+ */
 type ClientAttachment = {
 	readonly focus?: ConversationId;
 	/** The client takes a large snapshot in two frames (snapshotParts): the web app says so (`?parts=1`); the CLI doesn't. */
 	readonly parts?: true;
+	/** None for an old client, which works as before. */
+	readonly deviceId?: string;
+	readonly kind?: DeviceKind;
+	readonly autoLabel?: string;
+	readonly visible?: boolean;
+	readonly heardAt?: number;
+	/** Set as a removed device's socket is closed, so its close doesn't write the record back. */
+	readonly removed?: true;
+	/** The client hands drafts between devices (`?drafts=1`): it is sent the drafts of the chat it shows. */
+	readonly drafts?: true;
+	/** The last draft this socket wrote: a message it sends next empties it even before the client hears it was kept. */
+	readonly drafted?: { readonly conversationId: number; readonly at: number };
 };
+
+const attachmentOf = (socket: WebSocket) => socket.deserializeAttachment() as ClientAttachment | null;
 
 /** Keep what the socket watches (none: the main chat), and whatever else it said on connecting. */
 function setFocus(socket: WebSocket, focus: ConversationId | undefined): void {
-	const parts = (socket.deserializeAttachment() as ClientAttachment | null)?.parts;
-	const attachment: ClientAttachment = { ...(focus === undefined ? {} : { focus }), ...(parts ? { parts } : {}) };
+	const { focus: _old, ...rest } = attachmentOf(socket) ?? {};
+	const attachment: ClientAttachment = { ...rest, ...(focus === undefined ? {} : { focus }) };
 	socket.serializeAttachment(Object.keys(attachment).length === 0 ? null : attachment);
 }
 
 /** Whether the socket takes a large snapshot in two frames. */
 function takesParts(socket: WebSocket): boolean {
-	return (socket.deserializeAttachment() as ClientAttachment | null)?.parts === true;
+	return attachmentOf(socket)?.parts === true;
+}
+
+/** Whether the socket takes drafts. */
+function takesDrafts(socket: WebSocket): boolean {
+	return attachmentOf(socket)?.drafts === true;
 }
 
 /** The conversation a socket watches. */
 function focusOf(socket: WebSocket): ConversationId {
-	return (socket.deserializeAttachment() as ClientAttachment | null)?.focus ?? ROOT_CONVERSATION_ID;
+	return attachmentOf(socket)?.focus ?? ROOT_CONVERSATION_ID;
 }
 
 function send(socket: WebSocket, message: ServerToClient): void {
@@ -399,6 +507,8 @@ export class ClientHub {
 	 */
 	private readonly attaching = new Map<WebSocket, { readonly generation: number; readonly requestId?: string }>();
 	private attaches = 0;
+	/** Each chat's draft, kept for the user's other devices (src/drafts.ts). */
+	readonly drafts: Drafts;
 
 	constructor(
 		private readonly ctx: DurableObjectState,
@@ -409,17 +519,30 @@ export class ClientHub {
 		private readonly choices: () => ModelChoice[] = () => [],
 		/** The conversation's newest head marker (the compaction its view starts from), or none. */
 		private readonly headMarker: (id: ConversationId) => Promise<Entry | undefined> = async () => undefined,
-	) {}
+	) {
+		this.drafts = new Drafts(ctx.storage.kv);
+	}
 
 	accept(request: Request): Response {
 		const [client, server] = Object.values(new WebSocketPair());
-		this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
 		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
 		const params = new URL(request.url).searchParams;
 		const asked = Number(params.get("c") ?? "");
 		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
-		const attachment: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}) };
-		if (Object.keys(attachment).length > 0) server.serializeAttachment(attachment);
+		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}), ...(params.get("drafts") === "1" ? { drafts: true as const } : {}) };
+		const id = deviceId(params.get("device"));
+		if (id === undefined) {
+			this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
+			server.serializeAttachment({ ...watches, visible: true, heardAt: Date.now() } satisfies ClientAttachment);
+		} else {
+			const kind = deviceKind(params.get("kind"));
+			// pt names its host; a browser is known by its user agent.
+			const autoLabel = cleanLabel(params.get("label"), 80) || labelFromUserAgent(request.headers.get("user-agent") ?? "");
+			this.ctx.acceptWebSocket(server, [CLIENT_TAG, deviceTag(id)]);
+			// Visible until it says otherwise: the app reports presence as soon as it connects.
+			server.serializeAttachment({ ...watches, deviceId: id, kind, autoLabel, visible: true, heardAt: Date.now() } satisfies ClientAttachment);
+			this.onDevice(id, kind, autoLabel);
+		}
 		void this.attach(server, { announce: focus !== undefined });
 		// Browsers fail the handshake unless the server picks one of the subprotocols they offered.
 		const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
@@ -448,11 +571,22 @@ export class ClientHub {
 
 	/**
 	 * Whether the user is looking at this conversation now, so a push about it would only repeat what is on screen
-	 * (docs/threads.md §18.8). Focus only for now: an open socket that watches it. Once devices report presence (#125),
-	 * a socket of a device the user isn't at won't count.
+	 * (docs/threads.md §18.8): a socket watches it, and its device is on screen (`present`). A tab in the background, a
+	 * locked phone or a laptop gone to sleep watches it but doesn't count.
 	 */
-	viewing(id: ConversationId): boolean {
-		return this.focused(id);
+	viewing(id: ConversationId, now = Date.now()): boolean {
+		return this.ctx.getWebSockets(CLIENT_TAG).some((socket) => focusOf(socket) === id && this.present(socket, now));
+	}
+
+	/**
+	 * Whether a socket is on screen: visible, and heard from within VIEWING_MS (a message, or a ping the runtime
+	 * answered). A socket from before devices (no `heardAt`) counts, since there is nothing to judge it by.
+	 */
+	private present(socket: WebSocket, now: number): boolean {
+		const attachment = attachmentOf(socket);
+		if (attachment?.heardAt === undefined) return true;
+		const pinged = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? 0;
+		return attachment.visible === true && now - Math.max(attachment.heardAt, pinged) < VIEWING_MS;
 	}
 
 	/** Set by the AgentDO: keep a conversation's seen marker (the `seen` frame); true when it moved. Throws for one the user doesn't have. */
@@ -506,6 +640,8 @@ export class ClientHub {
 						this.summariesSent.set(socket, json);
 						send(socket, { type: "summaries", list });
 					}
+					// A run started or ended, or a message landed: where a chat runs may have changed with it.
+					this.broadcastMachines();
 				} catch (error: unknown) {
 					console.warn(`summaries not sent: ${String(error)}`);
 				}
@@ -513,6 +649,143 @@ export class ClientHub {
 		} finally {
 			this.summarizing = false;
 		}
+	}
+
+	/** Set by the AgentDO: a device connected or reported presence (its record's last-seen time). */
+	onDevice: (id: string, kind: DeviceKind, autoLabel: string) => void = () => {};
+
+	/**
+	 * The devices viewing now, whatever chat they show: a socket of theirs is on screen (`present`). `undefined` in the
+	 * set stands for an old client without a device id. Pushes skip these devices: the user is at them.
+	 */
+	viewingDevices(now = Date.now()): Set<string | undefined> {
+		const out = new Set<string | undefined>();
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (this.present(socket, now)) out.add(attachmentOf(socket)?.deviceId);
+		return out;
+	}
+
+	/** The devices with a socket open, and when each was last heard from. */
+	online(): Map<string, number> {
+		const out = new Map<string, number>();
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			const attachment = attachmentOf(socket);
+			if (attachment?.deviceId === undefined) continue;
+			const heard = Math.max(attachment.heardAt ?? 0, this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? 0);
+			out.set(attachment.deviceId, Math.max(out.get(attachment.deviceId) ?? 0, heard));
+		}
+		return out;
+	}
+
+	/** Close a removed device's sockets. Its client may reconnect; that registers it again, as a new device. */
+	disconnectDevice(id: string): void {
+		for (const socket of this.ctx.getWebSockets(deviceTag(id))) {
+			try {
+				const attachment = attachmentOf(socket);
+				if (attachment !== null) socket.serializeAttachment({ ...attachment, removed: true } satisfies ClientAttachment);
+				socket.close(DEVICE_REMOVED_CLOSE, "device removed");
+			} catch {
+				// Already closing.
+			}
+		}
+	}
+
+	/** Note that the socket was heard from, and what a presence message says; any message shows the client is there. */
+	private heard(socket: WebSocket, visible?: boolean): void {
+		const attachment = attachmentOf(socket);
+		// From before devices: it stays judged as it was (on screen while open).
+		if (attachment?.heardAt === undefined) return;
+		socket.serializeAttachment({ ...attachment, heardAt: Date.now(), ...(visible !== undefined && { visible }) } satisfies ClientAttachment);
+		if (visible !== undefined && attachment.deviceId !== undefined && !attachment.removed) this.onDevice(attachment.deviceId, attachment.kind ?? "web", attachment.autoLabel ?? "Browser");
+	}
+
+	/**
+	 * Set by the AgentDO: whether chat `id` keeps its draft for the user's other devices: one the user has (the main
+	 * chat, a thread, an agent's chat, a coding session), never a temporary chat. Synchronous, so a draft is kept or
+	 * refused in the order its socket sent it, before a submit after it empties it.
+	 */
+	draftable: (id: number) => boolean = (id) => id === (ROOT_CONVERSATION_ID as unknown as number);
+
+	/** Set by the AgentDO: what the user calls device `id` (Settings → Devices), for "Newer draft from <device>". */
+	deviceName: (id: string) => string | undefined = () => undefined;
+
+	/** A draft as sockets hear it: none once emptied; else its content and the device that wrote it, by id and name. */
+	private sentDraft(record: DraftRecord): SentDraft | null {
+		if (isEmptyDraft(record)) return null;
+		const { at: _at, sent: _sent, device, ...content } = record;
+		const from = device === undefined ? undefined : this.deviceName(device);
+		return { ...content, ...(device !== undefined && { device }), ...(from !== undefined && { from }) };
+	}
+
+	private draftFrame(conversationId: number, record: DraftRecord | undefined): ServerToClient {
+		return { type: "draft", conversationId, at: record?.at ?? 0, draft: record === undefined ? null : this.sentDraft(record), ...(record?.sent && { sent: true as const }) };
+	}
+
+	/** A chat's draft changed: every other socket that takes drafts and shows that chat hears it. */
+	private broadcastDraft(conversationId: number, record: DraftRecord, except: WebSocket): void {
+		const frame = this.draftFrame(conversationId, record);
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			if (socket !== except && takesDrafts(socket) && (focusOf(socket) as unknown as number) === conversationId) send(socket, frame);
+		}
+	}
+
+	/**
+	 * A `draft` from a socket: kept (the last write wins), answered with the time it was kept at, and passed on. One with
+	 * a `base` (a page's write from before a reload or a reconnect, which may have got here already) is kept only if the
+	 * chat's draft is no newer than that, or is a draft the same device wrote (its own write it never heard was kept; not
+	 * a send, which may be another tab's of what this one held): otherwise it is refused, and the writer hears the draft
+	 * as it is now, to choose.
+	 */
+	private takeDraft(socket: WebSocket, message: { readonly conversationId?: unknown; readonly base?: unknown }): void {
+		const id = message.conversationId;
+		if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return send(socket, { type: "error", message: "a draft names its chat" });
+		const refuse = (why: string) => send(socket, { type: "draft", conversationId: id, at: this.drafts.get(id)?.at ?? 0, draft: null, mine: true, refused: why });
+		if (!this.draftable(id)) return refuse("that chat keeps no draft");
+		const content = cleanDraft(message);
+		if (content === undefined) return refuse("that draft is too big to hand on");
+		const attachment = attachmentOf(socket);
+		const before = this.drafts.get(id);
+		const mine = before?.device !== undefined && before.device === attachment?.deviceId && !before.sent;
+		if (typeof message.base === "number" && (before?.at ?? 0) > message.base && !mine) {
+			refuse("that chat's draft changed since");
+			return send(socket, this.draftFrame(id, before));
+		}
+		const record = this.drafts.put(id, content, { device: attachment?.deviceId });
+		socket.serializeAttachment({ ...attachment, drafted: { conversationId: id, at: record.at } } satisfies ClientAttachment);
+		send(socket, { type: "draft", conversationId: id, at: record.at, draft: null, mine: true });
+		this.broadcastDraft(id, record, socket);
+	}
+
+	/**
+	 * A message from chat `id`'s composer uses its draft up: the draft it empties, read before anything is awaited, so
+	 * that a draft the same socket sends after the message is kept after it (emptyDraft then leaves it). None for a chat
+	 * with no draft kept, or one written after `heard` (the draft as the client knew it) by another socket: typed on
+	 * another device since, or after the message it replays (a socket that closed before its ack, a page reloaded), and
+	 * newer than it. This socket's own last write the client may not have heard was kept yet, so that is used up too.
+	 */
+	private draftUsed(socket: WebSocket, id: number, heard: number): number | undefined {
+		const kept = this.draftable(id) ? this.drafts.get(id) : undefined;
+		// Nothing to use up: an empty record is left as it is, so its time still matches a write based on it.
+		if (kept === undefined || isEmptyDraft(kept)) return undefined;
+		const drafted = attachmentOf(socket)?.drafted;
+		const own = drafted?.conversationId === id && drafted.at === kept.at;
+		return kept.at > heard && !own ? undefined : kept.at;
+	}
+
+	/**
+	 * The message is in its chat: the draft it used up (written at `at`) is emptied as sent, on every device (one whose
+	 * own copy changed since keeps it). Not before: a message refused leaves the draft where it was. Nothing if the draft
+	 * was written again meanwhile.
+	 */
+	private emptyDraft(socket: WebSocket, id: number, at: number): void {
+		if (this.drafts.get(id)?.at !== at) return;
+		const record = this.drafts.put(id, { text: "" }, { device: attachmentOf(socket)?.deviceId, sent: true });
+		if (takesDrafts(socket)) send(socket, { type: "draft", conversationId: id, at: record.at, draft: null, sent: true, mine: true });
+		this.broadcastDraft(id, record, socket);
+	}
+
+	/** A chat was deleted: its draft goes with it. */
+	forgetDraft(id: number): void {
+		this.drafts.delete(id);
 	}
 
 	broadcastApprovals(pending: readonly unknown[]): void {
@@ -604,6 +877,38 @@ export class ClientHub {
 		const runners = this.runners();
 		const choices = this.choices();
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "runners", runners, choices });
+		this.broadcastMachines();
+	}
+
+	/** Set by the AgentDO: where a chat runs its tools and who relays its models (ChatMachine), or none. */
+	chatMachine: (id: ConversationId) => ChatMachine | undefined = () => undefined;
+
+	/** The `machine` frame each socket was sent last, as JSON (lost on hibernation, which costs one resend). */
+	private readonly machineSent = new WeakMap<WebSocket, string>();
+
+	/**
+	 * Tell each socket where the chat it watches runs, if that changed since it was last told: after the machines change
+	 * (a hello, a sleep, a new primary), a run starts or ends, or a chat moves. A socket not yet streaming its chat waits
+	 * for its attach, which sends it.
+	 */
+	broadcastMachines(): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (this.streams.has(socket)) this.sendMachine(socket, focusOf(socket));
+	}
+
+	private sendMachine(socket: WebSocket, id: ConversationId, force = false): void {
+		let machine: ChatMachine | undefined;
+		try {
+			machine = this.chatMachine(id);
+		} catch (error) {
+			// Only the chip and the picker's words read it: a chat is never failed for it.
+			console.warn(`machine not sent: ${String(error)}`);
+			return;
+		}
+		const frame: ServerToClient = { type: "machine", conversationId: id as unknown as number, machine: machine ?? null };
+		const json = JSON.stringify(frame);
+		if (!force && this.machineSent.get(socket) === json) return;
+		this.machineSent.set(socket, json);
+		send(socket, frame);
 	}
 
 	async message(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
@@ -611,8 +916,13 @@ export class ClientHub {
 		try {
 			message = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
 		} catch {
+			this.heard(socket);
 			return send(socket, { type: "error", message: "malformed message" });
 		}
+		if (message?.type === "presence") return this.heard(socket, message.visible === true);
+		this.heard(socket);
+		// Never waits on an `open`: a draft names its chat, and is kept before anything sent after it is handled.
+		if (message?.type === "draft") return this.takeDraft(socket, message);
 		const requestId = "requestId" in message ? message.requestId : undefined;
 		const pending = this.opening.get(socket);
 		if (message.type === "open") {
@@ -623,6 +933,8 @@ export class ClientHub {
 				if (this.opening.get(socket) === switched) this.opening.delete(socket);
 			});
 		}
+		// The chat whose draft a submit from its composer uses up, once read: what the page hears again if it fails.
+		let draftOf: number | undefined;
 		try {
 			// The conversation the message names, else the one this socket watches (once an `open` sent before it is done).
 			const named = "conversationId" in message ? message.conversationId : undefined;
@@ -632,14 +944,19 @@ export class ClientHub {
 			const conversation = () => this.resolve(target);
 			const conversationId = target as unknown as number;
 			if (message.type === "submit") {
+				if (typeof message.clearsDraft === "number") draftOf = conversationId;
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
+				// Read before the message's own awaits (a message naming its chat, as the app's do, has had none): a draft the
+				// same socket sends after this message is kept after it is emptied.
+				const used = typeof message.clearsDraft === "number" ? this.draftUsed(socket, conversationId, message.clearsDraft) : undefined;
 				let into = await conversation();
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
 				// The photos took a while: a thread deleted meanwhile takes no message (nothing comes between this and the submit).
 				if (photos.length > 0) into = await conversation();
 				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
+				if (used !== undefined) this.emptyDraft(socket, conversationId, used);
 				await this.onSubmitted(into.id);
 				// The agents tagged get it in their own chats; one that can't is said, while the message stands where it was sent.
 				const { agents: tagged, over } = mentionedAgents(message.mentions);
@@ -695,6 +1012,9 @@ export class ClientHub {
 			send(socket, { type: "error", message: `unknown message type` });
 		} catch (error) {
 			send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
+			// A message from a composer that wasn't taken: its draft is as it was, and the page that emptied its box hears it
+			// again (after the error, which tells it to listen: store/drafts.ts draftUnsent).
+			if (draftOf !== undefined && takesDrafts(socket) && this.draftable(draftOf)) send(socket, this.draftFrame(draftOf, this.drafts.get(draftOf)));
 		}
 	}
 
@@ -729,6 +1049,9 @@ export class ClientHub {
 	onSubmitted: (conversationId: ConversationId) => Promise<void> = async () => {};
 
 	closed(socket: WebSocket): void {
+		// Its close is when it was last seen: a session open for hours sends no presence, and only presence touches the record.
+		const attachment = attachmentOf(socket);
+		if (attachment?.deviceId !== undefined && !attachment.removed) this.onDevice(attachment.deviceId, attachment.kind ?? "web", attachment.autoLabel ?? "Browser");
 		const focus = focusOf(socket);
 		if (!this.focused(focus, socket)) this.onUnwatched(focus);
 		this.unwatch(socket);
@@ -889,6 +1212,10 @@ export class ClientHub {
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
+			// Its machine, on every attach: the app drops the last chat's when it switches.
+			this.sendMachine(socket, conversation.id, true);
+			// And its draft as last written on any device, or that it has none: read now, after anything sent before it.
+			if (takesDrafts(socket) && this.draftable(conversationId)) send(socket, this.draftFrame(conversationId, this.drafts.get(conversationId)));
 			if (this.owesGlobals.delete(socket)) {
 				for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 				send(socket, { type: "approvals", pending: this.pendingApprovals() });

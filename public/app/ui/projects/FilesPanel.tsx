@@ -11,7 +11,7 @@ import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
-import { sizeLabel } from "../../state.js";
+import { severalMachines, sizeLabel } from "../../state.js";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { FOLDER_ICON, Icon } from "../common/Icon.tsx";
 import {
@@ -56,6 +56,7 @@ import {
 	files,
 	filesPath,
 	loadTree,
+	machineFileUrl,
 	openFile,
 	openFolder,
 	type ReadmeState,
@@ -251,6 +252,7 @@ export function FilesPanel() {
 /* ---------- Centered compact card for loading / offline / no-folders states ---------- */
 
 function AloneState({ status, machine, error }: { status: string; machine?: string; error?: string }) {
+	const several = useApp((s) => severalMachines(s.conv.runners));
 	if (status === "loading" || status === "idle") {
 		return (
 			<div className="files-alone-stage">
@@ -305,7 +307,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 				</div>
 				<h2 className="files-alone-title">No machine connected</h2>
 				<p className="files-alone-copy">
-					{error ? `Could not list folders: ${error}.` : "Files streams directly from your Mac runner (or cloud box) and refreshes automatically as soon as it reconnects."}
+					{error ? `Could not list folders: ${error}.` : `Files streams directly from ${several ? "one of your machines" : "your Mac runner"} (or cloud box) and refreshes automatically as soon as it reconnects.`}
 				</p>
 				<div className="files-alone-actions">
 					<button type="button" className="primary" onClick={() => void loadTree()}>
@@ -805,7 +807,7 @@ function FileReaderView({
 						<CopyButton text={path} label="Copy path" />
 						{body.kind === "text" && <CopyButton text={body.text} label="Copy file" icon={COPY} />}
 						{body.kind === "media" && (
-							<a className="action-pill" href={`/file?path=${encodeURIComponent(body.path)}`} target="_blank" rel="noopener">
+							<a className="action-pill" href={machineFileUrl(body.path)} target="_blank" rel="noopener">
 								<Icon path={EXTERNAL_ICON} />
 								<span>Open raw</span>
 							</a>
@@ -859,7 +861,7 @@ function FileBodyView({
 }
 
 function MediaStage({ path, media }: { path: string; media: "image" | "video" | "audio" }) {
-	const url = `/file?path=${encodeURIComponent(path)}`;
+	const url = machineFileUrl(path);
 	const name = path.split("/").at(-1) || path;
 	const [failed, setFailed] = useState(false);
 	if (failed) {

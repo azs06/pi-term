@@ -8,9 +8,9 @@ export const RELAY_RECHECK_MS = 5 * 60_000;
 export const RELAY_RETRY_MS = 30_000;
 
 /**
- * Keeps the relayed models and their providers' sign-ins current. Checked for each connection's hello, again when
- * pi's auth file changes (signing in with `pi` brings the models back without a restart) and every RELAY_RECHECK_MS,
- * and sent as a `relay` frame when the result differs from what the connection was last told. The file is polled by
+ * Keeps the relayed models, their providers' sign-ins and accounts, and Claude Code's state current. Checked for each
+ * connection's hello, again when pi's auth file changes (signing in with `pi` brings the models back without a
+ * restart) and every RELAY_RECHECK_MS (which is also how a `claude /login` reaches the Worker), and sent as a `relay` frame when the result differs from what the connection was last told. The file is polled by
  * its stamp, as InstructionsWatch polls USER.md. The check's log lines are kept to checks whose result changed, so a
  * login that stays broken says so once, not every five minutes. A provider whose check failed for a passing reason
  * (RelayStatus `unsure`) keeps the sign-in and models last known for it (`unknown`, for the server to resolve, if
@@ -64,11 +64,11 @@ export class RelayWatch {
 	async poll(send: (frame: RelayFrame) => void): Promise<void> {
 		if (this.running !== undefined) return;
 		if (authStamp(this.authPath) === this.stamp && this.now() < this.dueAt) return;
-		const { models, signIns } = await this.refresh();
-		const next = key({ models, signIns });
+		const status = await this.refresh();
+		const next = key(status);
 		if (this.sent === undefined || next === this.sent) return;
 		this.sent = next;
-		send({ type: "relay", models, signIns });
+		send(relayFrame(status));
 	}
 
 	private async check(): Promise<RelayStatus> {
@@ -102,16 +102,35 @@ export class RelayWatch {
  */
 function keepUnsure(last: RelayStatus, result: RelayStatus): RelayStatus {
 	const unsure = Object.keys(result.unsure ?? {});
-	if (unsure.length === 0) return { models: result.models, signIns: result.signIns };
+	// Claude Code's check that couldn't tell keeps what the last one said.
+	const claudeCode = result.claudeCode ?? last.claudeCode;
+	const rest = { ...(claudeCode !== undefined && { claudeCode }) };
+	if (unsure.length === 0) return { models: result.models, signIns: result.signIns, ...(result.accounts !== undefined && { accounts: result.accounts }), ...rest };
 	const signIns = { ...result.signIns };
-	for (const provider of unsure) signIns[provider] = last.signIns[provider] ?? { state: "unknown" };
+	const accounts: Record<string, string> = { ...result.accounts };
+	for (const provider of unsure) {
+		signIns[provider] = last.signIns[provider] ?? { state: "unknown" };
+		const account = last.accounts?.[provider];
+		if (account !== undefined) accounts[provider] = account;
+	}
 	const kept = last.models.filter((model) => unsure.some((provider) => model.startsWith(`${provider}/`)));
-	return { models: [...result.models, ...kept], signIns };
+	return { models: [...result.models, ...kept], signIns, ...((result.accounts !== undefined || Object.keys(accounts).length > 0) && { accounts }), ...rest };
+}
+
+/** The frame that tells the Worker a new result: the hello's relay fields, under their hello names. */
+export function relayFrame(status: RelayStatus): RelayFrame {
+	return {
+		type: "relay",
+		models: status.models,
+		signIns: status.signIns,
+		...(status.accounts !== undefined && { relayAccounts: status.accounts }),
+		...(status.claudeCode !== undefined && { claudeCode: status.claudeCode }),
+	};
 }
 
 function key(status: RelayStatus): string {
-	const signIns = Object.keys(status.signIns).sort().map((provider) => [provider, status.signIns[provider]]);
-	return JSON.stringify([status.models, signIns]);
+	const sorted = <T>(record: Readonly<Record<string, T>> | undefined) => Object.keys(record ?? {}).sort().map((provider) => [provider, record?.[provider]]);
+	return JSON.stringify([status.models, sorted(status.signIns), sorted(status.accounts), status.claudeCode ?? null]);
 }
 
 /** The auth file's identity and last write: a change means a login, a logout, or a refresh. */

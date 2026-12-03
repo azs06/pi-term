@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { expect, it } from "vitest";
 import type { CallFrame, RunnerHello, ToRunner } from "../../src/runner/protocol.ts";
-import { RemoteExecutionEnv, RunnerLink } from "../../src/runner/remote-env.ts";
+import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink } from "../../src/runner/remote-env.ts";
 
 const HELLO: RunnerHello = { type: "hello", runnerId: "mac", hostname: "test-mac", platform: "darwin", home: "/Users/test", version: "test" };
 
@@ -48,6 +48,32 @@ it("keeps a reader bound to the connection that opened it", async () => {
 	await reader.close(BACKGROUND_CONTEXT);
 	expect(second.calls.map((call) => call.method)).toEqual([]);
 	expect(first.calls.map((call) => call.method)).toEqual(["openTextLineReader", "reader.readLine"]);
+});
+
+it("starts a command in the chosen machine's folder, not the one bash read before the machine was chosen or before a move", async () => {
+	const mac = fakeLink();
+	const work = fakeLink();
+	let machine: "mac" | "work" = "work";
+	let moved = false;
+	const env = new DeferredExecutionEnv(
+		"/Users/test",
+		async () => (machine === "work" ? new RemoteExecutionEnv("work", "/home/me", () => work.link) : new RemoteExecutionEnv("mac", "/Users/test", () => mac.link)),
+		() => moved,
+	);
+	// bash reads the folder as its call starts: the guess, from the machine the chat last used.
+	const guess = env.cwd;
+	await env.exec("make", { cwd: guess }, BACKGROUND_CONTEXT);
+	expect(work.calls[0]).toMatchObject({ method: "exec", cwd: "/home/me" });
+	expect((work.calls[0]!.args[1] as { cwd?: string }).cwd).toBe("/home/me");
+	// A folder the command names itself is its own.
+	await env.exec("make", { cwd: "/home/me/src" }, BACKGROUND_CONTEXT);
+	expect((work.calls[1]!.args[1] as { cwd?: string }).cwd).toBe("/home/me/src");
+	// The run moves: a folder read before the move is the other machine's.
+	const before = env.cwd;
+	machine = "mac";
+	moved = true;
+	await env.exec("ls", { cwd: before }, BACKGROUND_CONTEXT);
+	expect((mac.calls[0]!.args[1] as { cwd?: string }).cwd).toBe("/Users/test");
 });
 
 /** A link whose fake runner answers each call with `answer` (and may stream output first), with this hello. */

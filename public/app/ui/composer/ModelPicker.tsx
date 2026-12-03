@@ -1,5 +1,6 @@
 import { type ChangeEvent, type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { answerPath, pickerChoices, pickerSignature } from "../../state.js";
+import { answerPath, loginTitle, pickerChoices, pickerSignature, viaWords } from "../../state.js";
+import type { Runner } from "../../store/types.ts";
 import { app, patch } from "../../store/app.ts";
 import { send } from "../../store/connection.ts";
 import { useApp, useConnected, useConv, useShallow } from "../../store/hooks.ts";
@@ -9,8 +10,11 @@ type Choice = ReturnType<typeof pickerChoices>[number];
 type Path = ReturnType<typeof answerPath>;
 type Option = { value: string; text: string; title: string };
 
-/** Each option's words and tooltip: who answers it now (the Mac, or who stands in while it can't). */
-function options(choices: Choice[], current: string, path: Path): Option[] {
+/**
+ * Each option's words and tooltip: who answers it now (the Mac, or with several machines the one that relays it for
+ * this chat, the server's `relay`; or who stands in while none can).
+ */
+function options(choices: Choice[], current: string, path: Path, relay: Readonly<Record<string, string | null>> | undefined, runners: Runner[]): Option[] {
 	return choices.map((choice) => {
 		const standIns = choice.fallbacks?.length ? choice.fallbacks.join(", then ") : "another model";
 		if (choice.value === current && path.kind === "fallback") {
@@ -18,13 +22,14 @@ function options(choices: Choice[], current: string, path: Path): Option[] {
 			return {
 				value: choice.value,
 				text: `${choice.label} · ${path.state}`,
-				title: `${choice.value}: ${path.why}, so ${path.standIn ?? "a fallback"} answers ${path.until ?? "until it can run there"}${path.reason ? ` (the Mac said: ${path.reason})` : ""}`,
+				title: `${choice.value}: ${path.why}, so ${path.standIn ?? "a fallback"} answers ${path.until ?? "until it can run there"}${path.reason ? ` (${path.said === "Your machine" ? "your machine" : "the Mac"} said: ${path.reason})` : ""}`,
 			};
 		}
+		const by = choice.value === current && path.kind === "mac" ? path.machine : relay?.[choice.value];
 		return {
 			value: choice.value,
-			text: choice.viaMac ? `${choice.label} · via Mac` : choice.label,
-			title: choice.viaMac ? `${choice.value}: your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers` : choice.value,
+			text: choice.viaMac ? `${choice.label} · ${viaWords(by, runners)}` : choice.label,
+			title: choice.viaMac ? `${choice.value}: ${loginTitle(by, runners, standIns)}` : choice.value,
 		};
 	});
 }
@@ -78,7 +83,7 @@ export function useFitModel(ref: RefObject<HTMLSelectElement | null>): void {
  * merged or closed. A pick asks the server to answer on that model.
  */
 export function ModelPicker() {
-	const { agent, choices: offered, runners } = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners })));
+	const { agent, choices: offered, runners, machine } = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners, machine: c.machine })));
 	const connected = useConnected();
 	const reset = useApp((s) => s.session.pickerReset);
 	const settled = useSettledSession().status !== "";
@@ -91,9 +96,9 @@ export function ModelPicker() {
 	// while it can't (it changes as the Mac comes and goes).
 	const { list, path, signature } = useMemo(() => {
 		const choices = pickerChoices(offered, current);
-		const path = answerPath({ agent, choices: offered, runners });
-		return { list: options(choices, current, path), path, signature: pickerSignature(choices, current, path) };
-	}, [offered, current, agent, runners]);
+		const path = answerPath({ agent, choices: offered, runners, machine });
+		return { list: options(choices, current, path, machine?.relay, runners), path, signature: pickerSignature(choices, current, path, machine?.relay) };
+	}, [offered, current, agent, runners, machine]);
 
 	// Drawn again (a changed list, model or path, or a model the server refused): the select shows the chat's own model,
 	// and a pick not yet taken up is dropped. Set here, not as `value`, so a chat with no model yet shows none picked

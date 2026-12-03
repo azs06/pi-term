@@ -91,6 +91,19 @@ it("fails a Codex request cleanly when no runner relays it", async () => {
 	expect(settled.detail).toContain("Mac may be asleep");
 });
 
+it("never relays through a Mac the user restricted, though it is connected and lists the model", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("relay-restricted"));
+	const frames: ModelFrame[] = [];
+	await connectRelay(stub, (frame) => frames.push(frame));
+	const restricted = await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "mac", preset: "restricted" }) });
+	expect(restricted.status).toBe(200);
+	await post(stub, "/configure", { model: CODEX });
+	const { submissionId } = await post(stub, "/submit", { text: "hi" });
+	const settled = (await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json()) as any;
+	expect(settled).toMatchObject({ status: "unanswered", reason: "model_error" });
+	expect(frames).toEqual([]);
+});
+
 /** Deps with Claude and DeepSeek fakes as the ordered fallbacks; returns their handles. */
 function withFallbacks() {
 	const claude = fauxProvider({ provider: "anthropic", models: [{ id: "claude-sonnet-5-5" }] });
@@ -129,7 +142,7 @@ it("answers with Claude while no runner relays the chosen model", async () => {
 	expect(reply?.provider).toBe("anthropic");
 	expect(JSON.stringify(reply?.content)).toContain("Claude, while the Mac sleeps");
 	// The answer says it stood in, for which model, and why: kept in the transcript the app reads.
-	const stamp = { requested: "openai-codex/gpt-6-sol", reasons: [expect.stringContaining("no connected runner relays it")] };
+	const stamp = { requested: "openai-codex/gpt-6-sol", reasons: [expect.stringContaining("no connected runner relays it")], why: [{ model: "openai-codex/gpt-6-sol", code: "no-relay" }] };
 	expect((reply as { fallback?: unknown }).fallback).toEqual(stamp);
 });
 

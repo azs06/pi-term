@@ -2,9 +2,9 @@
  * Types for what state.js gives the app. state.js is plain JavaScript with JSDoc (the `pt` CLI shares it), so its
  * typedefs come through allowJs; the transcript's display items it builds as untyped objects are written out here.
  */
-import type { Entry, Mark, Runner, State as StateDoc, Summary } from "../state.js";
+import type { ChatMachine, Entry, Mark, Runner, State as StateDoc, Summary } from "../state.js";
 
-export type { Entry, Mark, Runner, Summary };
+export type { ChatMachine, Entry, Mark, Runner, Summary };
 
 /** An approval waiting for the user (src/approvals/), as the `approvals` frame lists it. */
 export type Approval = { id: string; kind?: string; parkedAt?: number; expiresAt?: number; [field: string]: unknown };

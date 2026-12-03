@@ -6,7 +6,7 @@
  * handlers installContentHandlers sets up, wherever the HTML is (a reply, a file, a project's or an agent's notes).
  */
 import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObject, type TokensList } from "marked";
-import { linkTo, setupChip } from "../state.js";
+import { linkTo, machineLabel, setupChip } from "../state.js";
 import { app } from "../store/app.ts";
 import { authHeaders, refreshPublished } from "../store/queries.ts";
 import { CHECK_ICON, COPY_ICON, EXTERNAL_ICON, GLOBE_ICON, LOCK_ICON } from "../ui/common/icons.ts";
@@ -518,6 +518,18 @@ function isBareUrlLink(link: Element, rawHref: string, href: string): boolean {
 }
 
 /**
+ * A picture the server tagged with the machine that has it (`/file?runner=<id>&path=<path>`): that machine and the path
+ * on it. Undefined for anything else, a `/file?path=` with no machine included.
+ */
+export function machineMedia(src: string): { runner: string; path: string } | undefined {
+	if (!src.startsWith("/file?")) return undefined;
+	const params = new URLSearchParams(src.slice("/file?".length));
+	const runner = params.get("runner");
+	const path = params.get("path");
+	return runner && path ? { runner, path } : undefined;
+}
+
+/**
  * After sanitizing, with DOM calls, so nothing here comes from the model's HTML (which keeps no classes or data
  * attributes): images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
  * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
@@ -550,6 +562,15 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 	if (!controls) return template.innerHTML;
 	for (const img of images) {
 		const src = img.getAttribute("src") ?? "";
+		// Tagged with the machine that has it (a screenshot with several machines: src/agent-do.ts, `/file?runner=`): it
+		// is read from that machine only, and says which one when it can't load.
+		const tagged = machineMedia(src);
+		if (tagged !== undefined) {
+			img.setAttribute("loading", "lazy");
+			(img as HTMLElement).dataset.machinePath = tagged.path;
+			(img as HTMLElement).dataset.machine = tagged.runner;
+			continue;
+		}
 		const local = src.startsWith("~/") || src.startsWith("file://") || (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/file?") && !src.startsWith("/files/"));
 		if (!local) continue;
 		let path = src;
@@ -571,6 +592,7 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 		if (player instanceof HTMLVideoElement) player.playsInline = true;
 		if (img.alt) player.title = img.alt;
 		if (img.dataset.machinePath) player.dataset.machinePath = img.dataset.machinePath;
+		if (img.dataset.machine) player.dataset.machine = img.dataset.machine;
 		img.replaceWith(player);
 	}
 	for (const link of links) {
@@ -714,7 +736,9 @@ export function installContentHandlers(): void {
 			const note = document.createElement("span");
 			note.className = "image-missing";
 			const what = media instanceof HTMLVideoElement ? "Video" : media instanceof HTMLAudioElement ? "Audio" : "Image";
-			note.textContent = `${what} not available: ${media.dataset.machinePath} (the machine may be asleep)`;
+			const machine = media.dataset.machine;
+			const who = machine === undefined ? "the machine" : machine === "cloud" ? "the cloud machine" : machineLabel(app.getState().conv.runners, machine);
+			note.textContent = `${what} not available: ${media.dataset.machinePath} (${who} may be asleep)`;
 			media.replaceWith(note);
 		},
 		true,

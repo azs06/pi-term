@@ -12,6 +12,8 @@ import { BarAgentNext } from "./agents/AgentNext.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { PublishedChip } from "./changes/PublishedChip.tsx";
 import { ChangesChip } from "./changes/ChangesChip.tsx";
+import { MachineChip } from "./machines/MachineChip.tsx";
+import { MachineSheet } from "./machines/MachineSheet.tsx";
 import { ConfirmDialog } from "./common/ConfirmDialog.tsx";
 import { Guard } from "./common/Guard.tsx";
 import { MenuHost } from "./common/Menu.tsx";
@@ -160,7 +162,7 @@ export function App() {
 					<div className="bar-end">
 						{/* The project the chat works in, while one is open: a tap shows its row in the sidebar. */}
 						<ProjectChip />
-						{/* Only while this page is off the line: the machines themselves are under Devices in the sidebar. */}
+						{/* Only while this page is off the line: the machines themselves are under Machines in the sidebar. */}
 						<ConnectionChip />
 						<PageActionsSlot />
 						{/* On a project's page on a phone: its ⋯ menu, in the bar as the ChatGPT and Claude apps put it. */}
@@ -222,9 +224,13 @@ export function App() {
 			<Guard name="the approvals">
 				<Approvals />
 			</Guard>
-			{/* A coding session's changes, +added −removed: the Changes panel beside the chat, or its page on a phone. And
+			{/* The chat's machine (several machines only). A coding session's changes, +added −removed: the Changes panel beside the chat, or its page on a phone. And
 			    what the chat put online (apps, shared files, a branch preview): a tap lists them. */}
 			<div className="changes-chip-row">
+				{/* The machine the chat's tools use, with several machines of the user's: a tap moves it (MachineSheet). */}
+				<Guard name="the machine" quiet>
+					<MachineChip />
+				</Guard>
 				<Guard name="the changes" quiet>
 					<ChangesChip />
 				</Guard>
@@ -249,6 +255,9 @@ export function App() {
 			<Viewer />
 			<ProjectTrashDialog />
 			<ProjectSheet />
+			<Guard name="a dialog">
+				<MachineSheet />
+			</Guard>
 			{/* Asks before what can't be taken back (common/confirm.ts), over any page or dialog. */}
 			<Guard name="a dialog">
 				<ConfirmDialog />
