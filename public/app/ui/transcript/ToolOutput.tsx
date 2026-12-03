@@ -6,14 +6,17 @@
  * notes, never the tags (live.ts shownParts, notesToggle).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { notesToggle, outputParts, shownParts } from "./live.ts";
+import { notesToggle, outputParts, ranOnLabel, shownParts, withoutRanOn } from "./live.ts";
 
 /** pi-term's notes are written to the agent ("tell the user…"): each says so, quietly, so it reads as meant to be there. */
 const NOTE_LABEL = "Note to the agent";
 const NOTES_LABEL = "Notes to the agent";
 
 export function ToolOutput({ output, status, failed = false }: { output: string; status: string | undefined; failed?: boolean }) {
-	const parts = outputParts(output);
+	const all = outputParts(output);
+	// The machine it ran on is a label under the box, not one of the notes (with several machines, by name).
+	const ranOn = ranOnLabel(all);
+	const parts = all === undefined ? undefined : withoutRanOn(all);
 	const [notes, setNotes] = useState(false);
 	// A long output scrolls in its box and fades at the cut while there is more below it.
 	const pre = useRef<HTMLPreElement>(null);
@@ -58,6 +61,7 @@ export function ToolOutput({ output, status, failed = false }: { output: string;
 					{toggle}
 				</button>
 			)}
+			{ranOn && status === "done" && <small className="tool-ran-on">{ranOn}</small>}
 		</>
 	);
 }

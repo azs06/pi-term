@@ -13,7 +13,7 @@ type GitRun = { readonly run: number; readonly secret: string };
 
 type Kv = { get<T>(key: string): T | undefined; put(key: string, value: unknown): void };
 
-/** One key per conversation and machine; the purge drops both (src/agent-do.ts `keysFor`). */
+/** One key per conversation and machine; the purge drops every machine's (src/agent-do.ts `keysFor`). */
 export const gitRunKey = (conversationId: number, runnerId: string) => `git-run:${conversationId}:${runnerId}`;
 
 /** The key for this run's commands on `runnerId`, minted if the run has none yet; none between runs. */

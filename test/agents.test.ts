@@ -710,12 +710,12 @@ describe("review fixes", () => {
 		const stub = agent("agents-machine");
 		const made = (await call(stub, "/agents", "POST", { ...scout, extensions: ["coding-tools"] })).body;
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body;
-		const chosen = await inside(stub, async (instance) => {
+		const chosen = await inside(stub, async (instance, state) => {
 			// The Mac is online, and the main chat's work is on the cloud machine.
 			instance.cloud = {};
 			instance.link = (id: string) => (id === DEFAULT_RUNNER ? { alive: true, check: async () => true } : undefined);
-			// The main chat's task only: each chat now keeps its own (a thread follows it no more).
-			instance.cloudTask = (id = 1) => (id === 1 ? { since: Date.now(), usedAt: Date.now() } : undefined);
+			// The main chat's preference only: each chat keeps its own (a thread follows it no more).
+			state.storage.kv.put("machine-pref", { kind: "fallback", machine: "cloud", from: "mac", since: Date.now(), usedAt: Date.now() });
 			instance.startCloud = async () => ({ up: true });
 			instance.projectMachineUp = async () => {};
 			return {

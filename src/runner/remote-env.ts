@@ -1,18 +1,26 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import {
+	type BinaryReader,
+	type DirReader,
 	err,
 	type ExecutionEnv,
 	ExecutionError,
 	type ExecutionErrorCode,
+	type FileChange,
 	FileError,
 	type FileErrorCode,
 	type FileInfo,
+	type FileWatcher,
+	LineScanner,
+	type LineScan,
 	ok,
 	type Result,
 	type ShellExecOptions,
 	type ShellExecResult,
+	type ShellOutputInfo,
 	type TextLine,
 	type TextLineReader,
+	type WatchTarget,
 } from "@earendil-works/pi-durable/env";
 import { join, resolve } from "./posix-path.ts";
 import {
@@ -42,9 +50,12 @@ export type Settled =
 	| { readonly ok: false; readonly error: WireError }
 	| { readonly thrown: string };
 
+/** Streamed output as a runner sends it; an older runner names no stream (`stdout`) and leaves nothing out. */
+type OutputListener = (text: string, info: ShellOutputInfo) => void;
+
 type Pending = {
 	readonly resolve: (settled: Settled) => void;
-	readonly onOutput?: (text: string) => void;
+	readonly onOutput?: OutputListener;
 	readonly onEvent?: (event: Record<string, unknown>) => void;
 };
 
@@ -127,7 +138,7 @@ export class RunnerLink {
 		return this.checking;
 	}
 
-	call(method: CallMethod, cwd: string, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
+	call(method: CallMethod, cwd: string, args: unknown[], context: Context, onOutput?: OutputListener): Promise<Settled> {
 		return this.request((id) => ({ type: "call", id, method, cwd, args: encode(args) as unknown[] }), context.abortSignal, { onOutput });
 	}
 
@@ -198,7 +209,7 @@ export class RunnerLink {
 		const pending = this.pending.get(frame.id);
 		if (pending === undefined) return;
 		if (frame.type === "output") {
-			pending.onOutput?.(frame.text);
+			pending.onOutput?.(frame.text, { stream: frame.stream === "stderr" ? "stderr" : "stdout", ...(frame.skipped === undefined ? {} : { skipped: frame.skipped }) });
 			return;
 		}
 		if (frame.type === "model-event") {
@@ -301,15 +312,17 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		const standard =
 			this.runnerId === CLOUD_RUNNER
 				? "The cloud machine is offline: it did not start, or stopped and could not be restarted."
-				: `The runner "${this.runnerId}" is offline (the Mac may be asleep or disconnected).`;
+				: `The runner "${this.runnerId}" is offline (${this.runnerId === "mac" ? "the Mac" : "the machine"} may be asleep or disconnected).`;
 		return Promise.resolve({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: this.offlineText?.(standard) ?? standard } });
 	}
 
-	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: (text: string) => void): Promise<Settled> {
+	/** `refuse` answers for the runner the call would go to, once it is known (after a reconnect too), instead of sending it. */
+	private call(method: CallMethod, args: unknown[], context: Context, onOutput?: OutputListener, refuse?: (hello: RunnerHello | undefined) => Settled | undefined): Promise<Settled> {
 		const run = async () => {
 			if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
 			const link = this.liveLink();
-			return link === undefined ? this.offline() : link.call(method, this.cwd, args, context, onOutput);
+			if (link === undefined) return this.offline();
+			return refuse?.(link.hello) ?? link.call(method, this.cwd, args, context, onOutput);
 		};
 		return this.gate === undefined ? run() : this.gate(run);
 	}
@@ -391,42 +404,148 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	/**
 	 * A reader handle names a reader kept by one runner connection, and a new connection numbers its readers afresh. So
 	 * the reader stays bound to the link that opened it: once that link is gone, its reads fail instead of reaching
-	 * whatever reader has the same number on the next connection.
+	 * whatever reader has the same number on the next connection. `build` makes the reader from the handle and a way
+	 * to call its methods; `origin` is the link the reader is opened through, already found live.
 	 */
-	async openTextLineReader(path: string, context: Context): Promise<Result<TextLineReader, FileError>> {
-		if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
-		const origin = this.liveLink();
-		if (origin === undefined) return toFileResult(await this.offline());
-		const settled = await origin.call("openTextLineReader", this.cwd, [path], context);
-		const viaOrigin = (method: CallMethod, args: unknown[], callContext: Context): Promise<Settled> => {
-			if (origin.alive && this.link() === origin) return origin.call(method, this.cwd, args, callContext);
-			if (this.liveLink() === undefined) return this.offline();
-			return Promise.resolve({
-				ok: false,
-				error: { kind: "file", code: "unknown", message: `The runner reconnected since ${path} was opened; open it again.`, path },
-			});
-		};
+	private async openReader<T>(
+		origin: RunnerLink,
+		method: "openTextLineReader" | "openBinaryReader" | "openDirReader",
+		args: unknown[],
+		context: Context,
+		build: (call: (method: CallMethod, args: unknown[], context: Context) => Promise<Settled>) => T,
+	): Promise<Result<T, FileError>> {
+		const path = args[0] as string;
+		// The open goes through the gate, as any call does (it records where the call went); the reader's own calls follow it.
+		const open = () => origin.call(method, this.cwd, args, context);
+		const settled = await (this.gate === undefined ? open() : this.gate(open));
 		return toFileResult(settled, (value) => {
 			const handle = value as ReaderHandle;
-			const reader: TextLineReader = {
-				readLine: async (readContext) =>
-					toFileResult<TextLine | undefined>(await viaOrigin("reader.readLine", [handle], readContext)),
-				close: async (closeContext) => {
-					await viaOrigin("reader.close", [handle], closeContext);
-				},
-			};
-			return reader;
+			return build((readerMethod, readerArgs, callContext) => {
+				if (origin.alive && this.link() === origin) return origin.call(readerMethod, this.cwd, [handle, ...readerArgs], callContext);
+				if (this.liveLink() === undefined) return this.offline();
+				return Promise.resolve({
+					ok: false,
+					error: { kind: "file", code: "unknown", message: `The runner reconnected since ${path} was opened; open it again.`, path },
+				});
+			});
 		});
 	}
 
-	async exec(command: string, options: ShellExecOptions | undefined, context: Context): Promise<Result<ShellExecResult, ExecutionError>> {
+	/** The live link, after one reconnect if it was gone. */
+	private async origin(context: Context): Promise<RunnerLink | undefined> {
+		if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
+		return this.liveLink();
+	}
+
+	async openTextLineReader(path: string, context: Context): Promise<Result<TextLineReader, FileError>> {
+		const origin = await this.origin(context);
+		if (origin === undefined) return toFileResult(await this.offline());
+		return this.openReader(origin, "openTextLineReader", [path], context, (call): TextLineReader => ({
+			readLine: async (readContext) => toFileResult<TextLine | undefined>(await call("reader.readLine", [], readContext)),
+			close: async (closeContext) => {
+				await call("reader.close", [], closeContext);
+			},
+		}));
+	}
+
+	/**
+	 * Positional reads of one file, kept open on the runner (the `read` tool reads a file's header, one scan, and the
+	 * lines it shows this way). A runner too old to keep one (no `readers` in its hello) has the file read whole, in one
+	 * call, as `read` did before it used readers: the reader then holds those bytes, and its `info` stays what it was.
+	 */
+	async openBinaryReader(path: string, options: { noFollow?: boolean } | undefined, context: Context): Promise<Result<BinaryReader, FileError>> {
+		const origin = await this.origin(context);
+		if (origin === undefined) return toFileResult(await this.offline());
+		if (origin.hello?.readers !== true) return this.wholeFileReader(path, options, context);
+		return this.openReader(origin, "openBinaryReader", [path, options], context, (call): BinaryReader => ({
+			info: async (callContext) => toFileResult<FileInfo>(await call("reader.info", [], callContext)),
+			read: async (offset, length, callContext) => toFileResult<Uint8Array>(await call("reader.read", [offset, length], callContext)),
+			scanLines: async (scan, callContext) => toFileResult<LineScan>(await call("reader.scanLines", [scan], callContext)),
+			close: async (callContext) => {
+				await call("reader.close", [], callContext);
+			},
+		}));
+	}
+
+	/** `openBinaryReader` for an older runner: the file's info and bytes, read once, served from here. */
+	private async wholeFileReader(path: string, options: { noFollow?: boolean } | undefined, context: Context): Promise<Result<BinaryReader, FileError>> {
+		const info = await this.fileInfo(path, context);
+		if (!info.ok) return info;
+		if (info.value.kind === "directory") return err(new FileError("is_directory", "EISDIR: illegal operation on a directory, read", info.value.path));
+		// `fileInfo` names a link itself; only a link refused here is told apart, any other is read through.
+		if (info.value.kind === "symlink" && options?.noFollow === true) return err(new FileError("invalid", "Refusing to follow a symbolic link", info.value.path));
+		const bytes = await this.readBinaryFile(path, context);
+		if (!bytes.ok) return bytes;
+		const data = bytes.value;
+		const snapshot: FileInfo = { ...info.value, kind: "file", size: data.byteLength };
+		return ok({
+			info: async () => ok({ ...snapshot }),
+			read: async (offset, length) => ok(data.slice(Math.min(offset, data.byteLength), Math.min(offset + length, data.byteLength))),
+			scanLines: async (scan) => {
+				try {
+					const scanner = new LineScanner(scan.startLine, scan.endLine);
+					scanner.push(data);
+					return ok(scanner.finish());
+				} catch (error) {
+					return err(new FileError("invalid", error instanceof Error ? error.message : String(error), snapshot.path));
+				}
+			},
+			close: async () => {},
+		});
+	}
+
+	/** A directory's entries in pages, read on the runner; an older runner's are listed in one call and paged here. */
+	async openDirReader(path: string, context: Context): Promise<Result<DirReader, FileError>> {
+		const origin = await this.origin(context);
+		if (origin === undefined) return toFileResult(await this.offline());
+		if (origin.hello?.readers !== true) {
+			const listed = await this.listDir(path, context);
+			if (!listed.ok) return listed;
+			let rest = listed.value;
+			return ok({
+				next: async (maxEntries) => {
+					const entries = rest.slice(0, Math.max(0, maxEntries));
+					rest = rest.slice(entries.length);
+					return ok({ entries, done: rest.length === 0 });
+				},
+				close: async () => {},
+			});
+		}
+		return this.openReader(origin, "openDirReader", [path], context, (call): DirReader => ({
+			next: async (maxEntries, callContext) => toFileResult<{ entries: FileInfo[]; done: boolean }>(await call("reader.next", [maxEntries], callContext)),
+			close: async (callContext) => {
+				await call("reader.close", [], callContext);
+			},
+		}));
+	}
+
+	/**
+	 * Not served: a runner answers calls and has no way to send changes later. Nothing in a run watches files (the
+	 * harness's hosts do, for resources they load themselves), so this only says so, to whoever asks.
+	 */
+	async watch(_targets: readonly WatchTarget[], _onChange: (change: FileChange) => void, _context: Context): Promise<Result<FileWatcher, FileError>> {
+		return err(new FileError("not_supported", `Watching files is not available on the runner "${this.runnerId}".`));
+	}
+
+	/**
+	 * A command given as an argv array runs without the shell parsing it (the runner quotes each word for its confined
+	 * shell: runner/server.ts `shellCommandOf`). A runner too old for that (no `readers` in its hello) would hand the
+	 * list to a shell as one mangled string, so it is refused here: for the runner that answers, which after a
+	 * reconnect is not the one that was there before.
+	 */
+	async exec(command: string | readonly string[], options: ShellExecOptions | undefined, context: Context): Promise<Result<ShellExecResult, ExecutionError>> {
+		const tooOld = (hello: RunnerHello | undefined): Settled | undefined =>
+			typeof command === "string" || hello?.readers === true
+				? undefined
+				: { ok: false, error: { kind: "exec", code: "spawn_error", message: `The runner "${this.runnerId}" is too old to run a command without a shell; update it and try again.` } };
 		const { onOutput, ...rest } = options ?? {};
 		const extra = await this.execEnv?.();
 		const settled = await this.call(
 			"exec",
 			[command, { ...rest, ...(extra !== undefined && { env: { ...rest.env, ...extra } }), streamOutput: onOutput !== undefined }],
 			context,
-			onOutput && ((text) => onOutput(text, context)),
+			onOutput && ((text, info) => onOutput(text, context, info)),
+			tooOld,
 		);
 		return toExecResult(settled);
 	}
@@ -446,6 +565,12 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	private resolved: ExecutionEnv | undefined;
 	/** The starting folder before the machine is known: a guess unless the conversation set one. */
 	private readonly guess: string;
+	/**
+	 * The folders this env said it was in before its machine was known, or before the run moved machines. bash reads
+	 * `cwd` when its call starts, before the machine is chosen: a folder from this list is another machine's (or a guess),
+	 * so its command starts in the chosen machine's folder instead (`exec`).
+	 */
+	private readonly earlier = new Set<string>();
 
 	/**
 	 * `cwd` is used until the machine is chosen. The chosen machine's env then decides the starting folder, unless
@@ -459,6 +584,7 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 		private readonly moved?: (resolved: ExecutionEnv) => boolean | Promise<boolean>,
 	) {
 		this.guess = cwd;
+		this.earlier.add(cwd);
 	}
 
 	private async env(context: Context): Promise<ExecutionEnv> {
@@ -466,6 +592,7 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 		// Calls side by side may all find it moved: the first resolves again, the rest use that.
 		if (resolved !== undefined && (await this.moved?.(resolved)) === true && this.resolved === resolved) {
 			this.resolved = undefined;
+			this.earlier.add(this.cwd);
 			this.target = this.resolve(context.abortSignal).then((env) => {
 				this.cwd = env.cwd;
 				return (this.resolved = env);
@@ -497,6 +624,15 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	async openTextLineReader(path: string, context: Context) {
 		return (await this.env(context)).openTextLineReader(path, context);
 	}
+	async openBinaryReader(path: string, options: { noFollow?: boolean } | undefined, context: Context) {
+		return (await this.env(context)).openBinaryReader(path, options, context);
+	}
+	async openDirReader(path: string, context: Context) {
+		return (await this.env(context)).openDirReader(path, context);
+	}
+	async watch(targets: readonly WatchTarget[], onChange: (change: FileChange) => void, context: Context) {
+		return (await this.env(context)).watch(targets, onChange, context);
+	}
 	async writeFile(path: string, content: string | Uint8Array, context: Context) {
 		return (await this.env(context)).writeFile(path, content, context);
 	}
@@ -514,6 +650,11 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	}
 	async fileInfo(path: string, context: Context) {
 		return (await this.env(context)).fileInfo(path, context);
+	}
+	/** The machine chosen for this env (choosing it now if it isn't yet). */
+	async machine(context: Context): Promise<string | undefined> {
+		const env = await this.env(context);
+		return env instanceof RemoteExecutionEnv ? env.runnerId : undefined;
 	}
 	/** Upload a file from the chosen machine (see `RemoteExecutionEnv.uploadFile`); also names that machine. */
 	async uploadFile(path: string, url: string, partSize: number, context: Context) {
@@ -541,8 +682,12 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	async createTempFile(options: { prefix?: string; suffix?: string } | undefined, context: Context) {
 		return (await this.env(context)).createTempFile(options, context);
 	}
-	async exec(command: string, options: ShellExecOptions | undefined, context: Context) {
-		return (await this.env(context)).exec(command, options, context);
+	async exec(command: string | readonly string[], options: ShellExecOptions | undefined, context: Context) {
+		const env = await this.env(context);
+		// A folder read before the machine was chosen (or before a move) is a guess, or another machine's: the command
+		// starts in this machine's folder. One the conversation set stays (it is then this env's folder too).
+		const stale = options?.cwd !== undefined && options.cwd !== env.cwd && this.cwd === env.cwd && this.earlier.has(options.cwd);
+		return env.exec(command, stale ? { ...options, cwd: env.cwd } : options, context);
 	}
 	async cleanup(_context: Context): Promise<void> {}
 }

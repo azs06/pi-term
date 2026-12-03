@@ -1,0 +1,29 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: pi-term-sandbox
+Source: https://github.com/azs06/pi-term
+
+Files: *
+Copyright: pi-term contributors
+License: ISC
+
+Files: usr/share/pi-term-sandbox/apparmor/pi-term-sandbox-bwrap
+Copyright: Canonical Ltd. and the AppArmor contributors
+Comment: AppArmor's bwrap-userns-restrict profile, as shipped by Ubuntu 24.04's apparmor-profiles.
+License: GPL-2
+ On Debian systems, the full text of the GNU General Public License version 2
+ can be found in /usr/share/common-licenses/GPL-2.
+
+Files: usr/share/pi-term-sandbox/apparmor/pi-term-sandbox-pasta
+Copyright: pi-term contributors
+Comment: Modelled on AppArmor's bwrap-userns-restrict.
+License: GPL-2
+ On Debian systems, the full text of the GNU General Public License version 2
+ can be found in /usr/share/common-licenses/GPL-2.
+
+License: ISC
+ Permission to use, copy, modify, and/or distribute this software for any
+ purpose with or without fee is hereby granted, provided that the above
+ copyright notice and this permission notice appear in all copies.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ WITH REGARD TO THIS SOFTWARE.

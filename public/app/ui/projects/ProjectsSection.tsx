@@ -163,7 +163,7 @@ export function ProjectsSection() {
 			return next;
 		});
 
-	const { machine, repos = [], github = [] } = git ?? {};
+	const { machine, name: machineName, repos = [], github = [] } = git ?? {};
 	const added = projects?.available === true;
 	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
 	const canAdd = added && (projects.github || projects.folders);
@@ -204,7 +204,7 @@ export function ProjectsSection() {
 								row.project ? (
 									<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} rail={rail} />
 								) : row.repo ? (
-									<RepoRow key={row.key} repo={row.repo} machine={machine} open={open.has(row.key)} onToggle={toggled} rail={rail} />
+									<RepoRow key={row.key} repo={row.repo} machine={machine} machineName={machineName} open={open.has(row.key)} onToggle={toggled} rail={rail} />
 								) : row.ghProject ? (
 									<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} rail={rail} />
 								) : null,
@@ -275,12 +275,12 @@ function ProjectRow({
 }
 
 /** A clone on a machine: its row, opening on its branch, its changed files and the agent's PRs. */
-function RepoRow({ repo, machine, open, onToggle, rail }: { repo: Repo; machine?: string; open: boolean; onToggle: (key: string, open: boolean) => void; rail: boolean }) {
+function RepoRow({ repo, machine, machineName, open, onToggle, rail }: { repo: Repo; machine?: string; machineName?: string; open: boolean; onToggle: (key: string, open: boolean) => void; rail: boolean }) {
 	// Its changed files' tree is made the first time the row opens, and kept while it stays listed.
 	const [seen, setSeen] = useState(open);
 	if (open && !seen) setSeen(true);
 	return (
-		<ProjectRow rowKey={repo.path} icon={REPO_ICON} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : "Mac"} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle} rail={rail} prs={repo.prs ?? []}>
+		<ProjectRow rowKey={repo.path} icon={REPO_ICON} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : (machineName ?? "Mac")} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle} rail={rail} prs={repo.prs ?? []}>
 			<RepoDetails repo={repo} tree={seen} />
 		</ProjectRow>
 	);

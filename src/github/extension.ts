@@ -84,7 +84,7 @@ export function framed(source: string, body: string): string {
 }
 
 function error(text: string) {
-	return { content: [{ type: "text" as const, text }], isError: true };
+	return { output: [{ type: "text" as const, text }], isError: true };
 }
 
 async function message(response: Response): Promise<string> {
@@ -142,14 +142,14 @@ export function githubExtension(
 			if (created.ok) {
 				const pr = (await created.json()) as { html_url: string; number: number; title?: string };
 				options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head }, api.conversationId);
-				return { content: [{ type: "text", text: `Opened pull request #${pr.number}: ${pr.html_url}` }], details: { url: pr.html_url, number: pr.number } };
+				return { output: [{ type: "text", text: `Opened pull request #${pr.number}: ${pr.html_url}` }], details: { url: pr.html_url, number: pr.number } };
 			}
 			const why = await message(created);
 			if (created.status === 422 && /already exists/i.test(why)) {
 				const open = await app.api(`/repos/${args.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${args.head}`)}`, { signal: context.abortSignal });
 				const [pr] = open.ok ? ((await open.json()) as { html_url: string; number: number; title?: string }[]) : [];
 				if (pr !== undefined) options.onOpened?.({ repo: args.repo, number: pr.number, title: pr.title ?? args.title, url: pr.html_url, head: args.head }, api.conversationId);
-				if (pr !== undefined) return { content: [{ type: "text", text: `A pull request is already open for ${args.head}: #${pr.number} ${pr.html_url}. Pushing to the branch updates it.` }], details: { url: pr.html_url, number: pr.number } };
+				if (pr !== undefined) return { output: [{ type: "text", text: `A pull request is already open for ${args.head}: #${pr.number} ${pr.html_url}. Pushing to the branch updates it.` }], details: { url: pr.html_url, number: pr.number } };
 			}
 			return error(`GitHub refused the pull request: ${why}`);
 		},
@@ -169,7 +169,7 @@ export function githubExtension(
 			const posted = await app.api(`/repos/${args.repo}/issues/${args.number}/comments`, { method: "POST", body: { body: args.body }, signal: context.abortSignal });
 			if (posted.ok) {
 				const { html_url: url } = (await posted.json()) as { html_url: string };
-				return { content: [{ type: "text", text: `Posted: ${url}` }], details: { url } };
+				return { output: [{ type: "text", text: `Posted: ${url}` }], details: { url } };
 			}
 			const why = await message(posted);
 			if (posted.status === 403) {
@@ -214,7 +214,7 @@ export function githubExtension(
 					: total > next
 						? `\n\n[${total - next} more characters: call github_api with offset ${next}]`
 						: offset > 0 && part === "" ? `\n\n[The answer has only ${total} characters.]` : "";
-			return { content: [{ type: "text", text: `${framed(args.path, part)}${more}` }], details: { chars: total ?? null } };
+			return { output: [{ type: "text", text: `${framed(args.path, part)}${more}` }], details: { chars: total ?? null } };
 		},
 	});
 

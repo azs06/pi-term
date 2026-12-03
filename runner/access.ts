@@ -1,15 +1,46 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+	accessSync,
+	chmodSync,
+	closeSync,
+	constants,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	readlinkSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
+import { detectPlatform, type HostPlatform, hostFacts, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
+import {
+	type BundledTool,
+	bundledTool,
+	type FolderOwners,
+	folderProblem,
+	ownersFor,
+	realOf,
+	sandboxToolsManifest,
+	type ToolName,
+	type ToolsChoice,
+	toolsChoice,
+} from "./sandbox-tools.ts";
+import { vsockFilter } from "./seccomp.ts";
 
 /** This checkout (or the image's copy): the file helper runs from it, so its sandbox may read it. */
 const RUNNER_ROOT = resolve(import.meta.dirname, "..");
 
 /**
  * Which folders the agent may touch on this machine, from a config file the cloud cannot change. Everything not
- * granted is denied: file methods are checked here, and shell commands run under a macOS sandbox built from the same
- * policy. The file is re-read when it changes, so an edit applies to the next tool call.
+ * granted is denied: file methods are checked here, and shell commands run under a sandbox built from the same policy
+ * (Seatbelt on macOS, bubblewrap on Linux). The file is re-read when it changes, so an edit applies to the next tool call.
  *
  *   {
  *     "folders": [
@@ -29,7 +60,7 @@ const RUNNER_ROOT = resolve(import.meta.dirname, "..");
  * folder through `shellEnv` instead.
  *
  * In a cloud container, `"shell": "container"` runs commands without the macOS sandbox (the container is the sandbox),
- * as `"shellUser"` so they cannot read the runner's credentials. It has no effect on macOS.
+ * as `"shellUser"` so they cannot read the runner's credentials. It has no effect on macOS, and is refused on WSL.
  */
 
 export type FolderAccess = "read" | "read-write";
@@ -61,9 +92,14 @@ export type AccessPolicy = {
 	readonly shellEnv: Readonly<Record<string, string>>;
 	/** Read-write scratch every process shares (the temp dirs), canonical. */
 	readonly scratch: readonly string[];
-	/** How commands are confined: the macOS sandbox, or (on Linux, in a container) nothing beyond a separate user. */
+	/** How commands are confined: the sandbox (Seatbelt, or bubblewrap on Linux), or (in a container) nothing beyond a separate user. */
 	readonly shell: "sandbox" | "container";
 	readonly shellUser?: string;
+	/**
+	 * On WSL: its version, and the Windows drives. A drive is denied unless a grant names it or a folder on it (a grant
+	 * of / or /mnt does not reach into it), and commands' PATH keeps none of their folders.
+	 */
+	readonly wsl?: Pick<WslInfo, "version" | "drives" | "automountRoot">;
 	readonly summary: AccessSummary;
 };
 
@@ -71,15 +107,77 @@ const home = homedir();
 
 const KEYCHAINS = "~/Library/Keychains";
 
+/** Credential stores only Linux desktops have. */
+const LINUX_DENY = ["~/.local/share/keyrings", "~/.password-store", "~/.config/.wrangler", "~/.Xauthority"];
+
+/**
+ * Sockets that reach programs outside a Linux sandbox: the user's runtime folder (session bus, systemd, the gpg, ssh
+ * and keyring agents), the system bus, container daemons, and the X11 and ICE sockets in /tmp. Connecting works on a
+ * read-only mount, so a grant of `/` or `/tmp` would otherwise hand them over. Root's daemons create them; the runner
+ * never does.
+ */
+export function linuxRuntimeDeny(uid = process.getuid?.(), runtimeDir = process.env.XDG_RUNTIME_DIR): string[] {
+	const user = uid === undefined ? [] : [`/run/user/${uid}`];
+	if (runtimeDir?.startsWith("/") && !user.includes(runtimeDir)) user.push(runtimeDir);
+	return [
+		...user,
+		"/run/dbus",
+		"/var/run/dbus",
+		"/run/docker.sock",
+		"/var/run/docker.sock",
+		"/run/containerd",
+		"/run/podman",
+		"/run/systemd/private",
+		"/tmp/.X11-unix",
+		"/tmp/.ICE-unix",
+	];
+}
+
+/**
+ * WSL's ways out of a Linux sandbox, denied even under a grant of `/`: /init, which runs Windows programs (WSL's binfmt
+ * entry hands them to it); the interop servers' sockets in /run/WSL, through which it starts them; /run/wsl, where
+ * virtiofs mode mounts every Windows drive together; the folder WSL shares between distros (`wsl`, where Docker Desktop
+ * keeps its sockets); and WSLg's (`wslg`: display, audio, and its runtime folder). WSL mounts those two under the
+ * automount root it booted with (`<root>/wsl`, so /wsl with a root of /), so they are denied under each of `roots`
+ * (`automountRoots`); /mnt/wsl and /mnt/wslg stay denied too, where its own init mounts the first and tools look for them.
+ */
+export function wslDeny(roots: readonly string[]): string[] {
+	return [...new Set(["/init", "/run/WSL", "/run/wsl", "/mnt/wsl", "/mnt/wslg", ...roots.flatMap((root) => [join(root, "wsl"), join(root, "wslg")])])];
+}
+
+/** `wslDeny` for the default automount root. */
+export const WSL_DENY = wslDeny(["/mnt"]);
+
+/** What the policy keeps of WSL's details, or nothing off WSL. */
+function wslPolicy(host: HostPlatform): AccessPolicy["wsl"] {
+	if (host.wsl === undefined) return undefined;
+	const { version, drives, automountRoot } = host.wsl;
+	return { version, drives: drives.map(canonical), automountRoot };
+}
+
+/** The drives, and every `<root>/<letter>` as one not mounted yet (`onWindowsDrive`): what the file methods keep off. */
+function driveRoots(wsl: AccessPolicy["wsl"]): string[] {
+	return wsl === undefined ? [] : [...new Set([...wsl.drives, ...letterFolders(wsl.automountRoot)])];
+}
+
+/**
+ * Whether a grant (or mount) of `root` reaches `path` inside it: never across into a Windows drive below it. On WSL a
+ * drive is denied unless a grant names it or a folder on it, so a grant of `/` or `/mnt` alone does not open C:.
+ */
+export function reaches(root: string, path: string, drives: readonly string[]): boolean {
+	const drive = windowsDriveOf(path, drives);
+	return drive === undefined || within(root, drive);
+}
+
 /** Credentials and keys, denied even inside a grant as broad as `~`. The runner itself still reads what it needs. */
-export function builtInDeny(stateDir: string): string[] {
+export function builtInDeny(stateDir: string, platform: NodeJS.Platform = process.platform): string[] {
 	return [
 		stateDir,
 		"~/.pi",
 		"~/.ssh",
 		"~/.gnupg",
-		KEYCHAINS,
-		"~/Library/Preferences/.wrangler",
+		// macOS only; on Linux they would only be created as placeholders.
+		...(platform === "linux" ? [] : [KEYCHAINS, "~/Library/Preferences/.wrangler"]),
 		"~/.wrangler",
 		"~/.config/gh",
 		"~/.config/gcloud",
@@ -90,6 +188,7 @@ export function builtInDeny(stateDir: string): string[] {
 		"~/.netrc",
 		"~/.npmrc",
 		"~/.git-credentials",
+		...(platform === "linux" ? LINUX_DENY : []),
 	];
 }
 
@@ -207,23 +306,27 @@ export function parseJsonc(text: string): unknown {
 	return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
 }
 
-function denyAll(error: string, stateDir: string): AccessPolicy {
+function denyAll(error: string, stateDir: string, host: HostPlatform): AccessPolicy {
 	return {
 		grants: [],
-		deny: builtInDeny(stateDir).map((path) => canonical(expandHome(path))),
+		deny: [...builtInDeny(stateDir), ...(host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [])].map((path) => canonical(expandHome(path))),
 		readOnly: [runnerData()],
 		toolPaths: [],
 		toolWritePaths: [],
 		shellEnv: {},
 		scratch: [],
 		shell: "sandbox",
+		wsl: wslPolicy(host),
 		summary: { folders: [], error },
 	};
 }
 
-/** Builds the policy from the config text. Anything malformed denies everything, with the reason. */
-export function policyFrom(text: string | undefined, file: string, stateDir: string): AccessPolicy {
-	if (text === undefined) return denyAll(`no access config: create ${file} to grant folders`, stateDir);
+/**
+ * Builds the policy from the config text, for `host` (this machine, its Windows drives read again). Anything malformed
+ * denies everything, with the reason.
+ */
+export function policyFrom(text: string | undefined, file: string, stateDir: string, host: HostPlatform = detectPlatform()): AccessPolicy {
+	if (text === undefined) return denyAll(`no access config: create ${file} to grant folders`, stateDir, host);
 	let config: {
 		folders?: unknown;
 		deny?: unknown;
@@ -238,7 +341,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		config = parseJsonc(text) as typeof config;
 		if (config === null || typeof config !== "object") throw new Error("expected an object");
 	} catch (error) {
-		return denyAll(`${file} is not valid JSON: ${error instanceof Error ? error.message : error}`, stateDir);
+		return denyAll(`${file} is not valid JSON: ${error instanceof Error ? error.message : error}`, stateDir, host);
 	}
 	const strings = (value: unknown, field: string): string[] => {
 		if (value === undefined) return [];
@@ -246,6 +349,13 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		return value as string[];
 	};
 	try {
+		// The container shell runs commands with no sandbox, for the cloud's container, which is the sandbox there.
+		// Detection never takes WSL for a container, so here it can only be a copied config, and would open Windows.
+		if (host.os === "wsl" && config.shell === "container") {
+			throw new Error(
+				`"shell": "container" is for the cloud's container; on WSL it would run commands without the sandbox, open to Windows through interop and the drives. Remove it`,
+			);
+		}
 		if (!Array.isArray(config.folders)) throw new Error(`"folders" must be a list`);
 		const folders = config.folders.map((entry) => {
 			const { path, access, note } = (entry ?? {}) as { path?: unknown; access?: unknown; note?: unknown };
@@ -261,7 +371,9 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			if (!expanded.startsWith("/")) throw new Error(`path "${path}" must be absolute or start with ~/`);
 			return canonical(expanded);
 		};
-		const deny = [...builtInDeny(stateDir), ...strings(config.deny, "deny")].map(absolute);
+		const runtime = process.platform === "linux" && config.shell !== "container" ? linuxRuntimeDeny() : [];
+		const wslRules = host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [];
+		const deny = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny")].map(absolute);
 		const readOnly = [runnerData()];
 		const browser = screenshotBrowserGrant(home, stateDir);
 		const toolPaths = [...[...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute), ...(browser !== undefined ? [browser] : [])];
@@ -293,6 +405,34 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		if (config.shellUser !== undefined && (typeof config.shellUser !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(config.shellUser))) {
 			throw new Error(`"shellUser" must be a user name`);
 		}
+		const wsl = wslPolicy(host);
+		if (wsl !== undefined) {
+			// On a Windows drive, names ignore case (DrvFs's case=off) and NTFS may give long ones 8.3 short forms
+			// (SECRET~1). bubblewrap masks the one name a rule spells, so a command could reach the path by another, and
+			// the file methods compare names as spelt too. A rule under a folder on a drive that commands see therefore
+			// refuses the config; one naming the folder itself is masked where only that name exists. Below the drive's
+			// mount point, names are compared ignoring case, so a rule spelt in another case than the grant is caught too;
+			// so is a grant inside a protected path spelt in another case, which would otherwise be mounted unmasked.
+			const drives = driveRoots(wsl);
+			const shown = [...folders.map((folder) => folder.root.path), ...toolPaths, ...toolWritePaths];
+			const folded = (path: string, drive: string) => (within(path, drive) ? drive + path.slice(drive.length).toLowerCase() : path);
+			for (const rule of [...deny, ...readOnly]) {
+				const drive = windowsDriveOf(rule, drives);
+				if (drive === undefined) continue;
+				const what = deny.includes(rule) ? "protected" : "the runner's own and read-only";
+				const holder = shown.find((root) => root !== rule && within(folded(rule, drive), folded(root, drive)) && reaches(root, rule, drives));
+				if (holder !== undefined) {
+					throw new Error(
+						`${rule} is ${what} but inside ${holder}, on the Windows drive ${drive}, ` +
+							"where names ignore case and may have short 8.3 forms, so commands could reach it by another name; grant the folders beside it instead",
+					);
+				}
+				const variant = shown.find((root) => within(folded(root, drive), folded(rule, drive)) && !within(root, rule));
+				if (variant !== undefined) {
+					throw new Error(`${variant} is inside ${rule}, which is ${what}, spelt in another case on the Windows drive ${drive}, where names ignore case; spell them alike`);
+				}
+			}
+		}
 		return {
 			grants: folders.map((folder) => folder.root),
 			deny,
@@ -304,10 +444,11 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
 			shell: config.shell === "container" ? "container" : "sandbox",
 			shellUser: config.shellUser as string | undefined,
+			wsl,
 			summary: { folders: folders.map(({ path, access, note }) => ({ path, access, ...(note !== undefined && { note }) })) },
 		};
 	} catch (error) {
-		return denyAll(`${file}: ${error instanceof Error ? error.message : error}`, stateDir);
+		return denyAll(`${file}: ${error instanceof Error ? error.message : error}`, stateDir, host);
 	}
 }
 
@@ -317,11 +458,16 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const shown = path === real ? path : `${path} (${real})`;
 	if (policy.deny.some((root) => within(real, root))) return `${shown} is protected; the agent cannot access it`;
 	if (policy.scratch.some((root) => within(real, root))) return undefined;
-	const grants = policy.grants.filter((grant) => within(real, grant.path));
+	const drives = driveRoots(policy.wsl);
+	const grants = policy.grants.filter((grant) => within(real, grant.path) && reaches(grant.path, real, drives));
 	if (grants.length === 0) {
 		if (policy.summary.error) return `${shown} is not accessible: ${policy.summary.error}`;
 		if (policy.shell === "container") {
 			return `${shown} is outside the folders this cloud machine has (${policy.summary.folders.map((f) => f.path).join(", ")})`;
+		}
+		const drive = windowsDriveOf(real, drives);
+		if (drive !== undefined) {
+			return `${shown} is on the Windows drive ${drive}, which the agent may use only where the drive or a folder on it is granted by name; the user can add one to ${file}`;
 		}
 		return `${shown} is outside the folders granted to the agent; the user can add it to ${file}`;
 	}
@@ -406,6 +552,936 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 	return `${lines.join("\n")}\n`;
 }
 
+/**
+ * System folders commands read on Linux: binaries and libraries (on merged-/usr distros /bin, /sbin and /lib* are
+ * links into /usr, recreated as links), and add-on software under /opt.
+ */
+const LINUX_SYSTEM_READ = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt"];
+
+/**
+ * The parts of /etc commands need: the loader cache, DNS, TLS roots, users and groups, time zone and locale, and
+ * Debian's alternatives (where `editor` or `java` point). Bound through their links, so /etc/resolv.conf still works
+ * when it points into /run, which is not mounted.
+ */
+const LINUX_ETC_READ = [
+	"/etc/ld.so.cache",
+	"/etc/ld.so.conf",
+	"/etc/ld.so.conf.d",
+	"/etc/alternatives",
+	"/etc/resolv.conf",
+	"/etc/hosts",
+	"/etc/host.conf",
+	"/etc/gai.conf",
+	"/etc/nsswitch.conf",
+	"/etc/services",
+	"/etc/protocols",
+	"/etc/passwd",
+	"/etc/group",
+	"/etc/ssl",
+	"/etc/ca-certificates",
+	"/etc/pki",
+	"/etc/crypto-policies",
+	"/etc/localtime",
+	"/etc/timezone",
+	"/etc/locale.conf",
+	"/etc/default/locale",
+	"/etc/os-release",
+	"/etc/mime.types",
+	"/etc/gitconfig",
+];
+
+/**
+ * Variables naming ways out of the sandbox: the session bus (systemd-run reaches an unconfined shell through it), the
+ * display, agents and the runtime folder. Their sockets are masked or not mounted (`linuxRuntimeDeny`), and abstract
+ * ones (X11's, a dbus-launch bus) belong to the host's network namespace, which commands are not in, so they would only
+ * mislead; the rest is the environment Seatbelt commands get (already without credential-like variables). On WSL, the
+ * interop server's socket (WSL_INTEROP) and the variables only Windows programs read or that send tools to Windows
+ * (WSLENV, the distro's name, which `wslview`-style helpers look for, and WSLg's audio server); harmless elsewhere.
+ */
+const LINUX_DROP_ENV = [
+	"DBUS_SESSION_BUS_ADDRESS",
+	"DBUS_SYSTEM_BUS_ADDRESS",
+	"SSH_AUTH_SOCK",
+	"SSH_AGENT_PID",
+	"GPG_AGENT_INFO",
+	"GNOME_KEYRING_CONTROL",
+	"XDG_RUNTIME_DIR",
+	"DISPLAY",
+	"WAYLAND_DISPLAY",
+	"XAUTHORITY",
+	"SESSION_MANAGER",
+	"NOTIFY_SOCKET",
+	"WSL_INTEROP",
+	"WSLENV",
+	"WSL_DISTRO_NAME",
+	"WSL2_GUI_APPS_ENABLED",
+	"PULSE_SERVER",
+];
+
+/** What is at a path, without following a final link: how the bubblewrap arguments mount or mask it. */
+export type PathKind = "dir" | "file" | "missing" | { readonly symlink: string };
+
+export function pathKind(path: string): PathKind {
+	try {
+		const stat = lstatSync(path);
+		if (stat.isSymbolicLink()) return { symlink: readlinkSync(path) };
+		return stat.isDirectory() ? "dir" : "file";
+	} catch {
+		return "missing";
+	}
+}
+
+export type BwrapOptions = {
+	/** Read-only paths beyond the policy's (node and the runner's code, for the file helper). */
+	readonly extraReads?: readonly string[];
+	/** The host folder mounted at every temp dir no grant covers: private to the agent, shared by its processes. */
+	readonly tmp: string;
+	/** The working directory inside; the shell wrapper passes its own. */
+	readonly chdir?: string;
+	readonly kind?: (path: string) => PathKind;
+	/** Missing protected paths the runner could not create (so commands cannot either): bubblewrap could not mask them. */
+	readonly uncreatable?: ReadonlySet<string>;
+	/**
+	 * Set when pasta runs bubblewrap inside the network namespace it made (`pastaArgs`): bubblewrap keeps that one, and
+	 * commands get the resolv.conf pointing at pasta's DNS forwarder, and the user's own ids (pasta's namespace maps the
+	 * user to root). Without it, commands get a network namespace of their own with only loopback.
+	 */
+	readonly pasta?: { readonly resolvConf: string; readonly uid: number; readonly gid: number };
+	/**
+	 * A descriptor bubblewrap reads a seccomp filter from (`vsockFilter`, on WSL 2), applied to the program it runs. The
+	 * caller opens it (`shellCommand`).
+	 */
+	readonly seccomp?: number;
+	/**
+	 * Keep the host's network namespace: only for the file helper, which runs the runner's own code (no command of the
+	 * agent's) and uploads and downloads notes media and files to URLs the Worker gives. Its IPC channel to the runner is
+	 * a descriptor pasta would not pass on.
+	 */
+	readonly hostNetwork?: boolean;
+};
+
+/** A host folder bound in, or (`hide`) an empty folder over a Windows drive that a mount above it would show. */
+type Mount = { readonly source: string; readonly path: string; readonly write: boolean; readonly hide?: boolean };
+
+const depth = (path: string) => (path === "/" ? 0 : path.split("/").length - 1);
+
+/**
+ * The bubblewrap arguments (before `--` and the program) for shell commands, or with `extraReads` the file helper, on
+ * Linux: the same policy as `seatbeltProfile`. The new root holds only what is mounted: system folders read-only,
+ * grants and tool paths read-only or read-write, and the temp dirs. Mounts go parents first, as a later mount hides
+ * what is under it; a read-only path inside another bound host folder is left to it (any writable grant makes a path
+ * writable, as in `denial`, and under a read-only one bubblewrap could not create the mount point). Protected paths are masked last so they beat every grant: an empty read-only folder over a folder,
+ * /dev/null over a file. A missing one inside a read-write mount is masked too (bubblewrap leaves an empty folder on the
+ * user's disk for it), or commands could create it; one only under read-only mounts cannot be created, and the runner
+ * reloads when it appears. The runner's read-only paths inside a read-write mount are bound read-only over themselves,
+ * before the masks. A folder holding a protected or read-only path is mounted over itself: a mount point cannot be
+ * renamed or removed, which keeps the path where its rule names it.
+ *
+ * Every namespace is the sandbox's own, the network's too: pasta's (`options.pasta`), or one with only loopback. The
+ * host's (`hostNetwork`, the file helper's) would let commands reach its loopback services and its abstract sockets
+ * (X11's, which takes keystrokes).
+ * `--new-session` keeps commands from pushing keystrokes into the runner's terminal. `keychain` means nothing here.
+ *
+ * On WSL a mount does not reach into a Windows drive below it (`reaches`): a drive under a grant of `/` or `/mnt` gets
+ * an empty folder over it, made read-only once the grants inside it that name a folder on it are mounted there.
+ */
+export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[] {
+	const kind = options.kind ?? pathKind;
+	const args = ["--unshare-user-try", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"];
+	if (options.pasta !== undefined) args.push("--uid", String(options.pasta.uid), "--gid", String(options.pasta.gid));
+	else if (!options.hostNetwork) args.push("--unshare-net");
+	args.push("--die-with-parent", "--new-session");
+	if (options.seccomp !== undefined) args.push("--seccomp", String(options.seccomp));
+	for (const name of LINUX_DROP_ENV) args.push("--unsetenv", name);
+	const drives = policy.wsl?.drives ?? [];
+	/** Whether `mount` shows `path`: under it, and not across into a Windows drive it does not name. */
+	const covers = (mount: Mount, path: string) => within(path, mount.path) && reaches(mount.path, path, drives);
+	const mounts: Mount[] = [];
+	const add = (path: string, write: boolean, source = path) => mounts.push({ source, path, write });
+	for (const path of LINUX_SYSTEM_READ) {
+		const found = kind(path);
+		if (typeof found === "object") args.push("--symlink", found.symlink, path);
+		else if (found !== "missing") add(path, false);
+	}
+	for (const path of LINUX_ETC_READ) {
+		if (path === "/etc/resolv.conf" && options.pasta !== undefined) add(path, false, options.pasta.resolvConf);
+		else if (kind(path) !== "missing") add(path, false);
+	}
+	// A grant or tool path inside a protected path is not mounted: the protected path beats it, as in `denial` (and in
+	// Seatbelt, whose deny rules come last). Masks only cover what is under a mount, never a mount inside them.
+	const open = (path: string) => !policy.deny.some((denied) => within(path, denied));
+	for (const grant of policy.grants) if (open(grant.path)) add(grant.path, grant.write);
+	for (const path of policy.toolPaths) if (open(path)) add(path, false);
+	for (const path of options.extraReads ?? []) add(path, false);
+	for (const path of policy.toolWritePaths) if (open(path)) add(path, true);
+	// Temp dirs are writable whatever the grants say; only a grant naming one shares the host's (and its sockets), not
+	// one of `/`.
+	for (const path of policy.scratch) {
+		if (policy.grants.some((grant) => grant.path === path)) add(path, true);
+		else add(path, true, options.tmp);
+	}
+	const shared = (mount: Mount) => mount.write && mount.source === mount.path;
+	// A missing path is masked where commands could create it, in a host folder they write; root's folders and the
+	// temp dirs are left alone, as bubblewrap could not make the mount point there (or would leave it in /tmp).
+	const maskable = (path: string) =>
+		kind(path) !== "missing" ||
+		(!options.uncreatable?.has(path) &&
+			mounts.some((mount) => shared(mount) && covers(mount, path)) &&
+			![...policy.scratch, "/run", "/var/run"].some((root) => within(path, root)));
+	// Masks: protected paths that can be seen, the outermost only (nothing can be mounted inside a mask).
+	const masks = [...new Set(policy.deny)]
+		.filter((path) => mounts.some((mount) => covers(mount, path)) && maskable(path))
+		.filter((path, _, all) => !all.some((other) => other !== path && within(path, other)));
+	// The runner's own read-only paths that commands could write: each inside a folder they write, and each folder they
+	// write inside one (a read-write grant there), bound read-only over itself after the binds. A missing one has a
+	// placeholder by now (`denyPlaceholders`), unless the runner could not create it, and then commands cannot either.
+	// A symlink cannot be mounted over: the folders holding it are pinned, but the link itself could be replaced. That is
+	// safe for the runner's data folder, though pi-term's bundled bwrap and pasta are kept in it on Linux: the runner
+	// refuses them when any folder on the way is a symlink (`bundledTool`), and runs only the bytes it checked, copied to
+	// its state folder. A real data folder is bound read-only here from the next start.
+	const readOnly = [...new Set(policy.readOnly)].filter((path) => !masks.some((mask) => within(path, mask)));
+	const inWritable = (path: string) => mounts.some((mount) => shared(mount) && covers(mount, path));
+	const writableInside = mounts.filter((mount) => shared(mount) && readOnly.some((root) => within(mount.path, root))).map((mount) => mount.path);
+	const kept = [...new Set([...readOnly.filter(inWritable), ...writableInside])]
+		.filter((path) => {
+			const found = kind(path);
+			return found === "dir" || found === "file";
+		})
+		.sort((a, b) => depth(a) - depth(b));
+	const links = readOnly.filter((path) => typeof kind(path) === "object" && inWritable(path));
+	for (const pinned of [...masks, ...kept, ...links]) {
+		for (let dir = dirname(pinned); mounts.some((mount) => shared(mount) && covers(mount, dir)); dir = dirname(dir)) {
+			add(dir, true);
+			if (dir === "/") break;
+		}
+	}
+	// Drives a mount above would show, each a folder (a file or link at a letter is no drive's mount point) not already
+	// under a mask, which hides it with everything else there.
+	const hidden = drives.filter(
+		(drive) =>
+			kind(drive) === "dir" &&
+			!masks.some((mask) => within(drive, mask)) &&
+			!mounts.some((mount) => mount.path === drive) &&
+			mounts.some((mount) => within(drive, mount.path)),
+	);
+	for (const drive of hidden) mounts.push({ source: "", path: drive, write: false, hide: true });
+	const byPath = new Map<string, Mount>();
+	for (const mount of mounts) {
+		const seen = byPath.get(mount.path);
+		if (seen === undefined || (mount.write && !seen.write)) byPath.set(mount.path, mount);
+	}
+	const ordered = [...byPath.values()]
+		.filter(
+			(mount) =>
+				mount.write ||
+				mount.source !== mount.path ||
+				!mounts.some((other) => other.source === other.path && other.path !== mount.path && covers(other, mount.path)),
+		)
+		.sort((a, b) => depth(a.path) - depth(b.path));
+	for (const mount of ordered) {
+		if (mount.hide) args.push("--tmpfs", mount.path);
+		else args.push(mount.write ? "--bind-try" : "--ro-bind-try", mount.source, mount.path);
+	}
+	// After the binds, so a grant of `/` cannot replace them; before the masks, which may cover parts of them.
+	args.push("--proc", "/proc", "--dev", "/dev");
+	for (const path of kept) args.push("--ro-bind", path, path);
+	for (const denied of masks) {
+		const found = kind(denied);
+		if (found === "dir" || found === "missing") args.push("--tmpfs", denied, "--remount-ro", denied);
+		else args.push("--ro-bind", "/dev/null", denied);
+	}
+	for (const drive of hidden) args.push("--remount-ro", drive);
+	// The new root is bubblewrap's own tmpfs, holding the mount points: read-only once they are made, so a write
+	// outside the grants fails (as under Seatbelt) rather than landing in a folder that is gone when the command ends.
+	// Not over a read-write grant of `/`, which is mounted there.
+	if (!ordered.some((mount) => mount.path === "/" && mount.write)) args.push("--remount-ro", "/");
+	if (options.chdir !== undefined) args.push("--chdir", options.chdir);
+	return args;
+}
+
+/** Always-denied names that are files, not folders. */
+const DENY_FILES = new Set([".netrc", ".npmrc", ".git-credentials", ".Xauthority"]);
+
+/**
+ * Missing protected paths to create as placeholders, so bubblewrap masks them (and pins the folders holding them):
+ * the always-denied ones in the home folder that a grant or tool path shows, as under a read-only mount only what
+ * exists can be masked and a credential created later (`gh auth login`) would be readable until the policy reloads;
+ * and any inside a read-write grant or tool path, which commands could otherwise create (with its parent, then move
+ * away). Not under root's folders or the temp dirs. Masked, a placeholder stays empty to commands while the user's own
+ * tools fill it. Names with an extension, and the known credential files, are files. Also the runner's read-only
+ * folders inside a read-write grant or tool path, so commands cannot create them and fill them first.
+ */
+export function denyPlaceholders(
+	policy: AccessPolicy,
+	builtIn: readonly string[],
+	homeDir = home,
+	kind: (path: string) => PathKind = pathKind,
+): { readonly path: string; readonly file: boolean }[] {
+	const seen = [...policy.grants.map((grant) => grant.path), ...policy.toolPaths, ...policy.toolWritePaths];
+	const writable = [...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths];
+	// On WSL, only where the root reaches: never on a drive a grant of / or /mnt stops at.
+	const drives = driveRoots(policy.wsl);
+	const under = (path: string, root: string) => within(path, root) && reaches(root, path, drives);
+	const visible = (path: string) => builtIn.includes(path) && path !== homeDir && within(path, homeDir) && seen.some((root) => under(path, root));
+	const creatable = (path: string) =>
+		writable.some((root) => under(path, root)) && ![...policy.scratch, "/run", "/var/run"].some((root) => within(path, root));
+	const denied = [...new Set(policy.deny)]
+		.filter((path) => (visible(path) || creatable(path)) && kind(path) === "missing")
+		.map((path) => {
+			const name = path.slice(path.lastIndexOf("/") + 1);
+			return { path, file: DENY_FILES.has(name) || name.slice(1).includes(".") };
+		});
+	const kept = [...new Set(policy.readOnly)]
+		.filter((path) => creatable(path) && kind(path) === "missing" && !denied.some((other) => other.path === path))
+		.map((path) => ({ path, file: false }));
+	return [...denied, ...kept];
+}
+
+/** The runner's working directory, canonical, or nothing if it is gone. */
+function workingDirectory(): string | undefined {
+	try {
+		return canonical(process.cwd());
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * How the kernel resolves `path`: where it really is (`real`), and every symlink on the way (`links`), each at its own
+ * real place (the real folder holding it, and its name). Or nothing, if part of it is missing, cannot be read, or loops.
+ */
+export function symlinkHops(path: string): { readonly real: string; readonly links: readonly string[] } | undefined {
+	const links: string[] = [];
+	let pending = path.split("/").filter(Boolean);
+	let real = "/";
+	try {
+		while (pending.length > 0) {
+			const part = pending.shift() as string;
+			if (part === ".") continue;
+			if (part === "..") {
+				real = dirname(real);
+				continue;
+			}
+			const next = join(real, part);
+			if (!lstatSync(next).isSymbolicLink()) {
+				real = next;
+				continue;
+			}
+			// The kernel gives up after 40.
+			if (links.push(next) > 40) return undefined;
+			const target = readlinkSync(next);
+			if (target.startsWith("/")) real = "/";
+			pending = [...target.split("/").filter(Boolean), ...pending];
+		}
+	} catch {
+		return undefined;
+	}
+	return { real, links };
+}
+
+/**
+ * Whether anyone but `owners` (root, by default) could change what is at `place`: it, or a folder anywhere above it,
+ * is owned by someone else or writable by group or others (a sticky folder excepted: others may add entries there, but
+ * not rename root's). Something it cannot read counts as changeable.
+ */
+function changeable(place: string, owners: readonly number[]): boolean {
+	const parts = place.split("/").filter(Boolean);
+	let path = "/";
+	try {
+		for (let i = -1; i < parts.length; i++) {
+			if (i >= 0) path = join(path, parts[i]);
+			const stat = lstatSync(path);
+			if (!owners.includes(stat.uid)) return true;
+			// A symlink's own mode means nothing; its folder's (checked above) decides who can replace it.
+			if (stat.isSymbolicLink()) continue;
+			const sticky = stat.isDirectory() && (stat.mode & 0o1000) !== 0;
+			if ((stat.mode & 0o022) !== 0 && !sticky) return true;
+		}
+	} catch {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * The folders commands may write under `policy`: its read-write grants, `toolWritePaths` and the temp dirs (`scratch`;
+ * a grant naming one shares the host's with commands, read-write, whatever its access says). A program the runner
+ * runs outside the sandbox is never taken from one this user could change (`findProgram`).
+ */
+export function commandWritable(policy: Pick<AccessPolicy, "grants" | "toolWritePaths" | "scratch">): string[] {
+	return [...new Set([...policy.grants.filter((grant) => grant.write).map((grant) => grant.path), ...policy.toolWritePaths, ...policy.scratch])].sort();
+}
+
+/** Who may own a system program the runner runs, and every folder above it: root. */
+const SYSTEM_OWNERS: readonly number[] = [0];
+
+/**
+ * A program on this machine: on the PATH, else where distributions put it. The runner runs it outside the sandbox (the
+ * probes, then as the sandbox's launcher), so the decision covers every place exec would go through: the PATH folder's
+ * real path, each symlink on the way and the file it ends at (`symlinkHops`).
+ *
+ * Each of those, and every folder above it, must be root's and writable by no one else (`changeable`; `owners` is for
+ * tests). Commands run as this user, so they cannot have written such a file at any time, whatever the grants were
+ * then: a ~/.cargo/bin/bwrap of the user's is never taken, even after the grant that let commands write it is removed.
+ * None may be in the working directory (`cwd`), where a command in a granted folder could put one, as Codex does: so no
+ * relative or empty PATH entry, nor one inside it (the repo's node_modules/.bin), nor a link elsewhere that leads there
+ * or a link there that leads elsewhere. A working directory of / rules nothing out. Nor in a folder commands may write
+ * (`writable`, `commandWritable`) when the runner is one of `owners` (it runs as root, say): only then could a command
+ * change what passed the check above. Otherwise a grant of / or /usr leaves root's /usr/bin as it was, out of commands'
+ * reach, and its programs are still taken. On WSL (`wsl`), none on a Windows
+ * drive: DrvFs marks every file there executable, so any file of that name in a Windows folder on the PATH (WSL appends
+ * them), or in a granted one, would do. With every place on the way out of commands' reach, running the path found runs
+ * the file checked; it keeps its own name, which pasta reads (a `pasta` link to `passt` runs as pasta). A folder of that
+ * name is skipped. `refused` collects each copy that is there but not taken, with why, for the refusal and the log.
+ */
+function findProgram(
+	name: string,
+	path: string,
+	wsl?: Pick<WslInfo, "drives" | "automountRoot">,
+	cwd = workingDirectory(),
+	writable: readonly string[] = [],
+	owners: readonly number[] = SYSTEM_OWNERS,
+	refused?: string[],
+): string | undefined {
+	const dirs = path.split(delimiter).filter((dir) => dir.startsWith("/"));
+	const here = cwd === undefined ? undefined : canonical(cwd);
+	// Commands run as this user: they can change a place the check below passes only when this user is one of its owners.
+	const mine = owners.includes(process.getuid?.() ?? 0);
+	for (const candidate of new Set([...dirs.map((dir) => join(dir, name)), `/usr/bin/${name}`])) {
+		const hops = symlinkHops(candidate);
+		if (hops === undefined) continue;
+		try {
+			if (!statSync(hops.real).isFile()) continue;
+			accessSync(hops.real, constants.X_OK);
+		} catch {
+			// Not here.
+			continue;
+		}
+		const places = [...hops.links, hops.real];
+		const why =
+			here !== undefined && here !== "/" && places.some((place) => within(place, here))
+				? "it is in the runner's working directory"
+				: wsl !== undefined && places.some((place) => onWindowsDrive(place, wsl))
+					? "it is on a Windows drive"
+					: mine && places.some((place) => writable.some((root) => within(place, root)))
+						? "it is in a folder commands may write"
+						: places.some((place) => changeable(place, owners))
+							? "it, or a folder above it, is not root's alone (owned by someone else, or writable by group or others)"
+							: undefined;
+		if (why === undefined) return candidate;
+		refused?.push(`${candidate}: ${why}`);
+	}
+	return undefined;
+}
+
+/** bubblewrap on this machine (root's, not in the working directory or a folder commands may write; on WSL, not on a Windows drive). */
+export const findBwrap = (path = process.env.PATH ?? "", wsl?: Pick<WslInfo, "drives" | "automountRoot">, cwd?: string, writable?: readonly string[], owners?: readonly number[]) =>
+	findProgram("bwrap", path, wsl, cwd ?? workingDirectory(), writable, owners);
+
+/** Where a sandbox program comes from: the machine's own (on the PATH or in /usr/bin), or pi-term's bundled copy. */
+export type ToolOrigin = "system" | "bundled";
+export type SandboxTool = { readonly path: string; readonly origin: ToolOrigin };
+
+/** Where the copies of a sandbox program are looked for; the defaults are this machine's. */
+export type ToolSources = {
+	readonly path?: string;
+	readonly wsl?: Pick<WslInfo, "drives" | "automountRoot">;
+	readonly cwd?: string;
+	/** The folders commands may write (`commandWritable`): no system copy is taken from one. */
+	readonly writable?: readonly string[];
+	/** Who may own a system copy and every folder above it (`findProgram`): root, unless a test says otherwise. */
+	readonly owners?: readonly number[];
+	/** install.sh's `--sandbox-tools` (`toolsChoice`): `system` never takes the bundled copy, `bundled` takes it first. */
+	readonly choice?: ToolsChoice;
+	/** Where the bundled copies run from once checked (`bundledTool`): a folder in the runner's state folder. */
+	readonly runFrom?: string;
+	/** pi-term's copy, once it passes its checks (`bundledTool`), or why not. */
+	readonly bundled?: (tool: ToolName) => BundledTool;
+};
+
+/** Where the runner runs pi-term's checked copies from, in its state folder (`bundledTool`). */
+export const bundledRunFrom = (stateDir: string) => join(stateDir, "sandbox", "tools");
+
+/** `findProgram` with `sources`' PATH, working directory, Windows drives, command-writable folders and owners. */
+const findIn = (sources: ToolSources) => (name: string, refused?: string[]) =>
+	findProgram(name, sources.path ?? process.env.PATH ?? "", sources.wsl, sources.cwd ?? workingDirectory(), sources.writable, sources.owners, refused);
+
+/**
+ * The copies of `tool` to try, in order: the machine's own first (`findProgram`), then pi-term's bundled copy, as Codex
+ * does (the other way round with `choice` "bundled"; the system's only with "system"). `skipped` says why the bundled
+ * copy is not among them, when it is there but fails its checks (`unusable`) or is not there. `refused` names the
+ * machine's copies that are there but not taken, each with why (`findProgram`).
+ */
+export function toolCandidates(
+	tool: ToolName,
+	sources: ToolSources = {},
+): { readonly candidates: SandboxTool[]; readonly skipped?: string; readonly unusable?: boolean; readonly refused: readonly string[] } {
+	const refused: string[] = [];
+	const found = findIn(sources)(tool, refused);
+	const system: SandboxTool[] = found === undefined ? [] : [{ path: found, origin: "system" }];
+	const choice = sources.choice ?? "auto";
+	if (choice === "system") return { candidates: system, skipped: "not used (runner/install.sh --sandbox-tools=system)", refused };
+	const runFrom = sources.runFrom;
+	const fromState = (name: ToolName): BundledTool =>
+		runFrom === undefined ? { reason: "not used without the runner's state folder to run it from", missing: true } : bundledTool(name, runFrom, { wsl: sources.wsl });
+	const copy = (sources.bundled ?? fromState)(tool);
+	if ("reason" in copy) return { candidates: system, skipped: copy.reason, unusable: copy.missing !== true, refused };
+	if (sources.wsl !== undefined && onWindowsDrive(copy.path, sources.wsl)) return { candidates: system, skipped: `${copy.path} is on a Windows drive`, unusable: true, refused };
+	const bundled: SandboxTool[] = [{ path: copy.path, origin: "bundled" }];
+	return { candidates: choice === "bundled" ? [...bundled, ...system] : [...system, ...bundled], refused };
+}
+
+/**
+ * The address commands send DNS queries to (their resolv.conf names only it): pasta forwards them to the host's
+ * resolver, which may be on the host's loopback (systemd-resolved's 127.0.0.53) where commands cannot reach. Podman
+ * uses the same link-local address.
+ */
+export const PASTA_DNS = "169.254.1.1";
+
+/**
+ * The flag that keeps the host's loopback from being mapped to an address commands can connect to, for the installed
+ * pasta (its `--help`): `--no-map-gw` in older versions (Debian 12, Ubuntu 24.04), `--map-host-loopback none` in newer.
+ */
+export function pastaLoopback(help: string): string[] {
+	return help.includes("--map-host-loopback") ? ["--map-host-loopback", "none"] : ["--no-map-gw"];
+}
+
+/**
+ * pasta's flags, before `--` and bubblewrap: a new network namespace with outbound connections only (nothing forwarded
+ * in, and of the host's loopback only `hostPorts`, which show up on the namespace's own: the runner's git proxy),
+ * the host's loopback not mapped to an address (`loopback`, from `pastaLoopback`), DNS forwarded, and nothing logged
+ * (the probe shows what goes wrong; commands' output should be only theirs).
+ */
+export function pastaArgs(loopback: readonly string[], hostPorts: readonly number[] = []): string[] {
+	return [
+		"--config-net",
+		"--foreground",
+		"--quiet",
+		"--log-file",
+		"/dev/null",
+		"--tcp-ports",
+		"none",
+		"--udp-ports",
+		"none",
+		"--tcp-ns",
+		hostPorts.length > 0 ? hostPorts.join(",") : "none",
+		"--udp-ns",
+		"none",
+		...loopback,
+		// Not `--dns` too: older versions forward to the first address it names.
+		"--dns-forward",
+		PASTA_DNS,
+	];
+}
+
+/**
+ * The resolv.conf commands see under pasta: the host's search domains and options, with pasta's forwarder as the only
+ * nameserver.
+ */
+export function sandboxResolvConf(host: string | undefined): string {
+	const kept = (host ?? "").split("\n").filter((line) => /^\s*(search|domain|options)\s/.test(line));
+	return [`nameserver ${PASTA_DNS}`, ...kept.map((line) => line.trim())].join("\n") + "\n";
+}
+
+/**
+ * How commands reach the internet: through pasta, started by `before` (`setpriv --pdeathsig KILL`, so it dies with the
+ * runner, as bubblewrap does) with `pastaArgs(loopback)`, and then `through` (on pasta builds that also make a PID
+ * namespace, `unshare --mount-proc`, so bubblewrap sees its own processes in /proc); or not at all.
+ */
+export type CommandNetwork =
+	| {
+			readonly ok: true;
+			readonly pasta: string;
+			readonly before: readonly string[];
+			readonly loopback: readonly string[];
+			readonly through: readonly string[];
+	  }
+	| { readonly ok: false; readonly reason: string };
+
+/**
+ * What the probe found: the bubblewrap commands run under (`tool`, its path again as `bwrap`) and how they reach the
+ * network (with the pasta it runs as `pastaTool`), and `log`, one line for the runner's log saying which copies those
+ * are and why. Or why there is no sandbox.
+ */
+export type SandboxProbe =
+	| {
+			readonly ok: true;
+			readonly bwrap: string;
+			readonly tool: SandboxTool;
+			readonly network: CommandNetwork;
+			readonly pastaTool?: SandboxTool;
+			readonly log: string;
+	  }
+	| { readonly ok: false; readonly reason: string };
+
+/** The AppArmor fix where it restricts user namespaces: the package runner/install.sh offers (packaging/pi-term-sandbox). */
+const SANDBOX_PACKAGE =
+	"install the pi-term-sandbox package (runner/install.sh prints the command; it needs sudo once), which pulls in Debian's bubblewrap and passt and adds AppArmor profiles letting only /usr/bin/bwrap and /usr/bin/pasta create one, without giving what they run capabilities. " +
+	"pi-term's bundled copies cannot help here: AppArmor allows only profiled programs, and a profile for a folder the user can write would lift the restriction for anything put there";
+
+const NO_PASTA = "no network for commands: install passt (sudo apt install passt, or sudo dnf install passt), or run runner/install.sh, which downloads pi-term's bundled pasta";
+/** `NO_PASTA`, or, when the machine has copies the runner does not take (`refused`, `findProgram`), which and why. */
+const noPasta = (refused: readonly string[]) =>
+	refused.length === 0 ? NO_PASTA : `no network for commands: the pasta on this machine is not used (${refused.join("; ")}); ${NO_PASTA.slice("no network for commands: ".length)}`;
+/** With no bubblewrap the runner takes: `bwrapFailure`'s "not installed", or which copies are there and why not them. */
+const noBwrap = (refused: readonly string[]) =>
+	refused.length === 0
+		? bwrapFailure(undefined, readSysctl)
+		: `the bubblewrap on this machine is not used (${refused.join("; ")}): run runner/install.sh, which downloads pi-term's bundled copy, or install bubblewrap from the system's packages (sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
+const NO_SETPRIV = "no network for commands: setpriv (util-linux) is missing, so pasta would outlive the runner; install util-linux";
+const NO_SETSID = "no network for commands: setsid (util-linux) is missing, needed to probe pasta safely; install util-linux";
+
+/** Why pasta cannot run commands in a network namespace here, from its error output, with the fix. */
+export function pastaFailure(stderr: string, sysctl: (name: string) => string | undefined): string {
+	const lines = stderr.split("\n").map((line) => line.trim()).filter((line) => line && !/^Failed to send .* to syslog$/.test(line));
+	const last = lines.at(-1) ?? "no error output";
+	if (sysctl("kernel/apparmor_restrict_unprivileged_userns") === "1") {
+		return (
+			`no network for commands: pasta cannot create its namespace (${last}); AppArmor restricts user namespaces (Ubuntu 23.10 and later) and this pasta has no profile allowing one: ${SANDBOX_PACKAGE}`
+		);
+	}
+	return `no network for commands: pasta cannot run them in a network namespace here: ${last}`;
+}
+
+/**
+ * The environment the probes start pasta with: PATH alone. Nothing of the runner's own reaches pasta or the bubblewrap
+ * it starts (no LD_PRELOAD or LD_LIBRARY_PATH, say, which a dynamically linked bwrap would load from).
+ */
+const pastaEnv = (): NodeJS.ProcessEnv => (process.env.PATH === undefined ? {} : { PATH: process.env.PATH });
+
+/**
+ * sh for the shell wrapper, before pasta: unsets every exported LD_* variable, GCONV_PATH and GLIBC_TUNABLES, which
+ * make the dynamic loader or libc load code, so none reaches pasta, the bubblewrap it starts or the commands. Where
+ * AppArmor restricts user namespaces, pasta starts bubblewrap through a profile transition that clears them anyway
+ * (packaging/pi-term-sandbox: `Px`); this keeps them out everywhere else too. The variables the access config sets
+ * (`shellEnv`) are exported after it, so one set there on purpose still reaches commands. It reads `export -p`, as sh
+ * prints it (`export NAME=...`) and as bash does outside POSIX mode (`declare -x NAME=...`). A value of several lines
+ * prints as several, and a later one may look like a variable whose name is none (`LD_FLAGS += -static`): only a
+ * name is unset, as `unset` of anything else ends dash, and the wrapper with it.
+ */
+export const LOADER_SCRUB =
+	"set -f; IFS='\n'; for v in $(export -p); do v=${v#export }; v=${v#declare -x }; case $v in LD_*=*|GCONV_PATH=*|GLIBC_TUNABLES=*) n=${v%%=*}; case $n in *[!A-Za-z0-9_]*) ;; *) unset \"$n\" ;; esac ;; esac; done; unset IFS v n; set +f\n";
+
+/**
+ * Runs a pasta probe to the end, with its output. When pasta cannot set up the namespace (no /dev/net/tun, AppArmor), it
+ * exits, but the child it started stays, waiting, holding the output: so the probe gets a session of its own (killed
+ * afterwards) and writes to a file, not to a pipe that would stay open.
+ */
+function probeRun(setsid: string, command: string, args: readonly string[]): { readonly status: number | null; readonly output: string } {
+	const dir = mkdtempSync(join(tmpdir(), "pi-term-probe-"));
+	const fd = openSync(join(dir, "output"), "w", 0o600);
+	try {
+		const result = spawnSync(setsid, [command, ...args], { stdio: ["ignore", fd, fd], timeout: 10_000, env: pastaEnv() });
+		if (result.pid) {
+			try {
+				process.kill(-result.pid, "SIGKILL");
+			} catch {
+				// Nothing left.
+			}
+		}
+		return { status: result.status, output: readFileSync(join(dir, "output"), "utf8") || result.error?.message || `exit code ${result.status}` };
+	} finally {
+		closeSync(fd);
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/** Between pasta and bubblewrap: the command's stderr is its stdout (`shellCommand`). */
+const INTO_SANDBOX = ["/bin/sh", "-c", `exec "$@" 2>&1`, "sh"];
+
+/** The descriptor bubblewrap reads the seccomp filter from: opened by the shell wrapper, inside pasta if it runs. */
+const SECCOMP_FD = 3;
+
+/** `INTO_SANDBOX`, also opening the seccomp filter for bubblewrap (pasta passes on no descriptor but the standard three). */
+const intoSandbox = (seccomp: string | undefined) =>
+	seccomp === undefined ? INTO_SANDBOX : ["/bin/sh", "-c", `f=$1; shift; exec "$@" 2>&1 ${SECCOMP_FD}<"$f"`, "sh", seccomp];
+
+/**
+ * Whether pasta (`pasta`, else the one `findProgram` finds) can run bubblewrap in a network namespace of its own: the
+ * same composition as commands, checked by the exit status coming back. Some pasta builds (Debian 12's) also give the
+ * command a PID namespace without its own /proc, where bubblewrap fails; `unshare --mount-proc` gives it one.
+ */
+export function probePasta(
+	bwrap: string,
+	empty: AccessPolicy,
+	path = process.env.PATH ?? "",
+	wsl?: Pick<WslInfo, "drives" | "automountRoot">,
+	pasta = findProgram("pasta", path, wsl),
+	find: (name: string) => string | undefined = (name) => findProgram(name, path, wsl),
+): CommandNetwork {
+	if (pasta === undefined) return { ok: false, reason: NO_PASTA };
+	const setpriv = find("setpriv");
+	if (setpriv === undefined) return { ok: false, reason: NO_SETPRIV };
+	const setsid = find("setsid");
+	if (setsid === undefined) return { ok: false, reason: NO_SETSID };
+	const help = spawnSync(pasta, ["--help"], { encoding: "utf8", timeout: 10_000, env: pastaEnv() });
+	const loopback = pastaLoopback(`${help.stdout ?? ""}${help.stderr ?? ""}`);
+	const args = pastaArgs(loopback);
+	const ids = { resolvConf: "/dev/null", uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
+	const inner = [bwrap, ...bwrapArgs(empty, { tmp: "/", chdir: "/", pasta: ids }), "--", "/bin/sh", "-c", "exit 3"];
+	const before = [setpriv, "--pdeathsig", "KILL"];
+	const [command, ...prefix] = [...before, pasta];
+	const run = (through: string[]) => probeRun(setsid, command, [...prefix, ...args, "--", ...INTO_SANDBOX, ...through, ...inner]);
+	const direct = run([]);
+	if (direct.status === 3) return { ok: true, pasta, before, loopback, through: [] };
+	const unshare = find("unshare");
+	if (unshare !== undefined) {
+		const through = [unshare, "--mount", "--mount-proc"];
+		if (run(through).status === 3) return { ok: true, pasta, before, loopback, through };
+	}
+	return { ok: false, reason: pastaFailure(direct.output, readSysctl) };
+}
+
+/**
+ * The line the shell wrapper runs bash with, after its exports: bubblewrap with `args` in the directory it was started
+ * in (without --chdir, bwrap falls back to home), inside pasta when commands have a network. pasta's own messages
+ * (warnings about the host's IPv6 or nameservers, on every start) go nowhere, as they would otherwise read as the
+ * command's; the probe reports what fails. pasta passes on no descriptor but the standard three, so bubblewrap and the
+ * command write their errors to stdout: the tool result merges both streams anyway. With `seccomp` (a filter file;
+ * `args` then name `SECCOMP_FD`), bubblewrap gets it open on that descriptor.
+ */
+export function shellCommand(
+	bwrap: string,
+	args: readonly string[],
+	network: CommandNetwork | undefined,
+	hostPorts: readonly number[] = [],
+	seccomp?: string,
+): string {
+	const sandboxed = [quote(bwrap), ...args.map(quote), `--chdir "$(pwd -P)" -- /bin/bash "$@"`].join(" ");
+	if (!network?.ok) return `exec ${sandboxed}${seccomp === undefined ? "" : ` ${SECCOMP_FD}<${quote(seccomp)}`}`;
+	const pasta = [...network.before, network.pasta, ...pastaArgs(network.loopback, hostPorts), "--", ...intoSandbox(seccomp), ...network.through].map(quote).join(" ");
+	return `exec 2>/dev/null ${pasta} ${sandboxed}`;
+}
+
+/**
+ * sh for the shell wrapper on WSL: PATH without the Windows folders WSL appends to it, as `withoutWindowsPath` does
+ * (platform.ts): their programs are Windows ones, which never run in the sandbox (interop is closed to it), and
+ * commands would find `git.exe` or `code` there and fail in confusing ways. Empty entries (the working directory) go
+ * too. An unset PATH is left unset, so bash uses its default.
+ */
+export function sandboxPathFilter(wsl: Pick<WslInfo, "drives" | "automountRoot">): string {
+	const root = wsl.automountRoot === "/" ? "" : wsl.automountRoot;
+	const patterns = ["''", ...wsl.drives.flatMap((drive) => [quote(drive), `${quote(drive)}/*`]), `${quote(root)}/[A-Za-z]`, `${quote(root)}/[A-Za-z]/*`];
+	return (
+		`if [ -n "\${PATH+set}" ]; then set -f; IFS=:; kept=; for entry in $PATH; do case $entry in ${patterns.join("|")}) ;; ` +
+		`*) kept=\${kept:+$kept:}$entry ;; esac; done; unset IFS entry; set +f; PATH=$kept; unset kept; fi\n`
+	);
+}
+
+const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * Why bubblewrap cannot run, from its error output and the kernel settings that block user namespaces, with the fix.
+ * `sysctl` reads one under /proc/sys.
+ */
+export function bwrapFailure(stderr: string | undefined, sysctl: (name: string) => string | undefined): string {
+	if (stderr === undefined) {
+		return "bubblewrap is not installed: run runner/install.sh, which downloads pi-term's bundled copy (or sudo apt install bubblewrap, or sudo dnf install bubblewrap)";
+	}
+	const first = stderr.trim().split("\n")[0] || "no error output";
+	if (/permission denied|operation not permitted|no permissions|namespace/i.test(stderr)) {
+		if (sysctl("kernel/apparmor_restrict_unprivileged_userns") === "1") {
+			return (
+				`AppArmor blocks the user namespaces bubblewrap needs (kernel.apparmor_restrict_unprivileged_userns=1, Ubuntu 23.10 and later): ${SANDBOX_PACKAGE}. ` +
+				"For bubblewrap alone, Ubuntu's own profile does the same: " +
+				"sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict " +
+				"(an unconfined bwrap profile, or sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0, lifts the restriction for every program)"
+			);
+		}
+		if (sysctl("kernel/unprivileged_userns_clone") === "0") {
+			return "unprivileged user namespaces are off (kernel.unprivileged_userns_clone=0); turn them on: sudo sysctl kernel.unprivileged_userns_clone=1";
+		}
+		if (sysctl("user/max_user_namespaces") === "0") {
+			return "user namespaces are off (user.max_user_namespaces=0); turn them on: sudo sysctl user.max_user_namespaces=15000";
+		}
+	}
+	return `bubblewrap cannot start a sandbox here: ${first}`;
+}
+
+const readSysctl = (name: string) => {
+	try {
+		return readFileSync(join("/proc/sys", name), "utf8").trim();
+	} catch {
+		return undefined;
+	}
+};
+
+/** The policy the probes confine `true` with: nothing granted. */
+const EMPTY_POLICY: AccessPolicy = { grants: [], deny: [], readOnly: [], toolPaths: [], toolWritePaths: [], shellEnv: {}, scratch: [], shell: "sandbox", summary: { folders: [] } };
+
+/**
+ * Runs `true` under the same bubblewrap flags as commands (with nothing granted, and on WSL 2 the seccomp filter), so a
+ * broken setup shows at start.
+ */
+export function probeBwrapRun(bwrap: string, seccomp?: Buffer): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+	const filter = seccomp === undefined ? {} : { seccomp: 0 };
+	const result = spawnSync(bwrap, [...bwrapArgs(EMPTY_POLICY, { tmp: "/", chdir: "/", ...filter }), "--", "true"], { encoding: "utf8", timeout: 10_000, input: seccomp });
+	if (result.status === 0) return { ok: true };
+	if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return { ok: false, reason: bwrapFailure(undefined, readSysctl) };
+	return { ok: false, reason: bwrapFailure(result.stderr || result.error?.message || `exit code ${result.status}`, readSysctl) };
+}
+
+/** How the probes run a copy, so tests can stand in for bubblewrap and pasta. */
+export type ProbeRunners = {
+	readonly bwrap?: (bwrap: string, seccomp?: Buffer) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+	readonly pasta?: (bwrap: string, pasta: string) => CommandNetwork;
+};
+
+const whose = (tool: SandboxTool) => (tool.origin === "system" ? "the system's" : "pi-term's bundled");
+
+/** The copies' failures, one each (the same reason once), for the runner's log and the refusal. */
+const failures = (tried: readonly { readonly tool: SandboxTool; readonly reason: string }[]) =>
+	[...new Map(tried.map(({ tool, reason }) => [reason, `${whose(tool)} ${tool.path}: ${reason}`])).values()];
+
+/** The upstream version the manifest pins for `tool`, after a space; nothing if the manifest cannot be read (never throws). */
+const upstreamOf = (tool: ToolName) => {
+	try {
+		return ` ${sandboxToolsManifest().tools[tool].upstream}`;
+	} catch {
+		return "";
+	}
+};
+
+/**
+ * Why the bundled copy of `tool` was taken: the copies tried before it failed (`tried`), it is tried first
+ * (--sandbox-tools=bundled), or there is no other.
+ */
+const bundledWhy = (
+	tool: ToolName,
+	tried: readonly { readonly tool: SandboxTool; readonly reason: string }[],
+	choice: ToolsChoice | undefined,
+	refused: readonly string[] = [],
+) =>
+	`pi-term's bundled${upstreamOf(tool)}, ${
+		tried.length > 0
+			? `as ${failures(tried).join("; ")}`
+			: choice === "bundled"
+				? "as runner/install.sh --sandbox-tools=bundled tries it first"
+				: refused.length > 0
+					? `as the machine's is not used (${refused.join("; ")})`
+					: "as there is none on the PATH"
+	}`;
+
+/**
+ * Probes the sandbox: each copy of bubblewrap in turn (`toolCandidates`: the system's, then pi-term's bundled one) until
+ * one runs `true` under the commands' flags, then each copy of pasta until one runs that bubblewrap in a network
+ * namespace of its own (`probePasta`); without one, commands still run, offline. So a system bwrap that cannot make a
+ * sandbox gives way to the bundled one, and the other way round. Never anything unconfined: with no bubblewrap that
+ * works, the reason, every copy's.
+ */
+export function probeSandbox(
+	options: { readonly seccomp?: Buffer; readonly sources?: ToolSources; readonly bwraps?: readonly SandboxTool[]; readonly run?: ProbeRunners } = {},
+): SandboxProbe {
+	const sources = options.sources ?? {};
+	const runBwrap = options.run?.bwrap ?? probeBwrapRun;
+	const runPasta = options.run?.pasta ?? ((bwrap: string, pasta: string) => probePasta(bwrap, EMPTY_POLICY, sources.path, sources.wsl, pasta, findIn(sources)));
+	const bwraps: ReturnType<typeof toolCandidates> = options.bwraps === undefined ? toolCandidates("bwrap", sources) : { candidates: [...options.bwraps], refused: [] };
+	const tried: { tool: SandboxTool; reason: string }[] = [];
+	let tool: SandboxTool | undefined;
+	for (const candidate of bwraps.candidates) {
+		const result = runBwrap(candidate.path, options.seccomp);
+		if (result.ok) {
+			tool = candidate;
+			break;
+		}
+		tried.push({ tool: candidate, reason: result.reason });
+	}
+	const bundledNote = bwraps.skipped === undefined ? [] : [`pi-term's bundled bwrap: ${bwraps.skipped}`];
+	if (tool === undefined) {
+		const reasons = tried.length === 0 ? [noBwrap(bwraps.refused)] : tried.length === 1 && bundledNote.length === 0 ? [tried[0].reason] : failures(tried);
+		return { ok: false, reason: [...reasons, ...bundledNote].join("; ") };
+	}
+	const why = tool.origin === "system" ? "the system's" : bundledWhy("bwrap", tried, sources.choice, bwraps.refused);
+	const notes = bwraps.unusable && bwraps.skipped !== undefined ? [`pi-term's bundled bwrap is not used: ${bwraps.skipped}`] : [];
+	const pastas = toolCandidates("pasta", sources);
+	const triedPasta: { tool: SandboxTool; reason: string }[] = [];
+	let network: CommandNetwork | undefined;
+	let pastaTool: SandboxTool | undefined;
+	for (const candidate of pastas.candidates) {
+		const result = runPasta(tool.path, candidate.path);
+		if (result.ok) {
+			network = result;
+			pastaTool = candidate;
+			break;
+		}
+		triedPasta.push({ tool: candidate, reason: result.reason });
+	}
+	if (pastas.unusable && pastas.skipped !== undefined) notes.push(`pi-term's bundled pasta is not used: ${pastas.skipped}`);
+	let net: string;
+	if (network === undefined || pastaTool === undefined) {
+		const pastaNote = pastas.skipped === undefined ? [] : [`pi-term's bundled pasta: ${pastas.skipped}`];
+		const reasons = triedPasta.length === 0 ? [noPasta(pastas.refused)] : triedPasta.length === 1 ? [triedPasta[0].reason] : failures(triedPasta);
+		network = { ok: false, reason: [...reasons, ...(triedPasta.length === 0 ? pastaNote : [])].join("; ") };
+		net = network.reason;
+	} else {
+		const pastaWhy = pastaTool.origin === "system" ? "the system's" : bundledWhy("pasta", triedPasta, sources.choice, pastas.refused);
+		net = `each command in its own network namespace through pasta ${pastaTool.path} (${pastaWhy})`;
+	}
+	const log = [`sandbox: bubblewrap ${tool.path} (${why}); ${net}`, ...notes].join("; ");
+	return { ok: true, bwrap: tool.path, tool, network, ...(pastaTool !== undefined && network.ok && { pastaTool }), log };
+}
+
+/**
+ * The probe with one bubblewrap (`bwrap`), or each copy on the PATH when none is given (`probeSandbox`), and pasta from
+ * the PATH. pi-term's bundled copies need the runner's state folder to run from (`sandboxUnavailable`). On WSL (`wsl`),
+ * pasta and its helpers are never taken from a Windows drive (`findProgram`).
+ */
+export function probeBubblewrap(bwrap?: string, seccomp?: Buffer, wsl?: Pick<WslInfo, "drives" | "automountRoot">): SandboxProbe {
+	return probeSandbox({ seccomp, sources: { wsl }, ...(bwrap !== undefined && { bwraps: [{ path: bwrap, origin: "system" }] }) });
+}
+
+/**
+ * The probe the runner runs for `policy`, and install.sh before it starts the runner (runner/sandbox-probe.ts), so both
+ * choose alike: the copies install.sh's --sandbox-tools allows (`toolsChoice`, from `stateDir`), none from a folder
+ * commands may write (`commandWritable`) or on a Windows drive, pi-term's run from the state folder (`bundledRunFrom`),
+ * and on WSL 2 under the vsock filter. `extra` is for tests: probe runners and who may own a system copy.
+ */
+export function probeForPolicy(
+	policy: AccessPolicy,
+	stateDir: string | undefined,
+	extra: { readonly run?: ProbeRunners; readonly owners?: readonly number[] } = {},
+): SandboxProbe {
+	const choice = stateDir === undefined ? "auto" : toolsChoice(stateDir);
+	const runFrom = stateDir === undefined ? undefined : bundledRunFrom(stateDir);
+	const sources: ToolSources = { wsl: policy.wsl, choice, writable: commandWritable(policy), runFrom, ...(extra.owners !== undefined && { owners: extra.owners }) };
+	return probeSandbox({ seccomp: policy.wsl !== undefined ? vsockFilter() : undefined, sources, run: extra.run });
+}
+
+/**
+ * What the probe depends on in a policy: the folders commands may write, and on WSL where the Windows drives are
+ * mounted. A policy that changes either probes again, so a launcher found before is looked at afresh (a folder now
+ * on a Windows drive, say).
+ */
+export const probeKey = (policy: AccessPolicy) => JSON.stringify([commandWritable(policy), policy.wsl?.automountRoot ?? null, policy.wsl?.drives ?? null]);
+
+let probed: SandboxProbe | undefined;
+/** `probeKey` when the probe ran. */
+let probedFor: string | undefined;
+
+/**
+ * Why someone other than this user or root could change the folder the shell wrapper is in (`<stateDir>/sandbox`), or
+ * undefined. pi runs the wrapper by that path for every command, and the runner's checked copies of pi-term's tools
+ * are beside it (`bundledRunFrom`), so every folder exec goes through must pass `folderProblem`: the real path's, and
+ * those holding a symlink on the way. A folder that is not there yet is made by the runner, as its own.
+ */
+export function stateFolderProblem(stateDir: string, owners: FolderOwners = {}): string | undefined {
+	const dir = join(stateDir, "sandbox");
+	let places: string[];
+	try {
+		places = [realOf(dir), ...(symlinkHops(dir)?.links.map(dirname) ?? [])];
+	} catch (error) {
+		return `the runner's state folder cannot be read (${error instanceof Error ? error.message : error})`;
+	}
+	const rules = ownersFor(owners);
+	for (const [i, place] of places.entries()) {
+		const problem = folderProblem(place, rules, i === 0 ? 1 : 0);
+		if (problem !== undefined && !problem.missing) {
+			return `${problem.reason}, so someone else could replace the shell wrapper commands run through (${join(dir, "bash")}): make it this user's (or root's) and not writable by group or others (chmod go-w)`;
+		}
+	}
+	return undefined;
+}
+
 /** Environment variables that look like credentials are not passed to shell commands. */
 export function scrubbedEnv(env: NodeJS.ProcessEnv): Record<string, undefined> {
 	const removed: Record<string, undefined> = {};
@@ -418,27 +1494,119 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv): Record<string, undefined> {
 /** How to start a confined process: the command and the arguments before the program's own. */
 export type Confinement = { readonly command: string; readonly args: readonly string[] };
 
+/**
+ * What rules the sandbox out on Linux before any probe: WSL 1, or a state folder someone else could change
+ * (`stateFolderProblem`). The runner (`sandboxUnavailable`) and install.sh's probe (runner/sandbox-probe.ts) both ask
+ * it first, so install.sh never reports a sandbox the runner then refuses.
+ */
+export function sandboxRuledOut(policy: AccessPolicy, stateDir: string | undefined): string | undefined {
+	if (policy.wsl?.version === 1) return WSL1_UNSUPPORTED;
+	return stateDir === undefined ? undefined : stateFolderProblem(stateDir, { wsl: policy.wsl });
+}
+
+/**
+ * Why commands and the file helper cannot be confined on this machine, or undefined when they can. They are never run
+ * unconfined instead: on Linux the sandbox is bubblewrap, probed once (`probeForPolicy`), and again when the policy
+ * changes the folders commands may write or, on WSL, the drives (`probeKey`). pi-term's bundled copies run from the
+ * state folder (`bundledRunFrom`), which, with the shell wrapper's, no one else may be able to change
+ * (`stateFolderProblem`).
+ */
+export function sandboxUnavailable(policy: AccessPolicy, stateDir?: string): string | undefined {
+	if (process.platform === "darwin" || policy.shell === "container") return undefined;
+	if (process.platform !== "linux") return `the sandbox needs macOS or Linux, not ${process.platform}`;
+	const ruledOut = sandboxRuledOut(policy, stateDir);
+	if (ruledOut !== undefined) return ruledOut;
+	const key = probeKey(policy);
+	if (probed === undefined || probedFor !== key) {
+		probed = probeForPolicy(policy, stateDir);
+		probedFor = key;
+	}
+	return probed.ok ? undefined : probed.reason;
+}
+
+/** WSL 1 runs Linux programs without a Linux kernel: no namespaces, so no bubblewrap. */
+export const WSL1_UNSUPPORTED =
+	"WSL 1 has no Linux kernel namespaces, so bubblewrap cannot run; convert this distro to WSL 2 (in Windows: wsl.exe --set-version <distro> 2)";
+
+/**
+ * On WSL, the folders that are on a Windows drive (the runner's code, a granted folder): slow through the drive's file
+ * server, and with permissions WSL makes up, so the sandbox's read-only mounts are the only thing keeping commands out.
+ */
+export function windowsDriveWarnings(policy: AccessPolicy, repo = RUNNER_ROOT): string[] {
+	const wsl = policy.wsl;
+	if (wsl === undefined) return [];
+	const warnings: string[] = [];
+	const advice = "slow, and its file permissions are not real; keep it in the Linux file system (such as ~/code) instead";
+	if (onWindowsDrive(canonical(repo), wsl)) warnings.push(`the runner's code (${repo}) is on a Windows drive: ${advice}`);
+	for (const folder of policy.summary.folders) {
+		if (onWindowsDrive(canonical(expandHome(folder.path)), wsl)) warnings.push(`the granted folder ${folder.path} is on a Windows drive: ${advice}`);
+	}
+	return warnings;
+}
+
+/** The host's resolv.conf, which pasta forwards DNS by (and whose search domains commands keep). */
+const HOST_RESOLV_CONF = "/etc/resolv.conf";
+
+const readText = (path: string) => {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * On WSL, the Windows drives as detection finds them now (`windowsDrives`): one mounted since, at a letter or anywhere
+ * else (`mount -t drvfs E: /media/usb`), changes it, so the policy reloads and a grant above the drive stops reaching
+ * it. Commands already running keep the mounts they started with; a mount made below one of their mounts reaches them.
+ */
+export function wslDriveStamp(
+	automountRoot: string,
+	mountinfo = readText("/proc/self/mountinfo"),
+	directory = (path: string) => hostFacts.directory(path),
+): string {
+	return windowsDrives(mountinfo, automountRoot, directory).join("\0");
+}
+
 /** The policy for this machine, reloaded when the config file changes, with the sandbox files kept in step. */
 export class AccessControl {
 	private current: AccessPolicy;
 	private stamp: string | undefined;
+	private denied = "";
 	/** Counts policy loads, so a process confined under an older policy can be replaced. */
 	generation = 0;
-	/** The shell commands run through: sandbox-exec with the generated profile, then bash. */
+	/** The shell commands run through: sandbox-exec with the generated profile (bwrap on Linux), then bash. */
 	readonly shellPath: string;
 	private readonly profilePath: string;
 	private readonly helperProfilePath: string;
+	/** On WSL 2, the seccomp filter commands run under (`vsockFilter`). */
+	private readonly seccompPath: string;
+	/** On Linux with pasta, the resolv.conf commands see, and the host's it was made from. */
+	private readonly resolvPath: string;
+	private hostResolv: string | undefined | null = null;
+	private resolvError: string | undefined;
+	private hostPorts: readonly number[] = [];
+	/** On Linux, the file helper's bubblewrap arguments for the current policy. */
+	private helperBwrap: readonly string[] = [];
+	/** On Linux, why a protected path could not be given a placeholder to mask, which leaves the sandbox unusable. */
+	private placeholderFailure: string | undefined;
+	private uncreatable: ReadonlySet<string> = new Set();
 	onChange: (summary: AccessSummary) => void = () => {};
 	readonly file: string;
 	private readonly stateDir: string;
+	/** What machine this is, read again at every load (the drives change). */
+	private readonly detect: () => HostPlatform;
 
-	constructor(file: string, stateDir: string) {
+	constructor(file: string, stateDir: string, detect: () => HostPlatform = () => detectPlatform()) {
 		this.file = file;
 		this.stateDir = stateDir;
+		this.detect = detect;
 		const sandboxDir = join(stateDir, "sandbox");
 		this.profilePath = join(sandboxDir, "shell.sb");
 		this.helperProfilePath = join(sandboxDir, "files.sb");
 		this.shellPath = join(sandboxDir, "bash");
+		this.resolvPath = join(sandboxDir, "resolv.conf");
+		this.seccompPath = join(sandboxDir, "vsock.bpf");
 		this.current = this.load();
 	}
 
@@ -448,10 +1616,10 @@ export class AccessControl {
 
 	/** The current policy; re-read if the file changed since the last call. */
 	policy(): AccessPolicy {
-		if (this.fileStamp() !== this.stamp) {
+		if (this.fileStamp() !== this.stamp || this.denyStamp(this.current) !== this.denied) {
 			this.current = this.load();
 			this.onChange(this.current.summary);
-		}
+		} else if (this.usesPasta(this.current)) this.writeResolv();
 		return this.current;
 	}
 
@@ -464,19 +1632,86 @@ export class AccessControl {
 		return protectedInside(this.policy(), path);
 	}
 
+	/** On WSL, the runner's code or granted folders that are on a Windows drive. */
+	windowsDriveWarnings(): string[] {
+		return windowsDriveWarnings(this.policy());
+	}
+
+	/** Why commands and the file helper cannot be confined here, or undefined when they can. */
+	sandboxUnavailable(): string | undefined {
+		const policy = this.policy();
+		return sandboxUnavailable(policy, this.stateDir) ?? (policy.shell === "sandbox" ? this.placeholderFailure : undefined);
+	}
+
 	/**
-	 * How to run a node program under the same confinement as shell commands: the macOS sandbox (this profile also
-	 * lets node and the runner's own code load), or the commands' user in a container. Unconfined elsewhere, where the
-	 * runner refuses shell commands but still serves files.
+	 * Ports on the host's loopback that commands may reach (as the same port on their own): the runner's git proxy.
+	 * Only on Linux with pasta; elsewhere commands share the host's loopback, or (without pasta) have no network.
 	 */
-	nodeConfinement(): Confinement {
+	forwardHostPorts(ports: readonly number[]): void {
+		this.hostPorts = [...ports];
+		this.writeSandbox(this.current);
+	}
+
+	/**
+	 * On Linux, one line for the runner's log: which bubblewrap and pasta commands run through, the system's or pi-term's
+	 * bundled copies, and why (`probeSandbox`); or nothing where there is no sandbox to describe.
+	 */
+	sandboxDescription(): string | undefined {
+		const policy = this.policy();
+		if (process.platform !== "linux" || policy.shell !== "sandbox" || this.sandboxUnavailable() !== undefined || !probed?.ok) return undefined;
+		return probed.log;
+	}
+
+	/** On Linux, why commands get no network (they still run, in a network namespace with only loopback). */
+	networkUnavailable(): string | undefined {
+		const policy = this.policy();
+		if (process.platform !== "linux" || policy.shell !== "sandbox" || this.sandboxUnavailable() !== undefined || !probed?.ok) return undefined;
+		return probed.network.ok ? undefined : probed.network.reason;
+	}
+
+	private usesPasta(policy: AccessPolicy): boolean {
+		return process.platform === "linux" && policy.shell === "sandbox" && probed?.ok === true && probed.network.ok;
+	}
+
+	/**
+	 * Keeps the commands' resolv.conf in step with the host's (a new network or VPN changes its search domains). A new
+	 * file, not an edit: running commands keep the one bound into them.
+	 */
+	private writeResolv(): void {
+		const host = readText(HOST_RESOLV_CONF);
+		if (host === this.hostResolv) return;
+		const temp = `${this.resolvPath}.${process.pid}.tmp`;
+		try {
+			writeFileSync(temp, sandboxResolvConf(host), { mode: 0o644 });
+			renameSync(temp, this.resolvPath);
+			this.hostResolv = host;
+			this.resolvError = undefined;
+		} catch (error) {
+			// A full or read-only state folder: commands keep the last one written, and the next call tries again.
+			rmSync(temp, { force: true });
+			if (this.resolvError !== String(error)) {
+				this.resolvError = String(error);
+				console.log(`${new Date().toISOString()} commands keep their previous resolv.conf: ${error}`);
+			}
+		}
+	}
+
+	/**
+	 * How to run a node program under the same confinement as shell commands: the macOS sandbox or bubblewrap (these
+	 * also let node and the runner's own code load), or the commands' user in a container. With no sandbox, the reason
+	 * instead: the program does not run.
+	 */
+	nodeConfinement(): Confinement | { readonly unavailable: string } {
 		const policy = this.policy();
 		if (process.platform === "darwin") return { command: "/usr/bin/sandbox-exec", args: ["-f", this.helperProfilePath, process.execPath] };
-		if (policy.shell === "container" && policy.shellUser) {
+		if (policy.shell === "container") {
 			const user = policy.shellUser;
+			if (!user) return { command: process.execPath, args: [] };
 			return { command: "setpriv", args: [`--reuid=${user}`, `--regid=${user}`, "--init-groups", process.execPath] };
 		}
-		return { command: process.execPath, args: [] };
+		const unavailable = sandboxUnavailable(policy, this.stateDir) ?? this.placeholderFailure;
+		if (unavailable !== undefined || !probed?.ok) return { unavailable: unavailable ?? "no sandbox" };
+		return { command: probed.bwrap, args: [...this.helperBwrap, "--", process.execPath] };
 	}
 
 	private fileStamp(): string | undefined {
@@ -488,6 +1723,18 @@ export class AccessControl {
 		}
 	}
 
+	/**
+	 * On Linux, which protected and read-only paths exist: bubblewrap masks and binds what is there when the policy
+	 * loads, so a credential folder created later (`aws configure`) under a read-only grant reloads it, as does a
+	 * read-only folder that appears or goes away. On WSL, so does a Windows drive mounted since (`wslDriveStamp`):
+	 * `drives`, at a load, are the ones the policy was built from, so one mounted while it loads still differs.
+	 */
+	private denyStamp(policy: AccessPolicy, drives = policy.wsl && wslDriveStamp(policy.wsl.automountRoot)): string {
+		if (process.platform !== "linux" || policy.shell !== "sandbox") return "";
+		const stamp = [...policy.deny, ...policy.readOnly].map((path) => (pathKind(path) === "missing" ? 0 : 1)).join("");
+		return drives === undefined ? stamp : `${stamp}:${drives}`;
+	}
+
 	private load(): AccessPolicy {
 		this.stamp = this.fileStamp();
 		this.generation++;
@@ -497,9 +1744,39 @@ export class AccessControl {
 		} catch {
 			text = undefined;
 		}
-		const policy = policyFrom(text, this.file, this.stateDir);
+		const host = this.detect();
+		const policy = policyFrom(text, this.file, this.stateDir, host);
 		this.writeSandbox(policy);
+		this.denied = this.denyStamp(policy, host.wsl?.drives.join("\0"));
 		return policy;
+	}
+
+	/**
+	 * Creates the placeholders `denyPlaceholders` names (private to the user). One the runner may not create, commands
+	 * may not either (same user), so it is left out of the masks, and the reload covers it should it appear; any other
+	 * failure is the reason the sandbox is unavailable.
+	 */
+	private createPlaceholders(policy: AccessPolicy): string | undefined {
+		const builtIn = builtInDeny(this.stateDir).map((path) => canonical(expandHome(path)));
+		const uncreatable = new Set<string>();
+		this.uncreatable = uncreatable;
+		for (const { path, file } of denyPlaceholders(policy, builtIn)) {
+			try {
+				if (file) {
+					mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+					writeFileSync(path, "", { flag: "wx", mode: 0o600 });
+				} else mkdirSync(path, { recursive: true, mode: 0o700 });
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === "EEXIST") continue;
+				if (code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOTDIR") {
+					uncreatable.add(path);
+					continue;
+				}
+				return `cannot create ${path} to keep it hidden from commands: ${error instanceof Error ? error.message : error}`;
+			}
+		}
+		return undefined;
 	}
 
 	private writeSandbox(policy: AccessPolicy): void {
@@ -509,20 +1786,52 @@ export class AccessControl {
 		renameSync(temp, this.profilePath);
 		// node itself, and the runner code and packages the helper loads.
 		const runtime = [dirname(dirname(process.execPath)), ...["runner", "src", "node_modules", "package.json"].map((part) => join(RUNNER_ROOT, part))];
+		const extraReads = [...new Set([...runtime, ...runtime.map(canonical)])];
 		const helperPolicy = { ...policy, toolWritePaths: [], keychain: undefined };
-		writeFileSync(temp, seatbeltProfile(helperPolicy, [...new Set([...runtime, ...runtime.map(canonical)])]), { mode: 0o600 });
+		writeFileSync(temp, seatbeltProfile(helperPolicy, extraReads), { mode: 0o600 });
 		renameSync(temp, this.helperProfilePath);
-		const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 		const quoted = quote(this.profilePath);
 		const user = policy.shellUser;
-		const command =
-			policy.shell === "container" && process.platform !== "darwin"
-				? user
-					? `exec setpriv --reuid=${user} --regid=${user} --init-groups /bin/bash "$@"`
-					: `exec /bin/bash "$@"`
-				: `exec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"`;
+		let command: string;
+		// Before the access config's variables: on Linux with pasta, the loader's are unset first (`LOADER_SCRUB`).
+		let scrub = "";
+		if (process.platform === "darwin") command = `exec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"`;
+		else if (policy.shell === "container") {
+			command = user ? `exec setpriv --reuid=${user} --regid=${user} --init-groups /bin/bash "$@"` : `exec /bin/bash "$@"`;
+		} else {
+			// The agent's /tmp: shared by its commands and the file helper, apart from the host's (and its sockets).
+			const tmp = join(dirname(this.profilePath), "tmp");
+			let unavailable = sandboxUnavailable(policy, this.stateDir);
+			if (unavailable === undefined && probed?.ok) {
+				mkdirSync(tmp, { recursive: true, mode: 0o700 });
+				unavailable = this.placeholderFailure = this.createPlaceholders(policy);
+			} else this.placeholderFailure = undefined;
+			if (unavailable !== undefined || !probed?.ok) {
+				// The runner refuses commands before this; should one get here anyway, it fails rather than runs unconfined.
+				command = `echo ${quote(`shell unavailable on this machine: ${unavailable ?? "no sandbox"}`)} >&2; exit 126`;
+			} else {
+				const uncreatable = this.uncreatable;
+				this.helperBwrap = bwrapArgs(helperPolicy, { extraReads, tmp, chdir: "/", uncreatable, hostNetwork: true });
+				let pasta: BwrapOptions["pasta"];
+				if (probed.network.ok) {
+					scrub = LOADER_SCRUB;
+					this.hostResolv = null;
+					this.writeResolv();
+					pasta = { resolvConf: this.resolvPath, uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
+				}
+				// On WSL 2, commands also run under the vsock filter, and without Windows folders on their PATH.
+				let seccomp: string | undefined;
+				if (policy.wsl !== undefined) {
+					writeFileSync(temp, vsockFilter(), { mode: 0o600 });
+					renameSync(temp, this.seccompPath);
+					seccomp = this.seccompPath;
+				}
+				const args = bwrapArgs(policy, { tmp, uncreatable, pasta, ...(seccomp !== undefined && { seccomp: SECCOMP_FD }) });
+				command = `${policy.wsl !== undefined ? sandboxPathFilter(policy.wsl) : ""}${shellCommand(probed.bwrap, args, probed.network, this.hostPorts, seccomp)}`;
+			}
+		}
 		const exports = Object.entries(policy.shellEnv).map(([name, value]) => `export ${name}=${quote(value)}\n`);
-		writeFileSync(this.shellPath, `#!/bin/sh\n${exports.join("")}${command}\n`, { mode: 0o700 });
+		writeFileSync(this.shellPath, `#!/bin/sh\n${scrub}${exports.join("")}${command}\n`, { mode: 0o700 });
 		chmodSync(this.shellPath, 0o700);
 	}
 }

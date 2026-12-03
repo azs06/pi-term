@@ -126,6 +126,16 @@ describe("claude_code", () => {
 		expect(commands.cwds).toEqual(["/Users/test/code/pi-term/scratch/a", "/etc"]);
 	});
 
+	it("never runs on a Mac the user restricted, though it is connected", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("claude-code-restricted"));
+		const commands = await mac(stub, mark({ t: "result", ok: true, text: "done" }));
+		const restricted = await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "mac", preset: "restricted" }) });
+		expect(restricted.status).toBe(200);
+		const { isError } = await toolResult(stub, { task: "x" });
+		expect(isError).toBe(true);
+		expect(commands).toHaveLength(0);
+	});
+
 	it("doesn't run anywhere else while the Mac is offline", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("claude-code-offline"));
 		const { text, isError } = await toolResult(stub, { task: "x" });

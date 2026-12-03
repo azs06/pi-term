@@ -5,7 +5,7 @@ import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { byteRange, SLICE_BYTES } from "../src/file-route.ts";
 import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
-import { openRunnerSocket, waitForRunner } from "./helpers.ts";
+import { mintReservedToken, openRunnerSocket, waitForRunner } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const GIF = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0]);
@@ -30,7 +30,8 @@ const mac = (stub: DurableObjectStub) => machine(stub, MAC, FILES);
 
 /** A machine with `files`; every other path is missing, /Users/test/secret.png is denied, and so is all of `outside`. */
 async function machine(stub: DurableObjectStub, hello: RunnerHello, FILES: Record<string, Uint8Array>, outside?: string) {
-	const socket = await openRunnerSocket(stub, hello.runnerId);
+	// pi-term mints the cloud machine's credential itself; the user can't.
+	const socket = await openRunnerSocket(stub, hello.runnerId, hello.runnerId === "cloud" ? await mintReservedToken(stub) : undefined);
 	const MAC = hello;
 	const calls: CallFrame[] = [];
 	socket.addEventListener("message", (event) => {

@@ -10,7 +10,7 @@ import { MAX_SKILLS, SKILLS_DIR, type SkillSummary, type SkillsFrame, WORKSPACE_
 
 const key = (runnerId: string) => `skills:${runnerId}`;
 
-/** Keep a runner's list; the Mac's wins over the cloud machine's (whose notes may be behind). */
+/** Keep a runner's list; which runners' lists the prompt shows is the extension's choice. */
 export function storeSkills(kv: SyncKvStorage, runnerId: string, frame: SkillsFrame): void {
 	if (!Array.isArray(frame.skills)) return;
 	const skills = frame.skills
@@ -29,9 +29,23 @@ export function skillsText(skills: readonly SkillSummary[] | undefined, workspac
 	return [`Skills the user taught you. Before doing a task one of them covers, read its SKILL.md with your read tool and follow it. ${teach}`, `<skills>\n${list.replaceAll("</skills>", "</skills_>")}\n</skills>`].join("\n");
 }
 
-export function skillsExtension(kv: SyncKvStorage, runners: readonly string[], workspace: () => string = () => `~/${WORKSPACE_FOLDER}`) {
+/**
+ * The skills of the user's machines, one per file: a machine that synced a skill the others haven't yet adds it, and
+ * the first machine listing a file names it (`runners` puts the primary first). The cloud machine's list, whose notes
+ * may be behind, counts only when no machine of the user's has reported one.
+ */
+export function unionSkills(kv: SyncKvStorage, runners: readonly string[], fallback: readonly string[] = []): SkillSummary[] | undefined {
+	const lists = runners.map((id) => kv.get<SkillSummary[]>(key(id))).filter((list) => list !== undefined);
+	if (lists.length === 0) return fallback.map((id) => kv.get<SkillSummary[]>(key(id))).find((list) => list !== undefined);
+	const byFile = new Map<string, SkillSummary>();
+	for (const skill of lists.flat()) if (!byFile.has(skill.file)) byFile.set(skill.file, skill);
+	return [...byFile.values()].slice(0, MAX_SKILLS);
+}
+
+/** `runners`: the user's machines, primary first; `fallback`: the cloud machine. */
+export function skillsExtension(kv: SyncKvStorage, runners: () => readonly string[], fallback: readonly string[], workspace: () => string = () => `~/${WORKSPACE_FOLDER}`) {
 	return defineExtension({
 		name: "skills",
-		sections: [section("skills", () => skillsText(runners.map((id) => kv.get<SkillSummary[]>(key(id))).find((list) => list !== undefined), workspace()))],
+		sections: [section("skills", () => skillsText(unionSkills(kv, runners(), fallback), workspace()))],
 	});
 }

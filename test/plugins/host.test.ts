@@ -47,7 +47,8 @@ async function run(host: PluginHost, name: string, args: Record<string, unknown>
 	const tool = host.extensions()[0]!.tools!.find((each) => each.name === name);
 	if (tool === undefined) throw new Error(`no tool ${name}`);
 	const result = await tool.execute(args as never, { conversationId } as never, BACKGROUND_CONTEXT);
-	const text = (result.content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("");
+	if (result.kind !== undefined) throw new Error(`${name} parked`);
+	const text = (result.output ?? []).map((block) => (block.type === "text" ? block.text : "")).join("");
 	return { ...result, text };
 }
 
@@ -247,7 +248,7 @@ describe("plugin tools", () => {
 			host.setAdded("fake", false);
 			const result = await held.execute({ ids: ["1"] } as never, { conversationId: 5 } as never, BACKGROUND_CONTEXT);
 			expect(result.isError).toBe(true);
-			expect(result.content).toEqual([{ type: "text", text: "fake_items can't run: Fake isn't added: the user adds it in Settings → Connectors." }]);
+			expect(result.output).toEqual([{ type: "text", text: "fake_items can't run: Fake isn't added: the user adds it in Settings → Connectors." }]);
 			expect(seen).toEqual([]);
 			host.setAdded("fake", true);
 			expect((await run(host, "fake_items", { ids: ["1"] })).isError).toBeFalsy();

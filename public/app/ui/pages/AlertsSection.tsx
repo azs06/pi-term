@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { toast } from "../../lib/toast.ts";
+import { deviceId } from "../../store/device.ts";
 import { authHeaders, postJSON } from "../../store/queries.ts";
 import { alerts, deviceLabel, fromBase64Url, renderAlerts } from "./boot.ts";
 
@@ -51,7 +52,8 @@ export function AlertsRow() {
 			if (!response.ok) throw new Error(`/push: ${response.status}`);
 			const { publicKey } = (await response.json()) as { publicKey: string };
 			const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(publicKey) });
-			await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel() });
+			// With this device's id, so a push skips it while it is in use, and Settings → Devices shows its alerts on.
+			await postJSON("/push/subscribe", { subscription: subscription.toJSON(), label: deviceLabel(), deviceId });
 			toast("info", "Notifications on: you'll get one when your agent has news.");
 			renderAlerts(true);
 		} catch (error) {

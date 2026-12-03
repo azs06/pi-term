@@ -7,9 +7,10 @@ import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { focusComposer } from "../../lib/focus.ts";
 import { toast } from "../../lib/toast.ts";
 import { app, pinToBottom } from "../../store/app.ts";
-import { addSending, mainLabel, sizeLabel, tagLine } from "../../state.js";
+import { addSending, mainLabel, severalMachines, sizeLabel, tagLine } from "../../state.js";
 import { addToDraft, draftByKey, dropNoteFrom, replaceDraft, setDraftText } from "../../store/chat.ts";
 import { send } from "../../store/connection.ts";
+import { draftSent, heardAt } from "../../store/drafts.ts";
 import { commit, current, notify } from "../../store/conversation.ts";
 import { authHeaders } from "../../store/queries.ts";
 import type { Attachment, Draft, Mention, Photo } from "../../store/types.ts";
@@ -74,12 +75,16 @@ export function submit(steer: boolean): void {
 	const agents = mentions.flatMap((m) => (m.kind === "agent" ? [m.id] : []));
 	const text = submitText(typed, draft.attachments, mentions);
 	const requestId = crypto.randomUUID();
-	const sent = send({ type: "submit", text, steer, requestId, ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
+	// `clearsDraft`: the chat's draft is used up on every device, unless written on another since this page heard it
+	// (src/clients.ts draftSent), so sending it again (the socket closed before its ack, a reload) empties nothing newer.
+	const sent = send({ type: "submit", text, steer, requestId, clearsDraft: heardAt(current().focusId), ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
 	// In the chat at once, not after the round trip to the agent. One held for a new chat not made yet isn't shown.
 	const conversationId = sent?.conversationId;
 	const photos = draft.photos.map((p) => p.url);
 	if (conversationId !== undefined) commit((s) => addSending(s, { requestId, conversationId, text }, photos));
 	replaceDraft({ text: "", photos: [], attachments: [], mentions: [] });
+	// Emptied by the send, which the server does on every device: not a change to send as well.
+	if (conversationId !== undefined) draftSent(conversationId);
 	pinToBottom();
 }
 
@@ -156,11 +161,13 @@ export async function saveNote(): Promise<void> {
 		const response = await fetch("/capture", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
 		const result = (await response.json()) as { written?: boolean; error?: string };
 		if (!response.ok) throw new Error(result.error ?? String(response.status));
-		// Out of the draft it came from: the composer if that chat is shown, else its kept draft (not another chat's).
-		if (current().focusId === from) setDraftText("");
-		else dropNoteFrom(from, text);
+		// Out of the draft it came from: the composer if that chat is shown, else its kept draft (not another chat's). Only
+		// while it still holds the note's words: a draft that came from another device meanwhile isn't the note, and stays.
+		if (current().focusId === from) {
+			if (app.getState().composer.draft.text.trim() === text) setDraftText("");
+		} else dropNoteFrom(from, text);
 		pinToBottom();
-		toast("info", result.written ? "Saved to workspace/inbox.md." : "Noted; it goes into workspace/inbox.md when your Mac wakes.");
+		toast("info", result.written ? "Saved to workspace/inbox.md." : `Noted; it goes into workspace/inbox.md when ${wakes()}.`);
 	} catch (error) {
 		toast("error", `Could not save the note: ${why(error)}`);
 	} finally {
@@ -182,14 +189,17 @@ export function clock(elapsed: number): string {
 	return `${Math.floor(elapsed / 60_000)}:${String(Math.floor((elapsed % 60_000) / 1000)).padStart(2, "0")}`;
 }
 
-/** Upload a recorded voice note; the toast says whether it is written yet or waits for the Mac. */
+/** What a capture waits for while no machine can write it: the Mac, or with several, any of them (src/capture.ts). */
+const wakes = (): string => (severalMachines(current().runners) ? "one of your machines wakes" : "your Mac wakes");
+
+/** Upload a recorded voice note; the toast says whether it is written yet or waits for a machine. */
 export async function saveVoice(blob: Blob): Promise<void> {
 	try {
 		const response = await fetch(`/capture/voice?requestId=${crypto.randomUUID()}`, { method: "POST", headers: authHeaders({ "content-type": blob.type.split(";")[0] || "audio/webm" }), body: blob });
 		const result = (await response.json()) as { written?: boolean; error?: string };
 		if (!response.ok) throw new Error(result.error ?? String(response.status));
 		pinToBottom();
-		toast("info", result.written ? "Voice note saved to workspace/inbox.md." : "Voice note noted; it goes into workspace/inbox.md when your Mac wakes.");
+		toast("info", result.written ? "Voice note saved to workspace/inbox.md." : `Voice note noted; it goes into workspace/inbox.md when ${wakes()}.`);
 	} catch (error) {
 		toast("error", `Could not save the voice note: ${why(error)}`);
 	}

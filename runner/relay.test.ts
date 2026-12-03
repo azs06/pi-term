@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { RelayFrame } from "../src/runner/protocol.ts";
+import { claudeCodeStatus } from "./claude-code.ts";
 import { RELAY_RECHECK_MS, RELAY_RETRY_MS, RelayWatch } from "./relay.ts";
-import { type RelayStatus, relayStatus, signInCheck } from "./server.ts";
+import { accountTag, type RelayStatus, relayStatus, signInCheck } from "./server.ts";
 
 let dir: string;
 let authPath: string;
@@ -42,6 +43,7 @@ it("reports each relayed provider's sign-in: ok, signed out, failing when refuse
 		models: ["openai/gpt-6.1-sol"],
 		signIns: { openai: { state: "ok" }, zai: { state: "signed-out" }, "openai-codex": { state: "failing", reason: "the provider refused the saved sign-in (HTTP 401 invalid_grant)" } },
 		unsure: { kimi: "the sign-in check timed out" },
+		accounts: {},
 	});
 	expect(logged).toEqual([
 		"not relaying zai: no credential configured in pi",
@@ -214,4 +216,93 @@ it("reports a provider as unknown when the first check after a restart can't tel
 	w.advance(2 * RELAY_RETRY_MS);
 	await w.poll();
 	expect(w.sent).toEqual([{ type: "relay", ...FAILING }]);
+});
+
+/** A ChatGPT login's access token as pi-ai's openai-codex OAuth gets it: a JWT naming the account (unsigned here). */
+const chatgptToken = (account: string) => `e30.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: account } })).toString("base64url")}.sig`;
+
+it("tags each signed-in provider's account with a hash, never the account id or the token", async () => {
+	const status = await relayStatus(["openai", "openai-codex", "zai"], () => {}, {
+		getAuth: async (provider: string) => ({ auth: { apiKey: provider === "zai" ? "zai-api-key" : chatgptToken("acct-123") } }) as never,
+		getAvailable: async (provider: string) => [model(provider, "m")] as never,
+	} as never);
+	expect(Object.keys(status.accounts ?? {}).sort()).toEqual(["openai", "openai-codex"]);
+	const tag = status.accounts!.openai!;
+	expect(tag).toMatch(/^[\w-]{16}$/);
+	expect(JSON.stringify(status)).not.toContain("acct-123");
+	expect(JSON.stringify(status)).not.toContain(chatgptToken("acct-123"));
+	// The same account on another machine has the same tag; another account, another provider, or no JWT has none alike.
+	expect(accountTag("openai", chatgptToken("acct-123"))).toBe(tag);
+	expect(accountTag("openai", chatgptToken("acct-456"))).not.toBe(tag);
+	expect(accountTag("openai-codex", chatgptToken("acct-123"))).not.toBe(tag);
+	expect(accountTag("zai", "zai-api-key")).toBeUndefined();
+	expect(accountTag("openai", "a.b.c")).toBeUndefined();
+});
+
+it("reads Claude Code's state from claude auth status, with the secrets commands don't get left out", async () => {
+	const envs: NodeJS.ProcessEnv[] = [];
+	const answer = (result: { stdout: string } | { code: string }) => async (env: NodeJS.ProcessEnv) => (envs.push(env), result);
+	process.env.PI_TERM_RUNNER_TOKEN_TEST = "secret";
+	process.env.ANTHROPIC_API_KEY = "sk-test";
+	try {
+		expect(await claudeCodeStatus(answer({ stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }) }))).toBe("ok");
+		expect(await claudeCodeStatus(answer({ stdout: JSON.stringify({ loggedIn: true, authMethod: "api_key" }) }))).toBe("other");
+		expect(await claudeCodeStatus(answer({ stdout: JSON.stringify({ loggedIn: false }) }))).toBe("signed-out");
+		expect(await claudeCodeStatus(answer({ code: "ENOENT" }))).toBe("missing");
+		// It couldn't tell: the Worker keeps what it was told last.
+		expect(await claudeCodeStatus(answer({ code: "ETIMEDOUT" }))).toBeUndefined();
+		expect(await claudeCodeStatus(answer({ stdout: "not json" }))).toBeUndefined();
+	} finally {
+		delete process.env.PI_TERM_RUNNER_TOKEN_TEST;
+		delete process.env.ANTHROPIC_API_KEY;
+	}
+	for (const env of envs) {
+		expect(env.PI_TERM_RUNNER_TOKEN_TEST).toBeUndefined();
+		expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+		expect(env.PATH).toBe(process.env.PATH);
+	}
+});
+
+it("checks Claude Code with access.jsonc's shellEnv, as the commands' shell exports it", async () => {
+	let seen: NodeJS.ProcessEnv | undefined;
+	const run = async (env: NodeJS.ProcessEnv) => ((seen = env), { stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }) });
+	expect(await claudeCodeStatus(run, { PATH: "/opt/claude/bin:/usr/bin", CLAUDE_CONFIG_DIR: "/Users/me/.claude-work", ANTHROPIC_API_KEY: "sk-shell" })).toBe("ok");
+	expect(seen).toMatchObject({ PATH: "/opt/claude/bin:/usr/bin", CLAUDE_CONFIG_DIR: "/Users/me/.claude-work" });
+	// The command unsets an API key whatever set it, so the check never counts one.
+	expect(seen?.ANTHROPIC_API_KEY).toBeUndefined();
+});
+
+it("checks Claude Code on WSL with the PATH commands get, without the Windows folders WSL appends", async () => {
+	let seen: NodeJS.ProcessEnv | undefined;
+	const run = async (env: NodeJS.ProcessEnv) => ((seen = env), { stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }) });
+	const wsl = { drives: ["/mnt/c"], automountRoot: "/mnt" };
+	expect(await claudeCodeStatus(run, { PATH: "/home/me/.local/bin:/usr/bin:/mnt/c/Users/me/AppData/Roaming/npm:/mnt/d/tools" }, wsl)).toBe("ok");
+	expect(seen?.PATH).toBe("/home/me/.local/bin:/usr/bin");
+	// Off WSL the PATH is as given.
+	await claudeCodeStatus(run, { PATH: "/usr/bin:/mnt/c/tools" });
+	expect(seen?.PATH).toBe("/usr/bin:/mnt/c/tools");
+});
+
+it("sends accounts and Claude Code's state when they change, and keeps them through a check that couldn't tell", async () => {
+	await writeFile(authPath, "{}");
+	const SIGNED: RelayStatus = { ...OK, accounts: { openai: "tag-a" }, claudeCode: "ok" };
+	const w = watch(SIGNED);
+	w.relay.helloSent(await w.relay.refresh());
+	expect(w.relay.current).toEqual(SIGNED);
+	// Another account on the same provider: a change.
+	w.answer({ ...OK, accounts: { openai: "tag-b" }, claudeCode: "ok" });
+	w.advance(RELAY_RECHECK_MS);
+	await w.poll();
+	expect(w.sent).toEqual([{ type: "relay", ...OK, relayAccounts: { openai: "tag-b" }, claudeCode: "ok" }]);
+	// A claude /login elsewhere: Claude Code signed out here is a change too.
+	w.answer({ ...OK, accounts: { openai: "tag-b" }, claudeCode: "signed-out" });
+	w.advance(RELAY_RECHECK_MS);
+	await w.poll();
+	expect(w.sent.at(-1)).toMatchObject({ claudeCode: "signed-out" });
+	// Neither check could tell: the provider's account and Claude Code's state stay as they were, and nothing is sent.
+	w.answer({ models: [], signIns: {}, unsure: { openai: "the sign-in check timed out" }, accounts: {} });
+	w.advance(RELAY_RECHECK_MS);
+	await w.poll();
+	expect(w.relay.current).toEqual({ ...OK, accounts: { openai: "tag-b" }, claudeCode: "signed-out" });
+	expect(w.sent).toHaveLength(2);
 });

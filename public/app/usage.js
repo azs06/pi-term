@@ -261,9 +261,11 @@ function figure(label, value, big = false) {
 /**
  * The whole view: the figures, the chart and its day, and the models in `lead`; the sources and where the counting
  * starts in `rail`. `state` is { days, metric, day } (a tap on a day sets `day`). The period and measure are the page
- * header's (UsagePage.tsx).
+ * header's (UsagePage.tsx). `machineName` names a machine of the user's by its runner id, given only while several
+ * are paired: then the rail also says which machine relayed how much (By machine), and the note says "your machines".
+ * @param {((runnerId: string) => string) | undefined} [machineName]
  */
-export function renderUsage(lead, rail, report, state, name = rawName) {
+export function renderUsage(lead, rail, report, state, name = rawName, machineName) {
 	const { total, models } = report;
 	const kids = [];
 	const byTokens = state.metric === "tokens";
@@ -291,7 +293,8 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 	}
 	if (total.listCost > 0) {
 		const note = html("p", "usage-note");
-		note.append("Answers through your Mac's own login (your subscription) aren't billed per call, so they count ", figureInWords("$0"), " here. At API prices they'd have cost ", figureInWords(usd(total.listCost)), ".");
+		const logins = machineName ? "your machines' own logins (your subscriptions)" : "your Mac's own login (your subscription)";
+		note.append(`Answers through ${logins} aren't billed per call, so they count `, figureInWords("$0"), " here. At API prices they'd have cost ", figureInWords(usd(total.listCost)), ".");
 		kids.push(note);
 	}
 
@@ -305,6 +308,12 @@ export function renderUsage(lead, rail, report, state, name = rawName) {
 		// source has no price a call or share of its own, and its one measure goes under its own head.
 		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : "", "", sourceTokens ? "" : usd(s.cost), ""]);
 		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "", true], ["", true, true], [sourceTokens ? "" : "Spent", true], ["", true, true]], rows)));
+	}
+	// Which of the user's machines relayed the subscription models' answers: billed nothing, so their value at API prices.
+	const machines = report.machines ?? [];
+	if (machineName && total.calls > 0 && machines.length > 0) {
+		const rows = machines.map((m) => [machineName(m.machine), String(m.calls), tokens(used(m)), "", m.listCost > 0 ? `≈ ${usd(m.listCost)}` : usd(m.cost), ""]);
+		side.push(section("By machine", table("By machine", [["Machine"], ["Calls", true], ["Tokens", true], ["", true, true], ["≈ At API prices", true], ["", true, true]], rows)));
 	}
 	if (report.since !== null) {
 		const when = new Date(report.since);

@@ -419,6 +419,25 @@ describe("coding sessions", () => {
 		expect(seen.system).toContain("the branch pi/fix-the-drawer (from main)");
 		expect(seen.system).toContain("Run npm test before pushing."); // the repo's CLAUDE.md
 		expect(starts).toEqual([]);
+
+		// Started on the Mac, it is the Mac's: while that sleeps the next turn asks before it goes to the cloud machine,
+		// and a no leaves it there (its tools fail), with nothing started.
+		const id = started.body.session.conversationId as number;
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`))).toMatchObject({ kind: "pin", machine: "mac" });
+		mac.socket.close(1001, "lid closed");
+		await waitForRunnerGone(stub, MAC.hostname);
+		const later = scriptBash();
+		await call(stub, `/projects/${project.id}/sessions`, "POST", { branch: started.body.session.branch, task: "Now the tests" });
+		let card: { id: string; what: string } | undefined;
+		for (let i = 0; i < 500 && card === undefined; i++) {
+			card = ((await call(stub, "/approvals")).body.pending as { id: string; what: string }[]).find((each) => each.id.startsWith("machine-fallback:"));
+			if (card === undefined) await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		expect(card).toMatchObject({ what: "Use the cloud machine?" });
+		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: false });
+		await settle(stub);
+		expect(starts).toEqual([]);
+		expect(text(later.result)).toContain("stays there: PiTerm does not move it elsewhere by itself");
 	});
 
 	it("goes to the cloud machine while the Mac sleeps, keeps its own cloud task, and leaves the main chat on the Mac", async () => {
@@ -438,8 +457,9 @@ describe("coding sessions", () => {
 		expect(cloud.prepared.map((each) => each.cwd)).toEqual(["/Users/test/cloud"]);
 		expect(cloud.calls.map((each) => each.cwd)).toEqual([dir]);
 		expect(text(seen.result)).toContain("Ran on the cloud machine.");
-		const keys = await inside(stub, (_instance, state) => ({ session: state.storage.kv.get(`cloud-task:${id}`), main: state.storage.kv.get("cloud-task") }));
-		expect(keys.session).toBeDefined();
+		const keys = await inside(stub, (_instance, state) => ({ session: state.storage.kv.get(`machine-pref:${id}`), main: state.storage.kv.get("machine-pref") }));
+		// Started on the cloud machine, the session is pinned there: no day's clock sends it to the Mac.
+		expect(keys.session).toMatchObject({ kind: "pin", machine: "cloud" });
 		expect(keys.main).toBeUndefined();
 
 		// The Mac is back, but the session's work stays on the cloud machine: its Changes are read there.

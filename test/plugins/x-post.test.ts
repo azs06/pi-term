@@ -72,7 +72,8 @@ function hostOf(kv: SyncKvStorage, fetcher: typeof fetch, more: Omit<Partial<Plu
 async function run(host: PluginHost, args: Record<string, unknown>, taskId = 1): Promise<ToolExecutionResult & { text: string }> {
 	const tool = host.extensions()[0]!.tools!.find((each) => each.name === "x_post")!;
 	const result = await tool.execute(args as never, { conversationId: 5, taskId } as never, BACKGROUND_CONTEXT);
-	return { ...result, text: (result.content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("") };
+	if (result.kind !== undefined) throw new Error("the tool parked");
+	return { ...result, text: (result.output ?? []).map((block) => (block.type === "text" ? block.text : "")).join("") };
 }
 
 const intent = (params: Record<string, string>) => `https://x.com/intent/post?${new URLSearchParams(params)}`;

@@ -1,6 +1,6 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import type { Result } from "@earendil-works/pi-durable/env";
+import type { Result, ShellOutputInfo } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Context as ModelContext, Models } from "@earendil-works/pi-ai";
 import {
@@ -8,20 +8,26 @@ import {
 	decode,
 	ENV_METHODS,
 	encode,
+	READER_METHODS,
 	GIT_RUN_ENV,
 	RUNNER_METHODS,
 	type FromRunner,
 	type ModelFrame,
 	type CheckFrame,
+	type ClaudeCodeState,
 	type NotesFrame,
 	type NotesKeepFrame,
 	type ResetSessionsFrame,
+	type OutputFrame,
 	type ReaderHandle,
+	type RelayAccounts,
+	type ReaderMethod,
 	type ResultFrame,
 	type SignIn,
 	type SignInReports,
 	type ToRunner,
 } from "../src/runner/protocol.ts";
+import { createHash } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { type AccessControl, scrubbedEnv } from "./access.ts";
 import { type ConfinedFiles, confinedFiles, type FileHelper } from "./confined-files.ts";
@@ -61,7 +67,38 @@ export function modelRuntime(): Promise<Models> {
  * sign-in is not known from this check, so they are in neither `models` nor `signIns`, and RelayWatch keeps what it
  * last knew of them (`unknown`, if nothing since it started). It is never sent.
  */
-export type RelayStatus = { readonly models: readonly string[]; readonly signIns: SignInReports; readonly unsure?: Readonly<Record<string, string>> };
+export type RelayStatus = {
+	readonly models: readonly string[];
+	readonly signIns: SignInReports;
+	readonly unsure?: Readonly<Record<string, string>>;
+	/** Account tags of the providers signed in with an account that names itself (`accountTag`), by provider id. */
+	readonly accounts?: RelayAccounts;
+	/** Claude Code's state on this machine (runner/claude-code.ts); absent when the check couldn't tell. */
+	readonly claudeCode?: ClaudeCodeState;
+};
+
+/** The JWT claim a ChatGPT login's access token names its account under (pi-ai's openai-codex OAuth reads the same). */
+const CHATGPT_AUTH_CLAIM = "https://api.openai.com/auth";
+
+/**
+ * An opaque tag of the account a provider's credential belongs to, for the hello's `relayAccounts`: a hash of the
+ * provider and the account id a ChatGPT login's token names (its `chatgpt_account_id`), never the id or the token
+ * itself. Undefined for a credential that names no account (an API key): such a machine is never counted as on the
+ * same account as another.
+ */
+export function accountTag(provider: string, apiKey: string | undefined): string | undefined {
+	const payload = apiKey?.split(".")[1];
+	if (payload === undefined) return undefined;
+	let account: unknown;
+	try {
+		const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
+		account = (claims[CHATGPT_AUTH_CLAIM] as { chatgpt_account_id?: unknown } | undefined)?.chatgpt_account_id;
+	} catch {
+		return undefined;
+	}
+	if (typeof account !== "string" || account === "") return undefined;
+	return createHash("sha256").update(`pi-term relay account\0${provider}\0${account}`).digest("base64url").slice(0, 16);
+}
 
 /**
  * The `provider/modelId` pairs this runner can relay, and each provider's sign-in. A provider counts only if its
@@ -76,16 +113,20 @@ export async function relayStatus(
 	const models = runtime ?? (await modelRuntime());
 	const signIns: Record<string, SignIn> = {};
 	const unsure: Record<string, string> = {};
+	const accounts: Record<string, string> = {};
 	const relayable = await Promise.all(
 		providers.map(async (provider) => {
 			try {
-				if ((await models.getAuth(provider)) === undefined) {
+				const auth = await models.getAuth(provider);
+				if (auth === undefined) {
 					log(`not relaying ${provider}: no credential configured in pi`);
 					signIns[provider] = { state: "signed-out" };
 					return [];
 				}
 				const available = await models.getAvailable(provider);
 				signIns[provider] = { state: "ok" };
+				const tag = accountTag(provider, auth.auth?.apiKey);
+				if (tag !== undefined) accounts[provider] = tag;
 				return available;
 			} catch (error) {
 				const check = signInCheck(error);
@@ -100,7 +141,12 @@ export async function relayStatus(
 			}
 		}),
 	);
-	return { models: relayable.flat().map((model) => `${model.provider}/${model.id}`), signIns, ...(Object.keys(unsure).length > 0 && { unsure }) };
+	return {
+		models: relayable.flat().map((model) => `${model.provider}/${model.id}`),
+		signIns,
+		...(Object.keys(unsure).length > 0 && { unsure }),
+		accounts,
+	};
 }
 
 /** HTTP statuses that refuse the saved login itself: signing in again is the fix. 408 and 429 are only "not now". */
@@ -131,10 +177,12 @@ export function signInCheck(error: unknown): { readonly passing: boolean; readon
 }
 
 /** File methods by the access they need on their path arguments (`renameFile`: both). Others take no path. */
-const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "fileInfo", "listDir", "canonicalPath", "exists", "uploadFile", "readRange"]);
+const READS = new Set<string>(["readTextFile", "readTextLines", "readBinaryFile", "openTextLineReader", "openBinaryReader", "openDirReader", "fileInfo", "listDir", "canonicalPath", "exists", "uploadFile", "readRange"]);
 const WRITES = new Set<string>(["writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile"]);
 /** Methods that move or delete their path, and with it anything inside. */
 const MOVES = new Set<string>(["remove", "renameFile"]);
+/** Methods that open a reader, kept by the helper that opened it and served by the reader methods. */
+const OPENS = new Set<string>(["openTextLineReader", "openBinaryReader", "openDirReader"]);
 /** Methods that compute nothing from the disk, served here; every other file method runs in the confined helper. */
 const PURE = new Set<string>(["absolutePath", "joinPath"]);
 
@@ -169,10 +217,23 @@ function execError(id: number, code: string, message: string): ResultFrame {
 export type RunnerHooks = { readonly beforeCall?: () => Promise<void>; readonly afterChange?: () => void };
 
 /** Serves one connection's calls. Create a new one per connection and `close()` it when the socket closes. */
+/**
+ * The command as the confined shell runs it. Every command goes through the access wrapper (runner/access.ts: the
+ * sandbox on a Mac, the agent's user on the cloud machine, the access config's variables), and NodeExecutionEnv gives
+ * the wrapper only a string: a list it would start itself, outside all of that. So a program and its arguments become
+ * one `exec` of them, each quoted: the shell parses nothing of theirs, and the program runs confined in its place.
+ * Undefined for anything else (an empty list, a member that is not a string).
+ */
+export function shellCommandOf(command: unknown): string | undefined {
+	if (typeof command === "string") return command;
+	if (!Array.isArray(command) || command.length === 0 || !command.every((word) => typeof word === "string")) return undefined;
+	return `exec -- ${command.map((word: string) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ")}`;
+}
+
 export class RunnerServer {
 	private readonly send: (frame: FromRunner) => void;
 	private readonly inflight = new Map<number, (reason: string) => void>();
-	/** This connection's line readers, each open in a file helper under the helper's own handle. */
+	/** This connection's readers (line, binary, directory), each open in a file helper under the helper's own handle. */
 	private readonly readers = new Map<number, { helper: FileHelper; handle: ReaderHandle }>();
 	private nextReader = 1;
 	private closed = false;
@@ -238,12 +299,13 @@ export class RunnerServer {
 			error: { kind: "file", code: "permission_denied", message, path },
 		});
 
-		if (frame.method === "reader.readLine" || frame.method === "reader.close") {
+		if ((READER_METHODS as readonly string[]).includes(frame.method)) {
 			const handle = (args[0] as ReaderHandle).$reader;
 			const reader = this.readers.get(handle);
 			if (reader === undefined) return { type: "result", id: frame.id, thrown: `unknown reader ${handle}` };
 			if (frame.method === "reader.close") this.readers.delete(handle);
-			const result = await reader.helper.call(frame.method, "/", encode([reader.handle]) as unknown[], context);
+			// The reader's own arguments follow its handle, which goes to the helper as the helper's.
+			const result = await reader.helper.call(frame.method as ReaderMethod, "/", encode([reader.handle, ...args.slice(1)]) as unknown[], context);
 			if (frame.method === "reader.close") {
 				reader.helper.readers--;
 				reader.helper.idle();
@@ -258,9 +320,8 @@ export class RunnerServer {
 		const method = frame.method;
 
 		if (method === "exec") {
-			if (process.platform !== "darwin" && this.access.policy().shell !== "container") {
-				return execError(frame.id, "shell_unavailable", "Shell commands need the macOS sandbox; this runner is not on macOS.");
-			}
+			const unavailable = this.access.sandboxUnavailable();
+			if (unavailable !== undefined) return execError(frame.id, "shell_unavailable", `shell unavailable on this machine: ${unavailable}`);
 			// The command may name its own working directory, resolved against the environment's.
 			const options = args[1] as { cwd?: string } | undefined;
 			const where = options?.cwd ? resolvePath(frame.cwd, options.cwd) : frame.cwd;
@@ -297,7 +358,7 @@ export class RunnerServer {
 		// The checks above give the reasons; the confined helper makes the kernel hold the same line.
 		const helper = this.files.helper();
 		const result = { ...(await helper.call(method, frame.cwd, frame.args, context)), id: frame.id };
-		if (method === "openTextLineReader" && "ok" in result && result.ok) {
+		if (OPENS.has(method) && "ok" in result && result.ok) {
 			const handle = this.nextReader++;
 			this.readers.set(handle, { helper, handle: result.value as ReaderHandle });
 			helper.readers++;
@@ -323,7 +384,9 @@ export class RunnerServer {
 	}
 
 	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context): Promise<ResultFrame> {
-		const [command, rawOptions] = args as [string, (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
+		const [given, rawOptions] = args as [unknown, (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
+		const command = shellCommandOf(given);
+		if (command === undefined) return execError(id, "spawn_error", "A command is a string, or a program and its arguments as a list of strings.");
 		const { streamOutput, ...options } = rawOptions ?? {};
 		// The run's git key becomes git's settings for this command, over the shared ones; never a variable of its own.
 		if (options.env !== undefined && GIT_RUN_ENV in options.env) {
@@ -331,24 +394,34 @@ export class RunnerServer {
 			options.env = { ...env, ...(typeof run === "string" ? runExtras?.(run) : undefined) };
 		}
 		let buffer = "";
+		let stream: ShellOutputInfo["stream"] = "stdout";
+		/** What the environment left out before the buffered text (`window`): a frame says it before its text. */
+		let skipped: ShellOutputInfo["skipped"];
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const flush = () => {
+			if (timer !== undefined) clearTimeout(timer);
 			timer = undefined;
-			if (buffer === "") return;
-			const text = buffer;
+			if (buffer === "" && skipped === undefined) return;
+			const frame: OutputFrame = { type: "output", id, text: buffer, stream, ...(skipped === undefined ? {} : { skipped }) };
 			buffer = "";
-			this.reply({ type: "output", id, text });
+			skipped = undefined;
+			this.reply(frame);
 		};
 		const onOutput = streamOutput
-			? (text: string) => {
+			? (text: string, _context: Context, info: ShellOutputInfo) => {
+					// An omission sits between the text buffered so far and this chunk: it starts a frame of its own.
+					if (info.skipped !== undefined) {
+						flush();
+						skipped = info.skipped;
+					}
 					buffer += text;
+					stream = info.stream;
 					timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);
 				}
 			: undefined;
 		try {
 			return toResultFrame(id, await env.exec(command, { ...options, onOutput }, context));
 		} finally {
-			if (timer !== undefined) clearTimeout(timer);
 			flush(); // output always precedes the result
 		}
 	}

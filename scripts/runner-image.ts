@@ -28,7 +28,7 @@ export interface RunnerImage {
 /** What goes into the image, as .dockerignore lets it in: keep the two in step. */
 async function inputs(): Promise<string[]> {
 	const runner = (await readdir(`${root}runner`)).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts")).map((file) => `runner/${file}`);
-	return [".dockerignore", "cloud/Dockerfile", "cloud/entrypoint.sh", "package.json", "package-lock.json", "src/runner/protocol.ts", ...runner].sort();
+	return [".dockerignore", "cloud/Dockerfile", "cloud/entrypoint.sh", "package.json", "package-lock.json", "runner/sandbox-tools.json", "src/runner/protocol.ts", ...runner].sort();
 }
 
 /** One hash of every input's path and content. */

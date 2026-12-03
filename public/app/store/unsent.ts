@@ -16,12 +16,21 @@
  * dropped: a draft comes back without them, and a message that had them is never replayed without them, its words go
  * back to its chat's draft instead), and anything of the temporary chat (a reload ends it; keeping its words on the
  * device would undo what it is for). Uploaded files are references the server keeps, so a draft keeps those.
+ *
+ * The server keeps each chat's draft too, for the user's other devices (store/drafts.ts). A draft kept here says when
+ * the server's version it was last heard was written (`synced`), and whether it was changed here since (`edited`) or
+ * left different (`differs`): after a reload a newer one from another device replaces one unchanged quietly rather
+ * than being offered, one changed goes up unless the server's changed since that version, and nothing as old replaces
+ * any. A draft emptied here and not yet on the server is kept too, empty, so a reload
+ * doesn't bring back what was deleted. A message replayed after a reload empties its chat's draft as it did when sent:
+ * the server empties none written on another device since (src/clients.ts draftSent).
  */
 import { addSending, forgetSending, heldToDraft, MAIN_CONVERSATION } from "../state.js";
 import { safeStorage } from "../lib/storage.ts";
 import { toast } from "../lib/toast.ts";
 import { app, newDraft, patch } from "./app.ts";
 import { commit, current } from "./conversation.ts";
+import { type DraftSync, draftSync, editedDrafts, restoreSent, restoreSynced } from "./drafts.ts";
 import { PENDING_CHAT, protocol } from "./protocol.ts";
 import type { Attachment, Draft, Mention, Outgoing, Summary } from "./types.ts";
 
@@ -45,8 +54,12 @@ export const LISTED_THREADS = 200;
 /** Typing is written this long after it stops; leaving the page, sending, or emptying the box writes at once. */
 const WRITE_DELAY_MS = 400;
 
-/** A draft as kept: its words, tags and uploaded files; `photos` counts those left behind; `kind`, the chat's. */
-export type DraftRecord = { text: string; mentions?: Mention[]; attachments?: Attachment[]; photos?: number; kind?: string; at: number };
+/**
+ * A draft as kept: its words, tags and uploaded files; `photos` counts those left behind; `kind`, the chat's; `synced`,
+ * when the server's version this page last heard was written; `edited`, changed here since; `differs`, left different
+ * from it (store/drafts.ts draftSync).
+ */
+export type DraftRecord = { text: string; mentions?: Mention[]; attachments?: Attachment[]; photos?: number; kind?: string; synced?: number; edited?: true; differs?: true; at: number };
 /**
  * A message as kept: as `send()` stamped it (its chat's id in it) but its photos, which `photos` counts. `seq` orders
  * those one page kept in the same millisecond (key order in localStorage is no order).
@@ -97,12 +110,17 @@ function put(storage: Storage, key: string, value: string | undefined): boolean 
  * What of a draft is kept, or undefined when nothing is: its photos only counted (they are left behind), nothing of
  * its upload in flight or of the new chat's `open` it names (neither outlives the page). Too long, it isn't kept.
  */
-export function draftRecord(draft: Pick<Draft, "text" | "photos" | "attachments" | "mentions">, kind?: string): Omit<DraftRecord, "at"> | undefined {
+export function draftRecord(draft: Pick<Draft, "text" | "photos" | "attachments" | "mentions">, kind?: string, sync: DraftSync = {}): Omit<DraftRecord, "at"> | undefined {
 	const { text, photos, attachments } = draft;
-	if (!text.trim() && attachments.length === 0 && photos.length === 0) return undefined;
+	const { synced, edited, differs } = sync;
+	const standing = { ...(synced !== undefined && { synced }), ...(edited && { edited }), ...(differs && { differs }) };
+	if (!text.trim() && attachments.length === 0 && photos.length === 0) {
+		// Emptied here after the server's version was heard, and not on the server yet: kept empty, for after a reload.
+		return edited && synced !== undefined ? { text: "", ...(kind && { kind }), ...standing } : undefined;
+	}
 	if (text.length > MAX_DRAFT_CHARS) return undefined;
 	const mentions = text.trim() ? (draft.mentions ?? []) : [];
-	return { text, ...(mentions.length > 0 && { mentions }), ...(attachments.length > 0 && { attachments }), ...(photos.length > 0 && { photos: photos.length }), ...(kind && { kind }) };
+	return { text, ...(mentions.length > 0 && { mentions }), ...(attachments.length > 0 && { attachments }), ...(photos.length > 0 && { photos: photos.length }), ...(kind && { kind }), ...standing };
 }
 
 const isAttachment = (a: unknown): a is Attachment => {
@@ -124,6 +142,9 @@ function readDraft(value: string | null, now: number): DraftRecord | undefined {
 		...(Array.isArray(kept.attachments) && { attachments: kept.attachments.filter(isAttachment) }),
 		...(Number.isSafeInteger(kept.photos) && (kept.photos ?? 0) > 0 && { photos: kept.photos }),
 		...(typeof kept.kind === "string" && { kind: kept.kind }),
+		...(typeof kept.synced === "number" && Number.isFinite(kept.synced) && { synced: kept.synced }),
+		...(kept.edited === true && { edited: true as const }),
+		...(kept.differs === true && { differs: true as const }),
 		at: kept.at,
 	};
 }
@@ -325,9 +346,11 @@ function heldDrafts(): Map<number, Omit<DraftRecord, "at">> {
 		const into = drafts.get(PENDING_CHAT) ?? newDraft();
 		drafts.set(PENDING_CHAT, { ...into, text: [into.text.trim(), back.text].filter(Boolean).join("\n\n"), photos: [...into.photos, ...back.photos] });
 	}
+	// Emptied here and not on the server yet: none is held, but one is kept (draftRecord).
+	for (const id of editedDrafts()) if (!drafts.has(id)) drafts.set(id, newDraft());
 	const kept = new Map<number, Omit<DraftRecord, "at">>();
 	for (const [id, draft] of drafts) {
-		const record = draftRecord(draft, kindOf(id));
+		const record = draftRecord(draft, kindOf(id), draftSync(id, draft));
 		if (record) kept.set(id, record);
 	}
 	return kept;
@@ -402,11 +425,14 @@ export function restoreUnsent(now = Date.now()): void {
 		draftsWritten.set(id, record);
 		if (record.kind !== undefined) kinds.set(id, record.kind);
 		photos += record.photos ?? 0;
+		restoreSynced(id, record, record);
 		if (!record.text.trim() && !record.attachments?.length) continue;
 		drafts.set(id, { ...newDraft(), text: record.text, attachments: record.attachments ?? [], mentions: record.mentions ?? [] });
 	}
 	for (const record of sent.replay) {
 		if (protocol.outbox.has(record.message.requestId)) continue;
+		const clears = (record.message as { clearsDraft?: unknown }).clearsDraft;
+		if (typeof clears === "number") restoreSent(record.message.conversationId, clears);
 		protocol.outbox.set(record.message.requestId, record.message);
 		sentWritten.set(record.message.requestId, record);
 		// Shown in its chat again until the server places it, as it was before the reload (its photos weren't kept).

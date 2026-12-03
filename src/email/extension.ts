@@ -73,7 +73,7 @@ export function sendError(error: unknown): string {
 }
 
 function failed(text: string) {
-	return { content: [{ type: "text" as const, text }], isError: true };
+	return { output: [{ type: "text" as const, text }], isError: true };
 }
 
 /** The shared files to attach, read from R2; a reason instead when one is missing or they are too large together. */
@@ -143,7 +143,7 @@ export function emailExtension({ send, from, owner, files, others }: EmailDeps) 
 			try {
 				const { messageId } = await send(message);
 				const copied = cc.length > 0 ? `, cc ${cc.join(", ")}` : "";
-				return { content: [{ type: "text", text: `Sent to ${to.join(", ")}${copied} (message id ${messageId}).` }], details: { messageId } };
+				return { output: [{ type: "text", text: `Sent to ${to.join(", ")}${copied} (message id ${messageId}).` }], details: { messageId } };
 			} catch (error) {
 				return failed(sendError(error));
 			}

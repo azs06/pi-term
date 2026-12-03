@@ -3,6 +3,7 @@
 !package.json
 !package-lock.json
 !runner/*.ts
+!runner/sandbox-tools.json
 !src/runner/protocol.ts
 !cloud/entrypoint.sh
 runner/*.test.ts

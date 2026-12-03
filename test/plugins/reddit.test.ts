@@ -33,7 +33,8 @@ const hostOf = (kv: SyncKvStorage, fetcher: typeof fetch) => {
 async function run(host: PluginHost, args: Record<string, unknown>): Promise<ToolExecutionResult & { text: string }> {
 	const tool = host.extensions()[0]!.tools!.find((each) => each.name === "reddit_draft")!;
 	const result = await tool.execute(args as never, { conversationId: 5 } as never, BACKGROUND_CONTEXT);
-	return { ...result, text: (result.content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("") };
+	if (result.kind !== undefined) throw new Error("the tool parked");
+	return { ...result, text: (result.output ?? []).map((block) => (block.type === "text" ? block.text : "")).join("") };
 }
 
 const POST = "https://www.reddit.com/r/selfhosted/comments/1abc2de/what_do_you_run_at_home/?utm_source=share&utm_medium=web#top";

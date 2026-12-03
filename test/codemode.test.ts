@@ -50,7 +50,8 @@ function codemodeWith(tools: ToolRegistration[], outward: (call: { name: string;
 	return async (code: string) => {
 		const api = { callId: "call-1", taskId: 1, conversationId: 1, agent: async () => ({ tools, extensions: [] }) };
 		const result = await tool.execute({ code } as never, api as never, BACKGROUND_CONTEXT);
-		return { text: (result.content as { text: string }[])[0].text, diagnostics: result.diagnostics ?? [], isError: result.isError === true };
+		if (result.kind !== undefined) throw new Error("codemode parked");
+		return { text: (result.output as { text: string }[])[0].text, diagnostics: result.diagnostics ?? [], isError: result.isError === true };
 	};
 }
 const fake = (name: string, execute: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<Partial<{ text: string; diagnostics: { severity: "info"; code: string; message: string }[] }>>) =>
@@ -60,7 +61,7 @@ const fake = (name: string, execute: (args: Record<string, unknown>, signal?: Ab
 		parameters: Type.Object({}, { additionalProperties: true }),
 		async execute(args, _api, context) {
 			const { text = "", diagnostics } = await execute(args as Record<string, unknown>, context.abortSignal);
-			return { content: [{ type: "text", text }], ...(diagnostics ? { diagnostics } : {}) };
+			return { output: [{ type: "text", text }], ...(diagnostics ? { diagnostics } : {}) };
 		},
 	}) as unknown as ToolRegistration;
 
@@ -114,7 +115,7 @@ it("names the integrations' tools a script called, so memory keeps none of what 
 	const without = await tool.execute({ code: `return await tools.read({ path: "x" })` } as never, api as never, BACKGROUND_CONTEXT);
 	expect(without.details).toBeUndefined();
 	// As memory logs each (src/memory/log.ts): the integration's text isn't kept, a script's other results are.
-	const entry = (result: typeof withRead) => ({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "codemode", content: result.content, details: result.details }] }) as never;
+	const entry = (result: typeof withRead) => ({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "codemode", content: result.output, details: result.details }] }) as never;
 	const source = (name: string) => (name === "hn_top" ? "Hacker News" : undefined);
 	expect(entryToMessages(entry(withRead), source)).toEqual([{ kind: "echo", text: "(codemode: a script's result, with what it read from Hacker News, not kept)" }]);
 	expect(JSON.stringify(entryToMessages(entry(without), source))).toContain("notes");

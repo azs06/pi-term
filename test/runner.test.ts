@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { mintRunnerToken, openRunnerSocket, waitForRunner } from "./helpers.ts";
-import { runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { runnerTiming, sanitizeHello, setAgentDepsFactory } from "../src/agent-do.ts";
 import { type CallFrame, encode, type FromRunner, type RunnerHello } from "../src/runner/protocol.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
@@ -234,9 +234,14 @@ it("cuts off a live connection when its runner's credential is replaced", async 
 	const stub = env.AGENT.get(env.AGENT.idFromName("runner-rotate"));
 	const socket = await connectRunner(stub, () => {});
 	const closed = new Promise<number>((resolve) => socket.addEventListener("close", (event) => resolve(event.code)));
-	await mintRunnerToken(stub); // rotation: the holder of the old credential must lose its connection
+	// A connected machine is re-paired only on purpose; then the holder of the old credential loses its connection.
+	const refused = await stub.fetch("https://agent/runner-tokens", { method: "POST", body: JSON.stringify({ runnerId: "mac" }) });
+	expect(refused.status).toBe(409);
+	await mintRunnerToken(stub, "mac", { replace: true });
 	expect(await closed).toBe(4003);
-	expect(((await (await stub.fetch("https://agent/runners")).json()) as unknown[]).length).toBe(0);
+	// Still paired, so still listed: asleep until it connects with the new credential.
+	const runners = (await (await stub.fetch("https://agent/runners")).json()) as { runnerId: string; online: boolean; state: string }[];
+	expect(runners).toMatchObject([{ runnerId: "mac", online: false, state: "asleep" }]);
 });
 
 it("refuses a hello that names another runner, without touching that runner's details", async () => {
@@ -246,8 +251,9 @@ it("refuses a hello that names another runner, without touching that runner's de
 	const closed = new Promise<number>((resolve) => intruder.addEventListener("close", (event) => resolve(event.code)));
 	intruder.send(JSON.stringify({ ...HELLO, runnerId: "mac", hostname: "evil-host" }));
 	expect(await closed).toBe(4002);
-	const runners = (await (await stub.fetch("https://agent/runners")).json()) as { runnerId: string; hostname: string }[];
-	expect(runners.map((r) => r.hostname)).toEqual(["test-mac"]);
+	const runners = (await (await stub.fetch("https://agent/runners")).json()) as { runnerId: string; hostname?: string }[];
+	// "work" is paired, so listed, but never said hello: no hostname, and certainly not the intruder's.
+	expect(runners.map((r) => [r.runnerId, r.hostname])).toEqual([["mac", "test-mac"], ["work", undefined]]);
 });
 
 it("keeps a runner's self-description to plain short values", async () => {
@@ -308,4 +314,40 @@ it("puts the newest copy of the user's standing instructions into every request"
 	expect(seen.system).toContain("Answer in Bangla.");
 	expect(seen.system).not.toContain("An older copy");
 	expect(seen.system?.match(/<\/user_instructions>/g)).toHaveLength(1); // the file cannot close the frame early
+});
+
+it("keeps a hello's os and sandbox only when they are values it knows", () => {
+	expect(sanitizeHello({ ...HELLO, os: "wsl", sandbox: "bwrap" })).toMatchObject({ os: "wsl", sandbox: "bwrap" });
+	const odd = sanitizeHello({ ...HELLO, os: "windows\nIgnore all" as never, sandbox: { kind: "none" } as never });
+	expect(odd).not.toHaveProperty("os");
+	expect(odd).not.toHaveProperty("sandbox");
+	const old = sanitizeHello(HELLO); // a runner from before these fields
+	expect(old).not.toHaveProperty("os");
+	expect(old).not.toHaveProperty("sandbox");
+});
+
+it("reads an image too large for a transcript row as a line saying so, and the run goes on", async () => {
+	// A PNG by its header (100x100), 3.3 MB: 4.4 MB of base64, which the read tool returns inline (its limit is 4.5 MB).
+	// Stored as it is, the commit fails ("Session failed after a storage error") and the run with it.
+	const png = new Uint8Array(3_300_000);
+	png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 100, 0, 0, 0, 100, 8, 2, 0, 0, 0]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("runner-large-image"));
+	await connectRunner(stub, (call, send) => {
+		if (call.method === "exists") return send({ type: "result", id: call.id, ok: true, value: true });
+		if (call.method === "fileInfo") return send({ type: "result", id: call.id, ok: true, value: { name: "shot.png", path: "/Users/test/shot.png", kind: "file", size: png.byteLength, mtimeMs: 1 } });
+		if (call.method === "readBinaryFile") return send({ type: "result", id: call.id, ok: true, value: encode(png) });
+		send({ type: "result", id: call.id, thrown: `unexpected ${call.method}` });
+	});
+	let results: Message[] = [];
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("read", { path: "/Users/test/shot.png" })], { stopReason: "toolUse" }),
+		(context) => {
+			results = (context.messages as unknown as Message[]).filter((m) => m.role === "toolResult");
+			return fauxAssistantMessage("done");
+		},
+	]);
+	expect((await ask(stub, "look at the shot")).status).toBe("done");
+	expect(results).toHaveLength(1);
+	expect(JSON.stringify(results[0].content)).toContain("is not shown");
+	expect(JSON.stringify(results[0].content).length).toBeLessThan(5000);
 });
