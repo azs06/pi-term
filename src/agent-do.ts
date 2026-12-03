@@ -244,7 +244,11 @@ const TEMPS_RETRY_MS = 60_000;
 const DAY_MS = 86_400_000;
 const SWEEP_RETRY_MS = 3_600_000;
 
-/** The agent's model: the user's ChatGPT subscription, relayed through the Mac. */
+/**
+ * The agent's model with no model registry of this deployment's own to choose from (tests that build their own
+ * AgentDeps): the user's ChatGPT subscription, relayed through the Mac. A deployment starts on a model its own keys
+ * answer instead (`createAgentDeps`): a relayed model is one the user picks while a machine of theirs relays it.
+ */
 export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-sol" };
 
 /**
@@ -1032,10 +1036,13 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	const go = Boolean(env.OPENCODE_API_KEY?.trim());
 	if (go) models.setProvider(opencodeGoClientProvider());
 	const flash = go ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
+	const fallbacks = env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, ...flash] : flash;
 	return {
 		models,
-		model: DEFAULT_MODEL,
-		fallbacks: env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, ...flash] : flash,
+		// A new chat or agent starts on a model the Worker's own keys answer, with no machine awake (the owner's decision,
+		// 2026-12-03): the first of the models that already answer when a relayed one can't. A relayed model is a choice.
+		model: fallbacks[0],
+		fallbacks,
 		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : flash[0],
 		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
 		advisorModel: env.ANTHROPIC_API_KEY ? ADVISOR_MODEL : undefined,
