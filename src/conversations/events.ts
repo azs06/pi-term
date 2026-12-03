@@ -28,8 +28,13 @@ import {
 
 /**
  * A conversation's agent events, as pi-durable 1.0 streamed them (`watchEvents`, spec §9.4 then): a snapshot, then a
- * batch of events per change. pi-durable 1.5 removed them for its conversation view (`Conversation.watch()`), which
- * holds the same state; the app, the CLI and the watchers here still speak events, so this builds them from the view.
+ * batch of events per commit. pi-durable 1.5 removed them for its conversation view, which holds the same state; the
+ * app, the CLI and the watchers here still speak events, so this builds them from the view.
+ *
+ * Each commit is translated by itself, from the view's synchronous observer (`Harness.observeConversation()`), as 1.0
+ * delivered them. `Conversation.watch()` would not do: it folds the commits made while its listener is busy into one
+ * call, and what started and ended inside a fold (a tool call, a turn, a whole run) shows in neither of the two views
+ * around it, so its events would never be sent, and a next turn's text would arrive before the last one's end.
  *
  * What differs from 1.0, all of it for data the view no longer carries:
  * - `tool_execution_start.args` are the call's arguments as the model sent them (its assistant entry, or the streamed
@@ -40,8 +45,8 @@ import {
  * - `task_failed` comes from the failures the view keeps: a run that ended `faulted` or `orphaned`, a compaction that
  *   failed, and a tool call that ended without a result.
  * - `turn_start` and `turn_end` follow the run's task (`pi.live.run.taskId`) moving on.
- * - An overflow (more entries in one batch than the window keeps, or the view's own root replacement) sends a snapshot,
- *   as 1.0 did when a stream fell behind.
+ * - An overflow (a listener `MAX_PENDING` commits behind, or the view's own root replacement) sends a snapshot, as 1.0
+ *   did when a stream fell behind.
  */
 
 type Block = AssistantMessage["content"][number];
@@ -105,7 +110,7 @@ export type AgentEvent =
 	| { type: "compaction_start"; taskId: TaskId; reason: CompactionReason; blocking: boolean }
 	| { type: "compaction_end"; taskId: TaskId; reason: CompactionReason };
 
-/** One conversation's event batches, one per change of its view (several commits fold into one while a batch is handled). */
+/** One conversation's event batches, one per commit that changed its view, in order, one at a time. */
 export interface AgentEventStream {
 	/** The `snapshot` event at attachment. */
 	readonly snapshot: SnapshotEvent;
@@ -114,8 +119,14 @@ export interface AgentEventStream {
 	readonly closed: Promise<WatchEnd>;
 }
 
-/** The view's window: about as many entries as one batch can add before it overflows into a snapshot. */
+/** The view's window: more entries than one commit adds. */
 const WINDOW = { min: 50, max: 400 } as const;
+/**
+ * How many commits a stream may be behind before it gets a snapshot instead (1.0 kept 100). A streamed answer commits
+ * about ten times a second, and a snapshot reads the whole active transcript, so this allows a listener well over a
+ * minute of one before it costs that.
+ */
+export const MAX_PENDING = 1000;
 const PAGE = 200;
 
 type Parts = { live: LiveState; inbox: InboxState | undefined; agent: AgentState | undefined; usage: UsageState | undefined };
@@ -183,25 +194,100 @@ export async function activeEntries(conversation: Conversation, tail: EntryId | 
 export async function watchEvents(harness: Harness, conversationId: ConversationId, context: Context): Promise<AgentEventStream> {
 	const conversation = await harness.conversation(conversationId, context);
 	if (conversation === undefined) throw new Error(`Conversation ${conversationId} does not exist`);
-	const watch = await conversation.watch(context, WINDOW);
+
+	/** The commits not yet translated, oldest first; `behind` stands for all that were dropped when they passed `MAX_PENDING`. */
+	const pending: { view: ConversationView; ops: readonly Op[]; context: Context; behind?: true }[] = [];
+	let listener: ((events: readonly AgentEvent[], context: Context) => Promise<void>) | undefined;
+	let translator: Translator | undefined;
+	let observation: { detach(): void } | undefined;
+	let running = false;
+	let end: WatchEnd | undefined;
+	/** The source's own end, waiting for what is pending to be delivered first. */
+	let ending: WatchEnd | undefined;
+	let settle!: (end: WatchEnd) => void;
+	const closed = new Promise<WatchEnd>((resolve) => (settle = resolve));
+	const signal = context.abortSignal;
+	const onAbort = () => finish({ kind: "aborted" });
+	const finish = (result: WatchEnd) => {
+		if (end !== undefined) return;
+		end = result;
+		pending.length = 0;
+		observation?.detach();
+		signal?.removeEventListener("abort", onAbort);
+		settle(result);
+	};
+	const pump = async () => {
+		if (running || end !== undefined || listener === undefined || translator === undefined) return;
+		running = true;
+		try {
+			while (end === undefined && pending.length > 0) {
+				const frame = pending.shift()!;
+				const events = frame.behind ? [await translator.resnapshot(frame.view)] : await translator.next(frame.view, frame.ops);
+				if (events.length > 0 && end === undefined) await listener(events, frame.context);
+			}
+			if (ending !== undefined) finish(ending);
+		} catch (error) {
+			// A stream that ends this way is not restarted, and nothing else would say it stopped.
+			console.error(`events of conversation ${conversationId} stopped: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+			finish({ kind: "listener_error", error: error instanceof Error ? error : new Error(String(error)) });
+		} finally {
+			running = false;
+		}
+	};
+	// Never inline: the observer is called inside the commit, and a listener is never called from `start()`.
+	const schedule = () => queueMicrotask(() => void pump());
+
+	// The queue is ready first: a commit may arrive before the attachment resolves, and its ops apply from its value.
+	const attached = await harness.observeConversation(
+		conversationId,
+		{
+			// Only records, as an observer must: one call per commit that changed the view.
+			advance(call, frameContext) {
+				if (end !== undefined || ending !== undefined || call.kind !== "value") return;
+				if (pending.length >= MAX_PENDING) {
+					pending.length = 0;
+					pending.push({ view: call.value, ops: [], context: frameContext, behind: true });
+				} else {
+					pending.push({ view: call.value, ops: call.ops, context: frameContext });
+				}
+				schedule();
+			},
+			end(result) {
+				// The conversation's own end comes after its last commits: they are delivered first, when anyone listens.
+				if (result.kind === "ended" && listener !== undefined && (running || pending.length > 0)) ending = result;
+				else finish(result);
+			},
+		},
+		context,
+		WINDOW,
+	);
+	observation = attached;
+	if (end !== undefined) attached.detach();
+	if (signal?.aborted) {
+		finish({ kind: "aborted" });
+		throw signal.reason;
+	}
+	signal?.addEventListener("abort", onAbort, { once: true });
 	let snapshot: SnapshotEvent;
 	try {
-		snapshot = snapshotOf(watch.value, await activeEntries(conversation, tailOf(watch.value), context));
+		snapshot = snapshotOf(attached.value, await activeEntries(conversation, tailOf(attached.value), context));
 	} catch (error) {
-		void watch.stop();
+		finish({ kind: "stopped" });
 		throw error;
 	}
-	const translator = new Translator(harness, conversation, watch.value, snapshot.entries, context);
+	translator = new Translator(harness, conversation, attached.value, snapshot.entries, context);
 	return {
 		snapshot,
-		start: (listener) =>
-			watch.start(async (call, deliveryContext) => {
-				if (call.kind !== "value") return;
-				const events = await translator.next(call.value, call.ops);
-				if (events.length > 0) await listener(events, deliveryContext);
-			}),
-		stop: () => watch.stop(),
-		closed: watch.closed,
+		start: (next) => {
+			if (listener !== undefined) throw new Error("This event stream already has its listener");
+			listener = next;
+			schedule();
+		},
+		stop: () => {
+			finish({ kind: "stopped" });
+			return closed;
+		},
+		closed,
 	};
 }
 
@@ -237,10 +323,10 @@ class Translator {
 
 	async next(after: ConversationView, ops: readonly Op[]): Promise<AgentEvent[]> {
 		const before = this.view;
-		this.view = after;
 		const fresh = after.entries.filter((entry) => (entry.id as unknown as number) > this.seen);
 		const missed = after.before !== undefined && (after.before as unknown as number) > this.seen;
 		if (missed || ops[0]?.[0] === "r") return [await this.resnapshot(after)];
+		this.view = after;
 		if (fresh.length > 0) this.seen = fresh.at(-1)!.id as unknown as number;
 		const was = parts(before);
 		const now = parts(after);
@@ -261,7 +347,8 @@ class Translator {
 	}
 
 	/** A snapshot of the view now, after the stream fell behind it; what it holds counts as sent. */
-	private async resnapshot(view: ConversationView): Promise<SnapshotEvent> {
+	async resnapshot(view: ConversationView): Promise<SnapshotEvent> {
+		this.view = view;
 		const entries = await activeEntries(this.conversation, tailOf(view), this.context);
 		this.seen = Math.max(this.seen, ...entries.map((entry) => entry.id as unknown as number), (tailOf(view) as unknown as number | undefined) ?? 0);
 		this.runInputs = parts(view).live.run?.inputs ?? [];
