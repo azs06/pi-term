@@ -130,6 +130,16 @@ describe("decideMachine", () => {
 		expect(homeMachine({ ...input(), machines: [], primary: undefined })).toBe("mac");
 	});
 
+	it("never takes a Restricted machine called mac for the primary: a chat or job that follows the primary doesn't land on it", () => {
+		const only = (extra: Partial<RoutingInput> = {}): RoutingInput => ({ ...input(extra), primary: undefined, machines: [{ id: "mac", personal: false, online: true }] });
+		expect(pick(decideMachine(only()))).toEqual({ machine: "cloud", why: "asleep" });
+		expect(pick(decideMachine(only({ job: {} })))).toEqual({ machine: "cloud", why: "asleep" });
+		// Once the user moved the chat there, it is the chat's machine.
+		expect(pick(decideMachine(only({ pref: { kind: "pin", machine: "mac", at: now } })))).toEqual({ machine: "mac", why: "home" });
+		// The Mac of an install from before machines had tokens still stands in.
+		expect(pick(decideMachine({ ...input(), primary: undefined, machines: [{ id: "mac", personal: true, online: true }] }))).toEqual({ machine: "mac", why: "home" });
+	});
+
 	it("gives back the pin a declined card fell back from, else nothing", () => {
 		expect(declined({ kind: "pending", machine: "work", from: "mac", card: "c", at: now })).toBeUndefined();
 		expect(declined({ kind: "pending", machine: "work", from: "office", pinned: true, card: "c", at: now })).toEqual({ kind: "pin", machine: "office", at: now });

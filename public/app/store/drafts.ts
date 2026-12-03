@@ -157,8 +157,11 @@ function setLocal(id: number, draft: SentDraft | null): void {
 /** Chat `id`'s draft was changed here (typed, a file landed, a note took it): sent once the typing pauses. */
 export function draftEdited(id: number): void {
 	if (!handsOn(id)) return;
-	// Changed now: the last write wins, whatever the server has.
-	based.delete(id);
+	// Changed now: the last write wins, whatever the server has. Offline, this page can't know what the server will have
+	// by the time it is back (the draft may have been sent from another device): the change then goes up only if the
+	// server's is still the version it was made from, as a write cut off on its way does (draftsCutOff).
+	if (isConnected()) based.delete(id);
+	else if (!based.has(id)) based.set(id, heardAt(id));
 	dirty.add(id);
 	syncSoon();
 }

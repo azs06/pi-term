@@ -123,11 +123,15 @@ export function decideMachine(input: RoutingInput): Decision {
 	const online = (id: string) => input.machines.some((m) => m.id === id && m.online);
 	const cloudUsable = input.cloud === "available";
 	const primary = input.primary ?? PRIMARY_STANDIN;
+	// With no Personal machine paired there is no primary, and "mac" only stands in for the Mac of an install from
+	// before machines had tokens: never for a Restricted machine that has that id, which a chat uses only once the user
+	// moved it there (a pin). So a chat or job that follows the primary doesn't land on one unasked.
+	const follows = (id: string) => online(id) && (input.primary !== undefined || input.machines.some((m) => m.id === id && m.personal));
 	// A job chooses each run: the machine it names (its tools wait for it, and report it offline), else the primary while
 	// it is awake, else the cloud machine. Never a card: nobody is there to answer.
 	if (input.job !== undefined) {
 		if (input.job.only !== undefined) return { machine: input.job.only, home: input.job.only, why: "job" };
-		if (online(primary)) return { machine: primary, home: primary, why: "home" };
+		if (follows(primary)) return { machine: primary, home: primary, why: "home" };
 		return cloudUsable ? { machine: CLOUD_RUNNER, home: primary, why: "asleep" } : { machine: primary, home: primary, why: "offline" };
 	}
 	const pref = effectivePref(input);
@@ -147,7 +151,7 @@ export function decideMachine(input: RoutingInput): Decision {
 	if (input.attended && home !== CLOUD_RUNNER && pref?.kind === "pending" && (pref.machine === CLOUD_RUNNER ? cloudUsable : online(pref.machine))) {
 		return { machine: pref.machine, home, why: "fallback", ask: { from: home, ...(pinned && { pinned: true as const }) } };
 	}
-	if (home !== CLOUD_RUNNER && online(home)) return { machine: home, home, why: "home" };
+	if (home !== CLOUD_RUNNER && (pinned ? online(home) : follows(home))) return { machine: home, home, why: "home" };
 	// Asleep: another awake Personal machine is offered on a card, and only while someone is there to answer it. A chat
 	// put on its machine on purpose is offered the cloud machine the same way when no other is awake.
 	const stays = staysHome(input);

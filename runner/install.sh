@@ -75,41 +75,8 @@ fi
 
 "$NODE" -e 'const [major] = process.versions.node.split(".").map(Number); process.exit(major >= 24 ? 0 : 1)' \
 	|| { echo "node >= 24 required (found $("$NODE" --version))" >&2; exit 1; }
-# Pairing waits for the user to approve the code; it refuses a folder that holds a credential already. It runs before
-# the name is looked for: the approval names the machine, in runner.json.
-if [ -n "$PAIR" ]; then
-	PI_TERM_HOME="$HOME/.config/pi-term" "$NODE" "$REPO/runner/main.ts" --pair || exit 1
-fi
-[ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (pair this machine with: $0 --pair, or mint one with: npm run pt -- runner-token ${NAME:-${PI_TERM_RUNNER:-<name>}})" >&2; exit 1; }
-# What runner.json says (empty when there is none): the plist or unit names the same machine and Worker the runner
-# would. One that is there but unreadable stops the install, as it stops the runner (runner/pair.ts): never a service
-# that says mac.
-if [ -e "$HOME/.config/pi-term/runner.json" ]; then
-	"$NODE" -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(v !== null && typeof v === "object" && typeof v.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(v.id) ? 0 : 1)' "$HOME/.config/pi-term/runner.json" 2>/dev/null \
-		|| { echo "$HOME/.config/pi-term/runner.json names no runner id: fix or remove it (and runner-token), then pair again with: $0 --pair" >&2; exit 1; }
-fi
-paired() {
-	"$NODE" -e 'try { const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (typeof v === "string") process.stdout.write(v); } catch {}' "$HOME/.config/pi-term/runner.json" "$1"
-}
-RUNNER="${NAME:-${PI_TERM_RUNNER:-$(paired id)}}"
-if [ -z "$RUNNER" ]; then
-	if [ "$OS" = Darwin ]; then
-		RUNNER=mac
-	else
-		echo "usage: $0 <name>, or set PI_TERM_RUNNER: this machine's runner id (mint its credential here with: npm run pt -- runner-token <name>), or pair it through the web with: $0 --pair. The runner named \"mac\" is your computer: use that name only if this is it and no Mac runs one" >&2
-		exit 1
-	fi
-fi
-URL="${PI_TERM_URL:-$(paired url)}"
-URL="${URL:-https://pi.soikat.dev}"
-# Both go into the plist or the unit as they are.
-[[ "$RUNNER" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "runner id \"$RUNNER\": use lowercase letters, digits and '-'" >&2; exit 1; }
-[[ "$URL" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~/-]*)?$ ]] || { echo "PI_TERM_URL \"$URL\" is not a plain http(s) address" >&2; exit 1; }
-PAIRED_ID="$(paired id)"
-if [ -n "$PAIRED_ID" ] && [ "$RUNNER" != "$PAIRED_ID" ]; then
-	echo "warning: installing as \"$RUNNER\", but $HOME/.config/pi-term/runner.json says this machine is \"$PAIRED_ID\" and its credential is for that id" >&2
-fi
-
+# What this machine must have is checked before it is paired: a machine that can't run the runner (WSL 1, no systemd
+# user session) must not be left paired, with a credential and no service.
 ACCESS="$HOME/.config/pi-term/access.jsonc"
 
 if [ "$OS" = Darwin ]; then
@@ -164,7 +131,7 @@ else
 systemd is off in this WSL distro, and the runner runs as a systemd user unit. Turn it on in /etc/wsl.conf:
   printf '[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf
 (or add systemd=true to its [boot] section if it has one), restart WSL (in Windows: wsl.exe --shutdown), open the
-distro again, and run this again. Until then you can run the runner by hand: PI_TERM_RUNNER=$RUNNER node runner/main.ts
+distro again, and run this again. Until then you can run the runner by hand: PI_TERM_RUNNER=${NAME:-${PI_TERM_RUNNER:-<name>}} node runner/main.ts
 SYSTEMD
 		else
 			echo "no systemd user session (systemctl --user fails); log in through a normal session or ssh, not su/sudo" >&2
@@ -172,6 +139,41 @@ SYSTEMD
 		exit 1
 	fi
 	mkdir -p "$(dirname "$UNIT_FILE")"
+fi
+
+# Pairing waits for the user to approve the code; it refuses a folder that holds a credential already. It runs before
+# the name is looked for: the approval names the machine, in runner.json.
+if [ -n "$PAIR" ]; then
+	PI_TERM_HOME="$HOME/.config/pi-term" "$NODE" "$REPO/runner/main.ts" --pair || exit 1
+fi
+[ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (pair this machine with: $0 --pair, or mint one with: npm run pt -- runner-token ${NAME:-${PI_TERM_RUNNER:-<name>}})" >&2; exit 1; }
+# What runner.json says (empty when there is none): the plist or unit names the same machine and Worker the runner
+# would. One that is there but unreadable stops the install, as it stops the runner (runner/pair.ts): never a service
+# that says mac.
+if [ -e "$HOME/.config/pi-term/runner.json" ]; then
+	"$NODE" -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(v !== null && typeof v === "object" && typeof v.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(v.id) ? 0 : 1)' "$HOME/.config/pi-term/runner.json" 2>/dev/null \
+		|| { echo "$HOME/.config/pi-term/runner.json names no runner id: fix or remove it (and runner-token), then pair again with: $0 --pair" >&2; exit 1; }
+fi
+paired() {
+	"$NODE" -e 'try { const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (typeof v === "string") process.stdout.write(v); } catch {}' "$HOME/.config/pi-term/runner.json" "$1"
+}
+RUNNER="${NAME:-${PI_TERM_RUNNER:-$(paired id)}}"
+if [ -z "$RUNNER" ]; then
+	if [ "$OS" = Darwin ]; then
+		RUNNER=mac
+	else
+		echo "usage: $0 <name>, or set PI_TERM_RUNNER: this machine's runner id (mint its credential here with: npm run pt -- runner-token <name>), or pair it through the web with: $0 --pair. The runner named \"mac\" is your computer: use that name only if this is it and no Mac runs one" >&2
+		exit 1
+	fi
+fi
+URL="${PI_TERM_URL:-$(paired url)}"
+URL="${URL:-https://pi.soikat.dev}"
+# Both go into the plist or the unit as they are.
+[[ "$RUNNER" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "runner id \"$RUNNER\": use lowercase letters, digits and '-'" >&2; exit 1; }
+[[ "$URL" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~/-]*)?$ ]] || { echo "PI_TERM_URL \"$URL\" is not a plain http(s) address" >&2; exit 1; }
+PAIRED_ID="$(paired id)"
+if [ -n "$PAIRED_ID" ] && [ "$RUNNER" != "$PAIRED_ID" ]; then
+	echo "warning: installing as \"$RUNNER\", but $HOME/.config/pi-term/runner.json says this machine is \"$PAIRED_ID\" and its credential is for that id" >&2
 fi
 
 # Stop the runner and wait until it has exited (bootstrapping while the old one is still going fails).

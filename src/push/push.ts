@@ -9,6 +9,9 @@ import { generateVapidKeys, type PushMessage, type PushSubscriptionJSON, sendPus
 
 const KEYS_KEY = "push-vapid";
 const SUBS_KEY = "push-subscriptions";
+/** Devices the user removed in Settings: one of them isn't subscribed again just because its browser starts (`renew`). */
+const REMOVED_KEY = "push-removed";
+const MAX_REMOVED = 200;
 
 /** Devices kept at most; the oldest goes first. */
 export const MAX_SUBSCRIPTIONS = 10;
@@ -58,9 +61,16 @@ export class Push {
 	}
 
 	/** A device has one subscription: a new one from the same device (its browser renewed it) replaces the old. */
-	subscribe(subscription: unknown, label?: string, deviceId?: string): { devices: number } {
+	subscribe(subscription: unknown, label?: string, deviceId?: string, renew = false): { devices: number; removed?: true } {
 		if (!valid(subscription)) throw new Error("not a push subscription");
 		const { endpoint, keys } = subscription;
+		// `renew`: the app telling the agent again as it starts, not the user turning notifications on. A device the user
+		// removed stays removed then (the app drops its browser subscription); turning them on there brings it back.
+		const removed = this.deps.kv.get<string[]>(REMOVED_KEY) ?? [];
+		if (deviceId !== undefined && removed.includes(deviceId)) {
+			if (renew) return { devices: this.subscriptions().length, removed: true };
+			this.deps.kv.put(REMOVED_KEY, removed.filter((id) => id !== deviceId));
+		}
 		const others = this.subscriptions().filter((s) => s.endpoint !== endpoint && (deviceId === undefined || s.deviceId !== deviceId));
 		const next = [...others, { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, addedAt: Date.now(), ...(label && { label: label.slice(0, 80) }), ...(deviceId && { deviceId }) }];
 		this.deps.kv.put(SUBS_KEY, next.slice(-MAX_SUBSCRIPTIONS));
@@ -78,6 +88,8 @@ export class Push {
 		const all = this.subscriptions();
 		const next = all.filter((s) => s.deviceId !== deviceId);
 		if (next.length !== all.length) this.deps.kv.put(SUBS_KEY, next);
+		const removed = this.deps.kv.get<string[]>(REMOVED_KEY) ?? [];
+		if (!removed.includes(deviceId)) this.deps.kv.put(REMOVED_KEY, [...removed, deviceId].slice(-MAX_REMOVED));
 	}
 
 	/** The devices with a subscription, by id. */

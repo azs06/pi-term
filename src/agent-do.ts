@@ -4535,17 +4535,37 @@ export class AgentDO extends DurableObject<Env> {
 			if (choice.why === "restricted") return { error: `${single ? "The Mac" : this.machineLabel(choice.machine!)} is Restricted: it doesn't run Claude Code.` };
 			return { error: `${stateText(choice.machine!, choice.state!)}.` };
 		}
+		// With no machine named, one that needs the user's card and doesn't get it (a no, nobody there to ask, gone
+		// meanwhile) is passed over for those after it, which may be the chat's machine or the primary (tried last when
+		// their hello said signed out): they need no card. One card a call; its refusal is said if none of those runs.
+		const anyOf = choice.only === undefined;
+		let passed: string | undefined;
 		for (const runnerId of choice.machines) {
 			let link = this.link(runnerId);
 			// A machine that looks connected but doesn't answer would hang the task until the watchdog gave up.
 			if (link?.hello === undefined || !(await link.check())) continue;
 			if (runnerId !== chat && runnerId !== primary) {
+				if (passed !== undefined) continue;
+				const stop = (error: string): { error: string } | undefined => {
+					if (!anyOf) return { error };
+					passed = error;
+					return undefined;
+				};
 				const refused = await this.claudeCodeElsewhere(conversationId, runnerId, taskId, ctx, asked);
-				if (refused !== undefined) return { error: refused };
 				// The card waited minutes: the machine may have been made Restricted, or gone to sleep, meanwhile.
-				if (!this.tokens.caps(runnerId).claudeCode) return { error: `${this.machineLabel(runnerId)} was made Restricted while the user decided, so Claude Code doesn't run there.` };
-				link = this.link(runnerId);
-				if (link?.hello === undefined || !(await link.check())) return { error: `${this.machineLabel(runnerId)} went offline (asleep or disconnected) while the user decided. Tell the user, or leave machine out to use another of theirs.` };
+				const why =
+					refused ??
+					(!this.tokens.caps(runnerId).claudeCode
+						? `${this.machineLabel(runnerId)} was made Restricted while the user decided, so Claude Code doesn't run there.`
+						: (link = this.link(runnerId))?.hello === undefined || !(await link?.check())
+							? `${this.machineLabel(runnerId)} went offline (asleep or disconnected) while the user decided. Tell the user, or leave machine out to use another of theirs.`
+							: undefined);
+				if (why !== undefined) {
+					const ended = stop(why);
+					if (ended !== undefined) return ended;
+					continue;
+				}
+				if (link?.hello === undefined) continue;
 			}
 			const hello = link.hello;
 			return {
@@ -4559,6 +4579,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 			};
 		}
+		if (passed !== undefined) return { error: passed };
 		if (choice.only === "resume") {
 			const where = choice.machines[0]!;
 			return { error: `${single ? "The Mac" : this.machineLabel(where)} is offline (asleep or disconnected), and the session ${asked.resume} lives there: it can be resumed only there. Tell the user, or start a new session (without resume) elsewhere.` };
@@ -7591,8 +7612,8 @@ export class AgentDO extends DurableObject<Env> {
 		try {
 			if (request.method === "GET" && action === "") return Response.json(await this.push.status());
 			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
-			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string; deviceId?: unknown };
-			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label, deviceId(body.deviceId)));
+			const body = (await request.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string; deviceId?: unknown; renew?: unknown };
+			if (action === "/subscribe") return Response.json(this.push.subscribe(body.subscription, body.label, deviceId(body.deviceId), body.renew === true));
 			if (action === "/unsubscribe") return Response.json(this.push.unsubscribe(String(body.endpoint ?? "")));
 			if (action === "/test") {
 				const message = { title: "PiTerm", body: "Notifications work on this device.", tag: "test" };
