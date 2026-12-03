@@ -1,6 +1,7 @@
-import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, type ToolExecutionApi, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, type Harness, type ToolExecutionApi, UsageDoc } from "@earendil-works/pi-durable";
+import { watchEvents } from "../conversations/events.ts";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver.ts";
 
@@ -45,7 +46,7 @@ export type HelperDeps = {
 };
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 /** A conversation's spend, summed over its models and tools, as one Usage. */

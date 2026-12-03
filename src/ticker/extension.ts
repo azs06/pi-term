@@ -33,7 +33,7 @@ Prefer a JSON API to scraping HTML: e.g. ESPN's public site.api.espn.com scorebo
 start runs the script once and gives you its first state or its error and console output: fix the script and start again until it works, then tell the user the card is up. update changes the title, interval, URLs or script (a new script runs once first) and restarts a stopped ticker. stop removes the card; list shows the tickers. At most ${MAX_ACTIVE} run at once, each for ${MAX_RUN_MS / 3_600_000} hours at most; after ${MAX_FAILURES} failed runs in a row a ticker stops, and a line in the chat says why.`;
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 /** What a run printed, for the agent fixing its script. */

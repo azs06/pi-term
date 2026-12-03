@@ -1,5 +1,5 @@
 import { type AgentChange, type ConversationId, defineExtension, defineTool, type Harness, section } from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { stopReasonOf } from "../advisor/extension.ts";
 import { accountOf, type GitHubApp } from "../github/app.ts";
@@ -98,7 +98,7 @@ export type CodeReviewDeps = {
 };
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 /** A GET as the App, following a renamed repo's redirect within the API (nothing a review reads lives elsewhere). */

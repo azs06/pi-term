@@ -79,6 +79,18 @@ abstract class DurableObjectSqlExecutor implements SqliteExecutor {
 		});
 	}
 
+	/**
+	 * Rows the statement inserted, updated or deleted, as SQLite's `changes()` counts them. Not the cursor's
+	 * `rowsWritten`: that is a billing count that includes index writes.
+	 */
+	runCounted(sql: string, ...params: SqliteValue[]): Promise<number> {
+		return this.operation(() => {
+			this.sql.exec(sql, ...params.map(toBinding));
+			const counted = this.sql.exec<{ changes: number }>("SELECT changes() AS changes").next();
+			return counted.done ? 0 : Number(counted.value.changes);
+		});
+	}
+
 	get<T extends object>(sql: string, ...params: SqliteValue[]): Promise<T | undefined> {
 		return this.operation(() => {
 			const next = this.sql.exec<Row>(sql, ...params.map(toBinding)).next();

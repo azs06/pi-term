@@ -20,9 +20,9 @@ export function deployStatusExtension(status: (fresh: boolean) => Promise<Deploy
 		replay: "safe",
 		async execute(args) {
 			try {
-				return { content: [{ type: "text" as const, text: statusText(await status(args.fresh === true)) }] };
+				return { output: [{ type: "text" as const, text: statusText(await status(args.fresh === true)) }] };
 			} catch (error) {
-				return { content: [{ type: "text" as const, text: `Couldn't read the deploys: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
+				return { output: [{ type: "text" as const, text: `Couldn't read the deploys: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
 			}
 		},
 	});

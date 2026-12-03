@@ -1,10 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
 import { AccessControl } from "./access.ts";
-import { RunnerServer, setShellEnv } from "./server.ts";
+import { shellCommandOf, RunnerServer, setShellEnv } from "./server.ts";
 
 let dir: string;
 let frames: FromRunner[];
@@ -115,6 +116,78 @@ it("serves line readers through handles", async () => {
 	expect(await call("reader.readLine", handle).done).toMatchObject({ value: { text: "two", terminated: true } });
 	expect(await call("reader.close", handle).done).toMatchObject({ ok: true });
 	expect(await call("reader.readLine", handle).done).toMatchObject({ thrown: expect.stringContaining("unknown reader") });
+});
+
+it("serves binary readers through handles: info, positional reads, a line scan", async () => {
+	await call("writeFile", "lines.txt", "one\ntwo\nthree").done;
+	const opened = await call("openBinaryReader", "lines.txt", undefined).done;
+	expect(opened).toMatchObject({ ok: true, value: { $reader: expect.any(Number) } });
+	const handle = (opened as { value: unknown }).value;
+	expect(await call("reader.info", handle).done).toMatchObject({ ok: true, value: { kind: "file", size: 13 } });
+	expect(await call("reader.read", handle, 4, 3).done).toMatchObject({ ok: true, value: { $bytes: Buffer.from("two").toString("base64") } });
+	expect(await call("reader.scanLines", handle, { startLine: 1, endLine: 2 }).done).toMatchObject({ ok: true, value: { newlines: 2, start: 4, end: 7 } });
+	// A line reader's method isn't a binary reader's.
+	expect(await call("reader.readLine", handle).done).toMatchObject({ thrown: expect.stringContaining("has no reader.readLine") });
+	expect(await call("reader.close", handle).done).toMatchObject({ ok: true });
+	expect(await call("reader.info", handle).done).toMatchObject({ thrown: expect.stringContaining("unknown reader") });
+	expect(await call("openBinaryReader", ".", undefined).done).toMatchObject({ ok: false, error: { kind: "file", code: "is_directory" } });
+});
+
+it("serves directory readers through handles, in pages", async () => {
+	for (const name of ["a.txt", "b.txt", "c.txt"]) await call("writeFile", `folder/${name}`, name).done;
+	const opened = await call("openDirReader", "folder").done;
+	expect(opened).toMatchObject({ ok: true, value: { $reader: expect.any(Number) } });
+	const handle = (opened as { value: unknown }).value;
+	const first = (await call("reader.next", handle, 2).done) as { value: { entries: { name: string }[]; done: boolean } };
+	const second = (await call("reader.next", handle, 2).done) as { value: { entries: { name: string }[]; done: boolean } };
+	expect([...first.value.entries, ...second.value.entries].map((entry) => entry.name).sort()).toEqual(["a.txt", "b.txt", "c.txt"]);
+	expect(first.value.entries).toHaveLength(2);
+	expect(second.value.done).toBe(true);
+	expect(await call("reader.close", handle).done).toMatchObject({ ok: true });
+});
+
+it("refuses a reader outside the granted folders", async () => {
+	expect(await call("openBinaryReader", "/etc/hosts", undefined).done).toMatchObject({ ok: false, error: { kind: "file", code: "permission_denied" } });
+	expect(await call("openDirReader", "/etc").done).toMatchObject({ ok: false, error: { kind: "file", code: "permission_denied" } });
+});
+
+onMac("names each output frame's stream, and runs an argv command without a shell", async () => {
+	const { id, done } = call("exec", ["/bin/sh", "-c", "echo out; echo err >&2"], { streamOutput: true });
+	expect(await done).toMatchObject({ ok: true, value: { exitCode: 0 } });
+	const outputs = frames.filter((f): f is Extract<FromRunner, { type: "output" }> => f.type === "output" && f.id === id);
+	expect(outputs.map((f) => f.text).join("")).toContain("out\n");
+	expect(outputs.map((f) => f.text).join("")).toContain("err\n");
+	for (const frame of outputs) expect(["stdout", "stderr"]).toContain(frame.stream);
+});
+
+onMac("confines an argv command as it does a shell command, and hands its words on unparsed", async () => {
+	// The runner's own code is outside the granted folder: the sandbox keeps commands from reading it.
+	const outside = join(import.meta.dirname, "server.ts");
+	const read = async (command: string | string[]) => {
+		const { id, done } = call("exec", command, { streamOutput: true });
+		const result = (await done) as { ok: boolean; value?: { exitCode: number } };
+		const text = frames.filter((f): f is Extract<FromRunner, { type: "output" }> => f.type === "output" && f.id === id).map((f) => f.text).join("");
+		return { exitCode: result.value?.exitCode, text };
+	};
+	expect(await read(`/bin/cat '${outside}'`)).toMatchObject({ exitCode: 1, text: expect.stringContaining("Operation not permitted") });
+	expect(await read(["/bin/cat", outside])).toMatchObject({ exitCode: 1, text: expect.stringContaining("Operation not permitted") });
+	expect(await read(["/bin/sh", "-c", `/bin/cat '${outside}'`])).toMatchObject({ exitCode: 1, text: expect.stringContaining("Operation not permitted") });
+	// Each word arrives as given: no splitting, no expansion, and a quote is only a quote.
+	expect(await read(["/usr/bin/printf", "%s|", "a  b", "it's", "$HOME", "*", "-n"])).toEqual({ exitCode: 0, text: "a  b|it's|$HOME|*|-n|" });
+	// A list that is not a program and its arguments is refused, never handed to a shell.
+	for (const bad of [[], ["ls", 1], { 0: "ls" }]) expect(await call("exec", bad, {}).done).toMatchObject({ ok: false, error: { kind: "exec", code: "spawn_error" } });
+});
+
+it("turns a program and its arguments into one exec for the confined shell, each word quoted", () => {
+	expect(shellCommandOf("ls -l | wc")).toBe("ls -l | wc");
+	for (const bad of [[], ["ls", 1], { 0: "ls" }, undefined, 7]) expect(shellCommandOf(bad)).toBeUndefined();
+	// bash, as the wrapper runs it, gives the program exactly the words: nothing split, expanded or run.
+	const words = ["a  b", "it's", "$HOME", "*", "-n", "$(touch /tmp/pi-term-never)", "; echo no", ""];
+	const ran = spawnSync("/bin/bash", ["-c", shellCommandOf(["/usr/bin/printf", "%s|", ...words])!], { encoding: "utf8" });
+	expect(ran.stdout).toBe(`${words.join("|")}|`);
+	// The program replaces the shell: a builtin or a function of that name never stands in for it.
+	expect(spawnSync("/bin/bash", ["-c", "shopt"], { encoding: "utf8" }).status).toBe(0);
+	expect(spawnSync("/bin/bash", ["-c", shellCommandOf(["shopt"])!], { encoding: "utf8" }).status).not.toBe(0);
 });
 
 it("treats null option arguments as omitted", async () => {

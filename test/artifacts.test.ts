@@ -142,14 +142,14 @@ function fakeArtifacts() {
 	};
 }
 
-type ToolResult = { content: { text: string }[]; isError?: boolean };
+type ToolResult = { output: { text: string }[]; isError?: boolean };
 
 const run = (binding: ReturnType<typeof fakeArtifacts>["namespace"], args: object, writes = true): Promise<ToolResult> => {
 	const tool = artifactsExtension(binding as unknown as Artifacts, { writes, approvals: writes }).tools![0] as unknown as { execute: (args: object, api: object) => Promise<ToolResult> };
 	return tool.execute(args, { conversationId: "root" });
 };
 
-const body = async (result: ToolResult) => result.content[0]!.text;
+const body = async (result: ToolResult) => result.output[0]!.text;
 
 it("lists no repos, then creates one and gives its clone URL, never the real remote or a token", async () => {
 	const fake = fakeArtifacts();

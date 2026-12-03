@@ -181,7 +181,7 @@ describe("approvals of integration tools", () => {
 
 describe("codemode", () => {
 	it("declares an integration's read only while it runs unasked, and says its text is other people's", async () => {
-		const read = defineTool({ name: "fake_items", description: "Read items.", parameters: Type.Object({ ids: Type.Array(Type.String()) }), execute: async () => ({ content: [{ type: "text", text: "" }] }) });
+		const read = defineTool({ name: "fake_items", description: "Read items.", parameters: Type.Object({ ids: Type.Array(Type.String()) }), execute: async () => ({ output: [{ type: "text", text: "" }] }) });
 		const described = (pluginRead?: (name: string) => boolean) => codemodeExtension({ loader: env.LOADER!, tools: [read], outward: () => undefined, ...(pluginRead === undefined ? {} : { pluginRead }) }).tools![0]!.description;
 		expect(described((name) => name === "fake_items")).toContain("fake_items");
 		expect(described((name) => name === "other")).not.toContain("fake_items");

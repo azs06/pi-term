@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type AgentChange, type Conversation, type ConversationId, type Harness, type SubmissionId, type SubmissionRecord, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentChange, type Conversation, type ConversationId, type Harness, type SubmissionId, type SubmissionRecord, UsageDoc } from "@earendil-works/pi-durable";
+import { watchEvents } from "../conversations/events.ts";
 import { WAITS_FOR_MAC } from "../runner/relay-provider.ts";
 import { framed } from "../web/extension.ts";
 import { describeGate, type Gate, type GateDeps, type GateReading, gateProblem, isPluginGate, readGate } from "./gate.ts";

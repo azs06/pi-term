@@ -60,7 +60,7 @@ export function attachmentsExtension(bucket: R2Bucket, baseUrl: string) {
 		description: `Save a file the user attached to their message (it names the id) onto the machine, so you can open or use it there. Choose a sensible place they'd expect (e.g. ~/${WORKSPACE_FOLDER}/attachments/<name>), or the folder they asked for.`,
 		parameters: Parameters,
 		async execute(args, api, context) {
-			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			if (api.env === undefined) return out("No machine is available to save the file on.", true);
 			const object = await findAttachment(bucket, args.id);
 			if (object === undefined) return out(`There is no attachment ${args.id}.`, true);

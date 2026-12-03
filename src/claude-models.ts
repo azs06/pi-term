@@ -3,8 +3,8 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 
 /**
- * Claude models with the user's Anthropic API key (the Worker secret ANTHROPIC_API_KEY), plus models newer than the
- * bundled pi-ai catalog. Drop an entry here once pi-ai lists it.
+ * Claude models with the user's Anthropic API key (the Worker secret ANTHROPIC_API_KEY), plus pi-term's own entries: for
+ * a model newer than the bundled pi-ai catalog, and for one whose catalog entry would change how pi-term's requests go.
  */
 
 /**
@@ -13,6 +13,10 @@ import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.mode
  * over that cost five times as much, which pi-term's requests stay well under. Its docs list mid-conversation effort and
  * system messages too; they stay off here, untried. pi-ai sends no thinking block for "off" (so Haiku thinks at its
  * default, medium) and sends effort high for xhigh and max.
+ *
+ * pi-ai 1.7 lists the model with another entry: "off" turns thinking off, xhigh and max are sent as such, and prompts
+ * over 100K tokens are priced at their tier. This entry stays in its place (the user's choice, 2026-12-03), so the jobs
+ * model and the photo describer answer as they did; taking the catalog's is deleting this one.
  */
 const HAIKU_5_5: Model<Api> = {
 	...ANTHROPIC_MODELS["claude-sonnet-5-5"],
@@ -66,7 +70,7 @@ function withSettledView<T extends { onPayload?: (payload: unknown, model: Model
  */
 export function claudeProvider(outputLimits: Readonly<Record<string, (cost: Model<Api>["cost"]) => number>> = {}): Provider<Api> {
 	const base = anthropicProvider() as unknown as Provider<Api>;
-	const extra = [HAIKU_5_5].filter((model) => !base.getModels().some((known) => known.id === model.id));
+	const own = [HAIKU_5_5];
 	const limited = (model: Model<Api>): Model<Api> => {
 		const limit = outputLimits[model.id];
 		return limit === undefined ? model : { ...model, maxTokens: Math.min(model.maxTokens, limit(model.cost)) };
@@ -77,7 +81,8 @@ export function claudeProvider(outputLimits: Readonly<Record<string, (cost: Mode
 		baseUrl: base.baseUrl,
 		headers: base.headers,
 		auth: base.auth,
-		getModels: () => [...base.getModels(), ...extra].map(limited),
+		// pi-term's entry for a model goes in place of the catalog's.
+		getModels: () => [...base.getModels().filter((model) => !own.some((mine) => mine.id === model.id)), ...own].map(limited),
 		stream: (model, context, options) => base.stream(model, context, withSettledView(options)),
 		streamSimple: (model, context, options) => base.streamSimple(model, context, withSettledView(options)),
 	};

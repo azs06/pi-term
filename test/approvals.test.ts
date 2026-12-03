@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { APPROVAL_TIMEOUT_MS, type Approval, approvalTiming, Approvals, connectorDetail, MAX_DETAIL_CHARS, outwardCall, PARKED_MS, PUSH_RUNNING_MAX_MS, readPushProbe, PUSH_WINDOW_MS, RESUME_WINDOW_MS } from "../src/approvals/approvals.ts";
+import { MAIN_SCOPE, APPROVAL_TIMEOUT_MS, type Approval, approvalTiming, Approvals, connectorDetail, MAX_DETAIL_CHARS, outwardCall, PARKED_MS, PUSH_RUNNING_MAX_MS, readPushProbe, PUSH_WINDOW_MS, RESUME_WINDOW_MS } from "../src/approvals/approvals.ts";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { LentRemote } from "../src/artifacts/git-proxy.ts";
 import { gitRunKey, mintRunnerToken } from "./helpers.ts";
@@ -106,6 +106,29 @@ it("keeps a push's approval open for a few minutes only", async () => {
 		state.storage.kv.put("push-running:8", { at: now, conversationId: "1" });
 		now += PUSH_RUNNING_MAX_MS;
 		expect(await approvals.pushRecentlyApproved()).toBe(false);
+	});
+});
+
+it("keeps the window open after a push that ran to its end, and only forgets one the harness ended itself", async () => {
+	const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("push-ended"));
+	await runInDurableObject(stub, async (_instance, state) => {
+		let now = 1000;
+		const approvals = new Approvals({ kv: state.storage.kv, now: () => now, unattended: () => false, announce: () => {}, toolRunning: async () => true });
+		const afterTool = (approvals.extension().hooks![0].handlers as { afterTool: (call: unknown, result: unknown, api: unknown) => unknown }).afterTool;
+		const ended = (taskId: string, result: unknown) => {
+			state.storage.kv.put(`push-running:${taskId}`, { at: now, conversationId: "1", scope: MAIN_SCOPE, runnerId: "mac" });
+			afterTool({ name: "bash" }, result, { taskId, conversationId: 1 });
+			expect(state.storage.kv.get(`push-running:${taskId}`)).toBeUndefined();
+		};
+		const harness = (code: string) => ({ output: [], isError: true, diagnostics: [{ severity: "error", code, message: code }] });
+		// pi-durable 1.5 on runs afterTool for these too; none of them is a push that went through.
+		for (const code of ["aborted", "interrupted", "restart_limit", "blocked", "invalid_arguments", "tool_unavailable"]) ended(code, harness(code));
+		expect(await approvals.pushRecentlyApproved(MAIN_SCOPE, "mac")).toBe(false);
+		// The tool's own result, an error of its own included (a rejected push), is a call that ran.
+		ended("failed", { output: [{ type: "text", text: "rejected" }], isError: true });
+		expect(await approvals.pushRecentlyApproved(MAIN_SCOPE, "mac")).toBe(true);
+		now += PUSH_WINDOW_MS;
+		expect(await approvals.pushRecentlyApproved(MAIN_SCOPE, "mac")).toBe(false);
 	});
 });
 

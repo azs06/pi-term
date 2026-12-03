@@ -206,7 +206,7 @@ describe("agent_notes", () => {
 		// Over the limit: refused, and the notes stay.
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "x".repeat(AGENT_NOTES_CHARS + 1) })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, made.conversationId, "write a lot");
-		expect(results.at(-1)).toMatch(/8,000|maxLength|must NOT have more/i);
+		expect(results.at(-1)).toMatch(/8,000|at most 8000|maxLength|must NOT have more/i);
 		expect((await record(stub, made.id)).notes).toBe(notes);
 		// At the limit is fine.
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "y".repeat(AGENT_NOTES_CHARS) })], { stopReason: "toolUse" }), toolResult]);
@@ -462,7 +462,7 @@ describe("the brief from Main", () => {
 		await ask(stub, undefined, "brief it");
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("agents", { action: "set_brief", agentId: "anobody", brief: "Hi." })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, undefined, "brief nobody");
-		expect(results[0]).toMatch(/4,000|maxLength|must NOT have more/i);
+		expect(results[0]).toMatch(/4,000|at most 4000|maxLength|must NOT have more/i);
 		expect(results[1]).toContain("There is no agent anobody");
 		expect((await record(stub, made.id)).brief).toBe("");
 		// Called for any conversation but the main chat, it refuses.

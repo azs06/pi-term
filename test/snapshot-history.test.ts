@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import worker, { type Env } from "../src/index.ts";
-import { HISTORY_PAGE_BYTES, historyPage, lightEntry, lightEvents, viewHead } from "../src/clients.ts";
+import { HISTORY_PAGE_BYTES, historyPage, lightEntry, lightEvents, readHistoryPage, viewHead } from "../src/clients.ts";
 
 type Entry = Parameters<typeof lightEntry>[0];
 const screenshot = "A".repeat(300_000);
@@ -93,6 +93,35 @@ it("pages nothing before a compacted view's head marker itself, and says which c
 	expect(historyPage(view, 13).entries.map((e) => e.id)).toEqual([12, 9, 10, 11]);
 	expect(viewHead({ type: "snapshot", entries: view } as never)).toBe(12);
 	expect(viewHead({ type: "snapshot", entries: [plain(1)] } as never)).toBeUndefined();
+});
+
+it("reads a page from storage as it would be cut from the whole view, and reads no further than the page", async () => {
+	// Stored: 1..40, compacted twice (markers 21 with head 11, and 41 with head 25); and a chat never compacted.
+	const text = (id: number) => ({ ...user(id), model: [{ role: "user", content: "x".repeat(200) }] });
+	const stored = [...Array.from({ length: 20 }, (_, i) => text(i + 1)), { ...text(21), head: 11 }, ...Array.from({ length: 19 }, (_, i) => text(i + 22)), { ...text(41), head: 25 }, text(42), text(43)] as any[];
+	for (const [marker, all] of [[stored[40], stored], [undefined, stored.filter((entry) => entry.head === undefined)]] as const) {
+		let asked = 0;
+		const conversation = {
+			entries: async (query: { minEntryId?: number; maxEntryId?: number }, limit: number, cursor: number | undefined) => {
+				const matching = all.filter((entry) => entry.id <= (query.maxEntryId ?? Infinity) && entry.id >= (query.minEntryId ?? 0)).toReversed();
+				const from = cursor ?? 0;
+				asked += Math.min(limit, matching.length - from);
+				return { items: matching.slice(from, from + limit), next: from + limit < matching.length ? from + limit : undefined };
+			},
+		};
+		// The view a snapshot holds: the marker, then what is not a marker from its head on.
+		const view = marker === undefined ? all : [marker, ...all.filter((entry) => entry.head === undefined && entry.id >= marker.head)];
+		for (const limit of [1, 300, 1000, HISTORY_PAGE_BYTES]) {
+			for (let before = 0; before <= 45; before++) {
+				expect(await readHistoryPage(conversation as never, marker, before, limit), `before ${before}, limit ${limit}`).toEqual(historyPage(view, before, limit));
+			}
+		}
+		// A small page of a long chat costs one read of storage, not the chat.
+		asked = 0;
+		const long = { entries: (query: never, limit: number, cursor: never) => conversation.entries(query, Math.min(limit, 5), cursor) };
+		expect((await readHistoryPage(long as never, marker, 43, 300)).more).toBe(true);
+		expect(asked).toBeLessThanOrEqual(5);
+	}
 });
 
 it("serves a chat's history only to a signed-in client, through the Worker", async () => {
