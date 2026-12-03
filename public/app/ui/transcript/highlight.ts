@@ -14,5 +14,5 @@ registerCustomTheme(THEME, () => Promise.resolve(createCSSVariablesTheme({ name:
 /** `text` in `language` as lines of tokens, each coloured `var(--code-token-…)`; rejects for a language Shiki doesn't know. */
 export async function tokenize(text: string, language: string): Promise<{ content: string; color?: string }[][]> {
 	const highlighter = await getSharedHighlighter({ themes: [THEME], langs: [language] });
-	return highlighter.codeToTokensBase(text, { lang: language, theme: THEME });
+	return highlighter.codeToTokens(text, { lang: language, theme: THEME }).tokens;
 }

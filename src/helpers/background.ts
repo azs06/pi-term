@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type AgentChange, type Conversation, type ConversationId, type Harness, UsageDoc, watchEvents } from "@earendil-works/pi-durable";
+import { type AgentChange, type Conversation, type ConversationId, type Harness, UsageDoc } from "@earendil-works/pi-durable";
+import { watchEvents } from "../conversations/events.ts";
 import { HELPER_CAP_USD } from "./extension.ts";
 
 /** How a helper's report starts, in the chat it comes into as a message: framed as not the user's (src/agents/extension.ts `readChat`). */

@@ -325,3 +325,29 @@ it("keeps a hello's os and sandbox only when they are values it knows", () => {
 	expect(old).not.toHaveProperty("os");
 	expect(old).not.toHaveProperty("sandbox");
 });
+
+it("reads an image too large for a transcript row as a line saying so, and the run goes on", async () => {
+	// A PNG by its header (100x100), 3.3 MB: 4.4 MB of base64, which the read tool returns inline (its limit is 4.5 MB).
+	// Stored as it is, the commit fails ("Session failed after a storage error") and the run with it.
+	const png = new Uint8Array(3_300_000);
+	png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 100, 0, 0, 0, 100, 8, 2, 0, 0, 0]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("runner-large-image"));
+	await connectRunner(stub, (call, send) => {
+		if (call.method === "exists") return send({ type: "result", id: call.id, ok: true, value: true });
+		if (call.method === "fileInfo") return send({ type: "result", id: call.id, ok: true, value: { name: "shot.png", path: "/Users/test/shot.png", kind: "file", size: png.byteLength, mtimeMs: 1 } });
+		if (call.method === "readBinaryFile") return send({ type: "result", id: call.id, ok: true, value: encode(png) });
+		send({ type: "result", id: call.id, thrown: `unexpected ${call.method}` });
+	});
+	let results: Message[] = [];
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("read", { path: "/Users/test/shot.png" })], { stopReason: "toolUse" }),
+		(context) => {
+			results = (context.messages as unknown as Message[]).filter((m) => m.role === "toolResult");
+			return fauxAssistantMessage("done");
+		},
+	]);
+	expect((await ask(stub, "look at the shot")).status).toBe("done");
+	expect(results).toHaveLength(1);
+	expect(JSON.stringify(results[0].content)).toContain("is not shown");
+	expect(JSON.stringify(results[0].content).length).toBeLessThan(5000);
+});

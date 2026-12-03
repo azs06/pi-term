@@ -1,5 +1,5 @@
 import { type AgentChange, type ConversationId, defineExtension, defineTool, type Harness } from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { runChild } from "../helpers/extension.ts";
 
@@ -63,7 +63,7 @@ export type AdvisorDeps = {
 };
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 /**

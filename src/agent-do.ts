@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works/chord/context";
 import { cleanupSessionResources, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
@@ -10,7 +10,6 @@ import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
 import {
 	type AgentChange,
 	AgentDoc,
-	type AgentEvent,
 	type Conversation,
 	type ConversationId,
 	createRegistry,
@@ -28,8 +27,10 @@ import {
 	type Submission,
 	type SubmissionId,
 	ToolTask,
-	watchEvents,
 } from "@earendil-works/pi-durable";
+import { type AgentEvent, watchEvents } from "./conversations/events.ts";
+import { harnessWrote } from "./harness-results.ts";
+import { resultLimits } from "./result-limits.ts";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
@@ -425,6 +426,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		...(RUNNER_SANDBOXES.includes(hello.sandbox as never) && { sandbox: hello.sandbox }),
 		...(CLAUDE_CODE_STATES.includes(hello.claudeCode as never) && { claudeCode: hello.claudeCode as ClaudeCodeState }),
 		...(sanitizeAccounts(hello.relayAccounts) !== undefined && { relayAccounts: sanitizeAccounts(hello.relayAccounts) }),
+		readers: hello.readers === true ? true : undefined,
 	};
 }
 
@@ -604,7 +606,7 @@ function machineExtension(
 		replay: "safe",
 		async execute(args, api, context) {
 			const { text, isError } = await stayOnCloud(api.conversationId, args.stay, args.force === true, String(api.taskId), context);
-			return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+			return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 		},
 	});
 	const use = defineTool({
@@ -618,7 +620,7 @@ function machineExtension(
 		replay: "safe",
 		async execute(args, api, context) {
 			const { text, isError } = await useMachine(api.conversationId, args.machine, args.force === true, String(api.taskId), context);
-			return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+			return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 		},
 	});
 	const machineTool =
@@ -631,7 +633,7 @@ function machineExtension(
 					replay: "safe",
 					async execute(args, api, context) {
 						const { text, isError } = await cloudMachine(api.conversationId, args.action, String(api.taskId), context);
-						return { content: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+						return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 					},
 				});
 	return defineExtension({
@@ -643,6 +645,10 @@ function machineExtension(
 				afterTool(call, result, api) {
 					const runnerId = pinned(api.conversationId);
 					if (runnerId === undefined || !MACHINE_TOOLS.has(call.name)) return undefined;
+					// Only a call that ran to its end, as before pi-durable 1.5 called this for the results the harness writes
+					// itself. One it refused (blocked, bad arguments) or that was stopped while it waited to be approved reached
+					// no machine; one cut off on the way says so itself. The notices wait for a call that does run.
+					if (harnessWrote(result) !== undefined) return undefined;
 					ran(api.conversationId, runnerId);
 					// What the call changed on the cloud machine is kept now, so a crash loses at most the call running then.
 					if (runnerId === CLOUD_RUNNER && call.name !== "read") changedOnCloud();
@@ -1107,6 +1113,8 @@ type AgentSpec = {
 
 export class AgentDO extends DurableObject<Env> {
 	private harness!: Harness;
+	/** The harness's storage, for the reads the harness has no method for (a chat's newest head marker). */
+	private store!: Awaited<ReturnType<typeof openDurableObjectStorage>>;
 	private root!: Conversation;
 	/** Live runner connections by id. Rebuilt lazily from hibernated sockets after a wake. */
 	private readonly links = new Map<string, RunnerLink>();
@@ -1294,7 +1302,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.prs = new PullRequests(ctx.storage.kv);
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
-		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices());
+		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices(), (id) => this.store.findLatestHeadMarker(id, undefined, context));
 		this.devices = new Devices(ctx.storage.kv);
 		this.clients.onDevice = (id, kind, autoLabel) => this.devices.touch(id, kind, autoLabel);
 		// Drafts follow the user between devices in every chat of theirs but a temporary one, which no other device can show.
@@ -1584,6 +1592,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(withMachine ? [CodingTools] : []),
 						webTools,
 						usageTap,
+						resultLimits,
 						// A helper's tool only reads: it never creates or deletes the user's repos (its pushes ask like any push).
 						...(env.ARTIFACTS === undefined || scout ? [] : [artifactsExtension(env.ARTIFACTS, { writes: false, approvals: approvals !== undefined })]),
 						instructions,
@@ -1659,7 +1668,7 @@ export class AgentDO extends DurableObject<Env> {
 							github: () => this.github,
 							harness: () => this.harness,
 							kv: ctx.storage.kv,
-							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
+							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, resultLimits, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
 							available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
 							attribute: (reviewer, parent, context) => this.attributeHelper(reviewer, parent, context),
 							stopFor: (reviewer) => this.agentCaps.helperStop(reviewer),
@@ -1683,7 +1692,7 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// A reader answers an agent's question from Main's memory (src/agents/profile.ts): those tools, read-only, and nothing else.
 			// Today's date too, last as in every chat: "yesterday" in a question is a date recall is given in the user's zone.
-			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, agentCapsTools, today] });
+			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
 				harness: () => this.harness,
@@ -1781,6 +1790,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshot,
 				usageTap,
+				resultLimits,
 				claudeCode,
 				...(imageTools === undefined ? [] : [imageTools]),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
@@ -1904,6 +1914,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [{ extension: browserTools }]),
 				{ extension: screenshot, with: CodingTools.name },
 				{ extension: usageTap, with: "" },
+				{ extension: resultLimits, with: "" },
 				{ extension: claudeCode },
 				...(imageTools === undefined ? [] : [{ extension: imageTools }]),
 				{ extension: files },
@@ -1974,6 +1985,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(withMachine ? [CodingTools] : []),
 						webTools,
 						usageTap,
+						resultLimits,
 						instructions,
 						...(withMachine ? [machine] : []),
 						...(approvals === undefined ? [] : [approvals]),
@@ -2013,8 +2025,9 @@ export class AgentDO extends DurableObject<Env> {
 					return typeof value === "function" ? value.bind(target) : value;
 				},
 			});
+			this.store = await openDurableObjectStorage(ctx.storage);
 			this.harness = await Harness.open(
-				await openDurableObjectStorage(ctx.storage),
+				this.store,
 				{
 					models: harnessModels,
 					registry,

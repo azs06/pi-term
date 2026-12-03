@@ -6,6 +6,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { ServerToClient } from "../src/clients.ts";
+import { watchEvents } from "../src/conversations/events.ts";
 import type { FromRunner } from "../src/runner/protocol.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, reduce, transcript } from "../public/app/state.js";
@@ -153,6 +154,81 @@ it("rebuilds the same transcript from live events as from a late joiner's snapsh
 	expect(fromSnapshot.runners).toEqual([
 		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, lastSeenAt: expect.any(Number) },
 	]);
+});
+
+it("gives a listener that is slow the same events, in the same order, as one that keeps up", async () => {
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: "echo from-mac" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage(`The Mac said hi. ${"Streaming text. ".repeat(20)}`),
+	]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-slow-listener"));
+	const runner = await openRunnerSocket(stub);
+	const send = (frame: FromRunner) => runner.send(JSON.stringify(frame));
+	runner.addEventListener("message", (event) => {
+		const frame = JSON.parse(event.data as string);
+		if (frame.type !== "call") return;
+		send({ type: "output", id: frame.id, text: "from-mac\n" });
+		send({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } });
+	});
+	send({ type: "hello", runnerId: "mac", hostname: "test-mac", platform: "darwin", home: "/Users/test", version: "test" });
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+
+	// A second stream on the real harness whose listener takes its time over every batch: commits pile up behind it.
+	type Slow = { types: string[]; batches: number; behind: number };
+	await runInDurableObject(stub, async (instance) => {
+		const { harness, root } = instance as unknown as { harness: Parameters<typeof watchEvents>[0]; root: { id: Parameters<typeof watchEvents>[1] } };
+		const slow: Slow = { types: [], batches: 0, behind: 0 };
+		(instance as unknown as { slow: Slow }).slow = slow;
+		const stream = await watchEvents(harness, root.id, BACKGROUND_CONTEXT);
+		let last = 0;
+		stream.start(async (events) => {
+			// Behind: this batch was ready before the one before it was done with.
+			if (Date.now() - last < 15) slow.behind++;
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			slow.types.push(...events.map((event) => event.type));
+			slow.batches++;
+			last = Date.now();
+		});
+	});
+	client.send({ type: "submit", text: "say hi from the mac" });
+	await client.next(hasEvent("run_end"));
+	const kept = client.received.flatMap((m) => (m.type === "events" ? m.events.map((event) => event.type) : []));
+	const slow = await vi.waitFor(
+		async () => {
+			const seen = await runInDurableObject(stub, (instance) => ({ ...(instance as unknown as { slow: Slow }).slow }));
+			expect(seen.types.at(-1)).toBe(kept.at(-1));
+			expect(seen.types).toHaveLength(kept.length);
+			return seen;
+		},
+		{ timeout: 15_000, interval: 100 },
+	);
+	expect(slow.types).toEqual(kept);
+	// It really was behind, and still heard of the tool call and the run's ends.
+	expect(slow.behind).toBeGreaterThan(3);
+	for (const type of ["run_start", "tool_execution_start", "tool_execution_end", "message_end", "run_end"]) expect(slow.types).toContain(type);
+});
+
+it("tells a client what became of each submission, a queued one too, after the run's end", async () => {
+	faux.setResponses([fauxAssistantMessage(`First answer. ${"Streaming text. ".repeat(20)}`), fauxAssistantMessage("Second answer.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("clients-submissions"));
+	const client = await openClient(stub);
+	await client.next((m) => m.type === "snapshot");
+	client.send({ type: "submit", text: "first", requestId: "s1" });
+	await client.next(hasEvent("message_update"));
+	client.send({ type: "submit", text: "second", requestId: "s2" });
+	await client.next((m) => m.type === "events" && m.events.some((e) => e.type === "submission" && e.record.requestId === "s2" && e.record.status === "done"));
+
+	const events = client.received.flatMap((m) => (m.type === "events" ? m.events : []));
+	const statuses = (requestId: string) => events.flatMap((e) => (e.type === "submission" && e.record.requestId === requestId ? [e.record.status] : []));
+	expect(statuses("s1").at(-1)).toBe("done");
+	expect(statuses("s2")).toEqual(["queued", "placed", "done"]);
+	// As in 1.0: a run's end comes before what it settled, and the next run starts after.
+	const order = events.flatMap((e) => (e.type === "run_end" || e.type === "run_start" || (e.type === "submission" && e.record.status !== "queued") ? [e.type === "submission" ? `${e.record.requestId}:${e.record.status}` : e.type] : []));
+	expect(order.slice(order.indexOf("run_end"))).toEqual(["run_end", "s1:done", "s2:placed", "run_start", "run_end", "s2:done"]);
+	const state = client.received.reduce((each, message) => reduce(each, message), emptyState());
+	expect(state.busy).toBe(false);
+	expect(state.inbox).toEqual([]);
 });
 
 it("answers a status request with current runner status", async () => {

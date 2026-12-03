@@ -197,9 +197,9 @@ describe("hosted apps", () => {
 		const run = (args: object) => tool(true).execute(args, { conversationId: ROOT_CONVERSATION_ID });
 		await publishApp(bucket(), "look", { "index.html": "<h1>look</h1>" });
 		const result = await run({ action: "preview", name: "look" });
-		const link = result.content[0].text.match(/https:\/\/apps\.example\/preview\/look\/[0-9a-f]{32}\//)?.[0];
+		const link = result.output[0].text.match(/https:\/\/apps\.example\/preview\/look\/[0-9a-f]{32}\//)?.[0];
 		expect(link).toBeDefined();
-		expect(result.content[0].text).toContain("not for sharing");
+		expect(result.output[0].text).toContain("not for sharing");
 		expect(await (await handlePreviewApps(new Request(link!), { FILES: bucket() })).text()).toBe("<h1>look</h1>");
 		expect((await run({ action: "preview", name: "missing" })).isError).toBe(true);
 	});
@@ -209,11 +209,11 @@ describe("hosted apps", () => {
 		const other = 8 as unknown as ConversationId;
 		const tool = (appsExtension(bucket(), "https://apps.example/", true, false, mainChatOnly, (id) => id === job) as any).tools[0];
 		await publishApp(bucket(), "daily-2026-10-20", { "index.html": "<h1>old</h1>" });
-		expect((await tool.execute({ action: "list" }, { conversationId: job })).content[0].text).toContain("daily-2026-10-20");
+		expect((await tool.execute({ action: "list" }, { conversationId: job })).output[0].text).toContain("daily-2026-10-20");
 		expect((await tool.execute({ action: "share", name: "daily-2026-10-20", version: 1 }, { conversationId: job })).isError).toBe(true);
 		expect((await tool.execute({ action: "unshare", name: "daily-2026-10-20" }, { conversationId: job })).isError).toBe(true);
 		expect((await tool.execute({ action: "list" }, { conversationId: other })).isError).toBe(true);
-		expect((await tool.execute({ action: "delete", name: "daily-2026-10-20" }, { conversationId: job })).content[0].text).toBe("Deleted daily-2026-10-20.");
+		expect((await tool.execute({ action: "delete", name: "daily-2026-10-20" }, { conversationId: job })).output[0].text).toBe("Deleted daily-2026-10-20.");
 	});
 
 	it("tells of each app published, with the chat it was published in", async () => {

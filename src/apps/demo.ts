@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { FileError, FileInfo, Result } from "@earendil-works/pi-durable/env";
 import { contentTypeFor, type FileShares, type Uploader } from "../files/shares.ts";
 import { APP_NAME, type AppManifest, appContentType, currentApp, dirOf, manifestKey, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp } from "./store.ts";

@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { bytes as size } from "../files/extension.ts";
@@ -150,7 +150,7 @@ function headBytes(text: string, max: number): string {
 	return text.slice(0, end);
 }
 
-const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 
 export type ProjectsExtensionDeps = {
 	projects: () => Projects;
@@ -292,7 +292,7 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 					return out(`${path} is over ${MAX_VIEW_BYTES / 1024 / 1024} MB; make a smaller copy on the cloud machine to look at.`, true);
 				}
 				const data = new Uint8Array(await object.arrayBuffer());
-				return { content: [{ type: "text" as const, text: `${path} (${size(object.size)}):` }, { type: "image" as const, data: base64(data), mimeType: type }] };
+				return { output: [{ type: "text" as const, text: `${path} (${size(object.size)}):` }, { type: "image" as const, data: base64(data), mimeType: type }] };
 			}
 			// write
 			if (args.content === undefined) return out("write needs content: the whole new text.", true);

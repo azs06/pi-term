@@ -235,14 +235,14 @@ describe("demos", () => {
 		expect(tool.description).toContain("Cloudflare branch preview, which you can't take down");
 		const machineEnv = { machine: true };
 		const done = await tool.execute({ action: "demo", name: "rt", folder: "build" }, { conversationId: ROOT_CONVERSATION_ID, env: machineEnv }, context);
-		expect(done.content[0].text).toBe("Published demo rt v2 (2 files, 3.0 MB): https://demos.example/rt/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.");
+		expect(done.output[0].text).toBe("Published demo rt v2 (2 files, 3.0 MB): https://demos.example/rt/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.");
 		expect(calls[0]?.slice(0, 3)).toEqual([machineEnv, "rt", "build"]);
 		expect(told).toEqual(["rt"]);
 		expect((await tool.execute({ action: "demo", name: "rt" }, { conversationId: ROOT_CONVERSATION_ID, env: machineEnv }, context)).isError).toBe(true);
 		expect((await tool.execute({ action: "demo", name: "rt", folder: "b" }, { conversationId: ROOT_CONVERSATION_ID }, context)).isError).toBe(true);
 		// A scheduled job may not: it could reach a machine its schedule didn't give it.
 		const jobTool = (appsExtension(bucket(), "https://apps.example/", false, false, mainChatOnly, () => true, () => {}, { url: "https://demos.example/", publish: demo }) as any).tools[0];
-		expect((await jobTool.execute({ action: "demo", name: "rt", folder: "b" }, { conversationId: 7, env: machineEnv }, context)).content[0].text).toContain("scheduled job can't publish a demo");
+		expect((await jobTool.execute({ action: "demo", name: "rt", folder: "b" }, { conversationId: 7, env: machineEnv }, context)).output[0].text).toContain("scheduled job can't publish a demo");
 		// Without the uploads set up, no demo action.
 		const plain = (appsExtension(bucket(), "https://apps.example/", false, false) as any).tools[0];
 		expect(JSON.stringify(plain.parameters)).not.toContain('"demo"');

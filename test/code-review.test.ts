@@ -81,7 +81,11 @@ const inside = <T,>(stub: DurableObjectStub, fn: (instance: any, state: any) => 
 	(runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: any) => T | Promise<T>) => Promise<T>)(stub, fn);
 
 type Message = { role: string; content: unknown; isError?: boolean };
-const textOf = (m: Message | undefined) => (Array.isArray(m?.content) ? (m.content as { text?: string }[]).map((p) => p.text ?? "").join("") : String(m?.content ?? ""));
+/** A tool result's text, or a message's: a tool's result carries it as `output`, a message as `content`. */
+const textOf = (m: Message | { output?: unknown } | undefined) => {
+	const parts = m !== undefined && "output" in m ? m.output : (m as Message | undefined)?.content;
+	return Array.isArray(parts) ? (parts as { text?: string }[]).map((p) => p.text ?? "").join("") : String(parts ?? "");
+};
 const toolResults = (context: { messages: unknown }) => (context.messages as unknown as Message[]).filter((m) => m.role === "toolResult");
 const toolsOffered = (context: { messages: unknown }) => ((context.messages as any[]).filter((m) => m.role === "system") as any[]).flatMap((m) => (m.toolsAdded ?? []).map((tool: any) => tool.name));
 
@@ -218,7 +222,7 @@ describe("code review", () => {
 	it("holds the reviewer's reads to the change kept in storage for its conversation, and nothing without one", async () => {
 		const kv = memoryKv();
 		kv.put(readerKey(9 as never), { repo: "me/app", head: HEAD, base: BASE, label: "pull request #7" } satisfies ReviewTarget);
-		const read = reviewReadsExtension(() => fakeGitHub as never, kv).tools!.find((tool) => tool.name === "read_file") as unknown as { execute: (args: unknown, api: unknown, context: unknown) => Promise<Message> };
+		const read = reviewReadsExtension(() => fakeGitHub as never, kv).tools!.find((tool) => tool.name === "read_file") as unknown as { execute: (args: unknown, api: unknown, context: unknown) => Promise<{ output?: unknown; isError?: boolean }> };
 		// Another instance (a restart) reads the same storage: the binding is there.
 		const bound = await read.execute({ path: "src/cache.ts" }, { conversationId: 9 }, BACKGROUND_CONTEXT);
 		expect(textOf(bound)).toContain("2\texport const max = 0;");

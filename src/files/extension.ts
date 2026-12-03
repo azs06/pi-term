@@ -36,16 +36,16 @@ export function filesExtension(shares: () => FileShares | undefined, published: 
 		parameters: ShareParameters,
 		async execute(args, api, context) {
 			const files = shares();
-			if (files === undefined) return { content: [{ type: "text", text: "File sharing is not configured on this deployment." }], isError: true };
-			if (api.env === undefined) return { content: [{ type: "text", text: "No machine is available to read the file from." }], isError: true };
+			if (files === undefined) return { output: [{ type: "text", text: "File sharing is not configured on this deployment." }], isError: true };
+			if (api.env === undefined) return { output: [{ type: "text", text: "No machine is available to read the file from." }], isError: true };
 			try {
 				const shared = await files.share(api.env as unknown as Uploader, args.path, context);
 				const id = sharedFileId(shared.url);
 				if (id !== undefined) published(api.conversationId, id);
 				const text = `Uploaded ${shared.name} (${bytes(shared.size)}): ${shared.url}\nPut this link in your reply. Only the user can open it; they can make a public link from the chat.`;
-				return { content: [{ type: "text", text }], details: { url: shared.url, size: shared.size } };
+				return { output: [{ type: "text", text }], details: { url: shared.url, size: shared.size } };
 			} catch (error) {
-				return { content: [{ type: "text", text: `Could not share ${args.path}: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
+				return { output: [{ type: "text", text: `Could not share ${args.path}: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
 			}
 		},
 	});
@@ -56,17 +56,17 @@ export function filesExtension(shares: () => FileShares | undefined, published: 
 		parameters: SharedFilesParameters,
 		async execute(args) {
 			const files = shares();
-			if (files === undefined) return { content: [{ type: "text", text: "File sharing is not configured on this deployment." }], isError: true };
+			if (files === undefined) return { output: [{ type: "text", text: "File sharing is not configured on this deployment." }], isError: true };
 			if (args.action === "list") {
 				const list = await files.list();
 				const lines = list.flatMap((file) => (file.kind === "file" ? [`- ${file.name} (${bytes(file.size)}, shared ${new Date(file.updatedAt).toISOString().slice(0, 10)}${file.publicUrl ? ", public" : ""}) id ${file.id}`] : []));
-				return { content: [{ type: "text", text: lines.length > 0 ? lines.join("\n") : "No shared files." }] };
+				return { output: [{ type: "text", text: lines.length > 0 ? lines.join("\n") : "No shared files." }] };
 			}
 			const id = sharedFileId(args.file ?? "");
-			if (id === undefined) return { content: [{ type: "text", text: "Give the file's id or link (from list)." }], isError: true };
+			if (id === undefined) return { output: [{ type: "text", text: "Give the file's id or link (from list)." }], isError: true };
 			return (await files.remove(id))
-				? { content: [{ type: "text", text: `Deleted ${id}; its links no longer work.` }] }
-				: { content: [{ type: "text", text: `There is no shared file ${id}.` }], isError: true };
+				? { output: [{ type: "text", text: `Deleted ${id}; its links no longer work.` }] }
+				: { output: [{ type: "text", text: `There is no shared file ${id}.` }], isError: true };
 		},
 	});
 	return defineExtension({ name: "files", tools: [shareFile, sharedFilesTool] });

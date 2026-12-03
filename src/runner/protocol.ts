@@ -13,12 +13,14 @@
  * they changed).
  */
 
-/** ExecutionEnv methods a runner serves, plus the two methods of a remote TextLineReader handle. */
+/** ExecutionEnv methods a runner serves; the readers they open are served by the reader methods (`ReaderMethod`). */
 export const ENV_METHODS = [
 	"absolutePath",
 	"joinPath",
 	"readTextFile",
 	"openTextLineReader",
+	"openBinaryReader",
+	"openDirReader",
 	"readTextLines",
 	"readBinaryFile",
 	"writeFile",
@@ -38,7 +40,12 @@ export const ENV_METHODS = [
 ] as const;
 
 export type EnvMethod = (typeof ENV_METHODS)[number];
-export type ReaderMethod = "reader.readLine" | "reader.close";
+/**
+ * Methods of a reader a runner keeps (`ReaderHandle`): `readLine` of a TextLineReader; `info`, `read` and `scanLines`
+ * of a BinaryReader; `next` of a DirReader; `close` of any of them.
+ */
+export type ReaderMethod = "reader.readLine" | "reader.info" | "reader.read" | "reader.scanLines" | "reader.next" | "reader.close";
+export const READER_METHODS: readonly ReaderMethod[] = ["reader.readLine", "reader.info", "reader.read", "reader.scanLines", "reader.next", "reader.close"];
 /**
  * Runner methods beyond ExecutionEnv. `uploadFile(path, url, partSize)` sends a file to `url` in parts
  * (`PUT url&part=N`, numbered from 1) and settles with an `UploadResult`. `readRange(path, offset, length)` reads up to
@@ -103,6 +110,12 @@ export type RunnerHello = {
 	 * runners don't say.
 	 */
 	readonly relayAccounts?: RelayAccounts;
+	/**
+	 * It serves binary and directory readers (`openBinaryReader`, `openDirReader`), runs a command given as an argv
+	 * array, and says which stream each `output` frame's text came from and what output it left out (`window`). A runner
+	 * too old to says nothing: the DO then reads files whole and lists directories in one call, as it did before.
+	 */
+	readonly readers?: boolean;
 };
 
 /**
@@ -317,7 +330,17 @@ export type ResultFrame =
 	/** The method threw instead of returning a Result. */
 	| { readonly type: "result"; readonly id: number; readonly thrown: string };
 
-export type OutputFrame = { readonly type: "output"; readonly id: number; readonly text: string };
+/**
+ * Streamed shell output. `stream`: the stream of the text's last chunk (absent from an older runner: `stdout`).
+ * `skipped`: output the runner's environment left out just before this text, outside the caller's `window`.
+ */
+export type OutputFrame = {
+	readonly type: "output";
+	readonly id: number;
+	readonly text: string;
+	readonly stream?: "stdout" | "stderr";
+	readonly skipped?: { readonly bytes: number; readonly newlines: number; readonly endsWithNewline: boolean };
+};
 
 /**
  * One AssistantMessageEvent. Deltas travel without their `partial` (which would make a stream quadratic in size);

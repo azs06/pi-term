@@ -55,7 +55,7 @@ type ScheduleArgs = {
 };
 
 function text(value: string, isError = false) {
-	return { content: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
+	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
 /** A draft from the tool's arguments, or why it can't be one. */

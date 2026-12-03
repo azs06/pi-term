@@ -211,7 +211,7 @@ export function browserExtension(tab: () => BrowserTab) {
 			"An interactive browser tab for pages web_fetch can't handle: forms, buttons, pages behind clicks. open a URL, then act on the numbered elements each step returns. Clicking anything but a link, and typing, wait for the user's approval. Never log in or solve CAPTCHAs: use watch to give the user a live view so they can do it, then carry on. Close it when done.",
 		parameters: Parameters,
 		async execute(args) {
-			const out = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
 			try {
 				const t = tab();
 				switch (args.action) {
@@ -228,7 +228,7 @@ export function browserExtension(tab: () => BrowserTab) {
 					case "scroll":
 						return out(describeLook(await t.scroll(args.up !== true)));
 					case "screenshot":
-						return { content: [{ type: "text" as const, text: "Screenshot of the tab:" }, { type: "image" as const, data: await t.screenshot(), mimeType: "image/jpeg" }] };
+						return { output: [{ type: "text" as const, text: "Screenshot of the tab:" }, { type: "image" as const, data: await t.screenshot(), mimeType: "image/jpeg" }] };
 					case "watch":
 						return out(`Live view of the tab for the user (valid 30 min; give them this link): ${await t.watch()}`);
 					case "close":

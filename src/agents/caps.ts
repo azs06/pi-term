@@ -1,7 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { type AgentEvent, type ConversationId, defineExtension, GenerationTask, type Harness, type HookApi, hook, LiveDoc, type ModelRef, ProviderDoc, ToolTask } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, GenerationTask, type Harness, type HookApi, hook, LiveDoc, type ModelRef, ProviderDoc, ToolTask } from "@earendil-works/pi-durable";
+import { type AgentEvent } from "../conversations/events.ts";
 import { localDay, zonedTime } from "../jobs/schedule.ts";
 import { WAITS_FOR_MAC } from "../runner/relay-provider.ts";
 import type { AgentRecord, Agents } from "./agents.ts";
