@@ -4862,6 +4862,12 @@ export class AgentDO extends DurableObject<Env> {
 		// A chat starts and ends its own preference's fallbacks; a helper or a scheduled check only uses its owner's.
 		const stored = owns ? kv.get<MachinePref>(key) : undefined;
 		const lasting = stored === undefined ? undefined : effectivePref({ pref: stored, now: Date.now(), cloudIdleMs: cloudTaskTiming.idleMs, keepsCloud: this.keepsWorkspace });
+		// A coding session whose first run starts on one of the user's machines is that machine's from then on (the owner's
+		// rule: started on a machine, it stays there): pinned, so it goes nowhere else while that sleeps unless the user
+		// says so. One that starts on the cloud machine is kept there as any chat's work is (below).
+		if (owns && stored === undefined && !useCloud && decision.why === "home" && this.conversations.isSession(conversationId) && runnerId === home) {
+			kv.put(key, { kind: "pin", machine: runnerId, at: Date.now() } satisfies MachinePref);
+		}
 		let expired = false;
 		let machineIdle: string | undefined;
 		if (owns && stored?.kind === "fallback" && lasting !== stored && (stored.machine !== CLOUD_RUNNER || this.cloudUnavailable() === undefined)) {

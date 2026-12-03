@@ -110,11 +110,13 @@ export function homeMachine(input: Pick<RoutingInput, "pref" | "primary" | "mach
  * Whether the chat was put on one of the user's machines on purpose (a pin there, or a fallback from one): it then
  * stays, and only the user's answer on a card takes a run anywhere else while that machine is asleep.
  */
-export function staysHome(input: Pick<RoutingInput, "pref" | "machines" | "now" | "cloudIdleMs" | "keepsCloud">): boolean {
+export function staysHome(input: Pick<RoutingInput, "pref" | "primary" | "machines" | "now" | "cloudIdleMs" | "keepsCloud">): boolean {
 	const pref = effectivePref(input);
 	if (pref === undefined || !(pref.kind === "pin" || pref.pinned === true)) return false;
 	const own = pref.kind === "pin" ? pref.machine : pref.from;
-	return own !== CLOUD_RUNNER && input.machines.some((m) => m.id === own);
+	// One of the user's machines still paired, or the Mac of an install from before machines had tokens (asleep, it is
+	// not listed at all).
+	return own !== CLOUD_RUNNER && (input.machines.some((m) => m.id === own) || (input.primary === undefined && own === PRIMARY_STANDIN));
 }
 
 export function decideMachine(input: RoutingInput): Decision {
