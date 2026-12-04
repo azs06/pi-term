@@ -2560,13 +2560,16 @@ export function agentStatusLine(agent) {
 
 /**
  * A scheduled agent's next check, muted at the end of its chat: "Next check tomorrow 8:00", or "Checking now…" while
- * one runs; nothing when it has no schedule, is paused, or has no next time.
+ * one runs; nothing when it has no schedule, is paused, or has no next time. While the chat has no transcript yet
+ * (store/hooks.ts useChatWaiting: a skeleton, or a load that failed) the scheduled line waits for it; a run going says so.
  * @param {SummaryAgent | undefined} agent
  * @param {number} [now]
+ * @param {boolean} [waiting] no transcript is drawn yet (store/hooks.ts useChatWaiting)
  */
-export function agentNextLine(agent, now = Date.now()) {
+export function agentNextLine(agent, now = Date.now(), waiting = false) {
 	if (!agent?.schedule || agent.paused) return "";
 	if (agent.checking) return "Checking now…";
+	if (waiting) return "";
 	return Number.isFinite(agent.nextAt) ? `Next check ${nearTime(agent.nextAt, now)}` : "";
 }
 

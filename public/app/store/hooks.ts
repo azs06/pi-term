@@ -8,6 +8,7 @@ import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { app, type AppState, type ConvView } from "./app.ts";
+import { PENDING_CHAT } from "./protocol.ts";
 import { agentsQuery, type AgentRecord } from "./queries.ts";
 import type { Summary, TranscriptItem } from "./types.ts";
 
@@ -68,4 +69,36 @@ export function useShownAgent(): ShownAgent | undefined {
 	if (row) return row;
 	const agentId = focus.agentId;
 	return agentId ? { id: focusId, title: focus.title, agent: data?.agents.find((record) => record.id === agentId) } : undefined;
+}
+
+/**
+ * Whether the chat shown is still on its way: its snapshot not in yet (a chat with nothing yet asked of the server, a
+ * new chat, has none to wait for). "first" while nothing of it is drawn, a chat not seen before on this page; "stale"
+ * while it is drawn as it was last seen here (store/seen.ts), or from its newest entries only (a partial snapshot), the
+ * whole of the server's copy still to come. Not while the token is asked for, nor once the server said it couldn't send
+ * the chat (useChatFailed): nothing comes until asked again.
+ */
+export function useChatLoading(): "first" | "stale" | undefined {
+	return useApp((s) => {
+		if (s.conv.focusId === PENDING_CHAT || s.session.tokenAsk || s.session.attachFailed === s.conv.focusId) return undefined;
+		if (s.session.loadedFocus === s.conv.focusId) return s.session.partial ? "stale" : undefined;
+		return s.conv.hasItems ? "stale" : "first";
+	});
+}
+
+/** Whether the server couldn't send the chat shown (store/connection.ts): its snapshot won't come unless asked again. */
+export function useChatFailed(): boolean {
+	return useApp((s) => s.session.attachFailed !== undefined && s.session.attachFailed === s.conv.focusId);
+}
+
+/**
+ * Whether the chat shown has no transcript drawn yet and one is on its way, or couldn't come: a skeleton or the failed
+ * box stands where its rows would. A chat with rows already drawn (from what was kept, or a partial snapshot) isn't
+ * waiting: it is there to read, so the lines after its transcript stay put instead of blinking while the rest arrives.
+ */
+export function useChatWaiting(): boolean {
+	const hasItems = useConv((c) => c.hasItems);
+	const loading = useChatLoading();
+	const failed = useChatFailed();
+	return !hasItems && (loading !== undefined || failed);
 }
