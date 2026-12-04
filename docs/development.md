@@ -1,0 +1,17 @@
+# Development
+
+## Develop
+
+```bash
+npm test          # workerd tests (storage, crash/resume, auth, runner, relay) + Node runner tests
+npm run typecheck
+npm run dev       # local Worker at http://localhost:8787, token `dev` (Authorization: Bearer dev)
+```
+
+`npm run dev` starts Wrangler locally with containers disabled. Configured model calls still reach external providers. Model keys come from `.dev.vars`: when that file exists, wrangler reads secrets only from it and ignores the shell's environment, so put extra keys there rather than on the command line.
+
+### Evals
+
+`npm run eval` runs the real agent on real models (Claude Sonnet 5.5 and DeepSeek Flash by default) through scenarios taken from failures in daily use, and checks what it did: tools called, errors, the answer. It boots this Worker locally with the keys in `.dev.vars` (`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`), gives each run a throwaway agent and machine, and costs a few dollars a full run; it is not part of `npm test`. See [evals/README.md](../evals/README.md), and [docs/agent-eval.md](agent-eval.md) for the baseline.
+
+Every pull request and every push to `main` runs `npm run typecheck` and `npm test` in GitHub Actions (`.github/workflows/checks.yml`, on Ubuntu, read-only token, no secrets). It installs with `npm ci` under npm 10.9.2, the version Workers Builds uses, so a lock file written by npm 11 that npm 10 can't install fails there, not in the deploy. The job installs bubblewrap and passt and lifts Ubuntu's AppArmor limit on user namespaces, so the runner's file and shell tests run under the Linux sandbox; the Seatbelt-only ones skip off macOS, and the sandboxed ones skip on a Linux machine where bubblewrap cannot make a sandbox. Dependabot (`.github/dependabot.yml`) proposes weekly npm and Actions updates. `.github/workflows/sandbox-tools.yml` builds pi-term's bundled bwrap and pasta and the `pi-term-sandbox` .deb with `scripts/build-sandbox-tools.sh` and `scripts/build-deb.sh` (the same scripts work locally, with Docker), fails if any file's sha256 is not the one `runner/sandbox-tools.json` pins, keeps them as an artifact straight after that check, tries them on Ubuntu 24.04 with AppArmor's restriction on (Debian's bubblewrap alone failing first, each of the package's four profiles listed and the probe passing, `LD_PRELOAD` set for pasta's child never reaching bubblewrap, the runner's wrapper unsetting it before pasta, a bubblewrap profile of another name taking pasta's handoff, and every profile gone from the kernel after `apt remove`) and off, and on a `sandbox-tools-<version>` tag checks the artifact against the tag's manifest again and attaches exactly the manifest's files to that release (the only job that can write). To change a pin: edit the manifest (bump its `version` too), run both scripts with `--update`, check that a second `scripts/build-sandbox-tools.sh --no-cache --check` gives the same bytes, commit, then push the tag.

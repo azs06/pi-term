@@ -1,0 +1,65 @@
+# Runner
+
+```bash
+./runner/install.sh       # launchd agent: starts at login, restarts on crash; logs in ~/Library/Logs/pi-term-runner.log (see [Linux and WSL](runner-linux-wsl.md))
+./runner/install.sh --pair        # pair this machine through the web first (prints a code to approve), then install
+./runner/install.sh --browser     # also install the screenshot browser (the pinned build); --no-browser removes it (macOS)
+./runner/uninstall.sh
+npm run runner            # or run it in the foreground (exits if the launchd one is already running)
+```
+
+The first time `install.sh` runs in a terminal, it offers a headless browser for the agent's `screenshot` tool: Google's `chrome-headless-shell` (Chrome for Testing, about 105 MB) into `~/.local/share/pi-term/browser`, a folder only the runner uses (`current` links to the version in use). It never opens a window, and it isn't your Chrome: none of your profile, logins or history is involved. Enter means no. The answer is kept in `~/.config/pi-term/screenshot-browser`, so later runs don't ask. The build is pinned in `install.sh` (`BROWSER_BUILD`), and the downloader, `@puppeteer/browsers`, comes with every package it needs from the lock file in `runner/browser-installer`, installed with `npm ci --ignore-scripts` for each download and deleted after. With yes, every run of `install.sh` installs the pinned build unless it is already there and runs, and removes other versions; nothing else updates it. A download goes to a staging folder beside the browser and replaces the version in use only once it runs, so a failed or interrupted one leaves that version as it was (and only warns: the runner is installed anyway). `--browser` turns it on (and installs the pinned build now if it is missing or doesn't run), `--no-browser` turns it off and deletes the folder, and `PI_TERM_BROWSER=yes|no` does the same as the flags. With no terminal to ask (a script, or piped input) and no answer kept, it is skipped, and asked next time. `uninstall.sh` deletes the folder and keeps the answer. Neither script installs or deletes through a symlink at or above the folder. The runner's sandbox lets commands run the browser and read its folder only while the answer is yes and the folder is a real one at its own path, never through a symlink; commands and the file methods can't write in `~/.local/share/pi-term`, whatever the grants (even `~`). The browser runs inside the same sandbox as any command, so it can open what the agent's commands could read and nothing more. The agent uses it only to take screenshots; it can't click or type with it.
+
+The runner connects outbound only, so it needs no open ports. It sends a heartbeat every 25s. If the cloud hears nothing for 70s (typically because the Mac went to sleep), it treats the Mac as offline: in-flight tool calls fail with a clear error, and the system prompt tells the model the Mac is offline. On wake, the runner notices the dead socket and reconnects.
+
+### Folder access
+
+The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on the Mac; everything else is denied. The cloud cannot change this file, and edits apply to the next tool call (no restart).
+
+```jsonc
+{
+  "folders": [
+    { "path": "~/workspace", "access": "read-write" },
+    { "path": "~/Documents/reference", "access": "read" },
+    { "path": "~/code/pi-term", "access": "read-write", "note": "your own source code" }   // the note goes to the agent
+  ],
+  "deny": ["~/workspace/private"], // carve-outs inside granted folders
+  "toolPaths": ["~/.deno"]       // extra read-only paths that commands need (toolchains), added to the defaults
+}
+```
+
+To let the agent run coding-agent CLIs (pi, codex, claude) for reviews and delegated work, open their state to commands. This hands the agent those CLIs' sign-ins, so it is off by default. Add these fields to your `access.jsonc`, next to `folders`:
+
+```jsonc
+{
+  "folders": [ /* your folders, as above */ ],
+  "toolPaths": ["~/.local/share/claude"],                                       // claude's binary (~/.local/bin/claude links here)
+  "toolWritePaths": ["~/.pi-agent", "~/.codex", "~/.claude", "~/.claude.json"], // read-write for commands, not the file tools
+  "shellEnv": { "PI_CODING_AGENT_DIR": "~/.pi-agent" },                         // the agent's pi gets its own home
+  "keychain": true                                                              // claude's sign-in lives in the keychain
+}
+```
+
+The agent's pi cannot use `~/.pi`: the runner relays models from there, and pi's config can name commands to run, so a command that could write it would run as the runner. Sign in to the agent's pi once with `PI_CODING_AGENT_DIR=~/.pi-agent pi` and `/login`. Use a separate login rather than copying `~/.pi/agent/auth.json`, since a subscription's refresh token works only once and the two copies would sign each other out.
+
+### Delegating to Claude Code
+
+With that set up, the agent's `claude_code` tool hands a coding task to Claude Code on your Mac, signed in with your Claude subscription (`src/claude-code/`). Examples: fix this bug, implement that change, review this diff. It runs the unmodified CLI headless (`claude -p`) with its own prompt, tools and `CLAUDE.md`, in the folder you name, inside the same sandbox as the agent's bash. Its steps stream into the chat. The agent gets back Claude Code's report, a session id to continue it (`resume`), and `git status` of what changed, and checks the work before telling you. `mode: "read"` takes away its file-editing tools for reviews and investigations. Its commands still run, inside the sandbox.
+
+- **Your subscription, only on your Mac** (or another of your Personal machines: [Several machines](machines.md)). It never runs on the cloud machine or as a model fallback, and it isn't offered to scheduled jobs or helpers. With the Mac asleep, the tool says so. It runs only if `claude auth status` shows a claude.ai login. It unsets `ANTHROPIC_API_KEY`, and stops if Claude Code would bill an API key anyway. Your MCP connectors are left out (`--strict-mcp-config`).
+- **Outward steps come back to you.** PiTerm's approvals check the agent's own commands, not Claude Code's. So a PreToolUse hook refuses the same commands the approvals would ask about: pushes, deploys, publishing, requests that change something, `gh` writes, remote shells, mail and git push settings. Claude Code lists them in its report, and the agent runs them itself, where they wait for your OK. Like the approvals, the hook reads command lines and isn't a wall: `python -c "requests.post(…)"` gets past both.
+- **Limits:** 30 minutes by default (`minutes`, up to 120), 60 turns (`max_turns`). **Stop** kills it.
+
+Delegating whole tasks to Claude Code is the supported way to use a subscription here. A subscription login powering PiTerm's own loop as a model would go against Anthropic's terms for consumer plans, so PiTerm doesn't offer that.
+
+- File tools resolve the real path (following symlinks) and refuse anything outside the grants with `permission_denied`. The operations themselves then run in a helper process under the same sandbox as `bash` (`runner/file-helper.ts`), so a symlink swapped in after the check still cannot reach a protected file.
+- `bash` runs under the macOS sandbox (`sandbox-exec`) with a profile generated from the same file (`~/.config/pi-term/sandbox/shell.sb`). Reads are denied by default: commands can read granted folders, tool paths (nvm, cargo, `~/.gitconfig`, …), the temp folders, and the system folders programs need (`/usr`, `/bin`, `/System`, `/etc`, Homebrew, the developer tools); nothing else, such as `/Library/Application Support` or `/opt`. Add others to `toolPaths`. Commands can write only in read-write grants and the temp folders, and cannot move or delete a folder that holds a `deny` path. AppleScript, `open`, `launchctl`, `security`, and the keychain service are blocked (`"keychain": true` unblocks `security`, the keychain service, and `~/Library/Keychains`), and credential-like environment variables are removed.
+- File tools also refuse to move or delete a folder holding a protected path, and temp file names must be plain names.
+- Always denied, even inside a grant as broad as `~`: `~/.config/pi-term` (including this file), `~/.pi`, `~/.ssh`, `~/.gnupg`, the keychains, wrangler/gh/gcloud/AWS/Azure/kube/docker credentials, `~/.netrc`, `~/.npmrc`, and `~/.git-credentials`. `toolWritePaths` may not name any of them; `"keychain": true` opens the keychains to commands, never to the file tools.
+- A missing or malformed file denies everything, and the runner logs why. The grants also go to the agent's system prompt, so it knows what it can use.
+- Videos never go into the workspace repo: they are stored in R2 under their SHA-256 (`notes-media/<sha256>`), and the repo gets a pointer, `.media/<path>.json`, so a video added, moved, or deleted on one machine follows on the others (`runner/media.ts`, `src/notes/media.ts`). Package caches and build output (`node_modules`, `.npm`, `.wrangler`, ...) and any other file over 30 MB are left out of the repo and reported to the agent. R2 keeps every video blob, so an older pointer in the history can bring one back.
+- Workspace sync's git runs outside the sandbox, so it ignores your global and system git config, which the agent's commands may be able to write (a grant of `~`, or a tool path); it keeps only `core.excludesFile`. For the same reason it never runs git inside a git repository within the workspace (a clone, say), whose config the agent could write. A folder that is a repository before any of its files were synced goes into the repo as a single entry (a gitlink), not its files, and that entry stays at the commit it was first recorded at; a folder whose files were already synced when it became a repository keeps syncing them.
+- Workspace sync follows these rules too: a protected path inside `~/workspace` is neither uploaded nor written by a pull (the repo keeps what it already has there), and a workspace folder the agent may not write is not synced on that machine.
+- Known limits: the temp folders are shared with other processes; a program written for it could still ask other macOS services to act on its behalf (the blocked tools cover the common ones); `npm install` needs `~/.npm` granted read-write; with the keychain blocked, `git push` cannot use your saved GitHub login (with `"keychain": true` it can, as can anything else saved there); GitHub goes through the PiTerm App instead (any branch but protected ones).
+
+The plist pins the current `node` and `PATH`, so re-run `install.sh` after switching Node versions. On a Mac set up before the synced folder was renamed, `install.sh` also moves `~/notes` to `~/workspace` (with the runner stopped) and points `access.jsonc`'s grants and deny paths at it, keeping the old file as `access.jsonc.bak`; it stops if both folders exist. A runner whose synced folder changes, or is missing, restores the repo's files into it rather than committing them as deleted. Under launchd, macOS may ask before `node` can read `~/Documents`, `~/Desktop`, or `~/Downloads`. Grant it in System Settings → Privacy & Security if the agent needs those folders.
