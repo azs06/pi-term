@@ -142,3 +142,61 @@ export function cardActions(approval: Approval, summaries: readonly Summary[], m
 	if (approval.kind === "cloud-wake") return cloudWakeActions(approval, macOnline);
 	return approvalActions(approval, summaries);
 }
+
+/** Parsed command detail for Refined Hairline cards: command text, shell prompt cue, and optional git diff summary. */
+export type ParsedCommandDetail = {
+	command: string;
+	shell: boolean;
+	diff?: {
+		filesChanged: number;
+		insertions?: number;
+		deletions?: number;
+		files: string[];
+	};
+};
+
+const DIFF_STAT_RE = /^(\d+)\s+files?\s+changed(?:,\s+(\d+)\s+insertions?\(\+\))?(?:,\s+(\d+)\s+deletions?\([-−]\))?$/;
+const FILE_BULLET_RE = /^[•*-]\s+(.+)$/;
+const SHELL_WHAT_RE = /^(?:push|run|execute|deploy|publish|sync|copy|open\s+a\s+remote\s+shell)\b/i;
+
+/**
+ * Splits a non-prose approval detail into its command and an optional git-stat summary block (e.g. "2 files changed,
+ * 18 insertions(+), 2 deletions(-)" followed by bulleted file paths). Falls back verbatim if any line in the trailing
+ * block does not match so nothing is ever hidden from the user.
+ */
+export function parseCommandDetail(detail: string, kind?: string, what?: string): ParsedCommandDetail {
+	const trimmed = detail.trim();
+	const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[");
+	const shell = !looksJson && (kind === "push" || SHELL_WHAT_RE.test(what ?? ""));
+	const split = detail.indexOf("\n\n");
+	if (split < 0) return { command: detail, shell };
+
+	const head = detail.slice(0, split);
+	const tailLines = detail
+		.slice(split + 2)
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
+	if (tailLines.length === 0) return { command: detail, shell };
+
+	const stat = DIFF_STAT_RE.exec(tailLines[0]!);
+	if (!stat) return { command: detail, shell };
+
+	const files: string[] = [];
+	for (let i = 1; i < tailLines.length; i++) {
+		const match = FILE_BULLET_RE.exec(tailLines[i]!);
+		if (!match) return { command: detail, shell };
+		files.push(match[1]!.trim());
+	}
+
+	return {
+		command: head,
+		shell: shell || !head.trim().startsWith("{"),
+		diff: {
+			filesChanged: Number(stat[1]),
+			...(stat[2] !== undefined ? { insertions: Number(stat[2]) } : {}),
+			...(stat[3] !== undefined ? { deletions: Number(stat[3]) } : {}),
+			files,
+		},
+	};
+}

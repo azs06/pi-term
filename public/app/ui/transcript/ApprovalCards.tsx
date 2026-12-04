@@ -5,7 +5,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { agentEditRows, agentProposalRows, approvalLead, approvalView, askedBy, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION, mainLabel } from "../../state.js";
+import { agentEditRows, agentProposalRows, approvalLead, approvalView, cardWait, cloudWakeAnswerError, cloudWakeView, MAIN_CONVERSATION, mainLabel } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { openNewAgent } from "../agents/sheet.ts";
 import { composeIn } from "../../store/chat.ts";
@@ -19,7 +19,7 @@ import { Avatar, Icon, IconButton, pictureTile, StatusDot } from "../common/Icon
 import { Quoted } from "../common/Quoted.tsx";
 import { EXTERNAL_ICON } from "../common/icons.ts";
 import { offerShowAll, useScrollEdges } from "../common/scrollEdges.ts";
-import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, proposalActions } from "./approvalActions.ts";
+import { approvalActions, askedByMain, askerName, type CardAction, cloudWakeActions, parseCommandDetail, proposalActions } from "./approvalActions.ts";
 import { CLOUD, DETAILS } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
@@ -232,7 +232,7 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 					</div>
 				)}
 			</div>
-			{command !== undefined && <Detail what={a.what} detail={command} room={room} />}
+			{command !== undefined && <Detail kind={a.kind} what={a.what} detail={command} room={room} />}
 			{/* Approving a parked request means something else, so that stays in view. */}
 			{a.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
 			{more && !gone && (
@@ -246,19 +246,16 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 }
 
 /**
- * The header every waiting card has, the same on each: graphite, the amber dot, and whose turn it is in words. "Your
- * turn: waiting for your approval" when the chat shown asked (state.js askedBy), else the agent or chat that asked by
- * name (`who`, else askerName). A parked card (the agent stopped waiting on it) holds no turn now: a hollow ring and
- * that it stopped. `place`: "1 of 2" while others wait under it.
+ * The quiet eyebrow header every waiting card has: the amber dot, optional asker face, "Approval · <name>" while
+ * waiting (or "<name> stopped waiting" with a hollow ring once parked), and `place` ("1 of 2") when others wait.
  */
 export function TurnHead({ approval, who, tile, place }: { approval: Approval; who?: string; tile?: Tile; place?: string }) {
-	const here = useConv((c) => askedBy(approval, { id: c.focusId, agentId: c.focus.agentId }));
 	const asker = useConv((c) => askerName(approval, c.summaries));
-	const name = here ? undefined : who || asker;
+	const name = who || asker;
 	// Main's face, when it wears one and Main asked (agents/main.ts), as an agent's is beside its name.
 	const main = useMainTile();
 	const face = tile ?? (askedByMain(approval) ? main : undefined);
-	const words = approval.parkedAt ? `${name ?? "The agent"} stopped waiting` : name ? `Your turn: ${name} is waiting for your approval` : "Your turn: waiting for your approval";
+	const words = approval.parkedAt ? `${name || "The agent"} stopped waiting` : `Approval · ${name}`;
 	return (
 		<header className="turn-head">
 			<StatusDot tone={approval.parkedAt ? "stopped" : "turn"} />
@@ -332,28 +329,68 @@ function CardFoot({ room, children }: { room?: Room; children: ReactNode }) {
 
 /**
  * What Approve lets happen, whole and in view under the question, read before the buttons: a command in the machine's
- * mono; an email, a comment, a pull request or a brief with its header lines (To, Subject; the repository) in mono and
- * its words as prose, in the reading face, a paragraph to each blank line (a fade at its foot then always crosses words,
- * never only the blank line between two paragraphs, so a request cut short never reads as finished).
+ * mono (with a structured diff summary and file pills when present); an email, a comment, a pull request or a brief
+ * with its header lines (To, Subject; the repository) in mono and its words as prose, in the reading face, a paragraph
+ * to each blank line (a fade at its foot then always crosses words, never only the blank line between two paragraphs,
+ * so a request cut short never reads as finished).
  */
-function Detail({ what, detail, room }: { what?: string; detail: string; room: Room }) {
+function Detail({ kind, what, detail, room }: { kind?: string; what?: string; detail: string; room: Room }) {
 	const split = detail.indexOf("\n\n");
 	const prose = PROSE.has(what ?? "") && split >= 0;
-	return prose ? (
-		<div className="approval-command approval-mail approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
-			<pre className="approval-mail-head">{detail.slice(0, split)}</pre>
-			<div className="approval-prose">
-				{detail
-					.slice(split + 2)
-					.split(/\n{2,}/)
-					.map((paragraph, i) => (
-						<p key={i}>{paragraph}</p>
-					))}
+	if (prose) {
+		return (
+			<div className="approval-command approval-mail approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+				<pre className="approval-mail-head">{detail.slice(0, split)}</pre>
+				<div className="approval-prose">
+					{detail
+						.slice(split + 2)
+						.split(/\n{2,}/)
+						.map((paragraph, i) => (
+							<p key={i}>{paragraph}</p>
+						))}
+				</div>
 			</div>
-		</div>
-	) : (
-		<pre className="approval-command approval-room" ref={room.room as RefObject<HTMLPreElement>} data-all={room.all || undefined}>
-			{detail}
+		);
+	}
+	const parsed = parseCommandDetail(detail, kind, what);
+	if (parsed.diff) {
+		return (
+			<div className="approval-command-structured approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+				<pre className={parsed.shell ? "approval-command approval-command-shell" : "approval-command"}>
+					{parsed.shell && (
+						<span className="approval-cmd-prompt" aria-hidden="true">
+							{"$ "}
+						</span>
+					)}
+					{parsed.command}
+				</pre>
+				<div className="approval-diff">
+					<div className="approval-diff-stat">
+						<span>{`${parsed.diff.filesChanged} ${parsed.diff.filesChanged === 1 ? "file" : "files"} changed`}</span>
+						{parsed.diff.insertions !== undefined && <span className="approval-diff-ins">{`+${parsed.diff.insertions}`}</span>}
+						{parsed.diff.deletions !== undefined && <span className="approval-diff-del">{`−${parsed.diff.deletions}`}</span>}
+					</div>
+					{parsed.diff.files.length > 0 && (
+						<div className="approval-diff-files">
+							{parsed.diff.files.map((file, i) => (
+								<span key={i} className="approval-file-pill">
+									{file}
+								</span>
+							))}
+						</div>
+					)}
+				</div>
+			</div>
+		);
+	}
+	return (
+		<pre className={parsed.shell ? "approval-command approval-command-shell approval-room" : "approval-command approval-room"} ref={room.room as RefObject<HTMLPreElement>} data-all={room.all || undefined}>
+			{parsed.shell && (
+				<span className="approval-cmd-prompt" aria-hidden="true">
+					{"$ "}
+				</span>
+			)}
+			{parsed.command}
 		</pre>
 	);
 }

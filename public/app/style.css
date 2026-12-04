@@ -74,6 +74,13 @@
 	--amber-mark: #b45309;
 	/* The primary action's edge: ink on white, amber itself on near-black. */
 	--go-edge: #101214;
+	/* Refined hairline approval card: crisp 1px edge, soft elevation, and cobalt primary CTA. */
+	--approval-edge: var(--card-border);
+	--approval-shadow: 0 4px 16px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.04);
+	--approval-waitbar-shadow: 0 -4px 16px rgb(16 18 20 / 0.06);
+	--approval-go: var(--brand);
+	--approval-go-hover: #1d49bc;
+	--approval-on-go: #ffffff;
 	/* Working: a green that reads as text (--live), and the brighter one filled marks use (the dot, the block cursor). */
 	--live: #12813f;
 	--live-mark: #17a34a;
@@ -203,6 +210,12 @@
 		--brand: #7fa8ff;
 		--on-brand: #0a1220;
 		--go-edge: #f5a524;
+		--approval-edge: #2d3138;
+		--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
+		--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
+		--approval-go: #2b64f0;
+		--approval-go-hover: #3b72f8;
+		--approval-on-go: #ffffff;
 		--amber-mark: var(--amber);
 		--live: #3ddc84;
 		--live-mark: #3ddc84;
@@ -274,6 +287,12 @@
 	--brand: #7fa8ff;
 	--on-brand: #0a1220;
 	--go-edge: #f5a524;
+	--approval-edge: #2d3138;
+	--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
+	--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
+	--approval-go: #2b64f0;
+	--approval-go-hover: #3b72f8;
+	--approval-on-go: #ffffff;
 	--amber-mark: var(--amber);
 	--live: #3ddc84;
 	--live-mark: #3ddc84;
@@ -12106,7 +12125,7 @@ a.setup-chip:hover {
  * red, the ring in graphite's muted ink, and no ink edge. The page has its own set (the tokens above), so "failed" is
  * one red on graphite and one on the page, each 3:1 or more on its surface.
  */
-:is(.turn-head, .waitbar, .today-now) {
+.today-now {
 	--live-mark: #3ddc84;
 	--danger: #ff8a7f;
 	--dot-edge: transparent;
@@ -14393,48 +14412,41 @@ body[data-thread] .bar-agent-next {
 }
 
 /*
- * The one approval card, every kind alike (ApprovalCards.tsx): a graphite header with the amber dot and whose turn it
- * is, the question as its title, what Approve lets happen whole and readable (a command in mono; an email's or a
- * comment's words as prose), then its choices with one amber primary at the right end. Its edge is ink (the edge
- * colour in dark). Others waiting fold under it as one line each, "Next:" and their place. The strip scrolls when a
- * card is long; the choices stay at its foot in view.
+ * Refined Hairline approval card (ApprovalCards.tsx): crisp 1px card border with soft elevation, a quiet inline eyebrow
+ * with the amber status dot ("Approval · <name>"), bold title, structured command pill and optional colored diff/file
+ * chips (or readable prose for emails/posts), and right-aligned choices with a calm cobalt primary CTA. Others waiting
+ * fold under it as subtle hairline rows, "Next:" and their place.
  */
 .approval:not(.approval-gone) {
-	border: 1.5px solid var(--text);
-	box-shadow: none;
-}
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) .approval:not(.approval-gone) {
-		border-color: var(--edge);
-	}
-}
-:root[data-theme="dark"] .approval:not(.approval-gone) {
-	border-color: var(--edge);
+	border: 1px solid var(--approval-edge);
+	box-shadow: var(--approval-shadow);
 }
 .approval,
 .agent-proposal {
-	padding: 0 16px 16px;
-	gap: 12px;
+	padding: 14px 16px 16px;
+	gap: 10px;
 	overflow: clip;
-	background: var(--bg);
+	background: var(--card-bg);
 	border-radius: var(--radius-lg);
 }
 .approval-gone {
 	padding-top: 14px;
 	outline: 0;
+	background: var(--bg);
 	border: 1px solid var(--rule);
+	box-shadow: none;
 }
 .turn-head {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 7px;
 	min-width: 0;
-	margin: 0 -16px;
-	padding: 9px 16px;
-	background: var(--side-raised);
-	box-shadow: inset 0 -1px 0 var(--side-edge);
-	color: var(--side-ink);
-	font: 500 14.5px/1.4 var(--body);
+	margin: 0;
+	padding: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--muted);
+	font: 500 12.5px/1.35 var(--body);
 }
 .turn-words {
 	flex: 1 1 auto;
@@ -14444,12 +14456,13 @@ body[data-thread] .bar-agent-next {
 .turn-place {
 	flex: none;
 	margin-left: auto;
-	color: var(--side-muted);
-	font: 400 13px/1.4 var(--body);
+	color: var(--muted);
+	font: 400 12px/1.35 var(--mono);
 	font-variant-numeric: tabular-nums;
 }
 .approval-what {
-	font: 600 16.5px/1.4 var(--body);
+	font: 600 15.5px/1.38 var(--body);
+	color: var(--text);
 }
 /*
  * A card that is taller than the strip gives way in one place only: what Approve lets happen (or an opened card's body)
@@ -14502,7 +14515,7 @@ body[data-thread] .bar-agent-next {
    cut short, it ends on a rule instead, what is under it clipped at the edge. */
 .approval > .approval-room.approval-body[data-more-below] {
 	mask-image: none;
-	box-shadow: 0 1px 0 var(--edge);
+	box-shadow: 0 1px 0 var(--card-border);
 }
 /* Show all (ApprovalCards.tsx useRoom, offered only while that part is really cut short): it takes its whole height and
    the card scrolls instead, its foot held at its bottom; the strip may then take the screen down to the composer. */
@@ -14525,14 +14538,66 @@ body[data-thread] .bar-agent-next {
 }
 .approval-command {
 	max-height: none;
+	padding: 9px 12px;
 	background: var(--surface-2);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius);
 	color: var(--text);
-	font: semi-condensed 400 12.5px/1.6 var(--mono);
+	font: semi-condensed 400 12.5px/1.55 var(--mono);
+}
+.approval-cmd-prompt {
+	color: var(--muted);
+	user-select: none;
+}
+.approval-command-structured {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.approval-diff {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 0 2px;
+}
+.approval-diff-stat {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	font: 400 12.5px/1.4 var(--body);
+	color: var(--muted);
+}
+.approval-diff-ins {
+	font: 600 12px/1 var(--mono);
+	color: var(--added);
+	font-variant-numeric: tabular-nums;
+}
+.approval-diff-del {
+	font: 600 12px/1 var(--mono);
+	color: var(--danger);
+	font-variant-numeric: tabular-nums;
+}
+.approval-diff-files {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.approval-file-pill {
+	font: semi-condensed 400 11.5px/1.4 var(--mono);
+	padding: 3px 8px;
+	border-radius: 6px;
+	background: var(--surface-2);
+	border: 1px solid var(--card-border);
+	color: var(--text);
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
 .approval-mail {
 	display: grid;
 	gap: 10px;
 	padding: 0;
+	border: 0;
 	background: none;
 	white-space: normal;
 }
@@ -14560,8 +14625,8 @@ body[data-thread] .bar-agent-next {
 .approval-quote blockquote {
 	max-height: none;
 }
-/* Its foot, held at its bottom: Show all when something is cut, then its choices, outlined in a control's edge; the one
-   primary amber with an ink edge (amber's own in dark), ink words. */
+/* Its foot, held at its bottom: Show all when something is cut, then right-aligned choices with subtle ghost borders
+   and a cobalt primary button. */
 .approval > .approval-foot {
 	position: sticky;
 	bottom: 0;
@@ -14569,8 +14634,8 @@ body[data-thread] .bar-agent-next {
 	flex-direction: column;
 	gap: 8px;
 	margin: 0 -16px;
-	padding: 4px 16px 16px;
-	background: var(--bg);
+	padding: 4px 16px 14px;
+	background: var(--card-bg);
 }
 /* A proposal's settings and a wake's lines keep the card's spacing inside the part that gives way. */
 .approval > .agent-proposal-room,
@@ -14596,28 +14661,42 @@ body[data-thread] .bar-agent-next {
 	padding-bottom: 0;
 }
 .approval-actions button.ghost {
-	background: var(--bg);
-	border: 1px solid var(--edge);
+	background: transparent;
+	border: 1px solid var(--card-border);
 	color: var(--text);
 }
 .approval-actions button.ghost:hover:not(:disabled) {
 	background: var(--surface-2);
+	border-color: var(--pill-border-hover);
 }
 .approval-actions button.primary {
-	background: var(--amber);
-	border: 1px solid var(--go-edge);
-	color: var(--on-amber);
+	background: var(--approval-go);
+	border: 1px solid var(--approval-go);
+	color: var(--approval-on-go);
 	font-weight: 600;
+	box-shadow: var(--btn-primary-shadow);
 }
 .approval-actions button.primary:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--amber) 86%, #000);
+	background: var(--approval-go-hover);
+	border-color: var(--approval-go-hover);
+}
+@media (max-width: 640px) {
+	.approval-foot > .approval-actions {
+		margin-left: auto;
+		margin-top: 0;
+		justify-content: flex-end;
+	}
+	.approval-foot > .approval-actions button {
+		flex: 0 1 auto;
+		min-height: 40px;
+		padding: 0 16px;
+		font: 500 14.5px/1 var(--body);
+	}
 }
 /*
- * Off the chat, a waiting card docks as one bar at the page's foot (Approvals.tsx WaitBar, SettingsApprovals.dc.html):
- * the card header's graphite across the page's width, its words on the page's column, the page shortened above it (the
- * strip is the body's own row under the page, so it covers nothing). The dot, the asker's face, "Your turn:" and who
- * waits for what, then Review in the card's amber. A longer ask wraps (the bar grows, nothing is cut); Review is a
- * finger's size on a phone.
+ * Off the chat, a waiting card docks as one refined hairline bar at the page's foot (Approvals.tsx WaitBar):
+ * the card surface with a 1px top edge across the page's width, its words on the page's column, the page shortened
+ * above it. The amber dot, the asker's face, "Your turn:" and who waits for what, then Review in the card's cobalt.
  */
 /* The strip takes the focus as Review lands in the chat (a region, not a control): no ring of its own; Tab goes on to
    the card's buttons, which have theirs. */
@@ -14639,9 +14718,9 @@ body[data-thread] .bar-agent-next {
 	min-height: 56px;
 	padding: 10px var(--col-end-pad) calc(10px + env(safe-area-inset-bottom)) var(--col-start);
 	margin-bottom: calc(-1 * env(safe-area-inset-bottom));
-	background: var(--side-raised);
-	box-shadow: inset 0 1px 0 var(--side-edge);
-	color: var(--side-ink);
+	background: var(--card-bg);
+	box-shadow: inset 0 1px 0 var(--approval-edge), var(--approval-waitbar-shadow);
+	color: var(--text);
 	font: 400 14.5px/1.4 var(--body);
 }
 /* Files and Artifacts are full width: the bar runs gutter to gutter. */
@@ -14670,47 +14749,50 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	flex: none;
 	min-height: max(36px, var(--control-h-row));
 	padding: 0 16px;
-	border: 1px solid var(--go-edge);
+	border: 1px solid var(--approval-go);
 	border-radius: var(--radius);
-	background: var(--amber);
-	color: var(--on-amber);
+	background: var(--approval-go);
+	color: var(--approval-on-go);
 	font: 600 14px/1 var(--body);
+	box-shadow: var(--btn-primary-shadow);
 }
 .waitbar .waitbar-review:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--amber) 86%, #000);
+	background: var(--approval-go-hover);
+	border-color: var(--approval-go-hover);
 }
 .waitbar .waitbar-review:focus-visible {
-	outline-color: var(--side-ink);
+	outline-color: var(--focus);
 }
 @media (max-width: 640px) {
 	.waitbar {
 		gap: 10px;
 	}
 	.waitbar .waitbar-review {
-		min-height: 44px;
+		min-height: 40px;
 	}
 }
 .approval-warn {
 	color: var(--text);
 	font-weight: 500;
 }
-/* Another card waiting: one line under the open one, "Next:" and its question, its place in mono. */
+/* Another card waiting: one hairline row under the open one, "Next:" and its question, its place in tabular mono. */
 .approval-folded {
 	gap: 10px;
 	padding: 10px 12px 10px 16px;
-	font: 400 14.5px/1.35 var(--body);
-	background: var(--bg);
-	border: 1px solid var(--edge);
-	border-radius: var(--radius);
+	font: 400 14px/1.35 var(--body);
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--radius-lg);
 }
 .approval-folded:hover {
-	border-color: var(--text);
+	border-color: var(--pill-border-hover);
+	background: var(--surface-2);
 }
 .approval-folded-place {
 	flex: none;
 	margin-left: auto;
 	color: var(--muted);
-	font: 400 13px/1 var(--body);
+	font: 400 12.5px/1 var(--mono);
 	font-variant-numeric: tabular-nums;
 }
 .approval-folded > .icon:last-child {
@@ -15913,7 +15995,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .sidebar .agent-avatar[data-emoji] {
 	font-size: 18px;
 }
-:is(.sidebar, .turn-head, .waitbar) .agent-avatar[data-emoji]:not([data-color]) {
+.sidebar .agent-avatar[data-emoji]:not([data-color]) {
 	background: var(--side-sel);
 	box-shadow: none;
 }
@@ -16349,16 +16431,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	@media (max-height: 600px) {
 		.approval {
 			gap: 8px;
-		}
-		.turn-head {
-			padding-block: 6px;
+			padding-top: 10px;
 		}
 		.approval > .approval-foot {
 			gap: 6px;
 			padding-bottom: 10px;
 		}
 		.approval-foot > .approval-actions button {
-			min-height: 44px;
+			min-height: 38px;
 		}
 	}
 	.composer {
