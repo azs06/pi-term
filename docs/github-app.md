@@ -163,7 +163,7 @@ wouldn't be covered. PiTerm enforces it itself, and the token never leaves the W
 - **No approval, because of the above.** A plain `git push` that git sends to the runner's forwarder (asked on the
   machine before it runs, after every URL rewrite) goes through the Worker, so the agent may run it without asking you;
   one your own git config rewrites straight to GitHub, a push to any other remote, a force push, or one the approval
-  check can't read still asks (README, "Approvals").
+  check can't read still asks ([Approvals](approvals.md)).
 - **API access goes through two tools that run in the Worker:** `github_pr` opens a pull request from a branch the
   agent pushed, and `github_api` only reads (GET). Nothing lets the agent merge, edit files through the API, or change
   settings.

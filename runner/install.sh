@@ -732,7 +732,7 @@ To keep it running, on Windows (nothing here changes Windows):
       vmIdleTimeout=-1
   - and to start it at login, a Task Scheduler task "At log on" whose action runs:
       wsl.exe -d ${DISTRO:-<distro>} --exec sleep infinity
-See the README's WSL section.
+See docs/runner-linux-wsl.md for WSL setup.
 KEEPALIVE
 	fi
 	exit 0
