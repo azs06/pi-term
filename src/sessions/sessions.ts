@@ -251,24 +251,33 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 	const url = `https://github.com/${record.repo}.git`;
 	const expectedOrigin = `https://github.com/${record.repo.toLowerCase()}`;
 	const base = record.base === "HEAD" ? "origin/HEAD" : `origin/${record.base}`;
+	// Read the raw configured origin URL without applying `url.<proxy>.insteadOf` rewrites (which would turn
+	// https://github.com/... into the runner's secret-bearing loopback git-proxy URL).
 	const originNorm = direct
-		? `origin=$(git remote get-url origin 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -E 's#^ssh://git@github\\.com/#https://github.com/#; s#^git@github\\.com:#https://github.com/#; s#\\.git$##' || true)`
-		: `origin=$(git remote get-url origin 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/\\.git$//' || true)`;
+		? `origin=$(git config --local --get remote.origin.url 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -E 's#^ssh://git@github\\.com/#https://github.com/#; s#^git@github\\.com:#https://github.com/#; s#^https://[^/@]+@github\\.com/#https://github.com/#; s#/$##; s#\\.git$##' || true)`
+		: `origin=$(git config --local --get remote.origin.url 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -E 's#^https://[^/@]+@github\\.com/#https://github.com/#; s#/$##; s#\\.git$##' || true)`;
+	const dirtyGuard = direct
+		? `if [ "$(git rev-parse --abbrev-ref HEAD)" != "$branch" ] && [ -n "$(git status --porcelain -uno 2>/dev/null)" ]; then echo "refusing to switch branches in $dir: working tree has uncommitted changes (on $(git rev-parse --abbrev-ref HEAD), session wants $branch)"; exit 4; fi`
+		: undefined;
 	return [
 		`dir=${quote(dir)}; branch=${quote(record.branch)}`,
 		`if [ ! -e "$dir/.git" ]; then`,
 		`  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "refusing to clone inside an existing git repository ($(pwd)): grant a folder outside git repos (e.g. ~/pi-term-sessions)"; exit 3; fi`,
 		`  if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then echo "checkout path already exists and is not a git repo: $dir"; exit 3; fi`,
-		`  mkdir -p "$(dirname "$dir")" || { echo "git clone failed"; exit 3; }`,
-		`  tmp=$(mktemp -d "$(dirname "$dir")/.pi-term-clone.XXXXXX") || { echo "git clone failed"; exit 3; }`,
-		`  git clone --quiet --filter=blob:none ${quote(url)} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
-		`  [ ! -e "$dir" ] || rmdir "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
-		`  mv "$tmp" "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`  if [ -d "$dir" ]; then`,
+		`    git clone --quiet --filter=blob:none ${quote(url)} "$dir" || { find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; echo "git clone failed"; exit 3; }`,
+		`  else`,
+		`    mkdir -p "$(dirname "$dir")" || { echo "git clone failed"; exit 3; }`,
+		`    tmp=$(mktemp -d "$(dirname "$dir")/.pi-term-clone.XXXXXX") || { echo "git clone failed"; exit 3; }`,
+		`    git clone --quiet --filter=blob:none ${quote(url)} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`    mv "$tmp" "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`  fi`,
 		`fi`,
 		`cd "$dir" || exit 3`,
 		originNorm,
-		`[ "$origin" = ${quote(expectedOrigin)} ] || { echo "existing checkout at $dir points to \${origin:-no origin}, expected ${url}"; exit 3; }`,
+		`[ "$origin" = ${quote(expectedOrigin)} ] || { echo "existing checkout at $dir has a different or missing origin remote (expected ${url})"; exit 3; }`,
 		`git fetch --quiet origin 2>&1 | tail -1`,
+		...(dirtyGuard ? [dirtyGuard] : []),
 		`if [ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ]; then :`,
 		`elif git show-ref --verify --quiet "refs/heads/$branch"; then git checkout --quiet "$branch"`,
 		`elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git checkout --quiet -b "$branch" --track "origin/$branch"`,

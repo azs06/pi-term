@@ -245,7 +245,16 @@ function patchFoldersJsonc(
 		const formatted = additions.map((g) => `${elemIndent}${formatEntry(g)}`).join(",\n");
 
 		if (lastKept === undefined) {
-			edits.push({ start: tokens[openBracket]!.end, end: closeTok.start, replacement: `\n${formatted}\n${closeIndent}` });
+			const inner = source.slice(tokens[openBracket]!.end, closeTok.start);
+			if (/^[ \t\r\n]*$/.test(inner)) {
+				edits.push({ start: tokens[openBracket]!.end, end: closeTok.start, replacement: `\n${formatted}\n${closeIndent}` });
+			} else {
+				const closeLineStart = source.lastIndexOf("\n", closeTok.start - 1) + 1;
+				const insertAt = /^[ \t]*$/.test(source.slice(closeLineStart, closeTok.start)) ? closeLineStart : closeTok.start;
+				const lead = insertAt > 0 && source[insertAt - 1] !== "\n" ? "\n" : "";
+				const trail = insertAt === closeTok.start ? `\n${closeIndent}` : "\n";
+				edits.push({ start: insertAt, end: insertAt, replacement: `${lead}${formatted}${trail}` });
+			}
 		} else {
 			if (!lastKept.commaAfter) {
 				const endPos = tokens[lastKept.objEnd]!.end;

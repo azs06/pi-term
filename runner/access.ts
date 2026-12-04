@@ -754,9 +754,18 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 		else add(path, true, options.tmp);
 	}
 	const shared = (mount: Mount) => mount.write && mount.source === mount.path;
-	const nestedReadOnly = nestedReadOnlyGrants(policy).filter(
-		(path) => open(path) && (kind(path) === "dir" || kind(path) === "file"),
+	const allNestedReadOnly = nestedReadOnlyGrants(policy).filter(open);
+	const nestedReadOnlyExisting = allNestedReadOnly.filter((path) => kind(path) === "dir" || kind(path) === "file");
+	// A missing read-only grant inside a writable parent must still be bounded read-only (as an empty read-only tmpfs,
+	// matching missing protected paths), or commands would inherit write access from the parent and create it.
+	const nestedReadOnlyMissing = allNestedReadOnly.filter(
+		(path) =>
+			kind(path) === "missing" &&
+			!options.uncreatable?.has(path) &&
+			![...policy.scratch, "/run", "/var/run"].some((root) => within(path, root)),
 	);
+	const nestedReadOnlyLinks = allNestedReadOnly.filter((path) => typeof kind(path) === "object");
+	const nestedReadOnly = [...nestedReadOnlyExisting, ...nestedReadOnlyMissing];
 	/** Whether `path` is writable after accounting for narrower read-only grants inside writable parents. */
 	const effectivelyWritable = (path: string) => {
 		const rwMounts = mounts.filter((mount) => shared(mount) && covers(mount, path));
@@ -791,8 +800,10 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 		})
 		.sort((a, b) => depth(a) - depth(b));
 	const links = readOnly.filter((path) => typeof kind(path) === "object" && effectivelyWritable(path));
-	const activeNestedReadOnly = nestedReadOnly.filter((path) => !masks.some((mask) => within(path, mask)));
-	for (const pinned of [...masks, ...kept, ...links, ...activeNestedReadOnly]) {
+	const activeNestedReadOnly = nestedReadOnlyExisting.filter((path) => !masks.some((mask) => within(path, mask)));
+	const maskedNestedReadOnly = nestedReadOnlyMissing.filter((path) => !masks.some((mask) => within(path, mask)));
+	const linkNestedReadOnly = nestedReadOnlyLinks.filter((path) => !masks.some((mask) => within(path, mask)));
+	for (const pinned of [...masks, ...kept, ...links, ...activeNestedReadOnly, ...maskedNestedReadOnly, ...linkNestedReadOnly]) {
 		for (let dir = dirname(pinned); mounts.some((mount) => shared(mount) && covers(mount, dir)); dir = dirname(dir)) {
 			if (effectivelyWritable(dir)) add(dir, true);
 			if (dir === "/") break;
@@ -808,10 +819,11 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 			mounts.some((mount) => within(drive, mount.path)),
 	);
 	for (const drive of hidden) mounts.push({ source: "", path: drive, write: false, hide: true });
+	for (const missingRo of maskedNestedReadOnly) mounts.push({ source: "", path: missingRo, write: false, hide: true });
 	const byPath = new Map<string, Mount>();
 	for (const mount of mounts) {
 		const seen = byPath.get(mount.path);
-		if (seen === undefined || (mount.write && !seen.write)) byPath.set(mount.path, mount);
+		if (seen === undefined || (mount.write && !seen.write) || (mount.hide && !seen.write)) byPath.set(mount.path, mount);
 	}
 	const nestedReadOnlySet = new Set(activeNestedReadOnly);
 	const ordered = [...byPath.values()]
@@ -835,7 +847,7 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 		if (found === "dir" || found === "missing") args.push("--tmpfs", denied, "--remount-ro", denied);
 		else args.push("--ro-bind", "/dev/null", denied);
 	}
-	for (const drive of hidden) args.push("--remount-ro", drive);
+	for (const path of [...hidden, ...maskedNestedReadOnly]) args.push("--remount-ro", path);
 	// The new root is bubblewrap's own tmpfs, holding the mount points: read-only once they are made, so a write
 	// outside the grants fails (as under Seatbelt) rather than landing in a folder that is gone when the command ends.
 	// Not over a read-write grant of `/`, which is mounted there.
@@ -879,7 +891,16 @@ export function denyPlaceholders(
 	const kept = [...new Set(policy.readOnly)]
 		.filter((path) => creatable(path) && kind(path) === "missing" && !denied.some((other) => other.path === path))
 		.map((path) => ({ path, file: false }));
-	return [...denied, ...kept];
+	const nested = [...new Set(nestedReadOnlyGrants(policy))]
+		.filter(
+			(path) =>
+				creatable(path) &&
+				kind(path) === "missing" &&
+				!denied.some((other) => other.path === path) &&
+				!kept.some((other) => other.path === path),
+		)
+		.map((path) => ({ path, file: false }));
+	return [...denied, ...kept, ...nested];
 }
 
 /** The runner's working directory, canonical, or nothing if it is gone. */

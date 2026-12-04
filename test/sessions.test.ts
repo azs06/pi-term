@@ -1329,4 +1329,116 @@ describe("session checkout preconditions and unfit machines", () => {
 		expect(removed.status).toBe(200);
 		expect(removed.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(false);
 	});
+
+	it("prevents two concurrent sessions from clobbering the same direct local folder, falling back to isolated clones when available", async () => {
+		// Case 1: Only the project's direct folder is granted (no generic working folder) -> second session is refused cleanly.
+		const stubStrict = agent("sessions-direct-conflict-strict");
+		const directOnlyMac: RunnerHello = {
+			...UNFIT_MAC,
+			access: {
+				folders: [
+					{ path: "~/workspace", access: "read-write" },
+					{ path: "~/code/dokane-website", access: "read-write", note: "Project: me/app" },
+				],
+			},
+		};
+		const macStrict = await runner(stubStrict, directOnlyMac);
+		const appStrict = await addRepo(stubStrict, "me/app");
+		await call(stubStrict, `/projects/${appStrict.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/dokane-website" } });
+
+		const seenA = scriptBash("pwd");
+		const startedA = await call(stubStrict, `/projects/${appStrict.id}/sessions`, "POST", { task: "Session A" });
+		expect(startedA.status).toBe(201);
+		await settle(stubStrict);
+		expect(macStrict.calls.map((c) => c.cwd)).toEqual(["/Users/test/code/dokane-website"]);
+		expect(seenA.result?.isError).toBe(false);
+
+		// Start Session B pinned to mac: direct folder is owned by live Session A, so Session B fails cleanly without touching dokane-website!
+		const seenB = scriptBash("pwd");
+		const startedB = await call(stubStrict, `/projects/${appStrict.id}/sessions`, "POST", { task: "Session B", machine: "mac" });
+		expect(startedB.status).toBe(201);
+		await settle(stubStrict);
+		expect(macStrict.prepared).toHaveLength(1); // never ran prepareScript for Session B in dokane-website!
+		expect(seenB.result?.isError).toBe(true);
+		expect(text(seenB.result)).toContain("already in use by another coding session");
+
+		// Case 2: Both direct folder and ~/pi-term-sessions are granted -> second session transparently gets an isolated clone!
+		const stubFallback = agent("sessions-direct-conflict-fallback");
+		const bothMac: RunnerHello = {
+			...UNFIT_MAC,
+			access: {
+				folders: [
+					{ path: "~/workspace", access: "read-write" },
+					{ path: "~/code/dokane-website", access: "read-write", note: "Project: me/app" },
+					{ path: "~/pi-term-sessions", access: "read-write" },
+				],
+			},
+		};
+		const macBoth = await runner(stubFallback, bothMac);
+		const appBoth = await addRepo(stubFallback, "me/app");
+		await call(stubFallback, `/projects/${appBoth.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/dokane-website" } });
+
+		const first = scriptBash("pwd");
+		await call(stubFallback, `/projects/${appBoth.id}/sessions`, "POST", { task: "First task" });
+		await settle(stubFallback);
+		expect(first.result?.isError).toBe(false);
+
+		const second = scriptBash("pwd");
+		const startedSecond = await call(stubFallback, `/projects/${appBoth.id}/sessions`, "POST", { task: "Second task" });
+		const secondId = startedSecond.body.session.conversationId as number;
+		await settle(stubFallback);
+		expect(second.result?.isError).toBe(false);
+		expect(macBoth.calls.map((c) => c.cwd)).toEqual([
+			"/Users/test/code/dokane-website",
+			`/Users/test/pi-term-sessions/me/app/${secondId}-pi-second-task`,
+		]);
+	});
+
+	it("re-prepares a live session in the new directory when a project's localPath is changed or cleared", async () => {
+		const stub = agent("sessions-local-path-change");
+		const macHello: RunnerHello = {
+			...UNFIT_MAC,
+			access: {
+				folders: [
+					{ path: "~/workspace", access: "read-write" },
+					{ path: "~/code/app-v1", access: "read-write", note: "Project: me/app" },
+					{ path: "~/code/app-v2", access: "read-write", note: "Project: me/app" },
+					{ path: "~/pi-term-sessions", access: "read-write" },
+				],
+			},
+		};
+		const mac = await runner(stub, macHello);
+		const project = await addRepo(stub, "me/app");
+		await call(stub, `/projects/${project.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/app-v1" } });
+
+		// Turn 1: runs in ~/code/app-v1
+		const turn1 = scriptBash("pwd");
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Track localPath" });
+		const id = started.body.session.conversationId as number;
+		await settle(stub);
+		expect(turn1.result?.isError).toBe(false);
+		expect(mac.calls.map((c) => c.cwd)).toEqual(["/Users/test/code/app-v1"]);
+
+		// Change localPath to ~/code/app-v2 -> Turn 2 re-prepares and runs in ~/code/app-v2
+		await call(stub, `/projects/${project.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/app-v2" } });
+		const turn2 = scriptBash("pwd");
+		const sub2 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "run again" });
+		await call(stub, `/wait?submission=${sub2.body.submissionId}`);
+		await settle(stub);
+		expect(turn2.result?.isError).toBe(false);
+
+		// Clear localPath -> Turn 3 re-prepares and runs in isolated ~/pi-term-sessions/...
+		await call(stub, `/projects/${project.id}`, "PUT", { localPath: { runnerId: "mac", path: null } });
+		const turn3 = scriptBash("pwd");
+		const sub3 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "run isolated" });
+		await call(stub, `/wait?submission=${sub3.body.submissionId}`);
+		await settle(stub);
+		expect(turn3.result?.isError).toBe(false);
+		expect(mac.prepared).toHaveLength(3);
+		expect(mac.calls.map((c) => c.cwd)).toEqual([
+			"/Users/test/code/app-v1",
+			"/Users/test/code/app-v2",
+			`/Users/test/pi-term-sessions/me/app/${id}-pi-track-localpath`,
+		]);
+	});
 });

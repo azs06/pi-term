@@ -863,6 +863,9 @@ const cloudMovedKey = (conversationId: number) => `cloud-moved:${conversationId}
 type CloudMoved = { readonly id: string; readonly text: string };
 /** A chat's own notices for its next machine tool result (a coding session's are `session:<id>-notices`). */
 const chatNoticesKey = (conversationId: number) => `chat:${conversationId}-notices`;
+/** Which live coding session currently owns a direct local checkout folder on a machine (prevents branch clobbering). */
+const directCheckoutKey = (runnerId: string, dir: string) => `direct-checkout:${runnerId}:${dir}`;
+type DirectCheckoutOwner = { readonly conversationId: number; readonly branch: string };
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
@@ -1193,8 +1196,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly sessions: Sessions;
 	/** What happened to the agent's PRs and jobs, for Today and Main's `activity` tool (src/activity/activity.ts). */
 	private readonly activity: Activity;
-	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection it was prepared on. */
-	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly result: Promise<CheckoutResult> }>();
+	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection, directory, and mode it was prepared on. */
+	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: string; readonly direct: boolean; readonly result: Promise<CheckoutResult> }>();
 	/** Automatic first-run session pins deferred until checkout preparation succeeds, so a failed setup never pins a session. */
 	private readonly pendingSessionPins = new Map<ConversationId, { readonly runnerId: string; readonly run: number | undefined }>();
 	/** Resolved envs whose session checkout failed, so the next tool call re-resolves and retries preparation instead of staying blocked. */
@@ -2117,6 +2120,11 @@ export class AgentDO extends DurableObject<Env> {
 								const live = this.link(resolved.runnerId);
 								const prepared = this.checkouts.get(`${conversationId}:${resolved.runnerId}`);
 								if (live === undefined || !live.alive || prepared?.link !== live) return true;
+								const session = this.sessions.get(conversationId as unknown as number);
+								if (session !== undefined) {
+									const wanted = this.resolvedCheckoutPath(conversationId, resolved.runnerId, session, live.hello ?? this.helloOf(resolved.runnerId));
+									if (wanted.path === undefined || prepared.dir !== wanted.path.dir || prepared.direct !== (wanted.path.direct === true)) return true;
+								}
 							}
 							this.leaveCloud(conversationId);
 							if (await this.leaveMac(conversationId)) return true;
@@ -8462,7 +8470,7 @@ export class AgentDO extends DurableObject<Env> {
 		const machines = single
 			? undefined
 			: this.machines().flatMap((t) => {
-					const dir = isPersonal(t.caps) ? checkoutPath(session, this.helloOf(t.runnerId), false, project.localPaths?.[t.runnerId])?.dir : undefined;
+					const dir = isPersonal(t.caps) ? this.resolvedCheckoutPath(conversationId, t.runnerId, session, this.helloOf(t.runnerId)).path?.dir : undefined;
 					return dir === undefined ? [] : [{ name: this.machineLabel(t.runnerId), dir }];
 				});
 		const unfitMachines = single
@@ -8476,7 +8484,7 @@ export class AgentDO extends DurableObject<Env> {
 		const macLocalPath = project.localPaths?.[DEFAULT_RUNNER];
 		const macUnfit = single && macHello !== undefined && !hasCheckoutFolder(macHello, macLocalPath);
 		const paths = {
-			mac: checkoutPath(session, macHello, false, macLocalPath)?.dir,
+			mac: this.resolvedCheckoutPath(conversationId, DEFAULT_RUNNER, session, macHello).path?.dir,
 			cloud: this.cloud === undefined ? undefined : checkoutPath(session, this.helloOf(CLOUD_RUNNER), true)?.dir,
 			...(machines !== undefined && { machines }),
 			...(macUnfit && { macUnfit: true }),
@@ -8502,8 +8510,7 @@ export class AgentDO extends DurableObject<Env> {
 		for (const runnerId of runners) {
 			const link = this.link(runnerId);
 			const hello = link?.alive ? link.hello : undefined;
-			const localPath = runnerId === CLOUD_RUNNER ? undefined : this.projects.get(session.projectId)?.localPaths?.[runnerId];
-			const dir = hello === undefined ? undefined : checkoutPath(session, hello, runnerId === CLOUD_RUNNER, localPath)?.dir;
+			const dir = hello === undefined ? undefined : this.resolvedCheckoutPath(id as unknown as ConversationId, runnerId, session, hello).path?.dir;
 			if (hello === undefined || dir === undefined) continue;
 			const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
 			// A machine without the checkout (the session never ran there) can't answer: the next one may.
@@ -8550,11 +8557,77 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * The other live session currently owning a direct local checkout `(runnerId, dir)`, or `undefined` if free or owned
+	 * by `conversationId` itself. Releases stale ownership if the prior owner was deleted, moved to another machine, or
+	 * its PR was merged/closed.
+	 */
+	private directCheckoutConflict(conversationId: ConversationId, runnerId: string, dir: string): DirectCheckoutOwner | undefined {
+		const selfId = conversationId as unknown as number;
+		const isOwnerActive = (otherId: number): SessionRecord | undefined => {
+			const otherSession = this.sessions.listing(otherId);
+			if (otherSession === undefined) return undefined;
+			const prState = this.sessionPr(otherSession)?.state;
+			if (prState === "merged" || prState === "closed") return undefined;
+			const prefKey = this.prefKeyOf(otherId as unknown as ConversationId);
+			const pref = prefKey === undefined ? undefined : this.ctx.storage.kv.get<MachinePref>(prefKey);
+			if (pref !== undefined && pref.machine !== runnerId) return undefined;
+			return otherSession;
+		};
+		for (const [key, entry] of this.checkouts) {
+			if (!entry.direct || entry.dir !== dir) continue;
+			const colon = key.indexOf(":");
+			if (colon < 0 || key.slice(colon + 1) !== runnerId) continue;
+			const otherId = Number(key.slice(0, colon));
+			if (otherId === selfId) continue;
+			const active = isOwnerActive(otherId);
+			if (active !== undefined) return { conversationId: otherId, branch: active.branch };
+		}
+		const storedKey = directCheckoutKey(runnerId, dir);
+		const stored = this.ctx.storage.kv.get<DirectCheckoutOwner>(storedKey);
+		if (stored === undefined || stored.conversationId === selfId) return undefined;
+		const active = isOwnerActive(stored.conversationId);
+		if (active === undefined) {
+			this.ctx.storage.kv.delete(storedKey);
+			return undefined;
+		}
+		return { conversationId: stored.conversationId, branch: active.branch };
+	}
+
+	/** Release a direct checkout reservation if `conversationId` currently holds it. */
+	private releaseDirectCheckout(conversationId: ConversationId, runnerId: string, dir: string): void {
+		const storedKey = directCheckoutKey(runnerId, dir);
+		const stored = this.ctx.storage.kv.get<DirectCheckoutOwner>(storedKey);
+		if (stored?.conversationId === (conversationId as unknown as number)) this.ctx.storage.kv.delete(storedKey);
+	}
+
+	/**
+	 * Resolve a session's checkout path on `runnerId`. When the project's configured direct local folder is already owned
+	 * by another live session on `runnerId`, transparently fall back to an isolated checkout if a working folder is
+	 * granted, or return `{ conflict }` so two sessions never switch branches underneath one another.
+	 */
+	private resolvedCheckoutPath(
+		conversationId: ConversationId,
+		runnerId: string,
+		session: SessionRecord,
+		hello: RunnerHello | undefined,
+	): { readonly path?: { readonly dir: string; readonly root: string; readonly direct?: true }; readonly conflict?: { readonly dir: string; readonly owner: DirectCheckoutOwner } } {
+		const isCloud = runnerId === CLOUD_RUNNER;
+		const localPath = isCloud ? undefined : this.sessionLocalPath(conversationId, runnerId);
+		const direct = checkoutPath(session, hello, isCloud, localPath);
+		if (direct === undefined || !direct.direct) return { path: direct };
+		const conflict = this.directCheckoutConflict(conversationId, runnerId, direct.dir);
+		if (conflict === undefined) return { path: direct };
+		const isolated = checkoutPath(session, hello, false, undefined);
+		if (isolated !== undefined) return { path: isolated };
+		return { conflict: { dir: direct.dir, owner: conflict } };
+	}
+
+	/**
 	 * Prepare a coding session's checkout on the machine its run chose, and say where it stands in the next tool result
-	 * (docs/coding-sessions.md §3): once per connection of that machine. Returns `{ ok: true, dir }` when ready,
-	 * `{ ok: false, reason, code }` when the machine is online but cannot prepare the checkout (the caller fails the tool
-	 * call rather than falling back to ~/workspace), or `undefined` when the runner is offline (so the caller's own
-	 * offline error applies).
+	 * (docs/coding-sessions.md §3): once per connection, destination, and mode of that machine. Returns `{ ok: true, dir }`
+	 * when ready, `{ ok: false, reason, code }` when the machine is online but cannot prepare the checkout (the caller
+	 * fails the tool call rather than falling back to ~/workspace), or `undefined` when the runner is offline (so the
+	 * caller's own offline error applies).
 	 */
 	private async sessionCheckout(conversationId: ConversationId, runnerId: string): Promise<CheckoutResult | undefined> {
 		const session = this.sessions.get(conversationId as unknown as number);
@@ -8562,8 +8635,16 @@ export class AgentDO extends DurableObject<Env> {
 		const link = this.link(runnerId);
 		if (link === undefined || !link.alive) return undefined;
 		const where = this.machineName(runnerId);
-		const localPath = this.sessionLocalPath(conversationId, runnerId);
-		const path = checkoutPath(session, link.hello ?? this.helloOf(runnerId), runnerId === CLOUD_RUNNER, localPath);
+		const resolved = this.resolvedCheckoutPath(conversationId, runnerId, session, link.hello ?? this.helloOf(runnerId));
+		if (resolved.conflict !== undefined) {
+			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? ", or move this session to Cloud in the machine sheet" : "";
+			return {
+				ok: false,
+				code: "permission_denied",
+				reason: `${resolved.conflict.dir} on ${where} is already in use by another coding session (${resolved.conflict.owner.branch}). Finish or delete that session, grant a working folder (e.g. ~/pi-term-sessions) for parallel sessions${moveHint}.`,
+			};
+		}
+		const path = resolved.path;
 		if (path === undefined) {
 			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? " or move this session to Cloud in the machine sheet" : "";
 			return {
@@ -8573,17 +8654,25 @@ export class AgentDO extends DurableObject<Env> {
 			};
 		}
 		// Tool calls side by side in the session's first turn share one preparation: two scripts in one folder would undo
-		// each other's clone. A failed one is forgotten, so the next call tries again.
+		// each other's clone. A failed one is forgotten, so the next call tries again. Also re-prepare when the project's
+		// localPath changes or clears so live sessions do not stay pinned to the old directory.
 		const key = `${conversationId}:${runnerId}`;
 		const known = this.checkouts.get(key);
-		if (known?.link === link && !link.closed) {
+		const isDirect = path.direct === true;
+		if (known?.link === link && !link.closed && known.dir === path.dir && known.direct === isDirect) {
 			const cached = await known.result;
 			if (cached.ok) await this.commitSessionPin(conversationId, runnerId);
 			return cached;
 		}
+		if (known?.direct && (known.dir !== path.dir || !isDirect)) {
+			this.releaseDirectCheckout(conversationId, runnerId, known.dir);
+		}
 		const result = this.prepareCheckout(conversationId, runnerId, session, path, where);
-		this.checkouts.set(key, { link, result });
+		this.checkouts.set(key, { link, dir: path.dir, direct: isDirect, result });
 		const prepared = await result;
+		if (prepared.ok && isDirect) {
+			this.ctx.storage.kv.put(directCheckoutKey(runnerId, path.dir), { conversationId: conversationId as unknown as number, branch: session.branch } satisfies DirectCheckoutOwner);
+		}
 		if (!prepared.ok && this.checkouts.get(key)?.result === result) this.checkouts.delete(key);
 		return prepared;
 	}

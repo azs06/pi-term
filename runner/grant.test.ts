@@ -161,4 +161,31 @@ describe("runner/grant.ts", () => {
 		expect(readFileSync(accessFile, "utf8")).toContain('"~/pi-term-sessions"');
 		expect(existsSync(join(root, "pi-term-sessions"))).toBe(true);
 	});
+
+	it("preserves comments inside an empty folders array when adding the first grant", () => {
+		const configDir = join(root, ".config/pi-term");
+		const accessFile = join(configDir, "access.jsonc");
+		mkdirSync(configDir, { recursive: true });
+		writeFileSync(
+			accessFile,
+			`{
+  "folders": [
+    // keep this comment inside empty array
+  ]
+}
+`,
+			{ mode: 0o600 },
+		);
+		applyGrants(accessFile, [{ path: "~/pi-term-sessions", access: "read-write" }], configDir, root, join(root, "unrelated-runner"));
+		const multiline = readFileSync(accessFile, "utf8");
+		expect(multiline).toContain("// keep this comment inside empty array");
+		expect(parseJsonc(multiline)).toEqual({ folders: [{ path: "~/pi-term-sessions", access: "read-write" }] });
+
+		// Also handles an inline block comment inside an empty folders array.
+		writeFileSync(accessFile, `{ "folders": [ /* inline keep */ ] }\n`, { mode: 0o600 });
+		applyGrants(accessFile, [{ path: "~/pi-term-sessions", access: "read-write" }], configDir, root, join(root, "unrelated-runner"));
+		const inline = readFileSync(accessFile, "utf8");
+		expect(inline).toContain("/* inline keep */");
+		expect(parseJsonc(inline)).toEqual({ folders: [{ path: "~/pi-term-sessions", access: "read-write" }] });
+	});
 });
