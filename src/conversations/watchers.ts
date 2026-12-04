@@ -160,8 +160,8 @@ export class ThreadWatchers {
 			const conversation = await harness.conversation(id as ConversationId, context);
 			if (conversation === undefined) return undefined;
 			const stream = await watchEvents(harness, conversation.id, context);
-			// The newest entry seen: at a run's end, that run's last.
-			let seen = lastEntry(stream.snapshot.entries);
+			// The newest entry seen: at a run's end, that run's last (carried explicitly by `tail` even if the window is empty).
+			let seen = Math.max(lastEntry(stream.snapshot.entries), Number(stream.snapshot.tail ?? 0));
 			let stopped = false;
 			// Only once the thread is idle; a watch asked for while it closed may be for a run that started meanwhile.
 			const stopIfIdle = async () => {
@@ -179,7 +179,7 @@ export class ThreadWatchers {
 				for (const event of events) {
 					if (event.type === "message_end" || event.type === "entry_appended") seen = Math.max(seen, event.entry.id as unknown as number);
 					else if (event.type === "tool_execution_end" && event.entry !== undefined) seen = Math.max(seen, event.entry.id as unknown as number);
-					else if (event.type === "snapshot") seen = Math.max(seen, lastEntry(event.entries));
+					else if (event.type === "snapshot") seen = Math.max(seen, lastEntry(event.entries), Number(event.tail ?? 0));
 					// Not awaited: the stream goes on (pushes of the next run's entries) while the end is handled.
 					// A snapshot (an overflow) may hide a run's end: one with no run handles what is unhandled.
 					if (event.type === "run_end" || (event.type === "snapshot" && event.run === undefined)) this.track(this.ended(conversation, seen, event.type === "run_end" ? event.inputs.map(String) : undefined).then(stopIfIdle));

@@ -152,7 +152,7 @@ it("rebuilds the same transcript from live events as from a late joiner's snapsh
 	expect(items[1].result).toContain("from-mac");
 	expect(items[2].text).toContain("The Mac said hi.");
 	expect(fromSnapshot.runners).toEqual([
-		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, lastSeenAt: expect.any(Number) },
+		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, canHostSessions: false, lastSeenAt: expect.any(Number) },
 	]);
 });
 
@@ -786,5 +786,100 @@ describe("conversations", () => {
 		const refused = await connect(`?c=${helper}`);
 		expect(refused.map((m) => m.type).slice(0, 3)).toEqual(["error", "opened", "snapshot"]);
 		expect(refused.find((m) => m.type === "snapshot")).toMatchObject({ conversationId: 1 });
+	});
+
+	it("keeps unnamed submit on chat A while chat B switches immediately without waiting on A's slow attach", async () => {
+		faux.setResponses([fauxAssistantMessage("Answer in A.")]);
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-fast-switch"));
+		const threadA = await newThread(stub);
+		const threadB = await newThread(stub);
+		// Delay attach for threadA inside the DO to simulate a slow snapshot backfill while keeping threadB fast.
+		await inside(stub, (instance) => {
+			const hub = instance.clients;
+			const origAttach = hub.attach.bind(hub);
+			instance.gateA = new Promise<void>((resolve) => (instance.releaseA = resolve));
+			hub.attach = async (socket: WebSocket, options?: { announce?: boolean; requestId?: string; globals?: boolean; generation?: number }) => {
+				if (options?.requestId === "open-a") await instance.gateA;
+				return origAttach(socket, options);
+			};
+		});
+
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "snapshot");
+
+		// Rapid sequence: open A -> unnamed submit (must land on A!) -> open B (must NOT block on A's attach!).
+		client.send({ type: "open", conversation: threadA, requestId: "open-a" });
+		client.send({ type: "submit", text: "for A", requestId: "sub-a" });
+		client.send({ type: "open", conversation: threadB, requestId: "open-b" });
+
+		// B's snapshot arrives even while A's attach is still gated!
+		const snapB = await client.next((m) => m.type === "snapshot" && m.conversationId === threadB);
+		expect(snapB.type).toBe("snapshot");
+		const ackA = await client.next((m) => m.type === "ack" && m.requestId === "sub-a");
+		expect(ackA).toMatchObject({ conversationId: threadA });
+
+		// Release A's slow attach; its stale snapshot must NOT be sent now that B is focused.
+		await inside(stub, (instance) => instance.releaseA());
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(client.received.some((m) => m.type === "snapshot" && m.conversationId === threadA)).toBe(false);
+		expect(await userTexts(stub, threadA)).toEqual([expect.stringContaining("for A")]);
+		expect(await userTexts(stub, threadB)).toEqual([]);
+	});
+
+	it("cleans up the stream when snapshot loading throws during attach so a retry attaches cleanly", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("clients-attach-error-cleanup"));
+		const thread = await newThread(stub);
+		// Inject one failure in headMarker when attaching `thread` (triggered when `before` is set or via mocked conversation).
+		await inside(stub, (instance) => {
+			const hub = instance.clients;
+			const origResolve = hub.resolve;
+			let failedOnce = false;
+			hub.resolve = async (id: number) => {
+				const conv = await origResolve(id);
+				if (id === thread && !failedOnce) {
+					failedOnce = true;
+					return new Proxy(conv, {
+						get(target, prop, receiver) {
+							if (prop === "id") return target.id;
+							if (prop === "entries") return () => Promise.reject(new Error("boom during backfill"));
+							return Reflect.get(target, prop, receiver);
+						},
+					});
+				}
+				return conv;
+			};
+			const origHead = hub.headMarker;
+			let headFailed = false;
+			hub.headMarker = async (id: number, maxEntryId?: number) => {
+				if (id === thread && !headFailed) {
+					headFailed = true;
+					throw new Error("boom in headMarker");
+				}
+				return origHead(id, maxEntryId);
+			};
+			// Force attach to fail after streams.set by having describe() throw once on `thread`.
+			const origDescribe = hub.describe;
+			let descFailed = false;
+			hub.describe = (id: number) => {
+				if (id === thread && !descFailed) {
+					descFailed = true;
+					throw new Error("boom after streams.set");
+				}
+				return origDescribe(id);
+			};
+		});
+
+		const client = await openClient(stub);
+		await client.next((m) => m.type === "snapshot");
+
+		// First open fails after streams.set -> client receives error, and stream must NOT leak.
+		client.send({ type: "open", conversation: thread, requestId: "err-1" });
+		const err = await client.next((m) => m.type === "error" && "attach" in m);
+		expect(err).toMatchObject({ type: "error", attach: thread });
+
+		// Retry open on the same socket succeeds cleanly!
+		client.send({ type: "open", conversation: thread, requestId: "ok-2" });
+		const snap = await client.next((m) => m.type === "snapshot" && m.conversationId === thread);
+		expect(snap).toMatchObject({ type: "snapshot", conversationId: thread });
 	});
 });

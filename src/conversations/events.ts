@@ -62,8 +62,12 @@ export type MessageChange =
 
 export type SnapshotEvent = {
 	type: "snapshot";
-	/** The active transcript: the newest head marker (a compaction summary), then the entries from its head; or all of them. */
+	/** The observed transcript window (or a bounded snapshot in ClientHub): newest entries, oldest first. */
 	entries: readonly EntryRecord[];
+	/** Newest entry ID at this observed revision (even when `entries` is empty or trimmed). */
+	tail?: EntryId;
+	/** Entry ID immediately preceding the observed window, if older entries exist. */
+	before?: EntryId;
 	run?: { inputs: readonly SubmissionId[] };
 	/** Current generation attempt: its in-flight partial, retry backoff, or deferred poll. */
 	generation?: { attempt: number; message?: AssistantMessage; retry?: { at: number; error: string }; deferred?: { pollAt: number } };
@@ -145,11 +149,41 @@ function queued(inbox: InboxState | undefined): QueuedItem[] {
 	return (inbox?.items ?? []).map((item) => ({ id: item.id, mode: item.mode }));
 }
 
-function snapshotOf(view: ConversationView, entries: readonly EntryRecord[]): SnapshotEvent {
+/**
+ * Active entries within the observed window alone (no storage reads): if a compaction head marker is present in
+ * `view.entries`, return `[newestMarker, ...activeFromHead]` and keep `before` only if older active entries remain
+ * before the window. Otherwise return the window entries and `view.before` as-is.
+ */
+function activeWindow(view: ConversationView): { readonly entries: readonly EntryRecord[]; readonly before?: EntryId } {
+	let marker: EntryRecord | undefined;
+	for (let i = view.entries.length - 1; i >= 0; i--) {
+		if (view.entries[i]!.head !== undefined) {
+			marker = view.entries[i];
+			break;
+		}
+	}
+	if (marker === undefined) {
+		return { entries: view.entries, ...(view.before === undefined ? {} : { before: view.before }) };
+	}
+	const minId = marker.head as unknown as number;
+	const active = view.entries.filter((entry) => entry.head === undefined && (entry.id as unknown as number) >= minId);
+	const beforeId = view.before as unknown as number | undefined;
+	const hasBefore = beforeId !== undefined && beforeId >= minId;
+	return {
+		entries: [marker, ...active],
+		...(hasBefore ? { before: view.before } : {}),
+	};
+}
+
+function snapshotOf(view: ConversationView): SnapshotEvent {
 	const { live, inbox, agent, usage } = parts(view);
+	const tail = tailOf(view);
+	const { entries, before } = activeWindow(view);
 	return {
 		type: "snapshot",
 		entries,
+		...(tail === undefined ? {} : { tail }),
+		...(before === undefined ? {} : { before }),
 		...(live.run === undefined ? {} : { run: { inputs: live.run.inputs } }),
 		...(live.generation === undefined ? {} : { generation: live.generation as SnapshotEvent["generation"] }),
 		tools: live.tools ?? [],
@@ -158,6 +192,16 @@ function snapshotOf(view: ConversationView, entries: readonly EntryRecord[]): Sn
 		agent: agent ?? AgentDoc.definition.initial(),
 		usage: usage ?? UsageDoc.definition.initial(),
 	};
+}
+
+/** Highest entry ID across `entries` and an explicit tail watermark, without spreading into Math.max. */
+function maxEntryId(entries: readonly EntryRecord[], tail: EntryId | undefined): number {
+	let max = (tail as unknown as number | undefined) ?? 0;
+	for (const entry of entries) {
+		const id = entry.id as unknown as number;
+		if (id > max) max = id;
+	}
+	return max;
 }
 
 /** The newest entry a view has seen: its window's last, else the one before its window. */
@@ -223,7 +267,7 @@ export async function watchEvents(harness: Harness, conversationId: Conversation
 		try {
 			while (end === undefined && pending.length > 0) {
 				const frame = pending.shift()!;
-				const events = frame.behind ? [await translator.resnapshot(frame.view)] : await translator.next(frame.view, frame.ops);
+				const events = frame.behind ? [translator.resnapshot(frame.view)] : await translator.next(frame.view, frame.ops);
 				if (events.length > 0 && end === undefined) await listener(events, frame.context);
 			}
 			if (ending !== undefined) finish(ending);
@@ -269,14 +313,10 @@ export async function watchEvents(harness: Harness, conversationId: Conversation
 		throw signal.reason;
 	}
 	signal?.addEventListener("abort", onAbort, { once: true });
-	let snapshot: SnapshotEvent;
-	try {
-		snapshot = snapshotOf(attached.value, await activeEntries(conversation, tailOf(attached.value), context));
-	} catch (error) {
-		finish({ kind: "stopped" });
-		throw error;
-	}
-	translator = new Translator(harness, conversation, attached.value, snapshot.entries, context);
+	// Keep the observed window directly instead of scanning the full active transcript on every watch; ClientHub
+	// backfills older entries within its byte budget, and internal watchers only need live state and the tail watermark.
+	const snapshot = snapshotOf(attached.value);
+	translator = new Translator(harness, conversation.id, attached.value, snapshot.entries, context);
 	return {
 		snapshot,
 		start: (next) => {
@@ -305,15 +345,15 @@ class Translator {
 	private readonly started = new Set<string>();
 
 	private readonly harness: Harness;
-	private readonly conversation: Conversation;
+	private readonly conversationId: ConversationId;
 	private readonly context: Context;
 
-	constructor(harness: Harness, conversation: Conversation, view: ConversationView, entries: readonly EntryRecord[], context: Context) {
+	constructor(harness: Harness, conversationId: ConversationId, view: ConversationView, entries: readonly EntryRecord[], context: Context) {
 		this.harness = harness;
-		this.conversation = conversation;
+		this.conversationId = conversationId;
 		this.context = context;
 		this.view = view;
-		this.seen = Math.max(0, ...entries.map((entry) => entry.id as unknown as number), (tailOf(view) as unknown as number | undefined) ?? 0);
+		this.seen = maxEntryId(entries, tailOf(view));
 		this.runInputs = parts(view).live.run?.inputs ?? [];
 		this.known(view);
 	}
@@ -330,7 +370,7 @@ class Translator {
 		const before = this.view;
 		const fresh = after.entries.filter((entry) => (entry.id as unknown as number) > this.seen);
 		const missed = after.before !== undefined && (after.before as unknown as number) > this.seen;
-		if (missed || ops[0]?.[0] === "r") return [await this.resnapshot(after)];
+		if (missed || ops[0]?.[0] === "r") return [this.resnapshot(after)];
 		this.view = after;
 		if (fresh.length > 0) this.seen = fresh.at(-1)!.id as unknown as number;
 		const was = parts(before);
@@ -352,13 +392,12 @@ class Translator {
 	}
 
 	/** A snapshot of the view now, after the stream fell behind it; what it holds counts as sent. */
-	async resnapshot(view: ConversationView): Promise<SnapshotEvent> {
+	resnapshot(view: ConversationView): SnapshotEvent {
 		this.view = view;
-		const entries = await activeEntries(this.conversation, tailOf(view), this.context);
-		this.seen = Math.max(this.seen, ...entries.map((entry) => entry.id as unknown as number), (tailOf(view) as unknown as number | undefined) ?? 0);
+		this.seen = Math.max(this.seen, maxEntryId(view.entries, tailOf(view)));
 		this.runInputs = parts(view).live.run?.inputs ?? [];
 		this.known(view);
-		return snapshotOf(view, entries);
+		return snapshotOf(view);
 	}
 
 	/** The records of the submissions that moved (queued, in the run, in a failed run's inputs, or none of these), whose status changed. */
@@ -369,7 +408,7 @@ class Translator {
 		const events: AgentEvent[] = [];
 		for (const id of moved.sort((a, b) => (a as unknown as number) - (b as unknown as number))) {
 			const record = await (await this.harness.submission(id, this.context))?.status(this.context);
-			if (record === undefined || record.conversationId !== this.conversation.id || this.statuses.get(id) === record.status) continue;
+			if (record === undefined || record.conversationId !== this.conversationId || this.statuses.get(id) === record.status) continue;
 			this.statuses.set(id, record.status);
 			events.push({ type: "submission", record });
 		}

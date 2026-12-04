@@ -157,7 +157,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { branchWords, checkoutPath, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
+import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
 import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
@@ -760,6 +760,10 @@ function accessText(access: RunnerHello["access"]): string {
 	return `you may use only ${access.folders.map((f) => `${f.path} (${f.access}${f.note ? `: ${f.note}` : ""})`).join(", ")}.`;
 }
 
+type CheckoutResult =
+	| { readonly ok: true; readonly dir: string }
+	| { readonly ok: false; readonly reason: string; readonly code: "permission_denied" | "spawn_error" };
+
 /**
  * The machine a run's tools use and the run (its first input) it was chosen for. For the cloud machine: `up`, it came
  * up for this run (a later loss is a crash); `restarted`, the run has had its one restart after a crash; `tried`, when
@@ -859,6 +863,12 @@ const cloudMovedKey = (conversationId: number) => `cloud-moved:${conversationId}
 type CloudMoved = { readonly id: string; readonly text: string };
 /** A chat's own notices for its next machine tool result (a coding session's are `session:<id>-notices`). */
 const chatNoticesKey = (conversationId: number) => `chat:${conversationId}-notices`;
+/** Which live coding session currently owns a direct local checkout folder on a machine (prevents branch clobbering). */
+const directCheckoutKey = (runnerId: string, dir: string) => `direct-checkout:${runnerId}:${dir}`;
+type DirectCheckoutOwner = { readonly conversationId: number; readonly branch: string };
+/** Sticky prepared checkout for a session on a personal machine so unrelated grant or PR changes don't relocate it mid-flight. */
+const sessionCheckoutKey = (conversationId: number, runnerId: string) => `session-checkout:${conversationId}:${runnerId}`;
+type StickyCheckout = { readonly dir: string; readonly direct?: true; readonly localPath?: string };
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
@@ -1189,8 +1199,12 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly sessions: Sessions;
 	/** What happened to the agent's PRs and jobs, for Today and Main's `activity` tool (src/activity/activity.ts). */
 	private readonly activity: Activity;
-	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection it was prepared on. */
-	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: Promise<string | undefined> }>();
+	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection, directory, and mode it was prepared on. */
+	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: string; readonly direct: boolean; readonly result: Promise<CheckoutResult> }>();
+	/** Automatic first-run session pins deferred until checkout preparation succeeds, so a failed setup never pins a session. */
+	private readonly pendingSessionPins = new Map<ConversationId, { readonly runnerId: string; readonly run: number | undefined }>();
+	/** Resolved envs whose session checkout failed, so the next tool call re-resolves and retries preparation instead of staying blocked. */
+	private readonly failedCheckouts = new WeakSet<RemoteExecutionEnv>();
 	/** A folder project's sync with the cloud machine in progress: they run one at a time (src/projects/sync.ts). */
 	private projectSyncing: Promise<unknown> | undefined;
 	/** GitHub projects being cloned onto the cloud machine now, by id. */
@@ -1309,7 +1323,14 @@ export class AgentDO extends DurableObject<Env> {
 		this.prs = new PullRequests(ctx.storage.kv);
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
-		this.clients = new ClientHub(ctx, () => this.harness, (id) => this.conversationFor(id), () => this.runnerStatuses(), () => this.modelChoices(), (id) => this.store.findLatestHeadMarker(id, undefined, context));
+		this.clients = new ClientHub(
+			ctx,
+			() => this.harness,
+			(id) => this.conversationFor(id),
+			() => this.runnerStatuses(),
+			() => this.modelChoices(),
+			(id, maxEntryId) => this.store.findLatestHeadMarker(id, maxEntryId, context),
+		);
 		this.devices = new Devices(ctx.storage.kv);
 		this.clients.onDevice = (id, kind, autoLabel) => this.devices.touch(id, kind, autoLabel);
 		// Drafts follow the user between devices in every chat of theirs but a temporary one, which no other device can show.
@@ -2054,10 +2075,32 @@ export class AgentDO extends DurableObject<Env> {
 						return new DeferredExecutionEnv(guess, async (signal) => {
 							const runnerId = await this.machineFor(conversationId, signal);
 							const chosen = helloOf(runnerId);
-							// A coding session starts in its checkout on the chosen machine, prepared now (docs/coding-sessions.md §3).
-							const checkout = this.conversations.isSession(conversationId) ? await this.sessionCheckout(conversationId, runnerId) : undefined;
-							const start = checkout ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
+							const isSession = this.conversations.isSession(conversationId);
 							const reconnect = runnerId === CLOUD_RUNNER ? (signal: AbortSignal | undefined) => this.restartCloud(conversationId, signal) : undefined;
+							const offline = runnerId === CLOUD_RUNNER ? (standard: string) => this.cloudOffline(conversationId, standard) : (standard: string) => this.macOffline(standard, conversationId, runnerId);
+							// A coding session starts in its checkout on the chosen machine, prepared now (docs/coding-sessions.md §3).
+							// If the cloud runner dropped before checkout, attempt reconnect first so we can prepare its checkout.
+							let checkout = isSession ? await this.sessionCheckout(conversationId, runnerId) : undefined;
+							if (isSession && checkout === undefined && reconnect !== undefined) {
+								await reconnect(signal);
+								checkout = await this.sessionCheckout(conversationId, runnerId);
+							}
+							// Never let a coding session fall back to ~/workspace: if checkout failed or the runner is offline,
+							// return a gated/offline env and mark it in failedCheckouts so the next call re-resolves and prepares.
+							if (isSession && (checkout === undefined || !checkout.ok)) {
+								const blocked = new RemoteExecutionEnv(
+									runnerId,
+									cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess,
+									checkout === undefined ? () => undefined : () => this.link(runnerId),
+									undefined,
+									checkout === undefined ? undefined : () => Promise.resolve({ ok: false, error: { kind: "exec", code: checkout.code, message: checkout.reason } } satisfies Settled),
+									() => this.gitRunEnv(conversationId, runnerId),
+									offline,
+								);
+								this.failedCheckouts.add(blocked);
+								return blocked;
+							}
+							const start = (checkout?.ok ? checkout.dir : undefined) ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns, and wait out a move off it
 							// (gateAgentCall); each call records where it went, for its result (afterTool).
 							const gate =
@@ -2069,11 +2112,23 @@ export class AgentDO extends DurableObject<Env> {
 										};
 							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
 							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
-							const offline = runnerId === CLOUD_RUNNER ? (standard: string) => this.cloudOffline(conversationId, standard) : (standard: string) => this.macOffline(standard, conversationId, runnerId);
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), isSession ? undefined : reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
 						}, async (resolved) => {
 							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started
 							// it), or the Mac went away or stay_on_cloud asked for the cloud machine, and the run chooses again.
+							// A failed/offline session checkout, or a session whose runner reconnected on a new link, also re-resolves
+							// so the checkout is prepared before any command runs.
+							if (resolved instanceof RemoteExecutionEnv && this.failedCheckouts.has(resolved)) return true;
+							if (resolved instanceof RemoteExecutionEnv && this.conversations.isSession(conversationId)) {
+								const live = this.link(resolved.runnerId);
+								const prepared = this.checkouts.get(`${conversationId}:${resolved.runnerId}`);
+								if (live === undefined || !live.alive || prepared?.link !== live) return true;
+								const session = this.sessions.get(conversationId as unknown as number);
+								if (session !== undefined) {
+									const wanted = this.resolvedCheckoutPath(conversationId, resolved.runnerId, session, live.hello ?? this.helloOf(resolved.runnerId));
+									if (wanted.path === undefined || prepared.dir !== wanted.path.dir || prepared.direct !== (wanted.path.direct === true)) return true;
+								}
+							}
 							this.leaveCloud(conversationId);
 							if (await this.leaveMac(conversationId)) return true;
 							const pin = ctx.storage.kv.get<Pin>(pinKey(conversationId));
@@ -2279,12 +2334,21 @@ export class AgentDO extends DurableObject<Env> {
 			// of it resumes. Agents whose last edit wasn't configured onto their conversation, or whose extensions or model
 			// this deploy no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
 			// Threads, temporary chats and coding sessions too, when this deploy changed their set (a new extension, code review).
+			const bootStart = Date.now();
+			const mark = () => Date.now();
+			const t0 = mark();
 			await this.stopDeleted();
+			const t1 = mark();
 			await this.reapplyAgents();
+			const t2 = mark();
 			await this.reapplyChats();
+			const t3 = mark();
 			await this.conversations.repairSeen();
+			const t4 = mark();
 			await this.threads.restore();
+			const t5 = mark();
 			await this.memory.startFreshIfNew();
+			const t6 = mark();
 			this.clients.reattach();
 			// Temporary chats no client came back to (the instance before stopped with them open): the grace period starts now.
 			for (const temp of this.conversations.liveTemps()) if (!this.clients.focused(temp.id as unknown as ConversationId)) this.conversations.unwatched(temp.id);
@@ -2304,6 +2368,10 @@ export class AgentDO extends DurableObject<Env> {
 			await this.agentCaps.sweep().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
+			const bootMs = Date.now() - bootStart;
+			if (bootMs >= 200) {
+				console.log(`[boot] total=${bootMs}ms stopDeleted=${t1 - t0}ms reapplyAgents=${t2 - t1}ms reapplyChats=${t3 - t2}ms repairSeen=${t4 - t3}ms threadsRestore=${t5 - t4}ms memory=${t6 - t5}ms rest=${Date.now() - t6}ms`);
+			}
 		});
 	}
 
@@ -2336,6 +2404,7 @@ export class AgentDO extends DurableObject<Env> {
 		try {
 			if (url.pathname === "/runner-tokens") return await this.runnerTokens(request, url);
 			if (url.pathname.startsWith("/pairing/")) return await this.approvePairing(request, url.pathname.slice("/pairing/".length));
+			if (url.pathname.startsWith("/machines/")) return await this.machineFoldersRoute(request, url.pathname.slice("/machines/".length));
 			if (request.method === "GET" && url.pathname === "/runners") {
 				const runners = this.runnerStatuses().map(({ runnerId, online, name, primary, state, lastSeenAt, restricted }) => {
 					const socket = currentRunnerSocket(this.ctx.getWebSockets(runnerTag(runnerId)));
@@ -4243,6 +4312,65 @@ export class AgentDO extends DurableObject<Env> {
 	 * minted when the machine collects it, so it never reaches a browser. The preset has no default, since this is where
 	 * trust widens, and an id already paired is replaced only when asked (the re-mint guard of POST /runner-tokens).
 	 */
+	/**
+	 * User-only routes to add, update, or remove granted folders on a connected machine (`POST`/`DELETE /machines/:id/folders`).
+	 * Behind Cloudflare Access / client auth and same-origin check; never exposed as an agent tool. The runner itself
+	 * enforces its local protections (protected paths, runner checkout, ~/workspace sync) before modifying access.jsonc.
+	 */
+	private async machineFoldersRoute(request: Request, rest: string): Promise<Response> {
+		const [rawId, part, extra] = rest.split("/");
+		if (!rawId || part !== "folders" || extra !== undefined) return Response.json({ error: "not found" }, { status: 404 });
+		if (request.method !== "POST" && request.method !== "DELETE") return Response.json({ error: "method not allowed" }, { status: 405 });
+		const refusal = crossSiteRefusal(request);
+		if (refusal !== undefined) return Response.json({ error: refusal }, { status: 403 });
+		const runnerId = decodeURIComponent(rawId);
+		if (runnerId === CLOUD_RUNNER) return Response.json({ error: "The cloud machine's folders are fixed and cannot be edited." }, { status: 400 });
+		const link = this.link(runnerId);
+		if (link === undefined || !link.alive) {
+			return Response.json({ error: `${this.machineShown(runnerId)} is offline; connect it first to update its folder access.` }, { status: 409 });
+		}
+		const read = await smallJson(request);
+		if (read === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+		const body = read as { path?: unknown; access?: unknown; note?: unknown };
+		const path = typeof body.path === "string" ? body.path.trim() : "";
+		if (path === "" || path.length > 500 || /[\u0000-\u001f\u007f]/.test(path) || !(path === "~" || path.startsWith("~/") || path.startsWith("/")) || path.split("/").includes("..")) {
+			return Response.json({ error: 'path must be absolute or start with ~/ (no "..").' }, { status: 400 });
+		}
+		let settled;
+		if (request.method === "POST") {
+			const access = body.access === undefined ? "read-write" : body.access;
+			if (access !== "read" && access !== "read-write") return Response.json({ error: 'access must be "read" or "read-write".' }, { status: 400 });
+			const note = typeof body.note === "string" && body.note.trim() !== "" ? body.note.trim().slice(0, 200) : undefined;
+			settled = await link.accessGrant({ action: "add", path, access, ...(note !== undefined && { note }) });
+		} else {
+			settled = await link.accessGrant({ action: "remove", path });
+		}
+		if ("thrown" in settled) {
+			const outdated = /unknown method|not supported/i.test(settled.thrown);
+			return Response.json(
+				{ error: outdated ? `${this.machineShown(runnerId)} is running an older runner; restart it with ./runner/install.sh to manage folders from the web.` : settled.thrown },
+				{ status: outdated ? 409 : 500 },
+			);
+		}
+		if (!settled.ok) {
+			const msg = settled.error.message;
+			const outdated = /unknown method|not supported/i.test(msg);
+			return Response.json(
+				{ error: outdated ? `${this.machineShown(runnerId)} is running an older runner; restart it with ./runner/install.sh to manage folders from the web.` : msg },
+				{ status: outdated ? 409 : 400 },
+			);
+		}
+		const value = (settled.value ?? {}) as { warnings?: string[]; access?: RunnerHello["access"] };
+		if (value.access !== undefined && link.hello !== undefined) {
+			const updatedHello: RunnerHello = { ...link.hello, access: value.access };
+			link.hello = updatedHello;
+			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, updatedHello);
+		}
+		this.clients.broadcastRunners();
+		this.clients.broadcastMachines();
+		return Response.json({ ok: true, warnings: value.warnings ?? [], runners: this.runnerStatuses() });
+	}
+
 	private async approvePairing(request: Request, action: string): Promise<Response> {
 		if (request.method !== "POST") return Response.json({ error: "method not allowed" }, { status: 405 });
 		const refusal = crossSiteRefusal(request);
@@ -4693,6 +4821,8 @@ export class AgentDO extends DurableObject<Env> {
 			const hello = live ?? kv.get<RunnerHello>(`runner-hello:${runnerId}`);
 			const online = link?.alive === true && live !== undefined;
 			const lastSeenAt = kv.get<number>(runnerSeenKey(runnerId));
+			const folders = hello?.access?.folders;
+			const canHostSessions = hello === undefined ? undefined : isPersonal(caps) && hasCheckoutFolder(hello);
 			return {
 				runnerId,
 				hostname: hello?.hostname ?? name ?? runnerId,
@@ -4704,6 +4834,8 @@ export class AgentDO extends DurableObject<Env> {
 				...(hello?.os !== undefined && { os: hello.os }),
 				...(lastSeenAt !== undefined && { lastSeenAt }),
 				restricted: !isPersonal(caps),
+				...(folders !== undefined && { folders }),
+				...(canHostSessions !== undefined && { canHostSessions }),
 			};
 		});
 		const cloud = this.link(CLOUD_RUNNER);
@@ -4904,11 +5036,10 @@ export class AgentDO extends DurableObject<Env> {
 		const stored = owns ? kv.get<MachinePref>(key) : undefined;
 		const lasting = stored === undefined ? undefined : effectivePref({ pref: stored, now: Date.now(), cloudIdleMs: cloudTaskTiming.idleMs, keepsCloud: this.keepsWorkspace });
 		// A coding session whose first run starts on one of the user's machines is that machine's from then on (the owner's
-		// rule: started on a machine, it stays there): pinned, so it goes nowhere else while that sleeps unless the user
-		// says so. Only its first run (`last`): one that has run elsewhere is not moved here and pinned. One that starts on
-		// the cloud machine is pinned there the same way, once the machine is up (below).
-		if (owns && stored === undefined && !useCloud && decision.why === "home" && last === undefined && this.conversations.isSession(conversationId) && runnerId === home) {
-			kv.put(key, { kind: "pin", machine: runnerId, at: Date.now() } satisfies MachinePref);
+		// rule: started on a machine, it stays there), pinned once its checkout actually prepares (commitSessionPin) so a
+		// failed setup never strands a fresh session on a machine that couldn't host it.
+		if (owns && stored === undefined && !useCloud && decision.why === "home" && (last === undefined || last === runnerId) && this.conversations.isSession(conversationId) && runnerId === home) {
+			this.pendingSessionPins.set(conversationId, { runnerId, run });
 		}
 		let expired = false;
 		let machineIdle: string | undefined;
@@ -4978,14 +5109,15 @@ export class AgentDO extends DurableObject<Env> {
 				const current = kv.get<MachinePref>(key);
 				if (current?.kind === "pin" && current.machine === CLOUD_RUNNER) {
 					// Moved there on purpose: it stays without a fallback's clock.
-				} else if (current === undefined && last === undefined && this.conversations.isSession(conversationId)) {
-					// A coding session whose first run is here is the cloud machine's (started on cloud, it stays on cloud): a
-					// move there, with no clock, which only the user's hand-off ends.
-					kv.put(key, { kind: "pin", machine: CLOUD_RUNNER, at: now } satisfies MachinePref);
+				} else if (current === undefined && (last === undefined || last === CLOUD_RUNNER) && this.conversations.isSession(conversationId)) {
+					// A coding session whose first run is here is pinned to the cloud machine once its checkout prepares
+					// (commitSessionPin), so a failed clone does not strand it here.
+					this.pendingSessionPins.set(conversationId, { runnerId: CLOUD_RUNNER, run });
 				} else {
 					const task = this.cloudTask(conversationId);
 					const kept = current?.kind === "fallback" && current.machine === CLOUD_RUNNER ? current : undefined;
 					const pinned = current !== undefined && (current.kind === "pin" || current.pinned === true);
+					this.pendingSessionPins.delete(conversationId);
 					kv.put(key, {
 						kind: "fallback",
 						machine: CLOUD_RUNNER,
@@ -5004,17 +5136,21 @@ export class AgentDO extends DurableObject<Env> {
 					CLOUD_RUNNER,
 					fell !== undefined
 						? fell.why
-						: !homeAlive
-							? `${this.machineCalled(home)} is asleep or offline`
-							: move?.to === CLOUD_RUNNER
-								? move.why
-								: project !== undefined
-									? `the open project "${project.name}" keeps this chat there`
-									: "this chat's work is on the cloud machine",
+						: decision.why === "unfit"
+							? `${this.machineCalled(home)} grants no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout`
+							: !homeAlive
+								? `${this.machineCalled(home)} is asleep or offline`
+								: move?.to === CLOUD_RUNNER
+									? move.why
+									: project !== undefined
+										? `the open project "${project.name}" keeps this chat there`
+										: "this chat's work is on the cloud machine",
 					last,
 				);
 			} else if (homeAlive && up && project !== undefined) {
 				this.machineNotice(`The user's computer is online, but the open project "${project.name}" keeps this chat on the cloud machine: stay_on_cloud with stay=false is refused until the user closes the project in the app.`);
+			} else if (homeAlive && up && decision.why === "unfit") {
+				this.noticeFor(conversationId, `${this.single() ? "The user's computer" : this.machineName(home)} is online, but grants no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout, so this session runs on the cloud machine.`);
 			} else if (homeAlive && up) {
 				this.noticeFor(conversationId, `${this.single() ? "The user's computer" : `The chat's own machine, ${this.machineName(home)},`} is online, but this chat stays on the cloud machine, where its work is. Only the user moves it.`);
 			}
@@ -5046,6 +5182,7 @@ export class AgentDO extends DurableObject<Env> {
 		const card = `machine-fallback:${conversationId}:${run ?? Date.now()}:${decision.machine}`;
 		if (stored?.kind !== "pending" || stored.card !== card) {
 			if (stored?.kind === "pending") this.approvals.decide(stored.card, false);
+			this.pendingSessionPins.delete(conversationId);
 			kv.put(key, { kind: "pending", machine: decision.machine, from: ask.from, ...(ask.pinned && { pinned: true as const }), card, at: Date.now() } satisfies MachinePref);
 			this.clients.broadcastMachines();
 		}
@@ -5056,8 +5193,9 @@ export class AgentDO extends DurableObject<Env> {
 		// A chat put on its machine on purpose stays there unless the user says otherwise here (routing.ts staysHome).
 		const stays = ask.pinned === true;
 		const fromName = from === "the computer" ? "your computer" : from;
+		const fromProblem = ask.unfit === true ? `has no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout` : "is asleep or offline";
 		const detail = [
-			`${from === "the computer" ? "Your computer" : from} is asleep or offline. This chat can continue on ${this.cardLabel(decision.machine)} instead, and stay there until you move it back${toCloud ? "" : " or it goes unused for a day"}.`,
+			`${from === "the computer" ? "Your computer" : from} ${fromProblem}. This chat can continue on ${this.cardLabel(decision.machine)} instead, and stay there until you move it back${toCloud ? "" : " or it goes unused for a day"}.`,
 			`Not there: what this chat made on ${from} outside the synced workspace, and processes started there.`,
 			...(restricted ? [`${this.cardLabel(decision.machine)} is Restricted: only the agent's file and shell tools run there.`] : []),
 			stays
@@ -5088,7 +5226,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		// A move made while the card waited (use_machine, revoke), or while its machine was checked, stands: the run goes
 		// where the chat goes now.
-		const elsewhere = () => ({ runnerId: this.decide(conversationId, false, undefined).machine, why: `${from} is asleep or offline, and the chat's machine was changed while the user decided whether to use ${to}` });
+		const elsewhere = () => ({ runnerId: this.decide(conversationId, false, undefined).machine, why: `${from} ${fromProblem}, and the chat's machine was changed while the user decided whether to use ${to}` });
 		if (ours() === undefined) return elsewhere();
 		// Approved, but the machine went to sleep meanwhile: as if no other machine were awake.
 		// The cloud machine is started by the run that goes there (choose), so it only has to be usable.
@@ -5098,18 +5236,19 @@ export class AgentDO extends DurableObject<Env> {
 			// The chat's work is kept there once the machine is up for this run (choose writes the fallback then, over the
 			// pin this leaves): a start that fails leaves nothing there to keep the chat for.
 			ended();
-			return { runnerId: CLOUD_RUNNER, why: `${from} is asleep or offline, and the user approved using the cloud machine meanwhile; the chat stays there until the user moves it back` };
+			return { runnerId: CLOUD_RUNNER, why: `${from} ${fromProblem}, and the user approved using the cloud machine meanwhile; the chat stays there until the user moves it back` };
 		}
 		if (usable) {
+			this.pendingSessionPins.delete(conversationId);
 			kv.put(key, { kind: "fallback", machine: decision.machine, from: ask.from, ...(ask.pinned && { pinned: true as const }), since: Date.now(), usedAt: Date.now() } satisfies MachinePref);
-			return { runnerId: decision.machine, why: `${from} is asleep or offline, and the user approved using ${to} meanwhile; the chat stays there until moved back (use_machine) or unused for a day` };
+			return { runnerId: decision.machine, why: `${from} ${fromProblem}, and the user approved using ${to} meanwhile; the chat stays there until moved back (use_machine) or unused for a day` };
 		}
 		ended();
 		const said =
 			answer === "approved" ? `${to} went to sleep before the user approved it` : answer === "denied" ? `the user said no to using ${to} meanwhile` : `nobody answered within ${Math.round(routingTiming.cardMs / 60_000)} minutes whether to use ${to}`;
 		// Put there on purpose, the chat stays (its tools fail); otherwise the cloud machine, as with no other machine awake.
 		const runnerId = !stays && this.cloud !== undefined && this.cloudUnavailable() === undefined ? CLOUD_RUNNER : decision.home;
-		return { runnerId, why: `${from} is asleep or offline, and ${said}` };
+		return { runnerId, why: `${from} ${fromProblem}, and ${said}` };
 	}
 
 	/**
@@ -5209,7 +5348,7 @@ export class AgentDO extends DurableObject<Env> {
 		const pref = stored?.kind === "pending" && !this.cardWaits(conversationId, stored, run) ? declined(stored) : stored;
 		return {
 			...(key !== undefined && { pref }),
-			machines: this.routedMachines(offline),
+			machines: this.routedMachines(offline, this.conversations.isSession(conversationId), conversationId),
 			...(this.primaryRunner() !== undefined && { primary: this.primaryRunner() }),
 			cloud: this.cloud === undefined ? "none" : this.cloudUnavailable() !== undefined ? "unavailable" : "available",
 			keepsCloud: this.keepsWorkspace,
@@ -5265,14 +5404,39 @@ export class AgentDO extends DurableObject<Env> {
 		return pref !== undefined && pref.kind !== "pin" ? pref.machine : this.homeOf(conversationId);
 	}
 
+	/** A coding session's configured per-machine local path (from its project), if any. */
+	private sessionLocalPath(conversationId: ConversationId | undefined, runnerId: string): string | undefined {
+		if (conversationId === undefined || runnerId === CLOUD_RUNNER) return undefined;
+		const session = this.sessions.get(conversationId as unknown as number);
+		if (session === undefined) return undefined;
+		return this.projects.get(session.projectId)?.localPaths?.[runnerId];
+	}
+
+	/**
+	 * Whether `runnerId` can host a coding session's git checkout: the cloud machine always can (under ~/cloud); one of
+	 * the user's machines must be Personal (GitHub access) and, once its hello is known, grant either a general writable
+	 * working folder outside ~/workspace or (for a specific session) read-write access to its project's local path.
+	 * A machine that has never said hello yet is unknown (and offline), not known unfit.
+	 */
+	private canHostSession(runnerId: string, conversationId?: ConversationId): boolean {
+		if (runnerId === CLOUD_RUNNER) return true;
+		const listed = this.machines().find((t) => t.runnerId === runnerId);
+		if (listed !== undefined && !isPersonal(listed.caps)) return false;
+		const hello = this.helloOf(runnerId);
+		return hello === undefined || hasCheckoutFolder(hello, this.sessionLocalPath(conversationId, runnerId));
+	}
+
 	/**
 	 * The user's machines as routing sees them, the primary first. The Mac connected under "mac" counts even with no
 	 * token listed for it (it is the stand-in primary, as an old runner always was).
 	 */
-	private routedMachines(offline: ReadonlySet<string> = new Set()): RoutingInput["machines"] {
+	private routedMachines(offline: ReadonlySet<string> = new Set(), session = false, conversationId?: ConversationId): RoutingInput["machines"] {
 		const online = (id: string) => !offline.has(id) && this.link(id)?.alive === true;
-		const listed = this.machines().map((t) => ({ id: t.runnerId, personal: isPersonal(t.caps), online: online(t.runnerId) }));
-		return listed.some((m) => m.id === DEFAULT_RUNNER) || !online(DEFAULT_RUNNER) ? listed : [...listed, { id: DEFAULT_RUNNER, personal: true, online: true }];
+		const unfit = (id: string) => (session && !this.canHostSession(id, conversationId) ? { unfit: true as const } : {});
+		const listed = this.machines().map((t) => ({ id: t.runnerId, personal: isPersonal(t.caps), online: online(t.runnerId), ...unfit(t.runnerId) }));
+		return listed.some((m) => m.id === DEFAULT_RUNNER) || !online(DEFAULT_RUNNER)
+			? listed
+			: [...listed, { id: DEFAULT_RUNNER, personal: true, online: true, ...unfit(DEFAULT_RUNNER) }];
 	}
 
 	/** The chat's own machine: what its preference pins (or fell back from), else the primary (`homeMachine`). */
@@ -5533,6 +5697,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (now?.kind === "pending") this.approvals.decide(now.card, false);
 		if (next === undefined) kv.delete(key);
 		else kv.put(key, next);
+		// Any explicit move supersedes a deferred first-run session pin for that conversation.
+		const suffix = key.startsWith(`${PREF_KEY}:`) ? Number(key.slice(PREF_KEY.length + 1)) : key === PREF_KEY ? (ROOT_CONVERSATION_ID as unknown as number) : undefined;
+		if (suffix !== undefined && Number.isInteger(suffix)) this.pendingSessionPins.delete(suffix as unknown as ConversationId);
 	}
 
 	/** A tool call of a chat on the machine its fallback went to (a helper's: its owner's); written at most once a minute. */
@@ -5708,6 +5875,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (restricted && this.conversations.isSession(conversationId)) {
 			return { text: `${this.machineLabel(target)} is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there. Nothing changed.`, isError: true };
 		}
+		if (this.conversations.isSession(conversationId) && !this.canHostSession(target, conversationId)) {
+			return { text: `${this.machineLabel(target)} has no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout. Grant one in Settings → Machines (or set a local folder on the project page) first. Nothing changed.`, isError: true };
+		}
 		// Off the cloud machine: the user's move, with the hand-off (one card, which names the machine). The user's own move
 		// comes here off the cloud machine only for a run there that keeps nothing (moveChat: an agent's scheduled check, a
 		// cloud machine that keeps nothing, a start that failed): it finishes there, and the move is for the next run.
@@ -5816,6 +5986,8 @@ export class AgentDO extends DurableObject<Env> {
 		const decision = decideMachine(input);
 		const pref = effectivePref(input);
 		const project = this.followsMainProject(conversationId) && this.projects.openId() !== undefined;
+		const isSession = this.conversations.isSession(conversationId);
+		const unfit = isSession ? input.machines.filter((m) => m.unfit).map((m) => m.id) : [];
 		return {
 			machine: decision.machine,
 			home: decision.home,
@@ -5824,7 +5996,7 @@ export class AgentDO extends DurableObject<Env> {
 			why: decision.why,
 			pref: pref === undefined ? "primary" : pref.kind,
 			...(owner !== conversationId ? { locked: "helper" as const } : this.noMachineTools(conversationId) ? { locked: "tools" as const } : project ? { locked: "project" as const } : {}),
-			...(this.conversations.isSession(conversationId) && { session: true as const }),
+			...(isSession && { session: true as const, unfit }),
 			...(this.cloudTask(conversationId) !== undefined && { handoff: true as const }),
 			relay: this.relayPaths(conversationId),
 		};
@@ -5917,6 +6089,9 @@ export class AgentDO extends DurableObject<Env> {
 		const label = this.machineShown(target);
 		if (view.session === true && target !== CLOUD_RUNNER && !isPersonal(this.tokens.caps(target))) {
 			return refuse(409, `${label} is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there.`);
+		}
+		if (view.session === true && target !== CLOUD_RUNNER && !this.canHostSession(target, conversationId)) {
+			return refuse(409, `${label} has no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout. Grant one in Settings → Machines (or set a local folder on the project page) first.`);
 		}
 		const kv = this.ctx.storage.kv;
 		const pin = kv.get<Pin>(pinKey(conversationId));
@@ -7971,6 +8146,7 @@ export class AgentDO extends DurableObject<Env> {
 			startSession: (project, body) => this.startSession(project, body),
 			askNotes: (project, requestId) => this.requestProjectNotes(project, requestId),
 			prs: (repo) => this.prs.list().filter((pr) => pr.repo.toLowerCase() === repo.toLowerCase()),
+			onLocalPathChanged: () => this.clients.broadcastMachines(),
 		});
 	}
 
@@ -8298,16 +8474,29 @@ export class AgentDO extends DurableObject<Env> {
 		if (session === undefined || project === undefined) return undefined;
 		const pr = this.sessionPr(session);
 		// With several machines, each Personal one is named (a Restricted one has no GitHub, which a session needs).
-		const machines = this.single()
+		const single = this.single();
+		const machines = single
 			? undefined
 			: this.machines().flatMap((t) => {
-					const dir = isPersonal(t.caps) ? checkoutPath(session, this.helloOf(t.runnerId), false)?.dir : undefined;
+					const dir = isPersonal(t.caps) ? this.resolvedCheckoutPath(conversationId, t.runnerId, session, this.helloOf(t.runnerId)).path?.dir : undefined;
 					return dir === undefined ? [] : [{ name: this.machineLabel(t.runnerId), dir }];
 				});
+		const unfitMachines = single
+			? undefined
+			: this.machines().flatMap((t) => {
+					if (!isPersonal(t.caps)) return [];
+					const hello = this.helloOf(t.runnerId);
+					return hello !== undefined && !hasCheckoutFolder(hello, project.localPaths?.[t.runnerId]) ? [this.machineLabel(t.runnerId)] : [];
+				});
+		const macHello = this.helloOf(DEFAULT_RUNNER);
+		const macLocalPath = project.localPaths?.[DEFAULT_RUNNER];
+		const macUnfit = single && macHello !== undefined && !hasCheckoutFolder(macHello, macLocalPath);
 		const paths = {
-			mac: checkoutPath(session, this.helloOf(DEFAULT_RUNNER), false)?.dir,
+			mac: this.resolvedCheckoutPath(conversationId, DEFAULT_RUNNER, session, macHello).path?.dir,
 			cloud: this.cloud === undefined ? undefined : checkoutPath(session, this.helloOf(CLOUD_RUNNER), true)?.dir,
 			...(machines !== undefined && { machines }),
+			...(macUnfit && { macUnfit: true }),
+			...(unfitMachines !== undefined && unfitMachines.length > 0 && { unfitMachines }),
 		};
 		return { project, header: sessionHeader(session, project, pr, paths) };
 	}
@@ -8329,7 +8518,7 @@ export class AgentDO extends DurableObject<Env> {
 		for (const runnerId of runners) {
 			const link = this.link(runnerId);
 			const hello = link?.alive ? link.hello : undefined;
-			const dir = hello === undefined ? undefined : checkoutPath(session, hello, runnerId === CLOUD_RUNNER)?.dir;
+			const dir = hello === undefined ? undefined : this.resolvedCheckoutPath(id as unknown as ConversationId, runnerId, session, hello).path?.dir;
 			if (hello === undefined || dir === undefined) continue;
 			const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
 			// A machine without the checkout (the session never ran there) can't answer: the next one may.
@@ -8376,46 +8565,190 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Prepare a coding session's checkout on the machine its run chose, and say where it stands in the next tool result
-	 * (docs/coding-sessions.md §3): once per connection of that machine. Its folder, or none when it could not be made
-	 * there (the tools then start in the machine's own folder, and the notice says why).
+	 * The other live session currently owning a direct local checkout `(runnerId, dir)`, or `undefined` if free or owned
+	 * by `conversationId` itself. Releases stale ownership if the prior owner was deleted, moved to another machine, or
+	 * its PR was merged/closed.
 	 */
-	private async sessionCheckout(conversationId: ConversationId, runnerId: string): Promise<string | undefined> {
-		const session = this.sessions.get(conversationId as unknown as number);
-		if (session === undefined) return undefined;
-		const tell = (text: string) => this.noticeFor(conversationId, text);
-		const where = this.machineName(runnerId);
-		const link = this.link(runnerId);
-		const path = checkoutPath(session, link?.hello ?? this.helloOf(runnerId), runnerId === CLOUD_RUNNER);
-		if (path === undefined) {
-			tell(`This session's checkout could not be made on ${where}: its runner grants no read-write folder to put it in. Tell the user, who can grant one in the runner's access config.`);
+	private directCheckoutConflict(conversationId: ConversationId, runnerId: string, dir: string): DirectCheckoutOwner | undefined {
+		const selfId = conversationId as unknown as number;
+		const isOwnerActive = (otherId: number): SessionRecord | undefined => {
+			const otherSession = this.sessions.listing(otherId);
+			if (otherSession === undefined) return undefined;
+			const prState = this.sessionPr(otherSession)?.state;
+			if (prState === "merged" || prState === "closed") return undefined;
+			const prefKey = this.prefKeyOf(otherId as unknown as ConversationId);
+			const pref = prefKey === undefined ? undefined : this.ctx.storage.kv.get<MachinePref>(prefKey);
+			if (pref !== undefined && pref.machine !== runnerId) return undefined;
+			return otherSession;
+		};
+		for (const [key, entry] of this.checkouts) {
+			if (!entry.direct || entry.dir !== dir) continue;
+			const colon = key.indexOf(":");
+			if (colon < 0 || key.slice(colon + 1) !== runnerId) continue;
+			const otherId = Number(key.slice(0, colon));
+			if (otherId === selfId) continue;
+			const active = isOwnerActive(otherId);
+			if (active !== undefined) return { conversationId: otherId, branch: active.branch };
+		}
+		const storedKey = directCheckoutKey(runnerId, dir);
+		const stored = this.ctx.storage.kv.get<DirectCheckoutOwner>(storedKey);
+		if (stored === undefined || stored.conversationId === selfId) return undefined;
+		const active = isOwnerActive(stored.conversationId);
+		if (active === undefined) {
+			this.ctx.storage.kv.delete(storedKey);
 			return undefined;
 		}
+		return { conversationId: stored.conversationId, branch: active.branch };
+	}
+
+	/** Release a direct checkout reservation if `conversationId` currently holds it. */
+	private releaseDirectCheckout(conversationId: ConversationId, runnerId: string, dir: string): void {
+		const storedKey = directCheckoutKey(runnerId, dir);
+		const stored = this.ctx.storage.kv.get<DirectCheckoutOwner>(storedKey);
+		if (stored?.conversationId === (conversationId as unknown as number)) this.ctx.storage.kv.delete(storedKey);
+	}
+
+	/**
+	 * Resolve a session's checkout path on `runnerId`. Once a session has prepared a checkout on a personal machine, keep
+	 * that directory sticky while it remains writable and the project's `localPath` has not changed (so granting a new
+	 * `~/pi-term-sessions` folder later or another session's PR merging never relocates an active session mid-flight).
+	 * Otherwise, when the project's direct local folder is owned by another live session on `runnerId`, transparently fall
+	 * back to an isolated checkout if a working folder is granted, or return `{ conflict }`.
+	 */
+	private resolvedCheckoutPath(
+		conversationId: ConversationId,
+		runnerId: string,
+		session: SessionRecord,
+		hello: RunnerHello | undefined,
+	): { readonly path?: { readonly dir: string; readonly root: string; readonly direct?: true }; readonly conflict?: { readonly dir: string; readonly owner: DirectCheckoutOwner } } {
+		const isCloud = runnerId === CLOUD_RUNNER;
+		const localPath = isCloud ? undefined : this.sessionLocalPath(conversationId, runnerId);
+		if (!isCloud && hello !== undefined) {
+			const sticky = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(conversationId as unknown as number, runnerId));
+			if (sticky !== undefined && sticky.localPath === localPath) {
+				const root = matchingWritableRoot(sticky.dir, hello);
+				const stillValid = root !== undefined && (!sticky.direct || this.directCheckoutConflict(conversationId, runnerId, sticky.dir) === undefined);
+				if (stillValid) {
+					return { path: { dir: sticky.dir, root, ...(sticky.direct ? { direct: true } : {}) } };
+				}
+			}
+		}
+		const direct = checkoutPath(session, hello, isCloud, localPath);
+		if (direct === undefined || !direct.direct) return { path: direct };
+		const conflict = this.directCheckoutConflict(conversationId, runnerId, direct.dir);
+		if (conflict === undefined) return { path: direct };
+		const isolated = checkoutPath(session, hello, false, undefined);
+		if (isolated !== undefined) return { path: isolated };
+		return { conflict: { dir: direct.dir, owner: conflict } };
+	}
+
+	/**
+	 * Prepare a coding session's checkout on the machine its run chose, and say where it stands in the next tool result
+	 * (docs/coding-sessions.md §3): once per connection, destination, and mode of that machine. Returns `{ ok: true, dir }`
+	 * when ready, `{ ok: false, reason, code }` when the machine is online but cannot prepare the checkout (the caller
+	 * fails the tool call rather than falling back to ~/workspace), or `undefined` when the runner is offline (so the
+	 * caller's own offline error applies).
+	 */
+	private async sessionCheckout(conversationId: ConversationId, runnerId: string): Promise<CheckoutResult | undefined> {
+		const session = this.sessions.get(conversationId as unknown as number);
+		if (session === undefined) return undefined;
+		const link = this.link(runnerId);
+		if (link === undefined || !link.alive) return undefined;
+		const where = this.machineName(runnerId);
+		const resolved = this.resolvedCheckoutPath(conversationId, runnerId, session, link.hello ?? this.helloOf(runnerId));
+		if (resolved.conflict !== undefined) {
+			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? ", or move this session to Cloud in the machine sheet" : "";
+			return {
+				ok: false,
+				code: "permission_denied",
+				reason: `${resolved.conflict.dir} on ${where} is already in use by another coding session (${resolved.conflict.owner.branch}). Finish or delete that session, grant a working folder (e.g. ~/pi-term-sessions) for parallel sessions${moveHint}.`,
+			};
+		}
+		const path = resolved.path;
+		if (path === undefined) {
+			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? " or move this session to Cloud in the machine sheet" : "";
+			return {
+				ok: false,
+				code: "permission_denied",
+				reason: `This session's checkout cannot be prepared on ${where}: its runner grants no read-write folder outside ~/${WORKSPACE_FOLDER}. Tell the user to grant one in ~/.config/pi-term/access.jsonc (for example by running ./runner/install.sh --grant ~/pi-term-sessions on that machine)${moveHint}.`,
+			};
+		}
 		// Tool calls side by side in the session's first turn share one preparation: two scripts in one folder would undo
-		// each other's clone. A failed one is forgotten, so the next call tries again.
+		// each other's clone. A failed one is forgotten, so the next call tries again. Also re-prepare when the project's
+		// localPath changes or clears so live sessions do not stay pinned to the old directory.
 		const key = `${conversationId}:${runnerId}`;
 		const known = this.checkouts.get(key);
-		if (link !== undefined && known?.link === link && !link.closed) return known.dir;
-		const dir = this.prepareCheckout(conversationId, runnerId, session, path, where);
-		if (link !== undefined) this.checkouts.set(key, { link, dir });
-		const prepared = await dir;
-		if (prepared === undefined && this.checkouts.get(key)?.dir === dir) this.checkouts.delete(key);
+		const isDirect = path.direct === true;
+		if (known?.link === link && !link.closed && known.dir === path.dir && known.direct === isDirect) {
+			const cached = await known.result;
+			if (cached.ok) await this.commitSessionPin(conversationId, runnerId);
+			return cached;
+		}
+		if (known?.direct && (known.dir !== path.dir || !isDirect)) {
+			this.releaseDirectCheckout(conversationId, runnerId, known.dir);
+		}
+		const localPath = runnerId === CLOUD_RUNNER ? undefined : this.sessionLocalPath(conversationId, runnerId);
+		const result = this.prepareCheckout(conversationId, runnerId, session, path, where);
+		this.checkouts.set(key, { link, dir: path.dir, direct: isDirect, result });
+		const prepared = await result;
+		if (prepared.ok && runnerId !== CLOUD_RUNNER) {
+			this.ctx.storage.kv.put(sessionCheckoutKey(conversationId as unknown as number, runnerId), {
+				dir: path.dir,
+				...(isDirect ? { direct: true as const } : {}),
+				...(localPath !== undefined ? { localPath } : {}),
+			} satisfies StickyCheckout);
+			if (isDirect) {
+				this.ctx.storage.kv.put(directCheckoutKey(runnerId, path.dir), { conversationId: conversationId as unknown as number, branch: session.branch } satisfies DirectCheckoutOwner);
+			}
+		}
+		if (!prepared.ok && this.checkouts.get(key)?.result === result) this.checkouts.delete(key);
 		return prepared;
 	}
 
-	/** Run a session's preparing script on a machine (sessionCheckout): its folder, or none when it failed (the notice says why). */
-	private async prepareCheckout(conversationId: ConversationId, runnerId: string, session: SessionRecord, path: { dir: string; root: string }, where: string): Promise<string | undefined> {
+	/** Commit a deferred first-run session pin once checkout preparation succeeds on `runnerId`. */
+	private async commitSessionPin(conversationId: ConversationId, runnerId: string): Promise<void> {
+		const initial = this.pendingSessionPins.get(conversationId);
+		if (initial === undefined || initial.runnerId !== runnerId) return;
+		// Perform the async unattended check before reading mutable KV state so an explicit move during the await wins.
+		const isUnattended = runnerId === CLOUD_RUNNER ? await this.unattended(conversationId) : false;
+		const pending = this.pendingSessionPins.get(conversationId);
+		if (pending !== initial || pending.runnerId !== runnerId) return;
+		this.pendingSessionPins.delete(conversationId);
+		const key = this.prefKeyOf(conversationId);
+		if (key === undefined || this.machineOwner(conversationId) !== conversationId) return;
+		const kv = this.ctx.storage.kv;
+		const currentPin = kv.get<Pin>(pinKey(conversationId));
+		if (pending.run !== undefined && currentPin !== undefined && currentPin.run !== pending.run) return;
+		// Respect any explicit move or preference written while the checkout was preparing.
+		if (kv.get<MachinePref>(key) !== undefined || kv.get(machineMoveKey(conversationId)) !== undefined) return;
+		if (runnerId === CLOUD_RUNNER && (!this.keepsWorkspace || isUnattended)) return;
+		kv.put(key, { kind: "pin", machine: runnerId, at: Date.now() } satisfies MachinePref);
+		this.clients.broadcastMachines();
+	}
+
+	/** Run a session's preparing script on a machine (sessionCheckout). */
+	private async prepareCheckout(
+		conversationId: ConversationId,
+		runnerId: string,
+		session: SessionRecord,
+		path: { dir: string; root: string; direct?: true },
+		where: string,
+	): Promise<CheckoutResult> {
 		const tell = (text: string) => this.noticeFor(conversationId, text);
 		let out = "";
 		const env = new RemoteExecutionEnv(runnerId, path.root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
-		const ran = await env.exec(prepareScript(session, path.dir), { timeout: CLONE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		const ran = await env.exec(prepareScript(session, path.dir, path.direct === true), { timeout: CLONE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
 		if (!ran.ok || ran.value.exitCode !== 0) {
 			const why = ran.ok ? out.trim().split("\n").at(-1)?.slice(0, 300) || `exit ${ran.value.exitCode}` : ran.error.message;
-			tell(`This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Make it yourself (git clone https://github.com/${session.repo} ${path.dir}, then the branch ${session.branch}), or tell the user.`);
-			return undefined;
+			return {
+				ok: false,
+				code: "spawn_error",
+				reason: `This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Tell the user, or retry once the cause is resolved.`,
+			};
 		}
+		await this.commitSessionPin(conversationId, runnerId);
 		tell(`This session's checkout on ${where} is ${path.dir}, ${readyText(out) ?? `on ${session.branch}`}.`);
-		return path.dir;
+		return { ok: true, dir: path.dir };
 	}
 
 	/**
@@ -9407,9 +9740,9 @@ export class AgentDO extends DurableObject<Env> {
 		const stream = await watchEvents(this.harness, this.root.id, context);
 		stream.start(async (events) => {
 			void this.notifyFrom(this.root.id, events).catch((error) => console.error(`push: ${String(error)}`));
-			// entry_appended: entries written without a run, such as a scheduled job's report.
-			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended")) return;
-			if (events.some((e) => e.type === "run_end")) void this.reconcileUsage();
+			// entry_appended: entries written without a run, such as a scheduled job's report; snapshot: stream overflow recovery.
+			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended" || e.type === "snapshot")) return;
+			if (events.some((e) => e.type === "run_end" || e.type === "snapshot")) void this.reconcileUsage();
 			await this.memory.index();
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});

@@ -17522,3 +17522,79 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	flex-wrap: wrap;
 	gap: 4px 10px;
 }
+/* Machine folder grants (Settings → Machines) and per-project local folder (Project page). */
+.machine-folders-editor,
+.project-local-rows {
+	display: grid;
+	gap: 8px;
+	margin-top: 8px;
+}
+.machine-folder-pills {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.machine-folder-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 8px;
+	border: 1px solid var(--rule);
+	border-radius: 999px;
+	font: var(--type-hint);
+}
+.machine-folder-mode {
+	color: var(--muted);
+}
+.machine-folder-remove {
+	border: 0;
+	background: none;
+	color: var(--muted);
+	cursor: pointer;
+	padding: 0 2px;
+	line-height: 1;
+}
+.machine-folder-remove:hover {
+	color: var(--ink);
+}
+.machine-folder-form,
+.project-local-controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+.machine-folder-form input,
+.project-local-controls input {
+	flex: 1 1 200px;
+	min-width: 0;
+	padding: 5px 8px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	background: var(--surface);
+	color: var(--ink);
+	font: var(--type-hint);
+}
+.machine-folder-form select {
+	padding: 5px 8px;
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	background: var(--surface);
+	color: var(--ink);
+	font: var(--type-hint);
+}
+.machine-folder-error {
+	color: var(--danger, #c62828);
+	font: var(--type-hint);
+}
+.project-local-row {
+	display: grid;
+	gap: 4px;
+}
+.project-local-machine {
+	font: 500 13px/1.3 var(--body);
+}
+.project-local-state {
+	font: var(--type-hint);
+	color: var(--muted);
+}

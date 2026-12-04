@@ -511,4 +511,39 @@ describe("runner calls", () => {
 		expect(helper).toContain('(literal "/usr/bin/security")');
 		expect(helper).toContain("(deny mach-lookup");
 	});
+
+	it.runIf(process.platform === "darwin")("enforces most-specific-grant-wins: a narrower read grant stays read-only inside a read-write parent in both denial() and Seatbelt", async () => {
+		const workspaceRoot = join(outside, "work");
+		const locked = join(workspaceRoot, "pi-term");
+		const scratch = join(locked, "scratch");
+		await mkdir(scratch, { recursive: true });
+		await writeFile(join(locked, "runner.ts"), "code\n");
+		const config = {
+			folders: [
+				{ path: workspaceRoot, access: "read-write" },
+				{ path: locked, access: "read" },
+				{ path: scratch, access: "read-write" },
+			],
+		};
+		await writeFile(join(dir, "access.jsonc"), JSON.stringify(config));
+		access.reload();
+		const p = access.policy();
+		expect(denial(p, join(workspaceRoot, "ok.txt"), "write", "cfg")).toBeUndefined();
+		expect(denial(p, join(locked, "runner.ts"), "read", "cfg")).toBeUndefined();
+		expect(denial(p, join(locked, "runner.ts"), "write", "cfg")).toContain("read-only");
+		expect(denial(p, join(scratch, "out.txt"), "write", "cfg")).toBeUndefined();
+		expect(protectedInside(p, workspaceRoot)).toBe(canonical(locked));
+
+		const run = async (command: string) => {
+			const result = await call("exec", workspaceRoot, command, { streamOutput: true });
+			const output = frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("");
+			frames.length = 0;
+			return { exitCode: (result as { value?: { exitCode: number } }).value?.exitCode, output };
+		};
+		expect(await run("touch ok.txt && rm ok.txt")).toMatchObject({ exitCode: 0 });
+		expect(await run("cat pi-term/runner.ts")).toMatchObject({ exitCode: 0, output: expect.stringContaining("code") });
+		expect((await run("touch pi-term/evil.txt")).output).toContain("Operation not permitted");
+		expect((await run("mv pi-term pi-term-moved")).output).toContain("Operation not permitted");
+		expect(await run("touch pi-term/scratch/ok.txt && rm pi-term/scratch/ok.txt")).toMatchObject({ exitCode: 0 });
+	});
 });

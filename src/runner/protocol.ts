@@ -351,7 +351,21 @@ export type ModelEventFrame = { readonly type: "model-event"; readonly id: numbe
 /** Drop the model providers' per-session caches: after a forget, they may hold forgotten prompts. */
 export type ResetSessionsFrame = { readonly type: "reset-sessions" };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame;
+/**
+ * User-initiated folder grant update from the web app (authenticated via Cloudflare Access, never callable by the
+ * model). The runner validates against its own local protections (protected paths, runner checkout) and replies with a
+ * `ResultFrame` carrying `{ added?, updated?, removed?, warnings, access }`.
+ */
+export type AccessGrantFrame = {
+	readonly type: "access-grant";
+	readonly id: number;
+	readonly action: "add" | "remove";
+	readonly path: string;
+	readonly access?: "read" | "read-write";
+	readonly note?: string;
+};
+
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame;
 export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */

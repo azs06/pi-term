@@ -4,6 +4,7 @@ import type { Result, ShellOutputInfo } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Context as ModelContext, Models } from "@earendil-works/pi-ai";
 import {
+	type AccessGrantFrame,
 	type CallFrame,
 	decode,
 	ENV_METHODS,
@@ -249,7 +250,7 @@ export class RunnerServer {
 		this.hooks = hooks;
 	}
 
-	async handle(frame: Exclude<ToRunner, NotesFrame | NotesKeepFrame | ResetSessionsFrame | CheckFrame>): Promise<void> {
+	async handle(frame: Exclude<ToRunner, NotesFrame | NotesKeepFrame | ResetSessionsFrame | CheckFrame | AccessGrantFrame>): Promise<void> {
 		if (frame.type === "cancel") {
 			this.inflight.get(frame.id)?.("cancelled by the agent");
 			return;

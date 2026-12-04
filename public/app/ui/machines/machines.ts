@@ -87,11 +87,15 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 			? machine.why === "fallback" && homeAwake
 				? `instead of ${home}`
 				: `${home} asleep`
-			: machine.why === "project"
-				? "project open"
-				: machine.why === "offline"
-					? "asleep"
-					: undefined;
+			: machine.why === "unfit"
+				? machine.home !== machine.machine
+					? `${home} has no checkout folder`
+					: "no checkout folder"
+				: machine.why === "project"
+					? "project open"
+					: machine.why === "offline"
+						? "asleep"
+						: undefined;
 	return { name, ...(note && { note }), state: online ? "online" : "offline" };
 }
 
@@ -131,7 +135,13 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 	const locked = machine.locked === "project" ? "A project is open" : machine.locked === "helper" ? "A helper follows its chat" : machine.locked === "tools" ? "This agent has no files and shell tools" : undefined;
 	/** Why a machine of the user's can't be picked, besides a lock. */
 	const refused = (runner: Runner) =>
-		machine.session && runner.restricted ? "Restricted: no GitHub for a coding session" : machine.handoff && !runner.online ? "Asleep: the cloud machine's work is copied to it first" : undefined;
+		machine.session && runner.restricted
+			? "Restricted: no GitHub for a coding session"
+			: machine.session && (machine.unfit !== undefined ? machine.unfit.includes(runner.runnerId) : runner.canHostSessions === false)
+				? "No writable folder outside ~/workspace for coding sessions"
+				: machine.handoff && !runner.online
+					? "Asleep: the cloud machine's work is copied to it first"
+					: undefined;
 	// The chat has no machine of its own: it follows the primary ("Automatic" is where it is).
 	const follows = machine.pref === "primary" && primary !== undefined && !machine.session;
 	const options: SheetOption[] = own.map((runner) => ({

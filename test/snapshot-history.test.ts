@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import worker, { type Env } from "../src/index.ts";
-import { HISTORY_PAGE_BYTES, historyPage, lightEntry, lightEvents, readHistoryPage, viewHead } from "../src/clients.ts";
+import { buildBoundedSnapshot, HISTORY_PAGE_BYTES, historyPage, lightEntry, lightEvents, readHistoryPage, viewHead } from "../src/clients.ts";
 
 type Entry = Parameters<typeof lightEntry>[0];
 const screenshot = "A".repeat(300_000);
@@ -137,4 +137,122 @@ it("serves a chat's history only to a signed-in client, through the Worker", asy
 	// A chat no client may open (none such, or deleted) is refused as the socket's open is.
 	const unknown = await worker.fetch(new Request("https://agent/conversations/424242/entries?before=5&agent=history-gate", { headers: { authorization: "Bearer client-only" } }), testEnv);
 	expect(unknown.status).toBe(404);
+});
+
+it("buildBoundedSnapshot fires onPartial from the window before backfill, bounds storage reads, and respects compaction markers and stale()", async () => {
+	const plain = (id: number, size = 400) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: "x".repeat(size) }] }) as unknown as Entry;
+	const baseSnapshot = (entries: Entry[], extra: { tail?: number; before?: number } = {}) =>
+		({
+			type: "snapshot" as const,
+			entries,
+			...(extra.tail !== undefined ? { tail: extra.tail as never } : {}),
+			...(extra.before !== undefined ? { before: extra.before as never } : {}),
+			tools: [],
+			compactions: [],
+			inbox: [],
+			agent: { model: null, thinkingLevel: "off" } as never,
+			usage: {} as never,
+		});
+
+	// 1. Long uncompacted chat: 500 entries in storage, window holds 491..500 (`before: 490`).
+	// `onPartial` must fire BEFORE any storage page is read, and backfill stops once `maxBytes` is reached.
+	const all500 = Array.from({ length: 500 }, (_, i) => plain(i + 1, 400));
+	const events: string[] = [];
+	let pagesRead = 0;
+	const pagedStore = (items: Entry[], pageSize = 20) =>
+		({
+			id: 9 as never,
+			entries: async (query: { minEntryId?: number; maxEntryId?: number }, _limit: number, cursor: number | undefined) => {
+				pagesRead++;
+				events.push(`read:${pagesRead}`);
+				const matching = items.filter((e) => (e.id as unknown as number) <= ((query.maxEntryId as unknown as number) ?? Infinity) && (e.id as unknown as number) >= ((query.minEntryId as unknown as number) ?? 0)).toReversed();
+				const from = cursor ?? 0;
+				return { items: matching.slice(from, from + pageSize), next: from + pageSize < matching.length ? from + pageSize : undefined };
+			},
+		}) as unknown as Parameters<typeof buildBoundedSnapshot>[0];
+	const partials: { ids: number[]; truncated: number; head?: number }[] = [];
+	const built = await buildBoundedSnapshot(pagedStore(all500), baseSnapshot(all500.slice(490), { tail: 500, before: 490 }), {
+		headMarker: async () => undefined,
+		parts: true,
+		maxBytes: 12_000,
+		firstBytes: 2_000,
+		onPartial: (frame) => {
+			events.push("partial");
+			partials.push({ ids: frame.snapshot.entries.map((e) => e.id as unknown as number), truncated: frame.truncated, head: frame.head });
+		},
+	});
+	expect(built).toBeDefined();
+	expect(events[0]).toBe("partial"); // partial sent BEFORE backfill reads
+	expect(partials).toHaveLength(1);
+	expect(partials[0]!.ids.at(-1)).toBe(500);
+	expect(partials[0]!.truncated).toBeGreaterThan(0);
+	// Stopped well before reading all 500 entries (500 / 20 = 25 pages).
+	expect(pagesRead).toBeLessThan(5);
+	expect(built!.truncated).toBeGreaterThan(0);
+	expect(built!.snapshot.entries.at(-1)!.id).toBe(500);
+	// Internal tail/before metadata stripped from wire snapshot.
+	expect("tail" in built!.snapshot).toBe(false);
+	expect("before" in built!.snapshot).toBe(false);
+
+	// 2. Compacted chat with marker inside window: zero calls to headMarker, marker prepended when not truncated.
+	const marker = { id: 50, conversationId: 9, kind: "pi.compaction", head: 48, data: { summary: "sum" } } as unknown as Entry;
+	let headCalls = 0;
+	const inWindow = await buildBoundedSnapshot(pagedStore([]), baseSnapshot([marker, plain(48, 50), plain(49, 50), plain(51, 50)], { tail: 51 }), {
+		headMarker: async () => {
+			headCalls++;
+			return undefined;
+		},
+		maxBytes: 20_000,
+	});
+	expect(headCalls).toBe(0);
+	expect(inWindow!.head).toBe(50);
+	expect(inWindow!.truncated).toBe(0);
+	expect(inWindow!.snapshot.entries.map((e) => e.id)).toEqual([50, 48, 49, 51]);
+
+	// 3. Compacted chat with marker outside window: calls headMarker(id, tail), stops at marker.head, omits marker when truncated.
+	const outsideMarker = { id: 400, conversationId: 9, kind: "pi.compaction", head: 390, data: { summary: "sum" } } as unknown as Entry;
+	let markerMaxArg: unknown;
+	pagesRead = 0;
+	const truncatedCompacted = await buildBoundedSnapshot(
+		pagedStore([...all500.slice(0, 399), outsideMarker, ...all500.slice(400)]),
+		baseSnapshot(all500.slice(490), { tail: 500, before: 490 }),
+		{
+			headMarker: async (_id, maxId) => {
+				markerMaxArg = maxId;
+				return outsideMarker;
+			},
+			maxBytes: 8_000,
+		},
+	);
+	expect(markerMaxArg).toBe(500);
+	expect(truncatedCompacted!.head).toBe(400);
+	expect(truncatedCompacted!.truncated).toBeGreaterThan(0);
+	expect(truncatedCompacted!.snapshot.entries[0]!.id).not.toBe(400);
+
+	// 4. Oversized newest entry is still kept (never drops to 0 entries).
+	const huge = plain(1, 5_000);
+	const oversized = await buildBoundedSnapshot(pagedStore([huge]), baseSnapshot([huge], { tail: 1 }), {
+		headMarker: async () => undefined,
+		maxBytes: 1_000,
+	});
+	expect(oversized!.snapshot.entries.map((e) => e.id)).toEqual([1]);
+
+	// 5. `stale()` returning true aborts backfill and returns undefined.
+	let checks = 0;
+	const aborted = await buildBoundedSnapshot(pagedStore(all500, 5), baseSnapshot(all500.slice(495), { tail: 500, before: 495 }), {
+		headMarker: async () => undefined,
+		stale: () => ++checks >= 2,
+		maxBytes: 100_000,
+	});
+	expect(aborted).toBeUndefined();
+
+	// 6. Window already fills >= maxBytes with 0 in-window drops while `raw.before` exists: skips backfill AND still sets truncated > 0.
+	pagesRead = 0;
+	const fullWindow = await buildBoundedSnapshot(pagedStore(all500), baseSnapshot([plain(500, 2_000)], { tail: 500, before: 499 }), {
+		headMarker: async () => undefined,
+		maxBytes: 1_000,
+	});
+	expect(pagesRead).toBe(0);
+	expect(fullWindow!.snapshot.entries.map((e) => e.id)).toEqual([500]);
+	expect(fullWindow!.truncated).toBeGreaterThan(0);
 });

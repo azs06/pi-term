@@ -37,6 +37,8 @@ export type Project = {
 	readonly notesAsked?: { readonly at: number; readonly revision: number };
 	/** github only. */
 	readonly context?: RepoContext;
+	/** github only: optional per-machine local repo path (by runnerId), used directly by coding sessions when granted read-write. */
+	readonly localPaths?: Readonly<Record<string, string>>;
 	readonly createdAt: number;
 	readonly openedAt?: number;
 };
@@ -179,6 +181,18 @@ export function projectName(raw: unknown): string | { error: string } {
 	return name;
 }
 
+/** A project's local folder path on a machine, normalized, or why it is invalid. */
+export function validLocalPath(raw: unknown): string | { error: string } {
+	if (typeof raw !== "string") return { error: "path must be text." };
+	const trimmed = raw.trim();
+	if (trimmed === "") return { error: "path must not be empty." };
+	if (trimmed.length > 500) return { error: "path is at most 500 characters." };
+	if (/[\u0000-\u001f\u007f]/.test(trimmed)) return { error: "path can't contain control characters." };
+	if (!(trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("/"))) return { error: "path must be absolute or start with ~/." };
+	if (trimmed.split("/").includes("..")) return { error: 'path can\'t contain "..".' };
+	return trimmed.length > 1 ? trimmed.replace(/\/+$/, "") : trimmed;
+}
+
 /** Where the project is on the cloud machine, as the app and the agent see it. */
 export function projectFolder(project: Project): string {
 	return project.kind === "github" ? `~/cloud/${project.repo}` : `~/cloud/projects/${project.slug}`;
@@ -229,10 +243,17 @@ export class Projects {
 		return project;
 	}
 
-	update(id: string, change: { name?: string; instructions?: string }): Project | undefined {
+	update(id: string, change: { name?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> }): Project | undefined {
 		const project = this.get(id);
 		if (project === undefined) return undefined;
-		const next: Project = { ...project, ...(change.name !== undefined && { name: change.name }), ...(change.instructions !== undefined && { instructions: change.instructions }) };
+		const { localPaths: prevLocalPaths, ...rest } = project;
+		const nextLocalPaths = change.localPaths !== undefined ? (Object.keys(change.localPaths).length > 0 ? change.localPaths : undefined) : prevLocalPaths;
+		const next: Project = {
+			...rest,
+			...(change.name !== undefined && { name: change.name }),
+			...(change.instructions !== undefined && { instructions: change.instructions }),
+			...(nextLocalPaths !== undefined && { localPaths: nextLocalPaths }),
+		};
 		this.kv.put(PROJECT_PREFIX + id, next);
 		return next;
 	}
@@ -418,6 +439,7 @@ export function projectView(project: Project, state: { open: boolean; machine: M
 		notesAskedAt: pendingNotesAsk(project)?.at ?? null,
 		...(project.kind === "github" && {
 			context: project.context === undefined ? null : { files: project.context.files.map((file) => file.name), cachedAt: project.context.cachedAt, error: project.context.error ?? null },
+			...(project.localPaths !== undefined && { localPaths: project.localPaths }),
 		}),
 		machine: { state: machine?.state ?? "absent", error: machine?.error ?? null },
 		...(project.kind === "folder" && { files: state.listing?.files.length ?? 0, bytes: state.listing?.bytes ?? 0 }),

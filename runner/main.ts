@@ -24,6 +24,7 @@ import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
+import { applyGrants, removeGrant } from "./grant.ts";
 import { describeWsl, hostPlatform, runnerOs, runnerSandbox } from "./platform.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
@@ -309,6 +310,36 @@ function connect(): void {
 		if (frame.type === "reset-sessions") {
 			log("dropping model session caches (something was forgotten)");
 			return cleanupSessionResources();
+		}
+		if (frame.type === "access-grant") {
+			try {
+				if (frame.action === "add") {
+					const mode = frame.access === "read" ? "read" : "read-write";
+					const res = applyGrants(
+						access.file,
+						[{ path: frame.path, access: mode, ...(frame.note ? { note: frame.note } : {}) }],
+						stateDir,
+						undefined,
+						undefined,
+						{ restrictHomeAndAbove: true },
+					);
+					const summary = access.reload();
+					return send({ type: "result", id: frame.id, ok: true, value: { ...res, access: summary } });
+				}
+				if (frame.action === "remove") {
+					const res = removeGrant(access.file, frame.path, stateDir);
+					const summary = access.reload();
+					return send({ type: "result", id: frame.id, ok: true, value: { ...res, access: summary } });
+				}
+				return send({ type: "result", id: frame.id, ok: false, error: { kind: "file", code: "invalid", message: "unknown access-grant action" } });
+			} catch (error) {
+				return send({
+					type: "result",
+					id: frame.id,
+					ok: false,
+					error: { kind: "file", code: "permission_denied", message: error instanceof Error ? error.message : String(error) },
+				});
+			}
 		}
 		if (frame.type === "call") log(`call ${frame.id} ${frame.method}`);
 		void server.handle(frame);

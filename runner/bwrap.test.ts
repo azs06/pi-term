@@ -160,11 +160,57 @@ describe("bubblewrap arguments", () => {
 		expect(at(m, ["--ro-bind-try", "/usr", "/usr"])).toBeLessThan(parent);
 	});
 
-	it("leaves a read-only path inside a read-write grant writable, as the file methods do", () => {
+	it("binds a narrower read grant inside a read-write grant read-only, while leaving tool and helper read paths to the parent", () => {
 		const p = policy({ grants: [{ path: HOME, write: true }, { path: `${HOME}/code`, write: false }], toolPaths: [`${HOME}/.cargo`] });
 		const m = mounts(args(p, [`${HOME}/code/pi-term/runner`]));
-		expect(m).toContainEqual(["--bind-try", HOME, HOME]);
-		expect(m.some((entry) => entry[0] === "--ro-bind-try" && entry[2].startsWith(`${HOME}/`))).toBe(false);
+		const parent = at(m, ["--bind-try", HOME, HOME]);
+		const ro = at(m, ["--ro-bind-try", `${HOME}/code`, `${HOME}/code`]);
+		expect(parent).toBeGreaterThanOrEqual(0);
+		expect(ro).toBeGreaterThan(parent);
+		expect(m.some((entry) => entry[0] === "--ro-bind-try" && (entry[2] === `${HOME}/.cargo` || entry[2] === `${HOME}/code/pi-term/runner`))).toBe(false);
+	});
+
+	it("preserves nested read-only grants when pinning masks or deeper read-write grants inside them", () => {
+		const p = policy({
+			grants: [
+				{ path: HOME, write: true },
+				{ path: `${HOME}/code`, write: false },
+				{ path: `${HOME}/code/app`, write: true },
+			],
+			deny: [`${HOME}/code/app/private`, `${HOME}/code/secret`, `${HOME}/code/missing-secret`],
+		});
+		const m = mounts(bwrapArgs(p, { tmp: "/state/sandbox/tmp", kind: (path) => (path === `${HOME}/code/secret` ? "dir" : kind(path)) }));
+		const parent = at(m, ["--bind-try", HOME, HOME]);
+		const ro = at(m, ["--ro-bind-try", `${HOME}/code`, `${HOME}/code`]);
+		const rw = at(m, ["--bind-try", `${HOME}/code/app`, `${HOME}/code/app`]);
+		expect(parent).toBeGreaterThanOrEqual(0);
+		expect(ro).toBeGreaterThan(parent);
+		expect(rw).toBeGreaterThan(ro);
+		expect(m).not.toContainEqual(["--bind-try", `${HOME}/code`, `${HOME}/code`]);
+		expect(at(m, ["--tmpfs", `${HOME}/code/app/private`])).toBeGreaterThan(rw);
+		expect(at(m, ["--tmpfs", `${HOME}/code/secret`])).toBeGreaterThan(ro);
+		expect(m.some((entry) => entry.includes(`${HOME}/code/missing-secret`))).toBe(false);
+	});
+
+	it("masks a missing nested read-only child under a writable parent and names it as a placeholder", () => {
+		const p = policy({
+			grants: [
+				{ path: HOME, write: true },
+				{ path: `${HOME}/locked-missing`, write: false },
+			],
+		});
+		const m = mounts(args(p));
+		const parent = at(m, ["--bind-try", HOME, HOME]);
+		const masked = at(m, ["--tmpfs", `${HOME}/locked-missing`]);
+		const remount = at(m, ["--remount-ro", `${HOME}/locked-missing`]);
+		expect(parent).toBeGreaterThanOrEqual(0);
+		expect(masked).toBeGreaterThan(parent);
+		expect(remount).toBeGreaterThan(masked);
+		// Uncreatable missing read-only paths are skipped (commands cannot create them either).
+		const uncreatable = mounts(bwrapArgs(p, { tmp: "/state/sandbox/tmp", kind, uncreatable: new Set([`${HOME}/locked-missing`]) }));
+		expect(uncreatable.some((entry) => entry.includes(`${HOME}/locked-missing`))).toBe(false);
+		// denyPlaceholders creates a directory placeholder for missing nested read-only grants under writable parents.
+		expect(denyPlaceholders(p, [], HOME, kind)).toContainEqual({ path: `${HOME}/locked-missing`, file: false });
 	});
 
 	it("opens tool paths to commands, read-only or read-write", () => {

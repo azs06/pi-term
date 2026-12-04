@@ -8,30 +8,170 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
 import { useConv, useTab } from "../../store/hooks.ts";
 import { api, type ApiError } from "../../store/queries.ts";
+import type { Runner } from "../../store/types.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CLOSE_ICON, PLUS_ICON } from "../common/icons.ts";
 import { claimWords, machineRows, PAIR_COMMAND, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
+
+function MachineFolders({ runner }: { runner: Runner }) {
+	const [path, setPath] = useState("");
+	const [access, setAccess] = useState<"read-write" | "read">("read-write");
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string>();
+	const folders = runner.folders ?? [];
+	const canEdit = runner.online;
+
+	const grant = async (targetPath: string, mode: "read-write" | "read") => {
+		const trimmed = targetPath.trim();
+		if (!trimmed) return setError("Enter a folder path (e.g. ~/pi-term-sessions or ~/code).");
+		setBusy(true);
+		setError(undefined);
+		try {
+			const res = await api<{ warnings?: string[] }>(`/machines/${encodeURIComponent(runner.runnerId)}/folders`, {
+				method: "POST",
+				body: JSON.stringify({ path: trimmed, access: mode }),
+			});
+			setPath("");
+			const warn = res.warnings?.[0];
+			toast("info", warn ? `Granted ${trimmed} (${mode}). ${warn}` : `Granted ${trimmed} (${mode}).`);
+		} catch (failed) {
+			setError((failed as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const normFolder = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+	const withinFolder = (child: string, parent: string) => {
+		const c = normFolder(child);
+		const p = normFolder(parent);
+		return c !== p && (p === "/" ? c.startsWith("/") : c.startsWith(`${p}/`));
+	};
+
+	const remove = async (folder: { path: string; access: "read" | "read-write" }) => {
+		if (folder.access === "read") {
+			const writableParent = folders.find((other) => other.access === "read-write" && withinFolder(folder.path, other.path));
+			if (
+				writableParent !== undefined &&
+				typeof window !== "undefined" &&
+				!window.confirm(`Removing the read-only rule on ${folder.path} will make it writable via ${writableParent.path}. Continue?`)
+			) {
+				return;
+			}
+		}
+		setBusy(true);
+		setError(undefined);
+		try {
+			const res = await api<{ warnings?: string[] }>(`/machines/${encodeURIComponent(runner.runnerId)}/folders`, {
+				method: "DELETE",
+				body: JSON.stringify({ path: folder.path }),
+			});
+			const warn = res.warnings?.[0];
+			toast("info", warn ? `Removed ${folder.path}. ${warn}` : `Removed ${folder.path}.`);
+		} catch (failed) {
+			setError((failed as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		void grant(path, access);
+	};
+
+	return (
+		<div className="machine-folders-editor">
+			{folders.length > 0 && (
+				<div className="machine-folder-pills">
+					{folders.map((folder) => {
+						const isWorkspace = folder.path.replace(/\/+$/, "") === "~/workspace";
+						return (
+							<span key={folder.path} className="machine-folder-pill" title={folder.note ?? `${folder.path} (${folder.access})`}>
+								<code>{folder.path}</code>
+								<span className="machine-folder-mode">{folder.access}</span>
+								{canEdit && !isWorkspace && (
+									<button
+										type="button"
+										className="machine-folder-remove"
+										aria-label={`Remove ${folder.path}`}
+										disabled={busy}
+										onClick={() => void remove(folder)}
+									>
+										×
+									</button>
+								)}
+							</span>
+						);
+					})}
+				</div>
+			)}
+			{canEdit && !runner.restricted && runner.canHostSessions === false && (
+				<div className="machine-folder-quick">
+					<button type="button" className="action-pill" disabled={busy} onClick={() => void grant("~/pi-term-sessions", "read-write")}>
+						Grant ~/pi-term-sessions (working folder)
+					</button>
+				</div>
+			)}
+			{canEdit && (
+				<form className="machine-folder-form" onSubmit={onSubmit}>
+					<input
+						type="text"
+						value={path}
+						onChange={(e) => setPath(e.currentTarget.value)}
+						placeholder="Add folder (e.g. ~/code or ~/pi-term-sessions)"
+						aria-label={`Add folder on ${runner.name ?? runner.hostname}`}
+						disabled={busy}
+						spellCheck={false}
+					/>
+					<select value={access} onChange={(e) => setAccess(e.currentTarget.value as "read-write" | "read")} aria-label="Folder access mode" disabled={busy}>
+						<option value="read-write">read-write</option>
+						<option value="read">read-only</option>
+					</select>
+					<button type="submit" className="action-pill" disabled={busy}>
+						Grant
+					</button>
+				</form>
+			)}
+			{error && (
+				<small className="machine-folder-error" role="alert">
+					{error}
+				</small>
+			)}
+		</div>
+	);
+}
 
 export function MachinesSection() {
 	const runners = useConv((c) => c.runners);
 	const onSettings = useTab() === "settings";
 	const [adding, setAdding] = useState(false);
 	const rows = machineRows(runners);
+	const byId = new Map(runners.map((r) => [r.runnerId, r]));
 	return (
 		<section data-page="general" aria-labelledby="machines-title">
 			<h2 id="machines-title" className="settings-head">
 				Machines
 			</h2>
 			<div id="machines-list" className="settings-card">
-				{rows.map((row) => (
-					<div key={row.id} className="setting machine-row" data-machine={row.id}>
-						<span className="setting-text">
-							<span className="machine-name">{row.name}</span>
-							<small>{row.about}</small>
-						</span>
-					</div>
-				))}
+				{rows.map((row) => {
+					const runner = byId.get(row.id);
+					return (
+						<div key={row.id} className="setting machine-row" data-machine={row.id}>
+							<span className="setting-text">
+								<span className="machine-name">{row.name}</span>
+								<small>{row.about}</small>
+								{runner ? (
+									<MachineFolders runner={runner} />
+								) : (
+									row.folders && <small className="machine-folders">{row.folders}</small>
+								)}
+								{row.sessionHint && !runner?.online && <small className="machine-session-hint">{row.sessionHint}</small>}
+							</span>
+						</div>
+					);
+				})}
 				<button type="button" id="machine-add" className="setting setting-link" onClick={() => setAdding(true)}>
 					<Icon path={PLUS_ICON} size={16} />
 					<span className="setting-text">

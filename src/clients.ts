@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { type AgentEvent, type AgentEventStream, watchEvents } from "./conversations/events.ts";
+import { type Conversation, type ConversationId, type EntryId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type AgentEvent, type AgentEventStream, type SnapshotEvent, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
@@ -118,6 +118,10 @@ export type RunnerStatus = {
 	readonly lastSeenAt?: number;
 	/** The machine lacks some powers (workspace, relay, GitHub, instructions, Claude Code): only tools run there. */
 	readonly restricted?: boolean;
+	/** Granted folders from the machine's local access.jsonc (informational, shown read-only in Settings → Machines). */
+	readonly folders?: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string }[];
+	/** Whether the machine can host coding-session checkouts (Personal and grants a read-write folder outside ~/workspace). */
+	readonly canHostSessions?: boolean;
 };
 
 /** A model offered in the app's picker. */
@@ -161,6 +165,8 @@ export type ChatMachine = {
 	readonly locked?: "project" | "helper" | "tools";
 	/** A coding session, which works through GitHub, so never moves to a Restricted machine. */
 	readonly session?: true;
+	/** Runner ids that cannot host this coding session (e.g. no working folder and no granted local path for its project). */
+	readonly unfit?: readonly string[];
 	/** Its work is on the cloud machine: a move off it first copies that work, which the agent does after the user's card. */
 	readonly handoff?: true;
 	/** For each relayed model the picker offers: the machine that relays it for this chat now, null when none does. */
@@ -462,17 +468,136 @@ export function viewHead(snapshot: AgentEvent & { type: "snapshot" }): number | 
 	return first?.head !== undefined ? (first.id as unknown as number) : undefined;
 }
 
-/** Drop the oldest entries until the snapshot fits, and report how many went. */
-function fitSnapshot(whole: AgentEvent & { type: "snapshot" }): { snapshot: AgentEvent & { type: "snapshot" }; truncated: number } {
-	const snapshot = lightSnapshot(whole);
-	let entries = snapshot.entries;
-	let size = bytes(snapshot);
-	if (size <= MAX_SNAPSHOT_BYTES) return { snapshot, truncated: 0 };
-	const sizes = entries.map(bytes);
-	let drop = 0;
-	while (drop < entries.length - 1 && size > MAX_SNAPSHOT_BYTES) size -= sizes[drop++];
-	entries = entries.slice(drop);
-	return { snapshot: { ...snapshot, entries }, truncated: drop };
+/** Strip internal observation metadata (`tail`, `before`) from a snapshot before sending it on the wire. */
+function wireSnapshot(snapshot: SnapshotEvent, entries: readonly Entry[]): SnapshotEvent {
+	const { tail: _tail, before: _before, ...rest } = snapshot;
+	return { ...rest, entries };
+}
+
+export type BoundedSnapshotOptions = {
+	readonly headMarker: (id: ConversationId, maxEntryId?: EntryId) => Promise<Entry | undefined>;
+	readonly parts?: boolean;
+	readonly stale?: () => boolean;
+	readonly onPartial?: (frame: { snapshot: SnapshotEvent; truncated: number; head?: number }) => void;
+	readonly maxBytes?: number;
+	readonly firstBytes?: number;
+};
+
+/**
+ * Build a client-ready bounded snapshot from an observation's window (`raw.entries`, `raw.tail`, `raw.before`), reading
+ * older entries from storage only up to `maxBytes`. When `parts` is true and the snapshot is larger than `firstBytes`
+ * or requires storage backfill, `onPartial` is invoked immediately from the window before any backfill read.
+ */
+export async function buildBoundedSnapshot(
+	conversation: Pick<Conversation, "id" | "entries">,
+	raw: SnapshotEvent,
+	options: BoundedSnapshotOptions,
+): Promise<{ snapshot: SnapshotEvent; truncated: number; head?: number; pages: number; markerMs: number; backfillMs: number } | undefined> {
+	const { headMarker, parts = false, stale = () => false, onPartial, maxBytes = MAX_SNAPSHOT_BYTES, firstBytes = FIRST_SNAPSHOT_BYTES } = options;
+	const tail = raw.tail ?? raw.entries.at(-1)?.id;
+	const markerStart = Date.now();
+	let marker: Entry | undefined;
+	for (let i = raw.entries.length - 1; i >= 0; i--) {
+		if (raw.entries[i]!.head !== undefined) {
+			marker = raw.entries[i];
+			break;
+		}
+	}
+	if (marker === undefined && raw.before !== undefined && tail !== undefined) {
+		marker = await headMarker(conversation.id, tail);
+		if (stale()) return undefined;
+	}
+	const markerMs = Date.now() - markerStart;
+	const head = marker === undefined ? undefined : (marker.id as unknown as number);
+	const minId = marker?.head as unknown as number | undefined;
+	const windowActive: Entry[] = [];
+	for (const entry of raw.entries) {
+		if (entry.head === undefined && (minId === undefined || (entry.id as unknown as number) >= minId)) {
+			windowActive.push(lightEntry(entry));
+		}
+	}
+	const envelope = bytes(wireSnapshot(raw, []));
+	const keptReversed: Entry[] = [];
+	const keptSizesReversed: number[] = [];
+	let totalBytes = envelope;
+	let windowDropped = 0;
+	for (let i = windowActive.length - 1; i >= 0; i--) {
+		const entry = windowActive[i]!;
+		const size = bytes(entry) + 1;
+		if (keptReversed.length > 0 && totalBytes + size > maxBytes) {
+			windowDropped = i + 1;
+			break;
+		}
+		totalBytes += size;
+		keptReversed.push(entry);
+		keptSizesReversed.push(size);
+	}
+	const windowTruncated = windowDropped > 0;
+	const beforeId = raw.before as unknown as number | undefined;
+	const hasBeforeWindow = beforeId !== undefined && (minId === undefined || beforeId >= minId);
+
+	// Tail-first partial frame straight from the window, before any backfill read from storage.
+	if (parts && onPartial !== undefined && keptReversed.length > 0) {
+		let partBytes = envelope;
+		let partCount = 0;
+		for (let i = 0; i < keptReversed.length; i++) {
+			const size = keptSizesReversed[i]!;
+			if (partCount > 0 && partBytes + size > firstBytes) break;
+			partBytes += size;
+			partCount++;
+		}
+		const partialOmittedInWindow = keptReversed.length - partCount + windowDropped;
+		if (partialOmittedInWindow > 0 || (!windowTruncated && hasBeforeWindow)) {
+			const partialEntries = keptReversed.slice(0, partCount).reverse();
+			const partialTruncated = hasBeforeWindow ? Math.max(1, partialOmittedInWindow) : partialOmittedInWindow;
+			onPartial({ snapshot: wireSnapshot(raw, partialEntries), truncated: partialTruncated, head });
+		}
+	}
+
+	let more = false;
+	let pages = 0;
+	const backfillStart = Date.now();
+	if (!windowTruncated && hasBeforeWindow) {
+		if (keptReversed.length > 0 && totalBytes >= maxBytes) {
+			more = true;
+		} else {
+			let cursor: Parameters<Conversation["entries"]>[2];
+			scan: do {
+				if (stale()) return undefined;
+				const read = await conversation.entries(
+					{ maxEntryId: raw.before, ...(marker?.head === undefined ? {} : { minEntryId: marker.head }) },
+					HISTORY_READ,
+					cursor,
+					context,
+				);
+				pages++;
+				if (stale()) return undefined;
+				for (const entry of read.items) {
+					if (entry.head !== undefined) continue;
+					const next = lightEntry(entry);
+					const length = bytes(next) + 1;
+					if (keptReversed.length > 0 && totalBytes + length > maxBytes) {
+						more = true;
+						break scan;
+					}
+					totalBytes += length;
+					keptReversed.push(next);
+				}
+				cursor = read.next;
+			} while (cursor !== undefined);
+		}
+	}
+	const backfillMs = Date.now() - backfillStart;
+
+	const finalEntries = keptReversed.reverse();
+	if (!windowTruncated && !more && marker !== undefined) {
+		const lightMarker = lightEntry(marker);
+		const markerLength = bytes(lightMarker) + 1;
+		if (finalEntries.length === 0 || totalBytes + markerLength <= maxBytes) finalEntries.unshift(lightMarker);
+		else more = true;
+	}
+	const truncated = windowTruncated ? windowDropped + (hasBeforeWindow ? 1 : 0) : more ? 1 : 0;
+	return { snapshot: wireSnapshot(raw, finalEntries), truncated, head, pages, markerMs, backfillMs };
 }
 
 /**
@@ -517,8 +642,8 @@ export class ClientHub {
 		private readonly resolve: (id: ConversationId) => Promise<Conversation>,
 		private readonly runners: () => RunnerStatus[],
 		private readonly choices: () => ModelChoice[] = () => [],
-		/** The conversation's newest head marker (the compaction its view starts from), or none. */
-		private readonly headMarker: (id: ConversationId) => Promise<Entry | undefined> = async () => undefined,
+		/** The conversation's newest head marker up to `maxEntryId` (the compaction its view starts from), or none. */
+		private readonly headMarker: (id: ConversationId, maxEntryId?: EntryId) => Promise<Entry | undefined> = async () => undefined,
 	) {
 		this.drafts = new Drafts(ctx.storage.kv);
 	}
@@ -1049,6 +1174,8 @@ export class ClientHub {
 	onSubmitted: (conversationId: ConversationId) => Promise<void> = async () => {};
 
 	closed(socket: WebSocket): void {
+		// Invalidate any in-flight attach so backfill stops immediately on disconnect.
+		this.attaching.delete(socket);
 		// Its close is when it was last seen: a session open for hours sends no presence, and only presence touches the record.
 		const attachment = attachmentOf(socket);
 		if (attachment?.deviceId !== undefined && !attachment.removed) this.onDevice(attachment.deviceId, attachment.kind ?? "web", attachment.autoLabel ?? "Browser");
@@ -1142,8 +1269,9 @@ export class ClientHub {
 	}
 
 	/**
-	 * `open`: stop streaming the socket's focus, find (or make) the conversation asked for, keep it as the focus, and
-	 * stream it from `opened` and a snapshot. One it may not open is an error, and the socket shows the main chat.
+	 * `open`: resolve and commit the socket's new focus (serialized by `this.opening` so unnamed submits after `open`
+	 * target the right chat), then start streaming it under an abortable generation without blocking later `open`s behind
+	 * an abandoned chat's snapshot backfill.
 	 */
 	private async switchTo(socket: WebSocket, target: OpenTarget, requestId: string | undefined): Promise<void> {
 		let opened: Opened;
@@ -1159,30 +1287,34 @@ export class ClientHub {
 			opened = { conversation: await this.resolve(ROOT_CONVERSATION_ID), kind: "main", title: "" };
 		}
 		this.unwatch(socket);
-		// An attach still under way (the one on connecting) must not move the focus back after this.
-		this.attaching.set(socket, { generation: ++this.attaches });
+		// Bump generation before starting attach so any earlier attach (on connect or previous `open`) aborts at once.
+		const generation = ++this.attaches;
+		this.attaching.set(socket, { generation, requestId });
 		const before = focusOf(socket);
 		const main = opened.conversation.id === ROOT_CONVERSATION_ID;
 		setFocus(socket, main ? undefined : opened.conversation.id);
 		if (before !== opened.conversation.id && !this.focused(before)) this.onUnwatched(before);
-		await this.attach(socket, { announce: true, requestId, globals: false });
+		void this.attach(socket, { announce: true, requestId, globals: false, generation });
 	}
 
 	/**
-	 * Stream the socket's focus to it, from a snapshot; a focus it may no longer watch falls back to the main chat.
+	 * Stream the socket's focus to it, from a bounded snapshot; a focus it may no longer watch falls back to the main chat.
 	 * `announce`: say which conversation it is first (`opened`), for a client that asked for one; a fallback always does.
 	 * `globals`: also send what isn't any one conversation's (approvals, the chat list), as on connecting.
+	 * `generation`: pre-allocated generation from `switchTo` so snapshot delivery runs off the serialized `opening` chain.
 	 */
-	private async attach(socket: WebSocket, options: { announce?: boolean; requestId?: string; globals?: boolean } = {}): Promise<void> {
+	private async attach(socket: WebSocket, options: { announce?: boolean; requestId?: string; globals?: boolean; generation?: number } = {}): Promise<void> {
 		const { requestId, globals = true } = options;
 		let announce = options.announce === true;
 		// Owed until an attach gets through: one that turns out stale leaves them to the `open` that overtook it.
 		if (globals) this.owesGlobals.add(socket);
-		const generation = ++this.attaches;
-		this.attaching.set(socket, { generation, requestId });
+		const generation = options.generation ?? ++this.attaches;
+		if (options.generation === undefined) this.attaching.set(socket, { generation, requestId });
 		// The chat the client is shown until an `opened` says otherwise: what a failure names, even after a fallback.
 		const asked = focusOf(socket) as unknown as number;
 		const stale = () => this.attaching.get(socket)?.generation !== generation;
+		const startedAt = Date.now();
+		let stream: AgentEventStream | undefined;
 		try {
 			let conversation: Conversation;
 			try {
@@ -1195,20 +1327,48 @@ export class ClientHub {
 				conversation = await this.resolve(ROOT_CONVERSATION_ID);
 				announce = true;
 			}
+			if (stale()) return;
 			const conversationId = conversation.id as unknown as number;
-			const stream = await watchEvents(this.harness(), conversation.id, context);
+			const observeStart = Date.now();
+			stream = await watchEvents(this.harness(), conversation.id, context);
+			const observeMs = Date.now() - observeStart;
 			// An `open` that came in meanwhile has its own stream now; this one is stale.
 			if (stale() || this.streams.has(socket) || focusOf(socket) !== conversation.id) {
 				void stream.stop();
+				stream = undefined;
 				return;
 			}
 			this.streams.set(socket, stream);
 			this.onWatched(conversation.id);
-			if (announce) send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
-			const { snapshot, truncated } = fitSnapshot(stream.snapshot);
-			const head = viewHead(stream.snapshot);
-			for (const part of takesParts(socket) ? snapshotParts(snapshot) : [{ snapshot, partial: false, left: 0 }]) {
-				send(socket, { type: "snapshot", conversationId, snapshot: part.snapshot, truncated: truncated + part.left, ...(head === undefined ? {} : { head }), ...(part.partial ? { partial: true as const } : {}), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+			const attached = stream;
+			let announced = false;
+			const announceNow = () => {
+				if (!announce || announced) return;
+				announced = true;
+				send(socket, { type: "opened", conversationId, ...this.describe(conversation.id), ...(requestId === undefined ? {} : { requestId }) });
+			};
+			let partialSentAt: number | undefined;
+			const built = await buildBoundedSnapshot(conversation, attached.snapshot, {
+				headMarker: this.headMarker,
+				parts: takesParts(socket),
+				stale: () => stale() || this.streams.get(socket) !== attached,
+				onPartial: ({ snapshot, truncated, head }) => {
+					announceNow();
+					partialSentAt = Date.now() - startedAt;
+					send(socket, { type: "snapshot", conversationId, snapshot, truncated, ...(head === undefined ? {} : { head }), partial: true, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+				},
+			});
+			if (built === undefined || stale() || this.streams.get(socket) !== attached) {
+				if (this.streams.get(socket) === attached) this.unwatch(socket);
+				else void attached.stop();
+				stream = undefined;
+				return;
+			}
+			announceNow();
+			send(socket, { type: "snapshot", conversationId, snapshot: built.snapshot, truncated: built.truncated, ...(built.head === undefined ? {} : { head: built.head }), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+			const totalMs = Date.now() - startedAt;
+			if (totalMs >= 150) {
+				console.log(`[attach] c=${conversationId} total=${totalMs}ms observe=${observeMs}ms marker=${built.markerMs}ms backfill=${built.backfillMs}ms pages=${built.pages} entries=${built.snapshot.entries.length}${partialSentAt === undefined ? "" : ` partial=${partialSentAt}ms`}`);
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
@@ -1227,22 +1387,27 @@ export class ClientHub {
 				this.summariesSent.delete(socket);
 				this.broadcastSummaries();
 			}
-			stream.start(async (events) => {
-				// A stream that fell behind restarts from a snapshot; resend it trimmed like the first, then what follows.
+			attached.start(async (events) => {
+				if (stale() || this.streams.get(socket) !== attached) return;
+				// A stream that fell behind restarts from a snapshot; rebuild it bounded like the first, then send what follows.
 				const restart = events.findLastIndex((event) => event.type === "snapshot");
 				if (restart >= 0) {
-					const restarted = events[restart] as AgentEvent & { type: "snapshot" };
-					const fitted = fitSnapshot(restarted);
-					const head = viewHead(restarted);
-					send(socket, { type: "snapshot", conversationId, snapshot: fitted.snapshot, truncated: fitted.truncated, ...(head === undefined ? {} : { head }), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+					const restarted = events[restart] as SnapshotEvent;
+					const rebuilt = await buildBoundedSnapshot(conversation, restarted, {
+						headMarker: this.headMarker,
+						parts: false,
+						stale: () => stale() || this.streams.get(socket) !== attached,
+					});
+					if (rebuilt === undefined || stale() || this.streams.get(socket) !== attached) return;
+					send(socket, { type: "snapshot", conversationId, snapshot: rebuilt.snapshot, truncated: rebuilt.truncated, ...(rebuilt.head === undefined ? {} : { head: rebuilt.head }), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 				}
 				const rest = events.slice(restart + 1);
-				if (rest.length > 0) send(socket, { type: "events", conversationId, events: lightEvents(rest) });
+				if (rest.length > 0 && !stale() && this.streams.get(socket) === attached) send(socket, { type: "events", conversationId, events: lightEvents(rest) });
 			});
 			// A stream that gave up (a read failed while its events were made) sends nothing more, and the client would show
 			// a chat that stands still. Its socket closes instead: the app connects again and starts from a snapshot.
-			void stream.closed.then((end) => {
-				if (end.kind !== "listener_error" || this.streams.get(socket) !== stream) return;
+			void attached.closed.then((end) => {
+				if (end.kind !== "listener_error" || this.streams.get(socket) !== attached) return;
 				this.unwatch(socket);
 				try {
 					socket.close(4011, "event stream stopped");
@@ -1251,6 +1416,10 @@ export class ClientHub {
 				}
 			});
 		} catch (error) {
+			if (stream !== undefined) {
+				if (this.streams.get(socket) === stream) this.unwatch(socket);
+				else void stream.stop();
+			}
 			if (stale()) return;
 			send(socket, { type: "error", attach: asked, message: `could not attach: ${error instanceof Error ? error.message : String(error)}` });
 		}

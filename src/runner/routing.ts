@@ -36,8 +36,8 @@ export type MachinePref =
  */
 export const fallbackTiming = { idleMs: 24 * 3_600_000, maxMs: 72 * 3_600_000, cardMs: 2 * 60_000, pendingMs: 5 * 60_000 };
 
-/** One of the user's machines as routing sees it: Personal (every power) or Restricted, and whether it is awake now. */
-export type RoutedMachine = { readonly id: string; readonly personal: boolean; readonly online: boolean };
+/** One of the user's machines as routing sees it: Personal (every power) or Restricted, whether it is awake, and whether it is unfit for this chat (e.g. a coding session on a machine without a writable checkout folder). */
+export type RoutedMachine = { readonly id: string; readonly personal: boolean; readonly online: boolean; readonly unfit?: boolean };
 
 export type RoutingInput = {
 	/** The chat's stored preference, expired or not (`effectivePref` applies the expiry). */
@@ -70,14 +70,14 @@ export type RoutingInput = {
  * - `job`: a job that names its machine; `parent`: a helper on its chat's machine; `project`: an open project;
  * - `kept`: the chat's work is on the cloud machine (a pin or a fallback there), even while it can't start;
  * - `home`: its own machine, awake; `fallback`: an approved fallback, or one on offer (`ask`);
- * - `asleep`: its machine is asleep, so the cloud machine; `offline`: no machine is usable, or the chat stays on its
- *   own asleep one, so `home`, whose calls fail.
+ * - `asleep`: its machine is asleep, so the cloud machine; `unfit`: its machine cannot host this chat (no checkout folder);
+ * - `offline`: no machine is usable, or the chat stays on its own asleep one, so `home`, whose calls fail.
  */
 export type Decision = {
 	readonly machine: string;
 	readonly home: string;
-	readonly why: "job" | "parent" | "project" | "kept" | "home" | "fallback" | "asleep" | "offline";
-	readonly ask?: { readonly from: string; readonly pinned?: true };
+	readonly why: "job" | "parent" | "project" | "kept" | "home" | "fallback" | "asleep" | "unfit" | "offline";
+	readonly ask?: { readonly from: string; readonly pinned?: true; readonly unfit?: true };
 };
 
 /** The machine a chat with nothing pinned uses: the primary, else "mac" (which an old runner connects as). */
@@ -121,12 +121,14 @@ export function staysHome(input: Pick<RoutingInput, "pref" | "primary" | "machin
 
 export function decideMachine(input: RoutingInput): Decision {
 	const online = (id: string) => input.machines.some((m) => m.id === id && m.online);
+	const fit = (id: string) => input.machines.find((m) => m.id === id)?.unfit !== true;
+	const usable = (id: string) => online(id) && fit(id);
 	const cloudUsable = input.cloud === "available";
 	const primary = input.primary ?? PRIMARY_STANDIN;
 	// With no Personal machine paired there is no primary, and "mac" only stands in for the Mac of an install from
 	// before machines had tokens: never for a Restricted machine that has that id, which a chat uses only once the user
 	// moved it there (a pin). So a chat or job that follows the primary doesn't land on one unasked.
-	const follows = (id: string) => online(id) && (input.primary !== undefined || input.machines.some((m) => m.id === id && m.personal));
+	const follows = (id: string) => usable(id) && (input.primary !== undefined || input.machines.some((m) => m.id === id && m.personal));
 	// A job chooses each run: the machine it names (its tools wait for it, and report it offline), else the primary while
 	// it is awake, else the cloud machine. Never a card: nobody is there to answer.
 	if (input.job !== undefined) {
@@ -139,31 +141,39 @@ export function decideMachine(input: RoutingInput): Decision {
 	const pref = effectivePref(input);
 	const home = homeMachine(input);
 	// A helper works where the chat it works for does, while that machine is there.
-	if (input.parent !== undefined && (input.parent === CLOUD_RUNNER ? cloudUsable : online(input.parent))) return { machine: input.parent, home, why: "parent" };
+	if (input.parent !== undefined && (input.parent === CLOUD_RUNNER ? cloudUsable : usable(input.parent))) return { machine: input.parent, home, why: "parent" };
 	// An open project keeps the chat on the cloud machine (it goes back there once a failed start is put right).
 	if (input.project && cloudUsable) return { machine: CLOUD_RUNNER, home, why: "project" };
 	// The chat's work is on the cloud machine: it stays, even while the machine can't start (its tools then fail, rather
 	// than reach another machine's files at the same path).
 	if (input.cloud !== "none" && pref !== undefined && pref.machine === CLOUD_RUNNER && pref.kind !== "pending") return { machine: CLOUD_RUNNER, home, why: "kept" };
-	if (pref?.kind === "fallback" && online(pref.machine)) return { machine: pref.machine, home, why: "fallback" };
+	if (pref?.kind === "fallback" && usable(pref.machine)) return { machine: pref.machine, home, why: "fallback" };
 	// Whether `home` is a pin of its own, to come back once the fallback ends.
 	const pinned = pref !== undefined && (pref.kind === "pin" || pref.pinned === true);
+	const unfitHome = home !== CLOUD_RUNNER && !fit(home);
 	// A card already shown is the same offer until it is answered, even once `home` wakes meanwhile: approving it sends
 	// the run to its machine, so an approval asked while it waits is asked there.
-	if (input.attended && home !== CLOUD_RUNNER && pref?.kind === "pending" && (pref.machine === CLOUD_RUNNER ? cloudUsable : online(pref.machine))) {
-		return { machine: pref.machine, home, why: "fallback", ask: { from: home, ...(pinned && { pinned: true as const }) } };
+	if (input.attended && home !== CLOUD_RUNNER && pref?.kind === "pending" && (pref.machine === CLOUD_RUNNER ? cloudUsable : usable(pref.machine))) {
+		return { machine: pref.machine, home, why: "fallback", ask: { from: home, ...(pinned && { pinned: true as const }), ...(unfitHome && online(home) && { unfit: true as const }) } };
 	}
-	if (home !== CLOUD_RUNNER && (pinned ? online(home) : follows(home))) return { machine: home, home, why: "home" };
-	// Asleep: another awake Personal machine is offered on a card, and only while someone is there to answer it. A chat
-	// put on its machine on purpose is offered the cloud machine the same way when no other is awake.
+	if (home !== CLOUD_RUNNER && (pinned ? usable(home) : follows(home))) return { machine: home, home, why: "home" };
+	// A chat pinned to an online machine that cannot host it (e.g. a coding session whose machine has no checkout folder)
+	// stays pinned there and fails clearly until the user grants a folder or moves the chat. If that machine is asleep,
+	// fall through to the normal asleep fallback card offer below.
+	if (pinned && unfitHome && online(home)) return { machine: home, home, why: "unfit" };
+	// Asleep or unfit: another awake fit Personal machine is offered on a card, and only while someone is there to answer
+	// it. A chat put on its machine on purpose is offered the cloud machine the same way when no other is awake.
 	const stays = staysHome(input);
 	if (input.attended && home !== CLOUD_RUNNER) {
-		const offered = input.machines.find((m) => m.id !== home && m.personal && m.online)?.id ?? (stays && cloudUsable ? CLOUD_RUNNER : undefined);
-		if (offered !== undefined) return { machine: offered, home, why: "fallback", ask: { from: home, ...(pinned && { pinned: true as const }) } };
+		const offered = input.machines.find((m) => m.id !== home && m.personal && m.online && !m.unfit)?.id ?? (stays && cloudUsable ? CLOUD_RUNNER : undefined);
+		if (offered !== undefined) {
+			return { machine: offered, home, why: "fallback", ask: { from: home, ...(pinned && { pinned: true as const }), ...(unfitHome && online(home) && { unfit: true as const }) } };
+		}
 	}
 	// Put there on purpose, with nobody to ask (or nothing to offer): it stays, and its tools fail until the machine wakes.
 	if (stays) return { machine: home, home, why: "offline" };
-	if (cloudUsable) return { machine: CLOUD_RUNNER, home, why: "asleep" };
+	if (cloudUsable) return { machine: CLOUD_RUNNER, home, why: unfitHome && online(home) ? "unfit" : "asleep" };
+	if (unfitHome && online(home)) return { machine: home, home, why: "unfit" };
 	// The stand-in is a Restricted machine (above) and the cloud machine can't start: the run waits for the cloud
 	// machine (its tools fail, saying why) rather than land on the Restricted one. With no cloud machine at all there is
 	// nowhere else, and it is used.
