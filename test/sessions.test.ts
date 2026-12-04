@@ -1328,6 +1328,92 @@ describe("session checkout preconditions and unfit machines", () => {
 		const removed = await jsonCall("/machines/mac/folders", "DELETE", { path: "~/pi-term-sessions" });
 		expect(removed.status).toBe(200);
 		expect(removed.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(false);
+
+		// Older runner returning `{ thrown: "unknown method: undefined" }` yields 409 with restart hint.
+		const oldStub = agent("sessions-machine-folders-older-runner");
+		const oldSocket = await openRunnerSocket(oldStub, UNFIT_MAC.runnerId);
+		oldSocket.addEventListener("message", (event) => {
+			if (event.data === "pong") return;
+			const frame = JSON.parse(event.data as string);
+			if (frame.type === "access-grant") {
+				oldSocket.send(JSON.stringify({ type: "result", id: frame.id, thrown: "unknown method: undefined" }));
+			}
+		});
+		oldSocket.send(JSON.stringify(UNFIT_MAC));
+		await waitForRunner(oldStub, UNFIT_MAC.hostname);
+		const oldRes = await oldStub.fetch("https://agent/machines/mac/folders", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ path: "~/pi-term-sessions", access: "read-write" }),
+		});
+		expect(oldRes.status).toBe(409);
+		expect(((await oldRes.json()) as { error: string }).error).toContain("older runner");
+	});
+
+	it("keeps a live session's prepared checkout sticky when a new ~/pi-term-sessions folder is granted later, and reports unfit: [] for project-local sessions", async () => {
+		const stub = agent("sessions-sticky-checkout");
+		const codeMac: RunnerHello = {
+			...UNFIT_MAC,
+			access: {
+				folders: [
+					{ path: "~/workspace", access: "read-write" },
+					{ path: "~/code", access: "read-write" },
+				],
+			},
+		};
+		const mac = await runner(stub, codeMac);
+		const project = await addRepo(stub, "me/app");
+
+		// Turn 1 prepares and runs in ~/code/pi-term-sessions/...
+		const turn1 = scriptBash("pwd");
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Sticky path" });
+		const id = started.body.session.conversationId as number;
+		await settle(stub);
+		expect(turn1.result?.isError).toBe(false);
+		const initialDir = `/Users/test/code/pi-term-sessions/me/app/${id}-pi-sticky-path`;
+		expect(mac.calls.map((c) => c.cwd)).toEqual([initialDir]);
+
+		// Later, the user also grants ~/pi-term-sessions: the live session MUST stay in its existing checkout!
+		mac.socket.send(
+			JSON.stringify({
+				...codeMac,
+				access: { folders: [...codeMac.access!.folders, { path: "~/pi-term-sessions", access: "read-write" }] },
+			} satisfies RunnerHello),
+		);
+		await until(
+			async () =>
+				(await inside(stub, (instance) => instance.runnerStatuses().find((r: { runnerId: string }) => r.runnerId === "mac")?.folders?.some((f: { path: string }) => f.path === "~/pi-term-sessions"))) ===
+				true,
+			"new grant visible",
+		);
+		const turn2 = scriptBash("pwd");
+		const sub2 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "keep going" });
+		await call(stub, `/wait?submission=${sub2.body.submissionId}`);
+		await settle(stub);
+		expect(turn2.result?.isError).toBe(false);
+		expect(mac.prepared).toHaveLength(1); // did NOT re-clone into ~/pi-term-sessions!
+		expect(mac.calls.map((c) => c.cwd)).toEqual([initialDir, initialDir]);
+
+		// Verify chatMachine includes `unfit: []` for a session whose machine only grants that project's localPath.
+		const stubLocal = agent("sessions-unfit-empty-array");
+		const localOnlyMac: RunnerHello = {
+			...UNFIT_MAC,
+			access: {
+				folders: [
+					{ path: "~/workspace", access: "read-write" },
+					{ path: "~/code/dokane-website", access: "read-write", note: "Project: me/app" },
+				],
+			},
+		};
+		await runner(stubLocal, localOnlyMac);
+		const localProj = await addRepo(stubLocal, "me/app");
+		await call(stubLocal, `/projects/${localProj.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/dokane-website" } });
+		scriptBash("pwd");
+		const localSession = await call(stubLocal, `/projects/${localProj.id}/sessions`, "POST", { task: "Local fit check" });
+		const localId = localSession.body.session.conversationId as number;
+		await settle(stubLocal);
+		const machineView = await inside(stubLocal, (instance) => instance.chatMachine(localId));
+		expect(machineView?.unfit).toEqual([]);
 	});
 
 	it("prevents two concurrent sessions from clobbering the same direct local folder, falling back to isolated clones when available", async () => {

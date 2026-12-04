@@ -180,6 +180,25 @@ export function effectiveFolderAccess(targetPath: string, hello: RunnerHello | u
 }
 
 /**
+ * The deepest read-write grant root covering `targetPath` on `hello` when `targetPath` is effectively read-write and
+ * outside `~/workspace`, or `undefined` otherwise. Used to keep an already-prepared session checkout sticky.
+ */
+export function matchingWritableRoot(targetPath: string, hello: RunnerHello | undefined): string | undefined {
+	if (hello === undefined) return undefined;
+	const home = normalizePosix(hello.home);
+	const target = expandHelloPath(targetPath, home);
+	const synced = expandHelloPath(hello.workspace ?? "~/workspace", home);
+	if (withinPosix(target, synced) || withinPosix(synced, target)) return undefined;
+	if (effectiveFolderAccess(target, hello) !== "read-write") return undefined;
+	const matching = (hello.access?.folders ?? [])
+		.filter((each) => each.access === "read-write")
+		.map((each) => expandHelloPath(each.path, home))
+		.filter((grant) => withinPosix(target, grant))
+		.sort((a, b) => b.length - a.length);
+	return matching[0];
+}
+
+/**
  * Where a session's checkout is on a machine, and the folder its preparing script starts in (one the machine grants, so
  * the runner lets the script run there). The cloud machine: under ~/cloud, saved when it stops. On a user's machine:
  * - if the project has a configured `localPath` on this machine and it has effective `read-write` access (outside

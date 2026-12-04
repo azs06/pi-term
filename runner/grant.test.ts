@@ -188,4 +188,63 @@ describe("runner/grant.ts", () => {
 		expect(inline).toContain("/* inline keep */");
 		expect(parseJsonc(inline)).toEqual({ folders: [{ path: "~/pi-term-sessions", access: "read-write" }] });
 	});
+
+	it("enforces web grant upper bound, warns when removing nested read grants, handles symlinked home, single-line arrays, and duplicate spellings", () => {
+		const configDir = join(root, ".config/pi-term");
+		const accessFile = join(configDir, "access.jsonc");
+		mkdirSync(configDir, { recursive: true });
+		// Single-line folders array with comment: adding a grant must preserve the comment and create no .bak.
+		writeFileSync(accessFile, `// top comment\n{"folders": [{"path": "~/workspace", "access": "read-write"}]}\n`, { mode: 0o600 });
+		applyGrants(accessFile, [{ path: "~/code", access: "read-write" }], configDir, root, join(root, "unrelated-runner"));
+		const singleLine = readFileSync(accessFile, "utf8");
+		expect(singleLine).toContain("// top comment");
+		expect(existsSync(`${accessFile}.bak`)).toBe(false);
+		expect(parseJsonc(singleLine)).toEqual({
+			folders: [
+				{ path: "~/workspace", access: "read-write" },
+				{ path: "~/code", access: "read-write" },
+			],
+		});
+
+		// Web-originated grants refuse /, $HOME, and ancestors of $HOME, while allowing subfolders of $HOME.
+		for (const broad of ["/", "~", root, resolve(root, "..")]) {
+			expect(() =>
+				applyGrants(accessFile, [{ path: broad, access: "read-write" }], configDir, root, join(root, "unrelated-runner"), {
+					restrictHomeAndAbove: true,
+				}),
+			).toThrow(/from the web UI/);
+		}
+		expect(() =>
+			applyGrants(accessFile, [{ path: "~/pi-term-sessions", access: "read-write" }], configDir, root, join(root, "unrelated-runner"), {
+				restrictHomeAndAbove: true,
+			}),
+		).not.toThrow();
+
+		// Removing a nested read-only grant inside a read-write parent emits a widening warning.
+		applyGrants(accessFile, [{ path: "~/code/locked", access: "read" }], configDir, root, join(root, "unrelated-runner"));
+		const removedNested = removeGrant(accessFile, "~/code/locked", configDir, root, join(root, "unrelated-runner"));
+		expect(removedNested.removed).toBe("~/code/locked");
+		expect(removedNested.warnings.some((w) => w.includes("makes it writable via ~/code"))).toBe(true);
+
+		// Duplicate path spellings (~/code/dup and ~/code/dup/) are both updated when downgraded to read.
+		writeFileSync(
+			accessFile,
+			`{\n  "folders": [\n    { "path": "~/workspace", "access": "read-write" },\n    { "path": "~/code/dup", "access": "read-write" },\n    { "path": "~/code/dup/", "access": "read-write" }\n  ]\n}\n`,
+			{ mode: 0o600 },
+		);
+		applyGrants(accessFile, [{ path: "~/code/dup", access: "read" }], configDir, root, join(root, "unrelated-runner"));
+		const deduped = parseJsonc(readFileSync(accessFile, "utf8")) as { folders: { path: string; access: string }[] };
+		expect(deduped.folders.filter((f) => f.path.startsWith("~/code/dup")).every((f) => f.access === "read")).toBe(true);
+
+		// Symlinked $HOME still formats the auto-protected runner checkout with `~/`.
+		const realHome = join(root, "real-home");
+		const linkedHome = join(root, "link-home");
+		const runnerInRealHome = join(realHome, "code/pi-term");
+		mkdirSync(join(runnerInRealHome, ".git"), { recursive: true });
+		symlinkSync(realHome, linkedHome);
+		const linkedAccess = join(realHome, ".config/pi-term/access.jsonc");
+		mkdirSync(join(realHome, ".config/pi-term"), { recursive: true });
+		const symRes = applyGrants(linkedAccess, [{ path: "~/code", access: "read-write" }], join(realHome, ".config/pi-term"), linkedHome, runnerInRealHome);
+		expect(symRes.added).toContainEqual({ path: "~/code/pi-term", access: "read", note: "Read-only: the runner runs from it" });
+	});
 });

@@ -42,15 +42,33 @@ function MachineFolders({ runner }: { runner: Runner }) {
 		}
 	};
 
-	const remove = async (targetPath: string) => {
+	const normFolder = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+	const withinFolder = (child: string, parent: string) => {
+		const c = normFolder(child);
+		const p = normFolder(parent);
+		return c !== p && (p === "/" ? c.startsWith("/") : c.startsWith(`${p}/`));
+	};
+
+	const remove = async (folder: { path: string; access: "read" | "read-write" }) => {
+		if (folder.access === "read") {
+			const writableParent = folders.find((other) => other.access === "read-write" && withinFolder(folder.path, other.path));
+			if (
+				writableParent !== undefined &&
+				typeof window !== "undefined" &&
+				!window.confirm(`Removing the read-only rule on ${folder.path} will make it writable via ${writableParent.path}. Continue?`)
+			) {
+				return;
+			}
+		}
 		setBusy(true);
 		setError(undefined);
 		try {
-			await api(`/machines/${encodeURIComponent(runner.runnerId)}/folders`, {
+			const res = await api<{ warnings?: string[] }>(`/machines/${encodeURIComponent(runner.runnerId)}/folders`, {
 				method: "DELETE",
-				body: JSON.stringify({ path: targetPath }),
+				body: JSON.stringify({ path: folder.path }),
 			});
-			toast("info", `Removed ${targetPath}.`);
+			const warn = res.warnings?.[0];
+			toast("info", warn ? `Removed ${folder.path}. ${warn}` : `Removed ${folder.path}.`);
 		} catch (failed) {
 			setError((failed as Error).message);
 		} finally {
@@ -79,7 +97,7 @@ function MachineFolders({ runner }: { runner: Runner }) {
 										className="machine-folder-remove"
 										aria-label={`Remove ${folder.path}`}
 										disabled={busy}
-										onClick={() => void remove(folder.path)}
+										onClick={() => void remove(folder)}
 									>
 										×
 									</button>

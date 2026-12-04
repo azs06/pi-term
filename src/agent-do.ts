@@ -157,7 +157,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { branchWords, checkoutPath, hasCheckoutFolder, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
+import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
 import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
@@ -866,6 +866,9 @@ const chatNoticesKey = (conversationId: number) => `chat:${conversationId}-notic
 /** Which live coding session currently owns a direct local checkout folder on a machine (prevents branch clobbering). */
 const directCheckoutKey = (runnerId: string, dir: string) => `direct-checkout:${runnerId}:${dir}`;
 type DirectCheckoutOwner = { readonly conversationId: number; readonly branch: string };
+/** Sticky prepared checkout for a session on a personal machine so unrelated grant or PR changes don't relocate it mid-flight. */
+const sessionCheckoutKey = (conversationId: number, runnerId: string) => `session-checkout:${conversationId}:${runnerId}`;
+type StickyCheckout = { readonly dir: string; readonly direct?: true; readonly localPath?: string };
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
@@ -4342,7 +4345,13 @@ export class AgentDO extends DurableObject<Env> {
 		} else {
 			settled = await link.accessGrant({ action: "remove", path });
 		}
-		if ("thrown" in settled) return Response.json({ error: settled.thrown }, { status: 500 });
+		if ("thrown" in settled) {
+			const outdated = /unknown method|not supported/i.test(settled.thrown);
+			return Response.json(
+				{ error: outdated ? `${this.machineShown(runnerId)} is running an older runner; restart it with ./runner/install.sh to manage folders from the web.` : settled.thrown },
+				{ status: outdated ? 409 : 500 },
+			);
+		}
 		if (!settled.ok) {
 			const msg = settled.error.message;
 			const outdated = /unknown method|not supported/i.test(msg);
@@ -5987,8 +5996,7 @@ export class AgentDO extends DurableObject<Env> {
 			why: decision.why,
 			pref: pref === undefined ? "primary" : pref.kind,
 			...(owner !== conversationId ? { locked: "helper" as const } : this.noMachineTools(conversationId) ? { locked: "tools" as const } : project ? { locked: "project" as const } : {}),
-			...(isSession && { session: true as const }),
-			...(unfit.length > 0 && { unfit }),
+			...(isSession && { session: true as const, unfit }),
 			...(this.cloudTask(conversationId) !== undefined && { handoff: true as const }),
 			relay: this.relayPaths(conversationId),
 		};
@@ -8601,9 +8609,11 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Resolve a session's checkout path on `runnerId`. When the project's configured direct local folder is already owned
-	 * by another live session on `runnerId`, transparently fall back to an isolated checkout if a working folder is
-	 * granted, or return `{ conflict }` so two sessions never switch branches underneath one another.
+	 * Resolve a session's checkout path on `runnerId`. Once a session has prepared a checkout on a personal machine, keep
+	 * that directory sticky while it remains writable and the project's `localPath` has not changed (so granting a new
+	 * `~/pi-term-sessions` folder later or another session's PR merging never relocates an active session mid-flight).
+	 * Otherwise, when the project's direct local folder is owned by another live session on `runnerId`, transparently fall
+	 * back to an isolated checkout if a working folder is granted, or return `{ conflict }`.
 	 */
 	private resolvedCheckoutPath(
 		conversationId: ConversationId,
@@ -8613,6 +8623,16 @@ export class AgentDO extends DurableObject<Env> {
 	): { readonly path?: { readonly dir: string; readonly root: string; readonly direct?: true }; readonly conflict?: { readonly dir: string; readonly owner: DirectCheckoutOwner } } {
 		const isCloud = runnerId === CLOUD_RUNNER;
 		const localPath = isCloud ? undefined : this.sessionLocalPath(conversationId, runnerId);
+		if (!isCloud && hello !== undefined) {
+			const sticky = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(conversationId as unknown as number, runnerId));
+			if (sticky !== undefined && sticky.localPath === localPath) {
+				const root = matchingWritableRoot(sticky.dir, hello);
+				const stillValid = root !== undefined && (!sticky.direct || this.directCheckoutConflict(conversationId, runnerId, sticky.dir) === undefined);
+				if (stillValid) {
+					return { path: { dir: sticky.dir, root, ...(sticky.direct ? { direct: true } : {}) } };
+				}
+			}
+		}
 		const direct = checkoutPath(session, hello, isCloud, localPath);
 		if (direct === undefined || !direct.direct) return { path: direct };
 		const conflict = this.directCheckoutConflict(conversationId, runnerId, direct.dir);
@@ -8667,11 +8687,19 @@ export class AgentDO extends DurableObject<Env> {
 		if (known?.direct && (known.dir !== path.dir || !isDirect)) {
 			this.releaseDirectCheckout(conversationId, runnerId, known.dir);
 		}
+		const localPath = runnerId === CLOUD_RUNNER ? undefined : this.sessionLocalPath(conversationId, runnerId);
 		const result = this.prepareCheckout(conversationId, runnerId, session, path, where);
 		this.checkouts.set(key, { link, dir: path.dir, direct: isDirect, result });
 		const prepared = await result;
-		if (prepared.ok && isDirect) {
-			this.ctx.storage.kv.put(directCheckoutKey(runnerId, path.dir), { conversationId: conversationId as unknown as number, branch: session.branch } satisfies DirectCheckoutOwner);
+		if (prepared.ok && runnerId !== CLOUD_RUNNER) {
+			this.ctx.storage.kv.put(sessionCheckoutKey(conversationId as unknown as number, runnerId), {
+				dir: path.dir,
+				...(isDirect ? { direct: true as const } : {}),
+				...(localPath !== undefined ? { localPath } : {}),
+			} satisfies StickyCheckout);
+			if (isDirect) {
+				this.ctx.storage.kv.put(directCheckoutKey(runnerId, path.dir), { conversationId: conversationId as unknown as number, branch: session.branch } satisfies DirectCheckoutOwner);
+			}
 		}
 		if (!prepared.ok && this.checkouts.get(key)?.result === result) this.checkouts.delete(key);
 		return prepared;

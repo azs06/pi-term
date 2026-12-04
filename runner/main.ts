@@ -315,7 +315,14 @@ function connect(): void {
 			try {
 				if (frame.action === "add") {
 					const mode = frame.access === "read" ? "read" : "read-write";
-					const res = applyGrants(access.file, [{ path: frame.path, access: mode, ...(frame.note ? { note: frame.note } : {}) }], stateDir);
+					const res = applyGrants(
+						access.file,
+						[{ path: frame.path, access: mode, ...(frame.note ? { note: frame.note } : {}) }],
+						stateDir,
+						undefined,
+						undefined,
+						{ restrictHomeAndAbove: true },
+					);
 					const summary = access.reload();
 					return send({ type: "result", id: frame.id, ok: true, value: { ...res, access: summary } });
 				}

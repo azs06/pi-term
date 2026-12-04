@@ -357,5 +357,9 @@ describe("review fixes, round 2 (PR #318)", () => {
 		expect(sessionOpts.find((o) => o.id === "cloud")?.disabled).toBeUndefined();
 		const normalOpts = sheetOptions([unfitMac, fitBox, CLOUD], { ...VIEW, machine: "mac", home: "mac", work: "mac" });
 		expect(normalOpts.find((o) => o.id === "mac")?.disabled).toBeUndefined();
+		// When server explicitly sends `unfit: []` for a session (e.g. project has a granted localPath on Mac),
+		// Mac stays enabled even though its generic `canHostSessions` is false.
+		const projectLocalOpts = sheetOptions([unfitMac, CLOUD], { ...onMac, unfit: [] });
+		expect(projectLocalOpts.find((o) => o.id === "mac")?.disabled).toBeUndefined();
 	});
 });

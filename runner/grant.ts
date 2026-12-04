@@ -28,9 +28,10 @@ function expandWithHome(path: string, home: string): string {
 }
 
 function tildePath(absPath: string, home: string): string {
-	const cleanHome = home.replace(/\/+$/, "");
-	if (absPath === cleanHome) return "~";
-	if (absPath.startsWith(`${cleanHome}/`)) return `~/${absPath.slice(cleanHome.length + 1)}`;
+	const cleanHome = canonical(home).replace(/\/+$/, "");
+	const cleanPath = canonical(absPath).replace(/\/+$/, "");
+	if (cleanPath === cleanHome) return "~";
+	if (cleanPath.startsWith(`${cleanHome}/`)) return `~/${cleanPath.slice(cleanHome.length + 1)}`;
 	return absPath;
 }
 
@@ -256,15 +257,17 @@ function patchFoldersJsonc(
 				edits.push({ start: insertAt, end: insertAt, replacement: `${lead}${formatted}${trail}` });
 			}
 		} else {
-			if (!lastKept.commaAfter) {
-				const endPos = tokens[lastKept.objEnd]!.end;
-				edits.push({ start: endPos, end: endPos, replacement: "," });
-			}
+			const endPos = tokens[lastKept.objEnd]!.end;
 			const closeLineStart = source.lastIndexOf("\n", closeTok.start - 1) + 1;
 			const insertAt = /^[ \t]*$/.test(source.slice(closeLineStart, closeTok.start)) ? closeLineStart : closeTok.start;
 			const lead = insertAt > 0 && source[insertAt - 1] !== "\n" ? "\n" : "";
 			const trail = insertAt === closeTok.start ? `\n${closeIndent}` : "\n";
-			edits.push({ start: insertAt, end: insertAt, replacement: `${lead}${formatted}${trail}` });
+			if (!lastKept.commaAfter && endPos === insertAt) {
+				edits.push({ start: insertAt, end: insertAt, replacement: `,${lead}${formatted}${trail}` });
+			} else {
+				if (!lastKept.commaAfter) edits.push({ start: endPos, end: endPos, replacement: "," });
+				edits.push({ start: insertAt, end: insertAt, replacement: `${lead}${formatted}${trail}` });
+			}
 		}
 	}
 
@@ -311,6 +314,11 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 	chmodSync(accessFile, 0o600);
 }
 
+export type ApplyGrantOptions = {
+	/** Refuse granting `/`, `$HOME`, or ancestors of `$HOME` (used for web-originated `access-grant` frames). */
+	readonly restrictHomeAndAbove?: boolean;
+};
+
 /**
  * Apply `grants` to `accessFile` (creating it with `~/workspace` read-write if absent), validate via `policyFrom`, and
  * write atomically (mode 0600). Returns the paths added/updated and any safety warnings.
@@ -321,6 +329,7 @@ export function applyGrants(
 	stateDir = dirname(accessFile),
 	home = homedir(),
 	runnerDir = DEFAULT_RUNNER_DIR,
+	options?: ApplyGrantOptions,
 ): GrantResult {
 	if (grants.length === 0) return { added: [], updated: [], warnings: [] };
 	const normalized: GrantSpec[] = grants.map((grant) => ({
@@ -343,6 +352,7 @@ export function applyGrants(
 	}
 
 	const baseline = policyFrom(existingText ?? JSON.stringify(doc), accessFile, stateDir);
+	const homeCanon = canonical(home);
 	const runnerCanon = runnerDir ? canonical(runnerDir) : undefined;
 	const workspaceCanon = canonical(expandWithHome("~/workspace", home));
 	const warnings: string[] = [];
@@ -350,6 +360,11 @@ export function applyGrants(
 
 	for (const grant of normalized) {
 		const target = canonical(expandWithHome(grant.path, home));
+		if (options?.restrictHomeAndAbove && within(homeCanon, target)) {
+			throw new Error(
+				`refusing to grant ${grant.path} from the web UI: grant a subfolder inside ~ (such as ~/pi-term-sessions or ~/code), or edit ~/.config/pi-term/access.jsonc locally`,
+			);
+		}
 		const denied = baseline.deny.find((root) => within(target, root));
 		if (denied !== undefined) {
 			throw new Error(`refusing to grant ${grant.path}: inside protected path ${denied}`);
@@ -380,19 +395,23 @@ export function applyGrants(
 	const rawUpdates = new Map<string, FolderAccess>();
 	for (const grant of effectiveQueue) {
 		const target = canonical(expandWithHome(grant.path, home));
-		const existing = doc.folders!.find((entry) => typeof entry?.path === "string" && canonical(expandWithHome(entry.path, home)) === target);
-		if (existing !== undefined) {
-			if (existing.access !== grant.access) {
-				if (target === workspaceCanon && grant.access === "read") {
-					warnings.push("warning: downgrading ~/workspace to read-only will stop workspace sync on this machine");
+		const matching = doc.folders!.filter((entry) => typeof entry?.path === "string" && canonical(expandWithHome(entry.path, home)) === target);
+		if (matching.length > 0) {
+			let changed = false;
+			for (const existing of matching) {
+				if (existing.access !== grant.access) {
+					if (!changed && target === workspaceCanon && grant.access === "read") {
+						warnings.push("warning: downgrading ~/workspace to read-only will stop workspace sync on this machine");
+					}
+					if (existing.access === "read" && grant.access === "read-write" && typeof existing.note === "string" && /read-?only/i.test(existing.note)) {
+						warnings.push(`warning: ${existing.path} was upgraded to read-write, but its note still says "${existing.note}"`);
+					}
+					existing.access = grant.access;
+					rawUpdates.set(existing.path, grant.access);
+					changed = true;
 				}
-				if (existing.access === "read" && grant.access === "read-write" && typeof existing.note === "string" && /read-?only/i.test(existing.note)) {
-					warnings.push(`warning: ${existing.path} was upgraded to read-write, but its note still says "${existing.note}"`);
-				}
-				existing.access = grant.access;
-				rawUpdates.set(existing.path, grant.access);
-				updated.push(grant);
 			}
+			if (changed) updated.push(grant);
 		} else {
 			doc.folders!.push({ path: grant.path, access: grant.access, ...(grant.note ? { note: grant.note } : {}) });
 			added.push(grant);
@@ -449,23 +468,27 @@ export function removeGrant(
 	}
 	const doc: AccessFile = { ...(parsed as AccessFile) };
 	if (!Array.isArray(doc.folders)) throw new Error(`${accessFile}: "folders" must be a list`);
-	const match = doc.folders.find((entry) => typeof entry?.path === "string" && canonical(expandWithHome(entry.path, home)) === target);
-	if (match === undefined) return { removed: undefined, warnings: [] };
+	const matches = doc.folders.filter((entry) => typeof entry?.path === "string" && canonical(expandWithHome(entry.path, home)) === target);
+	if (matches.length === 0) return { removed: undefined, warnings: [] };
 
+	const matchSet = new Set(matches);
+	const remaining = doc.folders.filter((entry) => !matchSet.has(entry));
+	const hadReadOnly = matches.some((entry) => entry.access === "read");
+	const writableParent = remaining.find(
+		(entry) => typeof entry?.path === "string" && entry.access === "read-write" && within(target, canonical(expandWithHome(entry.path, home))),
+	);
 	const runnerCanon = runnerDir ? canonical(runnerDir) : undefined;
-	if (runnerCanon !== undefined && target === runnerCanon && match.access === "read") {
-		const writableParent = doc.folders.some(
-			(entry) => entry !== match && entry.access === "read-write" && within(runnerCanon, canonical(expandWithHome(entry.path, home))),
-		);
-		if (writableParent) {
-			throw new Error(`cannot remove read-only grant on ${match.path} while a parent folder is read-write (the runner runs from it)`);
-		}
+	if (runnerCanon !== undefined && target === runnerCanon && hadReadOnly && writableParent !== undefined) {
+		throw new Error(`cannot remove read-only grant on ${matches[0]!.path} while a parent folder is read-write (the runner runs from it)`);
 	}
 
 	const warnings: string[] = [];
-	doc.folders = doc.folders.filter((entry) => entry !== match);
-	writeValidatedConfig(accessFile, stateDir, existingText, doc, new Map(), [], new Set([match.path]), warnings);
-	return { removed: match.path, warnings };
+	if (hadReadOnly && writableParent !== undefined) {
+		warnings.push(`warning: removing read-only grant on ${matches[0]!.path} makes it writable via ${writableParent.path}`);
+	}
+	doc.folders = remaining;
+	writeValidatedConfig(accessFile, stateDir, existingText, doc, new Map(), [], new Set(matches.map((m) => m.path)), warnings);
+	return { removed: matches[0]!.path, warnings };
 }
 
 function isMain(): boolean {

@@ -150,20 +150,22 @@ export class RunnerLink {
 
 	/** Ask the runner to add, update, or remove a folder grant in its local access.jsonc (user-only route). */
 	async accessGrant(request: Omit<AccessGrantFrame, "type" | "id">, timeoutMs = 10_000): Promise<Settled> {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		try {
-			return await Promise.race([
-				this.request((id) => ({ type: "access-grant", id, ...request }), undefined, {}),
-				new Promise<Settled>((resolve) => {
-					timer = setTimeout(
-						() => resolve({ ok: false, error: { kind: "exec", code: "timeout", message: "The runner did not answer the folder update in time." } }),
-						timeoutMs,
-					);
-				}),
-			]);
-		} finally {
-			clearTimeout(timer);
-		}
+		if (this.closedReason !== undefined) return disconnected(this.closedReason);
+		const id = this.nextId++;
+		return new Promise<Settled>((resolve) => {
+			const timer = setTimeout(() => {
+				if (!this.pending.delete(id)) return;
+				resolve({ ok: false, error: { kind: "exec", code: "timeout", message: "The runner did not answer the folder update in time." } });
+			}, timeoutMs);
+			this.pending.set(id, {
+				resolve: (settled) => {
+					clearTimeout(timer);
+					resolve(settled);
+				},
+			});
+			this.send({ type: "access-grant", id, ...request });
+			this.watchdog ??= setInterval(() => this.checkAlive(), this.liveness.checkMs);
+		});
 	}
 
 	private request(
