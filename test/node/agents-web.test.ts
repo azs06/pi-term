@@ -471,6 +471,13 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentNextLine({ ...scheduled, nextAt: undefined }, now)).toBe("");
 		expect(agentNextLine(agent("a2"), now)).toBe("");
 		expect(agentNextLine(undefined, now)).toBe("");
+		// With no transcript drawn yet the scheduled line waits for it (it would sit under the skeleton or the failed
+		// box); "Checking now…" is a run going, not a schedule, and shows either way.
+		expect(agentNextLine(scheduled, now, true)).toBe("");
+		expect(agentNextLine({ ...scheduled, nextAt: undefined }, now, true)).toBe("");
+		expect(agentNextLine({ ...scheduled, checking: true }, now, true)).toBe("Checking now…");
+		expect(agentNextLine({ ...scheduled, paused: true }, now, true)).toBe("");
+		expect(agentNextLine(undefined, now, true)).toBe("");
 	});
 
 	it("shows a scheduled check's input as a divider with its time, and its preview as pi-term's", () => {

@@ -4,8 +4,7 @@ import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app } from "../../store/app.ts";
 import { retryChat, setDraftText } from "../../store/chat.ts";
 import { loadEarlier } from "../../store/history.ts";
-import { PENDING_CHAT } from "../../store/protocol.ts";
-import { useApp, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
+import { useApp, useChatFailed, useChatLoading, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { useChatFace } from "../agents/BarAgent.tsx";
 import { useMainRun, useMainTile } from "../agents/main.ts";
@@ -85,26 +84,8 @@ export function ChatView() {
 }
 
 /**
- * Whether the chat shown is still on its way: its snapshot not in yet (a chat with nothing yet asked of the server, a
- * new chat, has none to wait for). "first" while nothing of it is drawn, a chat not seen before on this page; "stale"
- * while it is drawn as it was last seen here (store/seen.ts), or from its newest entries only (a partial snapshot), the
- * whole of the server's copy still to come. Not while the token is asked for, nor once the server said it couldn't send
- * the chat (useChatFailed): nothing comes until asked again.
+ * Rows of the skeleton: yours (a bubble on the right, its width) or a reply's lines (each one's width).
  */
-export function useChatLoading(): "first" | "stale" | undefined {
-	return useApp((s) => {
-		if (s.conv.focusId === PENDING_CHAT || s.session.tokenAsk || s.session.attachFailed === s.conv.focusId) return undefined;
-		if (s.session.loadedFocus === s.conv.focusId) return s.session.partial ? "stale" : undefined;
-		return s.conv.hasItems ? "stale" : "first";
-	});
-}
-
-/** Whether the server couldn't send the chat shown (store/connection.ts): its snapshot won't come unless asked again. */
-export function useChatFailed(): boolean {
-	return useApp((s) => s.session.attachFailed !== undefined && s.session.attachFailed === s.conv.focusId);
-}
-
-/** Rows of the skeleton: yours (a bubble on the right, its width) or a reply's lines (each one's width). */
 const SKELETON: readonly (number | readonly number[])[] = [62, [92, 84, 58], 44, [88, 70], 54, [90, 76, 40]];
 
 /**
