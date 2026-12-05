@@ -74,14 +74,14 @@
 	--amber-mark: #b45309;
 	/* The primary action's edge: ink on white, amber itself on near-black. */
 	--go-edge: #101214;
-	/* Slack-style approval card: crisp 1px hairline container, brand attachment bar, and emerald Approve CTA. */
+	/* Slack-style approval card: crisp 1px hairline container, neutral attachment bar, and PiTerm ink primary CTA. */
 	--approval-edge: var(--card-border);
 	--approval-shadow: 0 4px 16px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.04);
 	--approval-waitbar-shadow: 0 -4px 16px rgb(16 18 20 / 0.06);
-	--approval-bar: var(--brand);
-	--approval-go: #007a5a;
-	--approval-go-hover: #00664b;
-	--approval-on-go: #ffffff;
+	--approval-bar: var(--pill-border-hover);
+	--approval-go: var(--primary);
+	--approval-go-hover: color-mix(in srgb, var(--primary) 86%, var(--bg));
+	--approval-on-go: var(--on-primary);
 	/* Working: a green that reads as text (--live), and the brighter one filled marks use (the dot, the block cursor). */
 	--live: #12813f;
 	--live-mark: #17a34a;
@@ -214,10 +214,10 @@
 		--approval-edge: #2d3138;
 		--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
 		--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
-		--approval-bar: var(--brand);
-		--approval-go: #007a5a;
-		--approval-go-hover: #058f6a;
-		--approval-on-go: #ffffff;
+		--approval-bar: var(--pill-border-hover);
+		--approval-go: var(--primary);
+		--approval-go-hover: color-mix(in srgb, var(--primary) 86%, var(--bg));
+		--approval-on-go: var(--on-primary);
 		--amber-mark: var(--amber);
 		--live: #3ddc84;
 		--live-mark: #3ddc84;
@@ -292,10 +292,10 @@
 	--approval-edge: #2d3138;
 	--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
 	--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
-	--approval-bar: var(--brand);
-	--approval-go: #007a5a;
-	--approval-go-hover: #058f6a;
-	--approval-on-go: #ffffff;
+	--approval-bar: var(--pill-border-hover);
+	--approval-go: var(--primary);
+	--approval-go-hover: color-mix(in srgb, var(--primary) 86%, var(--bg));
+	--approval-on-go: var(--on-primary);
 	--amber-mark: var(--amber);
 	--live: #3ddc84;
 	--live-mark: #3ddc84;
@@ -14415,10 +14415,10 @@ body[data-thread] .bar-agent-next {
 }
 
 /*
- * Slack-style approval message (ApprovalCards.tsx): a crisp 1px hairline surface with a bot message header
- * (avatar, bold sender name, APP badge, status), a 4px rounded vertical attachment accent bar framing the title,
- * evidence (code block, colored diff/file tokens, or prose), and left-aligned Slack Block Kit action buttons
- * (emerald Approve first, red-outlined Deny, and neutral secondary choices).
+ * Slack-style approval message (ApprovalCards.tsx): a crisp 1px hairline surface with an agent header
+ * (avatar, bold sender name, waiting status), a 4px rounded neutral vertical attachment bar framing the title,
+ * evidence (code block, colored diff/file tokens, or prose), and left-aligned actions using PiTerm's ink
+ * primary CTA and neutral ghost controls (reserving color for the amber waiting dot, diff counts, and red CI bar).
  */
 .approval:not(.approval-gone) {
 	border: 1px solid var(--approval-edge);
@@ -14693,8 +14693,8 @@ body[data-thread] .bar-agent-next {
 .approval-quote blockquote {
 	max-height: none;
 }
-/* Slack Block Kit action row held at the attachment's bottom: Approve first on the left in emerald green,
-   Deny beside it in red outline, then secondary choices. */
+/* Action row held at the attachment's bottom: ink Approve first on the left, neutral outlined Deny and
+   secondary choices beside it. */
 :is(.approval, .approval-attachment) > .approval-foot {
 	position: sticky;
 	bottom: 0;
@@ -14744,16 +14744,6 @@ body[data-thread] .bar-agent-next {
 	background: var(--surface-2);
 	border-color: var(--pill-border-hover);
 }
-.approval-actions button:is(.approval-deny, .approval-reject) {
-	background: transparent;
-	border: 1px solid color-mix(in srgb, var(--danger) 48%, var(--card-border));
-	color: var(--danger);
-	font-weight: 600;
-}
-.approval-actions button:is(.approval-deny, .approval-reject):hover:not(:disabled) {
-	background: var(--badge-fail-bg);
-	border-color: var(--danger);
-}
 .approval-actions button.primary {
 	order: -1;
 	background: var(--approval-go);
@@ -14782,7 +14772,7 @@ body[data-thread] .bar-agent-next {
 /*
  * Off the chat, a waiting card docks as one Slack-styled hairline bar at the page's foot (Approvals.tsx WaitBar):
  * the card surface with a 1px top edge across the page's width, its words on the page's column, the page shortened
- * above it, and Review in Slack emerald.
+ * above it, and Review in PiTerm's ink primary.
  */
 /* The strip takes the focus as Review lands in the chat (a region, not a control): no ring of its own; Tab goes on to
    the card's buttons, which have theirs. */
@@ -14861,7 +14851,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--text);
 	font-weight: 500;
 }
-/* Another card waiting: compact Slack attachment strip with a left amber bar under the open card. */
+/* Another card waiting: compact attachment strip with a subtle left bar under the open card. */
 .approval-folded {
 	gap: 10px;
 	padding: 10px 12px 10px 14px;
