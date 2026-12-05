@@ -191,77 +191,85 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	const toggles = more && !gone;
 	// What gives way when the strip is short: the request, or an opened body (useRoom).
 	const room = useRoom(!gone && (command !== undefined || (more && open)));
-	const classes = ["approval", ci && "approval-ci", view && "approval-agent", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
+	const classes = ["approval", ci && "approval-ci", view && "approval-agent", a.parkedAt && "approval-parked", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
 	return (
 		<article className={classes} ref={room.card}>
-			{/* Whose turn it is: yours, for the chat shown, else the agent or chat that asked, by name. */}
+			{/* Slack-style bot message header: avatar, bold sender name, APP badge, status, and optional queue place. */}
 			{!gone && <TurnHead approval={a} who={view ? view.agent.name : a.conversationTitle} tile={view?.agent} place={place} />}
-			<div className="approval-row">
-				{toggles && <IconButton label="Details" path={DETAILS} className="approval-more" aria-expanded={open} onClick={fold} />}
-				<p className={toggles ? "approval-what approval-toggle" : "approval-what"} onClick={toggles ? fold : undefined}>
-					{gone ? (
-						// Answered elsewhere, or a repository approval past its deadline: the buttons would do nothing.
-						ci ? (
-							`The request to push to ${ci.repo} expired. Ask the agent to push again.`
-						) : (
-							GONE
-						)
-					) : (
-						<>
-							{/* Asked in a thread and parked (no kicker): which one, above the question. */}
-							{a.conversationTitle && !view && a.parkedAt ? <span className="approval-chat">{a.conversationTitle}</span> : null}
-							{view ? (
-								<>
-									{/* A face is in the header already, beside who is asking: once is enough. */}
-									{!pictureTile(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
-									<b>{view.agent.name}</b>
-									{` wants to ${view.wants}`}
-								</>
-							) : ci ? (
-								`Allow pushes to ${ci.repo}?`
+			<div className="approval-attachment">
+				<div className="approval-row">
+					{toggles && <IconButton label="Details" path={DETAILS} className="approval-more" aria-expanded={open} onClick={fold} />}
+					<p className={toggles ? "approval-what approval-toggle" : "approval-what"} onClick={toggles ? fold : undefined}>
+						{gone ? (
+							// Answered elsewhere, or a repository approval past its deadline: the buttons would do nothing.
+							ci ? (
+								`The request to push to ${ci.repo} expired. Ask the agent to push again.`
 							) : (
-								a.what
-							)}
-							{what}
-						</>
+								GONE
+							)
+						) : (
+							<>
+								{/* Asked in a thread and parked (no kicker): which one, above the question. */}
+								{a.conversationTitle && !view && a.parkedAt ? <span className="approval-chat">{a.conversationTitle}</span> : null}
+								{view ? (
+									<>
+										{/* A face is in the header already, beside who is asking: once is enough. */}
+										{!pictureTile(view.agent) && <Avatar agent={view.agent} className="agent-avatar agent-tile approval-tile" />}
+										<b>{view.agent.name}</b>
+										{` wants to ${view.wants}`}
+									</>
+								) : ci ? (
+									`Allow pushes to ${ci.repo}?`
+								) : (
+									a.what
+								)}
+								{what}
+							</>
+						)}
+					</p>
+					{gone && (
+						<div className="approval-actions">
+							<DismissButton onDismiss={onDismiss} />
+						</div>
 					)}
-				</p>
-				{gone && (
-					<div className="approval-actions">
-						<DismissButton onDismiss={onDismiss} />
+				</div>
+				{command !== undefined && <Detail kind={a.kind} what={a.what} detail={command} room={room} />}
+				{/* Approving a parked request means something else, so that stays in view. */}
+				{a.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
+				{more && !gone && (
+					<div className="approval-body approval-room" hidden={!open} ref={command === undefined ? (room.room as RefObject<HTMLDivElement>) : undefined} data-all={(command === undefined && room.all) || undefined}>
+						{body}
 					</div>
 				)}
+				{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 			</div>
-			{command !== undefined && <Detail kind={a.kind} what={a.what} detail={command} room={room} />}
-			{/* Approving a parked request means something else, so that stays in view. */}
-			{a.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
-			{more && !gone && (
-				<div className="approval-body approval-room" hidden={!open} ref={command === undefined ? (room.room as RefObject<HTMLDivElement>) : undefined} data-all={(command === undefined && room.all) || undefined}>
-					{body}
-				</div>
-			)}
-			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
 }
 
 /**
- * The quiet eyebrow header every waiting card has: the amber dot, optional asker face, "Approval · <name>" while
- * waiting (or "<name> stopped waiting" with a hollow ring once parked), and `place` ("1 of 2") when others wait.
+ * Slack-style header for every waiting approval message: square bot avatar (or agent face), bold sender name,
+ * waiting status dot + label, and `place` ("1 of 2") when others wait.
  */
 export function TurnHead({ approval, who, tile, place }: { approval: Approval; who?: string; tile?: Tile; place?: string }) {
 	const asker = useConv((c) => askerName(approval, c.summaries));
-	const name = who || asker;
+	const name = who || asker || "Main";
 	// Main's face, when it wears one and Main asked (agents/main.ts), as an agent's is beside its name.
 	const main = useMainTile();
 	const face = tile ?? (askedByMain(approval) ? main : undefined);
-	const words = approval.parkedAt ? `${name || "The agent"} stopped waiting` : `Approval · ${name}`;
+	const status = approval.parkedAt ? "stopped waiting" : "waiting for approval";
 	return (
 		<header className="turn-head">
+			{pictureTile(face) ? (
+				<Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />
+			) : (
+				<span className="turn-bot-avatar" aria-hidden="true">
+					{askedByMain(approval) ? "π" : name.slice(0, 1).toUpperCase()}
+				</span>
+			)}
+			<span className="turn-name">{name}</span>
 			<StatusDot tone={approval.parkedAt ? "stopped" : "turn"} />
-			{/* The asking agent's face (Main's too), when it wears one: looking up at you while it waits, at you once it stopped. */}
-			{pictureTile(face) && <Avatar agent={face} expression={approval.parkedAt ? "ready" : "turn"} className="agent-avatar turn-face" />}
-			<span className="turn-words">{words}</span>
+			<span className="turn-words">{status}</span>
 			{place && <span className="turn-place">{place}</span>}
 		</header>
 	);
@@ -416,30 +424,32 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 	const buttons = cloudWakeActions(approval, macOnline).map((choice) => <ChoiceButton key={choice.action} choice={choice} busy={busy} onClick={() => void decide(choice.action === "once")} />);
 	const room = useRoom(!gone);
 	return (
-		<article className={gone ? "approval approval-open approval-wake approval-gone" : "approval approval-open approval-wake"} ref={room.card}>
+		<article className={["approval approval-open approval-wake", approval.parkedAt && "approval-parked", gone && "approval-gone"].filter(Boolean).join(" ")} ref={room.card}>
 			{!gone && <TurnHead approval={approval} who={(approval as { conversationTitle?: string }).conversationTitle} place={place} />}
-			<div className="approval-row">
-				<p className="approval-what">
-					{!gone && <Icon path={CLOUD} size={18} className="icon approval-what-icon" />}
-					{gone ? GONE : view.title}
-				</p>
-				{gone && (
-					<div className="approval-actions">
-						<DismissButton onDismiss={onDismiss} />
+			<div className="approval-attachment">
+				<div className="approval-row">
+					<p className="approval-what">
+						{!gone && <Icon path={CLOUD} size={18} className="icon approval-what-icon" />}
+						{gone ? GONE : view.title}
+					</p>
+					{gone && (
+						<div className="approval-actions">
+							<DismissButton onDismiss={onDismiss} />
+						</div>
+					)}
+				</div>
+				{!gone && (
+					<div className="approval-body approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+						{view.lines.map((line, i) => (
+							<p key={i} className={i === 0 ? "approval-note" : "approval-note approval-muted"}>
+								{line}
+							</p>
+						))}
 					</div>
 				)}
+				{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
+				{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 			</div>
-			{!gone && (
-				<div className="approval-body approval-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
-					{view.lines.map((line, i) => (
-						<p key={i} className={i === 0 ? "approval-note" : "approval-note approval-muted"}>
-							{line}
-						</p>
-					))}
-				</div>
-			)}
-			{approval.parkedAt && !gone ? <p className="approval-note approval-muted">Approving picks the task up again.</p> : null}
-			{!gone && <CardFoot room={room}>{buttons}</CardFoot>}
 		</article>
 	);
 }
@@ -548,30 +558,32 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 		);
 	}
 	return (
-		<article className="approval agent-proposal" aria-label={ariaLabel} ref={room.card}>
-			{/* The same header as every card: Main's run waits on this, as on any card it asked for. */}
+		<article className={approval.parkedAt ? "approval agent-proposal approval-parked" : "approval agent-proposal"} aria-label={ariaLabel} ref={room.card}>
+			{/* The same Slack bot header as every card: Main's run waits on this, as on any card it asked for. */}
 			<TurnHead approval={approval} place={place} />
-			<div className="agent-proposal-head">
-				<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color, face: shown.face }} className="agent-avatar agent-proposal-tile" />
-				<span className="agent-proposal-words">
-					<span className="agent-proposal-kicker">{edit ? "New settings" : "New agent"}</span>
-					<span className="agent-proposal-name">{shown.name ?? ""}</span>
-				</span>
+			<div className="approval-attachment">
+				<div className="agent-proposal-head">
+					<Avatar agent={{ name: shown.name ?? "", avatar: shown.avatar, color: shown.color, face: shown.face }} className="agent-avatar agent-proposal-tile" />
+					<span className="agent-proposal-words">
+						<span className="agent-proposal-kicker">{edit ? "New settings" : "New agent"}</span>
+						<span className="agent-proposal-name">{shown.name ?? ""}</span>
+					</span>
+				</div>
+				<div className="approval-body approval-room agent-proposal-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
+					{grid}
+				</div>
+				{/* Choices stay pinned in approvalActions.ts; CSS places Approve first on the left like Slack. */}
+				<CardFoot room={room}>
+					{proposalActions(approval).map((choice) => (
+						<ChoiceButton
+							key={choice.action}
+							choice={choice}
+							busy={busy}
+							onClick={() => (choice.action === "edit" ? openNewAgent(approval) : void decide(choice.action === "approve" ? "approve" : "reject"))}
+						/>
+					))}
+				</CardFoot>
 			</div>
-			<div className="approval-body approval-room agent-proposal-room" ref={room.room as RefObject<HTMLDivElement>} data-all={room.all || undefined}>
-				{grid}
-			</div>
-			{/* The approval cards' one row (approvalActions.ts): Deny, Edit for a new agent, Approve at the right end. */}
-			<CardFoot room={room}>
-				{proposalActions(approval).map((choice) => (
-					<ChoiceButton
-						key={choice.action}
-						choice={choice}
-						busy={busy}
-						onClick={() => (choice.action === "edit" ? openNewAgent(approval) : void decide(choice.action === "approve" ? "approve" : "reject"))}
-					/>
-				))}
-			</CardFoot>
 		</article>
 	);
 }
