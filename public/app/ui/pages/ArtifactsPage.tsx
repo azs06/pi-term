@@ -7,11 +7,12 @@ import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
-import { EXTERNAL_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, TRASH_ICON } from "../common/icons.ts";
+import { EXTERNAL_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, TRASH_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
 import { artifactDeleteAsk, artifactMeta, extension, galleryCount, type GalleryItem, markdownExcerpt, PREVIEW_BYTES, type PreviewKind, previewKind, publicBadge, textExcerpt, wholeLines } from "./artifacts.ts";
+import { setArtifactPublic } from "./artifact-visibility.ts";
 import { askMain } from "./ask.ts";
 
 export type { GalleryItem };
@@ -116,7 +117,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 				className="icon-button artifact-more"
 				aria-label={`More for ${item.name}`}
 				aria-haspopup="menu"
-				title="Open, copy link, delete"
+				title="Open, copy link, make public or private, delete"
 				disabled={deleting}
 				onClick={(event) => openMenu(<ArtifactMenu item={item} setDeleting={setDeleting} />, event.currentTarget.getBoundingClientRect())}
 			>
@@ -288,8 +289,8 @@ function useLoaded(url: string | undefined): boolean {
 
 /**
  * An artifact's ⋯ menu, at its card's foot: it opens the public version (when there is one) or the private one in a new
- * tab, copies the public link when there is one (else the private one), and deletes it for good, once confirmed (an app
- * goes with every version and its public link; a file with its public link).
+ * tab, copies the public link when there is one (else the private one), makes it public or private again, and deletes it
+ * for good, once confirmed (an app goes with every version and its public link; a file with its public link).
  */
 function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (on: boolean) => void }) {
 	async function remove() {
@@ -337,6 +338,14 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 					} catch {
 						toast("error", "Could not copy the link.");
 					}
+				}}
+			/>
+			<MenuRow
+				icon={item.publicUrl ? LOCK_ICON : GLOBE_ICON}
+				label={item.publicUrl ? "Make private" : "Make public"}
+				onClick={() => {
+					closeMenu();
+					void setArtifactPublic(item, !item.publicUrl);
 				}}
 			/>
 			<MenuRow

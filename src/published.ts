@@ -6,10 +6,12 @@ import { WORKERS_BUILDS_APP } from "./deploy/status.ts";
  * Build's preview URL). Apps and files are recorded by name as their tools run; GET /published answers from what is
  * live now (R2), so one deleted elsewhere (the Artifacts page, another chat, the agent) drops out. A branch preview is
  * read from the session's branch's check runs on GitHub: Cloudflare's, so the user can open it but not take it down
- * from here (Cloudflare keeps a branch's alias until its own limit drops it; its dashboard manages it).
+ * from here (Cloudflare keeps a branch's alias until its own limit drops it; its dashboard manages it). The strip shows
+ * an artifact for 24 hours after its publish (the app decides, by `at`) unless the user hid it (`dismissedAt`, PATCH
+ * /published); published again, it shows again.
  */
 
-export type PublishedRecord = { readonly kind: "app" | "file"; readonly key: string; readonly at: number };
+export type PublishedRecord = { readonly kind: "app" | "file"; readonly key: string; readonly at: number; readonly dismissedAt?: number };
 
 /** The most records a chat keeps (newest first). */
 export const MAX_PUBLISHED = 50;
@@ -23,10 +25,37 @@ export function publishedRecords(kv: SyncKvStorage, conversationId: number): Pub
 	return kv.get<PublishedRecord[]>(recordKey(conversationId)) ?? [];
 }
 
-/** Keep that a chat published an app (by name) or a file (by id): newest first, once each. */
+/** Keep that a chat published an app (by name) or a file (by id): newest first, once each (republishing clears dismissal). */
 export function recordPublished(kv: SyncKvStorage, conversationId: number, kind: PublishedRecord["kind"], key: string, now = Date.now()): void {
 	const rest = publishedRecords(kv, conversationId).filter((record) => !(record.kind === kind && record.key === key));
 	kv.put(recordKey(conversationId), [{ kind, key, at: now }, ...rest].slice(0, MAX_PUBLISHED));
+}
+
+/**
+ * Mark a chat's published record hidden from its composer strip (`dismissed = true`), or bring it back (`dismissed = false`),
+ * without touching the hosted artifact in R2. When `expectedAt` is given, only that exact publish timestamp is changed so a
+ * stale hide can't dismiss a newer republish; bringing back preserves the original `at` so `sameIncarnation` stays intact.
+ */
+export function setPublishedDismissed(
+	kv: SyncKvStorage,
+	conversationId: number,
+	kind: PublishedRecord["kind"],
+	key: string,
+	dismissed: boolean,
+	expectedAt?: number,
+	now = Date.now(),
+): boolean {
+	const records = publishedRecords(kv, conversationId);
+	let changed = false;
+	const next = records.map((record) => {
+		if (record.kind !== kind || record.key !== key) return record;
+		if (expectedAt !== undefined && record.at !== expectedAt) return record;
+		changed = true;
+		if (dismissed) return { kind: record.kind, key: record.key, at: record.at, dismissedAt: now };
+		return { kind: record.kind, key: record.key, at: record.at };
+	});
+	if (changed) kv.put(recordKey(conversationId), next);
+	return changed;
 }
 
 /** Drop records found gone (deleted elsewhere, or a name now another app's), so later refreshes don't read them again. */

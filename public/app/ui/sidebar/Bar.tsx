@@ -15,7 +15,7 @@ import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PENCIL_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { Icon } from "../common/Icon.tsx";
-import { BACK_ICON, FOLDER_ICON, LINK_ICON, PLUS_ICON } from "../common/icons.ts";
+import { ARTIFACTS_ICON, BACK_ICON, FOLDER_ICON, LINK_ICON, PLUS_ICON } from "../common/icons.ts";
 import { drawerEls, PANEL_ICON, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
@@ -23,6 +23,8 @@ import { useShownSession } from "../projects/Bar.tsx";
 import { openChanges } from "../../store/changes.ts";
 import { newChat } from "../../store/chat.ts";
 import { CHANGES_ICON } from "../changes/ChangesChip.tsx";
+import { PublishedList, publishedQuery } from "../changes/PublishedChip.tsx";
+import { hasPreview } from "../changes/published.ts";
 import { refreshSessionLists } from "../../store/queries.ts";
 
 /*
@@ -201,6 +203,7 @@ export function useBareHeader(): boolean {
 /**
  * #chat-more: the bare header's ⋯, with what the main chat's bar shows elsewhere. A coding session: Changes, Open PR,
  * Open project, Rename (in the bar). A thread: its sidebar row's menu (Pin, Mark as unread, Delete; renaming stays in the row).
+ * Either, once it put something online: Artifacts from this chat, also those past their 24 hours on the strip or hidden.
  */
 export function ChatMore() {
 	const bare = useBareHeader();
@@ -208,6 +211,10 @@ export function ChatMore() {
 	const chat = useConv((c) => (bare ? c.conversations?.find((each) => each.id === c.focusId) : undefined));
 	// A coding session renames by its conversation, so Rename is there also when its project isn't listed (removed since).
 	const sessionId = useConv((c) => (bare && c.focus.kind === "session" ? c.focusId : undefined));
+	const focusId = useConv((c) => c.focusId);
+	const temp = useConv((c) => c.focus.kind === "temp");
+	const { data: published } = useQuery({ ...publishedQuery(focusId), enabled: bare && !temp });
+	const artifacts = bare && !temp && ((published?.items?.length ?? 0) > 0 || hasPreview(published)) ? focusId : undefined;
 	if (!bare || (!chat && !session && sessionId === undefined)) return null;
 	return (
 		<button
@@ -217,14 +224,14 @@ export function ChatMore() {
 			aria-label="Chat menu"
 			aria-haspopup="menu"
 			title={session ? "Changes, pull request, project, rename" : sessionId !== undefined ? "Rename" : "Pin, mark as unread, delete"}
-			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect(), sessionId)}
+			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect(), sessionId, artifacts)}
 		>
 			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
 }
 
-function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShownSession>, at: Rect, sessionId?: number): void {
+function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShownSession>, at: Rect, sessionId?: number, artifacts?: number): void {
 	const renameId = session?.session.conversationId ?? sessionId;
 	const unread = chat !== undefined && lastReply(chat.id) !== undefined && !(chatSummary(chat.id, summaryInputs(app.getState()), chat).unread > 0);
 	const pr = session?.session.pr;
@@ -238,11 +245,13 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 			{/* Its label alone: counts beside it would widen the menu past the screen's edge on a phone. */}
 			{session && <MenuRow icon={CHANGES_ICON} label="Changes" onClick={act(() => openChanges(session.session.conversationId))} />}
 			{prUrl && <MenuRow icon={LINK_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
+			{/* In this menu's place: the list replaces it (one menu at a time). */}
+			{artifacts !== undefined && <MenuRow icon={ARTIFACTS_ICON} label="Artifacts from this chat" onClick={() => openMenu(<PublishedList conversationId={artifacts} mode="all" />, at)} />}
 			{session && <MenuRow icon={FOLDER_ICON} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
 			{renameId !== undefined && <MenuRow icon={PENCIL_ICON} label="Rename" onClick={act(() => startRename(renameId))} />}
 			{chat && (
 				<>
-					{session && <MenuSeparator />}
+					{(session || artifacts !== undefined) && <MenuSeparator />}
 					<MenuRow icon={PIN_ICON} label={chat.pinned ? "Unpin" : "Pin"} onClick={act(() => void patchChat(chat.id, { pinned: !chat.pinned }, chat.pinned ? "Unpinned." : "Pinned."))} />
 					{unread && <MenuRow icon={BELL_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread({ id: chat.id }))} />}
 					<MenuSeparator />
