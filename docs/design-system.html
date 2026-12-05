@@ -1,0 +1,167 @@
+<!doctype html>
+<!-- PiTerm design system specimen: the scales, roles, type and one page's hierarchy, in light and dark, drawn from
+     public/app/tokens.css. Open this file in a browser from the repository. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>PiTerm design system</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
+<link rel="stylesheet" href="../public/app/tokens.css" />
+<style>
+	.ds { font: var(--type-body); display: grid; gap: 28px; }
+	.ds h2.ds-h { font: 600 13px/18px var(--font-sans); margin: 0 0 10px; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.7; }
+	.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	.theme { padding: 16px; border-radius: 12px; background: var(--color-bg); color: var(--color-text); border: 1px solid var(--color-border-subtle); }
+	.theme.light { color-scheme: light; }
+	.theme.dark { color-scheme: dark; }
+	.theme > .t-name { font: var(--type-caption); color: var(--color-text-muted); margin-bottom: 10px; }
+	/* Scales */
+	.scale { display: grid; grid-template-columns: 44px repeat(12, 1fr); gap: 2px; align-items: center; margin-bottom: 3px; }
+	.scale b { font: 500 11px/14px var(--font-sans); color: var(--color-text-muted); }
+	.scale i { display: block; height: 20px; border-radius: 3px; }
+	.steps { display: grid; grid-template-columns: 44px repeat(12, 1fr); gap: 2px; font: 400 10px/12px var(--font-mono); color: var(--color-text-faint); text-align: center; margin-bottom: 4px; }
+	.jobs { display: grid; grid-template-columns: 44px 2fr 3fr 3fr 2fr 2fr; gap: 2px; font: 400 10px/12px var(--font-sans); color: var(--color-text-muted); text-align: center; margin-top: 6px; }
+	.jobs span { border-top: 1px solid var(--color-border); padding-top: 3px; }
+	/* Roles */
+	.grounds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+	.ground { height: 52px; border-radius: 8px; border: 1px solid var(--color-border-subtle); padding: 6px; font: var(--type-caption); color: var(--color-text-muted); }
+	.words p { margin: 0; }
+	.lines { display: grid; gap: 6px; margin: 12px 0; }
+	.lines div { border-top: 1px solid; font: var(--type-caption); color: var(--color-text-muted); padding-top: 3px; }
+	.meaning { display: flex; flex-wrap: wrap; gap: 6px; }
+	.btn { font: var(--type-button); height: 32px; padding: 0 12px; border-radius: var(--radius-md); border: 1px solid transparent; display: inline-flex; align-items: center; gap: 6px; }
+	.badge { font: 500 12px/16px var(--font-sans); padding: 2px 8px; border-radius: var(--radius-full); border: 1px solid; display: inline-flex; align-items: center; gap: 5px; }
+	.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+	/* Type */
+	.type { display: grid; gap: 2px; }
+	.type-row { display: grid; grid-template-columns: 92px 1fr 150px; gap: 12px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--color-border-subtle); }
+	.type-row > :first-child { font: var(--type-code-sm); color: var(--color-text-muted); }
+	.type-row > :last-child { font: var(--type-code-sm); color: var(--color-text-faint); text-align: right; }
+	/* Page */
+	.page { background: var(--color-canvas); border-radius: 12px; overflow: hidden; border: 1px solid var(--color-border-subtle); color: var(--color-text); }
+	.page .bar { display: flex; align-items: baseline; gap: 8px; padding: 14px 16px 12px; background: var(--color-bg); border-bottom: 1px solid var(--color-border-subtle); }
+	.page .bar h1 { font: var(--type-title-1); letter-spacing: var(--tracking-title); margin: 0; }
+	.page .bar span { font: var(--type-small); color: var(--color-text-muted); }
+	.page .body { padding: 16px; }
+	.page h2 { font: var(--type-title-2); margin: 0 0 2px; }
+	.page .desc { font: var(--type-small); color: var(--color-text-muted); margin: 0 0 12px; }
+	.card { background: var(--color-surface); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
+	.row { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--color-border-subtle); }
+	.row:first-child { border-top: 0; }
+	.row .main { flex: 1; min-width: 0; }
+	.row .name { font: var(--type-label); }
+	.row .sub { font: var(--type-small); color: var(--color-text-muted); }
+	.row .meta { font: var(--type-caption); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+	.row code { font: var(--type-code-sm); color: var(--color-text-muted); }
+	.sec + .sec { margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="ds" id="ds">
+	<section>
+		<h2 class="ds-h">1 · Scales (12 steps, Radix model, pinned to PiTerm's colours)</h2>
+		<div class="pair" id="scales"></div>
+	</section>
+	<section>
+		<h2 class="ds-h">2 · Colour roles</h2>
+		<div class="pair" id="roles"></div>
+	</section>
+	<section>
+		<h2 class="ds-h">3 · Type scale (Geist + Martian Mono, 7 sizes)</h2>
+		<div class="theme light">
+			<div class="type" id="type"></div>
+		</div>
+	</section>
+	<section>
+		<h2 class="ds-h">4 · Hierarchy on a page: title-1 → title-2 → label → small → caption</h2>
+		<div class="pair" id="pages"></div>
+	</section>
+</div>
+<script>
+	const families = ["gray", "sand", "blue", "green", "red", "amber", "violet"];
+	const panel = (theme, html) => `<div class="theme ${theme}"><div class="t-name">${theme}</div>${html}</div>`;
+
+	const steps = `<div class="steps"><span></span>${Array.from({ length: 12 }, (_, i) => `<span>${i + 1}</span>`).join("")}</div>`;
+	const rows = families.map((f) => `<div class="scale"><b>${f}</b>${Array.from({ length: 12 }, (_, i) => `<i style="background:var(--${f}-${i + 1})"></i>`).join("")}</div>`).join("");
+	const jobs = `<div class="jobs"><span></span><span>grounds</span><span>fills</span><span>borders</span><span>solid</span><span>text</span></div>`;
+	document.getElementById("scales").innerHTML = ["light", "dark"].map((t) => panel(t, steps + rows + jobs)).join("");
+
+	const roles = `
+		<div class="grounds">
+			<div class="ground" style="background:var(--color-bg)">bg</div>
+			<div class="ground" style="background:var(--color-canvas)">canvas</div>
+			<div class="ground" style="background:var(--color-raised);box-shadow:var(--shadow-3)">raised</div>
+			<div class="ground" style="background:var(--color-fill)">fill</div>
+		</div>
+		<div class="words">
+			<p style="font:var(--type-label);color:var(--color-text)">text — the content</p>
+			<p style="font:var(--type-small);color:var(--color-text-muted)">text-muted — what explains it</p>
+			<p style="font:var(--type-small);color:var(--color-text-faint)">text-faint — disabled, decorative</p>
+		</div>
+		<div class="lines">
+			<div style="border-color:var(--color-border-subtle)">border-subtle · dividers, cards</div>
+			<div style="border-color:var(--color-border)">border · pills, tracks</div>
+			<div style="border-color:var(--color-border-strong)">border-strong · inputs (3:1)</div>
+		</div>
+		<div class="meaning">
+			<span class="btn" style="background:var(--color-primary);color:var(--color-on-primary)">Primary</span>
+			<span class="btn" style="background:var(--color-accent-solid);color:var(--color-on-accent)">Send</span>
+			<span class="btn" style="background:var(--color-danger-solid);color:var(--color-on-danger)">Delete</span>
+			<span class="btn" style="border-color:var(--color-border-strong);color:var(--color-text)">Cancel</span>
+		</div>
+		<div class="meaning" style="margin-top:8px">
+			<span class="badge" style="background:var(--color-success-bg);border-color:var(--color-success-border);color:var(--color-success)"><i class="dot" style="background:var(--color-success-mark)"></i>Working</span>
+			<span class="badge" style="background:var(--color-warning-bg);border-color:var(--color-warning-border);color:var(--color-text)"><i class="dot" style="background:var(--color-warning-solid)"></i>Your turn</span>
+			<span class="badge" style="background:var(--color-danger-bg);border-color:var(--color-danger-border);color:var(--color-danger)">Failed</span>
+			<span class="badge" style="background:var(--color-merged-bg);border-color:var(--color-merged-border);color:var(--color-merged)">Merged</span>
+			<span class="badge" style="background:var(--color-accent-bg);border-color:var(--color-accent-border);color:var(--color-accent)">Link</span>
+		</div>`;
+	document.getElementById("roles").innerHTML = ["light", "dark"].map((t) => panel(t, roles)).join("");
+
+	const type = [
+		["display", "Good evening", "600 28/36 −0.02em"],
+		["title-1", "Settings", "600 20/28 −0.01em"],
+		["title-2", "Connectors", "600 16/24"],
+		["title-3", "Pull requests", "600 14/20"],
+		["label", "GitHub · azs06/pi-term", "500 14/20"],
+		["label-sm", "Sidebar row, menu item", "500 13/18"],
+		["body", "A paragraph that explains a setting across a few lines.", "400 14/22"],
+		["reading", "The chat's messages read at sixteen pixels.", "400 16/26"],
+		["small", "Connected 3 days ago · 2 repos", "400 13/18"],
+		["caption", "12:42 · 1,204 tokens", "400 12/16"],
+		["overline", "FOLDERS", "600 11/16 +0.06em"],
+		["code", "src/agent/tools.ts", "mono 13/20"],
+		["code-sm", "claude-opus-4 · 3f2a9c1", "mono 12/16"],
+	];
+	document.getElementById("type").innerHTML = type
+		.map(([role, sample, spec]) => {
+			const extra = role === "display" ? "letter-spacing:var(--tracking-display)" : role === "title-1" ? "letter-spacing:var(--tracking-title)" : role === "overline" ? "letter-spacing:var(--tracking-overline)" : "";
+			return `<div class="type-row"><span>${role}</span><span style="font:var(--type-${role});${extra}">${sample}</span><span>${spec}</span></div>`;
+		})
+		.join("");
+
+	const page = `
+		<div class="page">
+			<div class="bar"><h1>Settings</h1><span>this device</span></div>
+			<div class="body">
+				<div class="sec">
+					<h2>Connectors</h2>
+					<p class="desc">Services the agent can read and act on.</p>
+					<div class="card">
+						<div class="row"><div class="main"><div class="name">GitHub</div><div class="sub">2 repos · <code>azs06/pi-term</code></div></div><span class="badge" style="background:var(--color-success-bg);border-color:var(--color-success-border);color:var(--color-success)">On</span></div>
+						<div class="row"><div class="main"><div class="name">Gmail</div><div class="sub">Needs setting up</div></div><span class="meta">—</span></div>
+					</div>
+				</div>
+				<div class="sec">
+					<h2>Devices</h2>
+					<div class="card">
+						<div class="row"><div class="main"><div class="name">MacBook Pro</div><div class="sub">This device</div></div><span class="meta">2m ago</span></div>
+					</div>
+				</div>
+			</div>
+		</div>`;
+	document.getElementById("pages").innerHTML = ["light", "dark"].map((t) => `<div class="theme ${t}" style="padding:0;border:0;background:none">${page}</div>`).join("");
+</script>
+</body>
+</html>

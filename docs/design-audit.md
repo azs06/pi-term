@@ -1,5 +1,7 @@
 # Design audit: colour, type and hierarchy
 
+The resulting design system is [design-system.md](design-system.md).
+
 A snapshot of what the web app (`public/`) uses today, taken on branch `pi/design-tokens-audit` from `main` at
 `6790ee7`. All styling lives in one file, [public/app/style.css](../public/app/style.css) (17,835 lines). The counts
 come from [scripts/design-audit.ts](../scripts/design-audit.ts); run `node scripts/design-audit.ts` (or `--json`) to
