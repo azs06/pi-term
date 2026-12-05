@@ -5,19 +5,29 @@
  * 9–10 solid fills, 11–12 text). A scale starts from a Radix reference scale's lightness/chroma curve in OKLCH, takes
  * PiTerm's hue, and is bent through "pins": the colours PiTerm already uses (ink #101214, brand #2456d6, …), so the
  * system keeps the app's look. Between pins the offset is interpolated; at an unpinned end it fades to the reference.
+ * Step 10 (a solid's hover) is derived from step 9 by a fixed lightness step unless pinned, so a hover always shows.
  *
- *   node scripts/design-tokens.ts          write public/app/tokens.css and print the contrast report
- *   node scripts/design-tokens.ts --check  fail if tokens.css is stale or a required contrast fails
+ * The colour roles (tier 2) are data (ROLES below), written for three surfaces: the page (:root), the sidebar
+ * (.surface-nav) and the graphite blocks (.surface-graphite). Each surface re-declares every role, so a component
+ * inside reads the same names and gets that surface's colours. The contrast checks are generated from the same
+ * roles, for every surface in both themes, so a pair the app draws is a pair the build checks.
+ *
+ *   node scripts/design-tokens.ts            write public/app/tokens.css; print the scales and any failed check
+ *   node scripts/design-tokens.ts --verbose  print every check
+ *   node scripts/design-tokens.ts --check    fail if tokens.css is stale or a check fails (test/node runs this)
  *
  * Reference curves: Radix Colors 3.0.0 (MIT License, Copyright (c) 2021 Radix), https://www.radix-ui.com/colors.
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 type Hex = string;
 type Scale = Hex[]; // 12 steps, index 0 = step 1
 type Pins = Partial<Record<number, Hex>>;
+type Theme = "light" | "dark";
 
-// ---------------------------------------------------------------- colour maths (sRGB <-> OKLCH)
+// ---------------------------------------------------------------- colour maths (sRGB <-> OKLCH, WCAG 2)
 
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const toGamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
@@ -62,13 +72,18 @@ function oklchToHex([L, C, H]: number[]): Hex {
 const oklch = (hex: Hex) => rgbToOklch(hexToRgb(hex));
 
 /** WCAG 2 contrast ratio. */
-function contrast(a: Hex, b: Hex): number {
+export function contrast(a: Hex, b: Hex): number {
 	const lum = (hex: Hex) => {
 		const [r, g, b2] = hexToRgb(hex).map(toLinear);
 		return 0.2126 * r + 0.7152 * g + 0.0722 * b2;
 	};
 	const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
 	return (x + 0.05) / (y + 0.05);
+}
+/** color-mix(in srgb, a p%, b): CSS mixes sRGB's gamma-encoded components. */
+function mixHex(a: Hex, p: number, b: Hex): Hex {
+	const [x, y] = [hexToRgb(a), hexToRgb(b)];
+	return rgbToHex(x.map((v, i) => v * p + y[i] * (1 - p)));
 }
 
 // ---------------------------------------------------------------- the reference curves (Radix Colors 3.0.0)
@@ -107,209 +122,339 @@ const RADIX: Record<string, { light: Scale; dark: Scale }> = {
 // ---------------------------------------------------------------- PiTerm's families: reference + pins
 
 /**
- * The pins are the colours PiTerm has shipped (style.css before the design system), at the step whose job they do.
- * Gray: the page canvas, a control fill, ink, muted text and the 3:1 control edge. Blue: brand. Green: live. Red:
- * danger. Amber: your turn. Violet: a merged PR. Sand: the warm sidebar.
+ * The pins are the colours PiTerm has shipped (style.css before the design system), at the step whose job they do:
+ *   gray light  2 page canvas · 3 pill/fill · 4 fill hover · 6 card edge and rule · 7 pill edge · 8 pill edge hover
+ *               9 the 3:1 control edge · 11 muted text · 12 ink
+ *   gray dark   1 canvas · 2 page · 3 fill · 4 fill hover · 6 approval edge · 7 pill edge · 8 picked fill / dialog edge
+ *               9 control edge · 11 muted · 12 ink
+ *   sand        the light sidebar: 2 its ground · 5 a picked row · 9 its control edge · 12 its ink
+ *   hues        9 the solid each meaning has used; 11 its text where the app had one.
+ * Moved to pass contrast: light green-11 (#12813f, 4.37:1 on its tint), sand-11 (#706d67, 4.21:1 on a picked row),
+ * light amber-11 (#b45309, 4.37:1 on its tint), light red-11 (under 4.5:1 on its hover tint), sand-9 (#9b978e, 2.77:1:
+ * under the 3:1 a control's edge needs); dark blue and red 9 and 10 (#2456d6 and #c4281c were under 3:1 against a
+ * dialog, and white on a lighter hover under 4.5:1: the two sit in that window).
  */
 const FAMILIES: { name: string; ref: keyof typeof RADIX; light: Pins; dark: Pins }[] = [
 	{
 		name: "gray",
 		ref: "slate",
-		light: { 2: "#f5f6f8", 4: "#e9ebee", 6: "#d5dae2", 9: "#868d96", 11: "#5c626b", 12: "#101214" },
-		dark: { 1: "#0d0e10", 2: "#121315", 3: "#1c1e21", 4: "#26292d", 9: "#6f7680", 10: "#7f8691", 11: "#a0a6af", 12: "#f1f2f3" },
+		light: { 2: "#f5f6f8", 3: "#f1f3f6", 4: "#e9ebee", 6: "#e2e5ea", 7: "#d5dae2", 8: "#b6bec9", 9: "#868d96", 11: "#5c626b", 12: "#101214" },
+		dark: { 1: "#0d0e10", 2: "#121315", 3: "#1c1e21", 4: "#26292d", 6: "#2d3138", 7: "#363b44", 8: "#5d626a", 9: "#6f7680", 11: "#a0a6af", 12: "#f1f2f3" },
 	},
-	{
-		name: "sand",
-		ref: "sand",
-		light: { 2: "#faf9f7", 5: "#ebe8e0", 9: "#9b978e", 11: "#67645e", 12: "#1e1d1b" },
-		dark: { 12: "#eeeeec" },
-	},
-	{ name: "blue", ref: "indigo", light: { 9: "#2456d6" }, dark: { 9: "#2456d6", 11: "#7fa8ff" } },
-	{ name: "green", ref: "grass", light: { 9: "#17a34a", 11: "#0e7a3a" }, dark: { 9: "#17a34a", 11: "#3ddc84" } },
-	{ name: "red", ref: "red", light: { 9: "#c4281c", 10: "#a82216" }, dark: { 9: "#c4281c", 11: "#ff6b5e" } },
-	{ name: "amber", ref: "amber", light: { 9: "#f5a524", 11: "#b45309" }, dark: { 9: "#f5a524" } },
+	{ name: "sand", ref: "sand", light: { 2: "#faf9f7", 5: "#ebe8e0", 9: "#8b877e", 11: "#625f59", 12: "#1e1d1b" }, dark: {} },
+	{ name: "blue", ref: "indigo", light: { 9: "#2456d6" }, dark: { 9: "#3562d4", 10: "#456fde", 11: "#7fa8ff" } },
+	{ name: "green", ref: "grass", light: { 9: "#17a34a", 11: "#0b6e33" }, dark: { 9: "#17a34a", 11: "#3ddc84" } },
+	{ name: "red", ref: "red", light: { 9: "#c4281c", 11: "#b21f06" }, dark: { 9: "#c23528", 10: "#d73e30", 11: "#ff6b5e" } },
+	{ name: "amber", ref: "amber", light: { 9: "#f5a524", 11: "#9a4a07" }, dark: { 9: "#f5a524" } },
 	{ name: "violet", ref: "violet", light: { 9: "#6e48c4", 11: "#5b37b7" }, dark: { 9: "#6e48c4", 11: "#c4a2f5" } },
 ];
+/** How far step 10 sits from step 9 in OKLCH lightness: darker in light, lighter in dark. */
+const HOVER_STEP = { light: -0.06, dark: 0.04 };
 
 const hueDiff = (a: number, b: number) => ((a - b + 540) % 360) - 180;
 
-/** One scale: the reference curve bent through the pins. */
-function build(ref: Scale, pins: Pins): Scale {
+/** One scale: the reference curve bent through the pins, then step 10 derived from step 9. */
+function build(ref: Scale, pins: Pins, theme: Theme): Scale {
 	const refL = ref.map(oklch);
 	const pinned = Object.entries(pins).map(([k, v]) => ({ i: Number(k) - 1, c: oklch(v!) }));
+	if (!pinned.length) return [...ref];
 	// A global hue turn and chroma ratio, from the pin nearest the solid step 9.
 	const main = [...pinned].sort((a, b) => Math.abs(a.i - 8) - Math.abs(b.i - 8))[0];
 	const chromatic = refL[main.i][1] > 0.03;
 	const turn = chromatic ? hueDiff(main.c[2], refL[main.i][2]) : 0;
 	const ratio = chromatic ? main.c[1] / refL[main.i][1] : 1;
 	const base = refL.map(([L, C, H]) => [L, C * ratio, (H + turn + 360) % 360]);
-	// Residual offsets at each pin; zero at an unpinned end; linear between.
-	const anchors = pinned.map(({ i, c }) => ({
-		i,
-		dL: c[0] - base[i][0],
-		dC: c[1] - base[i][1],
-		dH: chromatic ? hueDiff(c[2], base[i][2]) : 0,
-	}));
+	// Residual offsets at each pin; zero at an unpinned end; linear between. Hue too, so a grey's unpinned steps sit
+	// on its pins' hue rather than the reference's.
+	const anchors = pinned.map(({ i, c }) => ({ i, dL: c[0] - base[i][0], dC: c[1] - base[i][1], dH: hueDiff(c[2], base[i][2]) }));
 	if (!anchors.some((a) => a.i === 0)) anchors.push({ i: 0, dL: 0, dC: 0, dH: 0 });
 	if (!anchors.some((a) => a.i === 11)) anchors.push({ i: 11, dL: 0, dC: 0, dH: 0 });
 	anchors.sort((a, b) => a.i - b.i);
-	return base.map(([L, C, H], i) => {
+	const out = base.map(([L, C, H], i) => {
+		const exact = pins[i + 1];
+		if (exact) return exact.toLowerCase();
 		const hi = anchors.findIndex((a) => a.i >= i);
 		const b = anchors[hi];
 		const a = anchors[Math.max(0, hi - 1)];
 		const t = b.i === a.i ? 0 : (i - a.i) / (b.i - a.i);
 		const mix = (k: "dL" | "dC" | "dH") => a[k] + (b[k] - a[k]) * t;
-		const exact = pins[i + 1];
-		if (exact) return exact.toLowerCase();
-		const C2 = Math.max(0, C + mix("dC"));
-		// For a near-grey, keep the reference hue (the sign of a tiny chroma's hue is noise).
-		const H2 = chromatic || C2 > 0.02 ? H + mix("dH") : H;
-		return oklchToHex([L + mix("dL"), C2, H2]);
+		return oklchToHex([L + mix("dL"), Math.max(0, C + mix("dC")), H + mix("dH")]);
 	});
+	if (!pins[10]) {
+		const [L, C, H] = oklch(out[8]);
+		out[9] = oklchToHex([L + HOVER_STEP[theme], C, H]);
+	}
+	return out;
 }
 
-const scales = FAMILIES.map((f) => ({
-	name: f.name,
-	light: build(RADIX[f.ref].light, f.light),
-	dark: build(RADIX[f.ref].dark, f.dark),
-}));
+const scales = FAMILIES.map((f) => ({ name: f.name, light: build(RADIX[f.ref].light, f.light, "light"), dark: build(RADIX[f.ref].dark, f.dark, "dark") }));
 const S = Object.fromEntries(scales.map((s) => [s.name, s]));
+const FAMILY_RE = new RegExp(`^(${FAMILIES.map((f) => f.name).join("|")})-([ld])?(\\d+)$`);
 
-// ---------------------------------------------------------------- contrast checks (WCAG 2)
+// ---------------------------------------------------------------- colour roles (tier 2), as data
+
+/**
+ * A value: a scale step ("gray-12" follows the theme; "gray-d6" is fixed), a literal ("#ffffff", "transparent",
+ * "rgb(…)"), or a mix: { mix: value, pct, with: value } (color-mix in srgb; with "transparent" it is a tint).
+ */
+type Value = string | { mix: string; pct: number; with: string };
+type Role = { name: string; light: Value; dark: Value; nav?: { light?: Value; dark?: Value }; graphite?: { light?: Value; dark?: Value } };
+
+const tint = (step: string, pct: number): Value => ({ mix: step, pct, with: "transparent" });
+const role = (name: string, light: Value, dark: Value = light, rest: Partial<Role> = {}): Role => ({ name, light, dark, ...rest });
+
+const MEANINGS: { role: string; hue: string; words: boolean; on: [Value, Value] }[] = [
+	{ role: "accent", hue: "blue", words: true, on: ["#ffffff", "#ffffff"] },
+	{ role: "success", hue: "green", words: false, on: ["#ffffff", "#ffffff"] },
+	{ role: "danger", hue: "red", words: true, on: ["#ffffff", "#ffffff"] },
+	{ role: "warning", hue: "amber", words: true, on: ["amber-l12", "amber-d1"] },
+	{ role: "merged", hue: "violet", words: true, on: ["#ffffff", "#ffffff"] },
+];
+
+const GRAPHITE_BG: { light: Value; dark: Value } = { light: "#17181a", dark: "gray-d5" };
+const graphiteGround = { graphite: GRAPHITE_BG };
+/** On graphite, muted words, links and failures sit a little nearer white than on the dark page: graphite is lighter. */
+const GRAPHITE_MUTED: Value = { mix: "gray-d11", pct: 0.7, with: "gray-d12" };
+const GRAPHITE_HUE: Record<string, Value> = {
+	accent: { mix: "blue-d11", pct: 0.75, with: "blue-d12" },
+	danger: { mix: "red-d11", pct: 0.65, with: "red-d12" },
+};
+
+const ROLES: Role[] = [
+	// Grounds: the chat's page, the pages' canvas, a card, what floats; a component's fill and its states; the face
+	// of a control that sits raised on a fill (a segmented control's thumb, a switch's knob).
+	role("bg", "#ffffff", "gray-2", { nav: { light: "sand-2", dark: "gray-d1" }, ...graphiteGround }),
+	role("canvas", "gray-2", "gray-1", { nav: { light: "sand-2", dark: "gray-d1" }, ...graphiteGround }),
+	role("surface", "#ffffff", "gray-2", { nav: { light: "sand-2", dark: "gray-d1" }, ...graphiteGround }),
+	role("raised", "#ffffff", "gray-3", { nav: { light: "#ffffff", dark: "gray-d3" }, graphite: { light: "#202226", dark: "gray-d7" } }),
+	role("fill", "gray-3", "gray-3", { graphite: { light: tint("gray-d12", 0.08), dark: tint("gray-d12", 0.06) } }),
+	role("fill-hover", "gray-4", "gray-4", { graphite: { light: tint("gray-d12", 0.12), dark: tint("gray-d12", 0.09) } }),
+	role("fill-active", "gray-5", "gray-5", { graphite: { light: tint("gray-d12", 0.16), dark: tint("gray-d12", 0.12) } }),
+	role("control", "#ffffff", "gray-6", { nav: { light: "#ffffff", dark: "gray-d6" }, graphite: { light: "gray-d6", dark: "gray-d8" } }),
+	// Words.
+	role("text", "gray-12"),
+	role("text-muted", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
+	role("text-faint", "gray-9"),
+	// Lines: a divider or card's edge; a pill's; a pill's when hovered; a control's 3:1 edge and its hover; a dialog's.
+	role("border-subtle", "gray-6", "gray-6", { graphite: { light: tint("gray-d12", 0.12), dark: tint("gray-d12", 0.12) } }),
+	role("border", "gray-7", "gray-7", { graphite: { light: tint("gray-d12", 0.18), dark: tint("gray-d12", 0.18) } }),
+	role("border-hover", "gray-8", "gray-8", { graphite: { light: tint("gray-d12", 0.28), dark: tint("gray-d12", 0.28) } }),
+	role("border-strong", "gray-9", "gray-9", { graphite: { light: "gray-d9", dark: "gray-d11" } }),
+	role("border-strong-hover", "gray-10", "gray-10", { graphite: { light: "gray-d10", dark: "gray-d12" } }),
+	role("border-overlay", "gray-6", "gray-8"),
+	// Ink actions: the primary button and its hover; focus; what is picked (a segment, chip, menu row, the open file).
+	role("primary", "gray-12"),
+	role("primary-hover", { mix: "gray-12", pct: 0.86, with: "#ffffff" }, { mix: "gray-12", pct: 0.86, with: "gray-2" }, {
+		nav: { light: { mix: "sand-12", pct: 0.86, with: "sand-2" } },
+		graphite: { light: { mix: "gray-d12", pct: 0.86, with: "#17181a" }, dark: { mix: "gray-d12", pct: 0.86, with: "gray-d5" } },
+	}),
+	role("on-primary", "#ffffff", "gray-1", { nav: { light: "sand-2" }, graphite: { light: "#17181a", dark: "gray-d1" } }),
+	role("focus", "gray-12"),
+	role("selected", "gray-12", "gray-8", { graphite: { light: "gray-d8", dark: "gray-d9" } }),
+	role("on-selected", "#ffffff", "#ffffff", { nav: { light: "sand-2" } }),
+	role("selected-edge", "gray-12", "gray-12"),
+	// A mark's edge: an ink ring that lets a light mark (amber, bright green) reach 3:1 on a light ground.
+	role("mark-edge", "gray-12", "transparent"),
+	// Forms.
+	role("input", "#ffffff", "gray-2", { nav: { light: "#ffffff" }, graphite: { light: tint("gray-d12", 0.06), dark: tint("gray-d12", 0.05) } }),
+	role("placeholder", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
+	role("disabled-fill", "gray-3"),
+	role("disabled-text", "gray-9"),
+	role("text-selection", "blue-5", "blue-6"),
+	role("scrim", "rgb(0 0 0 / 0.45)", "rgb(0 0 0 / 0.7)"),
+];
+for (const m of MEANINGS) {
+	const h = m.hue;
+	const onGraphite = GRAPHITE_HUE[m.role];
+	ROLES.push(role(m.role, `${h}-11`, `${h}-11`, onGraphite ? { graphite: { light: onGraphite, dark: onGraphite } } : {}));
+	ROLES.push(role(`${m.role}-solid`, `${h}-9`));
+	if (m.words) {
+		ROLES.push(role(`${m.role}-solid-hover`, `${h}-10`));
+		ROLES.push(role(`on-${m.role}`, m.on[0], m.on[1]));
+	}
+	ROLES.push(role(`${m.role}-bg`, `${h}-3`, `${h}-3`, { graphite: { light: tint(`${h}-d9`, 0.2), dark: tint(`${h}-d9`, 0.24) } }));
+	ROLES.push(role(`${m.role}-bg-hover`, `${h}-4`, `${h}-4`, { graphite: { light: tint(`${h}-d9`, 0.28), dark: tint(`${h}-d9`, 0.32) } }));
+	ROLES.push(role(`${m.role}-border`, `${h}-6`, `${h}-6`, { graphite: { light: tint(`${h}-d11`, 0.4), dark: tint(`${h}-d11`, 0.4) } }));
+	ROLES.push(role(`${m.role}-border-hover`, `${h}-8`));
+}
+// Marks: a status dot, a check's ring, the block cursor. They reach 3:1 alone, or with --color-mark-edge round them.
+ROLES.push(role("success-mark", "green-9", "green-11"), role("warning-mark", "amber-11", "amber-9"), role("danger-mark", "red-9", "red-11", { graphite: { light: GRAPHITE_HUE.danger, dark: GRAPHITE_HUE.danger } }));
+// Charts are ink: a series, a second series, the grid.
+ROLES.push(role("chart-1", "gray-12"), role("chart-2", "gray-11"), role("chart-grid", "gray-6"));
+
+type Surface = "page" | "nav" | "graphite";
+/** A role's value on a surface in a theme. The sidebar's light side is the gray role on sand. */
+function valueOf(r: Role, surface: Surface, theme: Theme): Value {
+	if (surface === "graphite") return r.graphite?.[theme] ?? fixed(r.dark, "dark");
+	if (surface === "nav") {
+		const own = r.nav?.[theme];
+		if (own !== undefined) return own;
+		return theme === "light" ? sandify(r.light) : r.dark;
+	}
+	return r[theme];
+}
+/** gray-N → sand-N, for the sidebar's light side. */
+function sandify(v: Value): Value {
+	if (typeof v !== "string") return { ...v, mix: sandify(v.mix) as string, with: sandify(v.with) as string };
+	return v.replace(/^gray-(\d+)$/, "sand-$1");
+}
+/** A theme-following step made fixed to one theme ("gray-12" → "gray-d12"), for graphite, which is dark in both. */
+function fixed(v: Value, theme: Theme): Value {
+	if (typeof v !== "string") return { ...v, mix: fixed(v.mix, theme) as string, with: fixed(v.with, theme) as string };
+	return v.replace(/^([a-z]+)-(\d+)$/, (all, f, n) => (FAMILY_RE.test(all) ? `${f}-${theme[0]}${n}` : all));
+}
+
+/** CSS for a value inside a theme's half of light-dark(). */
+function css(v: Value, theme: Theme): string {
+	if (typeof v !== "string") return `color-mix(in srgb, ${css(v.mix, theme)} ${Math.round(v.pct * 1000) / 10}%, ${css(v.with, theme)})`;
+	const m = FAMILY_RE.exec(v);
+	if (!m) return v;
+	return `var(--${m[1]}-${m[2] ?? theme[0]}${m[3]})`;
+}
+/** The hex a value draws, over `ground` for a tint. */
+function hex(v: Value, theme: Theme, ground: Hex): Hex | undefined {
+	if (typeof v !== "string") {
+		const a = hex(v.mix, theme, ground);
+		const b = v.with === "transparent" ? ground : hex(v.with, theme, ground);
+		return a && b ? mixHex(a, v.pct, b) : undefined;
+	}
+	if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+	const m = FAMILY_RE.exec(v);
+	if (!m) return undefined;
+	return S[m[1]][m[2] === "l" ? "light" : m[2] === "d" ? "dark" : theme][Number(m[3]) - 1];
+}
+const pairCss = (light: Value, dark: Value) => {
+	const [l, d] = [css(light, "light"), css(dark, "dark")];
+	return l === d ? l : `light-dark(${l}, ${d})`;
+};
+
+// ---------------------------------------------------------------- contrast checks, generated from the roles
 
 type Check = { what: string; fg: Hex; bg: Hex; min: number };
-const checks: Check[] = [];
-for (const theme of ["light", "dark"] as const) {
-	const g = S.gray[theme];
-	const page = theme === "light" ? "#ffffff" : g[1];
-	checks.push(
-		{ what: `${theme} text (gray-12) on page`, fg: g[11], bg: page, min: 7 },
-		{ what: `${theme} muted (gray-11) on page`, fg: g[10], bg: page, min: 4.5 },
-		{ what: `${theme} muted (gray-11) on fill (gray-3)`, fg: g[10], bg: g[2], min: 4.5 },
-		{ what: `${theme} muted (gray-11) on canvas (gray-${theme === "light" ? 2 : 1})`, fg: g[10], bg: theme === "light" ? g[1] : g[0], min: 4.5 },
-		{ what: `${theme} control edge (gray-9) on page`, fg: g[8], bg: page, min: 3 },
-	);
-	for (const hue of ["blue", "green", "red", "violet"]) {
-		const s = S[hue][theme];
-		checks.push(
-			{ what: `${theme} ${hue}-11 text on page`, fg: s[10], bg: page, min: 4.5 },
-			{ what: `${theme} ${hue}-11 text on ${hue}-3`, fg: s[10], bg: s[2], min: 4.5 },
-			{ what: `${theme} white on ${hue}-9`, fg: "#ffffff", bg: s[8], min: hue === "green" ? 3 : 4.5 },
-		);
+const SURFACES: Surface[] = ["page", "nav", "graphite"];
+const ROLE = Object.fromEntries(ROLES.map((r) => [r.name, r]));
+
+function checksFor(surface: Surface, theme: Theme): Check[] {
+	const out: Check[] = [];
+	const bg = hex(valueOf(ROLE.bg, surface, theme), theme, "#000000")!;
+	const at = (name: string, ground = bg) => hex(valueOf(ROLE[name], surface, theme), theme, ground);
+	const add = (fgRole: string, bgRole: string, min: number) => {
+		const ground = at(bgRole);
+		const fg = ground && at(fgRole, ground);
+		if (fg && ground && fg !== "transparent") out.push({ what: `${theme} ${surface}: ${fgRole} on ${bgRole}`, fg, bg: ground, min });
+	};
+	const grounds = ["bg", "canvas", "surface", "raised", "fill", "fill-hover", "fill-active", "input"];
+	add("text", "bg", 7);
+	for (const g of grounds) add("text", g, 4.5), add("text-muted", g, 4.5);
+	for (const g of ["bg", "surface", "raised", "fill"]) add("border-strong", g, 3), add("focus", g, 3);
+	add("placeholder", "input", 4.5);
+	add("on-primary", "primary", 4.5);
+	add("on-primary", "primary-hover", 4.5);
+	add("on-selected", "selected", 4.5);
+	add("selected-edge", "bg", 3);
+	add("text", "text-selection", 4.5);
+	// Marks reach 3:1 alone where there is no mark edge, or the edge does.
+	const edged = valueOf(ROLE["mark-edge"], surface, theme) !== "transparent";
+	for (const g of grounds.slice(0, 7)) {
+		if (edged) add("mark-edge", g, 3);
+		else for (const mark of ["success-mark", "warning-mark", "danger-mark"]) add(mark, g, 3);
 	}
-	checks.push({ what: `${theme} on-warning on amber-9`, fg: theme === "light" ? S.amber.light[11] : S.amber.dark[0], bg: S.amber[theme][8], min: 4.5 });
-	checks.push({ what: `${theme} amber-11 text on page`, fg: S.amber[theme][10], bg: page, min: 4.5 });
-	checks.push({ what: `${theme} amber-9 mark on graphite`, fg: S.amber[theme][8], bg: theme === "light" ? "#17181a" : g[0], min: 3 });
+	for (const m of MEANINGS) {
+		const r = m.role;
+		const where = surface === "graphite" ? ["bg", "fill", `${r}-bg`] : ["bg", "canvas", "surface", "raised", "fill", "fill-active", `${r}-bg`, `${r}-bg-hover`];
+		for (const g of where) add(r, g, 4.5);
+		if (m.words && surface === "page") {
+			add(`on-${r}`, `${r}-solid`, 4.5);
+			add(`on-${r}`, `${r}-solid-hover`, 4.5);
+		}
+	}
+	// A filled button must stand off its ground (WCAG 1.4.11): the page's and a dialog's.
+	if (surface === "page") for (const r of ["accent", "danger"]) add(`${r}-solid`, "bg", 3), add(`${r}-solid`, "raised", 3);
+	return out;
 }
-const sl = S.sand.light;
-checks.push(
-	{ what: "sidebar text (sand-12) on sand-2", fg: sl[11], bg: sl[1], min: 7 },
-	{ what: "sidebar muted (sand-11) on sand-2", fg: sl[10], bg: sl[1], min: 4.5 },
-	{ what: "sidebar muted (sand-11) on sand-5 (picked row)", fg: sl[10], bg: sl[4], min: 4.5 },
-);
+
+function allChecks(): Check[] {
+	const out: Check[] = [];
+	for (const surface of SURFACES) for (const theme of ["light", "dark"] as const) out.push(...checksFor(surface, theme));
+	// A hover step that shows: a solid's step 10 against its step 9.
+	for (const s of scales)
+		for (const theme of ["light", "dark"] as const)
+			out.push({ what: `${theme} ${s.name}: step 10 (hover) against step 9`, fg: s[theme][9], bg: s[theme][8], min: 1.15 });
+	// Code is read on a fill and on a card.
+	for (const theme of ["light", "dark"] as const)
+		for (const [name, pair] of Object.entries(CODE))
+			for (const g of ["fill", "surface"]) out.push({ what: `${theme} page: code-${name} on ${g}`, fg: pair[theme], bg: hex(ROLE[g][theme], theme, "#000000")!, min: 4.5 });
+	return out;
+}
+
+/** Syntax colours (Shiki's CSS-variables theme): kept from style.css, outside the meaning hues, code blocks only. */
+const CODE: Record<string, { light: Hex; dark: Hex }> = {
+	keyword: { light: "#b42371", dark: "#f47fae" },
+	string: { light: "#2f7a3e", dark: "#7cc78d" },
+	function: { light: "#6e48c4", dark: "#c4a2f5" },
+	constant: { light: "#0b5cad", dark: "#7cb4f2" },
+};
 
 // ---------------------------------------------------------------- tokens.css
 
-const pair = (name: string, step: number) => `light-dark(var(--${name}-l${step}), var(--${name}-d${step}))`;
-const lines: string[] = [];
-const out = (s = "") => lines.push(s);
-
-out(`/*
+function render(): string {
+	const lines: string[] = [];
+	const out = (s = "") => lines.push(s);
+	const rolesFor = (surface: Surface, onlyChanged: boolean) => {
+		for (const r of ROLES) {
+			const v = pairCss(valueOf(r, surface, "light"), valueOf(r, surface, "dark"));
+			if (onlyChanged && v === pairCss(r.light, r.dark)) continue;
+			out(`\t--color-${r.name}: ${v};`);
+		}
+	};
+	out(`/*
  * PiTerm design system tokens. GENERATED by scripts/design-tokens.ts: edit the script, then run
  * \`node scripts/design-tokens.ts\`. What each token is for: docs/design-system.md.
  *
  * Three tiers. Components read tier 2 (and tier 3 where one exists), never a scale step or a raw value.
- *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the page's color-scheme via light-dark().
- *   2. Semantic: --color-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*.
- *   3. Component: --nav-* (the sidebar), --graphite-* (a surface that re-themes what sits on it).
- * The theme is the root's color-scheme: "light dark" follows the system; [data-theme] picks one.
+ *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the used color-scheme via light-dark().
+ *   2. Semantic: --color-*, --font-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*, --z-*.
+ *   3. Component: --code-*.
+ * Surfaces re-declare every --color-* role: .surface-nav (the sidebar) and .surface-graphite (the dark blocks).
+ * The theme is the root's color-scheme. Needs light-dark(): Safari 17.5, Chrome 123, Firefox 120.
  */`);
-out(":root {");
-out("\t/* Tier 1: scales. -lN / -dN are the light and dark values; -N is the one the color-scheme picks. */");
-for (const s of scales) {
-	for (let i = 0; i < 12; i++) out(`\t--${s.name}-l${i + 1}: ${s.light[i]};`);
-	for (let i = 0; i < 12; i++) out(`\t--${s.name}-d${i + 1}: ${s.dark[i]};`);
-	for (let i = 0; i < 12; i++) out(`\t--${s.name}-${i + 1}: ${pair(s.name, i + 1)};`);
-}
-out(`
-	/* Tier 2: colour roles. */
-	/* Grounds: the chat's page, the pages' canvas (cards sit on it), a card, what floats (menus, dialogs). */
-	--color-bg: light-dark(#ffffff, var(--gray-d2));
-	--color-canvas: light-dark(var(--gray-l2), var(--gray-d1));
-	--color-surface: light-dark(#ffffff, var(--gray-d2));
-	--color-raised: light-dark(#ffffff, var(--gray-d3));
-	/* A component's own fill (a pill, the user's bubble, code, tool output), hovered, pressed or picked. */
-	--color-fill: var(--gray-3);
-	--color-fill-hover: var(--gray-4);
-	--color-fill-active: var(--gray-5);
-	/* Ink-tinted overlays for hover and press on any ground, including the sidebar's (they mix the local text). */
-	--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);
-	--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);
-
-	/* Words: the content, what explains it, and what is disabled or decorative (not for text that must be read). */
-	--color-text: var(--gray-12);
-	--color-text-muted: var(--gray-11);
-	--color-text-faint: var(--gray-9);
-
-	/* Lines: a divider or a card's edge; a pill's or tab track's; a control's edge (3:1 on the page); hovered. */
-	--color-border-subtle: var(--gray-5);
-	--color-border: var(--gray-6);
-	--color-border-strong: var(--gray-9);
-	--color-border-hover: var(--gray-10);
-
-	/* Ink actions: the primary button, focus ring, the picked segment/row/chip. */
-	--color-primary: var(--gray-12);
-	--color-primary-hover: color-mix(in oklab, var(--gray-12) 86%, var(--color-bg));
-	--color-on-primary: light-dark(#ffffff, var(--gray-d1));
-	--color-focus: var(--gray-12);
-	--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
-	--color-on-selected: light-dark(#ffffff, #ffffff);
-	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
-
-	/*
-	 * Meaning. Each hue is one job, nothing else (style.css' header): accent = Send, links, checked switches;
-	 * success = working / live / passed / added; danger = failed / destructive / removed; warning = your turn;
-	 * merged = a merged pull request. Each has: words/icons, a solid fill and its hover, what sits on the fill, a
-	 * tinted background and its border.
-	 */`);
-const roles: [string, string, string][] = [
-	["accent", "blue", "#ffffff"],
-	["success", "green", "#ffffff"],
-	["danger", "red", "#ffffff"],
-	["warning", "amber", "on-amber"],
-	["merged", "violet", "#ffffff"],
-];
-for (const [role, hue, on] of roles) {
-	out(`\t--color-${role}: var(--${hue}-11);`);
-	out(`\t--color-${role}-solid: var(--${hue}-9);`);
-	out(`\t--color-${role}-solid-hover: var(--${hue}-10);`);
-	out(`\t--color-on-${role}: ${on.startsWith("#") ? on : "light-dark(var(--amber-l12), var(--amber-d1))"};`);
-	out(`\t--color-${role}-bg: var(--${hue}-3);`);
-	out(`\t--color-${role}-border: var(--${hue}-6);`);
-}
-out(`	/* A thin mark that must reach 3:1 (a check's waiting ring, a status dot): the solid, darker for amber on white. */
-	--color-warning-mark: light-dark(var(--amber-l11), var(--amber-d9));
-	--color-success-mark: var(--green-9);
-
-	/* Tier 2: type. One family for the interface, one for what the machine produced. */
+	out(":root {");
+	out("\t/* Tier 1: scales. -lN / -dN are the light and dark values; -N is the one the color-scheme picks. */");
+	for (const s of scales) {
+		for (let i = 0; i < 12; i++) out(`\t--${s.name}-l${i + 1}: ${s.light[i]};`);
+		for (let i = 0; i < 12; i++) out(`\t--${s.name}-d${i + 1}: ${s.dark[i]};`);
+		for (let i = 0; i < 12; i++) out(`\t--${s.name}-${i + 1}: light-dark(var(--${s.name}-l${i + 1}), var(--${s.name}-d${i + 1}));`);
+	}
+	out("\n\t/* Tier 2: colour roles (docs/design-system.md §3). */");
+	rolesFor("page", false);
+	out("\t/* Hover and press on a transparent control, on any surface: the local words' colour, faint. */");
+	out("\t--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);");
+	out("\t--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);");
+	out("\n\t/* Tier 3: syntax colours in code blocks. */");
+	for (const [name, pair] of Object.entries(CODE)) out(`\t--code-${name}: light-dark(${pair.light}, ${pair.dark});`);
+	out("\t--code-comment: var(--color-text-muted);");
+	out(`
+	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
+	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */
 	--font-sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 	--font-mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;
 	--font-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 	/*
-	 * Seven sizes (11 12 13 14 16 20 28) on a 4px line grid. Roles, largest first:
+	 * Seven sizes: 11 12 13 14 16 20 28. Roles, largest first (docs/design-system.md §4):
 	 *   display   a hero figure or an empty chat's greeting; once per screen at most
-	 *   title-1   a page's or dialog's title
-	 *   title-2   a section's heading
-	 *   title-3   a card's or small group's heading; a heading in a dense column
-	 *   label     an item's name: a row, a setting, a nav entry (one line)
+	 *   title-1   a page's or dialog's title (the bar's, on every width)
+	 *   title-2   a section's heading; the chat bar's agent name
+	 *   title-3   a card's or a group's heading inside a section
+	 *   label     an item's name: a row, a setting, a field (one line)
 	 *   label-sm  an item's name in a dense list: the sidebar, menus, tabs
 	 *   body      a paragraph (several lines)
 	 *   reading   the chat's messages, notes and documents
-	 *   small     a secondary line: a hint, a description, metadata
-	 *   caption   tertiary: times, counts, badges, chart axes
-	 *   overline  a group label in a rail where no heading fits (uppercase; use .overline)
-	 *   code      inline code, paths and ids beside 14px text;  code-sm beside 12–13px text
-	 *   button    a button's or a toggle's words
+	 *   small     a secondary line: a hint, a description
+	 *   caption   tertiary: counts, badges, chart axes
+	 *   overline  a group label in a rail (with .overline: uppercase, tracked)
+	 *   code      code, paths, ids, times and amounts beside 14px text; code-sm beside 12–13px text
+	 *   button    a button's or toggle's words
+	 *   input     a field's words: 16px on a touch screen, which keeps iOS from zooming in on focus
 	 */
 	--type-display: 600 28px/36px var(--font-sans);
 	--type-title-1: 600 20px/28px var(--font-sans);
@@ -325,6 +470,7 @@ out(`	/* A thin mark that must reach 3:1 (a check's waiting ring, a status dot):
 	--type-code: semi-condensed 400 13px/20px var(--font-mono);
 	--type-code-sm: semi-condensed 400 12px/16px var(--font-mono);
 	--type-button: 500 14px/20px var(--font-sans);
+	--type-input: 400 14px/20px var(--font-sans);
 	--tracking-display: -0.02em;
 	--tracking-title: -0.01em;
 	--tracking-overline: 0.06em;
@@ -342,12 +488,14 @@ out(`	/* A thin mark that must reach 3:1 (a check's waiting ring, a status dot):
 	--space-10: 40px;
 	--space-12: 48px;
 	--space-16: 64px;
-	/* A control's height: 36px with a mouse, a finger's 44px on a touch screen (set below). */
-	--control-h-sm: 28px;
+	/* Control heights: a button in a row, a field or button, a large one. A finger's 44px on a touch screen. */
+	--control-h-sm: 32px;
 	--control-h-md: 36px;
 	--control-h-lg: 44px;
+	--focus-ring-width: 2px;
+	--focus-ring-offset: 2px;
 
-	/* Tier 2: corners. Controls and rows take md, the surfaces they sit on lg, sheets xl; pills and dots full. */
+	/* Tier 2: corners. Controls and rows md, the surfaces they sit on lg, sheets xl; pills and dots full. */
 	--radius-xs: 4px;
 	--radius-sm: 6px;
 	--radius-md: 8px;
@@ -355,11 +503,15 @@ out(`	/* A thin mark that must reach 3:1 (a check's waiting ring, a status dot):
 	--radius-xl: 16px;
 	--radius-full: 999px;
 
-	/* Tier 2: elevation. 1 a card; 2 a raised control or a hovered card; 3 a menu or popover; 4 a dialog. */
+	/* Tier 2: elevation. 1 a card · 2 a hovered control · 3 a menu, popover or approval card · 4 a dialog;
+	   control: a raised control on a fill (a thumb, a knob) · up: a bar docked at the foot · highlight: a solid's top. */
 	--shadow-1: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3));
-	--shadow-2: 0 1px 2px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.3)), 0 3px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.4));
-	--shadow-3: 0 4px 16px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.5)), 0 1px 3px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.4));
-	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.16), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
+	--shadow-2: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3)), 0 3px 8px light-dark(rgb(16 18 20 / 0.09), rgb(0 0 0 / 0.42));
+	--shadow-3: 0 4px 16px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.5)), 0 1px 2px light-dark(rgb(16 18 20 / 0.04), rgb(0 0 0 / 0.4));
+	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.14), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
+	--shadow-control: 0 0 0 1px light-dark(rgb(16 18 20 / 0.08), rgb(255 255 255 / 0.1)), 0 1px 3px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.45));
+	--shadow-up: 0 -4px 16px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.32));
+	--shadow-highlight: inset 0 1px 0 rgb(255 255 255 / 0.16);
 
 	/* Tier 2: motion. Material 3's standard curve, which style.css already uses most. */
 	--ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -368,62 +520,76 @@ out(`	/* A thin mark that must reach 3:1 (a check's waiting ring, a status dot):
 	--duration-base: 150ms;
 	--duration-slow: 240ms;
 
-	/* Tier 3: graphite, the dark block on a page (Today's running block, an approval card's header). */
-	--graphite-bg: light-dark(#17181a, var(--gray-d4));
-	--graphite-text: light-dark(#eceded, var(--gray-d12));
-	--graphite-muted: light-dark(#a3a9b2, var(--gray-d11));
-	--graphite-edge: light-dark(transparent, var(--gray-d7));
-
-	/* Tier 3: the sidebar, warm alabaster in light and the darkest graphite in dark. */
-	--nav-bg: light-dark(var(--sand-l2), var(--gray-d1));
-	--nav-text: light-dark(var(--sand-l12), var(--gray-d12));
-	--nav-text-muted: light-dark(var(--sand-l11), var(--gray-d11));
-	--nav-border: light-dark(var(--sand-l4), var(--gray-d4));
-	--nav-hover: light-dark(var(--sand-l3), var(--gray-d3));
-	--nav-selected: light-dark(var(--sand-l5), var(--gray-d4));
-	--nav-icon: light-dark(var(--sand-l11), var(--gray-d11));
+	/* Tier 2: layers. */
+	--z-raised: 1;
+	--z-sticky: 10;
+	--z-drawer: 20;
+	--z-popover: 30;
+	--z-dialog: 40;
+	--z-toast: 50;
 }
 @media (pointer: coarse) {
 	:root {
-		/* A finger's targets, and a step up for the words a thumb reads at arm's length. */
+		--control-h-sm: 44px;
 		--control-h-md: 44px;
-		--type-label: 500 15px/22px var(--font-sans);
-		--type-body: 400 15px/24px var(--font-sans);
+		--control-h-lg: 48px;
+		--type-input: 400 16px/24px var(--font-sans);
 	}
-}
-/* A group label in a rail (Files' folders, the sidebar's groups): the one uppercase style. */
+}`);
+	out("\n/* The sidebar: warm sand in light, the darkest gray in dark. */");
+	out(".surface-nav {");
+	rolesFor("nav", true);
+	out("\tbackground: var(--color-bg);\n\tcolor: var(--color-text);\n}");
+	out("/* Graphite: a dark block on the page (Today's running block, an approval card's header), in both themes. */");
+	out(".surface-graphite {");
+	rolesFor("graphite", true);
+	out("\tbackground: var(--color-bg);\n\tcolor: var(--color-text);\n}");
+	out(`/* A group label in a rail (Files' folders, the sidebar's groups): the one uppercase style. */
 .overline {
 	font: var(--type-overline);
 	letter-spacing: var(--tracking-overline);
 	text-transform: uppercase;
 	color: var(--color-text-muted);
+}
+/* Figures that line up (the font shorthand resets font-variant-numeric). */
+.tabular {
+	font-variant-numeric: tabular-nums;
 }`);
-const css = lines.join("\n") + "\n";
+	return lines.join("\n") + "\n";
+}
 
-// ---------------------------------------------------------------- report
+export function generate() {
+	const checks = allChecks().map((c) => ({ ...c, ratio: contrast(c.fg, c.bg) }));
+	return { css: render(), scales, checks, failed: checks.filter((c) => c.ratio < c.min) };
+}
 
-const failed = checks.filter((c) => contrast(c.fg, c.bg) < c.min);
-const report = checks.map((c) => {
-	const r = contrast(c.fg, c.bg);
-	return `${r >= c.min ? "ok  " : "FAIL"} ${r.toFixed(2).padStart(5)}:1 (min ${c.min})  ${c.what}  ${c.fg} on ${c.bg}`;
-});
-const target = new URL("../public/app/tokens.css", import.meta.url);
-if (process.argv.includes("--check")) {
-	let current = "";
-	try {
-		current = readFileSync(target, "utf8");
-	} catch {}
-	if (current !== css) {
-		console.error("public/app/tokens.css is stale: run node scripts/design-tokens.ts");
+// ---------------------------------------------------------------- command line
+
+const SELF = fileURLToPath(import.meta.url);
+const TARGET = resolve(dirname(SELF), "../public/app/tokens.css");
+if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+	const { css: text, checks, failed } = generate();
+	const line = (c: (typeof checks)[number]) =>
+		`${c.ratio >= c.min ? "ok  " : "FAIL"} ${c.ratio.toFixed(2).padStart(5)}:1 (min ${c.min})  ${c.what}  ${c.fg} on ${c.bg}`;
+	if (process.argv.includes("--check")) {
+		let current = "";
+		try {
+			current = readFileSync(TARGET, "utf8");
+		} catch {}
+		if (current !== text) {
+			console.error("public/app/tokens.css is stale: run node scripts/design-tokens.ts");
+			process.exit(1);
+		}
+	} else {
+		for (const s of scales) console.log(`${s.name.padEnd(7)} light ${s.light.join(" ")}\n${"".padEnd(7)} dark  ${s.dark.join(" ")}`);
+		if (process.argv.includes("--verbose")) console.log("\n" + checks.map(line).join("\n"));
+	}
+	if (failed.length) {
+		console.error(`\n${failed.map(line).join("\n")}\n${failed.length} of ${checks.length} contrast checks failed; tokens.css not written`);
 		process.exit(1);
 	}
-} else {
-	writeFileSync(target, css);
-	for (const s of scales) console.log(`${s.name.padEnd(7)} light ${s.light.join(" ")}\n${"".padEnd(7)} dark  ${s.dark.join(" ")}`);
-	console.log("\n" + report.join("\n"));
-	if (process.argv.includes("--json")) console.log(JSON.stringify(Object.fromEntries(scales.map((s) => [s.name, { light: s.light, dark: s.dark }]))));
-}
-if (failed.length) {
-	console.error(`\n${failed.length} contrast check(s) failed`);
-	process.exit(1);
+	if (!process.argv.includes("--check")) {
+		writeFileSync(TARGET, text);
+		console.log(`\n${checks.length} contrast checks passed; wrote public/app/tokens.css`);
+	}
 }

@@ -3,35 +3,36 @@
  * `node scripts/design-tokens.ts`. What each token is for: docs/design-system.md.
  *
  * Three tiers. Components read tier 2 (and tier 3 where one exists), never a scale step or a raw value.
- *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the page's color-scheme via light-dark().
- *   2. Semantic: --color-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*.
- *   3. Component: --nav-* (the sidebar), --graphite-* (a surface that re-themes what sits on it).
- * The theme is the root's color-scheme: "light dark" follows the system; [data-theme] picks one.
+ *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the used color-scheme via light-dark().
+ *   2. Semantic: --color-*, --font-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*, --z-*.
+ *   3. Component: --code-*.
+ * Surfaces re-declare every --color-* role: .surface-nav (the sidebar) and .surface-graphite (the dark blocks).
+ * The theme is the root's color-scheme. Needs light-dark(): Safari 17.5, Chrome 123, Firefox 120.
  */
 :root {
 	/* Tier 1: scales. -lN / -dN are the light and dark values; -N is the one the color-scheme picks. */
 	--gray-l1: #fcfcfd;
 	--gray-l2: #f5f6f8;
-	--gray-l3: #f0f0f2;
+	--gray-l3: #f1f3f6;
 	--gray-l4: #e9ebee;
-	--gray-l5: #e1e2e8;
-	--gray-l6: #d5dae2;
-	--gray-l7: #cccdd6;
-	--gray-l8: #b8bac5;
+	--gray-l5: #e5e8ec;
+	--gray-l6: #e2e5ea;
+	--gray-l7: #d5dae2;
+	--gray-l8: #b6bec9;
 	--gray-l9: #868d96;
-	--gray-l10: #7e818c;
+	--gray-l10: #747b84;
 	--gray-l11: #5c626b;
 	--gray-l12: #101214;
 	--gray-d1: #0d0e10;
 	--gray-d2: #121315;
 	--gray-d3: #1c1e21;
 	--gray-d4: #26292d;
-	--gray-d5: #2e3236;
-	--gray-d6: #373c42;
-	--gray-d7: #464c53;
-	--gray-d8: #5f6770;
+	--gray-d5: #292c32;
+	--gray-d6: #2d3138;
+	--gray-d7: #363b44;
+	--gray-d8: #5d626a;
 	--gray-d9: #6f7680;
-	--gray-d10: #7f8691;
+	--gray-d10: #7b828c;
 	--gray-d11: #a0a6af;
 	--gray-d12: #f1f2f3;
 	--gray-1: light-dark(var(--gray-l1), var(--gray-d1));
@@ -48,15 +49,15 @@
 	--gray-12: light-dark(var(--gray-l12), var(--gray-d12));
 	--sand-l1: #fdfdfc;
 	--sand-l2: #faf9f7;
-	--sand-l3: #f5f2ef;
-	--sand-l4: #efede7;
+	--sand-l3: #f6f2f0;
+	--sand-l4: #f0ece7;
 	--sand-l5: #ebe8e0;
-	--sand-l6: #e4e1da;
-	--sand-l7: #d9d7d0;
-	--sand-l8: #c7c5bc;
-	--sand-l9: #9b978e;
-	--sand-l10: #888880;
-	--sand-l11: #67645e;
+	--sand-l6: #e0ddd5;
+	--sand-l7: #d2cec7;
+	--sand-l8: #bcb8af;
+	--sand-l9: #8b877e;
+	--sand-l10: #79756d;
+	--sand-l11: #625f59;
 	--sand-l12: #1e1d1b;
 	--sand-d1: #111110;
 	--sand-d2: #191918;
@@ -91,21 +92,21 @@
 	--blue-l7: #9db4f3;
 	--blue-l8: #7c9ae8;
 	--blue-l9: #2456d6;
-	--blue-l10: #1a4fd2;
+	--blue-l10: #1442c1;
 	--blue-l11: #2a57c9;
 	--blue-l12: #1a2d5f;
-	--blue-d1: #101320;
-	--blue-d2: #121626;
-	--blue-d3: #122248;
-	--blue-d4: #142a61;
-	--blue-d5: #1a3471;
-	--blue-d6: #233c80;
-	--blue-d7: #2b4792;
-	--blue-d8: #3153aa;
-	--blue-d9: #2456d6;
-	--blue-d10: #3267e1;
+	--blue-d1: #11131f;
+	--blue-d2: #131725;
+	--blue-d3: #162447;
+	--blue-d4: #1a2e5f;
+	--blue-d5: #213970;
+	--blue-d6: #2c427f;
+	--blue-d7: #354e91;
+	--blue-d8: #3d5baa;
+	--blue-d9: #3562d4;
+	--blue-d10: #456fde;
 	--blue-d11: #7fa8ff;
-	--blue-d12: #d5e2fe;
+	--blue-d12: #d5e1fe;
 	--blue-1: light-dark(var(--blue-l1), var(--blue-d1));
 	--blue-2: light-dark(var(--blue-l2), var(--blue-d2));
 	--blue-3: light-dark(var(--blue-l3), var(--blue-d3));
@@ -127,8 +128,8 @@
 	--green-l7: #84cb91;
 	--green-l8: #4ab768;
 	--green-l9: #17a34a;
-	--green-l10: #1a9748;
-	--green-l11: #0e7a3a;
+	--green-l10: #068f3e;
+	--green-l11: #0b6e33;
 	--green-l12: #1a3d23;
 	--green-d1: #0d1511;
 	--green-d2: #121a14;
@@ -139,7 +140,7 @@
 	--green-d7: #256438;
 	--green-d8: #297540;
 	--green-d9: #17a34a;
-	--green-d10: #1bb75e;
+	--green-d10: #2db056;
 	--green-d11: #3ddc84;
 	--green-d12: #bbf2bf;
 	--green-1: light-dark(var(--green-l1), var(--green-d1));
@@ -163,21 +164,21 @@
 	--red-l7: #dd948e;
 	--red-l8: #d0766f;
 	--red-l9: #c4281c;
-	--red-l10: #a82216;
-	--red-l11: #b41f08;
+	--red-l10: #ae0702;
+	--red-l11: #b21f06;
 	--red-l12: #64181b;
-	--red-d1: #191110;
-	--red-d2: #1d1110;
-	--red-d3: #350c10;
-	--red-d4: #46050d;
-	--red-d5: #530710;
-	--red-d6: #601216;
-	--red-d7: #761f1f;
-	--red-d8: #9a2d25;
-	--red-d9: #c4281c;
-	--red-d10: #da3328;
+	--red-d1: #191111;
+	--red-d2: #1d1111;
+	--red-d3: #340f11;
+	--red-d4: #450910;
+	--red-d5: #520e13;
+	--red-d6: #5f181a;
+	--red-d7: #752523;
+	--red-d8: #99352c;
+	--red-d9: #c23528;
+	--red-d10: #d73e30;
 	--red-d11: #ff6b5e;
-	--red-d12: #ffd2d5;
+	--red-d12: #fed2d6;
 	--red-1: light-dark(var(--red-l1), var(--red-d1));
 	--red-2: light-dark(var(--red-l2), var(--red-d2));
 	--red-3: light-dark(var(--red-l3), var(--red-d3));
@@ -199,8 +200,8 @@
 	--amber-l7: #e3a953;
 	--amber-l8: #d88829;
 	--amber-l9: #f5a524;
-	--amber-l10: #ffa21e;
-	--amber-l11: #b45309;
+	--amber-l10: #df930a;
+	--amber-l11: #9a4a07;
 	--amber-l12: #513226;
 	--amber-d1: #17120c;
 	--amber-d2: #1c150d;
@@ -211,7 +212,7 @@
 	--amber-d7: #673c0d;
 	--amber-d8: #824d17;
 	--amber-d9: #f5a524;
-	--amber-d10: #ffbd10;
+	--amber-d10: #ffb447;
 	--amber-d11: #ffbc4c;
 	--amber-d12: #ffe5c4;
 	--amber-1: light-dark(var(--amber-l1), var(--amber-d1));
@@ -235,7 +236,7 @@
 	--violet-l7: #c0acec;
 	--violet-l8: #a88ee2;
 	--violet-l9: #6e48c4;
-	--violet-l10: #6039be;
+	--violet-l10: #5e35b0;
 	--violet-l11: #5b37b7;
 	--violet-l12: #33245f;
 	--violet-d1: #15121f;
@@ -247,7 +248,7 @@
 	--violet-d7: #553d83;
 	--violet-d8: #684da4;
 	--violet-d9: #6e48c4;
-	--violet-d10: #835cce;
+	--violet-d10: #7955d2;
 	--violet-d11: #c4a2f5;
 	--violet-d12: #e5dcfe;
 	--violet-1: light-dark(var(--violet-l1), var(--violet-d1));
@@ -263,99 +264,114 @@
 	--violet-11: light-dark(var(--violet-l11), var(--violet-d11));
 	--violet-12: light-dark(var(--violet-l12), var(--violet-d12));
 
-	/* Tier 2: colour roles. */
-	/* Grounds: the chat's page, the pages' canvas (cards sit on it), a card, what floats (menus, dialogs). */
+	/* Tier 2: colour roles (docs/design-system.md §3). */
 	--color-bg: light-dark(#ffffff, var(--gray-d2));
 	--color-canvas: light-dark(var(--gray-l2), var(--gray-d1));
 	--color-surface: light-dark(#ffffff, var(--gray-d2));
 	--color-raised: light-dark(#ffffff, var(--gray-d3));
-	/* A component's own fill (a pill, the user's bubble, code, tool output), hovered, pressed or picked. */
-	--color-fill: var(--gray-3);
-	--color-fill-hover: var(--gray-4);
-	--color-fill-active: var(--gray-5);
-	/* Ink-tinted overlays for hover and press on any ground, including the sidebar's (they mix the local text). */
+	--color-fill: light-dark(var(--gray-l3), var(--gray-d3));
+	--color-fill-hover: light-dark(var(--gray-l4), var(--gray-d4));
+	--color-fill-active: light-dark(var(--gray-l5), var(--gray-d5));
+	--color-control: light-dark(#ffffff, var(--gray-d6));
+	--color-text: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
+	--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-border-subtle: light-dark(var(--gray-l6), var(--gray-d6));
+	--color-border: light-dark(var(--gray-l7), var(--gray-d7));
+	--color-border-hover: light-dark(var(--gray-l8), var(--gray-d8));
+	--color-border-strong: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-border-strong-hover: light-dark(var(--gray-l10), var(--gray-d10));
+	--color-border-overlay: light-dark(var(--gray-l6), var(--gray-d8));
+	--color-primary: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-l12) 86%, #ffffff), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d2)));
+	--color-on-primary: light-dark(#ffffff, var(--gray-d1));
+	--color-focus: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
+	--color-on-selected: #ffffff;
+	--color-selected-edge: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-mark-edge: light-dark(var(--gray-l12), transparent);
+	--color-input: light-dark(#ffffff, var(--gray-d2));
+	--color-placeholder: light-dark(var(--gray-l11), var(--gray-d11));
+	--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d3));
+	--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
+	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
+	--color-accent: light-dark(var(--blue-l11), var(--blue-d11));
+	--color-accent-solid: light-dark(var(--blue-l9), var(--blue-d9));
+	--color-accent-solid-hover: light-dark(var(--blue-l10), var(--blue-d10));
+	--color-on-accent: #ffffff;
+	--color-accent-bg: light-dark(var(--blue-l3), var(--blue-d3));
+	--color-accent-bg-hover: light-dark(var(--blue-l4), var(--blue-d4));
+	--color-accent-border: light-dark(var(--blue-l6), var(--blue-d6));
+	--color-accent-border-hover: light-dark(var(--blue-l8), var(--blue-d8));
+	--color-success: light-dark(var(--green-l11), var(--green-d11));
+	--color-success-solid: light-dark(var(--green-l9), var(--green-d9));
+	--color-success-bg: light-dark(var(--green-l3), var(--green-d3));
+	--color-success-bg-hover: light-dark(var(--green-l4), var(--green-d4));
+	--color-success-border: light-dark(var(--green-l6), var(--green-d6));
+	--color-success-border-hover: light-dark(var(--green-l8), var(--green-d8));
+	--color-danger: light-dark(var(--red-l11), var(--red-d11));
+	--color-danger-solid: light-dark(var(--red-l9), var(--red-d9));
+	--color-danger-solid-hover: light-dark(var(--red-l10), var(--red-d10));
+	--color-on-danger: #ffffff;
+	--color-danger-bg: light-dark(var(--red-l3), var(--red-d3));
+	--color-danger-bg-hover: light-dark(var(--red-l4), var(--red-d4));
+	--color-danger-border: light-dark(var(--red-l6), var(--red-d6));
+	--color-danger-border-hover: light-dark(var(--red-l8), var(--red-d8));
+	--color-warning: light-dark(var(--amber-l11), var(--amber-d11));
+	--color-warning-solid: light-dark(var(--amber-l9), var(--amber-d9));
+	--color-warning-solid-hover: light-dark(var(--amber-l10), var(--amber-d10));
+	--color-on-warning: light-dark(var(--amber-l12), var(--amber-d1));
+	--color-warning-bg: light-dark(var(--amber-l3), var(--amber-d3));
+	--color-warning-bg-hover: light-dark(var(--amber-l4), var(--amber-d4));
+	--color-warning-border: light-dark(var(--amber-l6), var(--amber-d6));
+	--color-warning-border-hover: light-dark(var(--amber-l8), var(--amber-d8));
+	--color-merged: light-dark(var(--violet-l11), var(--violet-d11));
+	--color-merged-solid: light-dark(var(--violet-l9), var(--violet-d9));
+	--color-merged-solid-hover: light-dark(var(--violet-l10), var(--violet-d10));
+	--color-on-merged: #ffffff;
+	--color-merged-bg: light-dark(var(--violet-l3), var(--violet-d3));
+	--color-merged-bg-hover: light-dark(var(--violet-l4), var(--violet-d4));
+	--color-merged-border: light-dark(var(--violet-l6), var(--violet-d6));
+	--color-merged-border-hover: light-dark(var(--violet-l8), var(--violet-d8));
+	--color-success-mark: light-dark(var(--green-l9), var(--green-d11));
+	--color-warning-mark: light-dark(var(--amber-l11), var(--amber-d9));
+	--color-danger-mark: light-dark(var(--red-l9), var(--red-d11));
+	--color-chart-1: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-chart-2: light-dark(var(--gray-l11), var(--gray-d11));
+	--color-chart-grid: light-dark(var(--gray-l6), var(--gray-d6));
+	/* Hover and press on a transparent control, on any surface: the local words' colour, faint. */
 	--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);
 	--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);
 
-	/* Words: the content, what explains it, and what is disabled or decorative (not for text that must be read). */
-	--color-text: var(--gray-12);
-	--color-text-muted: var(--gray-11);
-	--color-text-faint: var(--gray-9);
+	/* Tier 3: syntax colours in code blocks. */
+	--code-keyword: light-dark(#b42371, #f47fae);
+	--code-string: light-dark(#2f7a3e, #7cc78d);
+	--code-function: light-dark(#6e48c4, #c4a2f5);
+	--code-constant: light-dark(#0b5cad, #7cb4f2);
+	--code-comment: var(--color-text-muted);
 
-	/* Lines: a divider or a card's edge; a pill's or tab track's; a control's edge (3:1 on the page); hovered. */
-	--color-border-subtle: var(--gray-5);
-	--color-border: var(--gray-6);
-	--color-border-strong: var(--gray-9);
-	--color-border-hover: var(--gray-10);
-
-	/* Ink actions: the primary button, focus ring, the picked segment/row/chip. */
-	--color-primary: var(--gray-12);
-	--color-primary-hover: color-mix(in oklab, var(--gray-12) 86%, var(--color-bg));
-	--color-on-primary: light-dark(#ffffff, var(--gray-d1));
-	--color-focus: var(--gray-12);
-	--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
-	--color-on-selected: light-dark(#ffffff, #ffffff);
-	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
-
-	/*
-	 * Meaning. Each hue is one job, nothing else (style.css' header): accent = Send, links, checked switches;
-	 * success = working / live / passed / added; danger = failed / destructive / removed; warning = your turn;
-	 * merged = a merged pull request. Each has: words/icons, a solid fill and its hover, what sits on the fill, a
-	 * tinted background and its border.
-	 */
-	--color-accent: var(--blue-11);
-	--color-accent-solid: var(--blue-9);
-	--color-accent-solid-hover: var(--blue-10);
-	--color-on-accent: #ffffff;
-	--color-accent-bg: var(--blue-3);
-	--color-accent-border: var(--blue-6);
-	--color-success: var(--green-11);
-	--color-success-solid: var(--green-9);
-	--color-success-solid-hover: var(--green-10);
-	--color-on-success: #ffffff;
-	--color-success-bg: var(--green-3);
-	--color-success-border: var(--green-6);
-	--color-danger: var(--red-11);
-	--color-danger-solid: var(--red-9);
-	--color-danger-solid-hover: var(--red-10);
-	--color-on-danger: #ffffff;
-	--color-danger-bg: var(--red-3);
-	--color-danger-border: var(--red-6);
-	--color-warning: var(--amber-11);
-	--color-warning-solid: var(--amber-9);
-	--color-warning-solid-hover: var(--amber-10);
-	--color-on-warning: light-dark(var(--amber-l12), var(--amber-d1));
-	--color-warning-bg: var(--amber-3);
-	--color-warning-border: var(--amber-6);
-	--color-merged: var(--violet-11);
-	--color-merged-solid: var(--violet-9);
-	--color-merged-solid-hover: var(--violet-10);
-	--color-on-merged: #ffffff;
-	--color-merged-bg: var(--violet-3);
-	--color-merged-border: var(--violet-6);
-	/* A thin mark that must reach 3:1 (a check's waiting ring, a status dot): the solid, darker for amber on white. */
-	--color-warning-mark: light-dark(var(--amber-l11), var(--amber-d9));
-	--color-success-mark: var(--green-9);
-
-	/* Tier 2: type. One family for the interface, one for what the machine produced. */
+	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
+	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */
 	--font-sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 	--font-mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;
 	--font-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 	/*
-	 * Seven sizes (11 12 13 14 16 20 28) on a 4px line grid. Roles, largest first:
+	 * Seven sizes: 11 12 13 14 16 20 28. Roles, largest first (docs/design-system.md §4):
 	 *   display   a hero figure or an empty chat's greeting; once per screen at most
-	 *   title-1   a page's or dialog's title
-	 *   title-2   a section's heading
-	 *   title-3   a card's or small group's heading; a heading in a dense column
-	 *   label     an item's name: a row, a setting, a nav entry (one line)
+	 *   title-1   a page's or dialog's title (the bar's, on every width)
+	 *   title-2   a section's heading; the chat bar's agent name
+	 *   title-3   a card's or a group's heading inside a section
+	 *   label     an item's name: a row, a setting, a field (one line)
 	 *   label-sm  an item's name in a dense list: the sidebar, menus, tabs
 	 *   body      a paragraph (several lines)
 	 *   reading   the chat's messages, notes and documents
-	 *   small     a secondary line: a hint, a description, metadata
-	 *   caption   tertiary: times, counts, badges, chart axes
-	 *   overline  a group label in a rail where no heading fits (uppercase; use .overline)
-	 *   code      inline code, paths and ids beside 14px text;  code-sm beside 12–13px text
-	 *   button    a button's or a toggle's words
+	 *   small     a secondary line: a hint, a description
+	 *   caption   tertiary: counts, badges, chart axes
+	 *   overline  a group label in a rail (with .overline: uppercase, tracked)
+	 *   code      code, paths, ids, times and amounts beside 14px text; code-sm beside 12–13px text
+	 *   button    a button's or toggle's words
+	 *   input     a field's words: 16px on a touch screen, which keeps iOS from zooming in on focus
 	 */
 	--type-display: 600 28px/36px var(--font-sans);
 	--type-title-1: 600 20px/28px var(--font-sans);
@@ -371,6 +387,7 @@
 	--type-code: semi-condensed 400 13px/20px var(--font-mono);
 	--type-code-sm: semi-condensed 400 12px/16px var(--font-mono);
 	--type-button: 500 14px/20px var(--font-sans);
+	--type-input: 400 14px/20px var(--font-sans);
 	--tracking-display: -0.02em;
 	--tracking-title: -0.01em;
 	--tracking-overline: 0.06em;
@@ -388,12 +405,14 @@
 	--space-10: 40px;
 	--space-12: 48px;
 	--space-16: 64px;
-	/* A control's height: 36px with a mouse, a finger's 44px on a touch screen (set below). */
-	--control-h-sm: 28px;
+	/* Control heights: a button in a row, a field or button, a large one. A finger's 44px on a touch screen. */
+	--control-h-sm: 32px;
 	--control-h-md: 36px;
 	--control-h-lg: 44px;
+	--focus-ring-width: 2px;
+	--focus-ring-offset: 2px;
 
-	/* Tier 2: corners. Controls and rows take md, the surfaces they sit on lg, sheets xl; pills and dots full. */
+	/* Tier 2: corners. Controls and rows md, the surfaces they sit on lg, sheets xl; pills and dots full. */
 	--radius-xs: 4px;
 	--radius-sm: 6px;
 	--radius-md: 8px;
@@ -401,11 +420,15 @@
 	--radius-xl: 16px;
 	--radius-full: 999px;
 
-	/* Tier 2: elevation. 1 a card; 2 a raised control or a hovered card; 3 a menu or popover; 4 a dialog. */
+	/* Tier 2: elevation. 1 a card · 2 a hovered control · 3 a menu, popover or approval card · 4 a dialog;
+	   control: a raised control on a fill (a thumb, a knob) · up: a bar docked at the foot · highlight: a solid's top. */
 	--shadow-1: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3));
-	--shadow-2: 0 1px 2px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.3)), 0 3px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.4));
-	--shadow-3: 0 4px 16px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.5)), 0 1px 3px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.4));
-	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.16), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
+	--shadow-2: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3)), 0 3px 8px light-dark(rgb(16 18 20 / 0.09), rgb(0 0 0 / 0.42));
+	--shadow-3: 0 4px 16px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.5)), 0 1px 2px light-dark(rgb(16 18 20 / 0.04), rgb(0 0 0 / 0.4));
+	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.14), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
+	--shadow-control: 0 0 0 1px light-dark(rgb(16 18 20 / 0.08), rgb(255 255 255 / 0.1)), 0 1px 3px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.45));
+	--shadow-up: 0 -4px 16px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.32));
+	--shadow-highlight: inset 0 1px 0 rgb(255 255 255 / 0.16);
 
 	/* Tier 2: motion. Material 3's standard curve, which style.css already uses most. */
 	--ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -414,28 +437,132 @@
 	--duration-base: 150ms;
 	--duration-slow: 240ms;
 
-	/* Tier 3: graphite, the dark block on a page (Today's running block, an approval card's header). */
-	--graphite-bg: light-dark(#17181a, var(--gray-d4));
-	--graphite-text: light-dark(#eceded, var(--gray-d12));
-	--graphite-muted: light-dark(#a3a9b2, var(--gray-d11));
-	--graphite-edge: light-dark(transparent, var(--gray-d7));
-
-	/* Tier 3: the sidebar, warm alabaster in light and the darkest graphite in dark. */
-	--nav-bg: light-dark(var(--sand-l2), var(--gray-d1));
-	--nav-text: light-dark(var(--sand-l12), var(--gray-d12));
-	--nav-text-muted: light-dark(var(--sand-l11), var(--gray-d11));
-	--nav-border: light-dark(var(--sand-l4), var(--gray-d4));
-	--nav-hover: light-dark(var(--sand-l3), var(--gray-d3));
-	--nav-selected: light-dark(var(--sand-l5), var(--gray-d4));
-	--nav-icon: light-dark(var(--sand-l11), var(--gray-d11));
+	/* Tier 2: layers. */
+	--z-raised: 1;
+	--z-sticky: 10;
+	--z-drawer: 20;
+	--z-popover: 30;
+	--z-dialog: 40;
+	--z-toast: 50;
 }
 @media (pointer: coarse) {
 	:root {
-		/* A finger's targets, and a step up for the words a thumb reads at arm's length. */
+		--control-h-sm: 44px;
 		--control-h-md: 44px;
-		--type-label: 500 15px/22px var(--font-sans);
-		--type-body: 400 15px/24px var(--font-sans);
+		--control-h-lg: 48px;
+		--type-input: 400 16px/24px var(--font-sans);
 	}
+}
+
+/* The sidebar: warm sand in light, the darkest gray in dark. */
+.surface-nav {
+	--color-bg: light-dark(var(--sand-l2), var(--gray-d1));
+	--color-canvas: light-dark(var(--sand-l2), var(--gray-d1));
+	--color-surface: light-dark(var(--sand-l2), var(--gray-d1));
+	--color-fill: light-dark(var(--sand-l3), var(--gray-d3));
+	--color-fill-hover: light-dark(var(--sand-l4), var(--gray-d4));
+	--color-fill-active: light-dark(var(--sand-l5), var(--gray-d5));
+	--color-text: light-dark(var(--sand-l12), var(--gray-d12));
+	--color-text-muted: light-dark(var(--sand-l11), var(--gray-d11));
+	--color-text-faint: light-dark(var(--sand-l9), var(--gray-d9));
+	--color-border-subtle: light-dark(var(--sand-l6), var(--gray-d6));
+	--color-border: light-dark(var(--sand-l7), var(--gray-d7));
+	--color-border-hover: light-dark(var(--sand-l8), var(--gray-d8));
+	--color-border-strong: light-dark(var(--sand-l9), var(--gray-d9));
+	--color-border-strong-hover: light-dark(var(--sand-l10), var(--gray-d10));
+	--color-border-overlay: light-dark(var(--sand-l6), var(--gray-d8));
+	--color-primary: light-dark(var(--sand-l12), var(--gray-d12));
+	--color-primary-hover: light-dark(color-mix(in srgb, var(--sand-l12) 86%, var(--sand-l2)), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d2)));
+	--color-on-primary: light-dark(var(--sand-l2), var(--gray-d1));
+	--color-focus: light-dark(var(--sand-l12), var(--gray-d12));
+	--color-selected: light-dark(var(--sand-l12), var(--gray-d8));
+	--color-on-selected: light-dark(var(--sand-l2), #ffffff);
+	--color-selected-edge: light-dark(var(--sand-l12), var(--gray-d12));
+	--color-mark-edge: light-dark(var(--sand-l12), transparent);
+	--color-placeholder: light-dark(var(--sand-l11), var(--gray-d11));
+	--color-disabled-fill: light-dark(var(--sand-l3), var(--gray-d3));
+	--color-disabled-text: light-dark(var(--sand-l9), var(--gray-d9));
+	--color-chart-1: light-dark(var(--sand-l12), var(--gray-d12));
+	--color-chart-2: light-dark(var(--sand-l11), var(--gray-d11));
+	--color-chart-grid: light-dark(var(--sand-l6), var(--gray-d6));
+	background: var(--color-bg);
+	color: var(--color-text);
+}
+/* Graphite: a dark block on the page (Today's running block, an approval card's header), in both themes. */
+.surface-graphite {
+	--color-bg: light-dark(#17181a, var(--gray-d5));
+	--color-canvas: light-dark(#17181a, var(--gray-d5));
+	--color-surface: light-dark(#17181a, var(--gray-d5));
+	--color-raised: light-dark(#202226, var(--gray-d7));
+	--color-fill: light-dark(color-mix(in srgb, var(--gray-d12) 8%, transparent), color-mix(in srgb, var(--gray-d12) 6%, transparent));
+	--color-fill-hover: light-dark(color-mix(in srgb, var(--gray-d12) 12%, transparent), color-mix(in srgb, var(--gray-d12) 9%, transparent));
+	--color-fill-active: light-dark(color-mix(in srgb, var(--gray-d12) 16%, transparent), color-mix(in srgb, var(--gray-d12) 12%, transparent));
+	--color-control: light-dark(var(--gray-d6), var(--gray-d8));
+	--color-text: var(--gray-d12);
+	--color-text-muted: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
+	--color-text-faint: var(--gray-d9);
+	--color-border-subtle: color-mix(in srgb, var(--gray-d12) 12%, transparent);
+	--color-border: color-mix(in srgb, var(--gray-d12) 18%, transparent);
+	--color-border-hover: color-mix(in srgb, var(--gray-d12) 28%, transparent);
+	--color-border-strong: light-dark(var(--gray-d9), var(--gray-d11));
+	--color-border-strong-hover: light-dark(var(--gray-d10), var(--gray-d12));
+	--color-border-overlay: var(--gray-d8);
+	--color-primary: var(--gray-d12);
+	--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-d12) 86%, #17181a), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d5)));
+	--color-on-primary: light-dark(#17181a, var(--gray-d1));
+	--color-focus: var(--gray-d12);
+	--color-selected: light-dark(var(--gray-d8), var(--gray-d9));
+	--color-selected-edge: var(--gray-d12);
+	--color-mark-edge: transparent;
+	--color-input: light-dark(color-mix(in srgb, var(--gray-d12) 6%, transparent), color-mix(in srgb, var(--gray-d12) 5%, transparent));
+	--color-placeholder: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
+	--color-disabled-fill: var(--gray-d3);
+	--color-disabled-text: var(--gray-d9);
+	--color-text-selection: var(--blue-d6);
+	--color-scrim: rgb(0 0 0 / 0.7);
+	--color-accent: color-mix(in srgb, var(--blue-d11) 75%, var(--blue-d12));
+	--color-accent-solid: var(--blue-d9);
+	--color-accent-solid-hover: var(--blue-d10);
+	--color-accent-bg: light-dark(color-mix(in srgb, var(--blue-d9) 20%, transparent), color-mix(in srgb, var(--blue-d9) 24%, transparent));
+	--color-accent-bg-hover: light-dark(color-mix(in srgb, var(--blue-d9) 28%, transparent), color-mix(in srgb, var(--blue-d9) 32%, transparent));
+	--color-accent-border: color-mix(in srgb, var(--blue-d11) 40%, transparent);
+	--color-accent-border-hover: var(--blue-d8);
+	--color-success: var(--green-d11);
+	--color-success-solid: var(--green-d9);
+	--color-success-bg: light-dark(color-mix(in srgb, var(--green-d9) 20%, transparent), color-mix(in srgb, var(--green-d9) 24%, transparent));
+	--color-success-bg-hover: light-dark(color-mix(in srgb, var(--green-d9) 28%, transparent), color-mix(in srgb, var(--green-d9) 32%, transparent));
+	--color-success-border: color-mix(in srgb, var(--green-d11) 40%, transparent);
+	--color-success-border-hover: var(--green-d8);
+	--color-danger: color-mix(in srgb, var(--red-d11) 65%, var(--red-d12));
+	--color-danger-solid: var(--red-d9);
+	--color-danger-solid-hover: var(--red-d10);
+	--color-danger-bg: light-dark(color-mix(in srgb, var(--red-d9) 20%, transparent), color-mix(in srgb, var(--red-d9) 24%, transparent));
+	--color-danger-bg-hover: light-dark(color-mix(in srgb, var(--red-d9) 28%, transparent), color-mix(in srgb, var(--red-d9) 32%, transparent));
+	--color-danger-border: color-mix(in srgb, var(--red-d11) 40%, transparent);
+	--color-danger-border-hover: var(--red-d8);
+	--color-warning: var(--amber-d11);
+	--color-warning-solid: var(--amber-d9);
+	--color-warning-solid-hover: var(--amber-d10);
+	--color-on-warning: var(--amber-d1);
+	--color-warning-bg: light-dark(color-mix(in srgb, var(--amber-d9) 20%, transparent), color-mix(in srgb, var(--amber-d9) 24%, transparent));
+	--color-warning-bg-hover: light-dark(color-mix(in srgb, var(--amber-d9) 28%, transparent), color-mix(in srgb, var(--amber-d9) 32%, transparent));
+	--color-warning-border: color-mix(in srgb, var(--amber-d11) 40%, transparent);
+	--color-warning-border-hover: var(--amber-d8);
+	--color-merged: var(--violet-d11);
+	--color-merged-solid: var(--violet-d9);
+	--color-merged-solid-hover: var(--violet-d10);
+	--color-merged-bg: light-dark(color-mix(in srgb, var(--violet-d9) 20%, transparent), color-mix(in srgb, var(--violet-d9) 24%, transparent));
+	--color-merged-bg-hover: light-dark(color-mix(in srgb, var(--violet-d9) 28%, transparent), color-mix(in srgb, var(--violet-d9) 32%, transparent));
+	--color-merged-border: color-mix(in srgb, var(--violet-d11) 40%, transparent);
+	--color-merged-border-hover: var(--violet-d8);
+	--color-success-mark: var(--green-d11);
+	--color-warning-mark: var(--amber-d9);
+	--color-danger-mark: color-mix(in srgb, var(--red-d11) 65%, var(--red-d12));
+	--color-chart-1: var(--gray-d12);
+	--color-chart-2: var(--gray-d11);
+	--color-chart-grid: var(--gray-d6);
+	background: var(--color-bg);
+	color: var(--color-text);
 }
 /* A group label in a rail (Files' folders, the sidebar's groups): the one uppercase style. */
 .overline {
@@ -443,4 +570,8 @@
 	letter-spacing: var(--tracking-overline);
 	text-transform: uppercase;
 	color: var(--color-text-muted);
+}
+/* Figures that line up (the font shorthand resets font-variant-numeric). */
+.tabular {
+	font-variant-numeric: tabular-nums;
 }

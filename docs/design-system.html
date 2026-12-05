@@ -4,6 +4,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>PiTerm design system</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
@@ -68,7 +69,7 @@
 		<div class="pair" id="roles"></div>
 	</section>
 	<section>
-		<h2 class="ds-h">3 · Type scale (Geist + Martian Mono, 7 sizes)</h2>
+		<h2 class="ds-h">3 · Type scale (Geist + Martian Mono, 7 sizes, the same on touch)</h2>
 		<div class="theme light">
 			<div class="type" id="type"></div>
 		</div>
@@ -129,10 +130,10 @@
 		["body", "A paragraph that explains a setting across a few lines.", "400 14/22"],
 		["reading", "The chat's messages read at sixteen pixels.", "400 16/26"],
 		["small", "Connected 3 days ago · 2 repos", "400 13/18"],
-		["caption", "12:42 · 1,204 tokens", "400 12/16"],
+		["caption", "3 threads · 2 repos", "400 12/16"],
 		["overline", "FOLDERS", "600 11/16 +0.06em"],
 		["code", "src/agent/tools.ts", "mono 13/20"],
-		["code-sm", "claude-opus-4 · 3f2a9c1", "mono 12/16"],
+		["code-sm", "12:42 · 1,204 tokens · 3f2a9c1", "mono 12/16"],
 	];
 	document.getElementById("type").innerHTML = type
 		.map(([role, sample, spec]) => {
@@ -156,7 +157,7 @@
 				<div class="sec">
 					<h2>Devices</h2>
 					<div class="card">
-						<div class="row"><div class="main"><div class="name">MacBook Pro</div><div class="sub">This device</div></div><span class="meta">2m ago</span></div>
+						<div class="row"><div class="main"><div class="name">MacBook Pro</div><div class="sub">This device</div></div><span class="meta" style="font:var(--type-code-sm)">2m</span></div>
 					</div>
 				</div>
 			</div>
