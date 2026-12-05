@@ -1,5 +1,5 @@
-// One-off design audit of public/: colours, font sizes, font families and type tokens.
-// Run: node scripts/design-audit.ts [--json]
+// Design audit of public/: colours, font sizes, font families and type tokens; --check is the design system's guard.
+// Run: node scripts/design-audit.ts [--json | --check]
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -146,7 +146,40 @@ const out = {
 	tsxColors,
 	tsxStyle,
 };
-if (process.argv.includes("--json")) console.log(JSON.stringify(out, null, 1));
+if (process.argv.includes("--check")) {
+	/*
+	 * The design system's guard (docs/design-system.md §7): style.css draws only with tokens. A colour (hex, rgb(),
+	 * hsl()) or a raw font size outside public/app/tokens.css fails, except a mask's alpha (#000 in a gradient that
+	 * only sets how much shows) and what ALLOWED names: content that isn't interface. Illustrations in TS (faces.ts)
+	 * are not checked.
+	 */
+	const ALLOWED = [
+		/\.files-media-video \{[^}]*background: #000;/, // a video's letterbox: black, as every player's
+		/\.viewer-body iframe \{[^}]*background: #fff;/, // a hosted page's own default ground
+	];
+	const allowed = new Set<number>();
+	for (const re of ALLOWED) {
+		const m = re.exec(css);
+		if (m) {
+			const at = css.slice(0, m.index + m[0].length).split("\n").length - 1;
+			allowed.add(at);
+		}
+	}
+	const problems: string[] = [];
+	lines.forEach((line, i) => {
+		if (/^\s*(\/\*|\*)/.test(line) || allowed.has(i)) return;
+		if (/mask-image:/.test(line)) return;
+		if (/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/.test(line)) problems.push(`style.css:${i + 1} colour outside tokens: ${line.trim()}`);
+		// An em size is relative to the text it sits in (inline code, a heading in a reply): allowed.
+		if (/^\s*font-size:\s*[\d.]+px/.test(line) || /^\s*font:\s*[^;]*\d+(?:\.\d+)?px/.test(line))
+			problems.push(`style.css:${i + 1} raw font size: ${line.trim()}`);
+	});
+	if (problems.length) {
+		console.error(problems.join("\n") + `\n${problems.length} value(s) bypass the design system's tokens`);
+		process.exit(1);
+	}
+	console.log("style.css draws only with the design system's tokens");
+} else if (process.argv.includes("--json")) console.log(JSON.stringify(out, null, 1));
 else {
 	console.log("token colours (distinct):", out.tokenColors.length);
 	console.log("ad-hoc colours outside token blocks (distinct):", out.adhocColors.length,

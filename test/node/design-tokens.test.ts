@@ -14,3 +14,11 @@ it("every generated colour pair meets its contrast", () => {
 	expect(checks.length).toBe(946);
 	expect(failed.map((c) => `${c.what}: ${c.ratio.toFixed(2)}:1 < ${c.min}`)).toEqual([]);
 });
+
+// The guard (scripts/design-audit.ts --check): style.css draws only with the tokens, no colour or px font size of its own.
+it("style.css draws only with the design system's tokens", async () => {
+	const { execFile } = await import("node:child_process");
+	const { promisify } = await import("node:util");
+	const { stdout } = await promisify(execFile)(process.execPath, ["scripts/design-audit.ts", "--check"]);
+	expect(stdout).toContain("draws only with the design system's tokens");
+});

@@ -5,7 +5,7 @@
  * Three tiers. Components read tier 2 (and tier 3 where one exists), never a scale step or a raw value.
  *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the used color-scheme via light-dark().
  *   2. Semantic: --color-*, --font-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*, --z-*.
- *   3. Component: --code-*.
+ *   3. Component: --code-token-* (Shiki's syntax colours) and --avatar-* (the faces' palette).
  * Surfaces re-declare every --color-* role: .surface-nav (the sidebar) and .surface-graphite (the dark blocks).
  * The theme is the root's color-scheme. Needs light-dark(): Safari 17.5, Chrome 123, Firefox 120.
  */
@@ -266,6 +266,21 @@
 	/* Hover and press on a transparent control, on any surface: the local words' colour, faint. */
 	--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);
 	--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);
+	/* Tier 3: an agent's tile, the faces' palette (ui/common/faces.ts): illustration, the same in both themes. */
+	--avatar-orange: #4a2036;
+	--avatar-orange-ink: #ff9ec7;
+	--avatar-blue: #232a4d;
+	--avatar-blue-ink: #9db4ff;
+	--avatar-green: #14334a;
+	--avatar-green-ink: #7cc8ff;
+	--avatar-purple: #2c2147;
+	--avatar-purple-ink: #c9a7ff;
+	--avatar-red: #3a3526;
+	--avatar-red-ink: #efe6cc;
+	--avatar-teal: #123a36;
+	--avatar-teal-ink: #6fd6c4;
+	--avatar-slate: #1e2738;
+	--avatar-slate-ink: #8fa3c7;
 
 	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
 	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */
@@ -469,11 +484,11 @@
 	--color-chart-1: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-chart-2: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-chart-grid: light-dark(var(--gray-l6), var(--gray-d6));
-	--code-keyword: light-dark(#b42371, #f47fae);
-	--code-string: light-dark(#2f7a3e, #7cc78d);
-	--code-function: light-dark(#6e48c4, #c4a2f5);
-	--code-constant: light-dark(#0b5cad, #7cb4f2);
-	--code-comment: light-dark(var(--gray-l11), var(--gray-d11));
+	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-string: light-dark(#2f7a3e, #7cc78d);
+	--code-token-function: light-dark(#6e48c4, #c4a2f5);
+	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
+	--code-token-comment: light-dark(var(--gray-l11), var(--gray-d11));
 }
 
 /* Back to the page's roles inside another surface (a menu opened from the sidebar). */
@@ -555,11 +570,11 @@
 	--color-chart-1: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-chart-2: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-chart-grid: light-dark(var(--gray-l6), var(--gray-d6));
-	--code-keyword: light-dark(#b42371, #f47fae);
-	--code-string: light-dark(#2f7a3e, #7cc78d);
-	--code-function: light-dark(#6e48c4, #c4a2f5);
-	--code-constant: light-dark(#0b5cad, #7cb4f2);
-	--code-comment: light-dark(var(--gray-l11), var(--gray-d11));
+	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-string: light-dark(#2f7a3e, #7cc78d);
+	--code-token-function: light-dark(#6e48c4, #c4a2f5);
+	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
+	--code-token-comment: light-dark(var(--gray-l11), var(--gray-d11));
 	background: var(--color-bg);
 	color: var(--color-text);
 }
@@ -643,11 +658,11 @@
 	--color-chart-1: light-dark(var(--sand-l12), var(--gray-d12));
 	--color-chart-2: light-dark(var(--sand-l11), var(--gray-d11));
 	--color-chart-grid: light-dark(var(--sand-l6), var(--gray-d6));
-	--code-keyword: light-dark(#b42371, #f47fae);
-	--code-string: light-dark(#2f7a3e, #7cc78d);
-	--code-function: light-dark(#6e48c4, #c4a2f5);
-	--code-constant: light-dark(#0b5cad, #7cb4f2);
-	--code-comment: light-dark(var(--sand-l11), var(--gray-d11));
+	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-string: light-dark(#2f7a3e, #7cc78d);
+	--code-token-function: light-dark(#6e48c4, #c4a2f5);
+	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
+	--code-token-comment: light-dark(var(--sand-l11), var(--gray-d11));
 	background: var(--color-bg);
 	color: var(--color-text);
 }
@@ -731,11 +746,11 @@
 	--color-chart-1: var(--gray-d12);
 	--color-chart-2: var(--gray-d11);
 	--color-chart-grid: var(--gray-d6);
-	--code-keyword: #f47fae;
-	--code-string: #7cc78d;
-	--code-function: #c4a2f5;
-	--code-constant: #7cb4f2;
-	--code-comment: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
+	--code-token-keyword: #f47fae;
+	--code-token-string: #7cc78d;
+	--code-token-function: #c4a2f5;
+	--code-token-constant: #7cb4f2;
+	--code-token-comment: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
 	background: var(--color-bg);
 	color: var(--color-text);
 }
@@ -819,11 +834,11 @@
 	--color-chart-1: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-chart-2: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-chart-grid: light-dark(var(--gray-l6), var(--gray-d6));
-	--code-keyword: light-dark(#b42371, #f47fae);
-	--code-string: light-dark(#2f7a3e, #7cc78d);
-	--code-function: light-dark(#6e48c4, #c4a2f5);
-	--code-constant: light-dark(#0b5cad, #7cb4f2);
-	--code-comment: light-dark(var(--gray-l11), var(--gray-d11));
+	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-string: light-dark(#2f7a3e, #7cc78d);
+	--code-token-function: light-dark(#6e48c4, #c4a2f5);
+	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
+	--code-token-comment: light-dark(var(--gray-l11), var(--gray-d11));
 	background: var(--color-bg);
 	color: var(--color-text);
 }

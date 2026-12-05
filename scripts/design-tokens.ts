@@ -212,8 +212,8 @@ type Role = { name: string; light: Value; dark: Value } & Partial<Record<Exclude
 const tint = (step: string, pct: number): Value => ({ mix: step, pct, with: "transparent" });
 const both = (v: Value): Override => ({ light: v, dark: v });
 const role = (name: string, light: Value, dark: Value = light, rest: Partial<Role> = {}): Role => ({ name, light, dark, ...rest });
-/** The custom property a role is written to: --color-* for colour roles, --code-* for syntax colours. */
-const prop = (r: Role) => (r.name.startsWith("code-") ? `--${r.name}` : `--color-${r.name}`);
+/** The custom property a role is written to: --color-* for colour roles; Shiki's --code-token-* for syntax colours. */
+const prop = (r: Role) => (r.name.startsWith("code-") ? `--code-token-${r.name.slice(5)}` : `--color-${r.name}`);
 
 const MEANINGS: { role: string; hue: string; words: boolean; on: [Value, Value] }[] = [
 	{ role: "accent", hue: "blue", words: true, on: ["#ffffff", "#ffffff"] },
@@ -454,6 +454,17 @@ function allChecks(): Check[] {
 
 // ---------------------------------------------------------------- tokens.css
 
+/** An agent tile's ground and letter, by the colour name the server stores (state.js AGENT_COLOR_NAMES). */
+const AVATARS: Record<string, [Hex, Hex]> = {
+	orange: ["#4a2036", "#ff9ec7"],
+	blue: ["#232a4d", "#9db4ff"],
+	green: ["#14334a", "#7cc8ff"],
+	purple: ["#2c2147", "#c9a7ff"],
+	red: ["#3a3526", "#efe6cc"],
+	teal: ["#123a36", "#6fd6c4"],
+	slate: ["#1e2738", "#8fa3c7"],
+};
+
 /** What a touch screen changes: a finger's targets, and 16px fields so iOS doesn't zoom in on focus. Text stays. */
 const TOUCH = ["--control-h-sm: 44px;", "--control-h-md: 44px;", "--control-h-lg: 48px;", "--type-input: 400 16px/24px var(--font-sans);"];
 
@@ -470,7 +481,7 @@ function render(): string {
  * Three tiers. Components read tier 2 (and tier 3 where one exists), never a scale step or a raw value.
  *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the used color-scheme via light-dark().
  *   2. Semantic: --color-*, --font-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*, --z-*.
- *   3. Component: --code-*.
+ *   3. Component: --code-token-* (Shiki's syntax colours) and --avatar-* (the faces' palette).
  * Surfaces re-declare every --color-* role: .surface-nav (the sidebar) and .surface-graphite (the dark blocks).
  * The theme is the root's color-scheme. Needs light-dark(): Safari 17.5, Chrome 123, Firefox 120.
  */`);
@@ -484,6 +495,8 @@ function render(): string {
 	out("\t/* Hover and press on a transparent control, on any surface: the local words' colour, faint. */");
 	out("\t--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);");
 	out("\t--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);");
+	out("\t/* Tier 3: an agent's tile, the faces' palette (ui/common/faces.ts): illustration, the same in both themes. */");
+	for (const [name, [tile, ink]] of Object.entries(AVATARS)) out(`\t--avatar-${name}: ${tile};\n\t--avatar-${name}-ink: ${ink};`);
 	out(`
 	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
 	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */

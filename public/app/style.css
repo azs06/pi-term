@@ -4443,7 +4443,7 @@ body[data-tab="agent"] .bar {
 	transition: box-shadow 0.15s;
 }
 body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
-	box-shadow: 0 1px 0 var(--color-border-subtle), 0 6px 14px -8px rgb(0 0 0 / 0.22);
+	box-shadow: 0 1px 0 var(--color-border-subtle), var(--shadow-1);
 }
 
 .log {
@@ -5005,7 +5005,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .menu-spot {
 	position: absolute;
-	box-shadow: 0 0 0 200vmax var(--color-scrim, rgb(0 0 0 / 0.45));
+	box-shadow: 0 0 0 200vmax var(--color-scrim);
 }
 .menu-emojis {
 	display: flex;
@@ -5119,15 +5119,10 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
  * A reply's code block once the transcript has finished it (ui/transcript/codeBlocks.ts): a slim header, its language on
  * the left and a copy button on the right, over the code, which scrolls sideways on its own so the header stays put.
  * Its colours are Shiki's CSS-variables theme (ui/transcript/highlight.ts), restrained: keywords, strings, names and
- * constants take a muted hue each, comments the muted text, the rest the text's colour. light-dark() follows the
- * page's color-scheme, so every style's light and dark get them (a browser without it shows the code plain).
+ * constants take a muted hue each, comments the muted text, the rest the text's colour: --code-token-* (tokens.css),
+ * which every surface re-declares.
  */
 .body pre[data-code-block] {
-	--code-token-keyword: light-dark(#b42371, #f47fae);
-	--code-token-string: light-dark(#2f7a3e, #7cc78d);
-	--code-token-function: light-dark(#6e48c4, #c4a2f5);
-	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
-	--code-token-comment: var(--color-text-muted);
 	padding: 0;
 	/* The code scrolls, not the block, so the copy button's reach (below) isn't clipped. */
 	overflow: visible;
@@ -6639,7 +6634,7 @@ button:disabled {
 	overscroll-behavior: contain;
 }
 .sheet::backdrop {
-	background: rgb(0 0 0 / 0.55);
+	background: var(--color-scrim);
 }
 /* A dialog takes focus itself on opening (so Tab starts inside it): the box is not a control, so no ring around it all. */
 .sheet:focus-visible,
@@ -7632,7 +7627,7 @@ button.danger {
 }
 
 .token::backdrop {
-	background: rgb(4 9 18 / 0.72);
+	background: var(--color-scrim);
 }
 
 .token-title {
@@ -8288,7 +8283,7 @@ button.danger {
 	position: fixed;
 	z-index: calc(var(--z-drawer) - 1);
 	inset: 0;
-	background: rgb(0 0 0 / 0.4);
+	background: var(--color-scrim);
 	/* Fades with the drawer, taking no taps until it covers the chat. */
 	--drawer-progress: 0;
 	opacity: var(--drawer-progress);
@@ -11016,22 +11011,6 @@ body:not([data-tab="agent"]) .temp-banner {
  * light and dark, as the faces are. No tile is green, red or amber, which say working, failed and your turn; the stored
  * names stay the server's (state.js AGENT_COLOR_NAMES says what each draws now). The plain tile is ink on paper, as Main's.
  */
-:root {
-	--avatar-orange: #4a2036;
-	--avatar-orange-ink: #ff9ec7;
-	--avatar-blue: #232a4d;
-	--avatar-blue-ink: #9db4ff;
-	--avatar-green: #14334a;
-	--avatar-green-ink: #7cc8ff;
-	--avatar-purple: #2c2147;
-	--avatar-purple-ink: #c9a7ff;
-	--avatar-red: #3a3526;
-	--avatar-red-ink: #efe6cc;
-	--avatar-teal: #123a36;
-	--avatar-teal-ink: #6fd6c4;
-	--avatar-slate: #1e2738;
-	--avatar-slate-ink: #8fa3c7;
-}
 .agent-avatar[data-color="orange"] {
 	background: var(--avatar-orange);
 	color: var(--avatar-orange-ink);
@@ -12967,7 +12946,7 @@ button:where(.primary:not(.round)):active:not(:disabled) {
 /* A waiting card is the one raised thing over the chat: the stronger edge and the large shadow, a step above the composer. */
 .approval:not(.approval-gone) {
 	border: 1px solid var(--color-border-strong);
-	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), var(--shadow-3);
+	box-shadow: var(--shadow-3);
 }
 /* On a dark page a shadow doesn't show: the card takes the composer's lifted surface, and its code box sinks to the page's. */
 .approval {
@@ -13000,7 +12979,7 @@ button:where(.primary:not(.round)):active:not(:disabled) {
 .mention-menu {
 	bottom: calc(100% + 10px);
 	border-color: var(--color-border-overlay);
-	box-shadow: var(--shadow-4), 0 0 0 1px rgb(0 0 0 / 0.02);
+	box-shadow: var(--shadow-4);
 }
 body:has(#mention-menu) .starters {
 	visibility: hidden;
@@ -13053,7 +13032,7 @@ body:has(#mention-menu) .starters {
    ::backdrop gets the half-black it had before. */
 .sheet::backdrop,
 .token::backdrop {
-	background: var(--color-scrim, rgb(0 0 0 / 0.5));
+	background: var(--color-scrim);
 }
 .sidebar-backdrop {
 	background: var(--color-scrim);
@@ -13172,11 +13151,11 @@ body:has(#mention-menu) .starters {
  * the cards, and the knob 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
  */
 .switch {
-	background: light-dark(#848c96, #666d77);
+	background: var(--color-border-strong);
 }
 .switch::before {
 	background: var(--color-surface);
-	box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), var(--shadow-2);
+	box-shadow: var(--shadow-control);
 }
 .switch:checked {
 	background: var(--color-primary);
@@ -14263,7 +14242,7 @@ body[data-thread] .bar-agent-next {
    it: a rule and a shadow at its top edge, nothing faded, so no control in the card ever looks disabled. Only content
    passes under it: Show all and the choices are in the foot itself. */
 .approval[data-more-below] .approval-foot {
-	box-shadow: 0 -1px 0 var(--color-border-subtle), 0 -6px 10px -6px rgb(0 0 0 / 0.18);
+	box-shadow: 0 -1px 0 var(--color-border-subtle), var(--shadow-up);
 }
 .approval-command {
 	max-height: none;
@@ -15968,7 +15947,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		position: fixed;
 		inset: 0;
 		z-index: calc(var(--z-dialog) - 1);
-		background: rgb(0 0 0 / 0.4);
+		background: var(--color-scrim);
 	}
 	.avatar-pop {
 		position: fixed;
@@ -17363,7 +17342,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	font: var(--type-small);
 }
 .machine-folder-error {
-	color: var(--color-danger, #c62828);
+	color: var(--color-danger);
 	font: var(--type-small);
 }
 .project-local-row {
