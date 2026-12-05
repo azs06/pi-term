@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { aliasLabel, branchPreview, dropPublished, MAX_PUBLISHED, previewPending, publishedRecords, recordPublished, sameIncarnation } from "../../src/published.ts";
-import { liveCount, previewComing, previewMeta, publishedMeta, shortUrl } from "../../public/app/ui/changes/published.ts";
+import { aliasLabel, branchPreview, dropPublished, MAX_PUBLISHED, previewPending, publishedRecords, recordPublished, sameIncarnation, setPublishedDismissed } from "../../src/published.ts";
+import { AUTO_HIDE_MS, chipLabel, hiddenRecently, liveCount, nextHideIn, onStrip, previewComing, previewMeta, publishedMeta, shortUrl, stripItems } from "../../public/app/ui/changes/published.ts";
 
 const kv = () => {
 	const map = new Map<string, unknown>();
@@ -34,15 +34,57 @@ it("reads a branch's preview from its Workers Build check run, the alias first",
 });
 
 it("words the strip's rows", () => {
-	const app = { kind: "app" as const, name: "demo", version: 4, url: "https://apps.example/demo/", publicUrl: "https://apps.example/p/demo/", publicVersion: 3, updatedAt: 0 };
-	expect(publishedMeta(app)).toBe("App · v4 · public (v3)");
-	expect(publishedMeta({ ...app, publicUrl: null, publicVersion: null })).toBe("App · v4 · only you");
-	expect(publishedMeta({ kind: "file", id: "x", name: "a.pdf", url: "u", publicUrl: null, contentType: "", size: 1, updatedAt: 0 })).toBe("Shared file · only you");
+	const now = Date.now();
+	const app = { kind: "app" as const, name: "demo", version: 4, url: "https://apps.example/demo/", publicUrl: "https://apps.example/p/demo/", publicVersion: 3, updatedAt: 0, publishedAt: now };
+	expect(publishedMeta(app)).toBe("App · v4");
+	expect(publishedMeta({ ...app, demo: true })).toBe("Demo · v4");
+	expect(publishedMeta({ kind: "file", id: "x", name: "a.pdf", url: "u", publicUrl: null, contentType: "", size: 1, updatedAt: 0 })).toBe("Shared file");
 	expect(previewMeta({ url: "u", name: "n", state: "building" })).toBe("Cloudflare preview · building · public, managed on Cloudflare");
 	expect(shortUrl("https://pi-session-site.acct.workers.dev/")).toBe("pi-session-site.acct.workers.dev");
 	expect(shortUrl("https://apps.example/demo/")).toBe("apps.example/demo");
 	expect(liveCount({ items: [app], preview: { url: "u", name: "n", state: "ready" } })).toBe(2);
 	expect(liveCount(undefined)).toBe(0);
+	// A build with no URL yet counts: the chip says a preview is coming.
+	expect(liveCount({ items: [], pending: true })).toBe(1);
+	expect(chipLabel({ items: [], pending: true })).toBe("Preview building…");
+	expect(chipLabel({ items: [app], preview: { url: "u", name: "n", state: "building" } }, now)).toBe("1 artifact · Preview");
+	expect(chipLabel({ items: [app, { ...app, name: "b" }] }, now)).toBe("2 artifacts");
+});
+
+it("shows an artifact above the composer for 24 hours unless hidden, and says when the next one goes", () => {
+	const now = 10 * AUTO_HIDE_MS;
+	const base = { kind: "file" as const, id: "x", name: "a.pdf", url: "u", publicUrl: null, contentType: "", size: 1, updatedAt: 0 };
+	const fresh = { ...base, publishedAt: now - 1000 };
+	const old = { ...base, id: "y", publishedAt: now - AUTO_HIDE_MS };
+	const hidden = { ...base, id: "z", publishedAt: now - 1000, dismissedAt: now - 500 };
+	expect(onStrip(fresh, now)).toBe(true);
+	expect(onStrip(old, now)).toBe(false);
+	expect(onStrip(hidden, now)).toBe(false);
+	expect(hiddenRecently(hidden, now)).toBe(true);
+	expect(hiddenRecently({ ...hidden, publishedAt: now - AUTO_HIDE_MS }, now)).toBe(false);
+	expect(stripItems({ items: [fresh, old, hidden] }, now).map((item) => (item.kind === "file" ? item.id : item.name))).toEqual(["x"]);
+	expect(liveCount({ items: [old, hidden] }, now)).toBe(0);
+	expect(nextHideIn({ items: [fresh, old] }, now)).toBe(AUTO_HIDE_MS - 1000);
+	expect(nextHideIn({ items: [old] }, now)).toBeUndefined();
+});
+
+it("hides a record from the strip by its publish, brings it back, and a republish clears the hide", () => {
+	const store = kv();
+	recordPublished(store, 3, "app", "demo", 1);
+	recordPublished(store, 3, "file", "f1", 2);
+	// A stale hide (an older publish) changes nothing.
+	expect(setPublishedDismissed(store, 3, "app", "demo", true, 0, 50)).toBe(false);
+	expect(setPublishedDismissed(store, 3, "app", "demo", true, 1, 50)).toBe(true);
+	expect(publishedRecords(store, 3)).toEqual([
+		{ kind: "file", key: "f1", at: 2 },
+		{ kind: "app", key: "demo", at: 1, dismissedAt: 50 },
+	]);
+	expect(setPublishedDismissed(store, 3, "app", "demo", false, 1)).toBe(true);
+	expect(publishedRecords(store, 3)[1]).toEqual({ kind: "app", key: "demo", at: 1 });
+	setPublishedDismissed(store, 3, "app", "demo", true, undefined, 60);
+	recordPublished(store, 3, "app", "demo", 70);
+	expect(publishedRecords(store, 3)[0]).toEqual({ kind: "app", key: "demo", at: 70 });
+	expect(setPublishedDismissed(store, 3, "app", "missing", true)).toBe(false);
 });
 
 it("tells an app made again under a name from the one a chat published, and drops records found gone", () => {

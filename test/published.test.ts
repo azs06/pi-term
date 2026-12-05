@@ -70,6 +70,31 @@ it("leaves out an app deleted and made again under the same name, a deleted chat
 	expect((await published(stub, 4242)).items).toEqual([]);
 });
 
+it("hides an artifact from a chat's strip and brings it back, by its publish", async () => {
+	const stub = agent("published-dismiss");
+	const bucket = env.FILES!;
+	await publishApp(bucket, "dismiss-app", { "index.html": "<h1>v1</h1>" });
+	const at = Date.now();
+	await inside(stub, (_instance, state) => recordPublished(state.storage.kv, 1, "app", "dismiss-app", at));
+	const patch = (body: unknown) => stub.fetch("https://agent/published", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	let item = (await published(stub, 1)).items[0];
+	expect(item).toMatchObject({ name: "dismiss-app", publishedAt: at });
+	expect(item.dismissedAt).toBeUndefined();
+	// A stale hide (another publish) changes nothing; the right one hides it, and the app stays.
+	expect(await (await patch({ conversation: 1, kind: "app", key: "dismiss-app", dismissed: true, at: at - 1 })).json()).toEqual({ ok: true, updated: false });
+	expect(await (await patch({ conversation: 1, kind: "app", key: "dismiss-app", dismissed: true, at })).json()).toEqual({ ok: true, updated: true });
+	item = (await published(stub, 1)).items[0];
+	expect(item.dismissedAt).toBeTypeOf("number");
+	expect(item.url).toMatch(/\/dismiss-app\/$/);
+	await patch({ conversation: 1, kind: "app", key: "dismiss-app", dismissed: false, at });
+	expect((await published(stub, 1)).items[0].dismissedAt).toBeUndefined();
+	// Bad asks: a chat that isn't there, a bad kind or flag.
+	expect((await patch({ conversation: 4242, kind: "app", key: "dismiss-app", dismissed: true })).status).toBe(404);
+	expect((await patch({ conversation: 1, kind: "page", key: "dismiss-app", dismissed: true })).status).toBe(400);
+	expect((await patch({ conversation: 1, kind: "app", key: "dismiss-app", dismissed: "yes" })).status).toBe(400);
+	await deleteApp(bucket, "dismiss-app");
+});
+
 it("shows a chat's newest few only", async () => {
 	const stub = agent("published-cap");
 	const bucket = env.FILES!;

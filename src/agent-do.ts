@@ -42,7 +42,7 @@ import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advi
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
 import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts";
 import { type DeployStatus, deployStatus, type Running } from "./deploy/status.ts";
-import { type BranchPreview, branchPreview, dropPublished, forgetPublished, MAX_SHOWN, type PublishedRecord, previewPending, publishedRecords, recordPublished, sameIncarnation } from "./published.ts";
+import { type BranchPreview, branchPreview, dropPublished, forgetPublished, MAX_SHOWN, type PublishedRecord, previewPending, publishedRecords, recordPublished, sameIncarnation, setPublishedDismissed } from "./published.ts";
 import { currentApp, PUBLIC_PREFIX, publicApp } from "./apps/store.ts";
 import { type DemoMachine, publishDemo } from "./apps/demo.ts";
 import type { GalleryItem } from "./gallery.ts";
@@ -2546,6 +2546,17 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/published") return Response.json(await this.published(Number(url.searchParams.get("conversation") ?? ROOT_CONVERSATION_ID)));
+			if (request.method === "PATCH" && url.pathname === "/published") {
+				const body = (await request.json().catch(() => ({}))) as { conversation?: unknown; kind?: unknown; key?: unknown; dismissed?: unknown; at?: unknown };
+				const conversationId = Number(body.conversation ?? url.searchParams.get("conversation") ?? ROOT_CONVERSATION_ID);
+				if (!Number.isSafeInteger(conversationId) || conversationId <= 0 || !this.livingChat(conversationId)) return Response.json({ error: "chat not found" }, { status: 404 });
+				if ((body.kind !== "app" && body.kind !== "file") || typeof body.key !== "string" || body.key === "" || typeof body.dismissed !== "boolean") {
+					return Response.json({ error: "bad published dismiss request" }, { status: 400 });
+				}
+				const expectedAt = typeof body.at === "number" && Number.isFinite(body.at) ? body.at : undefined;
+				const updated = setPublishedDismissed(this.ctx.storage.kv, conversationId, body.kind, body.key, body.dismissed, expectedAt);
+				return Response.json({ ok: true, updated });
+			}
 			if (request.method === "GET" && url.pathname === "/git") {
 				// With session: a coding session's changes (the Changes panel), and with path, one file's diff.
 				const sessionId = url.searchParams.get("session");
@@ -6717,25 +6728,26 @@ export class AgentDO extends DurableObject<Env> {
 	 * page's), and a coding session's branch preview (`pending` while its build runs and has no URL yet). Records found
 	 * gone are dropped. Nothing for a chat that isn't one of the user's, or was deleted.
 	 */
-	private async published(conversationId: number): Promise<{ items: GalleryItem[]; preview?: BranchPreview; pending?: true }> {
+	private async published(conversationId: number): Promise<{ items: (GalleryItem & { publishedAt: number; dismissedAt?: number })[]; preview?: BranchPreview; pending?: true }> {
 		if (!Number.isSafeInteger(conversationId) || conversationId <= 0 || !this.livingChat(conversationId)) return { items: [] };
 		const bucket = this.env.FILES;
 		const records = publishedRecords(this.ctx.storage.kv, conversationId).slice(0, MAX_SHOWN);
-		const items: GalleryItem[] = [];
+		const items: (GalleryItem & { publishedAt: number; dismissedAt?: number })[] = [];
 		const gone: PublishedRecord[] = [];
 		if (bucket !== undefined) {
 			const appsBase = this.env.APPS_URL?.replace(/\/$/, "");
 			const demosBase = this.env.DEMOS_URL?.replace(/\/$/, "") ?? appsBase;
 			const base = this.env.PUBLIC_URL?.replace(/\/$/, "");
 			const found = await Promise.all(
-				records.map(async (record): Promise<GalleryItem | undefined> => {
+				records.map(async (record): Promise<(GalleryItem & { publishedAt: number; dismissedAt?: number }) | undefined> => {
+					const timing = { publishedAt: record.at, ...(record.dismissedAt !== undefined ? { dismissedAt: record.dismissedAt } : {}) };
 					if (record.kind === "app") {
 						if (appsBase === undefined) return undefined;
 						const app = await currentApp(bucket, record.key);
 						if (app === undefined || !sameIncarnation(record, app)) return void gone.push(record);
 						const shared = await publicApp(bucket, app.name);
 						const host = app.demo ? demosBase : appsBase;
-						return { kind: "app", ...(app.demo ? { demo: true as const } : {}), name: app.name, version: app.version, url: `${host}/${app.name}/`, publicUrl: shared === undefined ? null : `${host}/${PUBLIC_PREFIX}/${app.name}/`, publicVersion: shared?.version ?? null, updatedAt: app.updatedAt };
+						return { kind: "app", ...(app.demo ? { demo: true as const } : {}), name: app.name, version: app.version, url: `${host}/${app.name}/`, publicUrl: shared === undefined ? null : `${host}/${PUBLIC_PREFIX}/${app.name}/`, publicVersion: shared?.version ?? null, updatedAt: app.updatedAt, ...timing };
 					}
 					if (base === undefined) return undefined;
 					const [object] = (await bucket.list({ prefix: `files/${record.key}/`, include: ["httpMetadata", "customMetadata"] })).objects;
@@ -6743,7 +6755,7 @@ export class AgentDO extends DurableObject<Env> {
 					const name = object.key.split("/").slice(2).join("/");
 					const link = `${record.key}/${encodeURIComponent(name)}`;
 					const shared = (await bucket.head(`public/${record.key}`)) !== null;
-					return { kind: "file", id: record.key, name, url: `${base}/files/${link}`, publicUrl: shared ? `${base}/s/${link}` : null, contentType: object.httpMetadata?.contentType ?? "application/octet-stream", size: object.size, updatedAt: Date.parse(object.customMetadata?.sharedAt ?? "") || object.uploaded.getTime() };
+					return { kind: "file", id: record.key, name, url: `${base}/files/${link}`, publicUrl: shared ? `${base}/s/${link}` : null, contentType: object.httpMetadata?.contentType ?? "application/octet-stream", size: object.size, updatedAt: Date.parse(object.customMetadata?.sharedAt ?? "") || object.uploaded.getTime(), ...timing };
 				}),
 			);
 			for (const item of found) if (item !== undefined) items.push(item);

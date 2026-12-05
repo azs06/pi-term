@@ -20,12 +20,27 @@ export function Toast() {
 		el.style.bottom = `${Math.max(16, innerHeight - composerTop + 8)}px`;
 		el.hidePopover?.();
 		el.showPopover?.();
-		const timer = setTimeout(hideToast, toast.level === "error" ? 8000 : 4000);
+		const duration = toast.level === "error" ? 8000 : toast.action ? 6000 : 4000;
+		const timer = setTimeout(hideToast, duration);
 		return () => clearTimeout(timer);
 	}, [toast]);
 	return (
-		<div id="toast" className="toast" role="status" aria-live="polite" popover="manual" hidden={!toast} data-level={toast?.level} ref={ref} onClick={hideToast}>
-			{toast?.text}
+		<div id="toast" className={`toast${toast?.action ? " has-action" : ""}`} role="status" aria-live="polite" popover="manual" hidden={!toast} data-level={toast?.level} ref={ref} onClick={hideToast}>
+			<span>{toast?.text}</span>
+			{toast?.action && (
+				<button
+					type="button"
+					className="toast-action"
+					onClick={(event) => {
+						event.stopPropagation();
+						const run = toast.action?.run;
+						hideToast();
+						run?.();
+					}}
+				>
+					{toast.action.label}
+				</button>
+			)}
 		</div>
 	);
 }

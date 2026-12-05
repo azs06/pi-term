@@ -6,8 +6,10 @@ import { app, patch } from "../store/app.ts";
 
 let seq = 0;
 
-export function toast(level: "info" | "error", text: string): void {
-	patch("ui", { toast: { level, text, seq: ++seq } });
+export type ToastAction = { label: string; run: () => void };
+
+export function toast(level: "info" | "error", text: string, action?: ToastAction): void {
+	patch("ui", { toast: { level, text, seq: ++seq, ...(action ? { action } : {}) } });
 }
 
 export function hideToast(): void {
