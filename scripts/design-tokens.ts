@@ -7,10 +7,11 @@
  * system keeps the app's look. Between pins the offset is interpolated; at an unpinned end it fades to the reference.
  * Step 10 (a solid's hover) is derived from step 9 by a fixed lightness step unless pinned, so a hover always shows.
  *
- * The colour roles (tier 2) are data (ROLES below), written for three surfaces: the page (:root), the sidebar
- * (.surface-nav) and the graphite blocks (.surface-graphite). Each surface re-declares every role, so a component
- * inside reads the same names and gets that surface's colours. The contrast checks are generated from the same
- * roles, for every surface in both themes, so a pair the app draws is a pair the build checks.
+ * The colour roles (tier 2) are data (ROLES below), written for four surfaces: the page (:root and .surface-page),
+ * the sidebar (.surface-nav), the graphite blocks (.surface-graphite) and what floats (.surface-raised). Each surface
+ * re-declares every role, so a component inside reads the same names and gets that surface's colours, however the
+ * surfaces nest. The contrast checks are generated from the same roles, for every surface in both themes, so a pair
+ * the app draws is a pair the build checks; a value the checker can't resolve is an error, not a skipped check.
  *
  *   node scripts/design-tokens.ts            write public/app/tokens.css; print the scales and any failed check
  *   node scripts/design-tokens.ts --verbose  print every check
@@ -123,12 +124,13 @@ const RADIX: Record<string, { light: Scale; dark: Scale }> = {
 
 /**
  * The pins are the colours PiTerm has shipped (style.css before the design system), at the step whose job they do:
- *   gray light  2 page canvas · 3 pill/fill · 4 fill hover · 6 card edge and rule · 7 pill edge · 8 pill edge hover
- *               9 the 3:1 control edge · 11 muted text · 12 ink
- *   gray dark   1 canvas · 2 page · 3 fill · 4 fill hover · 6 approval edge · 7 pill edge · 8 picked fill / dialog edge
+ *   gray light  2 page canvas · 3 pill/fill · 4 fill hover · 5 pressed · 6 card edge and rule · 7 pill edge
+ *               8 pill edge hover · 9 the 3:1 control edge · 11 muted text · 12 ink
+ *   gray dark   1 canvas · 2 page · 3 fill · 4 fill hover · 5 pressed · 6 approval edge · 7 pill edge · 8 picked fill / dialog edge
  *               9 control edge · 11 muted · 12 ink
- *   sand        the light sidebar: 2 its ground · 5 a picked row · 9 its control edge · 12 its ink
+ *   sand        the light sidebar: 2 its ground · 3–5 a row's fill, hover and pick · 9 its control edge · 12 its ink
  *   hues        9 the solid each meaning has used; 11 its text where the app had one.
+ * Fills 3→4→5 are spread to differ by 6% or more (CI checks it), which darkens light card and pill edges a step.
  * Moved to pass contrast: light green-11 (#12813f, 4.37:1 on its tint), sand-11 (#706d67, 4.21:1 on a picked row),
  * light amber-11 (#b45309, 4.37:1 on its tint), light red-11 (under 4.5:1 on its hover tint), sand-9 (#9b978e, 2.77:1:
  * under the 3:1 a control's edge needs); dark blue and red 9 and 10 (#2456d6 and #c4281c were under 3:1 against a
@@ -138,10 +140,10 @@ const FAMILIES: { name: string; ref: keyof typeof RADIX; light: Pins; dark: Pins
 	{
 		name: "gray",
 		ref: "slate",
-		light: { 2: "#f5f6f8", 3: "#f1f3f6", 4: "#e9ebee", 6: "#e2e5ea", 7: "#d5dae2", 8: "#b6bec9", 9: "#868d96", 11: "#5c626b", 12: "#101214" },
-		dark: { 1: "#0d0e10", 2: "#121315", 3: "#1c1e21", 4: "#26292d", 6: "#2d3138", 7: "#363b44", 8: "#5d626a", 9: "#6f7680", 11: "#a0a6af", 12: "#f1f2f3" },
+		light: { 2: "#f5f6f8", 3: "#f1f3f6", 4: "#e7eaee", 5: "#dee2e7", 6: "#d9dde3", 7: "#cfd4dc", 8: "#b6bec9", 9: "#868d96", 11: "#5c626b", 12: "#101214" },
+		dark: { 1: "#0d0e10", 2: "#121315", 3: "#1c1e21", 4: "#26292d", 5: "#2b2e34", 6: "#2d3138", 7: "#363b44", 8: "#5d626a", 9: "#6f7680", 11: "#a0a6af", 12: "#f1f2f3" },
 	},
-	{ name: "sand", ref: "sand", light: { 2: "#faf9f7", 5: "#ebe8e0", 9: "#8b877e", 11: "#625f59", 12: "#1e1d1b" }, dark: {} },
+	{ name: "sand", ref: "sand", light: { 2: "#faf9f7", 3: "#f5f3ef", 4: "#efece6", 5: "#e8e4db", 6: "#e2ded5", 9: "#8b877e", 11: "#625f59", 12: "#1e1d1b" }, dark: {} },
 	{ name: "blue", ref: "indigo", light: { 9: "#2456d6" }, dark: { 9: "#3562d4", 10: "#456fde", 11: "#7fa8ff" } },
 	{ name: "green", ref: "grass", light: { 9: "#17a34a", 11: "#0b6e33" }, dark: { 9: "#17a34a", 11: "#3ddc84" } },
 	{ name: "red", ref: "red", light: { 9: "#c4281c", 11: "#b21f06" }, dark: { 9: "#c23528", 10: "#d73e30", 11: "#ff6b5e" } },
@@ -157,7 +159,7 @@ const hueDiff = (a: number, b: number) => ((a - b + 540) % 360) - 180;
 function build(ref: Scale, pins: Pins, theme: Theme): Scale {
 	const refL = ref.map(oklch);
 	const pinned = Object.entries(pins).map(([k, v]) => ({ i: Number(k) - 1, c: oklch(v!) }));
-	if (!pinned.length) return [...ref];
+	if (!pinned.length) return withHover([...ref], pins, theme);
 	// A global hue turn and chroma ratio, from the pin nearest the solid step 9.
 	const main = [...pinned].sort((a, b) => Math.abs(a.i - 8) - Math.abs(b.i - 8))[0];
 	const chromatic = refL[main.i][1] > 0.03;
@@ -180,6 +182,10 @@ function build(ref: Scale, pins: Pins, theme: Theme): Scale {
 		const mix = (k: "dL" | "dC" | "dH") => a[k] + (b[k] - a[k]) * t;
 		return oklchToHex([L + mix("dL"), Math.max(0, C + mix("dC")), H + mix("dH")]);
 	});
+	return withHover(out, pins, theme);
+}
+/** Step 10 from step 9 by a fixed lightness step, unless pinned. */
+function withHover(out: Scale, pins: Pins, theme: Theme): Scale {
 	if (!pins[10]) {
 		const [L, C, H] = oklch(out[8]);
 		out[9] = oklchToHex([L + HOVER_STEP[theme], C, H]);
@@ -198,10 +204,16 @@ const FAMILY_RE = new RegExp(`^(${FAMILIES.map((f) => f.name).join("|")})-([ld])
  * "rgb(…)"), or a mix: { mix: value, pct, with: value } (color-mix in srgb; with "transparent" it is a tint).
  */
 type Value = string | { mix: string; pct: number; with: string };
-type Role = { name: string; light: Value; dark: Value; nav?: { light?: Value; dark?: Value }; graphite?: { light?: Value; dark?: Value } };
+type Surface = "page" | "nav" | "graphite" | "raised";
+type Override = { light?: Value; dark?: Value };
+/** A role: its page value in each theme, and what a surface draws instead (nav, graphite, raised). */
+type Role = { name: string; light: Value; dark: Value } & Partial<Record<Exclude<Surface, "page">, Override>>;
 
 const tint = (step: string, pct: number): Value => ({ mix: step, pct, with: "transparent" });
+const both = (v: Value): Override => ({ light: v, dark: v });
 const role = (name: string, light: Value, dark: Value = light, rest: Partial<Role> = {}): Role => ({ name, light, dark, ...rest });
+/** The custom property a role is written to: --color-* for colour roles, --code-* for syntax colours. */
+const prop = (r: Role) => (r.name.startsWith("code-") ? `--${r.name}` : `--color-${r.name}`);
 
 const MEANINGS: { role: string; hue: string; words: boolean; on: [Value, Value] }[] = [
 	{ role: "accent", hue: "blue", words: true, on: ["#ffffff", "#ffffff"] },
@@ -211,54 +223,62 @@ const MEANINGS: { role: string; hue: string; words: boolean; on: [Value, Value] 
 	{ role: "merged", hue: "violet", words: true, on: ["#ffffff", "#ffffff"] },
 ];
 
-const GRAPHITE_BG: { light: Value; dark: Value } = { light: "#17181a", dark: "gray-d5" };
-const graphiteGround = { graphite: GRAPHITE_BG };
-/** On graphite, muted words, links and failures sit a little nearer white than on the dark page: graphite is lighter. */
+/** Graphite: #17181a on the light page, gray-5 on the dark one (lighter than the page, so it reads as raised). */
+const GRAPHITE_BG: Override = { light: "#17181a", dark: "gray-d5" };
+/** Graphite is lighter than the dark page, so its muted words and hues sit a little nearer white. */
 const GRAPHITE_MUTED: Value = { mix: "gray-d11", pct: 0.7, with: "gray-d12" };
 const GRAPHITE_HUE: Record<string, Value> = {
 	accent: { mix: "blue-d11", pct: 0.75, with: "blue-d12" },
-	danger: { mix: "red-d11", pct: 0.65, with: "red-d12" },
+	danger: { mix: "red-d11", pct: 0.55, with: "red-d12" },
+	warning: { mix: "amber-d11", pct: 0.7, with: "amber-d12" },
+	merged: { mix: "violet-d11", pct: 0.75, with: "violet-d12" },
 };
+/** A dialog or menu in dark: one step up from the page, and its fills one step up from that. */
+const RAISED_BG: Override = { dark: "gray-d3" };
 
 const ROLES: Role[] = [
 	// Grounds: the chat's page, the pages' canvas, a card, what floats; a component's fill and its states; the face
-	// of a control that sits raised on a fill (a segmented control's thumb, a switch's knob).
-	role("bg", "#ffffff", "gray-2", { nav: { light: "sand-2", dark: "gray-d1" }, ...graphiteGround }),
-	role("canvas", "gray-2", "gray-1", { nav: { light: "sand-2", dark: "gray-d1" }, ...graphiteGround }),
-	role("surface", "#ffffff", "gray-2", { nav: { light: "sand-2", dark: "gray-d1" }, ...graphiteGround }),
-	role("raised", "#ffffff", "gray-3", { nav: { light: "#ffffff", dark: "gray-d3" }, graphite: { light: "#202226", dark: "gray-d7" } }),
-	role("fill", "gray-3", "gray-3", { graphite: { light: tint("gray-d12", 0.08), dark: tint("gray-d12", 0.06) } }),
-	role("fill-hover", "gray-4", "gray-4", { graphite: { light: tint("gray-d12", 0.12), dark: tint("gray-d12", 0.09) } }),
-	role("fill-active", "gray-5", "gray-5", { graphite: { light: tint("gray-d12", 0.16), dark: tint("gray-d12", 0.12) } }),
-	role("control", "#ffffff", "gray-6", { nav: { light: "#ffffff", dark: "gray-d6" }, graphite: { light: "gray-d6", dark: "gray-d8" } }),
+	// of a control raised on a fill (a segmented thumb); a switch's knob.
+	role("bg", "#ffffff", "gray-2", { nav: { light: "sand-2", dark: "gray-d1" }, graphite: GRAPHITE_BG, raised: RAISED_BG }),
+	role("canvas", "gray-2", "gray-1", { nav: { light: "sand-2", dark: "gray-d1" }, graphite: GRAPHITE_BG, raised: { light: "#ffffff", dark: "gray-d3" } }),
+	role("surface", "#ffffff", "gray-2", { nav: { light: "sand-2", dark: "gray-d1" }, graphite: GRAPHITE_BG, raised: RAISED_BG }),
+	role("raised", "#ffffff", "gray-3", { nav: { light: "#ffffff", dark: "gray-d3" }, graphite: { light: "#202226", dark: "gray-d7" }, raised: { dark: "gray-d4" } }),
+	role("fill", "gray-3", "gray-3", { graphite: { light: tint("gray-d12", 0.08), dark: tint("gray-d12", 0.06) }, raised: { dark: "gray-d4" } }),
+	role("fill-hover", "gray-4", "gray-4", { graphite: { light: tint("gray-d12", 0.12), dark: tint("gray-d12", 0.09) }, raised: { dark: "gray-d5" } }),
+	role("fill-active", "gray-5", "gray-5", { graphite: { light: tint("gray-d12", 0.16), dark: tint("gray-d12", 0.12) }, raised: { dark: "gray-d6" } }),
+	role("control", "#ffffff", "gray-6", { nav: { light: "#ffffff", dark: "gray-d6" }, graphite: { light: "gray-d6", dark: "gray-d8" }, raised: { dark: "gray-d7" } }),
+	role("knob", "#ffffff", "gray-2", { nav: { light: "#ffffff", dark: "gray-d2" }, graphite: both("gray-d2") }),
 	// Words.
 	role("text", "gray-12"),
 	role("text-muted", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
 	role("text-faint", "gray-9"),
-	// Lines: a divider or card's edge; a pill's; a pill's when hovered; a control's 3:1 edge and its hover; a dialog's.
-	role("border-subtle", "gray-6", "gray-6", { graphite: { light: tint("gray-d12", 0.12), dark: tint("gray-d12", 0.12) } }),
-	role("border", "gray-7", "gray-7", { graphite: { light: tint("gray-d12", 0.18), dark: tint("gray-d12", 0.18) } }),
-	role("border-hover", "gray-8", "gray-8", { graphite: { light: tint("gray-d12", 0.28), dark: tint("gray-d12", 0.28) } }),
+	// Lines: a divider or card's edge; a pill's or tab track's; hovered; a control's 3:1 edge and its hover; a dialog's.
+	role("border-subtle", "gray-6", "gray-6", { graphite: both(tint("gray-d12", 0.12)), raised: { dark: "gray-d7" } }),
+	role("border", "gray-7", "gray-7", { graphite: both(tint("gray-d12", 0.18)), raised: { dark: "gray-d7" } }),
+	role("border-hover", "gray-8", "gray-8", { graphite: both(tint("gray-d12", 0.28)) }),
 	role("border-strong", "gray-9", "gray-9", { graphite: { light: "gray-d9", dark: "gray-d11" } }),
 	role("border-strong-hover", "gray-10", "gray-10", { graphite: { light: "gray-d10", dark: "gray-d12" } }),
 	role("border-overlay", "gray-6", "gray-8"),
 	// Ink actions: the primary button and its hover; focus; what is picked (a segment, chip, menu row, the open file).
 	role("primary", "gray-12"),
 	role("primary-hover", { mix: "gray-12", pct: 0.86, with: "#ffffff" }, { mix: "gray-12", pct: 0.86, with: "gray-2" }, {
-		nav: { light: { mix: "sand-12", pct: 0.86, with: "sand-2" } },
+		nav: { light: { mix: "sand-12", pct: 0.86, with: "sand-2" }, dark: { mix: "gray-d12", pct: 0.86, with: "gray-d1" } },
 		graphite: { light: { mix: "gray-d12", pct: 0.86, with: "#17181a" }, dark: { mix: "gray-d12", pct: 0.86, with: "gray-d5" } },
+		raised: { dark: { mix: "gray-d12", pct: 0.86, with: "gray-d3" } },
 	}),
 	role("on-primary", "#ffffff", "gray-1", { nav: { light: "sand-2" }, graphite: { light: "#17181a", dark: "gray-d1" } }),
 	role("focus", "gray-12"),
 	role("selected", "gray-12", "gray-8", { graphite: { light: "gray-d8", dark: "gray-d9" } }),
 	role("on-selected", "#ffffff", "#ffffff", { nav: { light: "sand-2" } }),
 	role("selected-edge", "gray-12", "gray-12"),
-	// A mark's edge: an ink ring that lets a light mark (amber, bright green) reach 3:1 on a light ground.
+	// A mark's edge: an ink ring that lets a light mark (amber, bright green) reach 3:1 on a light ground; on a
+	// selected fill, where ink would vanish, the ring is the selected fill's words colour.
 	role("mark-edge", "gray-12", "transparent"),
+	role("mark-edge-selected", "#ffffff", "#ffffff", { nav: { light: "sand-2" } }),
 	// Forms.
-	role("input", "#ffffff", "gray-2", { nav: { light: "#ffffff" }, graphite: { light: tint("gray-d12", 0.06), dark: tint("gray-d12", 0.05) } }),
+	role("input", "#ffffff", "gray-2", { nav: { light: "#ffffff" }, graphite: { light: tint("gray-d12", 0.06), dark: tint("gray-d12", 0.05) }, raised: RAISED_BG }),
 	role("placeholder", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
-	role("disabled-fill", "gray-3"),
+	role("disabled-fill", "gray-3", "gray-3", { raised: { dark: "gray-d4" } }),
 	role("disabled-text", "gray-9"),
 	role("text-selection", "blue-5", "blue-6"),
 	role("scrim", "rgb(0 0 0 / 0.45)", "rgb(0 0 0 / 0.7)"),
@@ -266,7 +286,7 @@ const ROLES: Role[] = [
 for (const m of MEANINGS) {
 	const h = m.hue;
 	const onGraphite = GRAPHITE_HUE[m.role];
-	ROLES.push(role(m.role, `${h}-11`, `${h}-11`, onGraphite ? { graphite: { light: onGraphite, dark: onGraphite } } : {}));
+	ROLES.push(role(m.role, `${h}-11`, `${h}-11`, onGraphite ? { graphite: both(onGraphite) } : {}));
 	ROLES.push(role(`${m.role}-solid`, `${h}-9`));
 	if (m.words) {
 		ROLES.push(role(`${m.role}-solid-hover`, `${h}-10`));
@@ -274,23 +294,58 @@ for (const m of MEANINGS) {
 	}
 	ROLES.push(role(`${m.role}-bg`, `${h}-3`, `${h}-3`, { graphite: { light: tint(`${h}-d9`, 0.2), dark: tint(`${h}-d9`, 0.24) } }));
 	ROLES.push(role(`${m.role}-bg-hover`, `${h}-4`, `${h}-4`, { graphite: { light: tint(`${h}-d9`, 0.28), dark: tint(`${h}-d9`, 0.32) } }));
-	ROLES.push(role(`${m.role}-border`, `${h}-6`, `${h}-6`, { graphite: { light: tint(`${h}-d11`, 0.4), dark: tint(`${h}-d11`, 0.4) } }));
+	ROLES.push(role(`${m.role}-border`, `${h}-6`, `${h}-6`, { graphite: both(tint(`${h}-d11`, 0.4)) }));
 	ROLES.push(role(`${m.role}-border-hover`, `${h}-8`));
 }
+/** Overrides one meaning's role on one surface. */
+function override(name: string, surface: Exclude<Surface, "page">, o: Override) {
+	const r = ROLES.find((x) => x.name === name);
+	if (!r) throw new Error(`no role ${name}`);
+	r[surface] = { ...r[surface], ...o };
+}
+// The sidebar's accent is ink, as today (style.css .sidebar sets --brand to its ink): links, a checked switch.
+override("accent", "nav", { light: "sand-12", dark: "gray-d12" });
+override("accent-solid", "nav", { light: "sand-12", dark: "gray-d12" });
+override("accent-solid-hover", "nav", { light: { mix: "sand-12", pct: 0.86, with: "sand-2" }, dark: { mix: "gray-d12", pct: 0.86, with: "gray-d1" } });
+override("on-accent", "nav", { light: "sand-2", dark: "gray-d1" });
+override("accent-bg", "nav", { light: "sand-3", dark: "gray-d3" });
+override("accent-bg-hover", "nav", { light: "sand-4", dark: "gray-d4" });
+override("accent-border", "nav", { light: "sand-7", dark: "gray-d7" });
+override("accent-border-hover", "nav", { light: "sand-8", dark: "gray-d8" });
+// On graphite a filled button is the light hue with dark words: a mid-tone solid can't clear 3:1 against graphite
+// and 4.5:1 under white words at once.
+for (const [r, hue] of [["accent", "blue"], ["danger", "red"]] as const) {
+	override(`${r}-solid`, "graphite", both(`${hue}-d11`));
+	override(`${r}-solid-hover`, "graphite", both({ mix: `${hue}-d11`, pct: 0.7, with: `${hue}-d12` }));
+	override(`on-${r}`, "graphite", both("gray-d1"));
+}
+override("merged-solid", "graphite", both("violet-d11"));
+override("on-merged", "graphite", both("gray-d1"));
+override("merged-solid-hover", "graphite", both({ mix: "violet-d11", pct: 0.7, with: "violet-d12" }));
 // Marks: a status dot, a check's ring, the block cursor. They reach 3:1 alone, or with --color-mark-edge round them.
-ROLES.push(role("success-mark", "green-9", "green-11"), role("warning-mark", "amber-11", "amber-9"), role("danger-mark", "red-9", "red-11", { graphite: { light: GRAPHITE_HUE.danger, dark: GRAPHITE_HUE.danger } }));
+ROLES.push(
+	role("success-mark", "green-9", "green-11"),
+	role("warning-mark", "amber-11", "amber-9"),
+	role("danger-mark", "red-9", "red-11", { graphite: both(GRAPHITE_HUE.danger) }),
+);
 // Charts are ink: a series, a second series, the grid.
 ROLES.push(role("chart-1", "gray-12"), role("chart-2", "gray-11"), role("chart-grid", "gray-6"));
+// Tier 3: syntax colours (Shiki's CSS-variables theme), kept from style.css; outside the meaning hues, code only.
+// Graphite takes their dark halves (it is dark in both themes); the comment is the surface's muted words.
+ROLES.push(
+	role("code-keyword", "#b42371", "#f47fae"),
+	role("code-string", "#2f7a3e", "#7cc78d"),
+	role("code-function", "#6e48c4", "#c4a2f5"),
+	role("code-constant", "#0b5cad", "#7cb4f2"),
+	role("code-comment", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
+);
 
-type Surface = "page" | "nav" | "graphite";
-/** A role's value on a surface in a theme. The sidebar's light side is the gray role on sand. */
+/** A role's value on a surface in a theme. The sidebar's light side is the gray role on sand; graphite is dark. */
 function valueOf(r: Role, surface: Surface, theme: Theme): Value {
-	if (surface === "graphite") return r.graphite?.[theme] ?? fixed(r.dark, "dark");
-	if (surface === "nav") {
-		const own = r.nav?.[theme];
-		if (own !== undefined) return own;
-		return theme === "light" ? sandify(r.light) : r.dark;
-	}
+	const own = surface === "page" ? undefined : r[surface]?.[theme];
+	if (own !== undefined) return own;
+	if (surface === "graphite") return fixed(r.dark, "dark");
+	if (surface === "nav" && theme === "light") return sandify(r.light);
 	return r[theme];
 }
 /** gray-N → sand-N, for the sidebar's light side. */
@@ -311,16 +366,16 @@ function css(v: Value, theme: Theme): string {
 	if (!m) return v;
 	return `var(--${m[1]}-${m[2] ?? theme[0]}${m[3]})`;
 }
-/** The hex a value draws, over `ground` for a tint. */
-function hex(v: Value, theme: Theme, ground: Hex): Hex | undefined {
+/** The hex a value draws, over `ground` for a tint. Throws on a value it can't resolve, so no check is lost. */
+function hex(v: Value, theme: Theme, ground: Hex): Hex {
 	if (typeof v !== "string") {
 		const a = hex(v.mix, theme, ground);
 		const b = v.with === "transparent" ? ground : hex(v.with, theme, ground);
-		return a && b ? mixHex(a, v.pct, b) : undefined;
+		return mixHex(a, v.pct, b);
 	}
 	if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
 	const m = FAMILY_RE.exec(v);
-	if (!m) return undefined;
+	if (!m) throw new Error(`can't resolve ${v} for a contrast check`);
 	return S[m[1]][m[2] === "l" ? "light" : m[2] === "d" ? "dark" : theme][Number(m[3]) - 1];
 }
 const pairCss = (light: Value, dark: Value) => {
@@ -331,81 +386,82 @@ const pairCss = (light: Value, dark: Value) => {
 // ---------------------------------------------------------------- contrast checks, generated from the roles
 
 type Check = { what: string; fg: Hex; bg: Hex; min: number };
-const SURFACES: Surface[] = ["page", "nav", "graphite"];
+const SURFACES: Surface[] = ["page", "nav", "graphite", "raised"];
 const ROLE = Object.fromEntries(ROLES.map((r) => [r.name, r]));
+const GROUNDS = ["bg", "canvas", "surface", "raised", "fill", "fill-hover", "fill-active"];
 
 function checksFor(surface: Surface, theme: Theme): Check[] {
 	const out: Check[] = [];
-	const bg = hex(valueOf(ROLE.bg, surface, theme), theme, "#000000")!;
-	const at = (name: string, ground = bg) => hex(valueOf(ROLE[name], surface, theme), theme, ground);
+	const bg = hex(valueOf(ROLE.bg, surface, theme), theme, "#000000");
+	const at = (name: string, ground = bg) => {
+		if (!ROLE[name]) throw new Error(`no role ${name}`);
+		return hex(valueOf(ROLE[name], surface, theme), theme, ground);
+	};
 	const add = (fgRole: string, bgRole: string, min: number) => {
 		const ground = at(bgRole);
-		const fg = ground && at(fgRole, ground);
-		if (fg && ground && fg !== "transparent") out.push({ what: `${theme} ${surface}: ${fgRole} on ${bgRole}`, fg, bg: ground, min });
+		out.push({ what: `${theme} ${surface}: ${fgRole} on ${bgRole}`, fg: at(fgRole, ground), bg: ground, min });
 	};
-	const grounds = ["bg", "canvas", "surface", "raised", "fill", "fill-hover", "fill-active", "input"];
 	add("text", "bg", 7);
-	for (const g of grounds) add("text", g, 4.5), add("text-muted", g, 4.5);
+	for (const g of [...GROUNDS, "input"]) add("text", g, 4.5), add("text-muted", g, 4.5);
 	for (const g of ["bg", "surface", "raised", "fill"]) add("border-strong", g, 3), add("focus", g, 3);
 	add("placeholder", "input", 4.5);
 	add("on-primary", "primary", 4.5);
 	add("on-primary", "primary-hover", 4.5);
 	add("on-selected", "selected", 4.5);
 	add("selected-edge", "bg", 3);
+	add("mark-edge-selected", "selected", 3);
 	add("text", "text-selection", 4.5);
+	// A switch: its knob against the off track (a control's edge) and the checked one (the accent solid).
+	add("knob", "border-strong", 3);
+	add("knob", "accent-solid", 3);
 	// Marks reach 3:1 alone where there is no mark edge, or the edge does.
 	const edged = valueOf(ROLE["mark-edge"], surface, theme) !== "transparent";
-	for (const g of grounds.slice(0, 7)) {
+	for (const g of GROUNDS) {
 		if (edged) add("mark-edge", g, 3);
 		else for (const mark of ["success-mark", "warning-mark", "danger-mark"]) add(mark, g, 3);
 	}
 	for (const m of MEANINGS) {
 		const r = m.role;
-		const where = surface === "graphite" ? ["bg", "fill", `${r}-bg`] : ["bg", "canvas", "surface", "raised", "fill", "fill-active", `${r}-bg`, `${r}-bg-hover`];
-		for (const g of where) add(r, g, 4.5);
-		if (m.words && surface === "page") {
-			add(`on-${r}`, `${r}-solid`, 4.5);
-			add(`on-${r}`, `${r}-solid-hover`, 4.5);
-		}
+		for (const g of [...GROUNDS, `${r}-bg`, `${r}-bg-hover`]) add(r, g, 4.5);
+		if (m.words) add(`on-${r}`, `${r}-solid`, 4.5), add(`on-${r}`, `${r}-solid-hover`, 4.5);
 	}
-	// A filled button must stand off its ground (WCAG 1.4.11): the page's and a dialog's.
-	if (surface === "page") for (const r of ["accent", "danger"]) add(`${r}-solid`, "bg", 3), add(`${r}-solid`, "raised", 3);
+	// A filled button stands off its ground (WCAG 1.4.11): the surface's, and a menu's on it where one can open.
+	for (const r of ["accent", "danger"]) {
+		add(`${r}-solid`, "bg", 3);
+		if (surface === "page" || surface === "nav") add(`${r}-solid`, "raised", 3);
+	}
+	// Code is read on a fill and on a card.
+	for (const c of ["code-keyword", "code-string", "code-function", "code-constant", "code-comment"])
+		for (const g of ["fill", "surface"]) add(c, g, 4.5);
 	return out;
 }
 
 function allChecks(): Check[] {
 	const out: Check[] = [];
 	for (const surface of SURFACES) for (const theme of ["light", "dark"] as const) out.push(...checksFor(surface, theme));
-	// A hover step that shows: a solid's step 10 against its step 9.
 	for (const s of scales)
-		for (const theme of ["light", "dark"] as const)
+		for (const theme of ["light", "dark"] as const) {
+			// A solid's hover that shows: step 10 against step 9.
 			out.push({ what: `${theme} ${s.name}: step 10 (hover) against step 9`, fg: s[theme][9], bg: s[theme][8], min: 1.15 });
-	// Code is read on a fill and on a card.
-	for (const theme of ["light", "dark"] as const)
-		for (const [name, pair] of Object.entries(CODE))
-			for (const g of ["fill", "surface"]) out.push({ what: `${theme} page: code-${name} on ${g}`, fg: pair[theme], bg: hex(ROLE[g][theme], theme, "#000000")!, min: 4.5 });
+			// A fill's hover and pressed states that show, for the neutrals the app fills with.
+			const used = s.name === "gray" || (s.name === "sand" && theme === "light");
+			if (used)
+				for (const [a, b] of [[2, 3], [3, 4]])
+					out.push({ what: `${theme} ${s.name}: step ${b + 1} against step ${a + 1} (fill states)`, fg: s[theme][b], bg: s[theme][a], min: 1.06 });
+		}
 	return out;
 }
 
-/** Syntax colours (Shiki's CSS-variables theme): kept from style.css, outside the meaning hues, code blocks only. */
-const CODE: Record<string, { light: Hex; dark: Hex }> = {
-	keyword: { light: "#b42371", dark: "#f47fae" },
-	string: { light: "#2f7a3e", dark: "#7cc78d" },
-	function: { light: "#6e48c4", dark: "#c4a2f5" },
-	constant: { light: "#0b5cad", dark: "#7cb4f2" },
-};
-
 // ---------------------------------------------------------------- tokens.css
+
+/** What a touch screen changes: a finger's targets, and 16px fields so iOS doesn't zoom in on focus. Text stays. */
+const TOUCH = ["--control-h-sm: 44px;", "--control-h-md: 44px;", "--control-h-lg: 48px;", "--type-input: 400 16px/24px var(--font-sans);"];
 
 function render(): string {
 	const lines: string[] = [];
 	const out = (s = "") => lines.push(s);
-	const rolesFor = (surface: Surface, onlyChanged: boolean) => {
-		for (const r of ROLES) {
-			const v = pairCss(valueOf(r, surface, "light"), valueOf(r, surface, "dark"));
-			if (onlyChanged && v === pairCss(r.light, r.dark)) continue;
-			out(`\t--color-${r.name}: ${v};`);
-		}
+	const rolesFor = (surface: Surface) => {
+		for (const r of ROLES) out(`\t${prop(r)}: ${pairCss(valueOf(r, surface, "light"), valueOf(r, surface, "dark"))};`);
 	};
 	out(`/*
  * PiTerm design system tokens. GENERATED by scripts/design-tokens.ts: edit the script, then run
@@ -425,14 +481,9 @@ function render(): string {
 		for (let i = 0; i < 12; i++) out(`\t--${s.name}-d${i + 1}: ${s.dark[i]};`);
 		for (let i = 0; i < 12; i++) out(`\t--${s.name}-${i + 1}: light-dark(var(--${s.name}-l${i + 1}), var(--${s.name}-d${i + 1}));`);
 	}
-	out("\n\t/* Tier 2: colour roles (docs/design-system.md §3). */");
-	rolesFor("page", false);
 	out("\t/* Hover and press on a transparent control, on any surface: the local words' colour, faint. */");
 	out("\t--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);");
 	out("\t--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);");
-	out("\n\t/* Tier 3: syntax colours in code blocks. */");
-	for (const [name, pair] of Object.entries(CODE)) out(`\t--code-${name}: light-dark(${pair.light}, ${pair.dark});`);
-	out("\t--code-comment: var(--color-text-muted);");
 	out(`
 	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
 	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */
@@ -455,6 +506,8 @@ function render(): string {
 	 *   code      code, paths, ids, times and amounts beside 14px text; code-sm beside 12–13px text
 	 *   button    a button's or toggle's words
 	 *   input     a field's words: 16px on a touch screen, which keeps iOS from zooming in on focus
+	 *   figure    a figure the page is about, in mono (Usage's total); figure-sm a figure in a row or card
+	 *   badge     a count or state in a pill (unread, a tab's count); with .tabular
 	 */
 	--type-display: 600 28px/36px var(--font-sans);
 	--type-title-1: 600 20px/28px var(--font-sans);
@@ -471,6 +524,9 @@ function render(): string {
 	--type-code-sm: semi-condensed 400 12px/16px var(--font-mono);
 	--type-button: 500 14px/20px var(--font-sans);
 	--type-input: 400 14px/20px var(--font-sans);
+	--type-figure: semi-condensed 500 28px/36px var(--font-mono);
+	--type-figure-sm: semi-condensed 500 16px/24px var(--font-mono);
+	--type-badge: 600 11px/16px var(--font-sans);
 	--tracking-display: -0.02em;
 	--tracking-title: -0.01em;
 	--tracking-overline: 0.06em;
@@ -530,20 +586,27 @@ function render(): string {
 }
 @media (pointer: coarse) {
 	:root {
-		--control-h-sm: 44px;
-		--control-h-md: 44px;
-		--control-h-lg: 48px;
-		--type-input: 400 16px/24px var(--font-sans);
+${TOUCH.map((d) => `\t\t${d}`).join("\n")}
 	}
+}
+/* The same, on demand: a preview or test of a touch screen on a computer (docs/design-preview.html's phones). */
+[data-pointer="coarse"] {
+${TOUCH.map((d) => `\t${d}`).join("\n")}
 }`);
-	out("\n/* The sidebar: warm sand in light, the darkest gray in dark. */");
-	out(".surface-nav {");
-	rolesFor("nav", true);
-	out("\tbackground: var(--color-bg);\n\tcolor: var(--color-text);\n}");
-	out("/* Graphite: a dark block on the page (Today's running block, an approval card's header), in both themes. */");
-	out(".surface-graphite {");
-	rolesFor("graphite", true);
-	out("\tbackground: var(--color-bg);\n\tcolor: var(--color-text);\n}");
+	const surfaceBlock = (selector: string, surface: Surface, note: string) => {
+		out(`\n/* ${note} */`);
+		out(`${selector} {`);
+		rolesFor(surface);
+		out("\tbackground: var(--color-bg);\n\tcolor: var(--color-text);\n}");
+	};
+	out("\n/* Tier 2: colour roles (docs/design-system.md §3), and the surfaces that re-declare every one of them. */");
+	out(":root {");
+	rolesFor("page");
+	out("}");
+	surfaceBlock(".surface-page", "page", "Back to the page's roles inside another surface (a menu opened from the sidebar).");
+	surfaceBlock(".surface-nav", "nav", "The sidebar: warm sand in light, the darkest gray in dark; its accent is ink.");
+	surfaceBlock(".surface-graphite", "graphite", "Graphite: a dark block on the page (Today's running block, an approval card's header), in both themes.");
+	surfaceBlock(".surface-raised", "raised", "What floats: a menu, popover or dialog. In dark, one step up from the page, its fills one step up again.");
 	out(`/* A group label in a rail (Files' folders, the sidebar's groups): the one uppercase style. */
 .overline {
 	font: var(--type-overline);
