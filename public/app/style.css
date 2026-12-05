@@ -69,6 +69,7 @@
 	--on-primary: #ffffff;
 	--ring: var(--edge);
 	--brand: #2456d6;
+	--brand-fill: var(--brand);
 	--on-brand: #ffffff;
 	--focus: var(--text);
 	--signal: var(--text);
@@ -89,9 +90,11 @@
 	--approval-on-go: var(--on-primary);
 	/* Working: a green that reads as text (--live), and the brighter one filled marks use (the dot, the block cursor). */
 	--live: #12813f;
+	--live-fill: var(--live);
 	--live-mark: #17a34a;
 	--on-live: #ffffff;
 	--danger: #c4281c;
+	--danger-fill: var(--danger);
 	/* The words on a filled destructive button (a confirm's Delete): one colour per theme, whatever surface the
 	   dialog redefines as its own --bg. White on crimson; near-black on dark's salmon, which white fails. */
 	--on-danger: #ffffff;
@@ -4351,7 +4354,7 @@ textarea.project-notes-field {
 	position: absolute;
 	inset: 0 auto 0 0;
 	width: 3px;
-	background: var(--live);
+	background: var(--live-fill);
 }
 .ticker[data-tone="danger"] {
 	border-color: var(--danger);
@@ -4408,7 +4411,7 @@ textarea.project-notes-field {
 	width: 6px;
 	height: 6px;
 	border-radius: 50%;
-	background: var(--live);
+	background: var(--live-fill);
 	animation: ticker-pulse 1.6s ease-in-out infinite;
 }
 @keyframes ticker-pulse {
@@ -4507,7 +4510,7 @@ textarea.project-notes-field {
 	margin-left: 8px;
 	vertical-align: middle;
 	border-radius: 50%;
-	background: var(--live);
+	background: var(--live-fill);
 }
 .ticker-team[data-winner] .ticker-name::after {
 	content: "won";
@@ -5855,7 +5858,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	stroke: var(--live);
 }
 .item.tool[data-state="running"] .tool-node {
-	fill: var(--live);
+	fill: var(--live-fill);
 	stroke: none;
 }
 .item.tool[data-state="failed"] .tool-node {
@@ -8736,7 +8739,7 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	min-width: 20px;
 	padding: 0 6px;
 	border-radius: 999px;
-	background: var(--danger);
+	background: var(--danger-fill);
 	color: var(--on-danger);
 	font: 600 12px/20px var(--body);
 	text-align: center;
@@ -8849,7 +8852,7 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: var(--live);
+	background: var(--live-fill);
 	animation: run-pulse 1.6s ease-in-out infinite;
 }
 @keyframes run-pulse {
@@ -8896,8 +8899,8 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	color: var(--text);
 }
 .device[data-state="online"] .device-state::before {
-	background: var(--live);
-	border-color: var(--live);
+	background: var(--live-fill);
+	border-color: var(--live-fill);
 }
 .device[data-state="offline"] .device-state {
 	color: var(--danger);
@@ -8914,7 +8917,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: var(--danger);
+	background: var(--danger-fill);
 	border: 1.5px solid var(--bg);
 }
 body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
@@ -9642,7 +9645,7 @@ a.side-row > * {
 	transition: transform 0.15s ease;
 }
 .switch:checked {
-	background: var(--live);
+	background: var(--live-fill);
 }
 .switch:checked::before {
 	transform: translateX(18px);
@@ -10924,8 +10927,8 @@ body[data-thread] .chat-status {
 .chat-delete .danger-button {
 	min-height: max(36px, var(--control-h-row));
 	padding: 0 14px;
-	background: var(--danger);
-	border-color: var(--danger);
+	background: var(--danger-fill);
+	border-color: var(--danger-fill);
 	color: var(--on-danger);
 	font-weight: 600;
 	box-shadow: var(--btn-danger-shadow);
@@ -10937,7 +10940,7 @@ body[data-thread] .chat-status {
 }
 @media (hover: hover) {
 	.chat-delete .danger-button:hover:not(:disabled) {
-		background: color-mix(in srgb, var(--danger) 90%, var(--text));
+		background: color-mix(in srgb, var(--danger-fill) 90%, var(--text));
 		box-shadow: var(--btn-danger-shadow-hover);
 	}
 }
@@ -11097,7 +11100,7 @@ body[data-thread] .chat-status {
 	padding: 0 5px;
 	border-radius: 9px;
 	/* Red, as a messenger's count (Messenger.dc.html). */
-	background: var(--danger);
+	background: var(--danger-fill);
 	color: var(--bg);
 	font: 600 11px/18px var(--body);
 	text-align: center;
@@ -12186,7 +12189,7 @@ a.setup-chip:hover {
 	background: var(--live-mark);
 }
 .status-dot[data-tone="failed"] {
-	background: var(--danger);
+	background: var(--danger-fill);
 }
 /* Paused: the pause mark of a player, two upright bars in the same neutral ink, so it is told from every dot by its
    shape. */
@@ -12212,6 +12215,7 @@ a.setup-chip:hover {
 .today-now {
 	--live-mark: #3ddc84;
 	--danger: #ff8a7f;
+	--danger-fill: var(--danger);
 	--dot-edge: transparent;
 	--dot-idle: var(--side-muted);
 }
@@ -12253,10 +12257,13 @@ a.setup-chip:hover {
 	--sel-ink: var(--sidebar-bg);
 	--sel-edge: var(--sidebar-ink);
 	--brand: var(--sidebar-ink);
+	--brand-fill: var(--brand);
 	--focus: var(--sidebar-ink);
 	--live: #12813f;
+	--live-fill: var(--live);
 	--live-mark: #17a34a;
 	--danger: #c4281c;
+	--danger-fill: var(--danger);
 	--on-danger: #ffffff;
 	--dot-edge: #1e1d1b;
 	--dot-idle: var(--sidebar-muted);
@@ -12499,7 +12506,7 @@ a.setup-chip:hover {
 	pointer-events: none;
 }
 .sidebar .view-pill .nav-hint.nav-attention {
-	background: var(--danger);
+	background: var(--danger-fill);
 	color: var(--on-danger);
 }
 .sidebar .view-pill[aria-current="page"] .nav-hint {
@@ -13240,12 +13247,12 @@ body[data-mac="offline"] #sidebar-toggle::after {
 	color: var(--text);
 }
 #send.primary:not(:disabled) {
-	background: var(--brand);
-	border-color: var(--brand);
+	background: var(--brand-fill);
+	border-color: var(--brand-fill);
 	color: var(--on-brand);
 }
 #send.primary:not(:disabled):hover {
-	background: color-mix(in srgb, var(--brand) 85%, var(--bg));
+	background: color-mix(in srgb, var(--brand-fill) 85%, var(--bg));
 	opacity: 1;
 }
 .body a {
@@ -13257,7 +13264,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 }
 /* A switch that is on: its track and knob read --primary and --on-primary, mapped here to the brand pair. */
 .switch:checked {
-	--primary: var(--brand);
+	--primary: var(--brand-fill);
 	--on-primary: var(--on-brand);
 }
 .agent-avatar {
@@ -14105,7 +14112,7 @@ body:has(#mention-menu) .starters {
 	background: var(--text);
 }
 .bar-agent-status[data-over] .bar-agent-meter-fill {
-	background: var(--danger);
+	background: var(--danger-fill);
 }
 @media (max-width: 640px) {
 	.bar-agent-meter {
@@ -14596,7 +14603,7 @@ body[data-thread] .bar-agent-next {
 	background: var(--approval-bar);
 }
 .approval-ci .approval-attachment::before {
-	background: var(--danger);
+	background: var(--danger-fill);
 }
 .approval-parked .approval-attachment::before {
 	background: var(--edge);
@@ -16689,8 +16696,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	/* One rule for a destructive act: the dialog that confirms it carries the one filled red button, as on a computer;
 	   the entry point that opened it (a page's Delete, Revoke, Forget) is outlined in red. */
 	.chat-delete .danger-button {
-		background: var(--danger);
-		border: 1px solid var(--danger);
+		background: var(--danger-fill);
+		border: 1px solid var(--danger-fill);
 		color: var(--on-danger);
 		font-weight: 600;
 	}
@@ -17075,7 +17082,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	background: var(--amber);
 }
 .agent-meter-fill[data-tone="danger"] {
-	background: var(--danger);
+	background: var(--danger-fill);
 }
 .agent-pips {
 	display: flex;
@@ -17091,7 +17098,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	background: var(--text);
 }
 .agent-pip.on.danger {
-	background: var(--danger);
+	background: var(--danger-fill);
 }
 
 /* Setup at a glance: clickable inset rows into Configure. */
