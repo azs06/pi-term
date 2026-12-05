@@ -17,125 +17,112 @@
    --type-label and --type-code are free for the rules that have moved. */
 @import "./tokens.css";
 :root {
-	--bg: #ffffff;
-	--surface: #ffffff;
+	--bg: var(--color-bg);
+	--surface: var(--color-surface);
 	/* Page canvas (a step cooler than pure white), crisp cards on it, and tinted pill controls. */
-	--page-canvas: #f5f6f8;
-	--card-bg: #ffffff;
-	--card-border: #e2e5ea;
-	--card-shadow: 0 1px 2px rgb(16 18 20 / 0.04);
-	--pill-bg: #f1f3f6;
-	--pill-bg-hover: #e5e8ed;
-	--pill-border: #d5dae2;
-	--pill-border-hover: #b6bec9;
-	--seg-track: #f1f3f6;
-	--seg-track-border: #e2e5ea;
-	--seg-thumb: #ffffff;
-	--seg-thumb-shadow: 0 0 0 1px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.08), 0 0.5px 1px rgb(16 18 20 / 0.05);
-	--badge-live-bg: #ecfdf3;
-	--badge-live-border: #bbf7d0;
-	--badge-live-ink: #0c6230;
-	--badge-live-solid: #ecfdf3;
-	--badge-live-solid-hover: #d4f3e1;
-	--badge-fail-bg: #fef2f2;
-	--badge-fail-border: #fecaca;
-	--brand-bg: #eef3ff;
-	--pr-merged-ink: #5b37b7;
-	--pr-merged-icon: #6e48c4;
-	--pr-merged-bg: #f5f2ff;
-	--pr-merged-border: #dcd2fa;
-	--pr-merged-bg-hover: #ece5ff;
-	--pr-merged-border-hover: #b69ef3;
-	--pr-merged-shadow-hover: 0 1px 3px rgb(110 72 196 / 0.16);
-	--btn-shadow: 0 1px 2px rgb(16 18 20 / 0.05), inset 0 -1px 0 rgb(16 18 20 / 0.04);
-	--btn-shadow-hover: 0 3px 8px rgb(16 18 20 / 0.09), inset 0 -1px 0 rgb(16 18 20 / 0.04);
-	--btn-primary-shadow: 0 1px 2px rgb(16 18 20 / 0.16), inset 0 1px 0 rgb(255 255 255 / 0.16);
-	--btn-primary-shadow-hover: 0 2px 6px rgb(16 18 20 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.2);
-	--btn-danger-shadow: 0 1px 2px rgb(196 40 28 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.16);
-	--btn-danger-shadow-hover: 0 3px 8px rgb(196 40 28 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.2);
+	--page-canvas: var(--color-canvas);
+	--card-bg: var(--color-surface);
+	--card-border: var(--color-border-subtle);
+	--card-shadow: var(--shadow-1);
+	--pill-bg: var(--color-fill);
+	--pill-bg-hover: var(--color-fill-hover);
+	--pill-border: var(--color-border);
+	--pill-border-hover: var(--color-border-hover);
+	--seg-track: var(--color-fill);
+	--seg-track-border: var(--color-border-subtle);
+	--seg-thumb: var(--color-control);
+	--seg-thumb-shadow: var(--shadow-control);
+	--badge-live-bg: var(--color-success-bg);
+	--badge-live-border: var(--color-success-border);
+	--badge-live-ink: var(--color-success);
+	--badge-live-solid: var(--color-success-bg);
+	--badge-live-solid-hover: var(--color-success-bg-hover);
+	--badge-fail-bg: var(--color-danger-bg);
+	--badge-fail-border: var(--color-danger-border);
+	--brand-bg: var(--color-accent-bg);
+	--pr-merged-ink: var(--color-merged);
+	--pr-merged-icon: var(--color-merged);
+	--pr-merged-bg: var(--color-merged-bg);
+	--pr-merged-border: var(--color-merged-border);
+	--pr-merged-bg-hover: var(--color-merged-bg-hover);
+	--pr-merged-border-hover: var(--color-merged-border-hover);
+	--pr-merged-shadow-hover: var(--shadow-2);
+	--btn-shadow: var(--shadow-1);
+	--btn-shadow-hover: var(--shadow-2);
+	--btn-primary-shadow: var(--shadow-1), var(--shadow-highlight);
+	--btn-primary-shadow-hover: var(--shadow-2), var(--shadow-highlight);
+	--btn-danger-shadow: var(--shadow-1), var(--shadow-highlight);
+	--btn-danger-shadow-hover: var(--shadow-2), var(--shadow-highlight);
 	/* The inset fill (the user's bubble, code, tool output) and a step past it (hover on a fill). */
-	--surface-2: #f3f4f6;
-	--fill-2: #e9ebee;
-	--text: #101214;
-	--ink-2: #3a3f45;
-	--muted: #5c626b;
-	--rule: #e4e6ea;
-	--line: var(--rule);
+	--surface-2: var(--color-fill);
+	--fill-2: var(--color-fill-hover);
+	--text: var(--color-text);
+	--ink-2: var(--color-text);
+	--muted: var(--color-text-muted);
+	--rule: var(--color-border-subtle);
 	/* A control's edge (inputs, outlined buttons, the composer): 3:1 or more on the page. */
-	--edge: #868d96;
-	--border-strong: var(--edge);
-	--input: var(--rule);
-	--primary: #101214;
-	--on-primary: #ffffff;
-	--ring: var(--edge);
-	--brand: #2456d6;
-	--brand-fill: var(--brand);
-	--on-brand: #ffffff;
-	--focus: var(--text);
-	--signal: var(--text);
-	--mine: var(--text);
-	--amber: #f5a524;
-	--on-amber: #1a1205;
+	--edge: var(--color-border-strong);
+	--border-strong: var(--color-border-strong);
+	--primary: var(--color-primary);
+	--on-primary: var(--color-on-primary);
+	--brand: var(--color-accent);
+	--brand-fill: var(--color-accent-solid);
+	--on-brand: var(--color-on-accent);
+	--focus: var(--color-focus);
+	--signal: var(--color-text);
+	--mine: var(--color-text);
+	--amber: var(--color-warning-solid);
 	/* Amber as a thin mark (a check's "waiting" ring): darker on white, where #f5a524 is 2:1; amber itself in dark. */
-	--amber-mark: #b45309;
+	--amber-mark: var(--color-warning-mark);
 	/* The primary action's edge: ink on white, amber itself on near-black. */
-	--go-edge: #101214;
 	/* Slack-style approval card: crisp 1px hairline container, neutral attachment bar, and PiTerm ink primary CTA. */
-	--approval-edge: var(--card-border);
-	--approval-shadow: 0 4px 16px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.04);
-	--approval-waitbar-shadow: 0 -4px 16px rgb(16 18 20 / 0.06);
-	--approval-bar: var(--pill-border-hover);
-	--approval-go: var(--primary);
-	--approval-go-hover: color-mix(in srgb, var(--primary) 86%, var(--bg));
-	--approval-on-go: var(--on-primary);
+	--approval-edge: var(--color-border-subtle);
+	--approval-shadow: var(--shadow-3);
+	--approval-waitbar-shadow: var(--shadow-up);
+	--approval-bar: var(--color-border-hover);
+	--approval-go: var(--color-primary);
+	--approval-go-hover: var(--color-primary-hover);
+	--approval-on-go: var(--color-on-primary);
 	/* Working: a green that reads as text (--live), and the brighter one filled marks use (the dot, the block cursor). */
-	--live: #12813f;
-	--live-fill: var(--live);
-	--live-mark: #17a34a;
-	--on-live: #ffffff;
-	--danger: #c4281c;
-	--danger-fill: var(--danger);
+	--live: var(--color-success);
+	--live-fill: var(--color-success-solid);
+	--live-mark: var(--color-success-mark);
+	--danger: var(--color-danger);
+	--danger-fill: var(--color-danger-solid);
 	/* The words on a filled destructive button (a confirm's Delete): one colour per theme, whatever surface the
 	   dialog redefines as its own --bg. White on crimson; near-black on dark's salmon, which white fails. */
-	--on-danger: #ffffff;
-	--added: #12813f;
+	--on-danger: var(--color-on-danger);
+	--added: var(--color-success);
 	/* The status dot's ink edge on the page (amber on white needs it for 3:1, and every dot on the page carries it so
 	   none reads as another kind of state); none in dark or on graphite, where every dot clears 3:1 alone. */
-	--dot-edge: #101214;
+	--dot-edge: var(--color-mark-edge);
 	/* A warning in words (an integration that needs setting up): ink, as amber text on white is under 4.5:1. */
-	--waiting: var(--text);
+	--waiting: var(--color-text);
 	/* Graphite: the sidebar, the approval card's header, the phone's top bar. */
-	--side: #17181a;
+	--side: light-dark(#17181a, #0b0c0d);
 	--side-ink: #eceded;
 	--side-muted: #a3a9b2;
-	--side-sel: #2c2e33;
+	--side-sel: light-dark(#2c2e33, #232529);
 	/* The graphite blocks on a page (Today's running block, an approval card's header) and their edge: in dark, a
 	   filled graphite clearly lighter than the page, with an edge, so they read as raised, not as one more card. */
-	--side-raised: var(--side);
-	--side-edge: transparent;
+	--side-raised: light-dark(var(--side), #30333a);
+	--side-edge: light-dark(transparent, #4a4e56);
 	/* What is picked (a segment, a chip, a menu's highlighted row, the open file): one pair for all of them. Ink in
 	   light; in dark a raised grey fill with white words and a light edge (16:1 on the page) that every picked control
 	   draws, so it reads at a glance without becoming a glaring white bar. */
-	--sel-bg: var(--text);
-	--sel-ink: var(--bg);
-	--sel-edge: var(--text);
+	--sel-bg: var(--color-selected);
+	--sel-ink: var(--color-on-selected);
+	--sel-edge: var(--color-selected-edge);
 	/* A dialog's edge against the scrim. */
-	--modal-edge: var(--rule);
-	--sidebar: var(--side);
-	--sidebar-drawer: var(--side);
-	--sidebar-accent: var(--side-sel);
-	--bubble: var(--surface-2);
-	--on-bubble: var(--text);
+	--modal-edge: var(--color-border-overlay);
+	--bubble: var(--color-fill);
+	--on-bubble: var(--color-text);
 	--bubble-edge: transparent;
-	--pressed: var(--bg);
-	--pressed-edge: transparent;
-	--knob: var(--muted);
-	--knob-on: #ffffff;
-	--scrim: rgb(0 0 0 / 0.45);
-	--shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-	--shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-	--shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-	--shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+	--scrim: var(--color-scrim);
+	--shadow-xs: var(--shadow-1);
+	--shadow-sm: var(--shadow-2);
+	--shadow-lg: var(--shadow-3);
+	--shadow-xl: var(--shadow-4);
 
 	--body: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 	--mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -165,164 +152,20 @@
 	--legacy-type-code: semi-condensed 400 12.5px/1.5 var(--mono);
 	--type-control: 500 14px/1 var(--body);
 	--type-eyebrow: 500 12px/1.2 var(--body);
-	color-scheme: light;
+	--pop: var(--color-raised);
+	--pop-shadow: var(--shadow-4);
 }
 
-/* Dark: the system's, unless Settings chose light; or chosen in Settings. The sidebar is a step darker than the page. */
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) {
-		--bg: #121315;
-		--surface: #121315;
-		--page-canvas: #0d0e10;
-		--card-bg: #16181c;
-		--card-border: #282b31;
-		--card-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-		--pill-bg: #22252b;
-		--pill-bg-hover: #2c3038;
-		--pill-border: #363b44;
-		--pill-border-hover: #4d5461;
-		--seg-track: #1b1d21;
-		--seg-track-border: #2a2d34;
-		--seg-thumb: #2c3038;
-		--seg-thumb-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.45);
-		--badge-live-bg: rgb(61 220 132 / 0.12);
-		--badge-live-border: rgb(61 220 132 / 0.32);
-		--badge-live-ink: #4ade80;
-		--badge-live-solid: #1a2d24;
-		--badge-live-solid-hover: #213a2e;
-		--badge-fail-bg: rgb(255 107 94 / 0.12);
-		--badge-fail-border: rgb(255 107 94 / 0.34);
-		--brand-bg: rgb(127 168 255 / 0.12);
-		--pr-merged-ink: #d4bcfa;
-		--pr-merged-icon: #c4a2f5;
-		--pr-merged-bg: rgb(196 162 245 / 0.11);
-		--pr-merged-border: rgb(196 162 245 / 0.28);
-		--pr-merged-bg-hover: rgb(196 162 245 / 0.2);
-		--pr-merged-border-hover: rgb(196 162 245 / 0.52);
-		--pr-merged-shadow-hover: 0 1px 4px rgb(0 0 0 / 0.45);
-		--btn-shadow: 0 1px 2px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.05);
-		--btn-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.08);
-		--btn-primary-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.2);
-		--btn-primary-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
-		--btn-danger-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.18);
-		--btn-danger-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
-		--surface-2: #1c1e21;
-		--fill-2: #26292d;
-		--text: #f1f2f3;
-		--ink-2: #c9ccd1;
-		--muted: #a0a6af;
-		--rule: #2a2d31;
-		--edge: #6f7680;
-		--primary: #f1f2f3;
-		--on-primary: #121315;
-		--brand: #7fa8ff;
-		--on-brand: #0a1220;
-		--go-edge: #f5a524;
-		--approval-edge: #2d3138;
-		--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
-		--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
-		--approval-bar: var(--pill-border-hover);
-		--approval-go: var(--primary);
-		--approval-go-hover: color-mix(in srgb, var(--primary) 86%, var(--bg));
-		--approval-on-go: var(--on-primary);
-		--amber-mark: var(--amber);
-		--live: #3ddc84;
-		--live-mark: #3ddc84;
-		--on-live: #0b0c0d;
-		--danger: #ff6b5e;
-		--on-danger: #121315;
-		--dot-edge: transparent;
-		--added: #3ddc84;
-		--side: #0b0c0d;
-		--side-sel: #232529;
-		--side-raised: #30333a;
-		--side-edge: #4a4e56;
-		--sel-bg: #5d636d;
-		--sel-ink: #ffffff;
-		--sel-edge: #f1f2f3;
-		--modal-edge: #5d626a;
-		--pop: #1f2125;
-		--pop-shadow: 0 18px 40px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.55);
-		--knob-on: #121315;
-		--scrim: rgb(0 0 0 / 0.7);
-		color-scheme: dark;
-	}
+
+/* The theme: the system's, unless Settings chose one. Every colour is light-dark() (tokens.css), so this is all a
+   theme sets; the sidebar, graphite and dialogs pick theirs the same way. */
+:root {
+	color-scheme: light dark;
+}
+:root[data-theme="light"] {
+	color-scheme: light;
 }
 :root[data-theme="dark"] {
-	--bg: #121315;
-	--surface: #121315;
-	--page-canvas: #0d0e10;
-	--card-bg: #16181c;
-	--card-border: #282b31;
-	--card-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-	--pill-bg: #22252b;
-	--pill-bg-hover: #2c3038;
-	--pill-border: #363b44;
-	--pill-border-hover: #4d5461;
-	--seg-track: #1b1d21;
-	--seg-track-border: #2a2d34;
-	--seg-thumb: #2c3038;
-	--seg-thumb-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.45);
-	--badge-live-bg: rgb(61 220 132 / 0.12);
-	--badge-live-border: rgb(61 220 132 / 0.32);
-	--badge-live-ink: #4ade80;
-	--badge-live-solid: #1a2d24;
-	--badge-live-solid-hover: #213a2e;
-	--badge-fail-bg: rgb(255 107 94 / 0.12);
-	--badge-fail-border: rgb(255 107 94 / 0.34);
-	--brand-bg: rgb(127 168 255 / 0.12);
-	--pr-merged-ink: #d4bcfa;
-	--pr-merged-icon: #c4a2f5;
-	--pr-merged-bg: rgb(196 162 245 / 0.11);
-	--pr-merged-border: rgb(196 162 245 / 0.28);
-	--pr-merged-bg-hover: rgb(196 162 245 / 0.2);
-	--pr-merged-border-hover: rgb(196 162 245 / 0.52);
-	--pr-merged-shadow-hover: 0 1px 4px rgb(0 0 0 / 0.45);
-	--btn-shadow: 0 1px 2px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.05);
-	--btn-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.08);
-	--btn-primary-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.2);
-	--btn-primary-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
-	--btn-danger-shadow: 0 1px 2px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.18);
-	--btn-danger-shadow-hover: 0 3px 8px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.24);
-	--surface-2: #1c1e21;
-	--fill-2: #26292d;
-	--text: #f1f2f3;
-	--ink-2: #c9ccd1;
-	--muted: #a0a6af;
-	--rule: #2a2d31;
-	--edge: #6f7680;
-	--primary: #f1f2f3;
-	--on-primary: #121315;
-	--brand: #7fa8ff;
-	--on-brand: #0a1220;
-	--go-edge: #f5a524;
-	--approval-edge: #2d3138;
-	--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
-	--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
-	--approval-bar: var(--pill-border-hover);
-	--approval-go: var(--primary);
-	--approval-go-hover: color-mix(in srgb, var(--primary) 86%, var(--bg));
-	--approval-on-go: var(--on-primary);
-	--amber-mark: var(--amber);
-	--live: #3ddc84;
-	--live-mark: #3ddc84;
-	--on-live: #0b0c0d;
-	--danger: #ff6b5e;
-	--on-danger: #121315;
-	--dot-edge: transparent;
-	--added: #3ddc84;
-	--side: #0b0c0d;
-	--side-sel: #232529;
-	--side-raised: #30333a;
-	--side-edge: #4a4e56;
-	--sel-bg: #5d636d;
-	--sel-ink: #ffffff;
-	--sel-edge: #f1f2f3;
-	--modal-edge: #5d626a;
-	--pop: #1f2125;
-	--pop-shadow: 0 18px 40px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.55);
-	--knob-on: #121315;
-	--scrim: rgb(0 0 0 / 0.7);
 	color-scheme: dark;
 }
 

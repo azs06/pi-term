@@ -39,10 +39,11 @@ it("gives the browser's bar and the installed app the page's own colours", async
 	const manifest = JSON.parse(await read("public/manifest.webmanifest"));
 	expect(manifest.background_color).toBe(PAGE_COLORS.dark);
 	expect(manifest.theme_color).toBe(PAGE_COLORS.dark);
-	// The stylesheet's page colours are the same ones (style.css :root and its dark theme).
+	// The stylesheet's page colours are the same ones: the design system's --color-bg (tokens.css), light and dark.
 	const css = await read("public/app/style.css");
-	expect(css).toMatch(new RegExp(`:root \\{\\n\\t--bg: ${PAGE_COLORS.light};`));
-	expect(css).toMatch(new RegExp(`:root\\[data-theme="dark"\\] \\{\\n\\t--bg: ${PAGE_COLORS.dark};`));
+	const tokens = await read("public/app/tokens.css");
+	expect(tokens).toContain(`--color-bg: light-dark(${PAGE_COLORS.light}, var(--gray-d2));`);
+	expect(tokens).toContain(`--gray-d2: ${PAGE_COLORS.dark};`);
 	// No preset is left in the stylesheet.
 	expect(css).not.toContain("data-palette");
 });
