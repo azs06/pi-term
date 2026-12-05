@@ -61,7 +61,7 @@ export function SavePill({ words, busy = false, onDiscard, form, onSave }: { wor
 			</span>
 			{words && (
 				<div className="save-dock">
-					<div className="save-pill" role="group" aria-label="Unsaved changes" ref={pillRef}>
+					<div className="save-pill surface-raised" role="group" aria-label="Unsaved changes" ref={pillRef}>
 						<span className="save-pill-dot" aria-hidden="true" />
 						<span className="save-pill-words">{words}</span>
 						<button type="button" className="save-pill-discard" disabled={busy} onClick={onDiscard}>

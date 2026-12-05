@@ -89,7 +89,7 @@ export const rowId = (index: number) => `mention-row-${index}`;
 export function MentionMenu({ candidates, active, onPick, onHover }: { candidates: readonly Candidate[]; active: number; onPick: (candidate: Candidate) => void; onHover: (index: number) => void }) {
 	if (candidates.length === 0) return null;
 	return (
-		<div id={MENU_ID} className="mention-menu" role="listbox" aria-label="Tag something">
+		<div id={MENU_ID} className="mention-menu surface-raised" role="listbox" aria-label="Tag something">
 			{candidates.map((candidate, index) => (
 				<div key={candidate.key} role="presentation">
 					{(index === 0 || candidates[index - 1]?.section !== candidate.section) && (

@@ -9,7 +9,7 @@ export function ChatDeleteDialog() {
 	return (
 		<Dialog
 			id="chat-delete"
-			className="token chat-delete"
+			className="token chat-delete surface-raised"
 			aria-labelledby="chat-delete-title"
 			open={open}
 			closeOnBackdrop

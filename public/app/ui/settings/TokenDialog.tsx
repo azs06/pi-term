@@ -18,7 +18,7 @@ export function TokenDialog() {
 	return (
 		<Dialog
 			id="token-dialog"
-			className="token"
+			className="token surface-raised"
 			open={ask !== undefined}
 			ref={dialog}
 			// The close event comes a moment after: a refusal since then has shown it again, and stays asked.

@@ -16,7 +16,13 @@
    tokens.css's (the same 12px); the type label and code tokens here are --legacy-type-*, so tokens.css's own
    --type-label and --type-code are free for the rules that have moved. */
 @import "./tokens.css";
-:root {
+/* Legacy names, each an alias of a design-system role, on the page and on every surface (tokens.css), so a rule
+   still reading one gets the colours of the surface it sits on. */
+:root,
+.surface-page,
+.surface-nav,
+.surface-graphite,
+.surface-raised {
 	--bg: var(--color-bg);
 	--surface: var(--color-surface);
 	/* Page canvas (a step cooler than pure white), crisp cards on it, and tinted pill controls. */
@@ -99,14 +105,8 @@
 	/* A warning in words (an integration that needs setting up): ink, as amber text on white is under 4.5:1. */
 	--waiting: var(--color-text);
 	/* Graphite: the sidebar, the approval card's header, the phone's top bar. */
-	--side: light-dark(#17181a, #0b0c0d);
-	--side-ink: #eceded;
-	--side-muted: #a3a9b2;
-	--side-sel: light-dark(#2c2e33, #232529);
 	/* The graphite blocks on a page (Today's running block, an approval card's header) and their edge: in dark, a
 	   filled graphite clearly lighter than the page, with an edge, so they read as raised, not as one more card. */
-	--side-raised: light-dark(var(--side), #30333a);
-	--side-edge: light-dark(transparent, #4a4e56);
 	/* What is picked (a segment, a chip, a menu's highlighted row, the open file): one pair for all of them. Ink in
 	   light; in dark a raised grey fill with white words and a light edge (16:1 on the page) that every picked control
 	   draws, so it reads at a glance without becoming a glaring white bar. */
@@ -7922,9 +7922,9 @@ button.danger {
 	gap: 12px 16px;
 	padding: var(--card-pad-y) var(--card-pad-x);
 	border-radius: var(--radius-lg);
-	background: var(--side-raised);
-	box-shadow: inset 0 0 0 1px var(--side-edge);
-	color: var(--side-ink);
+	background: var(--color-bg);
+	box-shadow: inset 0 0 0 1px var(--color-border);
+	color: var(--color-text);
 }
 .today-now-text {
 	flex: 1 1 280px;
@@ -7946,7 +7946,7 @@ button.danger {
 }
 .today-now-detail {
 	font: 400 13.5px/1.45 var(--body);
-	color: var(--side-muted);
+	color: var(--color-text-muted);
 }
 .today-now-actions {
 	display: flex;
@@ -7954,14 +7954,14 @@ button.danger {
 }
 .today-now :is(button.ghost.today-action) {
 	background: transparent;
-	color: var(--side-ink);
-	border-color: var(--side-muted);
+	color: var(--color-text);
+	border-color: var(--color-border-strong);
 }
 .today-now button.ghost.today-action:hover:not(:disabled) {
-	background: var(--side-sel);
+	background: var(--color-fill-active);
 }
 .today-now button.ghost.today-action:focus-visible {
-	outline-color: var(--side-ink);
+	outline-color: var(--color-text);
 }
 /* Next up: when, in words, as the section's lead; then its row, laid out as the rows under it are (the time in the
    time's column), with no second rule between them. */
@@ -8330,15 +8330,15 @@ button.danger {
 .today-now > .today-details {
 	flex-basis: 100%;
 	margin-top: 0;
-	border-left-color: var(--side-muted);
-	background: color-mix(in srgb, var(--side-ink) 7%, transparent);
-	color: var(--side-ink);
+	border-left-color: var(--color-border-strong);
+	background: var(--color-fill);
+	color: var(--color-text);
 }
 .today-now > .today-details h3 {
-	color: var(--side-muted);
+	color: var(--color-text-muted);
 }
 .today-now .today-open > .icon {
-	color: var(--side-muted);
+	color: var(--color-text-muted);
 }
 /* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 640px) {
@@ -12049,19 +12049,6 @@ a.setup-chip:hover {
 	background: linear-gradient(to right, var(--dot-idle, var(--muted)) 50%, transparent 50%);
 	box-shadow: none;
 }
-/*
- * Graphite (the sidebar, an approval card's header, the docked approval bar, Today's running block, a phone's top bar):
- * one set of dot colours for all of it, as the sidebar's own: the bright green, the light
- * red, the ring in graphite's muted ink, and no ink edge. The page has its own set (the tokens above), so "failed" is
- * one red on graphite and one on the page, each 3:1 or more on its surface.
- */
-.today-now {
-	--live-mark: #3ddc84;
-	--danger: #ff8a7f;
-	--danger-fill: var(--danger);
-	--dot-edge: transparent;
-	--dot-idle: var(--side-muted);
-}
 
 /*
  * The sidebar: warm alabaster in light mode (#faf9f7 beside the white chat), refined dark graphite in dark mode (#111214).
@@ -12069,105 +12056,13 @@ a.setup-chip:hover {
  * and avatar status/unread badges, Background runs, Projects with lossless rail flyouts, and a pinned Devices + Settings footer.
  */
 .sidebar {
-	--sidebar-bg: #faf9f7;
-	--sidebar-border: #eceae4;
-	--sidebar-ink: #1e1d1b;
-	--sidebar-ink-soft: #4e4c47;
-	--sidebar-muted: #706d67;
-	--sidebar-faint: #8f8c85;
-	--sidebar-hover: #f1efe9;
-	--sidebar-sel: #ebe8e0;
-	--sidebar-sel-border: #e0ddd4;
-	--sidebar-badge-bg: #e7e4dc;
-	--sidebar-icon: #6c6963;
-	--sidebar-live-dot: #16a34a;
-	--sidebar-tooltip-bg: #1e1d1b;
-	--sidebar-tooltip-fg: #faf9f7;
-
-	--bg: var(--sidebar-bg);
-	--surface: var(--sidebar-bg);
-	--surface-2: var(--sidebar-sel);
-	/* The graphite sidebar's picked fill, which rules from before this style still use (an emoji avatar's disc): this one's. */
-	--side-sel: var(--sidebar-sel);
-	--text: var(--sidebar-ink);
-	--muted: var(--sidebar-muted);
-	--rule: var(--sidebar-border);
-	--edge: #9b978e;
-	--border-strong: var(--edge);
-	--primary: var(--sidebar-ink);
-	--on-primary: var(--sidebar-bg);
-	--sel-bg: var(--sidebar-ink);
-	--sel-ink: var(--sidebar-bg);
-	--sel-edge: var(--sidebar-ink);
-	--brand: var(--sidebar-ink);
-	--brand-fill: var(--brand);
-	--focus: var(--sidebar-ink);
-	--live: #12813f;
-	--live-fill: var(--live);
-	--live-mark: #17a34a;
-	--danger: #c4281c;
-	--danger-fill: var(--danger);
-	--on-danger: #ffffff;
-	--dot-edge: #1e1d1b;
-	--dot-idle: var(--sidebar-muted);
-	color-scheme: light;
-	color: var(--text);
-	background: var(--sidebar-bg);
+	color: var(--color-text);
+	background: var(--color-bg);
 	padding: calc(10px + env(safe-area-inset-top)) 10px 0 max(10px, env(safe-area-inset-left));
-}
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) .sidebar {
-		--sidebar-bg: #111214;
-		--sidebar-border: #23252a;
-		--sidebar-ink: #f0f1f2;
-		--sidebar-ink-soft: #c8cbd0;
-		--sidebar-muted: #8f959f;
-		--sidebar-faint: #6c727d;
-		--sidebar-hover: rgb(255 255 255 / 0.055);
-		--sidebar-sel: #222429;
-		--sidebar-sel-border: rgb(255 255 255 / 0.08);
-		--sidebar-badge-bg: #272a30;
-		--sidebar-icon: #959ba5;
-		--sidebar-live-dot: #3ddc84;
-		--sidebar-tooltip-bg: #262930;
-		--sidebar-tooltip-fg: #f0f1f2;
-
-		--edge: #6f7680;
-		--live: #3ddc84;
-		--live-mark: #3ddc84;
-		--danger: #ff6b5e;
-		--on-danger: #121315;
-		--dot-edge: transparent;
-		color-scheme: dark;
-	}
-}
-:root[data-theme="dark"] .sidebar {
-	--sidebar-bg: #111214;
-	--sidebar-border: #23252a;
-	--sidebar-ink: #f0f1f2;
-	--sidebar-ink-soft: #c8cbd0;
-	--sidebar-muted: #8f959f;
-	--sidebar-faint: #6c727d;
-	--sidebar-hover: rgb(255 255 255 / 0.055);
-	--sidebar-sel: #222429;
-	--sidebar-sel-border: rgb(255 255 255 / 0.08);
-	--sidebar-badge-bg: #272a30;
-	--sidebar-icon: #959ba5;
-	--sidebar-live-dot: #3ddc84;
-	--sidebar-tooltip-bg: #262930;
-	--sidebar-tooltip-fg: #f0f1f2;
-
-	--edge: #6f7680;
-	--live: #3ddc84;
-	--live-mark: #3ddc84;
-	--danger: #ff6b5e;
-	--on-danger: #121315;
-	--dot-edge: transparent;
-	color-scheme: dark;
 }
 @media (min-width: 960px) {
 	.sidebar {
-		border-right: 1px solid var(--sidebar-border);
+		border-right: 1px solid var(--color-border-subtle);
 		box-shadow: none;
 	}
 }
@@ -12181,7 +12076,7 @@ a.setup-chip:hover {
 	font: 600 15.5px/1 var(--body);
 	letter-spacing: -0.015em;
 	gap: 9px;
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 }
 .sidebar .brand-mark {
 	width: 26px;
@@ -12193,11 +12088,11 @@ a.setup-chip:hover {
 	width: 32px;
 	height: 32px;
 	border-radius: 7px;
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 }
 .sidebar #sidebar-close:hover {
-	color: var(--sidebar-ink);
-	background: var(--sidebar-hover);
+	color: var(--color-text);
+	background: var(--color-fill-hover);
 }
 
 /* Rail header brand button: shows the π mark normally, crossfades to the expand panel icon on hover/focus. */
@@ -12211,12 +12106,12 @@ a.setup-chip:hover {
 	border: 0;
 	border-radius: 8px;
 	background: transparent;
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 	cursor: pointer;
 }
 .sidebar-brand-expand:hover,
 .sidebar-brand-expand:focus-visible {
-	background: var(--sidebar-hover);
+	background: var(--color-fill-hover);
 }
 .sidebar-brand-expand .brand-mark,
 .sidebar-brand-expand .sidebar-expand-icon {
@@ -12226,7 +12121,7 @@ a.setup-chip:hover {
 .sidebar-brand-expand .sidebar-expand-icon {
 	opacity: 0;
 	transform: scale(0.9);
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 }
 .sidebar-brand-expand:hover .brand-mark,
 .sidebar-brand-expand:focus-visible .brand-mark {
@@ -12260,7 +12155,7 @@ a.setup-chip:hover {
 .sidebar-rail-rule {
 	display: none;
 	height: 1px;
-	background: var(--sidebar-border);
+	background: var(--color-border-subtle);
 	width: 24px;
 	margin: 2px auto;
 	flex: none;
@@ -12290,7 +12185,7 @@ a.setup-chip:hover {
 	justify-content: center;
 	border: 1px solid transparent;
 	border-radius: 8px;
-	color: var(--sidebar-icon);
+	color: var(--color-text-muted);
 	font: 500 13px/1 var(--body);
 	background: transparent;
 }
@@ -12313,16 +12208,16 @@ a.setup-chip:hover {
 	white-space: nowrap;
 }
 .sidebar .sidebar-nav .view-pill:hover {
-	background: var(--sidebar-hover);
-	color: var(--sidebar-ink);
+	background: var(--color-fill-hover);
+	color: var(--color-text);
 }
 .sidebar .sidebar-nav .view-pill[aria-current="page"] {
 	flex: 1 1 0;
 	min-width: 0;
 	padding: 0 8px;
-	background: var(--sidebar-sel);
-	border-color: var(--sidebar-sel-border);
-	color: var(--sidebar-ink);
+	background: var(--color-fill-active);
+	border-color: var(--color-border);
+	color: var(--color-text);
 	font-weight: 600;
 	overflow: hidden;
 }
@@ -12341,8 +12236,8 @@ a.setup-chip:hover {
 	height: 15px;
 	padding: 0 4px;
 	border-radius: 999px;
-	background: var(--sidebar-badge-bg);
-	color: var(--sidebar-ink);
+	background: var(--color-fill-active);
+	color: var(--color-text);
 	font: 600 9.5px/15px var(--body);
 	font-variant-numeric: tabular-nums;
 	text-align: center;
@@ -12371,7 +12266,7 @@ a.setup-chip:hover {
 .sidebar .sidebar-heading,
 .sidebar .agents-toggle {
 	font: 500 12px/1.3 var(--body);
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 	min-height: 28px;
 	height: 28px;
 	margin: 0;
@@ -12396,7 +12291,7 @@ a.setup-chip:hover {
 	flex: none;
 }
 .sidebar .agents-toggle:hover {
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 	background: transparent;
 }
 .sidebar :is(.agent-add, .project-add) {
@@ -12406,11 +12301,11 @@ a.setup-chip:hover {
 	min-height: 26px;
 	padding: 0;
 	border-radius: 6px;
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 }
 .sidebar :is(.agent-add, .project-add):hover {
-	color: var(--sidebar-ink);
-	background: var(--sidebar-hover);
+	color: var(--color-text);
+	background: var(--color-fill-hover);
 }
 .sidebar :is(.agent-add, .project-add) .icon {
 	width: 15px;
@@ -12424,21 +12319,21 @@ a.setup-chip:hover {
 	padding: 6px 8px;
 	gap: 10px;
 	border-radius: 8px;
-	color: var(--sidebar-ink-soft);
+	color: var(--color-text-muted);
 }
 .sidebar .nav-hint {
 	font: 400 12.5px/1 var(--body);
 	font-variant-numeric: tabular-nums;
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 }
 /* Hover and active selection on sidebar items */
 .sidebar :is(.nav-row, .agent-item, a.side-row, .git-repo summary):hover {
-	background: var(--sidebar-hover);
+	background: var(--color-fill-hover);
 }
 .sidebar :is(.nav-row[aria-current="page"], .agent-item:has(.agent-row[aria-current="page"]), a.side-row[aria-current="page"]) {
-	background: var(--sidebar-sel);
-	box-shadow: inset 0 0 0 1px var(--sidebar-sel-border);
-	color: var(--sidebar-ink);
+	background: var(--color-fill-active);
+	box-shadow: inset 0 0 0 1px var(--color-border);
+	color: var(--color-text);
 }
 .sidebar .nav-row[aria-current="page"],
 .sidebar .agent-row[aria-current="page"] .agent-name {
@@ -12454,7 +12349,7 @@ a.setup-chip:hover {
 	padding: 6px 8px;
 	gap: 10px;
 	border-radius: 8px;
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 }
 .agent-avatar-wrap {
 	position: relative;
@@ -12470,8 +12365,8 @@ a.setup-chip:hover {
 	font: 600 13px/1 var(--body);
 }
 .sidebar .agent-avatar:not([data-color]) {
-	background: var(--sidebar-badge-bg);
-	color: var(--sidebar-ink);
+	background: var(--color-fill-active);
+	color: var(--color-text);
 }
 /* Avatar corner badges (working/waiting/failed dot + unread count): revealed in the 56px rail so zero status is lost. */
 .avatar-status {
@@ -12481,7 +12376,7 @@ a.setup-chip:hover {
 	bottom: -3px;
 	width: 9px;
 	height: 9px;
-	box-shadow: 0 0 0 2px var(--sidebar-bg);
+	box-shadow: 0 0 0 2px var(--color-bg);
 }
 .avatar-unread {
 	display: none;
@@ -12492,23 +12387,23 @@ a.setup-chip:hover {
 	height: 15px;
 	padding: 0 3.5px;
 	border-radius: 999px;
-	background: var(--sidebar-ink);
-	color: var(--sidebar-bg);
+	background: var(--color-text);
+	color: var(--color-bg);
 	font: 700 9.5px/15px var(--body);
 	font-variant-numeric: tabular-nums;
 	text-align: center;
-	box-shadow: 0 0 0 1.5px var(--sidebar-bg);
+	box-shadow: 0 0 0 1.5px var(--color-bg);
 }
 .sidebar .agent-text {
 	gap: 1px;
 }
 .sidebar .agent-name {
 	font: 500 13.5px/1.3 var(--body);
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 }
 .sidebar .agent-preview {
 	font: 400 12px/1.35 var(--body);
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 }
 /* The far column: fixed width so names align, tabular timestamp or status dot + unread badge. */
 .agent-meta {
@@ -12518,17 +12413,17 @@ a.setup-chip:hover {
 	justify-items: end;
 	align-content: center;
 	gap: 4px;
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 }
 .agent-meta .agent-time {
 	font: 400 11.5px/1.3 var(--mono);
 	font-variant-numeric: tabular-nums;
-	color: var(--sidebar-faint);
+	color: var(--color-text-muted);
 	white-space: nowrap;
 }
 .agent-meta .agent-unread {
-	background: var(--sidebar-ink);
-	color: var(--sidebar-bg);
+	background: var(--color-text);
+	color: var(--color-bg);
 }
 /* An agent's ⋯ and Main's new chat lie over the far column while they show (on hover or focus). */
 .sidebar .agent-row-more,
@@ -12541,14 +12436,14 @@ a.setup-chip:hover {
 	min-height: 26px;
 	margin: 0;
 	border-radius: 6px;
-	background: var(--sidebar-hover);
-	color: var(--sidebar-muted);
+	background: var(--color-fill-hover);
+	color: var(--color-text-muted);
 }
 .sidebar .agent-item:has(.agent-row[aria-current="page"]) :is(.agent-row-more, .agent-new-thread) {
-	background: var(--sidebar-sel);
+	background: var(--color-fill-active);
 }
 .sidebar :is(.agent-row-more, .agent-new-thread):hover {
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 }
 .sidebar .agent-item[data-agent="main"] .agent-new-thread:not([hidden]) ~ .agent-row-more {
 	right: 36px;
@@ -12596,11 +12491,11 @@ a.setup-chip:hover {
 	padding: 5px 8px;
 	gap: 9px;
 	border-radius: 7px;
-	color: var(--sidebar-ink-soft);
+	color: var(--color-text-muted);
 }
 .sidebar .git-icon {
 	position: relative;
-	color: var(--sidebar-icon);
+	color: var(--color-text-muted);
 	margin-right: 0;
 }
 .sidebar .git-icon .icon {
@@ -12615,11 +12510,11 @@ a.setup-chip:hover {
 	width: 6px;
 	height: 6px;
 	border-radius: 50%;
-	background: var(--sidebar-muted);
-	box-shadow: 0 0 0 1.5px var(--sidebar-bg);
+	background: var(--color-text-muted);
+	box-shadow: 0 0 0 1.5px var(--color-bg);
 }
 .project-rail-dot[data-tone="live"] {
-	background: var(--sidebar-live-dot);
+	background: var(--color-success-mark);
 }
 .project-rail-dot[data-tone="dirty"] {
 	background: var(--amber);
@@ -12630,23 +12525,23 @@ a.setup-chip:hover {
 }
 .sidebar a.side-row.session-link .git-name {
 	font: 400 12.5px/1.3 var(--body);
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 }
 .sidebar a.side-row.session-link[aria-current="page"] .git-name,
 .sidebar a.side-row.session-link:hover .git-name {
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 }
 .sidebar :is(.git, .runs) {
 	font: 400 13.5px/1.3 var(--body);
-	color: var(--sidebar-ink-soft);
+	color: var(--color-text-muted);
 }
 .sidebar .git-name {
 	font: 500 13.5px/1.3 var(--body);
-	color: var(--sidebar-ink);
+	color: var(--color-text);
 }
 .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
 	font: 400 11.5px/1.3 var(--mono);
-	color: var(--sidebar-faint);
+	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 }
 .sidebar .project-open {
@@ -12660,7 +12555,7 @@ a.setup-chip:hover {
 .sidebar-foot {
 	margin: 6px -10px 0;
 	padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
-	border-top: 1px solid var(--sidebar-border);
+	border-top: 1px solid var(--color-border-subtle);
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -12676,14 +12571,14 @@ a.setup-chip:hover {
 	border: 0;
 	border-radius: 7px;
 	background: transparent;
-	color: var(--sidebar-ink-soft);
+	color: var(--color-text-muted);
 	font: 500 12.5px/1.2 var(--body);
 	cursor: pointer;
 	text-align: left;
 }
 .devices-pill:hover {
-	background: var(--sidebar-hover);
-	color: var(--sidebar-ink);
+	background: var(--color-fill-hover);
+	color: var(--color-text);
 }
 .devices-pill-icon {
 	position: relative;
@@ -12696,7 +12591,7 @@ a.setup-chip:hover {
 	display: none;
 	width: 16px;
 	height: 16px;
-	color: var(--sidebar-icon);
+	color: var(--color-text-muted);
 }
 .devices-dots {
 	display: inline-flex;
@@ -12730,7 +12625,7 @@ a.setup-chip:hover {
 }
 .devices-pill-state {
 	font: 400 11.5px/1.2 var(--body);
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 	white-space: nowrap;
 }
 .sidebar .sidebar-foot .sidebar-settings-btn {
@@ -12740,12 +12635,12 @@ a.setup-chip:hover {
 	padding: 4px 8px;
 	gap: 6px;
 	border-radius: 7px;
-	color: var(--sidebar-muted);
+	color: var(--color-text-muted);
 	font: 500 12.5px/1.2 var(--body);
 }
 .sidebar .sidebar-foot .sidebar-settings-btn:hover {
-	color: var(--sidebar-ink);
-	background: var(--sidebar-hover);
+	color: var(--color-text);
+	background: var(--color-fill-hover);
 }
 .sidebar .sidebar-foot .sidebar-settings-btn .icon {
 	display: block;
@@ -12919,7 +12814,7 @@ a.setup-chip:hover {
 	body:not([data-sidebar="open"]) .sidebar .device-dot {
 		width: 6px;
 		height: 6px;
-		box-shadow: 0 0 0 1.5px var(--sidebar-bg);
+		box-shadow: 0 0 0 1.5px var(--color-bg);
 	}
 	body:not([data-sidebar="open"]) .sidebar .sidebar-foot .sidebar-settings-btn {
 		width: 36px;
@@ -12943,24 +12838,12 @@ a.setup-chip:hover {
 	gap: 6px;
 	padding: 5px 9px;
 	border-radius: 7px;
-	background: #1e1d1b;
-	color: #faf9f7;
+	background: var(--color-primary);
+	color: var(--color-on-primary);
 	font: 500 12px/1.2 var(--body);
 	white-space: nowrap;
-	box-shadow: 0 4px 14px rgb(0 0 0 / 0.22);
+	box-shadow: var(--shadow-3);
 	pointer-events: none;
-}
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) .rail-tooltip {
-		background: #272a31;
-		color: #f0f1f2;
-		box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 6px 18px rgb(0 0 0 / 0.45);
-	}
-}
-:root[data-theme="dark"] .rail-tooltip {
-	background: #272a31;
-	color: #f0f1f2;
-	box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 6px 18px rgb(0 0 0 / 0.45);
 }
 .rail-tooltip-sub {
 	opacity: 0.68;
@@ -16005,7 +15888,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	font-size: 18px;
 }
 .sidebar .agent-avatar[data-emoji]:not([data-color]) {
-	background: var(--side-sel);
+	background: var(--color-fill-active);
 	box-shadow: none;
 }
 :is(.bar-agent, .page-lead-slot) .agent-avatar[data-emoji],
@@ -16547,66 +16430,32 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 
 /*
- * Dark's own lift: a shadow alone doesn't show on a dark page, so what floats over it (a menu, the @ picker, a dialog,
- * the phone's confirming sheet) takes a surface a step lighter than the page, a visible edge, and a deep shadow.
+ * What floats (a menu, the @ picker, a dialog, the phone's confirming sheet, the Save bar) is .surface-raised
+ * (tokens.css): in dark a step lighter than the page, so it shows where a shadow alone doesn't; an overlay edge and a
+ * deep shadow, the same rule in both themes.
  */
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) :is(.message-menu, .mention-menu, .token:not(.chat-delete)) {
-		background: var(--pop);
-		border-color: var(--modal-edge);
-		box-shadow: var(--pop-shadow);
-	}
-	:root:not([data-theme="light"]) .save-pill {
-		background: var(--pop);
-		border-color: var(--modal-edge);
-		box-shadow: var(--pop-shadow);
-	}
-}
-:root[data-theme="dark"] :is(.message-menu, .mention-menu, .token:not(.chat-delete)) {
-	background: var(--pop);
+:is(.message-menu, .mention-menu, .token, .save-pill) {
 	border-color: var(--modal-edge);
-	box-shadow: var(--pop-shadow);
 }
-:root[data-theme="dark"] .save-pill {
-	background: var(--pop);
-	border-color: var(--modal-edge);
-	box-shadow: var(--pop-shadow);
+:is(.message-menu, .save-pill) {
+	box-shadow: var(--shadow-3);
+}
+.token:not(.chat-delete) {
+	box-shadow: var(--shadow-4);
 }
 @media (min-width: 720px) {
-	@media (prefers-color-scheme: dark) {
-		:root:not([data-theme="light"]) :is(.sheet.modal[open], dialog.chat-delete) {
-			--surface: var(--pop);
-			background: var(--pop);
-			border-color: var(--modal-edge);
-			box-shadow: var(--pop-shadow);
-		}
-	}
-	:root[data-theme="dark"] :is(.sheet.modal[open], dialog.chat-delete) {
-		--surface: var(--pop);
-		background: var(--pop);
+	:is(.sheet.modal[open], dialog.chat-delete) {
 		border-color: var(--modal-edge);
-		box-shadow: var(--pop-shadow);
+		box-shadow: var(--shadow-4);
 	}
 }
-/* The phone's confirming sheet and bottom Save bar: the raised surface, an edge along its top, a shadow upward. */
+/* The phone's confirming sheet and bottom Save bar: an edge along the top, a shadow upward. */
 @media (max-width: 640px) {
-	@media (prefers-color-scheme: dark) {
-		:root:not([data-theme="light"]) dialog.chat-delete {
-			--bg: var(--pop);
-			background: var(--pop);
-			box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
-		}
-		:root:not([data-theme="light"]) .save-pill {
-			box-shadow: 0 -8px 24px rgb(0 0 0 / 0.45);
-		}
+	dialog.chat-delete {
+		box-shadow: inset 0 1px 0 var(--modal-edge), var(--shadow-up);
 	}
-	:root[data-theme="dark"] dialog.chat-delete {
-		--bg: var(--pop);
-		background: var(--pop);
-		box-shadow: inset 0 1px 0 var(--modal-edge), 0 -12px 32px rgb(0 0 0 / 0.6);
-	}
-	:root[data-theme="dark"] .save-pill {
-		box-shadow: 0 -8px 24px rgb(0 0 0 / 0.45);
+	.save-pill {
+		box-shadow: var(--shadow-up);
 	}
 }
 

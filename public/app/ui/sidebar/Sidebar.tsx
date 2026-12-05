@@ -69,7 +69,7 @@ export function Sidebar() {
 			{/* Shut on a phone, it is inert; on a wide screen the collapsed icon rail remains live and interactive. */}
 			<aside
 				id="sidebar"
-				className="sidebar"
+				className="sidebar surface-nav"
 				aria-label="Sidebar"
 				data-rail={rail ? "" : undefined}
 				inert={!open && !wide}

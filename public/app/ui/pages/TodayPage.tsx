@@ -132,7 +132,7 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 	const [open, setOpen] = useState(false);
 	const detailsId = useId();
 	return (
-		<section className="today-now" aria-label={`Running now: ${job.title}`}>
+		<section className="today-now surface-graphite" aria-label={`Running now: ${job.title}`}>
 			<div className="today-now-text">
 				<p className="today-now-state">
 					<StatusDot tone="working" />

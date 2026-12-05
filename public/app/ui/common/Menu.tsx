@@ -130,7 +130,7 @@ export function MenuHost() {
 				</div>
 			)}
 			<div
-				className="message-menu"
+				className="message-menu surface-raised"
 				role="menu"
 				popover="auto"
 				ref={(el) => {

@@ -30,7 +30,7 @@ export function MachineSheet() {
 		void submitMove(name, (id) => id !== "cloud" && id !== AUTO_MACHINE && !runners.some((r) => r.runnerId === id && r.online));
 	};
 	return (
-		<Dialog id="machine-sheet" className="token machine-sheet" aria-labelledby="machine-sheet-title" open={shown} closeOnBackdrop onClose={() => closeMachineSheet()}>
+		<Dialog id="machine-sheet" className="token machine-sheet surface-raised" aria-labelledby="machine-sheet-title" open={shown} closeOnBackdrop onClose={() => closeMachineSheet()}>
 			{ask ? (
 				// The approval: use_machine's card, asked before the move is made.
 				<form onSubmit={submit} aria-busy={busy}>
