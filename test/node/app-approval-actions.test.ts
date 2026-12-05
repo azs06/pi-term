@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Summary } from "../../public/app/store/types.ts";
-import { approvalActions, askerName, type CardAction, cardActions, cardChat, cloudWakeActions, docksCards, proposalActions, shownCards, waitLine } from "../../public/app/ui/transcript/approvalActions.ts";
+import { approvalActions, askerName, type CardAction, cardActions, cardChat, cloudWakeActions, docksCards, parseCommandDetail, proposalActions, shownCards, waitLine } from "../../public/app/ui/transcript/approvalActions.ts";
 
 // Every approval card draws its buttons from these lists and acts on each by its `action` (ApprovalCards.tsx). The one
 // look unified the cards' header and layout; these pin that each kept its own choices, words and meanings.
@@ -193,5 +193,59 @@ describe("off the chat, a waiting card docks as one bar", () => {
 		// A proposal names the agent proposed, not who asks: Main's chat. One with no chat id at all: Main's too.
 		expect(cardChat({ id: "agent:abc", kind: "agent", agent: { name: "Scout", conversationId: 9 } } as never)).toBe(1);
 		expect(cardChat({ id: "w1", kind: "cloud-wake" } as never)).toBe(1);
+	});
+});
+
+describe("parseCommandDetail", () => {
+	it("splits a push command with git diff stats and bulleted file paths", () => {
+		const detail = [
+			"git push -u origin fix/checkout-tax",
+			"",
+			"2 files changed, 18 insertions(+), 2 deletions(−)",
+			"• src/checkout/tax.ts",
+			"• src/checkout/tax.test.ts",
+		].join("\n");
+		expect(parseCommandDetail(detail, "push", "Push branch fix/checkout-tax to kilnandclay-demo/shop")).toEqual({
+			command: "git push -u origin fix/checkout-tax",
+			shell: true,
+			diff: {
+				filesChanged: 2,
+				insertions: 18,
+				deletions: 2,
+				files: ["src/checkout/tax.ts", "src/checkout/tax.test.ts"],
+			},
+		});
+	});
+
+	it("handles singular stats with only insertions or ASCII minus deletions", () => {
+		expect(parseCommandDetail("git push\n\n1 file changed, 4 insertions(+)\n- a.ts", "push")).toEqual({
+			command: "git push",
+			shell: true,
+			diff: { filesChanged: 1, insertions: 4, files: ["a.ts"] },
+		});
+		expect(parseCommandDetail("git push\n\n1 file changed, 3 deletions(-)", "push")).toEqual({
+			command: "git push",
+			shell: true,
+			diff: { filesChanged: 1, deletions: 3, files: [] },
+		});
+	});
+
+	it("falls back verbatim when trailing lines are not a pure diff summary", () => {
+		const detail = "git push -u origin main\n\n2 files changed, 1 insertion(+)\nnot a bullet line";
+		expect(parseCommandDetail(detail, "push", "Push code")).toEqual({
+			command: detail,
+			shell: true,
+		});
+	});
+
+	it("marks shell commands with shell=true and JSON connector payloads with shell=false", () => {
+		expect(parseCommandDetail("wrangler deploy", undefined, "Run a shell command")).toEqual({
+			command: "wrangler deploy",
+			shell: true,
+		});
+		expect(parseCommandDetail('{"channel":"#ideas"}', undefined, "Use slack: post_message")).toEqual({
+			command: '{"channel":"#ideas"}',
+			shell: false,
+		});
 	});
 });
