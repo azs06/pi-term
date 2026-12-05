@@ -74,11 +74,11 @@
 	--amber-mark: #b45309;
 	/* The primary action's edge: ink on white, amber itself on near-black. */
 	--go-edge: #101214;
-	/* Slack-style approval card: crisp 1px hairline container, warm amber attachment bar, and emerald Approve CTA. */
+	/* Slack-style approval card: crisp 1px hairline container, brand attachment bar, and emerald Approve CTA. */
 	--approval-edge: var(--card-border);
 	--approval-shadow: 0 4px 16px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.04);
 	--approval-waitbar-shadow: 0 -4px 16px rgb(16 18 20 / 0.06);
-	--approval-bar: #e8912d;
+	--approval-bar: var(--brand);
 	--approval-go: #007a5a;
 	--approval-go-hover: #00664b;
 	--approval-on-go: #ffffff;
@@ -214,7 +214,7 @@
 		--approval-edge: #2d3138;
 		--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
 		--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
-		--approval-bar: #f5a524;
+		--approval-bar: var(--brand);
 		--approval-go: #007a5a;
 		--approval-go-hover: #058f6a;
 		--approval-on-go: #ffffff;
@@ -292,7 +292,7 @@
 	--approval-edge: #2d3138;
 	--approval-shadow: 0 4px 18px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
 	--approval-waitbar-shadow: 0 -4px 18px rgb(0 0 0 / 0.32);
-	--approval-bar: #f5a524;
+	--approval-bar: var(--brand);
 	--approval-go: #007a5a;
 	--approval-go-hover: #058f6a;
 	--approval-on-go: #ffffff;
