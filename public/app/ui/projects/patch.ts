@@ -8,7 +8,7 @@ type Diffs = typeof import("@pierre/diffs");
 /** Loaded on first use (a chunk of its own in the build): most visits never open a diff. */
 let diffLib: Promise<Diffs> | undefined;
 /** The diff view's colors, type and corners, inside its shadow root; the page's variables reach in. */
-const DIFF_CSS = `:host { --diffs-dark-bg: var(--color-bg); --diffs-light-bg: var(--color-bg); --diffs-font-family: var(--mono); --diffs-font-size: 12px; }
+const DIFF_CSS = `:host { --diffs-dark-bg: var(--color-bg); --diffs-light-bg: var(--color-bg); --diffs-font-family: var(--font-mono); --diffs-font-size: 12px; }
 [data-separator-content], [data-diff-span] { border-radius: var(--radius); }`;
 
 /** A line under a diff, or in its place. */

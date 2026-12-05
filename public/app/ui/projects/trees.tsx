@@ -187,7 +187,7 @@ export function FilesTree({ files, onOpen, onMenu }: { files: readonly TreeFile[
 				// view on a phone.
 				unsafeCSS: `
 [data-item-section="content"] { flex: 1 1 auto; min-width: 0; }
-[data-item-section="decoration"] { flex: none; color: var(--color-text-muted); font: var(--type-hint); font-variant-numeric: tabular-nums; padding-left: 12px; }
+[data-item-section="decoration"] { flex: none; color: var(--color-text-muted); font: var(--type-small); font-variant-numeric: tabular-nums; padding-left: 12px; }
 [data-item-type="folder"] [data-item-section="action"] { visibility: hidden; }
 :host:has([data-item-type="folder"][data-item-context-hover="true"]) [data-type="context-menu-trigger"] { visibility: hidden; }`,
 			});
