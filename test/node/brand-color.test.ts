@@ -27,9 +27,9 @@ function contrast(a: string, b: string): number {
 
 
 
-it("defines WCAG AA ultramarine cobalt brand tokens in light and dark", async () => {
+it("defines WCAG AA ultramarine cobalt brand tokens in light and dark", () => {
 	// The accent is the design system's (scripts/design-tokens.ts): its words on the page, a fill and a card, and the
-	// words on its solid, in both themes. The legacy --brand tokens alias it (style.css :root).
+	// words on its solid, in both themes. 
 	const { scales } = generate();
 	const blue = scales.find((s) => s.name === "blue")!;
 	const gray = scales.find((s) => s.name === "gray")!;
@@ -41,33 +41,29 @@ it("defines WCAG AA ultramarine cobalt brand tokens in light and dark", async ()
 		expect(contrast("#ffffff", blue[theme][8]), `${theme} on-accent/solid`).toBeGreaterThanOrEqual(4.5);
 	}
 	expect(blue.light[8]).toBe("#2456d6");
-	const css = await readCss();
-	expect(css).toMatch(/--brand:\s*var\(--color-accent\);/);
-	expect(css).toMatch(/--brand-fill:\s*var\(--color-accent-solid\);/);
-	expect(css).toMatch(/--on-brand:\s*var\(--color-on-accent\);/);
 });
 
 it("keeps brand winning on reply links, approval links, and checked switches without leaking to focus rings", async () => {
 	const css = await readCss();
 
-	// Last top-level `.body a` rule must set color: var(--brand).
+	// Last top-level `.body a` rule must set color: var(--color-accent).
 	const bodyLinkBlocks = [...css.matchAll(/^\.body a\s*\{([^}]*)\}/gm)].map((m) => m[1] ?? "");
 	expect(bodyLinkBlocks.length).toBeGreaterThan(0);
-	expect(bodyLinkBlocks.at(-1)).toMatch(/\bcolor:\s*var\(--brand\)\s*;/);
+	expect(bodyLinkBlocks.at(-1)).toMatch(/\bcolor:\s*var\(--color-accent\)\s*;/);
 
-	// Last approval link rule must set color: var(--brand).
+	// Last approval link rule must set color: var(--color-accent).
 	const approvalLinkBlocks = [
 		...css.matchAll(/^(?:\.approval\s+)?:is\(\.approval-links a,\s*\.approval-quote-head a\)\s*\{([^}]*)\}/gm),
 	].map((m) => m[1] ?? "");
 	expect(approvalLinkBlocks.length).toBeGreaterThan(0);
-	expect(approvalLinkBlocks.at(-1)).toMatch(/\bcolor:\s*var\(--brand\)\s*;/);
+	expect(approvalLinkBlocks.at(-1)).toMatch(/\bcolor:\s*var\(--color-accent\)\s*;/);
 
-	// Checked switches map both track (--primary) and knob (--on-primary) to brand tokens.
+	// Checked switches map both track (primary) and knob (on-primary) to the accent.
 	const switchBlocks = [...css.matchAll(/^\.switch:checked\s*\{([^}]*)\}/gm)].map((m) => m[1] ?? "").join("\n");
-	expect(switchBlocks).toMatch(/--primary:\s*var\(--brand-fill\)\s*;/);
-	expect(switchBlocks).toMatch(/--on-primary:\s*var\(--on-brand\)\s*;/);
+	expect(switchBlocks).toMatch(/--color-primary:\s*var\(--color-accent-solid\)\s*;/);
+	expect(switchBlocks).toMatch(/--color-on-primary:\s*var\(--color-on-accent\)\s*;/);
 
 	// Dead theme-icon accent rule is removed, and file-table focus stays ink via --focus.
 	expect(css).not.toContain(".theme-option:has(:checked) .icon");
-	expect(css).toMatch(/\.file-table:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus/);
+	expect(css).toMatch(/\.file-table:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus/);
 });

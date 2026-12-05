@@ -20,11 +20,11 @@ export const loadTrees = (): Promise<Trees> => (treesLib ??= import("@pierre/tre
 export const TREE_CSS = `
 [data-file-tree-virtualized-list], [data-file-tree-virtualized-sticky] { min-width: 100%; width: max-content; }
 [data-type="item"] { min-width: 100%; width: max-content; }
-[data-item-section="content"] { color: var(--text); }
+[data-item-section="content"] { color: var(--color-text); }
 [data-item-section="content"], [data-item-section="content"] * { overflow: visible !important; flex-shrink: 0 !important; min-width: max-content !important; }
 [data-truncate-marker-cell], [data-truncate-content="overflow"] { display: none !important; }
 [data-item-section="content"] [data-truncate-grid] { display: block !important; }
-[data-item-section="git"] { position: sticky; right: 0; z-index: 1; padding-left: 8px; background: var(--surface); font-weight: 600; }
+[data-item-section="git"] { position: sticky; right: 0; z-index: 1; padding-left: 8px; background: var(--color-surface); font-weight: 600; }
 `;
 
 type GitStatus = "untracked" | "deleted" | "renamed" | "added" | "modified";
@@ -187,7 +187,7 @@ export function FilesTree({ files, onOpen, onMenu }: { files: readonly TreeFile[
 				// view on a phone.
 				unsafeCSS: `
 [data-item-section="content"] { flex: 1 1 auto; min-width: 0; }
-[data-item-section="decoration"] { flex: none; color: var(--muted); font: var(--type-hint); font-variant-numeric: tabular-nums; padding-left: 12px; }
+[data-item-section="decoration"] { flex: none; color: var(--color-text-muted); font: var(--type-hint); font-variant-numeric: tabular-nums; padding-left: 12px; }
 [data-item-type="folder"] [data-item-section="action"] { visibility: hidden; }
 :host:has([data-item-type="folder"][data-item-context-hover="true"]) [data-type="context-menu-trigger"] { visibility: hidden; }`,
 			});
