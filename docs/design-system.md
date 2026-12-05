@@ -8,15 +8,17 @@ section headings at six different sizes.
 |---|---|
 | [scripts/design-tokens.ts](../scripts/design-tokens.ts) | The source: colour pins, colour roles as data, type, space, radius, shadow, motion and layer tokens, and the contrast checks. |
 | [public/app/tokens.css](../public/app/tokens.css) | Generated from the script. `style.css` imports it first. |
-| [test/node/design-tokens.test.ts](../test/node/design-tokens.test.ts) | Fails CI if tokens.css is stale, any contrast check fails, or the number of checks changes. |
+| [test/node/design-tokens.test.ts](../test/node/design-tokens.test.ts) | Fails CI if tokens.css is stale, any contrast check fails, the number of checks changes, or style.css bypasses the tokens. |
+| [scripts/design-audit.ts](../scripts/design-audit.ts) | Counts what the stylesheet uses; `--check` is the guard. |
 | [docs/design-system.html](design-system.html) | A specimen: the scales, colour roles and type, in light and dark. |
 | [docs/design-preview.html](design-preview.html) | A mockup of Today and a chat, on a computer and a phone, drawn only with the tokens. |
 
 Edit the script, then run `node scripts/design-tokens.ts`. It prints the scales, refuses to write tokens.css if a
 contrast check fails, and lists the failures. `--verbose` prints every check; `--check` only verifies.
 
-**Status:** migration step 1 is done (§7). The app looks as it did: no rule reads a design-system token yet.
-tokens.css adds 27 KB (about 6 KB gzipped) to the stylesheet until the legacy tokens it replaces are deleted.
+**Status:** the app is migrated (§7, all seven steps). style.css reads only tokens; CI fails on a colour or a px
+font size outside tokens.css (`node scripts/design-audit.ts --check`). The stylesheet is 1.7 KB larger gzipped than
+before (54.6 KB against 52.9 KB), mostly the four surfaces each re-declaring every colour role.
 
 ## 1. Principles
 
@@ -176,8 +178,8 @@ Rules:
 
 ### 3.5 Code (tier 3)
 
-`--code-keyword`, `--code-string`, `--code-function`, `--code-constant` keep today's Shiki colours, which sit outside
-the meaning hues and are only for code; `--code-comment` is the surface's muted words. Every surface re-declares
+`--code-token-keyword`, `-string`, `-function`, `-constant` (Shiki's names) keep today's Shiki colours, which sit outside
+the meaning hues and are only for code; `--code-token-comment` is the surface's muted words. The file viewer now gets them too (before, only a reply's code blocks defined them). Every surface re-declares
 them (graphite takes the dark halves), and CI checks each at 4.5:1 on a fill and a card on every surface.
 
 ### 3.6 Forced colours and print
@@ -307,45 +309,27 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 
 ## 7. Migration
 
-Each step is one PR, checked in both themes at phone and desktop widths. Two rules hold throughout:
+Done, one commit per step on `pi/design-tokens-audit`. Screenshots of eight pages in both themes at 1280×800 and
+390×844 were compared pixel by pixel after each step (two identical runs differ by 0 pixels).
 
-- **Aliases follow where they are declared.** A legacy name aliased at `:root` (`--text: var(--color-text)`) keeps
-  the page's value inside the sidebar or graphite, so a rule inside a surface moves to the `--color-*` name itself;
-  it is never left reading an alias.
-- **A token is deleted when its last reader has moved**, never a whole block at once.
+| Step | What changed | Measured |
+|---|---|---|
+| 1. Rename the colliding tokens | `--type-label` / `--type-code` → `--legacy-type-*`; the duplicate `--radius-lg` gone | style.css identical apart from that line |
+| 2. Split mixed tokens by use | fill readers of `--brand`, `--danger`, `--live` read `--*-fill`, defined in every scope that defines the base | 0 pixels differ |
+| 3. Page colours | the legacy `:root` colours alias the roles; both dark copies deleted; one `color-scheme` rule | the small shifts listed in §3.1 |
+| 4. Surfaces | `.surface-nav` on the sidebar, `.surface-graphite` on Today's running block, `.surface-raised` on menus, dialogs, sheets and the Save bar; their palettes and every dark-only block deleted | dark sidebar `#111214` → `#0d0e10` |
+| — Rename readers | every rule reads `--color-*` and `--shadow-*`; the aliases deleted; the undefined `--ink` fixed | 45 pixels (a device dot) |
+| 5. Type | every `font` reads a `--type-*` token, sizes `--font-size-*`; the page-scale block and Geist 700 gone; titles 20px at every width; the per-page table (§6.2) applied | the changes in §4.3 |
+| 6. Space, corners, shadows, layers | radii, drop shadows, z-index and spacing on the tokens; safe-area arithmetic (`calc(8px + env(…))`) stays | spacing moves by up to 2px |
+| 7. Guard | code and avatar colours generated; the last raw colours replaced; `design-audit.ts --check` in CI | the chat bar's scroll shadow, the switch track |
 
-1. **Rename the colliding tokens. Done.** `--type-label` → `--legacy-type-label` (33 places) and `--type-code` →
-   `--legacy-type-code` (18) in style.css, both its `:root` and the page-scale block; the legacy `--radius-lg` (the
-   same 12px) is deleted. Mapping the new names back, style.css is identical to before apart from that line and
-   comments. A rule can now opt into the new tokens one region at a time.
-2. **Split mixed tokens by use, in every scope.** `--brand`, `--danger` and `--live` are read as words, as fills and
-   as edges (`--danger`: 61 `color`, 10 `background`, 22 borders; `--live`: 14, 6, 10). Add `--brand-fill`,
-   `--danger-fill`, `--live-fill` with today's values in **every block that defines the base**: `:root` and both dark
-   blocks, `.today-now`, the three `.sidebar` blocks, and `.switch:checked`'s `--primary: var(--brand)`. Point fill
-   readers at them. Edges stay with the words. No visual change. (`--added` is only ever `color` and needs no split.)
-3. **Page colours, one family per commit.** Point each legacy colour token at its role (§7.1) in `:root`, deleting
-   its declarations in all three theme blocks in the same commit. A fill and the words on it move together
-   (`--danger-fill` with `--on-danger`, including the sidebar's dark `--on-danger: #121315`). Rules inside the
-   sidebar, Today's running block or a dialog are not touched in this step. `test/node/style-boot.test.ts` and
-   `brand-color.test.ts` read hex values from style.css's `:root`; move them to tokens.css in this step.
-4. **Surfaces, one at a time** (sidebar, graphite, dialogs and menus):
-   a. rewrite every rule that renders inside the surface to read `--color-*` (the sidebar's ~90 `var(--sidebar-*)`
-      readers and its local aliases such as `--text`, `--bg`, `--brand`);
-   b. add the surface class (`.surface-nav` on `.sidebar`, `.surface-graphite` on `.today-now` and the approval
-      header, `.surface-raised` on menus and dialogs);
-   c. delete the scoped definitions: the sidebar's 14 warm greys and two dark blocks, `.today-now`'s overrides, the
-      dialogs' `--bg`/`--surface` remaps.
-5. **Type, page by page:** Settings, Memory, Usage, Today, Project, Files, Artifacts, Agent page, chat chrome,
-   sidebar, menus and sheets. Replace the 281 raw `font:` declarations, then the page-scale block and the
-   `--legacy-type-*` tokens.
-6. **Space, corners, shadows, layers.**
-7. **Guard.** Give `scripts/design-audit.ts` a `--check` that fails CI on a new hex colour or raw font size outside
-   tokens.css (faces.ts and other illustrations excepted).
+The guard allows mask gradients (`#000` sets alpha, not colour), the video's black letterbox, the hosted-app
+iframe's white page, and `em` font sizes (relative to the reply text they sit in).
 
 Browser floor: Safari 17.5 (iOS 17.5), Chrome 123, Firefox 120, for `light-dark()`. From step 3 an older browser
 draws no colours; that is accepted.
 
-### 7.1 Legacy → new
+### 7.1 Legacy → new (what each old name became)
 
 Colour (values from style.css's `:root` and dark blocks):
 
@@ -399,8 +383,8 @@ Colour (values from style.css's `:root` and dark blocks):
 | `--side-ink`, `--side-muted` | `.surface-graphite`'s `--color-text`, `-text-muted` | |
 | `--side-edge` | `.surface-graphite`'s `--color-border` | light: transparent → an 18% white edge |
 | `--scrim` | `--color-scrim` | |
-| `--code-token-keyword`, `-string`, `-function`, `-constant`, `-comment` | `--code-keyword` … `--code-comment` | same values; rename the readers in style.css, `transcript/highlight.ts` and `projects/FileText.tsx` together |
-| `--avatar-*` (14) | stay as tier 3, moved into tokens.css unchanged | the faces' palette: illustration, the same in both themes |
+| `--code-token-*` | generated into tokens.css, same names and values | |
+| `--avatar-*` (14) | generated into tokens.css, unchanged | the faces' palette: illustration, the same in both themes |
 | `--trees-*-override` | stay; point them at roles | read by `@pierre/trees` |
 
 The sidebar's own tokens (`.sidebar`, inside `.surface-nav`):
