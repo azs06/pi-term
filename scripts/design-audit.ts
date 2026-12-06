@@ -14,7 +14,7 @@ const files: string[] = [];
 	}
 })(root);
 
-const css = readFileSync(join(root, "app/style.css"), "utf8");
+const css = (await import("./css-guard.ts")).stylesheet(root).text;
 const lines = css.split("\n");
 
 // Mark lines that sit inside a :root / theme token block, so token definitions are told apart from ad-hoc use.

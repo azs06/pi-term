@@ -53,8 +53,8 @@ it("style.css's known debts only fall", async () => {
 	const injected = (await Promise.all(walk("public").map((f) => readFile(f, "utf8")))).flatMap((src) => injectedCss(src).map((b) => b.text));
 	// Each stylesheet on its own: an injected block lives in its own shadow root, so its selectors are its own.
 	const now = { colorMix: 0, opacity: 0, repeatedSelectors: 0 };
-	for (const css of [await readFile("public/app/style.css", "utf8"), ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
-	const pins = { colorMix: 53, opacity: 11, repeatedSelectors: 116 };
+	for (const css of [(await import("../../scripts/css-guard.ts")).stylesheet().text, ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
+	const pins = { colorMix: 46, opacity: 11, repeatedSelectors: 76 };
 	const how = {
 		colorMix: "a color-mix() tint, use a role (--color-tint-hover, --color-tint-active, a fill or a border role)",
 		opacity: "an opacity between 0 and 1 on a control or words, use --color-text-muted, -faint or the disabled roles",
@@ -78,7 +78,7 @@ it("reduced motion reaches every transition", async () => {
 	const block = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(tokens)?.[1] ?? "";
 	for (const d of REDUCED_DURATIONS) expect(block, `--duration-${d}`).toContain(`--duration-${d}: 0.01ms;`);
 	expect(block).toMatch(/\*,\s*\*::before,\s*\*::after \{\s*animation: none !important;/);
-	const css = await readFile("public/app/style.css", "utf8");
+	const css = (await import("../../scripts/css-guard.ts")).stylesheet().text;
 	const decls = [...declarations(tokens), ...declarations(css)];
 	const custom = new Map<string, string[]>();
 	for (const d of decls) if (d.prop.startsWith("--")) custom.set(d.prop, [...(custom.get(d.prop) ?? []), d.value]);
@@ -113,8 +113,29 @@ it("dialogs own their surface, and only the sidebar is on the drawer's layer", a
 	expect(own, "a <Dialog> call site that adds surface-raised itself").toEqual([]);
 	// What Dialog renders: test/node/app-dialog.test.ts.
 	const { declarations } = await import("../../scripts/css-guard.ts");
-	const drawer = declarations(await readFile("public/app/style.css", "utf8"))
+	const drawer = declarations((await import("../../scripts/css-guard.ts")).stylesheet().text)
 		.filter((d) => d.prop === "z-index" && /--z-drawer/.test(d.value))
 		.map((d) => d.selector);
 	expect(drawer.every((sel) => /sidebar/.test(sel)), drawer.join(" | ")).toBe(true);
+});
+
+// The contributor page explains every message the guard can print, so a failing check says what to do.
+it("the contributor page explains every message the guard prints", async () => {
+	const guard = await readFile("scripts/css-guard.ts", "utf8");
+	const page = await readFile("docs/design-contributing.md", "utf8");
+	const messages = [...new Set([...guard.matchAll(/say\("([^"]+)"\)/g)].map((m) => m[1]!))];
+	expect(messages.length).toBeGreaterThan(15);
+	expect(messages.filter((m) => !page.includes(m))).toEqual([]);
+	expect(page).toContain("is defined nowhere");
+});
+
+// style.css is imports only: tokens.css, then its parts, each under 2,500 lines.
+it("style.css imports its parts, each a readable size", async () => {
+	const { readdirSync } = await import("node:fs");
+	const css = await readFile("public/app/style.css", "utf8");
+	const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").trim().split("\n").filter(Boolean);
+	expect(rules.every((l) => /^@import "\.\/(?:tokens\.css|style\/[\w-]+\.css)";$/.test(l)), rules.join("\n")).toBe(true);
+	const parts = readdirSync("public/app/style").filter((f) => f.endsWith(".css"));
+	expect(rules.length).toBe(parts.length + 1);
+	for (const f of parts) expect((await readFile(`public/app/style/${f}`, "utf8")).split("\n").length, f).toBeLessThan(2500);
 });

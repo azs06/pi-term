@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { stylesheet } from "../../scripts/css-guard.ts";
 import {
 	agentMessageFor,
 	emptyState,
@@ -61,7 +61,7 @@ describe("review fixes", () => {
 
 	// The CSS as Main.dc.html and Phone.dc.html have it (the token colours are the app's: --surface and --rule, as the
 	// approval card's, so the bubble follows the dark theme).
-	const css = readFileSync("public/app/style.css", "utf8");
+	const css = stylesheet().text;
 	const rule = (selector: string, from = 0) => {
 		const at = css.indexOf(`${selector} {`, from);
 		expect(at).toBeGreaterThanOrEqual(0);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { SHELL_SCRIPT_HASHES } from "../../src/app-shell.ts";
+import { stylesheet } from "../../scripts/css-guard.ts";
 
 // The page paints before the first frame by the app's rules (public/index.html's inline script), read here from the
 // files' text: the app's store needs the browser's types, which this suite's type check doesn't have
@@ -40,7 +41,7 @@ it("gives the browser's bar and the installed app the page's own colours", async
 	expect(manifest.background_color).toBe(PAGE_COLORS.dark);
 	expect(manifest.theme_color).toBe(PAGE_COLORS.dark);
 	// The stylesheet's page colours are the same ones: the design system's --color-bg (tokens.css), light and dark.
-	const css = await read("public/app/style.css");
+	const css = stylesheet().text;
 	const tokens = await read("public/app/tokens.css");
 	expect(tokens).toContain(`--color-bg: light-dark(${PAGE_COLORS.light}, var(--gray-d2));`);
 	expect(tokens).toContain(`--gray-d2: ${PAGE_COLORS.dark};`);

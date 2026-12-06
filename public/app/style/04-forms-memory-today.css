@@ -1,0 +1,2138 @@
+/* A select: the inputs' look, its chevron drawn in the muted grey that reads on light and dark alike. */
+:is(.page-view, .sheet, .token) select:not([multiple]) {
+	appearance: none;
+	min-height: var(--control-h-md);
+	padding-right: var(--space-8);
+	color: var(--color-text);
+	background-color: var(--color-input);
+	background-image:
+		linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%, var(--color-text-muted) calc(50% + 1.5px), transparent calc(50% + 1.5px)),
+		linear-gradient(-45deg, transparent 50%, var(--color-text-muted) 50%, var(--color-text-muted) calc(50% + 1.5px), transparent calc(50% + 1.5px));
+	background-repeat: no-repeat;
+	background-position: right calc(var(--space-3) + 5px) center, right var(--space-3) center;
+	background-size: 5px 5px;
+	/* A control's edge (3:1 or more), as the fields beside it have. */
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+	cursor: pointer;
+}
+/* A time field's clock and a number's spinners take the page's light or dark, and sit quietly. */
+:root input[type="time"]::-webkit-calendar-picker-indicator {
+	opacity: 0.55;
+	cursor: pointer;
+}
+/*
+ * One focus mark for every field: its edge in --focus, two pixels, over its own border (an outline standing off a
+ * bordered field read as a double ring). Buttons, ticks and choices keep the page's ring standing off them.
+ */
+:root :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea):focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: -1px;
+	border-color: var(--color-focus);
+}
+.sheet-filter {
+	font: var(--type-body);
+	display: block;
+	width: 100%;
+	min-height: var(--control-h-md);
+	margin: 0 0 var(--space-3);
+	box-sizing: border-box;
+	color: var(--color-text);
+	background: transparent;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+	padding: var(--space-1-5) var(--space-3);
+}
+.sheet-filter::placeholder {
+	color: var(--color-placeholder);
+}
+/*
+ * A modal: Add project and Recently deleted. The whole screen on a phone (.page's, or Add
+ * project's own); a dialog in the middle of a wide screen: on the surface colour, its title bar
+ * fixed and only its body scrolling, 560px wide; each sets its height in --modal-height.
+ */
+@media (min-width: 720px) {
+	/* [open]: a display of its own would show the dialog while it is closed. */
+	.sheet.modal[open] {
+		position: fixed;
+		inset: 0;
+		width: min(var(--size-560), calc(100vw - 2 * var(--gutter)));
+		height: var(--modal-height, fit-content);
+		max-width: none;
+		max-height: min(var(--size-760), calc(100dvh - var(--size-48)));
+		margin: auto;
+		/* None on the dialog itself: a click on it, outside its content, is a click on the backdrop and closes it. */
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+	}
+	.sheet.modal > .panel-head {
+		flex: none;
+		margin: 0;
+		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5);
+		background: var(--color-surface);
+	}
+	.sheet.modal > .modal-body {
+		flex: 1 1 auto;
+		min-height: 0;
+		max-width: none;
+		margin: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: var(--space-3) var(--space-5) var(--space-5);
+	}
+	/* Code in Markdown is on the surface colour, which is the dialog's here: the page's colour instead, so it shows. */
+	.modal .body :is(pre, code) {
+		background: var(--color-bg);
+	}
+	.modal .body pre code {
+		background: none;
+	}
+	/* On the dialog's own surface the cards go flat: their rows on rules. */
+	.modal .settings-card {
+		background: transparent;
+		border: 1px solid var(--color-border-subtle);
+	}
+}
+/*
+ * Memory (MemoryPage.tsx): the live context window carried into every turn — budget overview card, search + segmented
+ * view switcher, compressed summaries (scannable bullets for dense semicolon recaps), and recent verbatim exchanges
+ * with source badges, mono tool chips, timeline detail rail, and direct Correct / Forget actions.
+ */
+.memory-page > .memory-section {
+	margin-top: var(--space-6);
+}
+.memory-mono {
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
+}
+.memory-kind {
+	font: var(--type-small);
+	font-weight: 500;
+	color: var(--color-text-muted);
+}
+.memory-note {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	margin: 0;
+}
+.memory-error {
+	font: var(--type-small);
+	color: var(--color-danger);
+	margin: 0;
+}
+
+/* Context budget overview card */
+.memory-overview {
+	padding: var(--card-pad-y) var(--card-pad-x);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+}
+.memory-overview-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-4);
+	margin-bottom: var(--space-3);
+}
+.memory-overview-copy {
+	margin: 0;
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	max-width: 56ch;
+}
+.memory-overview-copy strong {
+	color: var(--color-text);
+	font-weight: 500;
+}
+.memory-budget-figure {
+	flex: none;
+	text-align: right;
+	white-space: nowrap;
+}
+.memory-budget-main {
+	font: var(--type-code);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+.memory-budget-main strong {
+	font-size: var(--font-size-16);
+	font-weight: 600;
+	color: var(--color-text);
+}
+.memory-budget-sub {
+	margin-top: 3px;
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+.memory-budget-figure.is-over .memory-budget-sub {
+	color: var(--color-warning-mark);
+}
+.memory-meter {
+	display: flex;
+	gap: var(--space-0-5);
+	height: var(--size-10);
+	padding: 1px;
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	overflow: hidden;
+}
+.memory-meter-seg {
+	height: 100%;
+	border-radius: var(--radius-full);
+	transition: width var(--duration-moderate) var(--ease-standard);
+}
+.memory-meter-seg.is-summary {
+	background: var(--color-text);
+}
+.memory-meter-seg.is-verbatim {
+	background: color-mix(in srgb, var(--color-text) 38%, transparent);
+}
+.memory-meter-legend {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-4);
+	margin-top: var(--space-2);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.memory-legend-items {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-1-5) var(--space-4);
+}
+.memory-legend-item {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+}
+.memory-legend-item .memory-mono {
+	color: var(--color-text);
+}
+.memory-dot {
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	flex: none;
+}
+.memory-dot.is-summary {
+	background: var(--color-text);
+}
+.memory-dot.is-verbatim {
+	background: color-mix(in srgb, var(--color-text) 42%, transparent);
+}
+.memory-dot.is-headroom {
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-hover);
+}
+.memory-meter-hint {
+	color: var(--color-text-muted);
+}
+
+/* Search + view switcher toolbar */
+.memory-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-3);
+	margin-top: var(--space-4);
+}
+.memory-search {
+	position: relative;
+	flex: 1 1 var(--size-280);
+	min-width: var(--size-200);
+}
+.memory-search-icon {
+	position: absolute;
+	left: 12px;
+	top: 50%;
+	transform: translateY(-50%);
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	color: var(--color-text-muted);
+	pointer-events: none;
+}
+.memory-search #memory-filter {
+	width: 100%;
+	max-width: none;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3) 0 var(--space-8);
+	margin: 0;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	box-shadow: var(--shadow-1);
+}
+.memory-search #memory-filter:focus {
+	border-color: var(--color-border-strong);
+}
+.memory-view-tabs .memory-tab-count {
+	font: var(--type-code-sm);
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+
+/* Section headers & empty cards */
+.memory-section-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-3);
+	margin: 0 0 var(--space-2);
+}
+.memory-section-head .settings-head {
+	margin: 0;
+}
+.memory-section-sub {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.memory-empty-card {
+	padding: var(--card-pad-y) var(--card-pad-x);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+}
+.memory-empty-card.is-quiet {
+	padding: var(--space-4) var(--space-5);
+}
+.memory-empty-title {
+	margin: 0 0 var(--space-1-5);
+	font: var(--type-title-2);
+	color: var(--color-text);
+}
+.memory-empty-card .page-empty {
+	margin: 0;
+	padding: 0;
+}
+
+/* Source filter pills for recent verbatim exchanges */
+.memory-source-pills {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+	margin: 0 0 var(--space-2);
+}
+.memory-source-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	min-height: var(--size-30);
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-full);
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+	line-height: 1;
+	box-shadow: var(--shadow-1);
+	cursor: pointer;
+	transition: background var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);
+}
+.memory-source-pill:hover:not([aria-pressed="true"]) {
+	color: var(--color-text);
+	background: var(--color-fill);
+	border-color: var(--color-border-hover);
+}
+.memory-source-pill[aria-pressed="true"] {
+	background: var(--color-primary);
+	border-color: var(--color-primary);
+	color: var(--color-on-primary);
+}
+.memory-pill-count {
+	font: var(--type-code-sm);
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+}
+
+.memory-summaries,
+.memory-groups,
+.memory-items {
+	list-style: none;
+}
+.memory-entry,
+.memory-group,
+.memory-item {
+	display: block;
+}
+
+/* Compressed summaries */
+.memory-entry {
+	padding: var(--space-4) 0;
+}
+.memory-entry-main {
+	display: grid;
+	gap: var(--space-2);
+}
+.memory-entry-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-3);
+}
+.memory-span-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: var(--space-1) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	font: var(--type-label-xs);
+	line-height: 1;
+	color: var(--color-text);
+}
+.memory-span-badge .memory-mono {
+	color: var(--color-text-muted);
+}
+.memory-span-badge.is-pending {
+	background: var(--color-warning-bg);
+	border-color: color-mix(in srgb, var(--color-warning-mark) 35%, transparent);
+	color: var(--color-warning-mark);
+}
+.memory-span-badge.is-pending .memory-mono {
+	color: inherit;
+}
+.memory-entry-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	flex: none;
+}
+.memory-act-correct {
+	min-height: var(--size-30);
+	padding: 0 var(--space-2);
+	font: var(--type-label-xs);
+	line-height: 1;
+}
+.memory-act-correct .icon {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+}
+.memory-act-forget {
+	min-height: var(--size-30);
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-danger-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-danger);
+	font: var(--type-label-xs);
+	line-height: 1;
+	box-shadow: var(--shadow-1);
+	cursor: pointer;
+	transition:
+		color var(--duration-base) var(--ease-standard),
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.memory-act-forget:hover:not(:disabled) {
+		color: var(--color-danger);
+		background: var(--color-danger-bg);
+		border-color: var(--color-danger);
+		box-shadow: var(--shadow-2);
+	}
+}
+.memory-act-forget:active:not(:disabled) {
+	box-shadow: none;
+}
+.memory-prose {
+	font: var(--type-body);
+	color: var(--color-text);
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.memory-prose.is-pending {
+	color: var(--color-text-muted);
+	font-style: italic;
+}
+
+/* Scannable bullet clauses for dense semicolon-delimited summaries */
+.memory-facts-wrap {
+	display: grid;
+	justify-items: start;
+	gap: var(--space-1-5);
+}
+.memory-facts {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--space-1-5);
+	width: 100%;
+}
+.memory-facts > li {
+	position: relative;
+	padding-left: var(--space-4);
+	font: var(--type-body);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.memory-facts > li::before {
+	content: "";
+	position: absolute;
+	left: 2px;
+	top: 9px;
+	width: var(--size-4);
+	height: var(--size-4);
+	border-radius: 50%;
+	background: var(--color-border-strong);
+}
+
+/* Text cut to its lines (--lines), Show all under it without stealing extra room. */
+.memory-clamp {
+	display: grid;
+	justify-items: start;
+	min-width: 0;
+}
+.memory-clamp > .quoted {
+	justify-self: stretch;
+}
+/* Cut to its lines by height: its Markdown is blocks (paragraphs, lists), which a line clamp counts unreliably. */
+.memory-clamp > .quoted[data-clamped] {
+	max-height: calc(var(--lines, 4) * 1lh);
+	overflow: hidden;
+}
+/* Cut mid-block: its last line fades out rather than being sliced. */
+.memory-clamp > .quoted[data-cut] {
+	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent);
+	mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent);
+}
+.memory-clamp > .memory-show {
+	margin-block: var(--space-0-5) calc(-1 * var(--space-1));
+}
+@media (pointer: coarse) {
+	.memory-clamp > .memory-show {
+		margin-block: calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
+	}
+	.memory-act-correct,
+	.memory-act-forget,
+	.memory-source-pill {
+		min-height: var(--touch-target);
+	}
+}
+/* Tool row ⋯ button: quietly visible at rest so call/result actions stay discoverable. */
+.memory-entry-more {
+	min-width: var(--control-h-sm);
+	min-height: var(--control-h-sm);
+	color: var(--color-text-muted);
+}
+.memory-item:hover .memory-entry-more,
+.memory-entry-more:hover,
+.memory-entry-more:focus-visible,
+.memory-item-main:focus-within > .memory-entry-more {
+	color: var(--color-text);
+}
+
+/* Recent verbatim exchanges */
+.memory-group-head {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	width: 100%;
+	min-height: var(--size-52);
+	padding: var(--space-3) 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--color-text);
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+.memory-group-head > .memory-chevron {
+	margin-top: 3px;
+}
+.memory-chevron {
+	flex: none;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	color: var(--color-text-muted);
+	transition: transform var(--duration-base) var(--ease-standard);
+}
+[aria-expanded="true"] > .memory-chevron {
+	transform: rotate(90deg);
+}
+.memory-group-body {
+	display: grid;
+	gap: var(--space-1);
+	flex: 1;
+	min-width: 0;
+}
+.memory-group-top {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+	min-width: 0;
+}
+.memory-src {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	max-width: 16ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: var(--space-0-5) var(--space-1-5);
+	border-radius: var(--radius-xs);
+	border: 1px solid var(--color-border);
+	background: var(--color-fill);
+	color: var(--color-text);
+	font: var(--type-label-xs);
+}
+.memory-src.is-you {
+	background: var(--color-primary);
+	border-color: var(--color-primary);
+	color: var(--color-on-primary);
+}
+.memory-group-label {
+	font: var(--type-label);
+	color: var(--color-text);
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+.memory-group-head:hover .memory-group-label {
+	text-decoration: underline;
+	text-decoration-color: var(--color-border-strong);
+	text-underline-offset: 3px;
+}
+.memory-group-meta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-1-5);
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+.memory-tool-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: var(--space-0-5) var(--space-1-5);
+	border-radius: var(--radius-xs);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text);
+	font: var(--type-code-sm);
+}
+.memory-group-rest {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+
+/* Opened exchange: connected by a subtle vertical timeline rail */
+.memory-items-wrap {
+	padding: var(--space-0-5) 0 var(--space-3) var(--space-6);
+}
+.memory-items {
+	margin: 0;
+	padding: var(--space-0-5) 0 var(--space-0-5) var(--space-4);
+	border-left: 1.5px solid var(--color-border-subtle);
+	display: grid;
+	gap: var(--space-3);
+}
+.memory-item {
+	padding: 0;
+}
+.memory-item-main {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-2) var(--space-3);
+}
+.memory-item-body {
+	display: grid;
+	gap: 3px;
+	flex: 1;
+	min-width: 0;
+}
+.memory-role {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+.memory-words {
+	font: var(--type-body);
+	color: var(--color-text);
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+/* A tool call and its result: its name pill and a few words from its arguments; opened, both as they came. */
+.memory-tool-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: 1;
+	min-width: 0;
+	min-height: var(--control-h-sm);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-text);
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+.memory-tool-icon {
+	flex: none;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	color: var(--color-text-muted);
+}
+.memory-tool-name {
+	font: var(--type-code-sm);
+	padding: var(--space-0-5) var(--space-1-5);
+	border-radius: var(--radius-xs);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text);
+	flex: none;
+}
+.memory-tool-brief {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.memory-tool-head:hover .memory-tool-name {
+	border-color: var(--color-border-hover);
+}
+.memory-tool-detail {
+	display: grid;
+	gap: var(--space-1);
+	margin: var(--space-1-5) 0 var(--space-0-5) var(--space-6);
+}
+.memory-code {
+	font: var(--type-code);
+	margin: 0 0 var(--space-1-5);
+	padding: var(--space-2) var(--space-2);
+	max-height: var(--size-240);
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--color-text);
+	background: var(--color-fill, var(--color-tint-subtle));
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+}
+/* Correcting: the line in a box that grows with it, then Save and Cancel (forgetting asks in the confirm dialog). */
+.memory-editor {
+	display: grid;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+.memory-editor textarea {
+	font: var(--type-body);
+	display: block;
+	width: 100%;
+	max-height: 50vh;
+	box-sizing: border-box;
+	resize: vertical;
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	color: var(--color-text);
+	background: var(--color-input);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+}
+/* A summary is corrected in the type it is read in. */
+.memory-entry .memory-editor textarea {
+	font: var(--type-body);
+}
+.memory-editor .project-edit-actions {
+	margin-top: 0;
+}
+
+@media (max-width: 640px) {
+	.memory-overview {
+		padding: var(--space-4) var(--space-4);
+	}
+	.memory-overview-top {
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	.memory-budget-figure {
+		text-align: left;
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+	}
+	.memory-budget-sub {
+		margin-top: 0;
+	}
+	.memory-group-top {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-1);
+	}
+	.memory-items-wrap {
+		padding-left: var(--space-3);
+	}
+	.memory-item-main {
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+}
+/*
+ * A secondary action on a page (Today's Run, Pause and Cancel; a project card's Edit and Upload; a connector's Refresh;
+ * an empty list's one action): the outline button, a step lower than a form's, its words in the text's colour. Plain
+ * grey words read as labels, not as something to press. A link-like step (Show all, Recently deleted) stays a text button.
+ */
+.page-list button,
+.setting > button:not(.primary, .icon-button),
+:is(.page-view, .settings, .project-sheet) button.ghost {
+	font: var(--type-button);
+	flex: none;
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border-strong, var(--color-border-subtle));
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-text);
+	white-space: nowrap;
+}
+.page-list button:hover:not(:disabled),
+.setting > button:not(.primary, .icon-button):hover:not(:disabled),
+:is(.page-view, .settings, .project-sheet) button.ghost:hover:not(:disabled) {
+	color: var(--color-text);
+	background: var(--color-tint-subtle);
+}
+button.danger {
+	color: var(--color-danger);
+	border-color: var(--color-danger);
+}
+@media (hover: hover) {
+	button.danger:not(.menu-row):hover:not(:disabled) {
+		color: var(--color-danger);
+		border-color: var(--color-danger);
+		background: var(--color-danger-bg);
+	}
+}
+/* Token dialog (only before Cloudflare Access is set up) */
+/*
+ * The token dialog, and the small confirming dialogs in its look (delete a chat or an agent, leave a temporary chat):
+ * the title, a line in the pages' text size, then the buttons at the foot, Cancel before the action.
+ */
+.token {
+	border: 1px solid var(--color-border-overlay);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-text);
+	width: min(var(--size-420), calc(100vw - 2 * var(--gutter)));
+	max-width: none;
+	padding: var(--space-5);
+}
+/* In :where(), so the error's red and a note's hint size (single classes) still win. */
+:where(.token p:not(.token-title)) {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+}
+.token code {
+	font: var(--type-code);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+
+.token::backdrop {
+	background: var(--color-scrim);
+}
+
+.token-title {
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	font-variation-settings: "wdth" 75;
+	margin: 0 0 var(--space-1-5);
+}
+
+.token input {
+	font: var(--type-code);
+	width: 100%;
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-2);
+	margin: var(--space-3) 0 var(--space-4);
+	color: var(--color-text);
+	background: var(--color-input);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+}
+.token button {
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+}
+/* Connect at the foot's far edge, where Delete is in the other dialogs. */
+#token-form button[type="submit"] {
+	display: block;
+	margin-left: auto;
+}
+
+.token-error {
+	font: var(--type-body);
+	color: var(--color-danger);
+}
+
+@media (min-width: 720px) {
+	:root {
+		--gutter: 28px;
+		--page-x: 24px;
+		--page-top: 28px;
+	}
+}
+
+
+/* A quick note the user saved to workspace/inbox.md: their words, set off like the cards. */
+.item.capture {
+	border-left: 2px solid var(--color-border-subtle);
+	padding-left: var(--space-3);
+}
+
+/* Today, Artifacts and Memory: one scrolling page each in the chat's place, its content in the chat's column, in
+   Settings' look: a small muted heading over a card of rows. */
+.page-view {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	background: var(--color-canvas);
+	/* The one page grid (the pages block at the end of this file): the same box on every page. */
+	padding: var(--page-top) max(var(--page-x), (100% - var(--page-max)) / 2) var(--space-10);
+}
+.files-panel {
+	background: var(--color-canvas);
+}
+.settings-head small {
+	font: var(--type-small);
+	margin-left: var(--space-1-5);
+	color: var(--color-text-muted);
+}
+.page-list {
+	list-style: none;
+}
+.page-list > li {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	min-height: var(--size-52);
+	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+	box-sizing: border-box;
+}
+.today-text {
+	flex: 1;
+	overflow-wrap: anywhere;
+}
+/*
+ * Today (Today.dc.html): a job running at this moment on the machine's graphite, then Next up (when, in words, at the
+ * page's largest size, then what), then the rest by day as ruled rows, the time in a column of its own in the machine's
+ * mono, paused jobs, and last the notes waiting for Main.
+ */
+#today {
+	container: today / inline-size;
+}
+.today-main,
+.today-schedule {
+	display: flex;
+	flex-direction: column;
+}
+/* Room for a rail beside a 760px schedule (760 + 56 + 300), and notes waiting in it: they move to it, so they show
+   without scrolling. With none, the schedule keeps the page's width and the hint stays at its foot. */
+@container today (min-width: 1116px) {
+	.today-main[data-notes] {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--page-rail);
+		column-gap: var(--page-gap);
+		align-items: start;
+	}
+}
+/* Running now: the graphite block, the green dot beside the words, its one action at the far edge. */
+.today-now {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3) var(--space-4);
+	padding: var(--card-pad-y) var(--card-pad-x);
+	border-radius: var(--radius-lg);
+	background: var(--color-bg);
+	box-shadow: inset 0 0 0 1px var(--color-border);
+	color: var(--color-text);
+}
+.today-now-text {
+	flex: 1 1 var(--size-280);
+	min-width: 0;
+}
+.today-now-text p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.today-now-state {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font: var(--type-label);
+}
+.today-now-title {
+	font: var(--type-title-3);
+	margin-top: var(--space-1) !important;
+}
+.today-now-detail {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.today-now-actions {
+	display: flex;
+	gap: var(--space-2);
+}
+.today-now :is(button.ghost.today-action) {
+	background: transparent;
+	color: var(--color-text);
+	border-color: var(--color-border-strong);
+}
+.today-now button.ghost.today-action:hover:not(:disabled) {
+	background: var(--color-fill-active);
+}
+.today-now button.ghost.today-action:focus-visible {
+	outline-color: var(--color-text);
+}
+/* Next up: when, in words, as the section's lead; then its row, laid out as the rows under it are (the time in the
+   time's column), with no second rule between them. */
+.today-next-item {
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-subtle);
+}
+.today-next-item .today-row {
+	border-top: 0;
+	padding-bottom: 0;
+}
+.today-next-when {
+	font: var(--type-title-3);
+	font-variant-numeric: tabular-nums;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-0-5) var(--space-2);
+	margin: 0;
+}
+.today-next-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-4);
+}
+.today-next-empty {
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-subtle);
+}
+.today-next-empty p:not(.today-next-when) {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: var(--space-1-5) 0 0;
+	max-width: 52ch;
+}
+.today-failed {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+}
+/* The rows: ruled above, the time in a 76px column, the words, the actions at the far edge. */
+.today-list,
+.today-notes {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.today-row {
+	display: grid;
+	grid-template-columns: 76px minmax(0, 1fr) auto;
+	column-gap: var(--space-4);
+	align-items: center;
+	padding: var(--space-3) 0;
+	border-top: 1px solid var(--color-border-subtle);
+}
+.today-time {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.today-time.quiet {
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+}
+.today-text {
+	font: var(--type-label);
+	min-width: 0;
+	display: grid;
+	gap: var(--space-0-5);
+}
+.today-text small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+/* A row's title and a confirmation's words wrap at spaces into even lines, never at a word's own hyphen ("check-" over
+   "in": common/KeepWords.tsx keeps such a word whole) or a hyphenation point. */
+.today-text > span,
+.today-open-title,
+.confirm-dialog :is(#confirm-title, #confirm-text) {
+	hyphens: none;
+	text-wrap: pretty;
+}
+.keep-word {
+	display: inline-block;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+.today-actions {
+	display: flex;
+	gap: var(--space-2);
+	align-self: center;
+}
+/*
+ * A wide list's rows as columns: the time, the title over what the job does, how its last run went in a column of its
+ * own, then the actions, so the actions sit by words that are about them rather than across an empty row. Narrower,
+ * the last run is the end of the line under the title (Row draws both; one shows).
+ */
+.today-schedule {
+	container: today-list / inline-size;
+}
+.today-last,
+.today-sub-wide {
+	display: none;
+}
+@container today-list (min-width: 820px) {
+	.today-row {
+		/* The actions' column fits the pill buttons (Run now + Pause; Resume / Cancel), so last runs align cleanly. */
+		grid-template-columns: 76px minmax(0, 1fr) minmax(0, 190px) minmax(176px, auto);
+	}
+	.today-last {
+		display: block;
+		min-width: 0;
+		font: var(--type-small);
+		color: var(--color-text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+	.today-last.failed {
+		color: var(--color-danger);
+	}
+	.today-sub-wide {
+		display: block;
+	}
+	.today-sub-narrow {
+		display: none;
+	}
+	.today-actions {
+		grid-column: 4;
+		justify-content: flex-end;
+	}
+}
+.today-action {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+}
+/* Icons sit beside the label on a computer too, so row actions read immediately as buttons; a phone uses 44px icon-only. */
+.today-action .icon {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+	color: var(--color-text-muted);
+}
+/* Row actions as crisp tactile machined buttons; the running block's Pause keeps its own contrast on graphite. */
+:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
+	min-height: max(var(--size-32), var(--control-h-sm));
+	padding: 0 var(--space-3);
+	border-color: var(--color-border);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-label-sm);
+	line-height: 1;
+	box-shadow: var(--shadow-1);
+}
+@media (hover: hover) {
+	:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) {
+		color: var(--color-text);
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		box-shadow: var(--shadow-2);
+	}
+	:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):hover:not(:disabled) .icon {
+		color: var(--color-text);
+	}
+}
+:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):active:not(:disabled) {
+	box-shadow: none;
+}
+/* The notes waiting for Main, the column's last section: each note ruled above, its words, and when it was saved in the
+   mono at the far edge (TodayWide.dc.html), then Write a note. */
+.today-side {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-2);
+}
+.today-side > h2 {
+	margin: 0;
+}
+.today-side > button {
+	margin-top: var(--space-1-5);
+}
+.today-notes {
+	align-self: stretch;
+}
+.today-notes > li {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-4);
+	padding: var(--space-3) 0;
+	border-top: 1px solid var(--color-border-subtle);
+	font: var(--type-body);
+	overflow-wrap: anywhere;
+}
+.today-notes > li > span {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.today-notes small {
+	flex: none;
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+.today-side-note {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+}
+.today-side-note p {
+	margin: 0 0 var(--space-3);
+}
+/*
+ * Today's Needs attention (at its top, only while anything does) and Recent (after the schedule): rows as the schedule's,
+ * the outcome's mark before what happened, where it opens at the far end; a day's merges folded into one line that opens.
+ */
+.today-attention .today-row {
+	border-top-color: color-mix(in srgb, var(--color-danger) 35%, var(--color-border-subtle));
+}
+.today-recent-day {
+	margin: var(--space-3) 0 var(--space-0-5);
+	font: var(--type-title-3);
+	color: var(--color-text-muted);
+}
+.today-event-title {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+.today-event .today-text small {
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+}
+.today-link {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: max(var(--size-32), var(--control-h-sm));
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-fill);
+	color: var(--color-text);
+	font: var(--type-label-sm);
+	line-height: 1;
+	text-decoration: none;
+	box-shadow: var(--shadow-1);
+	white-space: nowrap;
+}
+.today-link:hover {
+	color: var(--color-text);
+	background: var(--color-fill-hover);
+	border-color: var(--color-border-hover);
+}
+.today-link > .icon {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+}
+.today-fold {
+	border-top: 1px solid var(--color-border-subtle);
+}
+.today-fold > details > summary {
+	display: grid;
+	grid-template-columns: 76px minmax(0, 1fr);
+	column-gap: var(--space-4);
+	align-items: center;
+	min-height: var(--size-44);
+	padding: var(--space-2) 0;
+	cursor: pointer;
+	list-style: none;
+	font: var(--type-label);
+}
+.today-fold > details > summary::-webkit-details-marker {
+	display: none;
+}
+.today-fold > details > summary:hover .today-event-title {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.today-fold > details > .today-list {
+	padding-left: var(--space-6);
+}
+@media (max-width: 640px) {
+	.today-fold > details > summary {
+		grid-template-columns: 64px minmax(0, 1fr);
+		column-gap: var(--space-2);
+	}
+	.today-fold > details > .today-list {
+		padding-left: 0;
+	}
+}
+
+/* A job's title opens it (TodayPage.tsx JobDetails): a quiet button, the title's own words, a chevron that turns down
+   once open; what opens sits under the row's words, across to its far edge, at the reading measure. */
+.today-open {
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--space-1);
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.today-open:hover > .today-open-title {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.today-open > .icon {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+	align-self: center;
+	color: var(--color-text-muted);
+	transition: transform var(--duration-fast) var(--ease-standard);
+}
+.today-open[aria-expanded="true"] > .icon {
+	transform: rotate(90deg);
+}
+.today-details {
+	grid-column: 2 / -1;
+	display: grid;
+	gap: var(--space-3);
+	margin-top: var(--space-2);
+	padding: var(--space-3) var(--space-3);
+	border-left: 2px solid var(--color-border-strong);
+	border-radius: 0 var(--radius-md) var(--radius-md) 0;
+	/* A tint of the text over the page, so it reads as set apart in either theme (--surface is the page's own in dark). */
+	background: color-mix(in srgb, var(--color-text) 5%, var(--color-bg));
+	max-width: var(--measure-prose);
+}
+.today-details h3 {
+	margin: 0 0 var(--space-1);
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+}
+.today-details .today-detail-text {
+	font: var(--type-body);
+	overflow-wrap: anywhere;
+}
+.today-details .today-detail-text.failed {
+	color: var(--color-danger);
+}
+/* A phone: the title is a finger's 44px tall to tap, as the actions beside it are. */
+@media (max-width: 640px) {
+	.today-open {
+		min-height: var(--touch-target);
+		align-items: center;
+	}
+}
+/* The running block's title opens too: its details across the block, on the graphite's own tint. */
+.today-now > .today-details {
+	flex-basis: 100%;
+	margin-top: 0;
+	border-left-color: var(--color-border-strong);
+	background: var(--color-fill);
+	color: var(--color-text);
+}
+.today-now > .today-details h3 {
+	color: var(--color-text-muted);
+}
+.today-now .today-open > .icon {
+	color: var(--color-text-muted);
+}
+/* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
+@media (max-width: 640px) {
+	.today-now {
+		padding: var(--space-4);
+	}
+	.today-row {
+		grid-template-columns: 64px minmax(0, 1fr) auto;
+		column-gap: var(--space-2);
+		padding: var(--space-2) 0;
+	}
+	.today-actions {
+		gap: 0;
+		margin-right: calc(-1 * var(--space-2));
+	}
+	:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		padding: 0;
+		justify-content: center;
+		border-color: transparent;
+		background: transparent;
+	}
+	.today-actions .today-action .icon {
+		display: block;
+		width: var(--icon-size-lg);
+		height: var(--icon-size-lg);
+	}
+	.today-actions .today-action-label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
+
+/*
+ * A list with nothing in it is not a card of rows (a lone grey line in a box reads as a field to type in): a quiet
+ * tinted panel, its line saying what the list is for, then the one action that fills it at its end (under it on a
+ * phone). Today's and Memory's lists, Connectors' servers, Artifacts, a project's files, Usage.
+ */
+.settings-card.page-list:has(> .today-empty:only-child),
+.connectors-list.settings-card:has(> .connector-empty:only-child),
+.page-empty {
+	background: var(--color-tint-subtle);
+	border: 1px solid transparent;
+	box-shadow: none;
+}
+.page-empty,
+.page-list > li.today-empty {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-4);
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	padding: var(--space-3) var(--space-4);
+	border-radius: var(--radius-lg);
+}
+.page-empty > p,
+.today-empty > span {
+	flex: 1 1 var(--size-240);
+	margin: 0;
+}
+/* How far open the sidebar is, 0 to 1: body[data-sidebar] says, or a finger dragging it (drawer.tsx, inline). Not
+   inherited, so moving it restyles nothing inside. */
+@property --drawer-progress {
+	syntax: "<number>";
+	inherits: false;
+	initial-value: 0;
+}
+.sidebar {
+	position: fixed;
+	z-index: var(--z-drawer);
+	/* Flat against the left edge, full height. On a phone a strip of the chat stays in view beside it, as in the
+	   ChatGPT and Claude apps: tapping or swiping it closes the drawer. From 960px up it docks as a column (below). */
+	inset: 0 auto 0 0;
+	width: min(calc(100% - var(--size-56)), var(--size-360));
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	border: 0;
+	/* Shut, it waits one width off screen, drawn and inert (Sidebar.tsx), never hidden: a drawer hidden until a finger
+	   pulls it showed as a blank sheet for the frames it took to draw. */
+	--drawer-progress: 0;
+	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
+	transition: transform var(--sidebar-slide);
+}
+.sidebar-backdrop {
+	position: fixed;
+	z-index: calc(var(--z-drawer) - 1);
+	inset: 0;
+	/* Fades with the drawer, taking no taps until it covers the chat. */
+	--drawer-progress: 0;
+	opacity: var(--drawer-progress);
+	pointer-events: none;
+	transition: opacity var(--sidebar-slide);
+	touch-action: none;
+}
+body[data-sidebar="open"] .sidebar {
+	--drawer-progress: 1;
+}
+/* Under a finger the drawer goes where it is put; let go, it slides on from there. */
+body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
+	transition: none;
+}
+/* A drawer below 960px: the exact complement of MEDIA.wide, so no width between is neither. */
+@media not all and (min-width: 960px) {
+	/* Only the drawer a finger drags, and its backdrop: their own compositing layers, so a drag moves them without
+	   repainting. The docked column never moves under a finger, so it keeps no layer. */
+	.sidebar {
+		will-change: transform;
+	}
+	.sidebar-backdrop {
+		will-change: opacity;
+	}
+	body[data-sidebar="open"] .sidebar-backdrop {
+		--drawer-progress: 1;
+		pointer-events: auto;
+	}
+	/* The chat, the pages and the drawer's lists scroll up and down, and a swipe across them is the drawer's. On each
+	   scroller itself: what holds a scroller doesn't hold its pan back. So code blocks, tables, trays and the Files tab,
+	   which scroll sideways, keep a swipe across for themselves. Zoomed in, a finger pans the page every way. */
+	body:not([data-zoomed]) :is(.panels, .panels .scroller, .panels .page-view, .panels .tool-output, .sidebar, .sidebar-scroll) {
+		touch-action: pan-y pinch-zoom;
+	}
+}
+@media (min-width: 960px) {
+	body {
+		/* The sidebar stays docked on a wide screen: full width when open, 56px icon rail when collapsed. */
+		padding-left: var(--sidebar-rail-w);
+		/* The Changes panel makes room on the other side the same way (changes/Changes.tsx). */
+		transition:
+			padding-left var(--sidebar-slide),
+			padding-right var(--sidebar-slide);
+	}
+	body[data-sidebar="open"] {
+		padding-left: var(--sidebar-w);
+	}
+	/* Docked: a column beside the chat rather than a drawer over it, shrinking smoothly to its icon rail when collapsed. */
+	.sidebar {
+		width: var(--sidebar-w);
+		transform: none;
+		transition: width var(--sidebar-slide);
+	}
+	body:not([data-sidebar="open"]) .sidebar {
+		width: var(--sidebar-rail-w);
+		visibility: visible;
+	}
+}
+
+.sidebar-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+.sidebar-title {
+	display: inline-flex;
+	align-items: center;
+}
+/* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π in the colour
+   that reads on it (ink on white; in the graphite sidebar, a light tile with a graphite π). */
+.brand-mark {
+	flex: none;
+	width: var(--size-20);
+	height: var(--size-20);
+}
+.brand-mark-tile {
+	fill: var(--color-primary, var(--color-text));
+}
+.brand-mark-glyph {
+	fill: none;
+	stroke: var(--color-on-primary, var(--color-bg));
+	stroke-width: 44;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+/* Docked on a wide screen, the sidebar always stays visible (expanded or 56px icon rail) and holds its own toggle. */
+@media (min-width: 960px) {
+	.bar #sidebar-toggle {
+		display: none;
+	}
+}
+
+/* A row of the sidebar's list, and of Settings' on a wide screen: an icon, the name, a hint at the far edge; the view
+   or page on screen tinted. */
+.nav-row {
+	font: var(--type-body);
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	width: 100%;
+	min-height: var(--size-44);
+	padding: 0 var(--space-2);
+	border: 0;
+	border-radius: var(--radius-md);
+	color: var(--color-text);
+	text-align: left;
+}
+.nav-row:hover {
+	background: var(--color-tint-hover);
+}
+.nav-row > span:first-of-type {
+	flex: 1;
+}
+.nav-hint {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+/* Today's count of what needs the user: a small red pill, as a count of things to fix, not of things to read. */
+.nav-hint.nav-attention {
+	min-width: var(--size-20);
+	padding: 0 var(--space-1-5);
+	border-radius: var(--radius-full);
+	background: var(--color-danger-solid);
+	color: var(--color-on-danger);
+	font: var(--type-label-sm);
+	text-align: center;
+}
+.sidebar-nav {
+	display: grid;
+	gap: var(--space-0-5);
+}
+@media (min-width: 960px) and (pointer: fine) {
+	.nav-row {
+		font: var(--type-label);
+		gap: var(--space-2);
+		min-height: var(--size-36);
+	}
+}
+
+.sidebar-section {
+	display: grid;
+	/* A column no wider than the sidebar: an auto one grows to the longest repo row and scrolls it sideways. */
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-0-5);
+	min-width: 0;
+}
+/* The list, Devices, Background and Projects scroll together between the head and the foot. */
+.sidebar-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow-y: auto;
+	/* Up and down only: overflow-y alone makes it scroll sideways too, by the few pixels a row is left short of when a
+	   scrollbar that takes room shows (macOS's "Show scroll bars: Always", a mouse plugged in). */
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+}
+.sidebar-scroll > * {
+	flex: none;
+}
+.sidebar-heading {
+	margin: 0 0 var(--space-1);
+	padding: 0 var(--space-2);
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+.sidebar-empty {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	padding: var(--space-2) var(--space-2);
+}
+
+/* The foot: Settings, on a rule across the sidebar. */
+.sidebar-foot {
+	flex: none;
+}
+
+/* Sidebar headings trail off into a rule, like the repo rows under them. */
+.sidebar-heading {
+	font: var(--type-title-2);
+	color: var(--color-text);
+}
+.sidebar-heading::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--color-border-subtle);
+	order: 1;
+}
+.git-icon {
+	display: grid;
+	color: var(--color-text-muted);
+	margin-right: calc(-1 * var(--space-0-5));
+}
+
+/* A message of photos alone has no words: no empty bubble above them, and wrapped photos stay on the right. */
+.item.user .body:empty {
+	display: none;
+}
+.item.user .photos {
+	justify-content: flex-end;
+}
+
+/* A heading's count sits past its rule, at the far edge. */
+.sidebar-heading .sidebar-count {
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+	order: 2;
+}
+/* A background run: the accent dot, because it is working right now, in the icon's place. */
+.run-pulse {
+	display: grid;
+	place-items: center;
+	width: var(--size-20);
+	height: var(--size-20);
+	margin-right: calc(-1 * var(--space-0-5));
+}
+.run-pulse::before {
+	content: "";
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	background: var(--color-success-solid);
+	animation: run-pulse var(--duration-pulse) var(--ease-loop) infinite;
+}
+@keyframes run-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+.run-time {
+	font-variant-numeric: tabular-nums;
+}
+
+/* Devices: the machines the agent's tools run on, each a row with its state at the far edge, lit while it is online. */
+.device {
+	display: flex;
+	gap: var(--space-2);
+	align-items: center;
+	min-width: 0;
+	min-height: var(--size-40);
+	padding: 0 var(--space-2);
+}
+.device > * {
+	white-space: nowrap;
+}
+/* A narrow sidebar shortens a long machine name, never its state. */
+.device .device-state {
+	flex: none;
+}
+.device .device-state::before {
+	content: "";
+	display: inline-block;
+	width: var(--size-8);
+	height: var(--size-8);
+	margin-right: var(--space-1-5);
+	border-radius: 50%;
+	border: 1.5px solid currentColor;
+	vertical-align: 1px;
+}
+.device[data-state="online"] .device-state {
+	color: var(--color-text);
+}
+.device[data-state="online"] .device-state::before {
+	background: var(--color-success-solid);
+	border-color: var(--color-success-solid);
+}
+.device[data-state="offline"] .device-state {
+	color: var(--color-danger);
+}
+/* The drawer is shut on a phone: a dot on its button says the Mac is asleep without opening it. */
+#sidebar-toggle {
+	position: relative;
+}
+body[data-mac="offline"] #sidebar-toggle::after {
+	content: "";
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	border: 1.5px solid var(--color-bg);
+	background: var(--color-text-muted);
+}
+body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
+	display: none;
+}
+.run-task {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	padding: var(--space-1-5) var(--space-2) var(--space-2) var(--space-10);
+	overflow-wrap: anywhere;
+}
+/* An artifact's name over what and when, and its public badge (the Artifacts page's cards). */
+.artifact-text {
+	display: grid;
+	gap: var(--space-0-5);
+	min-width: 0;
+	flex: 1;
+}
+.artifact-name {
+	font: var(--type-label);
+	color: var(--color-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.artifact-meta {
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+.artifact-hint {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* The card's public pill (a link of its own, over the preview's corner) and its muted private pill. */
+.artifact-public,
+.artifact-private {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	max-width: calc(100% - var(--size-16));
+	height: var(--size-24);
+	padding: 0 var(--space-2) 0 var(--space-2);
+	font: var(--type-label-xs);
+	line-height: 1;
+	white-space: nowrap;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-full);
+	background: var(--color-surface);
+	box-shadow: var(--shadow-1);
+}
+.artifact-public {
+	border-color: var(--color-success-border);
+	background: var(--color-success-bg);
+	color: var(--color-success);
+	text-decoration: none;
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard);
+}
+.artifact-live-dot {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: var(--color-success-mark);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success-mark) 22%, transparent);
+	flex: none;
+}
+@media (hover: hover) {
+	.artifact-public:hover {
+		background: var(--color-success-bg-hover);
+		border-color: color-mix(in srgb, var(--color-success) 42%, var(--color-success-border));
+		box-shadow: var(--shadow-2);
+	}
+	.artifact-public:hover .icon {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	@media (hover: hover) {
+		.artifact-public:hover {
+			transform: translateY(-0.5px);
+		}
+		.artifact-public:hover .icon {
+			transform: translate(1.5px, -1.5px);
+		}
+	}
+	.artifact-public:active {
+		transform: translateY(0.5px);
+	}
+}
+.artifact-public:active {
+	box-shadow: none;
+}
+/* A touch-sized target: the chip's hit area reaches past its border, to 44px tall. */
+.artifact-public::after {
+	content: "";
+	position: absolute;
+	inset: -10px -6px;
+}
+/* A long label is cut short here, not on the chip: clipping the chip would clip its hit area too. */
+.artifact-chip-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.artifact-public .icon,
+.artifact-private .icon {
+	flex: none;
+	width: var(--icon-size-xs);
+	height: var(--icon-size-xs);
+}
+.artifact-public .icon {
+	opacity: 0.75;
+	transition:
+		transform var(--duration-base) var(--ease-standard),
+		opacity var(--duration-base) var(--ease-standard);
+}
+/* Private wears a crisp quiet pill matching the card surface; its lock says it opens nothing. */
+.artifact-private {
+	color: var(--color-text-muted);
+	pointer-events: none;
+}
+/* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
+/* A choice of one (Artifacts' kinds, Usage's period and measure): the Theme picker's tray, as wide as its choices. */
+.artifact-filter {
+	display: flex;
+	flex-wrap: wrap;
+	width: fit-content;
+	max-width: 100%;
+	gap: var(--space-0-5);
+	margin-bottom: var(--space-4);
+	scrollbar-width: none;
+}
+.artifact-filter button {
+	font: var(--type-button);
+	min-height: calc(var(--control-h-md) - var(--size-6));
+	padding: 0 var(--space-3);
+	border: 0;
+	background: none;
+	color: var(--color-text-muted);
+	border-radius: var(--radius-md);
+	white-space: nowrap;
+}
+.artifact-filter button:hover {
+	color: var(--color-text);
+}
+.artifact-filter button[aria-pressed="true"] {
+	color: var(--color-text);
+	background: var(--color-tint-active);
+}
+.artifact-count {
+	margin-left: var(--space-0-5);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+/* A finger's 44px for every choice in a tray (the Theme picker's on a phone are taller already). */
+@media (pointer: coarse) {
+	.artifact-filter button,
+	.segmented > button {
+		min-height: var(--touch-target);
+	}
+}
+/* A gallery wider than the reading column: the previews are the page. */
+.artifact-grid {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+	gap: var(--space-4);
+	margin: 0;
+	padding: 0;
+}
+@media (max-width: 640px) {
+	.artifact-grid {
+		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		gap: var(--space-3);
+	}
+	.artifact-card {
+		--preview-h: 136px;
+	}
+}
+.artifact-card {
+	--preview-h: 152px;
+	position: relative;
+	min-width: 0;
+	background: var(--color-surface);
+	border: 1px solid color-mix(in srgb, var(--color-border-subtle) 55%, transparent);
+	border-radius: var(--radius-lg);
+}
+.artifact-card-link {
+	display: grid;
+	color: inherit;
+	text-decoration: none;
+}
+.artifact-card .artifact-text {
+	gap: 3px;
+	padding: var(--space-2) var(--space-10) var(--space-3) var(--space-3);
+}
+.artifact-card .artifact-meta {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.artifact-preview {
+	position: relative;
+	display: grid;
+	place-items: center;
+	height: var(--preview-h);
+	overflow: hidden;
+	/* The card's own corners, inside its border; the card doesn't clip, so a focused card keeps its ring. */
+	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+	color: var(--color-text-muted);
+	border-bottom: 1px solid color-mix(in srgb, var(--color-border-subtle) 55%, transparent);
+}
+.artifact-preview .icon {
+	width: var(--size-28);
+	height: var(--size-28);
+	stroke-width: 1.2;
+}
+.artifact-preview img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+/*
+ * What isn't a picture is drawn as a sheet rising from the preview's foot, cut off by it: a text file's first lines, a
+ * CSV's corner, a window for an app or a page (never the page itself), a folded page for a PDF. Greys only.
+ */
+.artifact-preview > :is(.preview-md, .preview-table, .preview-code, .tile-window) {
+	align-self: end;
+	justify-self: stretch;
+	box-sizing: border-box;
+	/* Under the band the card's Public or Private chip sits in. */
+	height: calc(100% - var(--size-38));
+	margin: 0 var(--space-4);
+	padding: var(--space-2) var(--space-3);
+	overflow: hidden;
+	text-align: left;
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-bottom: 0;
+	border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+	box-shadow: var(--shadow-1);
+}
+/* Rows as tall as their line: cut off at the sheet's foot, never squeezed to fit it. */
+.preview-md,
+.preview-code,
+.preview-table {
+	grid-auto-rows: max-content;
+}
+.preview-md,
+.preview-code {
+	display: grid;
+	align-content: start;
+	gap: var(--space-0-5);
+}
+.preview-md > span,
+.preview-code > span,
+.preview-table > span {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.preview-md {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+.preview-md > .preview-h {
+	font: var(--type-label-sm);
+	color: var(--color-text);
+	margin-bottom: var(--space-0-5);
+}
+.preview-code {
+	font: semi-condensed 400 var(--glyph-size-10)/1.55 var(--font-mono);
+	gap: 0;
+	white-space: pre;
+}
+.preview-code > span {
+	white-space: pre;
+	text-overflow: clip;
+}
+.preview-table {
+	display: grid;
+	align-content: start;
+	column-gap: var(--space-2);
+	font: 400 var(--glyph-size-10)/1.3 var(--font-sans);
+}
+.artifact-preview > .preview-table {
+	padding: var(--space-1) var(--space-2);
+}
+.preview-table > span {
+	padding: var(--space-1) 0;
+	border-bottom: 1px solid color-mix(in srgb, var(--color-border-subtle) 60%, transparent);
+}
+.preview-table > .preview-th {
+	font-weight: 600;
+}
+.artifact-preview > .tile-window {
+	padding: 0;
+	display: grid;
+	grid-template-rows: auto 1fr;
+}
+.tile-bar {
+	display: flex;
+	gap: var(--space-1);
+	padding: var(--space-1-5) var(--space-2);
+	border-bottom: 1px solid color-mix(in srgb, var(--color-border-subtle) 70%, transparent);
+}
+.tile-bar > i {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--color-text) 18%, transparent);
+}
+.tile-content {
+	display: grid;
+	align-content: start;
+	gap: var(--space-1-5);
+	padding: var(--space-2) var(--space-3);
+	min-width: 0;
+}
+.tile-title {
+	font: var(--type-label-sm);
+	color: var(--color-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin-bottom: var(--space-0-5);
+}
+.tile-line {
+	height: var(--size-6);
+	border-radius: var(--radius-full);
+	background: var(--color-tint-active);
+}
+.tile-line.short {
+	width: 60%;
+}
+.tile-picture {
+	height: var(--size-40);
+	margin-top: var(--space-0-5);
+	border-radius: var(--radius-xs);
+	background: var(--color-tint-hover);
+}
+.tile-field {
+	height: var(--size-14);
+	border-radius: var(--radius-xs);
+	border: 1px solid color-mix(in srgb, var(--color-text) 22%, transparent);
+}
+.tile-buttons {
+	display: flex;
+	gap: var(--space-1-5);
+	margin-top: var(--space-0-5);
+}
+.tile-button {
+	width: var(--size-44);
+	height: var(--size-14);
+	border-radius: var(--radius-xs);
+	background: color-mix(in srgb, var(--color-text) 72%, transparent);
+}
+.tile-button.quiet {
+	width: var(--size-32);
+	background: var(--color-tint-active);
+}

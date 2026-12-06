@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { checkCss, definedProperties } from "../../scripts/css-guard.ts";
+import { checkCss, definedProperties, stylesheet } from "../../scripts/css-guard.ts";
 
 // The styleguide (styleguide/) shows the app's own components: its examples may only use classes the app's stylesheet
 // defines, and its own shell draws with the design system's tokens like the app.
 const dir = "styleguide";
-const appCss = readFileSync("public/app/style.css", "utf8") + readFileSync("public/app/tokens.css", "utf8");
+const appCss = stylesheet().text + readFileSync("public/app/tokens.css", "utf8");
 const shell = readFileSync(`${dir}/styleguide.css`, "utf8");
 const pages = readdirSync(dir).filter((f) => f.endsWith(".html") && !["specimen.html", "mockup.html"].includes(f));
 

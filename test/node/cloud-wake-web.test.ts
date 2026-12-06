@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
 import { approvalView, cloudWakeAnswerError, cloudWakeView } from "../../public/app/state.js";
+import { stylesheet } from "../../scripts/css-guard.ts";
 
 // The card the agent raises to wake the cloud machine after a failed start (src/agent-do.ts `askWake`): when and why
 // it failed, where tools run meanwhile, what a start costs, and Approve (wake it) / Deny (not now).
@@ -44,7 +44,7 @@ describe("the cloud wake card", () => {
 	});
 
 	it("wraps a reason's long unbroken word inside the card on a phone, rather than widening the strip", () => {
-		const css = readFileSync("public/app/style.css", "utf8");
+		const css = stylesheet().text;
 		const rule = (selector: string) => {
 			const from = css.indexOf(`\n${selector} {`);
 			expect(from).toBeGreaterThanOrEqual(0);

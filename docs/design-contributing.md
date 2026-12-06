@@ -1,0 +1,76 @@
+# Changing PiTerm's look
+
+A page for whoever changes the web app's stylesheet. The rules and the reasons are in the spec
+([design-system.md](design-system.md)); this says what to do, and what each check's message means.
+
+## Where things are
+
+- **Tokens:** `scripts/design-tokens.ts` generates `public/app/tokens.css`. Never edit tokens.css by hand.
+- **Rules:** `public/app/style.css` imports tokens.css, then nine parts in `public/app/style/`, in cascade order. A
+  rule's place decides what it wins against: put a new rule in the part for its area, after what it overrides.
+- **Styleguide:** `styleguide/*.html` draws the app's components with the app's stylesheet. Open
+  `styleguide/index.html` from a checkout.
+
+## Common changes
+
+- **A colour.** Use a role (`--color-text-muted`, `--color-accent`, `--color-tint-hover` …; §3). If none fits, add one
+  to `ROLES` in `scripts/design-tokens.ts`, with what it draws on each surface. Then run
+  `node scripts/design-tokens.ts`: it writes tokens.css, checks every pair the role takes part in, and refuses to
+  write on a failure. Update the pinned check count in `test/node/design-tokens.test.ts`.
+- **A size, a space or a corner.** Space is `--space-*`, a box's width or height `--size-*`, an icon `--icon-size-*`,
+  a control's height `--control-h-*` (it grows to 44px on touch), and a finger's target `--touch-target`. A layout
+  width that changes per screen is a layout token (`LAYOUT_TOKENS` in `scripts/css-guard.ts`).
+- **Type.** `font: var(--type-*)`, whole. A weight is 400, 500 or 600.
+- **Motion.** A duration is `--duration-*`, a curve `--ease-*`. Reduced motion zeroes the four transition durations
+  and turns off every animation; a rule that needs a resting state instead says so under its own
+  `prefers-reduced-motion` block.
+- **A state.** Disabled is `disabled` or `aria-disabled="true"` on the control: the roles do the rest. A button
+  disabled because it has nothing to open is `data-static`. Hover and press on a transparent control are the tint
+  roles. Don't dim with `opacity`.
+- **Something that floats.** A dialog is `<Dialog>`, which adds `.surface-raised`; a menu or popover puts
+  `.surface-raised` on itself and sits on `--z-popover`.
+- **A component.** Add its example to `styleguide/components.html` in the markup its `.tsx` renders, with its own
+  `data-sg-id`, and name the file under its heading.
+
+## Before you push
+
+```
+node scripts/design-tokens.ts --check     tokens.css is current; every contrast pair passes
+node scripts/design-audit.ts --check      the guard: style.css draws only with tokens
+npx vitest run -c vitest.node.config.ts test/node/design-tokens.test.ts test/node/css-guard.test.ts test/node/styleguide.test.ts
+node scripts/visual.ts check              the styleguide's contrast and touch targets (npx playwright install chromium once)
+```
+
+CI also draws the styleguide against your PR's base (`.github/workflows/visual.yml`). If your change is meant to
+change what it shows, add the `visual-change` label and read the diff in the run's artifact. For a change that should
+show nothing (moving rules, folding selectors), also draw the app's routes against your base, with the app running
+(`npm run dev`):
+
+```
+node scripts/visual-routes.ts /tmp/routes/base <a checkout of your base>
+node scripts/visual-routes.ts /tmp/routes/head .
+node scripts/visual.ts diff /tmp/routes/base /tmp/routes/head /tmp/routes/diff
+```
+
+## What the guard's messages mean
+
+| Message | What to do |
+|---|---|
+| colour outside tokens, named colour, colour in a data URI | Use a colour role. A mask's `#000` is fine (it sets alpha). |
+| raw font size, font weight outside 400/500/600, raw line height | Use a `--type-*` token whole; a size alone is `--font-size-*`; a line height is unitless. |
+| raw font family | `var(--font-sans)`, `var(--font-mono)` or `var(--font-emoji)`. |
+| raw corner | A `--radius-*`; adjusting one is `calc(var(--radius-lg) - 1px)`. |
+| raw z-index | A `--z-*`, or one adjusted by 1 or 2 (a backdrop one below what it backs). |
+| raw spacing | A `--space-*`; px only as a 1px or 3px nudge, or inside arithmetic with `env()` or a token. |
+| raw size, size from the spacing scale | A `--size-*`, `--icon-size-*`, `--control-h-*` or `--touch-target`; a spacing token isn't a size. |
+| raw letter-spacing | A `--tracking-*`, or none. |
+| raw duration, raw easing | A `--duration-*` or `--delay-*`, an `--ease-*`; `linear` and `steps()` are fine. |
+| border width outside 1, 1.5, 2, 3px | One of those, 0, or `--focus-ring-width`. |
+| raw shadow | A `--shadow-*`, a ring `0 0 0 Npx`, or a 1px rule on one axis. |
+| raw length in a custom property | Hold a token in it, or make it a layout token (`LAYOUT_TOKENS`). |
+| reads a scale step, not a role | Read the role the step is for (`--color-border`, not `--gray-7`). |
+| redefines a colour role outside tokens.css, redefines a token outside tokens.css | Change it in `scripts/design-tokens.ts`; a role re-themed in place for what sits inside is allowed by selector in `runGuard`. |
+| `--x` is defined nowhere | A typo, or a retired name kept alive by its fallback: read the real token. |
+
+The pinned debts (`color-mix()` tints, fractional opacities, repeated selectors) fail when their count changes: a
+new one says what to use instead; one removed asks you to lower its pin to the new count.

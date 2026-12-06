@@ -28,6 +28,9 @@ function mask(css: string): string {
 
 function leafRules(css: string): Rule[] {
 	const m = mask(css);
+	// Preludes from the text with its comments blanked but its strings kept: [data-tone="working"] and
+	// [data-tone="stopped"] mask to the same length and must stay apart.
+	const text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
 	const out: Rule[] = [];
 	const stack: { prelude: string; open: number; start: number }[] = [];
 	let start = 0;
@@ -37,7 +40,7 @@ function leafRules(css: string): Rule[] {
 		if (c === "(") depth++;
 		else if (c === ")") depth--;
 		else if (depth === 0 && c === "{") {
-			stack.push({ prelude: m.slice(start, i).trim().replace(/\s+/g, " "), open: i, start });
+			stack.push({ prelude: text.slice(start, i).trim().replace(/\s+/g, " "), open: i, start });
 			start = i + 1;
 		} else if (depth === 0 && c === "}") {
 			const r = stack.pop()!;
@@ -108,9 +111,64 @@ function decls(body: string): { text: string; prop: string }[] {
 	return out;
 }
 
+/** The longhands a shorthand resets (a declaration of one, earlier, is overridden by the shorthand later). */
+const RESETS: Record<string, RegExp> = {
+	margin: /^margin-/,
+	padding: /^padding-/,
+	inset: /^(?:top|right|bottom|left)$/,
+	background: /^background-(?:color|image|position|size|repeat|attachment|origin|clip)$/,
+	overflow: /^overflow-[xy]$/,
+	gap: /^(?:row|column)-gap$/,
+	transition: /^transition-/,
+	animation: /^animation-/,
+	"border-radius": /^border-(?:top|bottom)-(?:left|right)-radius$/,
+};
+const overrides = (later: string, earlier: string) => later === earlier || (RESETS[later]?.test(earlier) ?? false);
+
+/**
+ * A selector's earlier definition loses every property its later one sets, in the same context: the same selector
+ * matches the same elements with the same specificity, so the later always wins (unless only the earlier is
+ * !important). Those earlier declarations are dead, and go; a rule left empty goes with them.
+ */
+function dropDead(css: string): string {
+	for (let pass = 0; pass < 2000; pass++) {
+		const rules = leafRules(css);
+		const byKey = new Map<string, Rule[]>();
+		for (const r of rules) {
+			const key = `${r.context} ⟩ ${r.prelude}`;
+			byKey.set(key, [...(byKey.get(key) ?? []), r]);
+		}
+		let changed = false;
+		for (const list of byKey.values()) {
+			if (list.length < 2) continue;
+			for (let i = 0; i < list.length - 1 && !changed; i++) {
+				const a = list[i]!;
+				const later = list.slice(i + 1).flatMap((r) => decls(css.slice(r.open + 1, r.close)));
+				const important = (t: string) => /!\s*important\s*;?\s*$/i.test(t);
+				const aDecls = decls(css.slice(a.open + 1, a.close));
+				const dead = aDecls.filter((d) => d.prop && later.some((e) => e.prop && overrides(e.prop, d.prop) && (important(e.text) || !important(d.text))));
+				if (!dead.length) continue;
+				const keep = aDecls.filter((d) => !dead.includes(d));
+				const body = css.slice(a.open + 1, a.close);
+				const indent = /\n(\t+)\S/.exec(body)?.[1] ?? "\t";
+				if (!keep.some((d) => d.prop)) {
+					let s = a.start;
+					while (s > 0 && /[ \t]/.test(css[s - 1]!)) s--;
+					css = css.slice(0, s) + css.slice(a.close + 1).replace(/^\n/, "");
+				} else css = css.slice(0, a.open + 1) + keep.map((d) => `\n${indent}${d.text.trim()}`).join("") + `\n${indent.slice(1)}` + css.slice(a.close);
+				changed = true;
+			}
+			if (changed) break;
+		}
+		if (!changed) break;
+	}
+	return css;
+}
+
 export function merge(css: string): { css: string; moved: number; left: number } {
 	let moved = 0;
 	let left = 0;
+	css = dropDead(css);
 	for (let guard = 0; guard < 2000; guard++) {
 		const rules = leafRules(css);
 		const first = new Map<string, number>();
@@ -173,6 +231,7 @@ export function merge(css: string): { css: string; moved: number; left: number }
 if (process.argv[1]?.endsWith("css-merge.ts")) {
 	const file = process.argv[2]!;
 	const { css, moved, left } = merge(readFileSync(file, "utf8"));
-	writeFileSync(file, css);
+	// A rule cut out takes the line break before the next one with it: put it back.
+	writeFileSync(file, css.replace(/^(\t*)\}(?=\S)/gm, "$1}\n"));
 	console.log(`${moved} declarations folded into their selector's first rule; ${left} later definitions left (something between them sets the same thing)`);
 }

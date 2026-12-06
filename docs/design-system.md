@@ -10,12 +10,16 @@ section headings at six different sizes.
 | [public/app/tokens.css](../public/app/tokens.css) | Generated from the script. `style.css` imports it first. |
 | [test/node/design-tokens.test.ts](../test/node/design-tokens.test.ts) | Fails CI if tokens.css is stale, any contrast check fails, the number of checks changes, or style.css bypasses the tokens. |
 | [scripts/design-audit.ts](../scripts/design-audit.ts) | Counts what the stylesheet uses; `--check` is the guard. |
+| [public/app/style.css](../public/app/style.css) | Imports tokens.css, then the app's rules in `style/*.css`, nine parts in cascade order. |
+| [scripts/visual.ts](../scripts/visual.ts), [scripts/visual-routes.ts](../scripts/visual-routes.ts) | The styleguide checked as it renders (contrast, targets, screenshots against the base; in CI), and the app's routes drawn with a checkout's stylesheet (local, against a running app). |
+| [docs/design-contributing.md](design-contributing.md) | How to add a colour, a size or a component, and what each check's message means. |
+| [docs/design-migration.md](design-migration.md) | How the app moved onto the system, and what each old token became. |
 | [styleguide/](../styleguide/README.md) | The styleguide: foundations, surfaces, components and page patterns drawn by the app's own stylesheet, a writing guide, the specimen and the mockup. |
 
 Edit the script, then run `node scripts/design-tokens.ts`. It prints the scales, refuses to write tokens.css if a
 contrast check fails, and lists the failures. `--verbose` prints every check; `--check` only verifies.
 
-**Status:** the app is migrated (§7, all eight steps). style.css reads only tokens; CI fails on a colour, a type
+**Status:** the app is migrated ([design-migration.md](design-migration.md), eight steps and four PRs). style.css reads only tokens; CI fails on a colour, a type
 value, a corner, a layer, a spacing value, a size, a letter-spacing or a duration or curve outside tokens.css
 (`node scripts/design-audit.ts --check`; what it doesn't check is in §7). Minified with esbuild and gzipped,
 tokens.css and style.css are 55.6 kB against main's 52.5 kB, mostly the four surfaces each re-declaring every colour
@@ -115,7 +119,7 @@ sits, and surfaces nest in any order (the innermost wins):
   status), as on main.
 - Roles are written in terms of scale steps, never another `--color-*`: a custom property's `var()` resolves where
   it is declared, so a role derived from `--color-text` at `:root` would keep the page's value inside a surface.
-  The same is true of legacy aliases (§7).
+  The same is true of legacy aliases ([design-migration.md](design-migration.md)).
 
 ### 3.3 Neutral roles (tier 2)
 
@@ -364,27 +368,14 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 | Sidebar | product name `title-3` | groups `.overline` | rows `label-sm` | preview `caption` muted; times `code-sm` muted; unread `badge` | Rows 13.5 → 13. |
 | Menus, sheets | `.surface-raised`; sheet title `title-1` | — | menu rows `label-sm` | shortcuts `code-sm` muted | — |
 
-## 7. Migration
+## 7. Enforcement
 
-Done, one commit per step on `pi/design-tokens-audit`. Screenshots of eight routes (the chat, Today, Settings, Memory,
-Usage, Files, Artifacts, a new agent; a project page too from the review fixes on) in both themes at 1280×800 and
-390×844 were compared pixel by pixel after each step (two identical runs differ by 0 pixels).
-
-| Step | What changed | Measured |
-|---|---|---|
-| 1. Rename the colliding tokens | `--type-label` / `--type-code` → `--legacy-type-*`; the duplicate `--radius-lg` gone | style.css identical apart from that line |
-| 2. Split mixed tokens by use | fill readers of `--brand`, `--danger`, `--live` read `--*-fill`, defined in every scope that defines the base | 0 pixels differ |
-| 3. Page colours | the legacy `:root` colours alias the roles; both dark copies deleted; one `color-scheme` rule | the small shifts listed in §3.1 |
-| 4. Surfaces | `.surface-nav` on the sidebar, `.surface-graphite` on Today's running block, `.surface-raised` on menus, dialogs, sheets and the Save bar; their palettes and every dark-only block deleted | dark sidebar `#111214` → `#0d0e10` |
-| — Rename readers | every rule reads `--color-*` and `--shadow-*`; the aliases deleted; the undefined `--ink` fixed | 45 pixels (a device dot) |
-| 5. Type | every `font` reads a `--type-*` token, sizes `--font-size-*`; the page-scale block and Geist 700 gone; titles 20px at every width; the per-page table (§6.2) applied | the changes in §4.3 |
-| 6. Space, corners, shadows, layers | radii, drop shadows, z-index and spacing on the tokens; safe-area arithmetic (`calc(8px + env(…))`) and 1px/3px hairline nudges stay | spacing moves by up to 4px (28 → 24 between Usage's and the pages' sections) |
-| 7. Guard | code and avatar colours generated; the last raw colours replaced; `design-audit.ts --check` in CI | the switch track |
-| 8. Sizes, tracking, motion | every width, height and flex basis reads a `--size-*` or a semantic size; letter-spacing a `--tracking-*`; every duration, delay and curve a token, the drawer's too | the snaps listed in §5: the sidebar's nav icons 17 → 16px, status dots 7 → 8px, Memory's meter 9 → 10px; CSS's `ease` becomes the standard curve; the drawer slides in 240ms, not 220ms |
-| Review fixes | the sidebar's group labels; diff corners; phone sheets are the page; padding-sized controls keep main's height; picker layer; control heights and 16px touch fields; forced colours and print; tooltip roles; per-page table; a stronger guard | fixtures of the running block and an approval card against main's stylesheet |
+The migration that put the app on these tokens, step by step, and what each old name became, is in
+[design-migration.md](design-migration.md). How to add a colour, a size or a component, and what each check's message
+means: [design-contributing.md](design-contributing.md).
 
 The guard (scripts/css-guard.ts, tested in test/node/css-guard.test.ts, each case by the reason it gives) reads
-every declaration of style.css and of every `*_CSS` / `unsafeCSS` template in the app's TypeScript, with a
+every declaration of style.css's parts (`public/app/style/*.css`, in cascade order) and of every `*_CSS` / `unsafeCSS` template in the app's TypeScript, with a
 tokenizer that respects strings, url()s and brackets. It reads every length in a value wherever it sits (signed, with
 or without a leading digit, nested in a function, a `var()` fallback), and fails on:
 
@@ -421,7 +412,7 @@ A colour's name counts everywhere except in a property whose value is a name, so
 `grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. Three debts the guard doesn't fail yet are
 counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so each can only fall:
 102 `color-mix()` tints, 34 opacities between 0 and 1 (dimmed controls and words, whose contrast nothing checks; a
-value a script sets is not counted), and 116 definitions of a selector after its first in the same context.
+value a script sets is not counted), and 116 definitions of a selector after its first in the same context (76 since #339).
 
 It allows mask gradients, em and % sizes, unitless line heights, `linear` and `steps()`, named colours anywhere
 inside `@media (forced-colors: active)` (not inside `not (forced-colors: active)`), `color-mix()` of tokens (not
@@ -449,112 +440,6 @@ nothing reads fails the test: wire it where §3 says it applies, or delete it.
 
 Browser floor: Safari 17.5 (iOS 17.5), Chrome 123, Firefox 120, for `light-dark()`. From step 3 an older browser
 draws no colours; that is accepted.
-
-### 7.1 Legacy → new (what each old name became)
-
-Colour (values from style.css's `:root` and dark blocks):
-
-| Legacy | New | Note |
-|---|---|---|
-| `--bg` | `--color-bg` | |
-| `--surface`, `--card-bg` | `--color-surface` | dark cards `#16181c` → gray-2 |
-| `--page-canvas` | `--color-canvas` | |
-| `--surface-2`, `--pill-bg`, `--seg-track`, `--bubble` | `--color-fill` | dark pill `#22252b` → `#1c1e21` |
-| `--fill-2`, `--pill-bg-hover` | `--color-fill-hover` | |
-| `--side-sel` (on graphite) | `.surface-graphite`'s `--color-fill-active` | `#2c2e33` → a 12–16% white tint |
-| `--seg-thumb` | `--color-control` | |
-| `--seg-thumb-shadow`, the switch knob's shadow | `--shadow-control` | |
-| `--rule`, `--card-border`, `--seg-track-border`, `--approval-edge` | `--color-border-subtle` | light `#e2e5ea` → `#d9dde3` |
-| `--pill-border` | `--color-border` | light `#d5dae2` → `#cfd4dc` |
-| `--pill-border-hover`, `--approval-bar` | `--color-border-hover` | dark `#4d5461` → `#5d626a` |
-| `--edge`, `--border-strong`, the off switch track | `--color-border-strong` | |
-| `--modal-edge` | `--color-border-overlay` | |
-| `--text`, `--on-bubble`, `--waiting`, `--signal`, `--mine` | `--color-text` | |
-| `--ink-2` | `--color-text` | drops a text tier on purpose (18 uses); muted where it explains |
-| `--muted`, `--dot-idle` | `--color-text-muted` | |
-| `--primary`, `--approval-go` | `--color-primary` | |
-| `--approval-go-hover` | `--color-primary-hover` | |
-| `--on-primary`, `--approval-on-go` | `--color-on-primary` | |
-| `--focus` | `--color-focus` | |
-| `--sel-bg`, `--sel-ink`, `--sel-edge` | `--color-selected`, `--color-on-selected`, `--color-selected-edge` | |
-| `--pop` | `.surface-raised`'s `--color-bg` | |
-| `--dot-edge` | `--color-mark-edge` | |
-| `--brand` (words, edges) | `--color-accent` | |
-| `--brand-fill` (step 2) | `--color-accent-solid` | dark: light blue → blue with white words |
-| `--on-brand` | `--color-on-accent` | |
-| the switch knob (`--surface`) | `--color-knob` | |
-| `--brand-bg` | `--color-accent-bg` | |
-| `--live`, `--added`, `--badge-live-ink` | `--color-success` | |
-| `--live-fill` (step 2) | `--color-success-solid` | |
-| `--live-mark` | `--color-success-mark` | dark stays `#3ddc84` |
-| `--badge-live-bg`, `--badge-live-solid` | `--color-success-bg` | |
-| `--badge-live-solid-hover` | `--color-success-bg-hover` | |
-| `--badge-live-border` | `--color-success-border` | |
-| `--danger` (words, edges) | `--color-danger` | |
-| `--danger-fill` (step 2) | `--color-danger-solid` | dark: salmon → red with white words |
-| `--on-danger` | `--color-on-danger` | |
-| `--badge-fail-bg`, `--badge-fail-border` | `--color-danger-bg`, `--color-danger-border` | |
-| `--amber` | `--color-warning-solid` | |
-| `--on-amber` | `--color-on-warning` | |
-| `--amber-mark` | `--color-warning-mark` | |
-| `--pr-merged-ink`, `--pr-merged-icon` | `--color-merged` | |
-| `--pr-merged-bg` / `-bg-hover` | `--color-merged-bg` / `-bg-hover` | |
-| `--pr-merged-border` / `-border-hover` | `--color-merged-border` / `-border-hover` | |
-| `--side`, `--side-raised` | `.surface-graphite`'s `--color-bg` | the dark `--side` (`#0b0c0d`) has no reader once the sidebar is `.surface-nav` |
-| `--side-ink`, `--side-muted` | `.surface-graphite`'s `--color-text`, `-text-muted` | |
-| `--side-edge` | `.surface-graphite`'s `--color-border` | light: transparent → an 18% white edge |
-| `--scrim` | `--color-scrim` | |
-| `--code-token-*` | generated into tokens.css, same names and values | |
-| `--avatar-*` (14) | generated into tokens.css, unchanged | the faces' palette: illustration, the same in both themes |
-| `--trees-*-override` | stay; point them at roles | read by `@pierre/trees` |
-
-The sidebar's own tokens (`.sidebar`, inside `.surface-nav`):
-
-| Legacy | New |
-|---|---|
-| `--sidebar-bg` | `--color-bg` |
-| `--sidebar-ink` | `--color-text` |
-| `--sidebar-ink-soft`, `--sidebar-icon` | `--color-text-muted` (text and icons that must be read) |
-| `--sidebar-muted` | `--color-text-muted` |
-| `--sidebar-faint` | `--color-text-muted` where it labels (times, counts); `--color-text-faint` only for decoration |
-| `--sidebar-hover` | `--color-fill-hover` |
-| `--sidebar-sel` | `--color-fill-active` |
-| `--sidebar-sel-border` | `--color-border` |
-| `--sidebar-badge-bg` | `--color-fill-active` |
-| `--sidebar-border` | `--color-border-subtle` |
-| `--sidebar-live-dot` | `--color-success-mark` |
-| `--sidebar-tooltip-bg`, `-fg` | `--color-tooltip`, `--color-on-tooltip` |
-| `--sidebar-w`, `--sidebar-rail-w`, `--sidebar-slide` | stay (layout and motion, not colour) |
-
-Delete, no readers or transparent: `--line`, `--input`, `--ring`, `--knob`, `--knob-on`, `--go-edge`, `--on-live`,
-`--sidebar`, `--sidebar-drawer`, `--sidebar-accent`, `--pressed`, `--pressed-edge`, `--bubble-edge`.
-
-Everything else:
-
-| Legacy | New |
-|---|---|
-| `--card-shadow`, `--shadow-xs`, `--btn-shadow` | `--shadow-1` |
-| `--shadow-sm`, `--btn-shadow-hover`, `--pr-merged-shadow-hover` | `--shadow-2` |
-| `--btn-primary-shadow*`, `--btn-danger-shadow*` | `--shadow-1` / `--shadow-2` plus `--shadow-highlight` |
-| `--shadow-lg`, `--approval-shadow` | `--shadow-3` |
-| `--shadow-xl`, `--pop-shadow` | `--shadow-4` (its dark half is `--pop-shadow`'s value) |
-| `--approval-waitbar-shadow` | `--shadow-up` |
-| `--radius` | `--radius-md` |
-| `--control-h`, `--control-h-row` | `--control-h-md`, `--control-h-sm` |
-| `--body`, `--reading` | `--font-sans` |
-| `--mono` | `--font-mono` |
-| `--type-page` | `--type-title-1` (18px in the chat's scope → 20) |
-| `--type-section` | `--type-title-2` |
-| `--legacy-type-label` | `--type-label` |
-| `--type-text` | `--type-body` |
-| `--type-hint` | `--type-small` |
-| `--type-eyebrow` | `--type-caption` (weight 500 → 400) |
-| `--legacy-type-code` | `--type-code` (chat 12.5px → 13px) |
-| `--type-control` | `--type-button` (line height 1 → 20px: buttons sized by padding need their padding cut by 3px) |
-| `--gutter`, `--page-x`, `--card-pad-x`, `--card-pad-y`, `--measure` | stay, in space steps (§5) |
-
-Raw sizes map by role: 11–12.5px → `caption`, `badge` or `.overline`; 13–13.5px → `small` or `label-sm`;
-14–15.5px → `label` or `body`; 16–18px → `title-2` or `reading`; 20–22px → `title-1`; a figure → `figure`.
 
 ## 8. Decided
 

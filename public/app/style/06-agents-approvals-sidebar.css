@@ -1,0 +1,1642 @@
+/* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50"). */
+.bar-agent-text {
+	display: grid;
+	min-width: 0;
+}
+.bar-agent-status {
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+	/* A phone's bar names the agent, as the ChatGPT and Claude apps do: no tile, the day under the name (Phone.dc.html). */
+	.bar-agent[data-agent] .agent-avatar {
+		display: none;
+	}
+	.bar-agent[data-agent] .bar-agent-name {
+		font-size: var(--font-size-14);
+		max-width: 40vw;
+	}
+}
+/* Over today's limit, the spend says so in the danger color. */
+.bar-agent-status[data-over] {
+	color: var(--color-danger);
+}
+/* A scheduled agent's next check, after its chat: as quiet as a notice between its messages. */
+.agent-next {
+	max-width: var(--size-720);
+	margin: 0 auto;
+	text-align: center;
+}
+body:not([data-tab="agent"]) .agent-next {
+	display: none;
+}
+
+/* Over today's limit or paused: what the composer says above the input. */
+.composer-hint {
+	margin: 0 var(--space-2);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+
+/* A line pi-term wrote into an agent's chat (a stop, a skip, a pause): quiet, centered, between the messages. */
+.item.notice {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	text-align: center;
+	padding: var(--space-1-5) 0;
+}
+
+/*
+ * An agent's page (AgentPage.tsx, AgentTabProfile.dc.html and AgentTabCustomize.dc.html), in the chat's place as
+ * Settings is: its fields on two tabs (Main's and the New agent form on one page), in sections, one column. Fields in
+ * the Connectors form's look.
+ */
+.agent-form {
+	display: grid;
+	/* One column as wide as the page's: no field or code block widens it. */
+	grid-template-columns: minmax(0, 1fr);
+}
+/* A section: its name, then its fields. */
+.agent-sec {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-4);
+	min-width: 0;
+}
+.agent-sec > .agent-section {
+	margin: 0;
+}
+/* A field's label with what goes on its line: who set the brief, and Ask Main at the far end. */
+.agent-field-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-3);
+}
+.agent-field-head small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.agent-field-action {
+	margin-left: auto;
+}
+/* Its tabs: compact segmented control on desktop, full width on a phone. */
+.agent-form > nav.segmented.agent-tabs {
+	display: inline-flex;
+	width: fit-content;
+	box-sizing: border-box;
+}
+.agent-form > nav.segmented.agent-tabs > button {
+	padding-inline: var(--space-3);
+}
+.agent-tab-dirty {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: var(--color-text);
+	flex: none;
+}
+@media (max-width: 640px) {
+	.agent-form > nav.segmented.agent-tabs {
+		display: flex;
+		width: 100%;
+	}
+	.agent-form > nav.segmented.agent-tabs > button {
+		flex: 1;
+	}
+}
+/* Delete, last, on a rule as Settings' rows are. */
+.agent-delete {
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-subtle);
+}
+.agent-delete .setting {
+	padding-inline: 0;
+}
+.agent-share {
+	padding-inline: 0;
+}
+/* Name over the tile and its field, at the form's one left edge as every other label is; the tile beside the input,
+   level with it, whatever error shows under the input. */
+.agent-head {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: var(--space-1) var(--space-3);
+}
+.agent-head > .agent-field {
+	display: contents;
+}
+.agent-head > .agent-field > .agent-field-label {
+	grid-column: 1 / -1;
+	grid-row: 1;
+}
+.agent-head > .agent-field > :not(.agent-field-label) {
+	grid-column: 2;
+}
+/* As tall as the name's field beside it. */
+.agent-form .agent-tile {
+	width: var(--control-h-md);
+	height: var(--control-h-md);
+	min-height: var(--control-h-md);
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-md);
+	font-size: var(--glyph-size-18);
+}
+.agent-field {
+	display: grid;
+	/* Its rows at their own height: in the limits' row, a field without "No limit" isn't stretched to one with it. */
+	align-content: start;
+	gap: var(--space-1);
+	min-width: 0;
+}
+.agent-field-label {
+	font: var(--type-label);
+	margin: 0;
+}
+.agent-section {
+	font: var(--type-title-3);
+	margin: 0;
+}
+.agent-field small,
+.agent-limits-note {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.agent-form input[type="text"],
+.agent-form input[type="time"],
+.agent-form textarea,
+.agent-form select {
+	font: var(--type-body);
+	color: var(--color-text);
+	border-radius: var(--radius-md);
+	padding: var(--space-1-5) var(--space-2);
+	min-width: 0;
+	min-height: var(--control-h-md);
+	width: 100%;
+	box-sizing: border-box;
+}
+.agent-form select {
+	background: var(--color-input);
+}
+/* Keep short single-line fields (Model, Timezone) well-proportioned inside the 1200px Agent column. */
+.agent-sec > .agent-field > :is(input[type="text"], select),
+.agent-runs .agent-field > :is(input[type="text"], select) {
+	max-width: var(--size-420);
+}
+.agent-form textarea {
+	max-height: none;
+}
+/* What it's for, the brief and its notes grow with what is typed (no grip in the corner), as a project's instructions
+   do; past their cap they scroll. */
+.agent-form textarea.agent-long {
+	resize: none;
+	field-sizing: content;
+	min-height: calc(3lh + var(--size-14));
+	max-height: 50vh;
+	line-height: 1.5;
+}
+.agent-form [aria-invalid="true"] {
+	border-color: var(--color-danger);
+}
+.agent-form .agent-error {
+	color: var(--color-danger);
+}
+.agent-form .agent-warning {
+	color: var(--color-text);
+}
+.agent-form-error {
+	font: var(--type-body);
+	margin: 0;
+}
+.agent-swatches {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+.agent-form .agent-swatch {
+	width: var(--size-32);
+	height: var(--size-32);
+	min-height: var(--size-32);
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-md);
+}
+.agent-form .agent-swatch[aria-checked="true"] {
+	outline: var(--focus-ring-width) solid var(--color-text);
+	outline-offset: var(--focus-ring-offset);
+}
+.agent-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+.agent-form .agent-chip {
+	min-height: var(--control-h-sm);
+	padding: var(--space-1-5) var(--space-3);
+	border-radius: var(--radius-full);
+	font: var(--type-button);
+	line-height: 1;
+}
+.agent-form .agent-chip[aria-pressed="true"] {
+	background: var(--color-selected);
+	border-color: var(--color-selected-edge);
+	color: var(--color-on-selected);
+}
+.agent-check {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font: var(--type-body);
+	min-height: var(--control-h-sm);
+	cursor: pointer;
+}
+.agent-check input {
+	flex: none;
+	width: var(--size-18);
+	height: var(--size-18);
+	margin: 0;
+	accent-color: var(--color-text);
+}
+/* When it runs: a radio a row, the interval's and time's fields beside theirs, the day chips under the daily one. */
+.agent-runs {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	gap: var(--space-2);
+}
+.agent-runs > legend {
+	padding: 0;
+	margin-bottom: var(--space-1);
+}
+.agent-runs-choice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-2);
+	min-height: var(--control-h-md);
+	font: var(--type-body);
+}
+.agent-runs-choice input[type="radio"] {
+	flex: none;
+	width: var(--size-18);
+	height: var(--size-18);
+	margin: 0;
+	accent-color: var(--color-text);
+}
+.agent-runs-choice > label {
+	cursor: pointer;
+}
+.agent-form .agent-runs-choice .agent-runs-count {
+	width: var(--size-64);
+}
+.agent-form .agent-runs-choice select {
+	width: auto;
+}
+.agent-form .agent-runs-choice .agent-runs-time {
+	width: auto;
+	min-width: 10.5em;
+}
+.agent-days {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+	padding-left: var(--space-6);
+}
+.agent-form .agent-day {
+	width: var(--control-h-md);
+	min-width: var(--control-h-md);
+	height: var(--control-h-md);
+	padding: 0;
+	justify-content: center;
+}
+.agent-runs .agent-field {
+	margin-top: var(--space-1);
+}
+.agent-runs-summary {
+	display: grid;
+	gap: var(--space-0-5);
+}
+.agent-runs-summary small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+/* Its daily limits: the dollars and the runs side by side, each with its "No limit". */
+.agent-daily {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	gap: var(--space-2);
+}
+.agent-daily > legend {
+	padding: 0;
+	margin-bottom: var(--space-1);
+}
+.agent-limit-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-3);
+	max-width: var(--size-420);
+}
+.agent-nolimit {
+	min-height: var(--size-28);
+	font: var(--type-small);
+}
+/* Profile's Today: a two-column list of its day so far. */
+.agent-summary {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: var(--space-2) var(--space-8);
+	margin: 0;
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-subtle);
+	font: var(--type-body);
+}
+.agent-summary dt {
+	color: var(--color-text-muted);
+}
+/* A phone: each label over its value, the pairs apart. */
+@media (max-width: 640px) {
+	.agent-summary {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-0-5);
+	}
+	.agent-summary dd + dt {
+		margin-top: var(--space-3);
+	}
+}
+.agent-summary dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.agent-summary-note {
+	margin: 0;
+	color: var(--color-text-muted);
+}
+/* A text button (.text-button's look, with the projects' rules) that is off: the disabled roles (tokens.css). */
+.link-button:disabled {
+	cursor: default;
+}
+/* A scout's brief, read-only: as wide as the page, whatever a code block's longest line (that scrolls in its own box). */
+.agent-markdown {
+	min-width: 0;
+}
+.agent-field .agent-markdown p {
+	margin: var(--space-1-5) 0;
+}
+.agent-markdown :is(ul, ol) {
+	margin: var(--space-1-5) 0;
+	padding-left: var(--space-5);
+}
+.agent-markdown li + li {
+	margin-top: var(--space-0-5);
+}
+.agent-text-more {
+	justify-self: start;
+}
+/* A brief or notes written on the server while they were being edited, shown over the field (sheet.ts rebaseTexts). */
+.agent-notes-theirs {
+	display: block;
+	max-height: 30vh;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	border-left: 2px solid var(--color-border-subtle);
+	padding-left: var(--space-2);
+}
+.agent-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-subtle);
+}
+.agent-actions button {
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+}
+.agent-actions button.primary {
+	background: var(--color-text);
+	border-color: var(--color-text);
+	color: var(--color-bg);
+}
+/* Narrower than a computer (the header's actions sit at the page's top there), the form's Cancel and Save stay in view
+   at the page's foot while the fields scroll, over the page's own bottom padding. */
+.agent-form > .agent-actions {
+	position: sticky;
+	bottom: -40px;
+	z-index: var(--z-raised);
+	margin-bottom: calc(-1 * var(--space-10));
+	padding: var(--space-3) 0 calc(16px + env(safe-area-inset-bottom));
+	background: var(--color-bg);
+}
+/* What scrolls under the held foot fades out at its edge rather than being sliced (a label cut in half). */
+.agent-form > .agent-actions::before {
+	content: "";
+	position: absolute;
+	inset: auto 0 100%;
+	height: var(--size-16);
+	background: linear-gradient(to top, var(--color-bg), transparent);
+	pointer-events: none;
+}
+/*
+ * The Save dock (common/SavePill.tsx): on a page with unsaved changes, a centered compact card-surface bar at the foot
+ * of the page's column with an ink dot, state-first status copy, Discard, and Save (plus a ⌘S / Ctrl+S shortcut hint).
+ * Sticky, as the form's last child: floats while the page scrolls and settles after the last section at the end, its
+ * room kept in the flow so it never covers a field; centering decouples it from bottom-right Delete agent and top-right
+ * Open chat. A phone renders it as a full-width edge-to-edge bar at the foot. The waiting-approval bar is below the
+ * page's column, so the dock is always above it.
+ */
+@keyframes save-pill-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+.save-dock {
+	position: sticky;
+	bottom: 20px;
+	z-index: var(--z-sticky);
+	display: flex;
+	justify-content: center;
+	margin-top: var(--space-2);
+	pointer-events: none;
+}
+.page-view:has(.save-dock) {
+	scroll-padding-bottom: 96px;
+}
+.save-pill {
+	pointer-events: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	max-width: 100%;
+	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-text);
+	border: 1px solid var(--color-border);
+	font: var(--type-button);
+	box-shadow: var(--shadow-3);
+	animation: save-pill-in var(--duration-base) var(--ease-emphasized);
+}
+.save-pill-dot {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: var(--color-text);
+	flex: none;
+}
+.save-pill-words {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-label);
+	color: var(--color-text);
+	margin-right: var(--space-1);
+}
+.save-pill > button {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-1-5);
+	min-height: var(--size-34);
+	padding: 0 var(--space-3);
+	border-radius: var(--radius-md);
+	font: var(--type-button);
+	cursor: pointer;
+	transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+.save-pill > .save-pill-discard {
+	background: transparent;
+	color: var(--color-text-muted);
+	border: 1px solid transparent;
+}
+@media (hover: hover) {
+	.save-pill > .save-pill-discard:hover:not(:disabled) {
+		background: var(--color-fill);
+		color: var(--color-text);
+	}
+	.save-pill > .save-pill-save:hover:not(:disabled) {
+		opacity: 0.9;
+	}
+}
+.save-pill > .save-pill-save {
+	background: var(--color-primary);
+	color: var(--color-on-primary);
+	border: 1px solid var(--color-primary);
+}
+.save-pill-kbd {
+	font: var(--type-code-sm);
+	line-height: 1;
+	letter-spacing: 0;
+}
+.save-pill > button:disabled {
+	cursor: default;
+}
+.save-pill > button:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+@media (pointer: coarse), (max-width: 640px) {
+	.save-pill-kbd {
+		display: none;
+	}
+}
+@media (max-width: 640px) {
+	.save-dock {
+		bottom: -40px;
+		margin-top: 0;
+		margin-bottom: calc(-1 * var(--space-10));
+		justify-content: stretch;
+	}
+	.page-view:has(.save-dock) {
+		scroll-padding-bottom: 120px;
+	}
+	.save-pill {
+		flex: 1;
+		max-width: none;
+		border-radius: 0;
+		border-inline: 0;
+		border-bottom: 0;
+		margin-inline: calc(-1 * var(--space-4));
+		padding: var(--space-2) var(--space-4) calc(10px + env(safe-area-inset-bottom));
+	}
+	.save-pill-words {
+		flex: 1;
+	}
+	.save-pill > button {
+		min-height: var(--touch-target);
+	}
+}
+
+@media (max-width: 719px) {
+	/* The whole screen, as Settings: room to type, and every target a thumb's size. */
+	.agent-limit-grid {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+}
+@media (pointer: coarse) {
+	.agent-form input[type="text"],
+	.agent-form textarea,
+	.agent-form select,
+	.agent-actions button {
+		min-height: var(--touch-target);
+	}
+	.agent-form .agent-chip,
+	.agent-form .agent-swatch {
+		min-height: var(--touch-target);
+		min-width: var(--touch-target);
+	}
+	.agent-check,
+	.link-button {
+		min-height: var(--touch-target);
+	}
+}
+
+/* A dedicated agent's approval (docs/threads.md §18.7, Main.dc.html): its tile and name, then what it wants to do; its
+   buttons in the row every card has (Deny, Always allow for it, Allow once). */
+.approval-tile {
+	display: inline-grid;
+	width: var(--size-20);
+	height: var(--size-20);
+	border-radius: var(--radius-xs);
+	margin-right: var(--space-1-5);
+	vertical-align: -3px;
+	font-size: var(--font-size-11);
+}
+/* Settings' "Always allowed for this agent" (Settings.dc.html): each grant with Revoke, then what everything else does. */
+.agent-grants {
+	gap: var(--space-2);
+}
+.agent-grant {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font: var(--type-body);
+}
+.agent-grant > span {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.agent-grant button {
+	min-height: var(--control-h-sm);
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-small);
+}
+/* The connectors an agent may use, under the Tools chips once Connectors is on. */
+.agent-connectors {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-4);
+}
+@media (max-width: 640px) {
+	.agent-grant button {
+		min-height: var(--touch-target);
+	}
+}
+
+/* An integration's "Used by": three choices side by side, the one in use filled. */
+.segmented {
+	display: inline-flex;
+	flex: none;
+	padding: var(--space-0-5);
+	gap: var(--space-0-5);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+}
+.segmented > button {
+	font: var(--type-button);
+	color: var(--color-text-muted);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+	padding: 0 var(--space-2);
+	min-height: calc(var(--control-h-md) - var(--size-6));
+	white-space: nowrap;
+}
+.segmented > button:is([aria-pressed="true"], [aria-current="page"]) {
+	color: var(--color-text);
+	background: var(--color-tint-active);
+}
+@media (max-width: 480px) {
+	/* On a phone the choices go under what they mean, the line at full width. */
+	.integration .setting:has(> .segmented) {
+		flex-wrap: wrap;
+	}
+	.integration .setting:has(> .segmented) > .setting-text {
+		flex-basis: 100%;
+	}
+}
+
+/* Main's link to an integration's setup, drawn as a chip that opens it in Settings. */
+a.setup-chip {
+	display: inline-flex;
+	align-items: center;
+	font: var(--type-button);
+	line-height: 1;
+	color: var(--color-text);
+	text-decoration: none;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	padding: 3px var(--space-3);
+	margin: var(--space-0-5) 0;
+}
+a.setup-chip:hover {
+	background: var(--color-tint-hover);
+}
+
+/* A built-in connector not added: its row opens its page, and Add sits at its end, a button of its own. */
+.integrations-list > li.integration-unadded {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding-right: var(--space-2);
+}
+.integrations-list > li.integration-unadded > .integration-row {
+	flex: 1;
+	min-width: 0;
+	padding-right: 0;
+}
+.integration-add {
+	min-width: var(--control-h-md);
+	min-height: var(--control-h-md);
+}
+
+/* A long chat opens on its newest rows; this brings in the earlier ones (ChatView's useTail). */
+.show-earlier {
+	display: block;
+	margin: var(--space-2) auto var(--space-1);
+	padding: var(--space-2) var(--space-4);
+	min-height: var(--control-h-md);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-full);
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	font: var(--type-label-sm);
+	line-height: 1;
+	box-shadow: var(--shadow-1);
+	cursor: pointer;
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.show-earlier:hover:not(:disabled) {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+		box-shadow: var(--shadow-2);
+	}
+}
+.show-earlier:active:not(:disabled) {
+	box-shadow: none;
+}
+@media (pointer: coarse) {
+	.show-earlier {
+		min-height: var(--touch-target);
+	}
+}
+
+/*
+ * PiTerm's treatments beyond colour (its tokens are at the top of this file). Each rule weighs only what its own
+ * selector does, so the states earlier in the sheet (recording, busy, a temporary chat's composer, a settled approval,
+ * your own reaction) are more specific and still win. Its focus ring is the --focus token: ink.
+ */
+.composer textarea:focus-visible {
+	outline: none;
+}
+
+/*
+ * The status dot: amber is your turn (an agent waits on your answer; a chat merely ready has none), green an agent
+ * working, red failed, two upright bars paused, a half-filled ring over its limit or stopped waiting. It always sits beside its state in words, and amber only on graphite (the
+ * sidebar, the approval card's header), where it keeps 3:1.
+ */
+.status-dot {
+	display: inline-block;
+	flex: none;
+	box-sizing: border-box;
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	background: var(--color-warning-solid);
+	box-shadow: inset 0 0 0 1px var(--color-mark-edge);
+}
+.status-dot[data-tone="working"] {
+	background: var(--color-success-mark);
+}
+.status-dot[data-tone="failed"] {
+	background: var(--color-danger-mark);
+}
+/* Paused: the pause mark of a player, two upright bars in the same neutral ink, so it is told from every dot by its
+   shape. */
+.status-dot[data-tone="idle"] {
+	height: var(--size-10);
+	border-radius: 0;
+	background: linear-gradient(to right, var(--dot-idle, var(--color-text-muted)) 3px, transparent 3px, transparent 5px, var(--dot-idle, var(--color-text-muted)) 5px);
+	box-shadow: none;
+}
+/* Stopped (over today's limit, or a card its agent stopped waiting on): the same ring, its left half filled, so it is
+   told from Paused by its shape, in the same neutral ink. */
+.status-dot[data-tone="stopped"] {
+	border: 1.5px solid var(--dot-idle, var(--color-text-muted));
+	background: linear-gradient(to right, var(--dot-idle, var(--color-text-muted)) 50%, transparent 50%);
+	box-shadow: none;
+}
+
+/*
+ * The sidebar: warm alabaster in light mode (#faf9f7 beside the white chat), refined dark graphite in dark mode (#111214).
+ * Top horizontal pill switcher for Views (morphing into a vertical icon stack in the 56px rail), Agents with live previews
+ * and avatar status/unread badges, Background runs, Projects with lossless rail flyouts, and a pinned Devices + Settings footer.
+ */
+.sidebar {
+	color: var(--color-text);
+	background: var(--color-bg);
+	padding: calc(10px + env(safe-area-inset-top)) var(--space-2) 0 max(10px, env(safe-area-inset-left));
+}
+@media (min-width: 960px) {
+	.sidebar {
+		border-right: 1px solid var(--color-border-subtle);
+		box-shadow: none;
+	}
+}
+
+.sidebar-head {
+	padding: 0 var(--space-0-5) var(--space-2) var(--space-1-5);
+	min-height: var(--size-44);
+	gap: var(--space-2);
+}
+.sidebar-title {
+	font: var(--type-title-3);
+	line-height: 1;
+
+	gap: var(--space-2);
+	color: var(--color-text);
+}
+.sidebar .brand-mark {
+	width: var(--size-26);
+	height: var(--size-26);
+}
+.sidebar #sidebar-close {
+	min-width: var(--size-32);
+	min-height: var(--size-32);
+	width: var(--size-32);
+	height: var(--size-32);
+	border-radius: var(--radius-sm);
+	color: var(--color-text-muted);
+}
+.sidebar #sidebar-close:hover {
+	color: var(--color-text);
+	background: var(--color-fill-hover);
+}
+
+/* Rail header brand button: shows the π mark normally, crossfades to the expand panel icon on hover/focus. */
+.sidebar-brand-expand {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: var(--size-36);
+	height: var(--size-36);
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-text);
+	cursor: pointer;
+}
+.sidebar-brand-expand:hover,
+.sidebar-brand-expand:focus-visible {
+	background: var(--color-fill-hover);
+}
+.sidebar-brand-expand .brand-mark,
+.sidebar-brand-expand .sidebar-expand-icon {
+	grid-area: 1 / 1;
+	transition: opacity var(--duration-base) var(--ease-standard), transform var(--duration-base) var(--ease-standard);
+}
+.sidebar-brand-expand .sidebar-expand-icon {
+	opacity: 0;
+	transform: scale(0.9);
+	color: var(--color-text);
+}
+.sidebar-brand-expand:hover .brand-mark,
+.sidebar-brand-expand:focus-visible .brand-mark {
+	opacity: 0;
+	transform: scale(0.9);
+}
+.sidebar-brand-expand:hover .sidebar-expand-icon,
+.sidebar-brand-expand:focus-visible .sidebar-expand-icon {
+	opacity: 1;
+	transform: scale(1);
+}
+
+.sidebar-scroll {
+	gap: var(--space-3);
+	padding-bottom: var(--space-2);
+}
+/* Rows scrolled under the header (or with more below, over the footer) fade out at that edge instead of being sliced. */
+.sidebar-scroll[data-scrolled] {
+	mask-image: linear-gradient(to bottom, transparent, #000 10px);
+}
+.sidebar-scroll[data-more-below] {
+	mask-image: linear-gradient(to top, transparent, #000 10px);
+}
+.sidebar-scroll[data-scrolled][data-more-below] {
+	mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+.sidebar :is(.sidebar-section, .agent-list, .agent-rows) {
+	gap: var(--space-0-5);
+}
+/* Subtle hairline divider shown between collapsed rail groups (hidden when expanded, where spacing separates groups). */
+.sidebar-rail-rule {
+	display: none;
+	height: 1px;
+	background: var(--color-border-subtle);
+	width: var(--size-24);
+	margin: var(--space-0-5) auto;
+	flex: none;
+}
+
+/*
+ * Views: compact horizontal pill switcher when expanded (only the active view expands its label pill, so chatting
+ * with an agent never shows two things selected at once). Morphs into a vertical icon stack in the 56px rail.
+ */
+.sidebar .sidebar-nav {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	width: 100%;
+	min-width: 0;
+	padding: var(--space-0-5) 0;
+}
+.sidebar .sidebar-nav .nav-row.view-pill {
+	position: relative;
+	flex: 0 0 auto;
+	width: auto;
+	min-width: var(--size-30);
+	min-height: var(--size-34);
+	height: var(--size-34);
+	padding: 0 var(--space-1-5);
+	gap: var(--space-1);
+	justify-content: center;
+	border: 1px solid transparent;
+	border-radius: var(--radius-md);
+	color: var(--color-text-muted);
+	font: var(--type-label-sm);
+	line-height: 1;
+	background: transparent;
+}
+/* When no view is active (chatting with an agent or viewing a project), spread the five view icons evenly. */
+.sidebar .sidebar-nav:not(:has(.view-pill[aria-current="page"])) .view-pill {
+	flex: 1 1 0;
+	padding: 0;
+}
+.sidebar .sidebar-nav .view-pill > .icon {
+	display: block;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+}
+.sidebar .sidebar-nav .view-pill .view-pill-label {
+	display: none;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sidebar .sidebar-nav .view-pill:hover {
+	background: var(--color-fill-hover);
+	color: var(--color-text);
+}
+.sidebar .sidebar-nav .view-pill[aria-current="page"] {
+	flex: 1 1 0;
+	min-width: 0;
+	padding: 0 var(--space-2);
+	background: var(--color-fill-active);
+	border-color: var(--color-border);
+	color: var(--color-text);
+	font-weight: 600;
+	overflow: hidden;
+}
+.sidebar .sidebar-nav .view-pill[aria-current="page"] .view-pill-label {
+	display: inline;
+}
+/* Badges on view pills: corner pill on compact icon buttons, inline pill on the expanded active pill. */
+.sidebar .view-pill .nav-hint:empty {
+	display: none;
+}
+.sidebar .view-pill .nav-hint {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	min-width: var(--size-16);
+	height: var(--size-16);
+	padding: 0 var(--space-1);
+	border-radius: var(--radius-full);
+	background: var(--color-fill-active);
+	color: var(--color-text);
+	font: var(--type-badge);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	pointer-events: none;
+}
+.sidebar .view-pill .nav-hint.nav-attention {
+	background: var(--color-danger-solid);
+	color: var(--color-on-danger);
+}
+.sidebar .view-pill[aria-current="page"] .nav-hint {
+	position: static;
+	flex: none;
+	min-width: var(--size-18);
+	height: var(--size-18);
+	padding: 0 var(--space-1);
+	font: var(--type-badge);
+	margin-left: 1px;
+}
+
+/* Section headings: fixed 28px height in both expanded and collapsed states so avatars never shift vertically on collapse. */
+.sidebar .agents-head {
+	height: var(--size-28);
+	min-height: var(--size-28);
+	padding: 0 var(--space-0-5);
+}
+.sidebar .sidebar-heading,
+.sidebar .nav-row.agents-toggle {
+	font: var(--type-overline);
+	letter-spacing: var(--tracking-overline);
+	text-transform: uppercase;
+	color: var(--color-text-muted);
+	min-height: var(--size-28);
+	height: var(--size-28);
+	margin: 0;
+	padding: 0 var(--space-1-5);
+}
+.sidebar .sidebar-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+.sidebar .sidebar-heading::after {
+	content: none;
+}
+.sidebar .agents-toggle {
+	gap: var(--space-1);
+	background: transparent;
+}
+.sidebar .agents-toggle > .icon:first-child {
+	display: none;
+}
+.sidebar .agents-toggle > span {
+	flex: none;
+}
+.sidebar .agents-toggle:hover {
+	color: var(--color-text);
+	background: transparent;
+}
+.sidebar :is(.agent-add, .project-add) {
+	width: var(--size-26);
+	min-width: var(--size-26);
+	height: var(--size-26);
+	min-height: var(--size-26);
+	padding: 0;
+	border-radius: var(--radius-sm);
+	color: var(--color-text-muted);
+}
+.sidebar :is(.agent-add, .project-add):hover {
+	color: var(--color-text);
+	background: var(--color-fill-hover);
+}
+.sidebar :is(.agent-add, .project-add) .icon {
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+}
+
+/* General sidebar nav-row fallback */
+.sidebar .nav-row {
+	font: var(--type-body);
+	min-height: var(--size-36);
+	padding: var(--space-1-5) var(--space-2);
+	gap: var(--space-2);
+	border-radius: var(--radius-md);
+	color: var(--color-text-muted);
+}
+.sidebar .nav-hint {
+	font: var(--type-caption);
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+/* Hover and active selection on sidebar items */
+.sidebar :is(.nav-row, .agent-item, a.side-row, .git-repo summary):hover {
+	background: var(--color-fill-hover);
+}
+.sidebar :is(.nav-row[aria-current="page"], .agent-item:has(.agent-row[aria-current="page"]), a.side-row[aria-current="page"]) {
+	background: var(--color-fill-active);
+	box-shadow: inset 0 0 0 1px var(--color-border);
+	color: var(--color-text);
+}
+.sidebar .nav-row[aria-current="page"],
+.sidebar .agent-row[aria-current="page"] .agent-name {
+	font-weight: 600;
+}
+
+/* Agents: avatar tile, 2-line name + preview, and right-aligned time/status column. */
+.sidebar .agent-item {
+	border-radius: var(--radius-md);
+}
+.sidebar .agent-row {
+	min-height: var(--size-44);
+	padding: var(--space-1-5) var(--space-2);
+	gap: var(--space-2);
+	border-radius: var(--radius-md);
+	color: var(--color-text);
+}
+.agent-avatar-wrap {
+	position: relative;
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.sidebar .agent-avatar {
+	width: var(--size-30);
+	height: var(--size-30);
+	border-radius: var(--radius-md);
+	font: var(--type-title-3);
+	line-height: 1;
+}
+.sidebar .agent-avatar:not([data-color]) {
+	background: var(--color-fill-active);
+	color: var(--color-text);
+}
+/* Avatar corner badges (working/waiting/failed dot + unread count): revealed in the 56px rail so zero status is lost. */
+.avatar-status {
+	display: none;
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	width: var(--size-10);
+	height: var(--size-10);
+	box-shadow: 0 0 0 2px var(--color-bg);
+}
+.avatar-unread {
+	display: none;
+	position: absolute;
+	top: -4px;
+	right: -5px;
+	min-width: var(--size-16);
+	height: var(--size-16);
+	padding: 0 var(--space-1);
+	border-radius: var(--radius-full);
+	background: var(--color-text);
+	color: var(--color-bg);
+	font: var(--type-badge);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	box-shadow: 0 0 0 1.5px var(--color-bg);
+}
+.sidebar .agent-text {
+	gap: 1px;
+}
+.sidebar .agent-name {
+	font: var(--type-label-sm);
+	color: var(--color-text);
+}
+.sidebar .agent-preview {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+/* The far column: fixed width so names align, tabular timestamp or status dot + unread badge. */
+.agent-meta {
+	flex: none;
+	min-width: var(--size-44);
+	display: grid;
+	justify-items: end;
+	align-content: center;
+	gap: var(--space-1);
+	color: var(--color-text-muted);
+}
+.agent-meta .agent-time {
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.agent-meta .agent-unread {
+	background: var(--color-text);
+	color: var(--color-bg);
+}
+/* An agent's ⋯ and Main's new chat lie over the far column while they show (on hover or focus). */
+.sidebar .agent-row-more,
+.sidebar .agent-new-thread {
+	position: absolute;
+	top: 50%;
+	right: 6px;
+	transform: translateY(-50%);
+	min-width: var(--size-26);
+	min-height: var(--size-26);
+	margin: 0;
+	border-radius: var(--radius-sm);
+	background: var(--color-fill-hover);
+	color: var(--color-text-muted);
+}
+.sidebar .agent-item:has(.agent-row[aria-current="page"]) :is(.agent-row-more, .agent-new-thread) {
+	background: var(--color-fill-active);
+}
+.sidebar :is(.agent-row-more, .agent-new-thread):hover {
+	color: var(--color-text);
+}
+.sidebar .agent-item[data-agent="main"] .agent-new-thread:not([hidden]) ~ .agent-row-more {
+	right: 36px;
+}
+.sidebar .agent-item:is(:hover, :focus-within) .agent-row-more {
+	visibility: visible;
+}
+@media (pointer: fine) {
+	.sidebar .agent-item:has(.agent-row[aria-current="page"]):not(:hover, :focus-within) .agent-row-more {
+		visibility: hidden;
+	}
+	.sidebar .agent-item:not(:hover, :focus-within) .agent-new-thread {
+		visibility: hidden;
+	}
+	/* Hide the far-edge timestamp/meta while the hover/focus ⋯ menu sits over it, preventing text collisions. */
+	.sidebar .agent-item:is(:hover, :focus-within) .agent-meta {
+		visibility: hidden;
+	}
+}
+@media (pointer: coarse) {
+	.sidebar .agent-new-thread {
+		position: static;
+		transform: none;
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		background: transparent;
+	}
+	.sidebar .agent-row-more {
+		position: static;
+		transform: none;
+		display: none;
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		background: transparent;
+	}
+	.sidebar .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
+		display: inline-grid;
+		visibility: visible;
+	}
+}
+
+/* Projects & Background runs */
+.sidebar :is(a.side-row, .git-repo summary) {
+	min-height: var(--size-34);
+	padding: var(--space-1) var(--space-2);
+	gap: var(--space-2);
+	border-radius: var(--radius-sm);
+	color: var(--color-text-muted);
+}
+.sidebar .git-icon {
+	position: relative;
+	color: var(--color-text-muted);
+	margin-right: 0;
+}
+.sidebar .git-icon .icon {
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+}
+.project-rail-dot {
+	display: none;
+	position: absolute;
+	right: -3px;
+	bottom: -2px;
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: var(--color-text-muted);
+	box-shadow: 0 0 0 1.5px var(--color-bg);
+}
+.project-rail-dot[data-tone="live"] {
+	background: var(--color-success-mark);
+}
+.project-rail-dot[data-tone="dirty"] {
+	background: var(--color-warning-solid);
+}
+.sidebar a.side-row.session-link {
+	padding-left: var(--space-8);
+	min-height: var(--size-30);
+}
+.sidebar a.side-row.session-link .git-name {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+.sidebar a.side-row.session-link[aria-current="page"] .git-name,
+.sidebar a.side-row.session-link:hover .git-name {
+	color: var(--color-text);
+}
+.sidebar :is(.git, .runs) {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.sidebar .git-name {
+	font: var(--type-label-sm);
+	color: var(--color-text);
+}
+.sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+.sidebar .project-open {
+	color: var(--color-success);
+}
+.sidebar .git-leader {
+	background: transparent;
+}
+
+/* Footer: Devices status pill on the left, Settings button on the right (stacked vertically in the 56px rail). */
+.sidebar-foot {
+	margin: var(--space-1-5) calc(-1 * var(--space-2)) 0;
+	padding: var(--space-2) var(--space-2) calc(10px + env(safe-area-inset-bottom));
+	border-top: 1px solid var(--color-border-subtle);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-1-5);
+}
+.devices-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-width: 0;
+	min-height: var(--size-32);
+	padding: var(--space-1) var(--space-2);
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+	cursor: pointer;
+	text-align: left;
+}
+.devices-pill:hover {
+	background: var(--color-fill-hover);
+	color: var(--color-text);
+}
+.devices-pill-icon {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+}
+.devices-pill-icon .icon {
+	display: none;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	color: var(--color-text-muted);
+}
+.devices-dots {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+.device-dot {
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	background: var(--color-text-faint);
+	flex: none;
+}
+.device-dot[data-state="online"] {
+	background: var(--color-success-mark);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success-mark) 22%, transparent);
+}
+.device-dot[data-state="offline"] {
+	background: var(--color-text-faint);
+}
+.devices-pill-text {
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--space-1);
+	min-width: 0;
+}
+.devices-pill-name {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.devices-pill-state {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.sidebar .sidebar-foot .sidebar-settings-btn {
+	flex: none;
+	width: auto;
+	min-height: var(--size-32);
+	padding: var(--space-1) var(--space-2);
+	gap: var(--space-1-5);
+	border-radius: var(--radius-sm);
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+}
+.sidebar .sidebar-foot .sidebar-settings-btn:hover {
+	color: var(--color-text);
+	background: var(--color-fill-hover);
+}
+.sidebar .sidebar-foot .sidebar-settings-btn .icon {
+	display: block;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+}
+.sidebar .sidebar-foot .sidebar-settings-btn > span {
+	flex: none;
+}
+
+/* =========================================================================
+   PARTIALLY COLLAPSED ICON RAIL (56px on desktop >= 960px)
+   ========================================================================= */
+@media (min-width: 960px) {
+	body:not([data-sidebar="open"]) .sidebar {
+		padding-inline: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-head {
+		padding: 0 0 var(--space-2);
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar #sidebar-close {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-scroll {
+		align-items: center;
+		gap: var(--space-2);
+		padding-inline: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-rail-rule {
+		display: block;
+	}
+
+	/* Views pill bar morphs cleanly into a centered vertical icon stack */
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav {
+		flex-direction: column;
+		align-items: center;
+		gap: 3px;
+		padding: 0;
+		width: 100%;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill {
+		flex: none;
+		width: var(--size-36);
+		min-width: var(--size-36);
+		height: var(--size-32);
+		min-height: var(--size-32);
+		padding: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill[aria-current="page"] .view-pill-label {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill[aria-current="page"] .nav-hint {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		min-width: var(--size-16);
+		height: var(--size-16);
+		padding: 0 var(--space-1);
+		font: var(--type-badge);
+		margin: 0;
+	}
+
+	/* Section headers keep their exact 28px height and center the + button (zero jump, + stays accessible) */
+	body:not([data-sidebar="open"]) .sidebar .sidebar-section {
+		width: 100%;
+		justify-items: center;
+		gap: 3px;
+	}
+	body:not([data-sidebar="open"]) .sidebar .agents-head {
+		width: 100%;
+		justify-content: center;
+		padding: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar .agents-toggle {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-heading {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(.agent-add, .project-add) {
+		width: var(--size-32);
+		min-width: var(--size-32);
+		height: var(--size-26);
+		min-height: var(--size-26);
+	}
+	body:not([data-sidebar="open"]) .sidebar .agent-list,
+	body:not([data-sidebar="open"]) .sidebar .agent-rows {
+		width: 100%;
+		justify-items: center;
+		gap: var(--space-1);
+	}
+
+	/* Agents in rail: centered 38x38 avatar targets with live status + unread corner badges */
+	body:not([data-sidebar="open"]) .sidebar .agent-item {
+		width: var(--size-38);
+		height: var(--size-38);
+		justify-content: center;
+		border-radius: var(--radius-md);
+	}
+	body:not([data-sidebar="open"]) .sidebar .agent-row {
+		width: var(--size-38);
+		height: var(--size-38);
+		min-height: var(--size-38);
+		padding: 0;
+		justify-content: center;
+		gap: 0;
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(.agent-text, .agent-meta, .agent-row-more, .agent-new-thread, .agent-threads) {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .avatar-status {
+		display: inline-block;
+	}
+	body:not([data-sidebar="open"]) .sidebar .avatar-unread {
+		display: block;
+	}
+
+	/* Projects & Background runs in rail: each project gets its own centered icon button with status dot */
+	body:not([data-sidebar="open"]) .sidebar .project-item,
+	body:not([data-sidebar="open"]) .sidebar .git-repo {
+		width: 100%;
+		display: flex;
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(a.side-row.project-link, .git-repo summary) {
+		width: var(--size-36);
+		height: var(--size-34);
+		min-height: var(--size-34);
+		padding: 0;
+		justify-content: center;
+		gap: 0;
+		border-radius: var(--radius-md);
+	}
+	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task, .sidebar-empty) {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .project-rail-dot {
+		display: block;
+	}
+	body:not([data-sidebar="open"]) .sidebar .run-pulse {
+		margin-right: 0;
+	}
+
+	/* Footer in rail: Devices icon (with one dot per device) stacked cleanly over Settings icon */
+	body:not([data-sidebar="open"]) .sidebar .sidebar-foot {
+		margin: var(--space-1) 0 0;
+		padding: var(--space-2) 0 var(--space-2);
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-1);
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-pill {
+		width: var(--size-36);
+		height: var(--size-32);
+		padding: 0;
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-pill-icon .icon {
+		display: block;
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-pill-text {
+		display: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .devices-dots {
+		position: absolute;
+		right: -5px;
+		bottom: -3px;
+		gap: var(--space-0-5);
+	}
+	body:not([data-sidebar="open"]) .sidebar .device-dot {
+		width: var(--size-6);
+		height: var(--size-6);
+		box-shadow: 0 0 0 1.5px var(--color-bg);
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-foot .sidebar-settings-btn {
+		width: var(--size-36);
+		height: var(--size-32);
+		padding: 0;
+		justify-content: center;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-settings-label {
+		display: none;
+	}
+}
+
+/* Floating rail tooltip (rendered outside .sidebar-scroll so it is never clipped by overflow) */
+.rail-tooltip {
+	position: fixed;
+	left: calc(var(--sidebar-rail-w) + 8px);
+	transform: translateY(-50%);
+	z-index: var(--z-popover);
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--space-1-5);
+	padding: var(--space-1) var(--space-2);
+	border-radius: var(--radius-sm);
+	background: var(--color-tooltip);
+	color: var(--color-on-tooltip);
+	font: var(--type-label-xs);
+	white-space: nowrap;
+	box-shadow: var(--shadow-3);
+	pointer-events: none;
+}
+.rail-tooltip-sub {
+	font-weight: 400;
+	font-size: var(--font-size-11);
+}
+
+/* Rail & footer flyout menus (Devices, Projects sessions/PRs, Background runs) */
+.sidebar-flyout {
+	min-width: var(--size-240);
+	max-width: var(--size-280);
+}
+/* Devices: room for a Mac's whole hostname beside its state. */
+.sidebar-flyout:has(.sidebar-flyout-device) {
+	max-width: min(var(--size-360), calc(100vw - var(--size-24)));
+}
+.sidebar-flyout-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-1-5) var(--space-2) var(--space-1);
+	font: var(--type-label-sm);
+	color: var(--color-text);
+}
+.sidebar-flyout-subhead {
+	padding: var(--space-1) var(--space-2) var(--space-0-5);
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+}
+.sidebar-flyout-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-2);
+	flex: 1;
+	min-width: 0;
+}
+.sidebar-flyout-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

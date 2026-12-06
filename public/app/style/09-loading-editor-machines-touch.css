@@ -1,0 +1,678 @@
+/* ---------- Loading (ChatView.tsx Skeleton, ChatSyncing; the cold-start splash is index.html's own) ---------- */
+
+/* A chat opened for the first time, until its snapshot comes: rows shaped like the transcript's, in grey and still, as
+   a project's page waits (.project-skeleton: no shimmer to sit through). In after a moment, so a quick answer draws no
+   flash of it. */
+.chat-skeleton {
+	max-width: var(--size-720);
+	margin: 0 auto;
+	padding-top: var(--space-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-5);
+	opacity: 0;
+	animation: skeleton-in var(--duration-moderate) var(--ease-decelerate) var(--duration-base) forwards;
+}
+.skeleton-reply {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.skeleton-block {
+	border-radius: var(--radius-sm);
+	background: var(--color-fill);
+}
+.skeleton-mine {
+	align-self: flex-end;
+	max-width: min(85%, var(--size-560));
+	height: var(--size-44);
+	border-radius: var(--radius-lg);
+}
+.skeleton-line {
+	height: var(--size-12);
+}
+@keyframes skeleton-in {
+	to {
+		opacity: 1;
+	}
+}
+
+/* A chat drawn as it was last seen here, its fresh copy on its way: a thin bar moving along the header's foot. In ink,
+   as the cold-start splash's bar: green is for an agent at work (the status dot, "Working"), not the page loading. */
+.chat-syncing {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: var(--size-2);
+	overflow: hidden;
+	pointer-events: none;
+	opacity: 0;
+	animation: skeleton-in var(--duration-moderate) var(--ease-decelerate) var(--duration-moderate) forwards;
+}
+.chat-syncing::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	width: 35%;
+	background: var(--color-text);
+	animation: chat-syncing var(--duration-blink) var(--ease-loop) infinite;
+}
+@keyframes chat-syncing {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(300%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	/* Reduced motion turns every animation off (tokens.css), the fade-in too: shown at once instead. */
+	.chat-skeleton,
+	.chat-syncing {
+		opacity: 1;
+	}
+	/* Still there, so the wait still shows: a steady bar, dimmed, instead of one moving. */
+	.chat-syncing::after {
+		width: 100%;
+		opacity: 0.5;
+	}
+}
+
+/* The skeleton offline: what it waits for, a moment after it shows (a quick reconnect says nothing). */
+.skeleton-offline {
+	margin: var(--space-1) 0 0;
+	text-align: center;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	opacity: 0;
+	animation: skeleton-in var(--duration-moderate) var(--ease-decelerate) var(--delay-notice) forwards;
+}
+/* A chat the server couldn't send: the app's error line (.guard), where its rows would be (or under those kept), in
+   the transcript's column. */
+.guard.chat-failed {
+	width: 100%;
+	max-width: var(--size-720);
+	margin: var(--space-4) auto 0;
+}
+@media (prefers-reduced-motion: reduce) {
+	.skeleton-offline {
+		opacity: 1;
+	}
+}
+
+/*
+ * A Markdown field (common/MarkdownEditor.tsx: an agent's brief and notes, a project's instructions and notes): one
+ * framed control, its bar (Write and Preview, then the formatting buttons) over the borderless textarea or the preview,
+ * and a quiet line of the syntax under it. The frame takes the field's edge, hover and focus.
+ */
+.md-editor {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	width: 100%;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+.agent-form .md-editor {
+	background: var(--color-fill);
+}
+@media (hover: hover) {
+	.md-editor:hover:not([data-disabled]) {
+		border-color: var(--color-text);
+	}
+}
+.md-editor:focus-within {
+	border-color: var(--color-focus);
+	background: var(--color-surface);
+}
+.md-editor:has(> .md-editor-panel > [aria-invalid="true"]) {
+	border-color: var(--color-danger);
+}
+.md-editor:has(.project-notes-field) {
+	max-width: var(--measure-prose);
+}
+.md-editor-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	min-width: 0;
+	padding: var(--space-1);
+	border-bottom: 1px solid var(--color-border-subtle);
+}
+.md-editor-tabs {
+	display: inline-flex;
+	flex: none;
+	gap: var(--space-0-5);
+	padding: var(--space-0-5);
+	border-radius: calc(var(--radius-md) - 1px);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+}
+.md-editor-tab {
+	min-height: var(--size-26);
+	padding: 0 var(--space-2);
+	border: 0;
+	border-radius: calc(var(--radius-md) - 3px);
+	background: transparent;
+	font: var(--type-label-xs);
+	line-height: 1;
+	color: var(--color-text-muted);
+	cursor: pointer;
+}
+.md-editor-tab:hover {
+	color: var(--color-text);
+}
+.md-editor-tab[aria-selected="true"] {
+	background: var(--color-control);
+	box-shadow: var(--shadow-control);
+	color: var(--color-text);
+}
+.md-editor-tools {
+	display: flex;
+	align-items: center;
+	gap: 1px;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.md-editor-tool {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: var(--size-28);
+	height: var(--size-28);
+	padding: 0;
+	border: 0;
+	border-radius: calc(var(--radius-md) - 2px);
+	background: transparent;
+	color: var(--color-text-muted);
+	cursor: pointer;
+}
+/* Inside the bar's scroll box, whose edge would clip an outline drawn outside the button. */
+.md-editor-tool:focus-visible {
+	outline-offset: -2px;
+}
+.md-editor-tool:hover {
+	background: var(--color-fill-hover);
+	color: var(--color-text);
+}
+.md-editor-panel {
+	display: grid;
+	min-width: 0;
+}
+.md-editor > .md-editor-panel > textarea.md-editor-input {
+	display: block;
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border: 0;
+	border-radius: 0 0 var(--radius-md) var(--radius-md);
+	background: transparent;
+	font: var(--type-body);
+	line-height: 1.55;
+	color: var(--color-text);
+	tab-size: 4;
+	outline: none;
+	box-shadow: none;
+}
+.md-editor > .md-editor-panel > textarea.md-editor-input[hidden] {
+	display: none;
+}
+.md-editor-preview {
+	min-height: calc(5lh + var(--size-20));
+	max-height: 50vh;
+	overflow: auto;
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-body);
+	font-family: var(--font-sans);
+	line-height: 1.55;
+}
+.md-editor-preview > :first-child {
+	margin-top: 0;
+}
+.md-editor-preview > :last-child {
+	margin-bottom: 0;
+}
+.md-editor-preview :is(h1, h2, h3, h4) {
+	font: var(--type-label);
+	font-weight: 600;
+	margin: var(--space-3) 0 var(--space-1);
+}
+.md-editor-empty {
+	margin: 0;
+	color: var(--color-text-muted);
+}
+.md-editor-foot {
+	margin: 0;
+	padding: 0 var(--space-3) var(--space-1-5);
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+.md-editor-foot code {
+	font: var(--type-code-sm);
+	padding: 1px var(--space-1);
+	border-radius: var(--radius-xs);
+	background: var(--color-fill);
+}
+/* On a touch screen the buttons are a finger's size; those that don't fit the bar scroll sideways. */
+@media (pointer: coarse) {
+	.md-editor-tool {
+		width: var(--size-36);
+		height: var(--size-36);
+	}
+	.md-editor-tab {
+		min-height: var(--size-32);
+	}
+}
+
+/* A narrow screen too short for a foot of its own (a phone on its side, a small window): New session is back in the
+   page's flow, after its cards, where it scrolls with them and can't cover its own controls. */
+@media (max-width: 719px) and (max-height: 520px) {
+	.session-dock {
+		position: static;
+		background: none;
+	}
+	.project-page:has(> .session-dock) {
+		scroll-padding-bottom: 0;
+	}
+}
+
+/* Machines (docs/multi-device.md, PR4): a machine's name with its Primary / Restricted tags, in the sidebar's Machines
+   list and the machine sheet; the chat's machine chip above the composer (several machines only). */
+.machine-name-line {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-width: 0;
+}
+.machine-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+.machine-tag {
+	flex: none;
+	padding: 0 var(--space-1);
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xs);
+}
+.machine-tag-restricted {
+	color: var(--color-warning-mark);
+	border-color: color-mix(in srgb, var(--color-warning-mark) 40%, transparent);
+}
+.machine-tag-current {
+	color: var(--color-text);
+	border-color: var(--color-border);
+}
+.machine-chip .device-dot {
+	flex: none;
+}
+.machine-chip-name {
+	max-width: 14em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.machine-chip-note {
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.machine-sheet p {
+	margin: 0 0 var(--space-2);
+}
+.machine-sheet-note {
+	font: var(--type-small);
+}
+.machine-options {
+	display: grid;
+	gap: var(--space-1-5);
+	margin: var(--space-3) 0 var(--space-1);
+}
+.machine-option {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+}
+.machine-option[data-current] {
+	border-color: var(--color-border);
+	background: var(--color-fill);
+}
+.machine-option[data-unavailable] .machine-name {
+	color: var(--color-text-muted);
+}
+.machine-option > label {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: 1;
+	min-width: 0;
+	cursor: pointer;
+}
+.machine-sheet .machine-option input[type="radio"] {
+	flex: none;
+	width: var(--size-16);
+	height: var(--size-16);
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--color-primary);
+}
+.machine-option-main {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+.machine-option-meta {
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+}
+.machine-sheet .machine-make-primary {
+	flex: none;
+	min-height: 0;
+	padding: var(--space-0-5) var(--space-1-5);
+}
+/* Settings → Machines and Add machine (PR5): a code in the mono face, spaced so it reads as typed; what the machine
+   said of itself in a two-column list; the warning in amber; the presets as the machine sheet's choices, with none
+   picked until the user picks one. A sheet inside Settings keeps its form's card padding, as a device's sheet does. */
+.machine-row .machine-name {
+	font: var(--type-body);
+}
+.pair-code {
+	font-family: var(--font-mono);
+	letter-spacing: var(--tracking-code);
+	text-transform: uppercase;
+}
+.settings .add-machine form.connector-form,
+.settings .add-machine .pair-done {
+	padding: var(--space-3) var(--card-pad-x);
+}
+.add-machine .sheet-note code {
+	font: var(--type-code-sm);
+	overflow-wrap: anywhere;
+}
+.pair-facts {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: var(--space-1-5) var(--space-3);
+	margin: 0;
+	font: var(--type-body);
+}
+.pair-facts dt {
+	color: var(--color-text-muted);
+}
+.pair-facts dd {
+	display: grid;
+	gap: var(--space-0-5);
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.pair-facts small[data-same] {
+	color: var(--color-text);
+}
+.pair-warning {
+	margin: 0;
+	padding: var(--space-2) var(--space-2);
+	font: var(--type-small);
+	color: var(--color-text);
+	border: 1px solid color-mix(in srgb, var(--color-warning-mark) 45%, transparent);
+	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--color-warning-mark) 10%, transparent);
+}
+.add-machine .pair-presets {
+	margin: 0;
+	padding-top: var(--space-3);
+}
+.pair-presets-label {
+	font: var(--type-label);
+}
+.pair-presets .machine-option[data-picked] {
+	border-color: var(--color-border);
+	background: var(--color-fill);
+}
+/* Drawn here, as the form's inputs are: the browser's own radio is near invisible on the dark card. */
+.add-machine .machine-option input[type="radio"] {
+	appearance: none;
+	flex: none;
+	width: var(--size-18);
+	height: var(--size-18);
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 1.5px solid var(--color-text-muted);
+	border-radius: 50%;
+	background: transparent;
+}
+.add-machine .machine-option input[type="radio"]:checked {
+	border-color: var(--color-text);
+	background: radial-gradient(circle, var(--color-text) 0 4px, transparent 4.5px);
+}
+.pair-preset-about {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.pair-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+.pair-done {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-3);
+}
+.pair-done p {
+	margin: 0;
+	font: var(--type-body);
+}
+.pair-done button {
+	justify-self: start;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+}
+@media (max-width: 719px) {
+	.add-machine > .modal-body {
+		margin-inline: var(--space-2);
+	}
+}
+/* A coding session's repo on the user's other machines (with several): one row each, its machine, branch and changes. */
+.repo-elsewhere {
+	margin-top: var(--space-4);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-subtle);
+}
+.repo-elsewhere > h3 {
+	margin: 0 0 var(--space-1-5);
+	font: var(--type-title-3);
+}
+.repo-elsewhere ul {
+	display: grid;
+	gap: var(--space-1);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.repo-elsewhere li {
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-2);
+}
+/* Machine folder grants (Settings → Machines) and per-project local folder (Project page). */
+.machine-folders-editor,
+.project-local-rows {
+	display: grid;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+.machine-folder-pills {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+}
+.machine-folder-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: 3px var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	font: var(--type-small);
+}
+.machine-folder-mode {
+	color: var(--color-text-muted);
+}
+.machine-folder-remove {
+	border: 0;
+	background: none;
+	color: var(--color-text-muted);
+	cursor: pointer;
+	padding: 0 var(--space-0-5);
+	line-height: 1;
+}
+.machine-folder-remove:hover {
+	color: var(--color-text);
+}
+.machine-folder-form,
+.project-local-controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+	align-items: center;
+}
+.machine-folder-form input,
+.project-local-controls input {
+	flex: 1 1 var(--size-200);
+	min-width: 0;
+	padding: var(--space-1) var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-small);
+}
+.machine-folder-form select {
+	padding: var(--space-1) var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-small);
+}
+.machine-folder-error {
+	color: var(--color-danger);
+	font: var(--type-small);
+}
+.project-local-row {
+	display: grid;
+	gap: var(--space-1);
+}
+.project-local-machine {
+	font: var(--type-label-sm);
+}
+.project-local-state {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+
+/*
+ * Forced colours (Windows High Contrast): the system draws text, grounds and edges in its own colours and drops
+ * backgrounds, gradients and shadows. What is current or picked would vanish with them, so it takes a system outline
+ * (in :where(), so a focus ring still wins over it); selects and checks go back to the system's own, which keep their
+ * arrow and tick; a status mark is a ring in the text's colour beside its words.
+ */
+@media (forced-colors: active) {
+	:where([aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-pressed="true"], .is-active) {
+		outline: var(--focus-ring-width) solid CanvasText;
+		outline-offset: calc(-1 * var(--focus-ring-width));
+	}
+	:focus-visible {
+		outline: var(--focus-ring-width) solid Highlight;
+		outline-offset: var(--focus-ring-offset);
+	}
+	select,
+	input[type="checkbox"],
+	input[type="radio"],
+	:is(.page-view, .sheet, .token) select:not([multiple]),
+	:is(.page-view, .sheet, .token) :is(input[type="checkbox"]:not(.switch), input[type="radio"]) {
+		appearance: auto;
+		background-image: none;
+	}
+	:is(.dot, .status-dot, .check-icon, .device-dot, .save-pill-dot, .deploy-live-dot, .live-dot, .files-machine-dot, .agent-scheduled-dot) {
+		outline: 1px solid CanvasText;
+	}
+}
+
+/*
+ * Disabled buttons, the one look in every context: the roles (tokens.css's disabled block) do most of it, but these
+ * draw in a meaning's ink or a section's own fill and shadow (a page's actions, the approval card, Settings, the agent
+ * form), so the rule is last and specific enough to win there too. A ghost keeps its own ground.
+ */
+button:is(.primary, .danger, .ghost):not(.menu-row):is(:disabled, [aria-disabled="true"]):not([data-static]) {
+	border-color: var(--color-disabled-border);
+	color: var(--color-disabled-text);
+	box-shadow: none;
+}
+button:is(.primary, .danger):not(.menu-row):is(:disabled, [aria-disabled="true"]):not([data-static]) {
+	background: var(--color-disabled-fill);
+}
+/* A switch, disabled: the knob in the disabled text, so it still says where it is, on the disabled track. */
+.switch:disabled::before {
+	background: var(--color-disabled-text);
+}
+.switch:disabled:not(:checked) {
+	background: var(--color-disabled-border);
+}
+
+/*
+ * A finger's target on a touch screen (WCAG 2.5.5, tokens.css --touch-target) for the controls a computer draws at
+ * 40px or narrower: an icon button, a menu's rows, a one-word segment, a checkbox's or radio's label, and the rest
+ * listed below. Last in the file, so a rule that sizes one for a computer doesn't win over it on touch.
+ */
+@media (pointer: coarse) {
+	.icon-button {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+	.message-menu button {
+		min-height: var(--touch-target);
+	}
+	.segmented > button {
+		min-width: var(--touch-target);
+	}
+	label:has(> input:is([type="checkbox"], [type="radio"]):not(.switch)),
+	.agent-runs-choice > label {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--touch-target);
+	}
+	/* The rest a computer draws under 44px: the sidebar's close, its views, Devices and Settings at its foot, a
+	   project's fold, the save pill, the Markdown editor's tabs and tools, a reply's share buttons, the artifacts'
+	   filter. */
+	.sidebar #sidebar-close,
+	.sidebar .sidebar-nav .view-pill,
+	.sidebar .devices-pill,
+	.sidebar .sidebar-foot .sidebar-settings-btn,
+	.project-row-fold,
+	.save-pill > button,
+	.md-editor-tab,
+	.md-editor-tool,
+	.body :is(.share-button, .share-seg),
+	.artifact-filter > button {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+}

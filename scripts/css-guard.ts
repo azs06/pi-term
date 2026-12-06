@@ -1,6 +1,6 @@
 /**
  * The design system's guard (docs/design-system.md §7): CSS draws only with the tokens of public/app/tokens.css.
- * checkCss() returns every declaration that bypasses them, with why. runGuard() runs it over public/app/style.css
+ * checkCss() returns every declaration that bypasses them, with why. runGuard() runs it over style.css's parts
  * and the CSS the app injects from TypeScript (injectedCss()); scripts/design-audit.ts --check prints its result,
  * test/node/design-tokens.test.ts runs it in CI, and test/node/css-guard.test.ts shows what it catches and allows.
  *
@@ -487,6 +487,26 @@ export function injectedCss(src: string): { text: string; line: number }[] {
 }
 
 /**
+ * The app's stylesheet as the build bundles it: style.css with each `@import "./…"` of its own parts (style/*.css)
+ * inlined in order, tokens.css left out (it is generated and read on its own). `parts` names each part with its
+ * text, for problems reported by file and line; `text` is them joined, for what reads the stylesheet whole.
+ */
+export function stylesheet(publicDir = join(dirname(fileURLToPath(import.meta.url)), "../public")): { parts: { file: string; text: string }[]; text: string } {
+	const parts: { file: string; text: string }[] = [];
+	const read = (rel: string) => {
+		const src = readFileSync(join(publicDir, "app", rel), "utf8");
+		let own = src;
+		for (const m of src.matchAll(/^@import\s+"\.\/([^"]+)";\s*$/gm)) {
+			own = own.replace(m[0], "");
+			if (m[1] !== "tokens.css") read(m[1]!);
+		}
+		if (own.replace(/\/\*[\s\S]*?\*\//g, "").trim()) parts.push({ file: rel, text: own });
+	};
+	read("style.css");
+	return { parts, text: parts.map((p) => p.text).join("\n") };
+}
+
+/**
  * The guard over the app: public/app/style.css and the CSS any script under public/ injects (the diff viewer, the
  * file trees, any *_CSS or unsafeCSS) draw only with tokens. Variables count as defined when tokens.css, style.css,
  * index.html's boot <style> or a script declares them. Returns one line per problem, `file:line why: declaration`.
@@ -501,7 +521,7 @@ export async function runGuard(publicDir = join(dirname(fileURLToPath(import.met
 			else if (/\.(tsx?|js)$/.test(name)) files.push(p);
 		}
 	})(publicDir);
-	const css = readFileSync(join(publicDir, "app/style.css"), "utf8");
+	const { parts, text: css } = stylesheet(publicDir);
 	const tokensCss = readFileSync(join(publicDir, "app/tokens.css"), "utf8");
 	const index = readFileSync(join(publicDir, "index.html"), "utf8");
 	const boot = [...index.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]!);
@@ -520,7 +540,7 @@ export async function runGuard(publicDir = join(dirname(fileURLToPath(import.met
 		{ selector: ".switch:checked", declaration: "--color-on-primary: var(--color-on-accent)" },
 	];
 	const tokens = new Set(declarations(tokensCss).map((d) => d.prop).filter((p) => p.startsWith("--")));
-	const problems = checkCss(css, { defined, allow, tokens }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
+	const problems = parts.flatMap((part) => checkCss(part.text, { defined, allow, tokens }).map((p) => `${part.file}:${p.line} ${p.why}: ${p.text}`));
 	for (const [name, src] of scripts)
 		for (const block of injectedCss(src))
 			for (const p of checkCss(block.text, { defined, tokens })) problems.push(`${name}:${block.line + p.line - 1} ${p.why}: ${p.text}`);
