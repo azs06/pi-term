@@ -7,9 +7,13 @@
  * stays where it is, since a section's banner sits there too: the run lists them, for a person to move or delete.
  * Run once by hand, then checked by screenshots (scripts/visual.ts and visual-routes.ts):
  *
- *   node scripts/css-merge.ts <file.css>    rewrites the file; prints what it moved and what it left
+ *   node scripts/css-merge.ts <file.css>...    rewrites the files, as one stylesheet in the order given (the parts:
+ *                                              public/app/style/*.css), each keeping its own rules; prints what it
+ *                                              moved and what it left
  *
- * Not for nested CSS: a rule inside another rule (not an at-rule) stops it.
+ * Not for nested CSS: a rule inside another rule (not an at-rule) stops it. @keyframes are left alone (a later block of
+ * the same name replaces the earlier whole). It trusts every value to be one the browser reads: a later declaration
+ * the browser drops (a typo) still counts as overriding the earlier.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -58,7 +62,7 @@ function leafRules(css: string): Rule[] {
 		} else if (depth === 0 && c === "}") {
 			const r = stack.pop()!;
 			const body = m.slice(r.open + 1, i);
-			if (!r.prelude.startsWith("@")) {
+			if (!r.prelude.startsWith("@") && !stack.some((s) => /^@(?:-webkit-)?keyframes\b/.test(s.prelude))) {
 				if (body.includes("{")) throw new Error(`css-merge: nested rules are not supported (${r.prelude})`);
 				const lead = /^\s*/.exec(m.slice(r.start, r.open))![0].length;
 				out.push({ prelude: r.prelude, context: stack.map((s) => s.prelude).join(" ⟩ "), open: r.open, close: i, start: r.start, selStart: r.start + lead });
@@ -125,7 +129,10 @@ function decls(body: string): Decl[] {
 		if (c === "(") depth++;
 		else if (c === ")") depth--;
 		else if (i === m.length || (depth === 0 && c === ";")) {
-			const text = body.slice(start, i + (c === ";" ? 1 : 0));
+			// A comment after the ; on the same line is this declaration's, not the next one's.
+			const after = c === ";" ? (/^[ \t]*\/\*[^\n]*?\*\//.exec(body.slice(i + 1))?.[0].length ?? 0) : 0;
+			const text = body.slice(start, i + (c === ";" ? 1 : 0) + after);
+			i += after;
 			const p = /^\s*(?:\/\*[\s\S]*?\*\/\s*)*(-?-?[a-zA-Z][\w-]*)\s*:/.exec(text);
 			if (p) out.push({ text, prop: p[1]!.toLowerCase() });
 			else if (text.trim()) out.push({ text, prop: "" });
@@ -133,6 +140,14 @@ function decls(body: string): Decl[] {
 		}
 	}
 	return out;
+}
+
+/** A declaration's text, trimmed, ending with its ; (a rule's last may have none). */
+function ended(d: Decl): string {
+	const t = d.text.trim();
+	if (!d.prop) return t;
+	const code = mask(t).trimEnd();
+	return code.endsWith(";") ? t : `${t.slice(0, code.length)};${t.slice(code.length)}`;
 }
 
 /** Whether a declaration is !important (its comments aside). */
@@ -193,7 +208,7 @@ function dropDead(css: string): string {
 					note(css, a);
 					css = cut(css, a.selStart, a.close);
 				}
-				else css = css.slice(0, a.open + 1) + keep.map((d) => `\n${indent}${d.text.trim()}`).join("") + `\n${indent.slice(1)}` + css.slice(a.close);
+				else css = css.slice(0, a.open + 1) + keep.map((d) => `\n${indent}${ended(d)}`).join("") + `\n${indent.slice(1)}` + css.slice(a.close);
 				changed = true;
 			}
 			if (changed) break;
@@ -266,15 +281,15 @@ export function merge(css: string): { css: string; moved: number; left: number }
 			const kept = aDecls.filter((d) => !movable.some((e) => beats(e, d)));
 			const aBody = css.slice(a.open + 1, a.close);
 			const indent = /\n(\t+)\S/.exec(aBody)?.[1] ?? "\t";
-			const tidy = (t: string) => `\n${indent}${t.trim()}`;
+			const tidy = (d: Decl) => `\n${indent}${ended(d)}`;
 			// B's trailing comments travel with what moved, unless B stays; one above B stays put (listed).
-			const trailing = stay.length ? [] : bDecls.filter((d) => !d.prop).map((d) => d.text);
-			const newA = [...kept.map((d) => tidy(d.text)), ...[...movable.map((d) => d.text), ...trailing].map(tidy)].join("") + `\n${indent.slice(1)}`;
+			const trailing = stay.length ? [] : bDecls.filter((d) => !d.prop);
+			const newA = [...kept, ...movable, ...trailing].map(tidy).join("") + `\n${indent.slice(1)}`;
 			moved += movable.length;
 			if (!stay.length) note(css, b);
 			// Rewrite B first (it is later in the file), then A.
 			if (!stay.length) css = cut(css, b.selStart, b.close);
-			else css = css.slice(0, b.open + 1) + [...stay, ...bDecls.filter((d) => !d.prop)].map((d) => tidy(d.text)).join("") + `\n${indent.slice(1)}` + css.slice(b.close);
+			else css = css.slice(0, b.open + 1) + [...stay, ...bDecls.filter((d) => !d.prop)].map(tidy).join("") + `\n${indent.slice(1)}` + css.slice(b.close);
 			css = css.slice(0, a.open + 1) + newA + css.slice(a.close);
 			done = false;
 			break;
@@ -290,11 +305,20 @@ export function merge(css: string): { css: string; moved: number; left: number }
 	return { css, moved, left };
 }
 
+/** Files joined as one stylesheet, each after a marker comment (a comment above a rule is never cut), and split back. */
+const MARK = (i: number) => `/*css-merge:part ${i}*/\n`;
+export function mergeFiles(texts: string[]): { texts: string[]; moved: number; left: number } {
+	const { css, moved, left } = merge(texts.map((t, i) => MARK(i) + t).join(""));
+	const out = css.split(/\/\*css-merge:part \d+\*\/\n/).slice(1);
+	if (out.length !== texts.length) throw new Error("css-merge: a part's marker was lost");
+	return { texts: out, moved, left };
+}
+
 if (process.argv[1]?.endsWith("css-merge.ts")) {
-	const file = process.argv[2]!;
-	const { css, moved, left } = merge(readFileSync(file, "utf8"));
+	const files = process.argv.slice(2);
+	const { texts, moved, left } = mergeFiles(files.map((f) => readFileSync(f, "utf8")));
 	// A rule cut out takes the line break before the next one with it: put it back.
-	writeFileSync(file, css.replace(/^(\t*)\}(?=\S)/gm, "$1}\n"));
+	files.forEach((f, i) => writeFileSync(f, texts[i]!.replace(/^(\t*)\}(?=\S)/gm, "$1}\n")));
 	console.log(`${moved} declarations folded into their selector's first rule; ${left} later definitions left (something between them sets the same thing)`);
 	for (const [sel, comment] of orphans) console.log(`a comment above ${sel}, which went, stays where it was: ${comment}`);
 }

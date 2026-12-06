@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { family, important, merge, orphans, specificity } from "../../scripts/css-merge.ts";
+import { family, important, merge, mergeFiles, orphans, specificity } from "../../scripts/css-merge.ts";
 
 // The selector merge (scripts/css-merge.ts) only rewrites what can't change which declaration wins.
 const out = (css: string) => merge(css).css.replace(/\s+/g, " ").trim();
@@ -43,6 +43,19 @@ it("weighs selectors as browsers do", () => {
 	expect(specificity(":where(.a) .b")).toBe(specificity(".b"));
 	expect(family("min-width")).toBe(family("min-inline-size"));
 	expect(family("word-wrap")).toBe(family("overflow-wrap"));
+});
+
+it("ends what it moves with a ;, keeps a same-line comment with its declaration, and leaves @keyframes alone", () => {
+	expect(out(".a { top: 0 }\n.a { left: 0; }\n")).toBe(".a { top: 0; left: 0; }");
+	expect(out(".a { color: red; /* why red */ margin: 0; }\n.a { margin: 1px; }\n")).toBe(".a { color: red; /* why red */ margin: 1px; }");
+	const frames = "@keyframes spin { from { opacity: 0; } }\n@keyframes spin { to { opacity: 1; } }\n";
+	expect(merge(frames).css).toBe(frames);
+	expect(out(".a { margin-trim: block; }\n.a { margin: 0; }\n")).toBe(".a { margin-trim: block; margin: 0; }");
+});
+
+it("folds across files as one stylesheet, each keeping its rules", () => {
+	const { texts } = mergeFiles([".a { color: red; padding: 0; }\n", ".b { margin: 0; }\n.a { color: blue; }\n"]);
+	expect(texts.map((t) => t.replace(/\s+/g, " ").trim())).toEqual([".a { padding: 0; color: blue; }", ".b { margin: 0; }"]);
 });
 
 it("refuses nested CSS", () => {

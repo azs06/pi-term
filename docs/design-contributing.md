@@ -44,13 +44,24 @@ node scripts/visual.ts check              the styleguide's contrast and touch ta
 CI also draws the styleguide against your PR's base (`.github/workflows/visual.yml`). If your change is meant to
 change what it shows, add the `visual-change` label and read the diff in the run's artifact. For a change that should
 show nothing (moving rules, folding selectors), also draw the app's routes against your base, with the app running
-(`npm run dev`):
+(`npm run dev`). `VISUAL_URL` is the app (default `http://localhost:8787`), `VISUAL_TOKEN` its token (default `dev`),
+`VISUAL_PROJECT` the project page to draw (`#p/<id>`; default the app's first project). Besides each page at rest it
+draws the composer focused and the model picker focused from the keyboard:
 
 ```
 node scripts/visual-routes.ts /tmp/routes/base <a checkout of your base>
 node scripts/visual-routes.ts /tmp/routes/head .
 node scripts/visual.ts diff /tmp/routes/base /tmp/routes/head /tmp/routes/diff
 ```
+
+To fold a selector's repeated definitions, run the merge over the parts, in order, then draw both checks above:
+
+```
+node scripts/css-merge.ts public/app/style/*.css
+```
+
+It moves a declaration up only where no rule between could tie with it, and lists the comments it left above rules
+that went, for you to move or delete.
 
 ## What the guard's messages mean
 

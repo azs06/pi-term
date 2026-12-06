@@ -411,8 +411,9 @@ or without a leading digit, nested in a function, a `var()` fallback), and fails
 A colour's name counts everywhere except in a property whose value is a name, so `animation: pulse-red` and
 `grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. Three debts the guard doesn't fail yet are
 counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so each can only fall:
-102 `color-mix()` tints, 34 opacities between 0 and 1 (dimmed controls and words, whose contrast nothing checks; a
-value a script sets is not counted), and 116 definitions of a selector after its first in the same context (76 since #339).
+46 `color-mix()` tints (102 at #335), 11 opacities between 0 and 1 (34; dimmed controls and words, whose contrast
+nothing checks; a value a script sets is not counted), and 76 definitions of a selector after its first in the same
+context (116).
 
 It allows mask gradients, em and % sizes, unitless line heights, `linear` and `steps()`, named colours anywhere
 inside `@media (forced-colors: active)` (not inside `not (forced-colors: active)`), `color-mix()` of tokens (not

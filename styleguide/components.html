@@ -375,6 +375,23 @@
 		</section>
 
 		<section class="sg-section">
+			<h2>A reply's task list</h2>
+			<p>A reply's <code>- [x]</code> and <code>- [ ]</code> lines: the app's own tick, disabled (a reply's boxes are not for clicking), as every tick outside a page is since #339. <span style="font: var(--type-caption)">lib/purify.ts taskBox</span></p>
+			<div class="sg-example" data-sg-id="task-list">
+				<div class="sg-stage">
+					<div class="item assistant">
+						<div class="body">
+							<ul>
+								<li><input checked="" disabled="" type="checkbox"> Fold the stray breakpoints into 480</li>
+								<li><input disabled="" type="checkbox"> One empty state for a pane and a dialog</li>
+							</ul>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
 			<h2>Dialogs</h2>
 			<p>A dialog is <code>.surface-raised</code> with an overlay edge and level-4 shadow: a title (title-1), what it does, the field if any, and the action on the right. A confirmation names what is lost. <span style="font: var(--type-caption)">settings/TokenDialog.tsx</span></p>
 			<div class="sg-example" data-sg-id="dialog">

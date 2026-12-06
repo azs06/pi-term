@@ -11,17 +11,22 @@
  *                                                 project page's hash (default: the app's first project; none, no shot)
  *   node scripts/visual.ts diff <a> <b> <out>     compares two runs (the same diff as the styleguide's)
  *
- * Local only: CI has no seeded app to draw (docs/design-system.md §7).
+ * Besides each page at rest, a few states the rest can't show (STATES): the composer while you type in it, the bar's
+ * model picker focused from the keyboard. Every page is one device (a fixed id), so the runs don't add devices to the
+ * data they draw. A run fails if the stylesheet was never swapped in, a font didn't load, or the project page didn't
+ * draw.
+ *
+ * Local only: CI has no seeded app to draw (docs/design-migration.md).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { FACES, withLocalFonts } from "./visual.ts";
 
 const SELF_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-/** The routes the migration's screenshots covered (docs/design-system.md §7); a project page is added per app. */
+/** The routes the migration's screenshots covered (docs/design-migration.md); a project page is added per app. */
 export const ROUTES: Record<string, string> = {
 	chat: "",
 	today: "#today",
@@ -32,6 +37,20 @@ export const ROUTES: Record<string, string> = {
 	artifacts: "#artifacts",
 	agent: "#a/new",
 };
+
+/** States drawn on top of a route: its name, the route, and what to do before the shot. */
+export const STATES: Record<string, { hash: string; act: (p: Page) => Promise<void> }> = {
+	"chat-composer-focused": { hash: "", act: (p) => p.click(".composer textarea") },
+	"chat-model-focused": {
+		hash: "",
+		act: async (p) => {
+			await p.click(".composer textarea");
+			for (let i = 0; i < 12 && !(await p.evaluate(() => document.activeElement?.matches(".model select"))); i++) await p.keyboard.press("Tab");
+		},
+	},
+};
+/** The device every shot's page is (store/device.ts keeps its id under this key). */
+const DEVICE = ["pi-term-device", "visual-routes-0001"];
 
 /** The project page to draw: VISUAL_PROJECT, or the app's first project; none (an app without one) draws no page. */
 async function projectRoute(url: string, token: string): Promise<string | undefined> {
@@ -57,21 +76,26 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 	const token = process.env.VISUAL_TOKEN ?? "dev";
 	const css = await bundledCss(root);
 	const project = await projectRoute(url, token);
-	const routes = project ? { ...ROUTES, project } : ROUTES;
+	const routes: [string, string, ((p: Page) => Promise<void>) | undefined][] = [
+		...Object.entries(project ? { ...ROUTES, project } : ROUTES).map(([n, h]) => [n, h, undefined] as [string, string, undefined]),
+		...Object.entries(STATES).map(([n, s]) => [n, s.hash, s.act] as [string, string, (p: Page) => Promise<void>]),
+	];
 	const browser = await chromium.launch();
 	const written: string[] = [];
 	try {
-		for (const [name, hash] of Object.entries(routes))
+		for (const [name, hash, act] of routes)
 			for (const theme of ["light", "dark"])
 				for (const [size, { width, height, touch }] of Object.entries(SIZES)) {
 					const p = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
 					await p.clock.setFixedTime(CLOCK);
 					await withLocalFonts(p);
-					await p.route(/\/app\/style(?:-[A-Z0-9]+)?\.css(?:\?.*)?$/, (route) => route.fulfill({ body: css, contentType: "text/css" }));
-					await p.addInitScript(([t, th]) => {
+					let swapped = 0;
+					await p.route(/\/app\/style(?:-[A-Z0-9]+)?\.css(?:\?.*)?$/, (route) => (swapped++, route.fulfill({ body: css, contentType: "text/css" })));
+					await p.addInitScript(([t, th, dk, dv]) => {
 						localStorage.setItem("pi-term.token", t!);
 						localStorage.setItem("pi-term.theme", th!);
-					}, [token, theme]);
+						localStorage.setItem(dk!, dv!);
+					}, [token, theme, ...DEVICE]);
 					await p.goto(`${url}/${hash}`, { waitUntil: "load" });
 					await p.waitForLoadState("networkidle").catch(() => {});
 					// A shot with a fallback font would differ from one with the font: wait for them, and fail without.
@@ -81,6 +105,11 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 						return faces.filter((f) => !document.fonts.check(f));
 					}, FACES);
 					if (missing.length) throw new Error(`${name}: fonts not loaded: ${missing.join(", ")}`);
+					// Both runs drawing the app's own stylesheet would compare equal: the swap must have happened.
+					if (!swapped) throw new Error(`${name}: the stylesheet was not swapped in (its URL no longer matches?)`);
+					if (name === "project") await p.waitForSelector(".project-page", { timeout: 10000 }).catch(() => {
+						throw new Error(`${hash}: no project page drew`);
+					});
 					// Wait for the page to stop growing (a chat's rows arrive over the socket), then put every scroller
 					// at its rest: a chat at its newest row, a page at its top.
 					await p.evaluate(async () => {
@@ -94,6 +123,7 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 						const chat = document.querySelector<HTMLElement>("#scroller");
 						if (chat) chat.scrollTop = chat.scrollHeight;
 					});
+					if (act) await act(p);
 					await p.waitForTimeout(400);
 					const file = `${name}--${theme}-${size}.png`;
 					writeFileSync(join(out, file), await p.screenshot({ animations: "disabled", caret: "hide", scale: "css" }));
