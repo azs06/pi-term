@@ -878,6 +878,12 @@ textarea.project-notes-field {
 .diff-meta {
 	color: var(--color-text-muted);
 }
+
+/*
+ * A coding session's changes (changes/Changes.tsx): docked beside its chat on a wide screen as the sidebar is on the
+ * other side, the chat making room; a page over the chat on a phone (.diff's full screen). Above the composer, a chip
+ * with its counts opens either. Its width, --changes-w, is set with the other layout values at the top of 01.
+ */
 .changes-added {
 	color: var(--color-success);
 }
@@ -1533,7 +1539,8 @@ textarea.project-notes-field {
 	margin-left: auto;
 }
 /* A phone: full-width choices in one row at the foot, under the thumb, each a full touch target. */
-@media (max-width: 640px) {	/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
+@media (max-width: 640px) {
+	/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
 	   still last. */
 	.approval-foot > .approval-actions button {
 		min-width: fit-content;

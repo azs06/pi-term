@@ -1083,6 +1083,7 @@
 	align-items: center;
 	gap: var(--space-2);
 	min-width: 0;
+	/* Why a start failed can be long: it wraps under the title rather than pushing Open off the card. */
 	flex-wrap: wrap;
 }
 .item.session[data-error="true"] .ask-state {
@@ -1352,6 +1353,7 @@
 	max-width: var(--size-760);
 	width: calc(100% - 2 * var(--gutter));
 	margin: var(--space-1) auto calc(12px + env(safe-area-inset-bottom));
+	/* What the "@" picker (.mention-menu) opens over and is as wide as. */
 	position: relative;
 }
 

@@ -7,7 +7,8 @@
  *
  *   node scripts/visual-routes.ts <out> [root]    each route of ROUTES, light and dark, at 1280×800 and at 390×844 on
  *                                                 touch; VISUAL_URL is the app (default http://localhost:8787),
- *                                                 VISUAL_TOKEN its access token (default dev)
+ *                                                 VISUAL_TOKEN its access token (default dev), VISUAL_PROJECT the
+ *                                                 project page's hash (default: the app's first project; none, no shot)
  *   node scripts/visual.ts diff <a> <b> <out>     compares two runs (the same diff as the styleguide's)
  *
  * Local only: CI has no seeded app to draw (docs/design-system.md §7).
@@ -17,10 +18,10 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { chromium } from "playwright";
-import { withLocalFonts } from "./visual.ts";
+import { FACES, withLocalFonts } from "./visual.ts";
 
 const SELF_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-/** The routes the migration's screenshots covered (docs/design-system.md §7), and a project page. */
+/** The routes the migration's screenshots covered (docs/design-system.md §7); a project page is added per app. */
 export const ROUTES: Record<string, string> = {
 	chat: "",
 	today: "#today",
@@ -30,8 +31,17 @@ export const ROUTES: Record<string, string> = {
 	files: "#files",
 	artifacts: "#artifacts",
 	agent: "#a/new",
-	project: process.env.VISUAL_PROJECT ?? "#p/JsQFHFA-BLdZ0b9_",
 };
+
+/** The project page to draw: VISUAL_PROJECT, or the app's first project; none (an app without one) draws no page. */
+async function projectRoute(url: string, token: string): Promise<string | undefined> {
+	if (process.env.VISUAL_PROJECT) return process.env.VISUAL_PROJECT;
+	const res = await fetch(`${url}/projects`, { headers: { authorization: `Bearer ${token}` } });
+	if (!res.ok) throw new Error(`${url}/projects: ${res.status}`);
+	const id = ((await res.json()) as { projects?: { id: string }[] }).projects?.[0]?.id;
+	if (!id) console.warn("No project in the app: no project page drawn.");
+	return id ? `#p/${id}` : undefined;
+}
 const SIZES = { desk: { width: 1280, height: 800, touch: false }, phone: { width: 390, height: 844, touch: true } };
 const CLOCK = new Date("2026-12-06T12:00:00Z");
 
@@ -46,10 +56,12 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 	const url = process.env.VISUAL_URL ?? "http://localhost:8787";
 	const token = process.env.VISUAL_TOKEN ?? "dev";
 	const css = await bundledCss(root);
+	const project = await projectRoute(url, token);
+	const routes = project ? { ...ROUTES, project } : ROUTES;
 	const browser = await chromium.launch();
 	const written: string[] = [];
 	try {
-		for (const [name, hash] of Object.entries(ROUTES))
+		for (const [name, hash] of Object.entries(routes))
 			for (const theme of ["light", "dark"])
 				for (const [size, { width, height, touch }] of Object.entries(SIZES)) {
 					const p = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
@@ -62,7 +74,13 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 					}, [token, theme]);
 					await p.goto(`${url}/${hash}`, { waitUntil: "load" });
 					await p.waitForLoadState("networkidle").catch(() => {});
-					await p.evaluate(() => document.fonts.ready);
+					// A shot with a fallback font would differ from one with the font: wait for them, and fail without.
+					const missing = await p.evaluate(async (faces) => {
+						await document.fonts.ready;
+						await Promise.all(faces.map((f) => document.fonts.load(f)));
+						return faces.filter((f) => !document.fonts.check(f));
+					}, FACES);
+					if (missing.length) throw new Error(`${name}: fonts not loaded: ${missing.join(", ")}`);
 					// Wait for the page to stop growing (a chat's rows arrive over the socket), then put every scroller
 					// at its rest: a chat at its newest row, a page at its top.
 					await p.evaluate(async () => {

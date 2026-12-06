@@ -25,7 +25,7 @@ const inToken = new Array(lines.length).fill(false);
 	lines.forEach((line, i) => {
 		const opens = (line.match(/{/g) || []).length;
 		const closes = (line.match(/}/g) || []).length;
-		if (tokenDepth < 0 && /^\s*:root[^{]*{/.test(line) && !/\s\.|\s[a-z]/.test(line.replace(/:root[^{]*/, ""))) {
+		if (tokenDepth < 0 && /^\s*:root[^{]*{/.test(line) && !/\s[.:#[*a-z]/.test(line.replace(/:root(?:\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?)*/, ""))) {
 			if (!/:root\[data-code-wrap\]/.test(line)) tokenDepth = depth;
 		}
 		if (tokenDepth >= 0) inToken[i] = true;

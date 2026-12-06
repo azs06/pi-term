@@ -18,11 +18,11 @@ A page for whoever changes the web app's stylesheet. The rules and the reasons a
   `node scripts/design-tokens.ts`: it writes tokens.css, checks every pair the role takes part in, and refuses to
   write on a failure. Update the pinned check count in `test/node/design-tokens.test.ts`.
 - **A size, a space or a corner.** Space is `--space-*`, a box's width or height `--size-*`, an icon `--icon-size-*`,
-  a control's height `--control-h-*` (it grows to 44px on touch), and a finger's target `--touch-target`. A layout
+  a control's height `--control-h-*` (on touch `-sm` and `-md` grow to 44px, `-lg` to 48px), and a finger's target `--touch-target`. A layout
   width that changes per screen is a layout token (`LAYOUT_TOKENS` in `scripts/css-guard.ts`).
 - **Type.** `font: var(--type-*)`, whole. A weight is 400, 500 or 600.
-- **Motion.** A duration is `--duration-*`, a curve `--ease-*`. Reduced motion zeroes the four transition durations
-  and turns off every animation; a rule that needs a resting state instead says so under its own
+- **Motion.** A duration is `--duration-*`, a curve `--ease-*`. Reduced motion sets the four transition durations
+  to 0.01ms (so `transitionend` still fires) and turns off every animation; a rule that needs a resting state instead says so under its own
   `prefers-reduced-motion` block.
 - **A state.** Disabled is `disabled` or `aria-disabled="true"` on the control: the roles do the rest. A button
   disabled because it has nothing to open is `data-static`. Hover and press on a transparent control are the tint

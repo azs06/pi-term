@@ -1768,7 +1768,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .approval-folded > .icon:last-child {
 	color: var(--color-text-muted);
 }
-@media (min-width: 720px) {}
 @media (min-width: 960px) {
 	:root {
 		--page-x: 40px;
@@ -2044,6 +2043,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	letter-spacing: var(--tracking-title);
 	}
 }
+/* One gap between a page's sections, Settings' too (.settings-body's gap). */
 .page-view > section + section {
 	margin-top: var(--space-6);
 }

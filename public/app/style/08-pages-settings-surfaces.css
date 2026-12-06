@@ -96,6 +96,8 @@
 .usage-day.picked .usage-bar {
 	stroke: var(--color-surface);
 }
+/* Wider than the card all the same (a long model name, a narrow phone): a shadow at the edge with more beyond it,
+   covered by one in the card's colour that scrolls with the table once that edge is reached (no script). */
 .usage-table {
 	background:
 		linear-gradient(to right, var(--color-surface) 50%, transparent) left / 32px 100% no-repeat local,
@@ -1233,7 +1235,8 @@
 	}
 }
 /* The phone's confirming sheet and bottom Save bar: an edge along the top, a shadow upward. */
-@media (max-width: 640px) {	.save-pill {
+@media (max-width: 640px) {
+	.save-pill {
 		box-shadow: var(--shadow-up);
 	}
 }

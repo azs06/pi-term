@@ -1,36 +1,49 @@
 /**
  * Folds a selector's later definitions into its first, in the same context, where that can't change what wins: a
  * declaration moves up only if no rule between the two (in any context) could tie with it: one of the same
- * specificity and importance that declares its shorthand family (or the same custom property). A rule of another
- * specificity wins or loses whatever the order, so it doesn't block. What can't move stays where it is.
+ * specificity and importance that declares its shorthand family (or the same custom property, or `all`). A rule of
+ * another specificity wins or loses whatever the order, so it doesn't block. What can't move stays where it is.
+ * Comments: a declaration's own (inside the rule) move with it. One above a rule that goes, folded or wholly dead,
+ * stays where it is, since a section's banner sits there too: the run lists them, for a person to move or delete.
  * Run once by hand, then checked by screenshots (scripts/visual.ts and visual-routes.ts):
  *
  *   node scripts/css-merge.ts <file.css>    rewrites the file; prints what it moved and what it left
+ *
+ * Not for nested CSS: a rule inside another rule (not an at-rule) stops it.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
-type Rule = { prelude: string; context: string; open: number; close: number; start: number };
+type Rule = { prelude: string; context: string; open: number; close: number; start: number; selStart: number };
+type Decl = { text: string; prop: string };
 
-/** A property's family: the declarations that can set the same thing (padding and padding-left, font and line-height). */
+/**
+ * A property's family: the declarations that can set the same thing (padding and padding-left, font and line-height,
+ * width and inline-size).
+ */
 export function family(prop: string): string {
 	if (prop.startsWith("--")) return prop;
 	if (/^(?:top|right|bottom|left|inset(?:-.*)?)$/.test(prop)) return "inset";
 	if (/^(?:row-gap|column-gap|gap|grid-gap|grid-row-gap|grid-column-gap)$/.test(prop)) return "gap";
 	if (/^(?:align|justify|place)-/.test(prop)) return "place";
 	if (/^(?:line-height|letter-spacing|font(?:-.*)?)$/.test(prop)) return "font";
-	if (/^(?:width|height|min-width|min-height|max-width|max-height|inline-size|block-size|aspect-ratio)$/.test(prop)) return prop;
+	const size = /^(min-|max-)?(width|height|inline-size|block-size)$/.exec(prop);
+	if (size) return `${size[1] ?? ""}${size[2] === "width" || size[2] === "inline-size" ? "inline" : "block"}`;
+	if (prop === "aspect-ratio") return prop;
+	if (prop === "white-space" || prop.startsWith("text-wrap") || prop === "white-space-collapse") return "white-space";
+	if (prop === "overflow-wrap" || prop === "word-wrap") return "overflow-wrap";
 	return prop.replace(/^-webkit-|^-moz-/, "").split("-")[0]!;
 }
 
-function mask(css: string): string {
-	return css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => m.replace(/[^\n]/g, "x"));
+/** The text with its comments blanked to spaces, and (when `strings`) its strings to x's: offsets stay the same. */
+function mask(css: string, strings = true): string {
+	return css.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("/*") ? m.replace(/[^\n]/g, " ") : strings ? m.replace(/[^\n]/g, "x") : m));
 }
 
 function leafRules(css: string): Rule[] {
 	const m = mask(css);
 	// Preludes from the text with its comments blanked but its strings kept: [data-tone="working"] and
 	// [data-tone="stopped"] mask to the same length and must stay apart.
-	const text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
+	const text = mask(css, false);
 	const out: Rule[] = [];
 	const stack: { prelude: string; open: number; start: number }[] = [];
 	let start = 0;
@@ -45,7 +58,11 @@ function leafRules(css: string): Rule[] {
 		} else if (depth === 0 && c === "}") {
 			const r = stack.pop()!;
 			const body = m.slice(r.open + 1, i);
-			if (!body.includes("{") && !r.prelude.startsWith("@")) out.push({ prelude: r.prelude, context: stack.map((s) => s.prelude).join(" ⟩ "), open: r.open, close: i, start: r.start });
+			if (!r.prelude.startsWith("@")) {
+				if (body.includes("{")) throw new Error(`css-merge: nested rules are not supported (${r.prelude})`);
+				const lead = /^\s*/.exec(m.slice(r.start, r.open))![0].length;
+				out.push({ prelude: r.prelude, context: stack.map((s) => s.prelude).join(" ⟩ "), open: r.open, close: i, start: r.start, selStart: r.start + lead });
+			}
 			start = i + 1;
 		} else if (depth === 0 && c === ";") start = i + 1;
 	}
@@ -69,19 +86,26 @@ export function specificity(sel: string): number {
 	let ids = 0;
 	let cls = 0;
 	let types = 0;
+	const add = (n: number) => {
+		ids += Math.floor(n / 1e6);
+		cls += Math.floor((n % 1e6) / 1e3);
+		types += n % 1e3;
+	};
 	let rest = sel;
-	// :where() counts nothing; :is(), :not(), :has() count their most specific argument.
-	rest = rest.replace(/:(where|is|not|has|matches)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g, (_, fn: string, args: string) => {
-		if (fn !== "where") {
-			const best = Math.max(...splitList(args).map(specificity));
-			ids += Math.floor(best / 1e6);
-			cls += Math.floor((best % 1e6) / 1e3);
-			types += best % 1e3;
-		}
+	// :where() counts nothing; :is(), :not(), :has() count their most specific argument; :nth-child(An+B of S) is a
+	// class plus S's.
+	rest = rest.replace(/:(where|is|not|has|matches|nth-child|nth-last-child)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g, (_, fn: string, args: string) => {
+		if (fn.startsWith("nth-")) {
+			cls++;
+			const of = /\bof\s+([\s\S]+)$/.exec(args);
+			if (of) add(Math.max(...splitList(of[1]!).map(specificity)));
+		} else if (fn !== "where") add(Math.max(...splitList(args).map(specificity)));
 		return " ";
 	});
 	rest = rest.replace(/\[[^\]]*\]/g, () => (cls++, " "));
 	rest = rest.replace(/::[\w-]+(\([^)]*\))?/g, () => (types++, " "));
+	// CSS2's pseudo-elements with one colon are still pseudo-elements.
+	rest = rest.replace(/:(?:before|after|first-line|first-letter)\b/g, () => (types++, " "));
 	rest = rest.replace(/:[\w-]+(\([^)]*\))?/g, () => (cls++, " "));
 	rest = rest.replace(/#[\w-]+/g, () => (ids++, " "));
 	rest = rest.replace(/\.[\w-]+/g, () => (cls++, " "));
@@ -91,8 +115,8 @@ export function specificity(sel: string): number {
 const specs = (prelude: string) => new Set(splitList(prelude).map(specificity));
 
 /** A rule body's declarations, each its whole text (comments before it kept with it) and its property. */
-function decls(body: string): { text: string; prop: string }[] {
-	const out: { text: string; prop: string }[] = [];
+function decls(body: string): Decl[] {
+	const out: Decl[] = [];
 	const m = mask(body);
 	let start = 0;
 	let depth = 0;
@@ -111,24 +135,39 @@ function decls(body: string): { text: string; prop: string }[] {
 	return out;
 }
 
+/** Whether a declaration is !important (its comments aside). */
+export const important = (t: string) => /!\s*important\s*;?\s*$/i.test(mask(t).trimEnd());
+/** A declaration's value, comments aside. */
+const value = (t: string) => mask(t, false).replace(/^[^:]*:/, "").replace(/;\s*$/, "").trim();
+/**
+ * A value an older browser may not read (dynamic viewport units, light-dark(), color-mix(), oklch()...): the earlier
+ * declaration it overrides may be its fallback, so it stays.
+ */
+const NEWER = /\b\d*\.?\d+(?:dvh|svh|lvh|dvw|svw|lvw|dvi|svi|lvi|dvb|svb|lvb|cqw|cqh|cqi|cqb)\b|\b(?:light-dark|color-mix|oklch|oklab|lch|lab|round|mod|rem)\(|\b(?:anchor|anchor-size)\(/i;
+const mayBeFallback = (earlier: string, later: string) => NEWER.test(value(later)) && !NEWER.test(value(earlier));
+
 /** The longhands a shorthand resets (a declaration of one, earlier, is overridden by the shorthand later). */
 const RESETS: Record<string, RegExp> = {
-	margin: /^margin-/,
-	padding: /^padding-/,
+	margin: /^margin-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end)$/,
+	padding: /^padding-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end)$/,
 	inset: /^(?:top|right|bottom|left)$/,
-	background: /^background-(?:color|image|position|size|repeat|attachment|origin|clip)$/,
+	background: /^background-(?:color|image|position|position-x|position-y|size|repeat|attachment|origin|clip)$/,
 	overflow: /^overflow-[xy]$/,
 	gap: /^(?:row|column)-gap$/,
-	transition: /^transition-/,
-	animation: /^animation-/,
+	transition: /^transition-(?:property|duration|timing-function|delay|behavior)$/,
+	animation: /^animation-(?:name|duration|timing-function|delay|iteration-count|direction|fill-mode|play-state|timeline)$/,
 	"border-radius": /^border-(?:top|bottom)-(?:left|right)-radius$/,
 };
-const overrides = (later: string, earlier: string) => later === earlier || (RESETS[later]?.test(earlier) ?? false);
+/** Whether a later declaration of `later` takes the place of an earlier one of `earlier` (`all` takes every one's). */
+const overrides = (later: string, earlier: string) => later === earlier || (later === "all" && !earlier.startsWith("--")) || (RESETS[later]?.test(earlier) ?? false);
+/** Whether a later declaration `e` wins over an earlier `d` of the same selector and context, so `d` is dead. */
+const beats = (e: Decl, d: Decl) => !!e.prop && !!d.prop && overrides(e.prop, d.prop) && (important(e.text) || !important(d.text)) && !mayBeFallback(d.text, e.text);
 
 /**
  * A selector's earlier definition loses every property its later one sets, in the same context: the same selector
  * matches the same elements with the same specificity, so the later always wins (unless only the earlier is
- * !important). Those earlier declarations are dead, and go; a rule left empty goes with them.
+ * !important, or the earlier may be the later's fallback). Those earlier declarations are dead, and go; a rule left
+ * with none goes too, its comments staying where they were.
  */
 function dropDead(css: string): string {
 	for (let pass = 0; pass < 2000; pass++) {
@@ -144,18 +183,17 @@ function dropDead(css: string): string {
 			for (let i = 0; i < list.length - 1 && !changed; i++) {
 				const a = list[i]!;
 				const later = list.slice(i + 1).flatMap((r) => decls(css.slice(r.open + 1, r.close)));
-				const important = (t: string) => /!\s*important\s*;?\s*$/i.test(t);
 				const aDecls = decls(css.slice(a.open + 1, a.close));
-				const dead = aDecls.filter((d) => d.prop && later.some((e) => e.prop && overrides(e.prop, d.prop) && (important(e.text) || !important(d.text))));
+				const dead = aDecls.filter((d) => later.some((e) => beats(e, d)));
 				if (!dead.length) continue;
 				const keep = aDecls.filter((d) => !dead.includes(d));
 				const body = css.slice(a.open + 1, a.close);
 				const indent = /\n(\t+)\S/.exec(body)?.[1] ?? "\t";
 				if (!keep.some((d) => d.prop)) {
-					let s = a.start;
-					while (s > 0 && /[ \t]/.test(css[s - 1]!)) s--;
-					css = css.slice(0, s) + css.slice(a.close + 1).replace(/^\n/, "");
-				} else css = css.slice(0, a.open + 1) + keep.map((d) => `\n${indent}${d.text.trim()}`).join("") + `\n${indent.slice(1)}` + css.slice(a.close);
+					note(css, a);
+					css = cut(css, a.selStart, a.close);
+				}
+				else css = css.slice(0, a.open + 1) + keep.map((d) => `\n${indent}${d.text.trim()}`).join("") + `\n${indent.slice(1)}` + css.slice(a.close);
 				changed = true;
 			}
 			if (changed) break;
@@ -165,9 +203,34 @@ function dropDead(css: string): string {
 	return css;
 }
 
+/** The comments left above rules that went: [the rule's selector, the comment's first line]. */
+export const orphans: [string, string][] = [];
+function note(css: string, r: Rule) {
+	const above = css.slice(r.start, r.selStart).trim();
+	if (above.startsWith("/*")) orphans.push([r.prelude, above.split("\n")[0]!.slice(0, 100)]);
+}
+
+/** Cuts a rule from its selector to its closing brace, and the line it leaves empty; what is before it stays. */
+function cut(css: string, from: number, close: number): string {
+	let s = from;
+	while (s > 0 && /[ \t]/.test(css[s - 1]!)) s--;
+	return css.slice(0, s) + css.slice(close + 1).replace(/^[ \t]*\n/, "");
+}
+
+/** An at-rule (@media, @supports, @container) left with nothing in it goes. */
+function dropEmptyBlocks(css: string): string {
+	for (;;) {
+		const m = mask(css);
+		const hit = /^[ \t]*@(?:media|supports|container|layer)\b[^{};]*\{\s*\}[ \t]*\n?/m.exec(m);
+		if (!hit) return css;
+		css = css.slice(0, hit.index) + css.slice(hit.index + hit[0].length);
+	}
+}
+
 export function merge(css: string): { css: string; moved: number; left: number } {
 	let moved = 0;
 	let left = 0;
+	orphans.length = 0;
 	css = dropDead(css);
 	for (let guard = 0; guard < 2000; guard++) {
 		const rules = leafRules(css);
@@ -183,43 +246,42 @@ export function merge(css: string): { css: string; moved: number; left: number }
 			const b = rules[i]!;
 			const between = rules.slice(first.get(key)! + 1, i);
 			// A rule between blocks a family only if it could tie with B: the same specificity (a different one wins or
-			// loses whatever the order) and the same importance.
+			// loses whatever the order) and the same importance. `all` there blocks every family.
 			const bSpecs = specs(b.prelude);
-			const important = (t: string) => /!\s*important\s*;?\s*$/i.test(t);
-			const blocked = new Set(
-				between
-					.filter((r) => [...specs(r.prelude)].some((x) => bSpecs.has(x)))
-					.flatMap((r) => decls(css.slice(r.open + 1, r.close)).map((d) => `${family(d.prop)}${important(d.text) ? "!" : ""}`)),
-			);
+			const tying = between.filter((r) => [...specs(r.prelude)].some((x) => bSpecs.has(x))).flatMap((r) => decls(css.slice(r.open + 1, r.close)));
+			const blocked = new Set(tying.map((d) => `${family(d.prop)}${important(d.text) ? "!" : ""}`));
+			const blocks = (d: Decl) => blocked.has(`${family(d.prop)}${important(d.text) ? "!" : ""}`) || (!d.prop.startsWith("--") && blocked.has(`all${important(d.text) ? "!" : ""}`)) || (d.prop === "all" && tying.some((t) => t.prop && !t.prop.startsWith("--")));
 			const bDecls = decls(css.slice(b.open + 1, b.close));
-			const movable = bDecls.filter((d) => d.prop && !blocked.has(`${family(d.prop)}${important(d.text) ? "!" : ""}`));
-			if (!movable.length) {
+			const aDecls = decls(css.slice(a.open + 1, a.close));
+			// A declaration of B that A's !important one beats is dead: it goes rather than moves.
+			const deadInB = bDecls.filter((d) => d.prop && aDecls.some((x) => x.prop === d.prop && important(x.text) && !important(d.text)));
+			const movable = bDecls.filter((d) => d.prop && !deadInB.includes(d) && !blocks(d));
+			if (!movable.length && !deadInB.length) {
 				// Nothing can move: keep B, and treat it as the selector's first from here, so a third can fold into it.
 				first.set(key, i);
 				continue;
 			}
-			const stay = bDecls.filter((d) => !movable.includes(d));
+			const stay = bDecls.filter((d) => d.prop && !movable.includes(d) && !deadInB.includes(d));
+			// A's own declarations a moved one beats go (it came later and won); a fallback stays before it.
+			const kept = aDecls.filter((d) => !movable.some((e) => beats(e, d)));
 			const aBody = css.slice(a.open + 1, a.close);
-			// A's own declarations of a moved property go: the moved one, later, won.
-			const movedProps = new Set(movable.map((d) => d.prop));
-			const kept = decls(aBody).filter((d) => !movedProps.has(d.prop));
 			const indent = /\n(\t+)\S/.exec(aBody)?.[1] ?? "\t";
 			const tidy = (t: string) => `\n${indent}${t.trim()}`;
-			const newA = [...kept.map((d) => tidy(d.text)), ...movable.map((d) => tidy(d.text))].join("") + `\n${indent.slice(1)}`;
-			const newB = stay.length ? stay.map((d) => tidy(d.text)).join("") + `\n${indent.slice(1)}` : null;
+			// B's trailing comments travel with what moved, unless B stays; one above B stays put (listed).
+			const trailing = stay.length ? [] : bDecls.filter((d) => !d.prop).map((d) => d.text);
+			const newA = [...kept.map((d) => tidy(d.text)), ...[...movable.map((d) => d.text), ...trailing].map(tidy)].join("") + `\n${indent.slice(1)}`;
 			moved += movable.length;
+			if (!stay.length) note(css, b);
 			// Rewrite B first (it is later in the file), then A.
-			if (newB === null) {
-				let s = b.start;
-				while (s > 0 && /[ \t]/.test(css[s - 1]!)) s--;
-				css = css.slice(0, s) + css.slice(b.close + 1).replace(/^\n/, "");
-			} else css = css.slice(0, b.open + 1) + newB + css.slice(b.close);
+			if (!stay.length) css = cut(css, b.selStart, b.close);
+			else css = css.slice(0, b.open + 1) + [...stay, ...bDecls.filter((d) => !d.prop)].map((d) => tidy(d.text)).join("") + `\n${indent.slice(1)}` + css.slice(b.close);
 			css = css.slice(0, a.open + 1) + newA + css.slice(a.close);
 			done = false;
 			break;
 		}
 		if (done) break;
 	}
+	css = dropEmptyBlocks(css);
 	// What is left repeated: counted for the report.
 	const rules = leafRules(css);
 	const seen = new Map<string, number>();
@@ -234,4 +296,5 @@ if (process.argv[1]?.endsWith("css-merge.ts")) {
 	// A rule cut out takes the line break before the next one with it: put it back.
 	writeFileSync(file, css.replace(/^(\t*)\}(?=\S)/gm, "$1}\n"));
 	console.log(`${moved} declarations folded into their selector's first rule; ${left} later definitions left (something between them sets the same thing)`);
+	for (const [sel, comment] of orphans) console.log(`a comment above ${sel}, which went, stays where it was: ${comment}`);
 }

@@ -36,7 +36,7 @@ const SIZES = { desk: { width: 1280, height: 900, touch: false }, phone: { width
 /** A finger's target (tokens.css --touch-target; WCAG 2.5.5's 44px). */
 const TARGET = 44;
 /** The fonts the pages draw with: a page fails if any isn't loaded. */
-const FACES = ['500 16px "Geist"', '400 16px "Martian Mono"'];
+export const FACES = ['500 16px "Geist"', '400 16px "Martian Mono"'];
 /** Where the fonts are kept between runs: the same bytes for a PR and its base. */
 const FONT_CACHE = process.env.VISUAL_FONT_CACHE ?? join(tmpdir(), "pi-term-visual-fonts");
 

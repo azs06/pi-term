@@ -135,7 +135,9 @@ it("style.css imports its parts, each a readable size", async () => {
 	const css = await readFile("public/app/style.css", "utf8");
 	const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").trim().split("\n").filter(Boolean);
 	expect(rules.every((l) => /^@import "\.\/(?:tokens\.css|style\/[\w-]+\.css)";$/.test(l)), rules.join("\n")).toBe(true);
-	const parts = readdirSync("public/app/style").filter((f) => f.endsWith(".css"));
-	expect(rules.length).toBe(parts.length + 1);
+	const parts = readdirSync("public/app/style").filter((f) => f.endsWith(".css")).sort();
+	// tokens.css first, then every part once, in their numbered order: none left out, none twice.
+	expect(rules[0]).toBe('@import "./tokens.css";');
+	expect(rules.slice(1)).toEqual(parts.map((f) => `@import "./style/${f}";`));
 	for (const f of parts) expect((await readFile(`public/app/style/${f}`, "utf8")).split("\n").length, f).toBeLessThan(2500);
 });

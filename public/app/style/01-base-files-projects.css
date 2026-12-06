@@ -1,12 +1,17 @@
 /* Layout: the gutter beside the chat and the bar (docs/design-system.md §5). */
 :root {
 	--gutter: 16px;
+	/* The theme: the system's, unless Settings chose one. Every colour is light-dark() (tokens.css), so this is all a
+	   theme sets; the sidebar, graphite and dialogs pick theirs the same way. */
 	color-scheme: light dark;
+	/* A coding session's changes, docked beside the chat (02, .changes-*). */
 	--changes-w: clamp(360px, 40vw, 720px);
+	/* The sidebar (04, .sidebar). */
 	--sidebar-w: 268px;
 	--sidebar-rail-w: 56px;
 	/* The sidebar slides, docked or a drawer: fast, then easing in to rest. */
 	--sidebar-slide: var(--duration-slow) var(--ease-emphasized);
+	/* The pages' column (04, .page-view; wider screens in 04 and 07). */
 	--page-x: 16px;
 	--page-top: 20px;
 	--page-lead: 1200px;
@@ -106,11 +111,11 @@ body {
 	background: var(--color-bg);
 	color: var(--color-text);
 	font: var(--type-reading);
-	/* One column no wider than the screen: an auto column grows to its widest content (the header), and the page scrolls sideways. */
-	grid-template-columns: minmax(0, 1fr);
 	height: 100dvh;
 	overflow: hidden;
 	-webkit-font-smoothing: antialiased;
+	/* The page as a column in which the chat takes what is left. A grid placed rows by position, so a hidden bar (the
+	   git bar with no repos) shifted the chat into a fixed row and gave the composer the stretchy one. */
 	display: flex;
 	flex-direction: column;
 }

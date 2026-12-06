@@ -607,7 +607,7 @@
 	input[type="checkbox"],
 	input[type="radio"],
 	:is(.page-view, .sheet, .token) select:not([multiple]),
-	:is(.page-view, .sheet, .token) :is(input[type="checkbox"]:not(.switch), input[type="radio"]) {
+	:root :is(input[type="checkbox"]:not(.switch), input[type="radio"]) {
 		appearance: auto;
 		background-image: none;
 	}

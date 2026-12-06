@@ -43,7 +43,7 @@
 			<h2>Changing the system</h2>
 			<ul>
 				<li>Colours, type and the other tokens: edit <code>scripts/design-tokens.ts</code>, then run <code>node scripts/design-tokens.ts</code>. It refuses to write <code>tokens.css</code> if a contrast check fails.</li>
-				<li>A component: write its CSS in <code>public/app/style.css</code> with tokens only, then add it to <a href="components.html">Components</a> with the markup the app renders.</li>
+				<li>A component: write its CSS with tokens only in the part of <code>public/app/style/</code> for its area (<code>public/app/style.css</code> only imports them, in cascade order), then add it to <a href="components.html">Components</a> with the markup the app renders.</li>
 				<li>Check: <code>node scripts/design-audit.ts --check</code> (no raw values), <code>npm test</code> (tokens, contrast, the guard, and this guide's classes).</li>
 			</ul>
 		</section>

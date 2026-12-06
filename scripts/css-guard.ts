@@ -496,9 +496,11 @@ export function stylesheet(publicDir = join(dirname(fileURLToPath(import.meta.ur
 	const read = (rel: string) => {
 		const src = readFileSync(join(publicDir, "app", rel), "utf8");
 		let own = src;
-		for (const m of src.matchAll(/^@import\s+"\.\/([^"]+)";\s*$/gm)) {
+		// An import's line is blanked, not cut, so the part's own rules keep their line numbers.
+		for (const m of src.matchAll(/^@import\s+"\.\/([^"]+)";[ \t]*$/gm)) {
 			own = own.replace(m[0], "");
-			if (m[1] !== "tokens.css") read(m[1]!);
+			const path = join(dirname(rel), m[1]!);
+			if (path !== "tokens.css") read(path);
 		}
 		if (own.replace(/\/\*[\s\S]*?\*\//g, "").trim()) parts.push({ file: rel, text: own });
 	};

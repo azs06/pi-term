@@ -30,7 +30,7 @@ After #335, the design system's own PRs:
 | #336 | The guard's holes closed (scale reads, roles redefined, raw lengths in custom properties, families, border widths, shadows, undefined variables with fallbacks); three debts pinned; reduced motion from the generator | the drawer's transition under reduced motion 0.24s → 0.00001s |
 | #337 | The styleguide checked as it renders (axe contrast, 44px targets, screenshots against the base) | 112 shots, the same on every run |
 | #338 | States on roles: one disabled look, tints as roles, dialogs own their surface, touch heights, dimmed words | target exceptions 11 → 0; color-mix() 102 → 53; opacities 34 → 11 |
-| #339 | Structure: dead declarations removed and repeated selectors folded (116 → 76), controls drawn the same outside a page, style.css split into parts in cascade order, route screenshots | 0 pixels differ on the styleguide and on nine routes; the bundle byte-identical across the split |
+| #339 | Structure: dead declarations removed and repeated selectors folded (116 → 76), controls drawn the same outside a page, style.css split into parts in cascade order, route screenshots | On the styleguide, only its own sidebar differs (its theme radios and Touch box now drawn as the app draws them); 0 pixels on its examples and on nine routes; the bundle byte-identical across the split |
 
 ## Legacy → new (what each old name became)
 

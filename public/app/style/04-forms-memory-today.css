@@ -30,6 +30,10 @@
 	outline-offset: -1px;
 	border-color: var(--color-focus);
 }
+/* The bar's model picker has no edge to draw on: the page's ring, standing off it as off the buttons beside it. */
+:root .model select:focus-visible {
+	outline-offset: var(--focus-ring-offset);
+}
 .sheet-filter {
 	font: var(--type-body);
 	display: block;
@@ -890,6 +894,17 @@ button.danger {
 	color: var(--color-danger);
 }
 
+/* ========================================================================================================================
+ * Pages: Today, Files, Artifacts, Memory, Usage, a project's page, and Settings (Today.dc.html … Settings.dc.html).
+ * One header and one grid for all of them. The header is the bar itself: the page's name as its title, a short muted
+ * summary after it when a value backs one, the page's actions at its far end (pages/PageHead.tsx); narrower, where the
+ * bar is the phone's, the summary and actions sit on a line at the top of the page. The column is 1200px at most and
+ * centred in the page, as the chat's is; inside it, prose keeps a reading measure (72ch) while lists and tables use the
+ * width. Where the column has room for a rail beside a 760px lead (1110px), Today's notes and a project's agent's notes
+ * move to a 300px rail on the right; narrower, they are the column's last sections again (container queries, so
+ * opening or closing the sidebar decides it). Files and Artifacts are full width: a split view and a grid of tiles.
+ * The column's values (--page-*, --measure-prose, --card-pad-*, --section-gap, --col-*) are at the top of 01.
+ * ===================================================================================================================== */
 @media (min-width: 720px) {
 	:root {
 		--gutter: 28px;
@@ -1445,6 +1460,12 @@ button.danger {
 	flex: 1 1 var(--size-240);
 	margin: 0;
 }
+
+/*
+ * The sidebar: the views and pages, then the machines, background runs and repos, and Settings along its foot. Kept out of the
+ * page's column so the chat keeps its height: a drawer over the chat on a phone, docked beside it on a wide screen. Its
+ * widths and slide are set with the other layout values at the top of 01.
+ */
 /* How far open the sidebar is, 0 to 1: body[data-sidebar] says, or a finger dragging it (drawer.tsx, inline). Not
    inherited, so moving it restyles nothing inside. */
 @property --drawer-progress {
@@ -1762,6 +1783,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 	height: var(--size-8);
 	border-radius: 50%;
 	border: 1.5px solid var(--color-bg);
+	/* A sleeping Mac in grey, as its row says it: asleep is not a fault. */
 	background: var(--color-text-muted);
 }
 body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
