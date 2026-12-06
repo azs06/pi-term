@@ -184,6 +184,8 @@ export async function check(root = SELF_ROOT): Promise<{ contrast: Finding[]; ta
 					if (r.width === 0 || r.height === 0 || cs.visibility === "hidden") continue;
 					// A link in a run of text sizes to the text (the inline exception of WCAG 2.5.5 and 2.5.8).
 					if (el.tagName === "A" && cs.display === "inline") continue;
+					// A disabled control takes no tap, so it is no target (a reply's task-list box is always one).
+					if ((el as HTMLInputElement).disabled) continue;
 					// A checkbox or radio is hit through its label: measure the label, and name the control by it.
 					let box = r;
 					const label = (el as HTMLInputElement).labels?.[0];
