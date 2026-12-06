@@ -50,6 +50,15 @@
 			<div class="sg-example" data-no-markup><div class="sg-stage sg-column" id="type"></div></div>
 			<p class="sg-do">A heading is never smaller than what it heads: title-3 (14/600) over 14/500 labels.</p>
 			<p class="sg-do">Muted colour goes with small, caption and overline; labels and titles are <code>--color-text</code>.</p>
+			<table class="sg-table">
+				<thead><tr><th>Tracking</th><th>Value</th><th>Use</th></tr></thead>
+				<tbody>
+					<tr><td><code>--tracking-display</code></td><td>−0.02em</td><td>display; a large figure (a metric, a score)</td></tr>
+					<tr><td><code>--tracking-title</code></td><td>−0.01em</td><td>title-1, headings in a reply</td></tr>
+					<tr><td><code>--tracking-overline</code></td><td>0.06em</td><td>the uppercase rail labels (<code>.overline</code>)</td></tr>
+					<tr><td><code>--tracking-code</code></td><td>0.08em</td><td>a code read out and typed elsewhere: the pairing code</td></tr>
+				</tbody>
+			</table>
 			<p class="sg-dont">No raw font sizes, and no weight other than 400, 500 or 600. Glyphs (an emoji, a tile's letter) use <code>--glyph-size-*</code>, not the type scale.</p>
 		</section>
 
@@ -91,10 +100,12 @@
 					<tr><td><code>--duration-blink</code> / <code>-spin</code> / <code>-pulse</code></td><td>1.1s / 1.2s / 1.6s</td><td>loops: a caret, a spinner, a live dot</td></tr>
 					<tr><td><code>--delay-notice</code></td><td>2s</td><td>before the interface says what a wait is waiting for</td></tr>
 					<tr><td><code>--ease-standard</code></td><td>cubic-bezier(0.2, 0, 0, 1)</td><td>what changes in place</td></tr>
+					<tr><td><code>--ease-emphasized</code></td><td>cubic-bezier(0.16, 1, 0.3, 1)</td><td>a larger move that settles: the sidebar drawer, a sheet</td></tr>
 					<tr><td><code>--ease-decelerate</code> / <code>--ease-loop</code></td><td>CSS's ease-out / ease-in-out</td><td>what arrives / what goes and comes back</td></tr>
 					<tr><td><code>--z-raised</code> / <code>-sticky</code> / <code>-drawer</code> / <code>-popover</code> / <code>-dialog</code> / <code>-toast</code></td><td>1 / 10 / 20 / 30 / 40 / 50</td><td>a backdrop sits one below what it backs; toasts and modal dialogs are in the browser's top layer</td></tr>
 				</tbody>
 			</table>
+			<p>The agent faces' own loops (a dot's bounce, a blink, a breath) are tier-3 tokens, <code>--face-*</code>: an illustration's choreography, kept apart from the interface's durations.</p>
 			<p>Reduced motion stops all of it. Breakpoints (constants, not tokens): 480 small phone, 640 phone, 720 two panes, 960 docked sidebar.</p>
 		</section>
 	</main>
@@ -147,10 +158,10 @@
 	}).join("")}</tbody></table>`;
 
 	const SPACE = [["0-5", 2], ["1", 4], ["1-5", 6], ["2", 8], ["3", 12], ["4", 16], ["5", 20], ["6", 24], ["8", 32], ["10", 40], ["12", 48], ["16", 64]];
-	document.getElementById("space").innerHTML = SPACE.map(([n, px]) => `<div style="display: flex; align-items: center; gap: var(--space-3)"><code style="min-width: 96px">--space-${n}</code><i style="display: block; height: var(--space-3); width: var(--space-${n}); background: var(--color-accent-solid); border-radius: var(--radius-xs)"></i><span style="font: var(--type-code-sm); color: var(--color-text-muted)">${px}px</span></div>`).join("");
+	document.getElementById("space").innerHTML = SPACE.map(([n, px]) => `<div style="display: flex; align-items: center; gap: var(--space-3)"><code style="min-width: var(--size-96)">--space-${n}</code><i style="display: block; height: var(--size-12); width: var(--space-${n}); background: var(--color-accent-solid); border-radius: var(--radius-xs)"></i><span style="font: var(--type-code-sm); color: var(--color-text-muted)">${px}px</span></div>`).join("");
 
 	document.getElementById("corners").innerHTML = [["xs", 4], ["sm", 6], ["md", 8], ["lg", 12], ["xl", 16], ["full", "999"]].map(([n, px]) => `<div style="text-align: center"><div style="width: var(--space-16); height: var(--space-12); background: var(--color-fill-active); border-radius: var(--radius-${n})"></div><code>--radius-${n}</code><div style="font: var(--type-caption); color: var(--color-text-muted)">${px}px</div></div>`).join("");
-	document.getElementById("shadows").innerHTML = ["1", "2", "3", "4", "control"].map((n) => `<div style="text-align: center"><div style="width: 120px; height: var(--space-16); background: var(--color-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-${n})"></div><code>--shadow-${n}</code></div>`).join("");
+	document.getElementById("shadows").innerHTML = ["1", "2", "3", "4", "control"].map((n) => `<div style="text-align: center"><div style="width: var(--size-120); height: var(--size-64); background: var(--color-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-${n})"></div><code>--shadow-${n}</code></div>`).join("");
 </script>
 </body>
 </html>

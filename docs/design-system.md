@@ -15,9 +15,11 @@ section headings at six different sizes.
 Edit the script, then run `node scripts/design-tokens.ts`. It prints the scales, refuses to write tokens.css if a
 contrast check fails, and lists the failures. `--verbose` prints every check; `--check` only verifies.
 
-**Status:** the app is migrated (§7, all seven steps). style.css reads only tokens; CI fails on a colour or a px
-font size outside tokens.css (`node scripts/design-audit.ts --check`). The stylesheet is 1.7 KB larger gzipped than
-before (54.6 KB against 52.9 KB), mostly the four surfaces each re-declaring every colour role.
+**Status:** the app is migrated (§7, all eight steps). style.css reads only tokens; CI fails on a colour, a type
+value, a corner, a layer, a spacing value, a size, a letter-spacing or a duration or curve outside tokens.css
+(`node scripts/design-audit.ts --check`; what it doesn't check is in §7). Minified with esbuild and gzipped,
+tokens.css and style.css are 55.6 kB against main's 52.5 kB, mostly the four surfaces each re-declaring every colour
+role.
 
 ## 1. Principles
 
@@ -271,10 +273,12 @@ Rules:
   are (and as Primer's base sizes are): 2px steps from 2 to 40, then 44, 48, 52, 56, 64, 72, 96, 120, and the layout
   widths 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760. The scale fixes which sizes
   exist; what a size is for is the rule's. Semantic sizes on top: `--icon-size-xs` … `-2xl` (12, 14, 16, 18, 20, 24),
-  `--touch-target` (44, a finger's target, inside `pointer: coarse`), `--control-h-*`, and the layout tokens below.
+  `--touch-target` (44, a finger's target: inside `pointer: coarse`, and in the phone-width rules, 640 and 719px),
+  `--control-h-*`, and the layout tokens below. A spacing token is not a size: a box 16px wide is `--size-16`.
   Relative sizes stay relative: %, viewport units, `ch`, `em` (an icon sized to its text). A 1px hairline is a
   literal. The migration snapped the sizes off the scale to its nearest step: icons 11, 11.5, 12.5 → 12, 13 → 14,
-  15 and 17 → 16; dots and marks 3 → 4, 4.5 → 4, 5 and 6.5 → 6, 7 → 8, 9 → 10; boxes 42 → 44, 46 → 48, 60 → 64,
+  15 and 17 → 16; dots, marks and thin bars 3 → 4, 4.5 → 4, 5 and 6.5 → 6 (also the tile's line, the agent meter
+  and its pips), 7 → 8, 9 → 10; boxes 15 → 16 (the collapsed rail's attention badge), 42 → 44, 46 → 48, 60 → 64,
   74 → 72, 100 → 96; layout 190 → 200, 220 and 248 → 240, 260 → 280, 300 → 320, 340 → 360, 460 → 480.
 - **Focus:** `outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-offset)` (2px, 2px).
 - **Corners:** `--radius-xs` 4 (a badge in text), `-sm` 6 (chips, file pills), `-md` 8 (controls, rows), `-lg` 12
@@ -290,8 +294,10 @@ Rules:
   (how long a wait goes unremarked before the interface says what it waits for). Curves: `--ease-standard` for what
   changes in place (it replaces CSS's `ease` everywhere), `--ease-emphasized`, `--ease-decelerate` for what arrives
   (CSS's ease-out), `--ease-loop` for what goes and comes back (CSS's ease-in-out). `linear` and `steps()` stay
-  keywords. The agent faces' choreography is tier 3 (`--face-*`: each loop's period, the dots' stagger, the wince).
-  The migration moved 110–130ms to fast, 140ms to base, 180–220ms to moderate. Reduced motion keeps stopping all of it.
+  keywords. The agent faces' choreography is tier 3 (`--face-*`: each loop's period, the dots' stagger, the wince;
+  `--face-blink` every 7.2s, `--face-blink-fast` every 6.4s on a face whose turn it is). The migration moved
+  110–130ms to fast, 140ms to base, 180–220ms to moderate; the sidebar drawer (`--sidebar-slide`) from 220ms on its
+  own curve to `--duration-slow` and `--ease-emphasized`. Reduced motion keeps stopping all of it.
 - **Tracking:** `--tracking-display` −0.02em, `-title` −0.01em, `-overline` 0.06em, `-code` 0.08em (a code read out
   and typed on another device: the pairing code). Otherwise none: the −0.005em, 0.01em and 0.02em nudges went.
 - **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`).
@@ -357,29 +363,37 @@ Usage, Files, Artifacts, a new agent; a project page too from the review fixes o
 | 5. Type | every `font` reads a `--type-*` token, sizes `--font-size-*`; the page-scale block and Geist 700 gone; titles 20px at every width; the per-page table (§6.2) applied | the changes in §4.3 |
 | 6. Space, corners, shadows, layers | radii, drop shadows, z-index and spacing on the tokens; safe-area arithmetic (`calc(8px + env(…))`) and 1px/3px hairline nudges stay | spacing moves by up to 4px (28 → 24 between Usage's and the pages' sections) |
 | 7. Guard | code and avatar colours generated; the last raw colours replaced; `design-audit.ts --check` in CI | the switch track |
-| 8. Sizes, tracking, motion | every width, height and flex basis reads a `--size-*` or a semantic size; letter-spacing a `--tracking-*`; every duration, delay and curve a token | the snaps listed in §5: the sidebar's nav icons 17 → 16px, status dots 7 → 8px, Memory's meter 9 → 10px; CSS's `ease` becomes the standard curve |
+| 8. Sizes, tracking, motion | every width, height and flex basis reads a `--size-*` or a semantic size; letter-spacing a `--tracking-*`; every duration, delay and curve a token, the drawer's too | the snaps listed in §5: the sidebar's nav icons 17 → 16px, status dots 7 → 8px, Memory's meter 9 → 10px; CSS's `ease` becomes the standard curve; the drawer slides in 240ms, not 220ms |
 | Review fixes | the sidebar's group labels; diff corners; phone sheets are the page; padding-sized controls keep main's height; picker layer; control heights and 16px touch fields; forced colours and print; tooltip roles; per-page table; a stronger guard | fixtures of the running block and an approval card against main's stylesheet |
 
 The guard (scripts/css-guard.ts, tested in test/node/css-guard.test.ts, each case by the reason it gives) reads
 every declaration of style.css and of every `*_CSS` / `unsafeCSS` template in the app's TypeScript, with a
-tokenizer that respects strings, url()s and brackets. It checks each part of a value and fails on: a colour in any
-form (hex, `rgb()` … `oklch()`, `color()`, a named colour, a `var()` fallback's, one inside a data URI); a px/rem/pt
-font size; a weight other than 400/500/600 (`font-weight` or the `font` shorthand's); a px line height; a px or rem
-width, height, min or max of either, or flex basis, anywhere in the value (inside `calc()` and a `var()` fallback
-too; 0 and 1px allowed); a letter-spacing other than 0 or a `--tracking-*`; a duration or delay other than 0s, or a
-curve other than `linear` and `steps()`, in a transition or animation; a raw corner
-(or a `calc()` that adjusts no `--radius-*`); a raw z-index (or a `--z-*` adjusted by more than 2); a raw px or rem
-gap, padding or margin, inside a function too; and `var(--x)` with no fallback where nothing declares `--x` (a CSS
-declaration, or a script's `setProperty` or style-object key; a read doesn't count, nor a comment). It allows: mask
-gradients, em and % sizes, unitless line heights, 1px/3px nudges, px inside `calc()`/`env()`/`max()`/`min()`/`clamp()`
-when that function also reads `env()` or `var()` (the safe area, or a token adjusted: `calc(8px + env(…))` passes,
-`calc(17px + 2px)` fails), named colours anywhere inside `@media (forced-colors: active)`, `color-mix()` of tokens (not
-contrast-checked), and two declarations
-by their rule: `.files-media-video { background: #000 }` (a video's letterbox) and `.viewer-body iframe { background:
-#fff }` (a hosted page's own ground). Outside it: index.html's boot splash (it paints before the stylesheet loads),
-inline `style={{}}` widths, custom property definitions (a layout token such as `--sidebar-w: 268px` is where a raw
-size belongs), and four kinds of length the tokens don't cover: positions (`top`, `inset`), grid tracks
-(`grid-template-columns: 76px …`), transforms, and border and outline widths.
+tokenizer that respects strings, url()s and brackets. It reads every length in a value wherever it sits (signed, with
+or without a leading digit, nested in a function, a `var()` fallback), and fails on:
+
+- a colour in any form (hex, `rgb()` … `oklch()`, `color()`, a named colour, a `var()` fallback's, one inside a data
+  URI, base64 or not);
+- a px/rem/pt font size; a weight other than 400/500/600 (`font-weight` or the `font` shorthand's); a px line height;
+- a corner length, unless it is `calc()`'s adjustment of a `--radius-*`;
+- a raw z-index, or a `--z-*` adjusted by more than 2;
+- a gap, padding or margin length, unless it is a 1px or 3px nudge on its own, or sits in arithmetic
+  (`calc()`, `env()`, `max()`, `min()`, `clamp()`) whose innermost function reads `env()` or `var()` itself:
+  `calc(8px + env(…))` passes; `calc(17px + 2px)` fails, nested in a `max()` that reads a token too;
+- a width, height, min or max of either, or flex basis with any length but 0 or 1px, or with a spacing token for a
+  size;
+- a letter-spacing other than 0, `normal` or a `--tracking-*`;
+- a duration or delay other than 0s (a negative one too), or a curve (the ease keywords, `cubic-bezier()`,
+  `linear()`), in a transition or an animation, or in a custom property that holds one (`--sidebar-slide`);
+- `var(--x)` with no fallback where nothing declares `--x` (a CSS declaration, or a script's `setProperty` or
+  style-object key; a read doesn't count, nor a comment).
+
+It allows mask gradients, em and % sizes, unitless line heights, `linear` and `steps()`, named colours anywhere
+inside `@media (forced-colors: active)` (not inside `not (forced-colors: active)`), `color-mix()` of tokens (not
+contrast-checked), and two declarations by their rule: `.files-media-video { background: #000 }` (a video's
+letterbox) and `.viewer-body iframe { background: #fff }` (a hosted page's own ground). Outside it: index.html's boot
+splash (it paints before the stylesheet loads), inline `style={{}}` widths, a custom property's sizes (a layout token
+such as `--sidebar-w: 268px` is where a raw size belongs), and four kinds of length the tokens don't cover: positions
+(`top`, `inset`), grid tracks (`grid-template-columns: 76px …`), transforms, and border and outline widths.
 
 Every colour role is read somewhere or reserved on purpose (test/node/design-tokens.test.ts). Reserved: the meaning
 families' unused steps (accent, success, danger, warning and merged each have the same text, bg, border, solid, hover

@@ -1200,14 +1200,14 @@ body[data-tab="agent-page"] {
 }
 @media (max-width: 719px) {
 	.files-node {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 	.files-node-chev {
 		width: var(--size-36);
 		height: var(--size-40);
 	}
 	.files-node-btn {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 	.files-rail-foot {
 		padding-bottom: calc(10px + env(safe-area-inset-bottom));
@@ -2727,7 +2727,7 @@ textarea.project-notes-field {
 		display: contents;
 	}
 	.project-card .text-button {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 	.project-fold {
 		padding: 0;
@@ -2795,8 +2795,8 @@ textarea.project-notes-field {
 		padding: 0 var(--space-4) var(--space-3);
 	}
 	.project-file button:not(.project-file-name) {
-		min-height: var(--size-44);
-		min-width: var(--size-44);
+		min-height: var(--touch-target);
+		min-width: var(--touch-target);
 	}
 	/* A session's row on two lines, as a phone's lists have them: its title with the row's whole width (two lines of it
 	   at most), then a quiet line of what there is to say: its PR (number and state, a link out to GitHub of its own),
@@ -2937,13 +2937,13 @@ textarea.project-notes-field {
 		max-height: 30vh;
 	}
 	.session-task {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 		padding-block: var(--space-3);
 	}
 	.session-start.round,
 	.session-add.round {
-		width: var(--size-44);
-		height: var(--size-44);
+		width: var(--touch-target);
+		height: var(--touch-target);
 	}
 	/* Its files' tray keeps the touch tray's room for the Remove buttons, without its pull upwards. */
 	.session-new .session-tray {
@@ -7363,8 +7363,8 @@ button:disabled {
 }
 .memory-chevron {
 	flex: none;
-	width: var(--size-16);
-	height: var(--size-16);
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
 	color: var(--color-text-muted);
 	transition: transform var(--duration-base) var(--ease-standard);
 }
@@ -8190,7 +8190,7 @@ button.danger {
 /* A phone: the title is a finger's 44px tall to tap, as the actions beside it are. */
 @media (max-width: 640px) {
 	.today-open {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 		align-items: center;
 	}
 }
@@ -8223,8 +8223,8 @@ button.danger {
 		margin-right: calc(-1 * var(--space-2));
 	}
 	:is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
-		min-width: var(--size-44);
-		min-height: var(--size-44);
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
 		padding: 0;
 		justify-content: center;
 		border-color: transparent;
@@ -8282,7 +8282,7 @@ button.danger {
 	--sidebar-w: 268px;
 	--sidebar-rail-w: 56px;
 	/* The sidebar slides, docked or a drawer: fast, then easing in to rest. */
-	--sidebar-slide: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+	--sidebar-slide: var(--duration-slow) var(--ease-emphasized);
 }
 /* How far open the sidebar is, 0 to 1: body[data-sidebar] says, or a finger dragging it (drawer.tsx, inline). Not
    inherited, so moving it restyles nothing inside. */
@@ -8408,10 +8408,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 @media (min-width: 960px) {
 	.bar #sidebar-toggle {
 		display: none;
-	}
-	/* The head keeps the button's height, so the title stays level with the bar. */
-	.sidebar-head {
-		min-height: var(--size-48);
 	}
 }
 
@@ -10971,9 +10967,9 @@ body:not([data-tab="agent"]) .temp-banner {
 @media (max-width: 640px) {
 	.temp-toggle {
 		justify-content: center;
-		width: var(--size-44);
-		height: var(--size-44);
-		min-height: var(--size-44);
+		width: var(--touch-target);
+		height: var(--touch-target);
+		min-height: var(--touch-target);
 		padding: 0;
 		border-color: transparent;
 		border-radius: 50%;
@@ -11686,7 +11682,7 @@ body:not([data-tab="agent"]) .agent-next {
 		flex: 1;
 	}
 	.save-pill > button {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 }
 
@@ -11757,7 +11753,7 @@ body:not([data-tab="agent"]) .agent-next {
 }
 @media (max-width: 640px) {
 	.agent-grant button {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 }
 
@@ -12096,8 +12092,8 @@ a.setup-chip:hover {
 	position: absolute;
 	top: 2px;
 	right: 2px;
-	min-width: var(--space-4);
-	height: var(--space-4);
+	min-width: var(--size-16);
+	height: var(--size-16);
 	padding: 0 var(--space-1);
 	border-radius: var(--radius-full);
 	background: var(--color-fill-active);
@@ -12251,8 +12247,8 @@ a.setup-chip:hover {
 	position: absolute;
 	top: -4px;
 	right: -5px;
-	min-width: var(--space-4);
-	height: var(--space-4);
+	min-width: var(--size-16);
+	height: var(--size-16);
 	padding: 0 var(--space-1);
 	border-radius: var(--radius-full);
 	background: var(--color-text);
@@ -15228,7 +15224,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 @media (max-width: 640px) {
 	.agent-form .agent-grant button.ghost {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 }
 .settings .settings-card > .setting {
@@ -15692,7 +15688,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		animation: face-blink var(--face-blink) var(--ease-loop) var(--face-phase, 0s) infinite;
 	}
 	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="turn"] .f-eyes {
-		animation: face-blink var(--face-blink-slow) var(--ease-loop) var(--face-phase, 0s) infinite;
+		animation: face-blink var(--face-blink-fast) var(--ease-loop) var(--face-phase, 0s) infinite;
 	}
 	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="working"] .f-eyes {
 		animation: face-think-drift var(--face-drift) var(--ease-loop) var(--face-phase, 0s) infinite;
@@ -16020,14 +16016,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		box-sizing: border-box;
 	}
 	.avatar-button {
-		min-width: var(--size-44);
-		min-height: var(--size-44);
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
 	}
 	.avatar-done {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 	.avatar-kinds > button {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 	/* Four to a row, three even rows of the twelve. */
 	.face-picks {
@@ -16102,8 +16098,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		color: var(--color-text);
 	}
 	.bar .icon-button {
-		min-width: var(--size-44);
-		min-height: var(--size-44);
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
 	}
 	/* The pressed Temporary: a 36px disc inside its 44px target, clear of the bar's edge, not a 44px pale disc against
 	   it. */
@@ -16146,7 +16142,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		padding-left: var(--space-1-5);
 	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent[role="button"] {
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
 		display: flex;
@@ -16180,8 +16176,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		color: var(--color-text);
 	}
 	.sheet.page > .panel-head .icon-button {
-		min-width: var(--size-44);
-		min-height: var(--size-44);
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
 		color: var(--color-text);
 	}
 
@@ -16193,7 +16189,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	 * just clear of the home indicator, not a full gap above it.
 	 */
 	.approvals {
-		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 190px. */
+		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 200px. */
 		max-height: min(max(calc(70dvh - var(--size-120)), var(--size-280)), calc(100dvh - var(--size-200)));
 	}
 	.approvals:not(.approvals-docked):has(.approval-room[data-all]) {
@@ -16253,7 +16249,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	.starter {
 		width: auto;
-		min-height: var(--size-44);
+		min-height: var(--touch-target);
 		padding: 0 var(--space-3);
 		font: var(--type-label);
 		border-color: var(--color-border-strong);

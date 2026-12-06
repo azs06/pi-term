@@ -229,8 +229,8 @@ body.sg {
 }
 .sg-swatch {
 	display: inline-block;
-	width: var(--space-8);
-	height: var(--space-6);
+	width: var(--size-32);
+	height: var(--size-24);
 	border-radius: var(--radius-sm);
 	border: 1px solid var(--color-border-subtle);
 	vertical-align: middle;
@@ -252,7 +252,7 @@ body.sg {
 	text-align: center;
 }
 .sg-scales i {
-	height: var(--space-8);
+	height: var(--size-32);
 	border-radius: var(--radius-xs);
 }
 .sg-two {
@@ -269,7 +269,7 @@ body.sg {
 	padding: var(--space-4);
 	border-radius: var(--radius-lg);
 	border: 1px solid var(--color-border-subtle);
-	min-height: var(--space-16);
+	min-height: var(--size-64);
 }
 .sg-cards {
 	display: grid;

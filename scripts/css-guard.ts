@@ -7,22 +7,26 @@
  * Declarations are read with a tokenizer that respects strings, url()s and brackets, so a ";" inside a data URI, a
  * rule on one line or a comment before a declaration changes nothing. Each value is checked part by part:
  *   colour     hex, rgb()/hsl()/hwb()/lab()/lch()/oklab()/oklch()/color(), a named colour (a var() fallback too),
- *              any of these inside a data URI (decoded)
+ *              any of these inside a data URI (decoded, base64 too)
  *   type       a px/rem/pt font size (font-size, the font shorthand, a custom property named …font-size…); a weight
  *              other than 400, 500, 600 (font-weight, or the font shorthand's); a px or rem line height
  *   corners    a raw length in border-radius, unless it adjusts a --radius-* token (calc(var(--radius-lg) - 1px))
  *   layers     a raw z-index, unless it is 0, -1, auto, a --z-* token, or one adjusted by 1 or 2
  *   space      a raw px or rem gap, padding or margin other than 1px and 3px (hairline nudges); raw px inside
- *              calc(), env(), max(), min() or clamp() only when that function also reads env() or var() (the
- *              safe area, or a token adjusted): calc(8px + env(safe-area-inset-top)) passes, calc(17px + 2px) fails
+ *              calc(), env(), max(), min() or clamp() only when the innermost of them reads env() or var() itself
+ *              (the safe area, or a token adjusted): calc(8px + env(safe-area-inset-top)) passes, calc(17px + 2px)
+ *              fails, also inside max(var(--space-2), …)
  *   sizes      a px or rem width, height, min/max of either, inline/block size or flex basis, anywhere in the
- *              value (calc(100% - 56px) and a var() fallback too), other than 0 and 1px
+ *              value (calc(100% - 56px) and a var() fallback too), other than 0 and 1px; a spacing token as a size
  *   tracking   a letter-spacing other than 0, normal or a --tracking-* token
- *   motion     a duration or delay other than 0s, or a curve (ease…, cubic-bezier()), in transition or animation
- *              or their -duration, -delay and -timing-function; linear and steps() are allowed
+ *   motion     a duration or delay other than 0s (negative too), or a curve (ease…, cubic-bezier(), linear()), in
+ *              transition or animation or their -duration, -delay and -timing-function, or in a custom property
+ *              that holds one; the linear keyword and steps() are allowed
  *   variables  var(--x) without a fallback, where --x is declared nowhere (in CSS, or written by a script)
- * Not checked: positions (top, inset…), grid tracks, transforms, border and outline widths, and custom property
- * definitions (a layout token such as --sidebar-w is where a raw size belongs).
+ *   lengths    each check above reads every length in the value: signed, with or without a leading digit, nested in
+ *              a function, in a var() fallback
+ * Not checked: positions (top, inset…), grid tracks, transforms, border and outline widths, and a custom property's
+ * sizes (a layout token such as --sidebar-w is where a raw size belongs; its motion is checked).
  * Allowed: mask images (their #000 sets alpha), em and % sizes (relative to the text they sit in), unitless line
  * heights, named colours inside @media (forced-colors: active), color-mix() of tokens, and the declarations a caller allows by selector.
  */
@@ -43,14 +47,12 @@ const COLOR_FN = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i;
 const HEX = /#[0-9a-f]{3,8}\b/i;
 const SPACE_PROPS = /^(?:gap|row-gap|column-gap|padding(?:-[a-z-]+)?|margin(?:-[a-z-]+)?)$/;
 const ARITHMETIC = /^(?:calc|env|max|min|clamp)$/i;
-const LENGTH = /^-?\d+(?:\.\d+)?(?:px|rem|pt)$/i;
 const SIZE_PROPS = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis|flex)$/;
 const MOTION_PROPS = /^(?:transition|animation)(?:-duration|-delay|-timing-function)?$/;
-/** A px or rem literal anywhere in a value (inside a function or a var() fallback too), other than 0 and a 1px hairline. */
-const RAW_SIZE = /(?<![\w.-])(?!0(?:\.0+)?(?:px|rem)\b|1px\b)\d*\.?\d+(?:px|rem)\b/i;
-/** A time other than 0s. */
-const RAW_TIME = /(?<![\w.-])(?!0+(?:\.0+)?m?s\b)\d*\.?\d+m?s\b/i;
-const RAW_EASE = /\b(?:ease|ease-in|ease-out|ease-in-out|cubic-bezier)\b/i;
+/** A time other than 0s, signed or not (a negative delay starts a loop part-way). */
+const RAW_TIME = /(?<![\w.])-?(?!0+(?:\.0+)?m?s\b)(?:\d+\.?\d*|\.\d+)m?s\b/i;
+/** A curve: CSS's ease keywords (not part of a longer name, such as a keyframes' ease-in-slide), cubic-bezier() and linear(). */
+const RAW_EASE = /(?<![\w-])(?:ease|ease-in|ease-out|ease-in-out)(?![\w-])|(?<![\w-])(?:cubic-bezier|linear)\(/i;
 
 /** A declaration; `selector` is its rule's, `context` every enclosing prelude (@media and rules), outermost first. */
 type Decl = { prop: string; value: string; selector: string; context: string; at: number };
@@ -160,6 +162,45 @@ function parts(value: string): string[] {
 }
 const fnName = (part: string) => /^([a-z-]+)\(/i.exec(part)?.[1]?.toLowerCase();
 
+/**
+ * Every px, rem or pt literal in a value, signed (calc(-10px + 100%)), with or without a leading digit (.5rem), and
+ * the innermost function it sits in (an unnamed bracket is transparent): `fn` its name, `inner` its text. A var()
+ * fallback is a literal inside var. Custom property names, url()s and strings are skipped.
+ */
+type Length = { text: string; n: number; fn?: string; inner?: string };
+function lengths(value: string): Length[] {
+	const v = value.replace(/--[\w-]+/g, (m) => " ".repeat(m.length));
+	const out: Length[] = [];
+	const stack: { fn: string; open: number }[] = [];
+	const close = (open: number) => {
+		let depth = 0;
+		for (let j = open; j < v.length; j++) {
+			if (v[j] === "(") depth++;
+			else if (v[j] === ")" && --depth === 0) return j + 1;
+		}
+		return v.length;
+	};
+	for (let i = 0; i < v.length; i++) {
+		const c = v[i]!;
+		if (c === '"' || c === "'") {
+			i = endOfString(v, i) - 1;
+		} else if (c === "(") {
+			const fn = /([a-z-]*)$/i.exec(v.slice(0, i))![1]!.toLowerCase();
+			if (fn === "url") i = close(i) - 1;
+			else stack.push({ fn, open: i });
+		} else if (c === ")") stack.pop();
+		else if (!/[\w.]/.test(v[i - 1] ?? "")) {
+			const m = /^-?(?:\d+\.?\d*|\.\d+)(?:px|rem|pt)\b/i.exec(v.slice(i));
+			if (m) {
+				const at = [...stack].reverse().find((f) => f.fn);
+				out.push({ text: m[0], n: parseFloat(m[0]), fn: at?.fn, inner: at ? value.slice(at.open - at.fn.length, close(at.open)) : undefined });
+				i += m[0].length - 1;
+			}
+		}
+	}
+	return out;
+}
+
 /** What a data URI draws, decoded; other url()s and strings blanked (a path or a name isn't a colour). */
 function colourText(value: string): { plain: string; data: string } {
 	let data = "";
@@ -167,7 +208,8 @@ function colourText(value: string): { plain: string; data: string } {
 		.replace(/url\(\s*(?:"(data:[^"]*)"|'(data:[^']*)'|(data:[^)]*))\s*\)/gi, (_, a?: string, b?: string, c?: string) => {
 			const uri = a ?? b ?? c ?? "";
 			try {
-				data += " " + decodeURIComponent(uri.replace(/^data:[^,]*,/, ""));
+				const body = uri.replace(/^data:[^,]*,/, "");
+				data += " " + (/^data:[^,]*;base64,/i.test(uri) ? Buffer.from(body, "base64").toString("utf8") : decodeURIComponent(body));
 			} catch {
 				data += " " + uri;
 			}
@@ -194,52 +236,48 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		// Colour.
 		if (!/^(?:-webkit-)?mask(?:-image)?$/.test(prop)) {
 			const { plain, data } = colourText(value);
-			const inForced = /forced-colors\s*:\s*active/.test(context);
+			const inForced = /(?<!\bnot\s*)\(\s*forced-colors\s*:\s*active\s*\)/i.test(context);
 			if (HEX.test(plain) || COLOR_FN.test(plain)) say("colour outside tokens");
 			else if (!inForced && words(plain).some((w) => NAMED.has(w))) say("named colour");
 			if (data && (HEX.test(data) || COLOR_FN.test(data) || words(data.replace(/<\/?[a-z]+|[a-z-]+=/gi, " ")).some((w) => NAMED.has(w))))
 				say("colour in a data URI");
 		}
+		// Lengths: every literal, wherever it sits (a var() fallback, a nested calc()); 0 is never raw.
+		const lens = lengths(value).filter((l) => l.n !== 0);
 		// Type.
-		const rawLengthIn = (v: string) => parts(v).some((p) => LENGTH.test(p) || (fnName(p) && /(?<![\w-])\d+(?:\.\d+)?(?:px|rem|pt)\b/.test(p.replace(/var\([^)]*\)/g, ""))));
-		if ((prop === "font-size" || (prop.startsWith("--") && prop.includes("font-size"))) && rawLengthIn(value)) say("raw font size");
+		if ((prop === "font-size" || prop === "font" || (prop.startsWith("--") && prop.includes("font-size"))) && lens.length) say("raw font size");
 		if (prop === "font") {
-			const sizes = top.filter((p) => !/^(?:normal|italic|oblique|semi-condensed|condensed|expanded|small-caps)$/i.test(p));
-			if (sizes.some((p) => /^\d+(?:\.\d+)?(?:px|rem|pt)$/i.test(p))) say("raw font size");
 			const weight = top.find((p) => /^\d{3}$|^(?:bold|bolder|lighter)$/i.test(p));
 			if (weight && !/^(?:400|500|600)$/.test(weight)) say("font weight outside 400/500/600");
 		}
 		if (prop === "font-weight" && !/^(?:400|500|600|inherit|normal|var\(--[\w-]+\))$/.test(value)) say("font weight outside 400/500/600");
-		if (prop === "line-height" && top.some((p) => /\d(?:px|rem)$/i.test(p))) say("raw line height");
-		// Corners.
+		if (prop === "line-height" && lens.length) say("raw line height");
+		// Corners: a literal only as calc()'s adjustment of a --radius-* token (calc(var(--radius-lg) - 1px)).
 		if (/^border(?:-[a-z]+)*-radius$/.test(prop) || (prop.startsWith("--") && prop.endsWith("radius-override"))) {
-			for (const p of top) {
-				if (LENGTH.test(p) && !/^0(?:px)?$/.test(p)) say("raw corner");
-				else if (fnName(p) === "calc" && !/var\(--radius-/.test(p)) say("raw corner");
-			}
+			if (lens.some((l) => !(l.fn === "calc" && /var\(\s*--radius-/.test(l.inner ?? "")))) say("raw corner");
 		}
 		// Layers.
 		if (prop === "z-index" && !/^(?:0|-1|auto|inherit|var\(--z-[\w-]+\)|calc\(var\(--z-[\w-]+\) [+-] [12]\))$/.test(value)) say("raw z-index");
-		// Space: each top-level part. Raw px inside arithmetic is allowed only when it adjusts a token or the safe area
-		// (calc(8px + env(safe-area-inset-top)), max(var(--space-2), 12px)); calc(17px + 2px) is a raw length.
+		// Space: a literal is allowed as a 1px or 3px nudge on its own, or inside arithmetic whose innermost function
+		// itself reads env() or var(): the safe area, or a token adjusted (calc(8px + env(safe-area-inset-top)),
+		// max(var(--space-2), 12px)). calc(17px + 2px) is raw wherever it is nested, and so is a var() fallback.
 		if (SPACE_PROPS.test(prop)) {
-			const raw = top.filter((p) => {
-				const fn = fnName(p);
-				if (!fn) return LENGTH.test(p) && !/^-?[13]px$|^-?0(?:px)?$/.test(p);
-				if (fn === "var") return false;
-				if (!/(?<![\w-])\d+(?:\.\d+)?(?:px|rem)\b/.test(p.replace(/var\([^)]*\)/g, ""))) return false;
-				return !ARITHMETIC.test(fn) || !/\b(?:env|var)\(/.test(p);
-			});
-			if (raw.length) say("raw spacing");
+			const ok = (l: Length) =>
+				l.fn === undefined ? Math.abs(l.n) === 1 || Math.abs(l.n) === 3 : ARITHMETIC.test(l.fn) && /\b(?:env|var)\(/.test(l.inner ?? "");
+			if (lens.some((l) => !ok(l))) say("raw spacing");
 		}
-		// Sizes: every px or rem in a width, height or flex basis, inside arithmetic too, is a --size-* (or a semantic
-		// size: --icon-size-*, --control-h-*, --touch-target, a layout token). %, viewport units, ch and em are relative.
-		if (SIZE_PROPS.test(prop) && RAW_SIZE.test(value)) say("raw size");
+		// Sizes: every px or rem in a width, height or flex basis, inside arithmetic and a var() fallback too, is a
+		// --size-* or a semantic size (--icon-size-*, --control-h-*, --touch-target, a layout token); a 1px hairline is
+		// a literal. %, viewport units, ch and em are relative. A spacing token is not a size.
+		if (SIZE_PROPS.test(prop)) {
+			if (lens.some((l) => Math.abs(l.n) !== 1)) say("raw size");
+			if (/var\(\s*--space-/.test(value) && !/\b(?:calc|max|min|clamp)\(/.test(value)) say("size from the spacing scale");
+		}
 		// Tracking: a --tracking-* token, or none.
 		if (prop === "letter-spacing" && !/^(?:0|normal|inherit|var\(--tracking-[\w-]+\))$/.test(value)) say("raw letter-spacing");
 		// Motion: durations and delays are --duration-* / --delay-* (or a face's --face-*); curves are --ease-*.
 		// linear and steps() are mechanical and allowed; so is 0s. Custom property names are not read as words.
-		if (MOTION_PROPS.test(prop)) {
+		if (MOTION_PROPS.test(prop) || (prop.startsWith("--") && (RAW_EASE.test(value.replace(/--[\w-]+/g, " ")) || /^-?(?:\d+\.?\d*|\.\d+)m?s\b/.test(value)))) {
 			const bare = value.replace(/--[\w-]+/g, " ");
 			if (RAW_TIME.test(bare)) say("raw duration");
 			if (RAW_EASE.test(bare)) say("raw easing");

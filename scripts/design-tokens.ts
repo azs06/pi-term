@@ -472,12 +472,12 @@ const AVATARS: Record<string, [Hex, Hex]> = {
 
 /** The fields a touch screen sets at 16px. */
 const TOUCH_FIELDS = ':is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select)';
-/** What a touch screen changes: a finger's targets, and 16px fields so iOS doesn't zoom in on focus. Text stays. */
 /** The size scale (px): 2px steps to 40, 4px steps to 56, then the few larger boxes and the layout widths in use. */
 const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 44, 48, 52, 56, 64, 72, 96, 120, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760];
 /** The faces' loops and their one gesture: a dot's bounce (and the stagger between three), a glow, a spark, a perk,
- * a blink and a slower one, a drift, a breath, and the wince when a run fails. */
-const FACE_MOTION: [string, string][] = [["dot", "1.8s"], ["dot-stagger", "0.3s"], ["glow", "2.2s"], ["spark", "2.6s"], ["perk", "5.4s"], ["blink", "7.2s"], ["blink-slow", "6.4s"], ["drift", "3.8s"], ["breathe", "4s"], ["wince", "0.52s"]];
+ * a blink (every 7.2s; every 6.4s on a face whose turn it is), a drift, a breath, and the wince when a run fails. */
+const FACE_MOTION: [string, string][] = [["dot", "1.8s"], ["dot-stagger", "0.3s"], ["glow", "2.2s"], ["spark", "2.6s"], ["perk", "5.4s"], ["blink", "7.2s"], ["blink-fast", "6.4s"], ["drift", "3.8s"], ["breathe", "4s"], ["wince", "0.52s"]];
+/** What a touch screen changes: a finger's targets, and 16px fields so iOS doesn't zoom in on focus. Text stays. */
 const TOUCH = ["--control-h-sm: 44px;", "--control-h-md: 44px;", "--control-h-lg: 48px;", "--type-input: 400 16px/24px var(--font-sans);"];
 
 function render(): string {
@@ -598,7 +598,8 @@ function render(): string {
 	--control-h-sm: 32px;
 	--control-h-md: 36px;
 	--control-h-lg: 44px;
-	/* A finger's target on a touch screen, whatever the control: Apple's 44pt. It doesn't grow on touch; it is touch. */
+	/* A finger's target, whatever the control: Apple's 44pt. Read where the device is touch (pointer: coarse) or the
+	   width is a phone's (640 and 719px rules). It doesn't grow on touch; it is the touch size. */
 	--touch-target: 44px;
 	--focus-ring-width: 2px;
 

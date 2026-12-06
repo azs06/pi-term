@@ -290,7 +290,7 @@
 	--face-spark: 2.6s;
 	--face-perk: 5.4s;
 	--face-blink: 7.2s;
-	--face-blink-slow: 6.4s;
+	--face-blink-fast: 6.4s;
 	--face-drift: 3.8s;
 	--face-breathe: 4s;
 	--face-wince: 0.52s;
@@ -379,7 +379,8 @@
 	--control-h-sm: 32px;
 	--control-h-md: 36px;
 	--control-h-lg: 44px;
-	/* A finger's target on a touch screen, whatever the control: Apple's 44pt. It doesn't grow on touch; it is touch. */
+	/* A finger's target, whatever the control: Apple's 44pt. Read where the device is touch (pointer: coarse) or the
+	   width is a phone's (640 and 719px rules). It doesn't grow on touch; it is the touch size. */
 	--touch-target: 44px;
 	--focus-ring-width: 2px;
 

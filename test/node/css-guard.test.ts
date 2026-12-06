@@ -55,6 +55,23 @@ it.each([
 	[".a { transition: opacity var(--duration-fast) ease; }", "raw easing"],
 	[".a { transition-timing-function: cubic-bezier(0.2, 0, 0, 1); }", "raw easing"],
 	[".a { animation: dot var(--face-dot) linear calc(var(--face-phase, 0s) + 0.3s) infinite; }", "raw duration"],
+	// Gemini's holes: negative values, linear(), a leading dot, var() fallbacks, nesting, a custom property's motion.
+	[".a { animation-delay: -0.3s; }", "raw duration"],
+	[".a { animation: spin var(--duration-spin) linear -0.5s infinite; }", "raw duration"],
+	[".a { width: calc(-10px + 100%); }", "raw size"],
+	[".a { width: var(--x, -20px); }", "raw size"],
+	[".a { transition: transform var(--duration-base) linear(0, 0.25, 1); }", "raw easing"],
+	[".a { font-size: .9375rem; }", "raw font size"],
+	[".a { border-radius: .5rem; }", "raw corner"],
+	[".a { gap: .5rem; }", "raw spacing"],
+	[".a { font-size: var(--x, 13px); }", "raw font size"],
+	[".a { line-height: var(--x, 20px); }", "raw line height"],
+	[".a { border-radius: var(--radius-lg, 8px); }", "raw corner"],
+	[".a { padding: var(--x, 12px); }", "raw spacing"],
+	[".a { padding: max(var(--space-2), calc(17px + 2px)); }", "raw spacing"],
+	[".a { --slide: 0.22s cubic-bezier(0.22, 1, 0.36, 1); }", "raw duration"],
+	[".a { --slide: var(--duration-slow) ease-out; }", "raw easing"],
+	[".a { height: var(--space-4); }", "size from the spacing scale"],
 ])("catches %s as a %s", (css, reason) => {
 	expect(why(css)).toContain(reason);
 });
@@ -95,6 +112,7 @@ it("allows raw px in arithmetic only when it adjusts a token or the safe area", 
 });
 
 it("allows a named colour only inside @media (forced-colors: active), at any depth", () => {
+	expect(why("@media not (forced-colors: active) { .a { color: black; } }"), "not forced colours").toEqual(["named colour"]);
 	expect(why("@media (forced-colors: active) { .a .b { color: black; } }")).toEqual([]);
 	expect(why("@media (forced-colors: active) { @supports (display: grid) { .a { border-color: white; } } }")).toEqual([]);
 	expect(why("@media (prefers-contrast: more) { .a { color: black; } }")).toEqual(["named colour"]);
@@ -125,6 +143,15 @@ it("allows sizes, tracking and motion that read tokens, relative units, a 1px ha
 	--sidebar-w: 268px;
 }`),
 	).toEqual([]);
+});
+
+it("reads a base64 data URI, and doesn't take a keyframes' name for a curve", () => {
+	const svg = Buffer.from("<svg fill='#ff0000'/>").toString("base64");
+	expect(why(`.a { background-image: url("data:image/svg+xml;base64,${svg}"); }`)).toEqual(["colour in a data URI"]);
+	expect(why(".a { animation: ease-in-slide var(--duration-base) var(--ease-standard); }")).toEqual([]);
+	expect(why(".a { animation: slide-ease var(--duration-base) var(--ease-standard); }")).toEqual([]);
+	expect(why(".a { padding-inline: max(var(--gutter), calc(var(--gutter) - 8px + (100% - 760px) / 2)); }")).toEqual([]);
+	expect(why(".a { --sidebar-w: 268px; --slide: var(--duration-slow) var(--ease-emphasized); width: calc(100% - var(--space-4)); }")).toEqual([]);
 });
 
 it("allows exactly the declaration it is told to, in exactly that rule", () => {
