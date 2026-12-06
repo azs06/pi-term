@@ -12,7 +12,7 @@ it("public/app/tokens.css is the generator's output", async () => {
 it("every generated colour pair meets its contrast", () => {
 	const { checks, failed } = generate();
 	// The exact count, so a refactor can't drop checks unnoticed: update it when roles or surfaces change.
-	expect(checks.length).toBe(1114);
+	expect(checks.length).toBe(1130);
 	expect(failed.map((c) => `${c.what}: ${c.ratio.toFixed(2)}:1 < ${c.min}`)).toEqual([]);
 });
 
@@ -107,11 +107,11 @@ it("dialogs own their surface, and only the sidebar is on the drawer's layer", a
 	const own = [];
 	for (const f of walk("public/app/ui")) {
 		const src = await readFile(f, "utf8");
-		for (const m of src.matchAll(/<Dialog\b[\s\S]*?>/g)) if (/className="[^"]*\bsurface-raised\b/.test(m[0])) own.push(f);
+		// The tag up to its own closing ">", not the ">" of an arrow function inside a prop.
+		for (const m of src.matchAll(/<Dialog\b(?:=>|[^>])*>/g)) if (/className=(?:"[^"]*|\{[^}]*)\bsurface-raised\b/.test(m[0])) own.push(f);
 	}
 	expect(own, "a <Dialog> call site that adds surface-raised itself").toEqual([]);
-	const dialog = await readFile("public/app/ui/common/Dialog.tsx", "utf8");
-	expect(dialog).toContain('surface = "raised"');
+	// What Dialog renders: test/node/app-dialog.test.ts.
 	const { declarations } = await import("../../scripts/css-guard.ts");
 	const drawer = declarations(await readFile("public/app/style.css", "utf8"))
 		.filter((d) => d.prop === "z-index" && /--z-drawer/.test(d.value))

@@ -45,6 +45,10 @@
 							<button type="button" class="action-pill" disabled>Grant ~/pi-term-sessions</button>
 							<button type="button" class="primary" disabled aria-busy="true">Saving…</button>
 						</div>
+						<div class="agent-actions" style="margin-top: var(--space-4)"><button type="button" class="ghost" disabled>Cancel</button><button type="submit" class="primary" disabled>Create agent</button></div>
+						<div class="settings" style="margin-top: var(--space-4)">
+							<div class="settings-card"><div class="setting"><span class="setting-text"><span>Access token</span><small>Saved here; Forget signs this browser out</small></span><button type="button" class="danger" disabled>Forget</button></div></div>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -95,7 +99,7 @@
 				</div>
 			</div>
 			<h3>Checkboxes, radios and switches</h3>
-			<p>A checkbox or radio inside a page; a <code>.switch</code> (with <code>role="switch"</code>) for a setting that takes effect at once. Disabled while it connects; busy while it asks the browser. <span style="font: var(--type-caption)">sidebar/Experimental.tsx, settings/SettingsPage.tsx, settings/Integrations.tsx, pages/AlertsSection.tsx</span></p>
+			<p>A checkbox or radio inside a page; a <code>.switch</code> (with <code>role="switch"</code>) for a setting that takes effect at once. Disabled while it connects; busy while it asks the browser; a tick or a choice disabled while it saves keeps its mark. The agent form's choices put the label beside the radio. <span style="font: var(--type-caption)">sidebar/Experimental.tsx, settings/SettingsPage.tsx, settings/Integrations.tsx, pages/AlertsSection.tsx</span></p>
 			<div class="sg-example" data-sg-id="checks-and-switches">
 				<div class="sg-stage">
 					<div class="page-view settings">
@@ -121,6 +125,15 @@
 							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="checkbox" checked /> Main writes a short brief</label>
 							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r" checked /> Every day</label>
 							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r" /> Weekdays</label>
+						</div>
+						<div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); margin-top: var(--space-4)">
+							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="checkbox" checked disabled /> Saving: ask first</label>
+							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r2" checked disabled /> Studio Mac</label>
+							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r2" disabled /> Cloud</label>
+						</div>
+						<div class="agent-form" style="margin-top: var(--space-4)">
+							<div class="agent-runs-choice"><input type="radio" name="sg-runs" value="day" id="sg-runs-day" checked /><label for="sg-runs-day">Every day</label></div>
+							<div class="agent-runs-choice"><input type="radio" name="sg-runs" value="hours" id="sg-runs-hours" /><label for="sg-runs-hours">Every few hours</label></div>
 						</div>
 					</div>
 				</div>

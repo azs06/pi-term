@@ -3098,7 +3098,6 @@ textarea.project-notes-field {
 	color: var(--color-bg);
 }
 .project-repos button.repo-added:disabled {
-	opacity: 1;
 	border-color: transparent;
 	background: transparent;
 	color: var(--color-text-muted);
@@ -3713,7 +3712,7 @@ textarea.project-notes-field {
 .approval-more {
 	display: inline-grid;
 	place-items: center;
-	width: var(--size-32);
+	width: var(--control-h-sm);
 	height: var(--control-h-sm);
 	min-width: 0;
 	min-height: 0;
@@ -6285,9 +6284,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	}
 }
 @media (pointer: coarse) {
-	.draft-offer-take {
-		min-height: var(--size-40);
-	}
 	.draft-offer-dismiss {
 		width: var(--touch-target);
 		height: var(--touch-target);
@@ -6585,14 +6581,6 @@ button:where(.primary) {
 	color: var(--color-bg);
 	border: 1px solid var(--color-text);
 }
-/* The two buttons drawn in a meaning's ink rather than a fill's role (primary in --color-text, danger in --color-danger):
-   disabled, the one disabled look (tokens.css), not that ink faded. */
-button:is(.primary, .danger):disabled {
-	background: var(--color-disabled-fill);
-	border-color: var(--color-disabled-border);
-	color: var(--color-disabled-text);
-	box-shadow: none;
-}
 button:where(.primary:not(.round)) {
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-3);
@@ -6603,6 +6591,10 @@ button:where(.primary:not(.round)) {
 
 button:disabled {
 	cursor: default;
+}
+/* A browser dims a disabled select itself (Chromium: opacity 0.7); the roles do it here. */
+select:disabled {
+	opacity: 1;
 }
 
 /*
@@ -6750,7 +6742,21 @@ button:disabled {
 	border-radius: 50%;
 	background: var(--color-primary, var(--color-text));
 }
-:is(.page-view, .sheet, .token) :is(input, select, textarea):disabled {
+:is(.page-view, .sheet, .token) :is(input[type="checkbox"]:not(.switch), input[type="radio"]):disabled {
+	border-color: var(--color-disabled-border);
+	cursor: not-allowed;
+}
+:is(.page-view, .sheet, .token) input[type="radio"]:checked:disabled {
+	border-color: var(--color-disabled-text);
+}
+:is(.page-view, .sheet, .token) input[type="radio"]:checked:disabled::before {
+	background: var(--color-disabled-text);
+}
+:is(.page-view, .sheet, .token) input[type="checkbox"]:not(.switch):checked:disabled {
+	border-color: var(--color-disabled-text);
+	background-color: var(--color-disabled-fill);
+}
+:is(.page-view, .sheet, .token) :is(input:not(.switch, [type="checkbox"], [type="radio"]), select, textarea):disabled {
 	background: var(--color-disabled-fill);
 	color: var(--color-disabled-text);
 	cursor: not-allowed;
@@ -7296,7 +7302,7 @@ button:disabled {
 .memory-entry-more:hover,
 .memory-entry-more:focus-visible,
 .memory-item-main:focus-within > .memory-entry-more {
-	opacity: 1;
+	color: var(--color-text);
 }
 
 /* Recent verbatim exchanges */
@@ -11333,8 +11339,8 @@ body:not([data-tab="agent"]) .agent-next {
 	padding-left: var(--space-6);
 }
 .agent-form .agent-day {
-	width: var(--size-36);
-	min-width: var(--size-36);
+	width: var(--control-h-md);
+	min-width: var(--control-h-md);
 	height: var(--control-h-md);
 	padding: 0;
 	justify-content: center;
@@ -11402,7 +11408,7 @@ body:not([data-tab="agent"]) .agent-next {
 	margin: 0;
 	color: var(--color-text-muted);
 }
-/* A text button (.text-button's look, with the projects' rules) that is off: faded, as every off button is. */
+/* A text button (.text-button's look, with the projects' rules) that is off: the disabled roles (tokens.css). */
 .link-button:disabled {
 	cursor: default;
 }
@@ -13098,7 +13104,7 @@ body:has(#mention-menu) .starters {
 /*
  * Switch: off, a knob of the card's colour with a fine edge on a mid-grey track; on, the brand track with its knob in
  * --color-on-accent (via --color-primary / --color-on-primary). The knob only moves and the track only darkens or lightens, so off never
- * reads as disabled (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and
+ * reads as disabled (a disabled switch's knob is the disabled text, its track the disabled edge or fill). The off track keeps 3:1 against the page, the sidebar and
  * the cards, and the knob 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
  */
 .switch {
@@ -16512,7 +16518,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 @media (hover: hover) {
 	.agent-metric-edit:hover {
-		opacity: 1;
+		color: var(--color-text);
 	}
 }
 .agent-metric-val {
@@ -17084,6 +17090,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	border-color: var(--color-border);
 	background: var(--color-fill);
 }
+.machine-option[data-unavailable] .machine-name {
+	color: var(--color-text-muted);
+}
 .machine-option > label {
 	display: flex;
 	align-items: center;
@@ -17347,8 +17356,30 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 
 /*
+ * Disabled buttons, the one look in every context: the roles (tokens.css's disabled block) do most of it, but these
+ * draw in a meaning's ink or a section's own fill and shadow (a page's actions, the approval card, Settings, the agent
+ * form), so the rule is last and specific enough to win there too. A ghost keeps its own ground.
+ */
+button:is(.primary, .danger, .ghost):not(.menu-row):is(:disabled, [aria-disabled="true"]):not([data-static]) {
+	border-color: var(--color-disabled-border);
+	color: var(--color-disabled-text);
+	box-shadow: none;
+}
+button:is(.primary, .danger):not(.menu-row):is(:disabled, [aria-disabled="true"]):not([data-static]) {
+	background: var(--color-disabled-fill);
+}
+/* A switch, disabled: the knob in the disabled text, so it still says where it is, on the disabled track. */
+.switch:disabled::before {
+	background: var(--color-disabled-text);
+}
+.switch:disabled:not(:checked) {
+	background: var(--color-disabled-border);
+}
+
+/*
  * A finger's target on a touch screen (WCAG 2.5.5, tokens.css --touch-target) for the controls a computer draws at
- * 40px or narrower: an icon button, a menu's rows, a one-word segment, a checkbox's or radio's label.
+ * 40px or narrower: an icon button, a menu's rows, a one-word segment, a checkbox's or radio's label, and the rest
+ * listed below. Last in the file, so a rule that sizes one for a computer doesn't win over it on touch.
  */
 @media (pointer: coarse) {
 	.icon-button {
@@ -17361,7 +17392,26 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	.segmented > button {
 		min-width: var(--touch-target);
 	}
-	label:has(> input:is([type="checkbox"], [type="radio"]):not(.switch)) {
+	label:has(> input:is([type="checkbox"], [type="radio"]):not(.switch)),
+	.agent-runs-choice > label {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--touch-target);
+	}
+	/* The rest a computer draws under 44px: the sidebar's close, its views, Devices and Settings at its foot, a
+	   project's fold, the save pill, the Markdown editor's tabs and tools, a reply's share buttons, the artifacts'
+	   filter. */
+	.sidebar #sidebar-close,
+	.sidebar .sidebar-nav .view-pill,
+	.sidebar .devices-pill,
+	.sidebar .sidebar-foot .sidebar-settings-btn,
+	.project-row-fold,
+	.save-pill > button,
+	.md-editor-tab,
+	.md-editor-tool,
+	.body :is(.share-button, .share-seg),
+	.artifact-filter > button {
+		min-width: var(--touch-target);
 		min-height: var(--touch-target);
 	}
 }

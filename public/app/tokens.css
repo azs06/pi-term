@@ -1014,9 +1014,12 @@
 /*
  * Disabled: a control that can't be used now re-themes its roles, as a surface does, so every kind of control (a button,
  * a field, a switch, a menu row) takes the same look through the roles it already reads: its words faint, its fill
- * and edge the disabled ones. Nothing is dimmed by opacity, so its contrast is the roles' (checked above).
+ * and edge the disabled ones. Nothing is dimmed by opacity, so its contrast is the roles' (checked above). It goes on
+ * a control, never on a row or a container that holds live controls or words to read. A button that is disabled
+ * because it has nothing to open (a heading pinned open, a row with no detail, a state's label) is data-static and
+ * keeps its look.
  */
-:is(:disabled, [aria-disabled="true"], [data-disabled]) {
+:is(:disabled, [aria-disabled="true"]):not([data-static]) {
 	--color-text: var(--color-disabled-text);
 	--color-text-muted: var(--color-disabled-text);
 	--color-placeholder: var(--color-disabled-text);
@@ -1038,7 +1041,8 @@
 	--color-input: var(--color-disabled-fill);
 	--color-fill: var(--color-disabled-fill);
 	--color-fill-hover: var(--color-disabled-fill);
-	--color-knob: var(--color-disabled-fill);
+	--color-fill-active: var(--color-disabled-fill);
+	--color-control: var(--color-disabled-fill);
 	--color-border-subtle: var(--color-disabled-border);
 	--color-border: var(--color-disabled-border);
 	--color-border-hover: var(--color-disabled-border);

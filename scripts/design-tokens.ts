@@ -433,7 +433,7 @@ function checksFor(surface: Surface, theme: Theme): Check[] {
 	// A disabled control (DISABLED below): its words on its fill and on the page. WCAG
 	// asks nothing of a disabled control; 3:1 keeps it legible as what it is.
 	add("disabled-text", "disabled-fill", 3);
-	add("disabled-text", "bg", 3);
+	for (const g of ["bg", "canvas", "surface"]) add("disabled-text", g, 3);
 	// A switch: its knob against the off track (a control's edge) and the checked one (the accent solid).
 	add("knob", "border-strong", 3);
 	add("knob", "accent-solid", 3);
@@ -493,7 +493,7 @@ const TOUCH_FIELDS = ':is(input:not([type="checkbox"], [type="radio"], [type="ra
 /** What a disabled control's roles become (render's disabled block). */
 export const DISABLED: [string, string][] = [
 	...["text", "text-muted", "placeholder", "on-primary", "on-accent", "on-danger", "on-selected", "accent", "danger", "success-solid"].map((r): [string, string] => [r, "disabled-text"]),
-	...["primary", "primary-hover", "accent-solid", "accent-solid-hover", "danger-solid", "danger-solid-hover", "danger-bg", "selected", "input", "fill", "fill-hover", "knob"].map((r): [string, string] => [r, "disabled-fill"]),
+	...["primary", "primary-hover", "accent-solid", "accent-solid-hover", "danger-solid", "danger-solid-hover", "danger-bg", "selected", "input", "fill", "fill-hover", "fill-active", "control"].map((r): [string, string] => [r, "disabled-fill"]),
 	...["border-subtle", "border", "border-hover", "border-strong", "border-strong-hover", "danger-border", "selected-edge"].map((r): [string, string] => [r, "disabled-border"]),
 ];
 /** The size scale (px): 2px steps to 40, 4px steps to 56, then the few larger boxes and the layout widths in use. */
@@ -750,8 +750,8 @@ ${TOUCH.map((d) => `\t${d}`).join("\n")}
 	surfaceBlock(".surface-nav", "nav", "The sidebar: warm sand in light, the darkest gray in dark; its accent is ink.");
 	surfaceBlock(".surface-graphite", "graphite", "Graphite: a dark block on the page (Today's running block), in both themes.");
 	surfaceBlock(".surface-raised", "raised", "What floats: a menu, popover or dialog. In dark, one step up from the page, its fills one step up again.");
-	out("\n/*\n * Disabled: a control that can't be used now re-themes its roles, as a surface does, so every kind of control (a button,\n * a field, a switch, a menu row) takes the same look through the roles it already reads: its words faint, its fill\n * and edge the disabled ones. Nothing is dimmed by opacity, so its contrast is the roles' (checked above).\n */");
-	out(":is(:disabled, [aria-disabled=\"true\"], [data-disabled]) {");
+	out("\n/*\n * Disabled: a control that can't be used now re-themes its roles, as a surface does, so every kind of control (a button,\n * a field, a switch, a menu row) takes the same look through the roles it already reads: its words faint, its fill\n * and edge the disabled ones. Nothing is dimmed by opacity, so its contrast is the roles' (checked above). It goes on\n * a control, never on a row or a container that holds live controls or words to read. A button that is disabled\n * because it has nothing to open (a heading pinned open, a row with no detail, a state's label) is data-static and\n * keeps its look.\n */");
+	out(":is(:disabled, [aria-disabled=\"true\"]):not([data-static]) {");
 	for (const [from, to] of DISABLED) out(`\t--color-${from}: var(--color-${to});`);
 	out("}");
 	out("\n/* A sheet fills a phone's screen: there it is the page, not something floating on it (raised from 720px). */");

@@ -30,7 +30,7 @@ role.
    a raw font size or a scale step. A one-off value means a token is missing; add it to the script.
 3. **One type scale, a few sizes.** Seven sizes on every screen and pointer, each with one job.
 4. **Write each theme once.** Each colour is `light-dark(light, dark)`, and the root's `color-scheme` picks the theme.
-5. **Contrast is checked by CI.** 1,114 checks, generated from the roles for every surface in both themes: text 4.5:1
+5. **Contrast is checked by CI.** 1,130 checks, generated from the roles for every surface in both themes: text 4.5:1
    (7:1 for body text on the page), control edges, focus rings, marks and solids against their ground 3:1, and
    hover and pressed states visibly different.
 
@@ -128,7 +128,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-fill` / `-hover` / `-active` | gray-3 / 4 / 5 | same | pills, the user's bubble, code, tool output, a picked row |
 | `--color-control` | white | gray-6 | the face of a control raised on a fill: a segmented thumb |
 | `--color-knob` | white | gray-2 | a switch's knob (≥3:1 on the off and on track) |
-| `--color-tint-subtle` / `-hover` / `-active` | gray-12 at 5% / 7% / 10% | same | a quiet ground (an empty state, a code span), a hover, and what is current or pressed, on a transparent control; re-declared on every surface from its own words, and checked: text and muted text on each tint over bg, canvas and surface. They replace 49 `color-mix()` tints at 11 strengths (4 to 13%). |
+| `--color-tint-subtle` / `-hover` / `-active` | gray-12 at 5% / 7% / 10% | same | a quiet ground (an empty state, a code span), a hover, and what is current or pressed, on a transparent control; re-declared on every surface from its own words, and checked: text and muted text on each tint over bg, canvas and surface. They replace 49 `color-mix()` tints at 11 strengths (4 to 13%), each moved to its nearest step, so a few hovers read `-subtle` and a few static grounds `-hover`: the names say the strength's usual use, not a rule. |
 | `--color-text` | gray-12 | gray-12 | content |
 | `--color-text-muted` | gray-11 | gray-11 | hints, metadata, descriptions; ≥4.5:1 on every ground and fill |
 | `--color-text-faint` | gray-9 | gray-9 | disabled and decorative only |
@@ -144,7 +144,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-mark-edge` | ink | transparent | the ring round a status dot that lets amber and bright green reach 3:1 on light grounds |
 | `--color-mark-edge-selected` | white | white | that ring on a selected fill, where ink would vanish |
 | `--color-input` / `--color-placeholder` | white / gray-11 | gray-2 / gray-11 | a field's ground and hint |
-| `--color-disabled-fill` / `-text` / `-border` | gray-3 / gray-9 / gray-6 | same | a disabled control. `:disabled`, `[aria-disabled="true"]` and `[data-disabled]` re-theme a control's roles onto these (tokens.css), as a surface does, so a button, field, switch or menu row each take the one look through the roles it reads; nothing is dimmed by opacity. Checked: disabled text 3:1 on the disabled fill and on the page. |
+| `--color-disabled-fill` / `-text` / `-border` | gray-3 / gray-9 / gray-6 | same | a disabled control. `:disabled` and `[aria-disabled="true"]` re-theme a control's roles onto these (tokens.css), as a surface does, so a button, field, switch or menu row each take the one look through the roles it reads; nothing is dimmed by opacity. It goes on a control, never on a row or a container that holds live controls or words to read (a machine that can't be picked is `data-unavailable`, its name muted). A button disabled because it has nothing to open (a heading pinned open, a row with no detail, a repo's "Added") is `data-static` and keeps its look. Buttons drawn in ink or a section's own fill (primary, danger, ghost) take the look in one rule, last in style.css; a switch's knob is the disabled text; a ticked box or chosen radio keeps its mark in it. Checked: disabled text 3:1 on the disabled fill, and on bg, canvas and surface. |
 | `--color-text-selection` | blue-5 | blue-6 | `::selection` |
 | `--color-scrim` | black 45% | black 70% | behind a dialog |
 | `--color-chart-1` / `-2` / `--color-chart-grid` | gray-12 / 11 / 6 | same | Usage's bars: charts are ink, not hue |

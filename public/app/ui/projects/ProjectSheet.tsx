@@ -207,6 +207,8 @@ function RepoRow({ r, onFailed }: { r: SheetRepo; onFailed: (text: string) => vo
 				type="button"
 				className={r.added ? "repo-add repo-added" : "repo-add"}
 				disabled={r.added || adding}
+				// "Added" is the repo's state in words, not a button that is off.
+				data-static={r.added ? "" : undefined}
 				aria-label={r.added ? `${r.repo} is added` : `Add ${r.repo}`}
 				onClick={async () => {
 					setAdding(true);

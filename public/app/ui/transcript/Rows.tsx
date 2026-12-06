@@ -312,7 +312,7 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 		// Not sent: "· not sent" and the left rail in the colour of a failure, not of a step that went.
 		<li className="item agent-ask" data-status={item.status} data-working={String(Boolean(item.working))} data-error={notSent ? "true" : undefined} data-open={open ? "true" : undefined}>
 			<div className="agent-ask-bar">
-				<button type="button" className="agent-ask-toggle" aria-expanded={open} aria-controls={hasBody ? panelId : undefined} disabled={!hasBody} onClick={() => setOpen((v) => !v)}>
+				<button type="button" className="agent-ask-toggle" aria-expanded={open} aria-controls={hasBody ? panelId : undefined} disabled={!hasBody} data-static={hasBody ? undefined : ""} onClick={() => setOpen((v) => !v)}>
 					<Icon path={CHEVRON_RIGHT} size={14} />
 					<Avatar agent={tile} className="agent-avatar agent-tile agent-ask-tile" />
 					<span className="agent-ask-who">

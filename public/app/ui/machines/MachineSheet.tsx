@@ -66,7 +66,7 @@ export function MachineSheet() {
 					{machine?.locked === "project" && <p className="machine-sheet-note">A project is open, which keeps this chat on the cloud machine. Close it to move the chat.</p>}
 					<div className="machine-options" role="radiogroup" aria-label="Machines">
 						{options.map((option) => (
-							<div key={option.id} className="machine-option" data-current={option.current ? "" : undefined} data-disabled={option.disabled ? "" : undefined}>
+							<div key={option.id} className="machine-option" data-current={option.current ? "" : undefined} data-unavailable={option.disabled ? "" : undefined}>
 								<label>
 									<input type="radio" name="machine" value={option.id} checked={picked === option.id} disabled={busy || option.disabled !== undefined || option.current} onChange={() => machineSheet.setState({ picked: option.id, error: undefined })} />
 									<span className="machine-option-main">

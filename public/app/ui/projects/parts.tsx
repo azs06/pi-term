@@ -251,7 +251,7 @@ export function CardHead({ title, count, note, children }: { title: string; coun
  */
 export function FoldToggle({ open, title, summary, controls, disabled, onToggle }: { open: boolean; title: string; summary: string; controls?: string; disabled?: boolean; onToggle: () => void }) {
 	return (
-		<button type="button" className="project-fold-toggle" aria-expanded={open} aria-controls={controls} disabled={disabled} onClick={onToggle}>
+		<button type="button" className="project-fold-toggle" aria-expanded={open} aria-controls={controls} disabled={disabled} data-static={disabled ? "" : undefined} onClick={onToggle}>
 			<span className="project-fold-name">{title}</span>
 			<span className="project-fold-summary">{summary}</span>
 			<Icon path={DOWN_ICON} />
