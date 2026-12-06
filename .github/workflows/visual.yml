@@ -1,0 +1,59 @@
+# The styleguide as it renders (scripts/visual.ts): axe-core's colour contrast and touch targets, and a screenshot of
+# every page and example against the PR's base, both drawn here, so font rendering never differs between them. No
+# baseline is stored. A PR that means to change what the styleguide shows carries the `visual-change` label: the diff
+# still runs and is uploaded, and the reviewer reads it. Read-only token, no secrets.
+name: Visual
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The PR merged into its base; its first parent is the base, drawn for the comparison.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm install -g npm@10.9.2
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Contrast and touch targets
+        run: node scripts/visual.ts check
+      - name: Screenshots, the PR against its base
+        env:
+          INTENDED: ${{ contains(github.event.pull_request.labels.*.name, 'visual-change') }}
+        run: |
+          git worktree add /tmp/base HEAD^1
+          node scripts/visual.ts shots /tmp/visual/head .
+          node scripts/visual.ts shots /tmp/visual/base /tmp/base
+          status=0
+          node scripts/visual.ts diff /tmp/visual/base /tmp/visual/head /tmp/visual/diff || status=$?
+          cat /tmp/visual/diff/summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] && [ "$INTENDED" = "true" ]; then
+            echo "The styleguide changed, as the visual-change label says: read the diff in the artifact."
+            status=0
+          elif [ "$status" -ne 0 ]; then
+            echo "The styleguide changed. If that is meant, add the visual-change label; the diff is in the artifact."
+          fi
+          exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-diff
+          path: /tmp/visual/diff
+          if-no-files-found: ignore

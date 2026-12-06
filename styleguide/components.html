@@ -25,10 +25,25 @@
 							<button type="button" class="primary">Create agent</button>
 							<button type="button" class="ghost">Cancel</button>
 							<button type="button" class="danger">Delete</button>
-							<button type="button" class="primary" disabled>Saving…</button>
 							<button type="button" class="text-button">Show all</button>
 							<button type="button" class="action-pill">Grant ~/pi-term-sessions</button>
 							<button type="button" class="icon-button" title="More" aria-label="More"><svg class="icon icon-dots" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+						</div>
+					</div>
+				</div>
+			</div>
+			<h3>States</h3>
+			<p>Disabled: nothing happens yet (a form not filled in, a request on its way). Busy (<code>aria-busy</code>) is disabled while it works, its words saying what it does. <span style="font: var(--type-caption)">settings/Deploys.tsx, projects/ProjectPage.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view">
+						<div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
+							<button type="button" class="primary" disabled>Create agent</button>
+							<button type="button" class="ghost" disabled>Cancel</button>
+							<button type="button" class="danger" disabled>Delete</button>
+							<button type="button" class="text-button" disabled>Show all</button>
+							<button type="button" class="action-pill" disabled>Grant ~/pi-term-sessions</button>
+							<button type="button" class="primary" disabled aria-busy="true">Saving…</button>
 						</div>
 					</div>
 				</div>
@@ -59,6 +74,24 @@
 					</form>
 				</div>
 			</div>
+			<h3>Invalid and disabled</h3>
+			<p>An invalid field's edge is red, and the reason is under it in words (<code>role="alert"</code>). A disabled field can't be changed now; its hint says why. <span style="font: var(--type-caption)">agents/AgentFields.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage sg-column">
+					<form class="agent-form" onsubmit="return false" style="display: grid; gap: var(--space-4); max-width: 480px">
+						<label class="agent-field">
+							<span class="agent-field-label">Name</span>
+							<input type="text" value="Main" aria-invalid="true" />
+							<small class="agent-error" role="alert">Main is taken: give this agent another name.</small>
+						</label>
+						<label class="agent-field">
+							<span class="agent-field-label">Folder</span>
+							<input type="text" value="~/pi-term-sessions" disabled />
+							<small>Set when the agent was made.</small>
+						</label>
+					</form>
+				</div>
+			</div>
 			<h3>Checkboxes, radios and switches</h3>
 			<p>A checkbox or radio inside a page; a <code>.switch</code> (with <code>role="switch"</code>) for a setting that takes effect at once. <span style="font: var(--type-caption)">sidebar/Experimental.tsx, settings/SettingsPage.tsx</span></p>
 			<div class="sg-example">
@@ -72,6 +105,14 @@
 							<label class="setting">
 								<span class="setting-text"><span>Alerts on this device</span><small>Approvals, reminders, finished tasks</small></span>
 								<input type="checkbox" class="switch" role="switch" checked />
+							</label>
+							<label class="setting">
+								<span class="setting-text"><span>Gmail</span><small>Disabled while it connects</small></span>
+								<input type="checkbox" class="switch" role="switch" disabled />
+							</label>
+							<label class="setting">
+								<span class="setting-text"><span>Alerts on this device</span><small>Checking this browser's permission…</small></span>
+								<input type="checkbox" class="switch" role="switch" checked disabled aria-busy="true" />
 							</label>
 						</div>
 						<div style="display: flex; gap: var(--space-5); margin-top: var(--space-4)">
@@ -105,6 +146,27 @@
 									<label class="theme-option"><input type="radio" name="theme" /><span>Dark</span></label>
 								</fieldset>
 							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Filters with counts</h2>
+			<p>A segmented control whose choices carry a count, and pills that filter a list by source. <span style="font: var(--type-caption)">pages/MemoryPage.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view memory-page">
+						<div class="segmented memory-view-tabs" role="group" aria-label="Memory view">
+							<button type="button" aria-pressed="false">All</button>
+							<button type="button" aria-pressed="true">Summaries <span class="memory-tab-count">6</span></button>
+							<button type="button" aria-pressed="false">Word for word <span class="memory-tab-count">14</span></button>
+						</div>
+						<div class="memory-source-pills" role="group" aria-label="Filter by source" style="margin-top: var(--space-4)">
+							<button type="button" class="memory-source-pill" aria-pressed="true">All sources</button>
+							<button type="button" class="memory-source-pill" aria-pressed="false">You <span class="memory-pill-count">9</span></button>
+							<button type="button" class="memory-source-pill" aria-pressed="false">GitHub <span class="memory-pill-count">5</span></button>
 						</div>
 					</div>
 				</div>
@@ -163,6 +225,132 @@
 						<button type="button" class="menu-row" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12M8 11l4 4 4-4"/></svg><span>Pin</span></button>
 						<hr class="menu-separator" role="separator" />
 						<button type="button" class="menu-row danger" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg><span>Delete</span></button>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Sidebar rows</h2>
+			<p>An agent's row (its tile, name, last words, time and unread count) and a project's (its icon, name, state), on the sidebar's surface; the one on screen is filled and outlined. <span style="font: var(--type-caption)">agents/AgentRows.tsx, projects/ProjectsSection.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="sidebar surface-nav sg-static">
+						<div class="agent-list">
+							<div class="agent-item" data-agent="a1">
+								<a class="agent-row" href="#c/a1" aria-current="page" title="Reviewer">
+									<span class="agent-avatar-wrap"><span class="agent-avatar" aria-hidden="true">R</span></span>
+									<span class="agent-text"><span class="agent-name">Reviewer</span><span class="agent-preview">Left two comments on #142.</span></span>
+									<span class="agent-meta"><span class="agent-time">5m</span><span class="agent-unread" aria-label="2 unread">2</span></span>
+								</a>
+							</div>
+							<div class="agent-item" data-agent="a2">
+								<a class="agent-row" href="#c/a2" title="Reddit scout: working">
+									<span class="agent-avatar-wrap"><span class="agent-avatar" aria-hidden="true">S</span><span class="status-dot avatar-status" data-tone="working" aria-hidden="true"></span></span>
+									<span class="agent-text"><span class="agent-name">Reddit scout</span><span class="agent-preview">Working</span></span>
+									<span class="agent-meta"><span class="status-dot" data-tone="working" aria-hidden="true"></span></span>
+								</a>
+							</div>
+						</div>
+						<div class="agent-list project-list">
+							<div class="project-item">
+								<a class="side-row project-link" href="#p/7" title="pi-term: soikat/pi-term at ~/code/pi-term">
+									<span class="git-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg></span>
+									<span class="git-name">pi-term</span>
+									<span class="visually-hidden">, GitHub project</span>
+									<span class="git-leader"></span>
+									<span class="git-clean">2 open PRs</span>
+								</a>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>The context meter</h2>
+			<p>What the chat has cost, opened from the composer: a raised list over the chat, each line's cost on the right in tabular figures. <span style="font: var(--type-caption)">composer/Composer.tsx Meter</span></p>
+			<div class="sg-example">
+				<div class="sg-stage" style="padding-top: var(--size-200)">
+					<form class="composer" onsubmit="return false">
+						<div class="actions">
+							<details class="meter" open>
+								<summary title="Last answer by Claude Sonnet 5.5">context 42k</summary>
+								<ul class="surface-raised">
+									<li><span>this chat</span><span>$0.84</span></li>
+									<li><span>last answer</span><span>$0.06</span></li>
+									<li><span title="claude-sonnet-5-5">Claude Sonnet 5.5</span><span>38k in · 4.1k out · $0.78</span></li>
+									<li><span>memory summaries</span><span>$0.02</span></li>
+								</ul>
+							</details>
+						</div>
+					</form>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Toasts and tooltips</h2>
+			<p>A toast says what just happened, for a few seconds, raised; an error's words and edge are red; one with an answer has a button. A tooltip names a rail's icon, with its state beside it. Here drawn in place: in the app a toast floats over the composer and a tooltip beside the rail. <span style="font: var(--type-caption)">common/Toast.tsx, sidebar/Sidebar.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage sg-canvas">
+					<div class="sg-static" style="display: grid; gap: var(--space-3); justify-items: start">
+						<div class="toast surface-raised" role="status" data-level="info"><span>Chat deleted.</span></div>
+						<div class="toast surface-raised" role="status" data-level="error"><span>Couldn't copy the link.</span></div>
+						<div class="toast surface-raised has-action" role="status" data-level="info"><span>Hidden from this chat. Still in Artifacts.</span><button type="button" class="toast-action">Bring back</button></div>
+						<span class="rail-tooltip" role="tooltip"><span>Today</span><span class="rail-tooltip-sub">2 need attention</span></span>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Empty states</h2>
+			<p>What shows where a list is empty: what will be here, and how to start it. Today the app draws these in five shapes; the spec (§6.1) asks for one, with a compact variant. <span style="font: var(--type-caption)">pages/ArtifactsPage.tsx, pages/MemoryPage.tsx, projects/ProjectTrashDialog.tsx, projects/FilesPanel.tsx, settings/Connectors.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view" style="display: grid; gap: var(--space-5)">
+						<div class="page-empty">
+							<p>Pages and small apps Main builds for you, and files it shares, are kept here, each with a link to open or share.</p>
+							<button type="button" class="ghost">Ask for a page</button>
+						</div>
+						<div class="memory-empty-card">
+							<p class="memory-empty-title">Nothing remembered yet</p>
+							<p class="page-empty">What you tell Main, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward 48 KB.</p>
+						</div>
+						<div class="modal-empty">
+							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>
+							<p class="modal-empty-title">Nothing deleted</p>
+							<p>Files deleted or replaced in pi-term wait here for 30 days, each to restore.</p>
+						</div>
+						<div class="files-empty-inner">
+							<div class="files-alone-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg></div>
+							<h2 class="files-alone-title">This folder is empty</h2>
+							<p class="files-alone-copy">No visible files in <code class="files-inline-code">~/code/pi-term/tmp</code>. Hidden dotfiles are excluded from the browser.</p>
+							<div class="files-alone-actions"><button type="button" class="action-pill">Refresh</button></div>
+						</div>
+						<div class="settings">
+							<ul class="connectors-list settings-card"><li class="connector-empty">No servers yet. Connect one with its URL, below.</li></ul>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Code with line numbers</h2>
+			<p>A file in the reader: its lines numbered in muted mono beside the code, which keeps its spaces. <span style="font: var(--type-caption)">projects/FileText.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="file-code-wrap">
+						<table class="file-code-table">
+							<tbody>
+								<tr><td class="file-code-ln" aria-hidden="true">1</td><td class="file-code-cell">import { readFileSync } from "node:fs";</td></tr>
+								<tr><td class="file-code-ln" aria-hidden="true">2</td><td class="file-code-cell"> </td></tr>
+								<tr><td class="file-code-ln" aria-hidden="true">3</td><td class="file-code-cell">export const dir = "styleguide";</td></tr>
+							</tbody>
+						</table>
 					</div>
 				</div>
 			</div>

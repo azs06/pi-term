@@ -127,7 +127,7 @@
 	document.querySelector("#neutral-roles tbody").innerHTML = NEUTRAL.map(([r, use]) => {
 		const isText = r.startsWith("text") || r === "focus";
 		const isLine = r.startsWith("border");
-		const sw = isText ? `<span class="sg-swatch" style="background: var(--color-text); background: transparent; color: var(--color-${r}); border: 0; width: auto">Aa</span>`
+		const sw = isText ? `<span class="sg-swatch" data-sg-role="${r}" style="background: transparent; color: var(--color-${r}); border: 0; width: auto">Aa</span>`
 			: isLine ? `<span class="sg-swatch" style="background: var(--color-surface); border: 2px solid var(--color-${r})"></span>`
 			: `<span class="sg-swatch" style="background: var(--color-${r})"></span>`;
 		return `<tr><td>${sw}</td><td><code>--color-${r}</code></td><td>${use}</td></tr>`;

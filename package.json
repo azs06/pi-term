@@ -10,7 +10,8 @@
     "typecheck": "tsc && tsc -p runner && tsc -p public && tsc -p evals",
     "eval": "node evals/run.ts",
     "runner": "node runner/main.ts",
-    "pt": "node cli/pt.ts"
+    "pt": "node cli/pt.ts",
+    "visual": "node scripts/visual.ts"
   },
   "keywords": [],
   "author": "",
@@ -35,10 +36,12 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@use-gesture/react": "10.3.1",
+    "axe-core": "4.14.1",
     "dompurify": "3.5.0",
     "esbuild": "0.28.2",
     "jsdom": "29.1.1",
     "marked": "18.3.0",
+    "playwright": "1.65.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "^7.0.2",

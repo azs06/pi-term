@@ -37,3 +37,14 @@ does) and to show touch sizes (44px controls, 16px fields).
   type samples and spacing bars read the tokens' values live, so a changed value shows without an edit. The lists
   and labels are copied: Foundations' role list (it shows a selection, not every role), each type spec ("600 28/36")
   and each px label. Update those by hand when a token is added, renamed or resized.
+- **CI draws it** (`scripts/visual.ts`, `.github/workflows/visual.yml`), in headless Chromium:
+  - axe-core's colour contrast in both themes, which reaches what the static checks can't (a `color-mix()` tint, a
+    dimmed word);
+  - every control's target at 390px on a touch screen, at least 44px each way;
+  - a screenshot of each page and each example, light and dark, at 1280px and at 390px on touch, against the PR's
+    base drawn on the same machine. A PR that changes what the guide shows carries the `visual-change` label, and the
+    diff (before, after, the difference in red) is in the run's artifact.
+
+  What either check allows today is listed, with its reason, in `EXCEPTIONS` in `scripts/visual.ts`: the list only
+  shrinks, and an exception that no longer applies fails too. Run it yourself with `npx playwright install chromium`,
+  then `node scripts/visual.ts check`, or `shots` and `diff` (the file's header says how).

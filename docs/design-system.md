@@ -427,6 +427,13 @@ re-themed in place above. Outside it: index.html's boot splash (it paints before
 than `box-shadow` (`text-shadow`, `filter: drop-shadow()`; none are used), and three kinds of length the tokens don't
 cover: positions (`top`, `inset`), grid tracks (`grid-template-columns: 76px …`) and transforms.
 
+The styleguide is checked as it renders (scripts/visual.ts, `.github/workflows/visual.yml`): axe-core's colour
+contrast in both themes, touch targets of 44px at 390px on a touch screen, and screenshots of every page and example
+against the PR's base. What those allow today (a decorative swatch, eight controls under 44px that PR 3 raises) is
+listed with its reason in `EXCEPTIONS`, which only shrinks. The styleguide shows what they check: the components' disabled,
+invalid and busy states, the context meter, toasts and tooltips, sidebar rows, filters with counts, code lines and the
+empty states.
+
 Every colour role is read somewhere or reserved on purpose (test/node/design-tokens.test.ts). Reserved: the meaning
 families' unused steps (accent, success, danger, warning and merged each have the same text, bg, border, solid, hover
 and on- steps, so a new badge or button finds the step it needs), `--color-raised` (the ground `.surface-raised` gives
