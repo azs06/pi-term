@@ -6,7 +6,8 @@
  *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the used color-scheme via light-dark().
  *   2. Semantic: --color-*, --font-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*, --z-*.
  *   3. Component: --code-token-* (Shiki's syntax colours) and --avatar-* (the faces' palette).
- * Surfaces re-declare every --color-* role: .surface-nav (the sidebar) and .surface-graphite (the dark blocks).
+ * Surfaces re-declare every --color-* role: .surface-page (the page, again, inside another surface), .surface-nav
+ * (the sidebar), .surface-graphite (the dark blocks) and .surface-raised (what floats: menus, dialogs, toasts).
  * The theme is the root's color-scheme. Needs light-dark(): Safari 17.5, Chrome 123, Firefox 120.
  */
 :root {

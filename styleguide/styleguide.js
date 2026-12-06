@@ -8,11 +8,13 @@ const PAGES = [
 	["components.html", "Components"],
 	["patterns.html", "Page patterns"],
 ];
+const REPO = "https://github.com/azs06/pi-term/blob/main";
 const MORE = [
 	["specimen.html", "Token specimen"],
 	["mockup.html", "Mockup: Today and chat"],
-	["../docs/design-system.md", "The spec (design-system.md)"],
-	["writing.md", "Writing guide"],
+	// Markdown, which a browser shows raw from file://: read on GitHub.
+	[`${REPO}/docs/design-system.md`, "The spec (design-system.md)"],
+	[`${REPO}/styleguide/writing.md`, "Writing guide"],
 ];
 
 const here = location.pathname.split("/").pop() || "index.html";
@@ -36,6 +38,7 @@ const layout = document.querySelector(".sg-layout");
 layout?.prepend(nav);
 
 // The theme as the app sets it (store/persist.ts applyTheme): data-theme on the root, none for the system's.
+// theme.js has applied the saved one already, in <head>.
 const root = document.documentElement;
 const saved = localStorage.getItem("sg-theme") ?? "system";
 const apply = (theme) => {

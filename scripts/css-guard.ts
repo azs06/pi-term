@@ -1,8 +1,8 @@
 /**
  * The design system's guard (docs/design-system.md §7): CSS draws only with the tokens of public/app/tokens.css.
- * checkCss() returns every declaration that bypasses them, with why. scripts/design-audit.ts --check runs it over
- * public/app/style.css and the CSS the app injects from TypeScript (injectedCss()); test/node/design-tokens.test.ts
- * runs that in CI, and test/node/css-guard.test.ts shows what it catches and what it allows.
+ * checkCss() returns every declaration that bypasses them, with why. runGuard() runs it over public/app/style.css
+ * and the CSS the app injects from TypeScript (injectedCss()); scripts/design-audit.ts --check prints its result,
+ * test/node/design-tokens.test.ts runs it in CI, and test/node/css-guard.test.ts shows what it catches and allows.
  *
  * Declarations are read with a tokenizer that respects strings, url()s and brackets, so a ";" inside a data URI, a
  * rule on one line or a comment before a declaration changes nothing. Each value is checked part by part:
@@ -12,12 +12,17 @@
  *              other than 400, 500, 600 (font-weight, or the font shorthand's); a px or rem line height
  *   corners    a raw length in border-radius, unless it adjusts a --radius-* token (calc(var(--radius-lg) - 1px))
  *   layers     a raw z-index, unless it is 0, -1, auto, a --z-* token, or one adjusted by 1 or 2
- *   space      a raw px or rem gap, padding or margin other than 1px and 3px (hairline nudges); inside calc(),
- *              env(), max(), min() and clamp() raw px are the safe-area arithmetic and allowed
+ *   space      a raw px or rem gap, padding or margin other than 1px and 3px (hairline nudges); raw px inside
+ *              calc(), env(), max(), min() or clamp() only when that function also reads env() or var() (the
+ *              safe area, or a token adjusted): calc(8px + env(safe-area-inset-top)) passes, calc(17px + 2px) fails
  *   variables  var(--x) without a fallback, where --x is declared nowhere (in CSS, or written by a script)
  * Allowed: mask images (their #000 sets alpha), em and % sizes (relative to the text they sit in), unitless line
- * heights, system colours (forced-colors), color-mix() of tokens, and the declarations a caller allows by selector.
+ * heights, named colours inside @media (forced-colors: active), color-mix() of tokens, and the declarations a caller allows by selector.
  */
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type Problem = { line: number; text: string; why: string };
 export type Allow = { selector: string; declaration: string };
@@ -33,7 +38,8 @@ const SPACE_PROPS = /^(?:gap|row-gap|column-gap|padding(?:-[a-z-]+)?|margin(?:-[
 const ARITHMETIC = /^(?:calc|env|max|min|clamp)$/i;
 const LENGTH = /^-?\d+(?:\.\d+)?(?:px|rem|pt)$/i;
 
-type Decl = { prop: string; value: string; selector: string; at: number };
+/** A declaration; `selector` is its rule's, `context` every enclosing prelude (@media and rules), outermost first. */
+type Decl = { prop: string; value: string; selector: string; context: string; at: number };
 
 /** Comments become spaces, so offsets and line numbers stay where they were. Strings are left alone. */
 function stripComments(css: string): string {
@@ -69,7 +75,7 @@ function declarations(css: string): Decl[] {
 	const selectors: string[] = [];
 	let start = 0;
 	let depth = 0; // brackets: ( and [
-	const flush = (end: number, closing: boolean) => {
+	const flush = (end: number) => {
 		const chunk = text.slice(start, end);
 		const colon = topLevelColon(chunk);
 		if (colon > 0) {
@@ -77,10 +83,9 @@ function declarations(css: string): Decl[] {
 			const value = chunk.slice(colon + 1).trim();
 			if (/^(?:--[\w-]+|-?[a-z][a-z-]*)$/.test(prop) && value) {
 				const lead = chunk.length - chunk.trimStart().length;
-				out.push({ prop, value, selector: selectors.at(-1) ?? "", at: start + lead });
+				out.push({ prop, value, selector: selectors.at(-1) ?? "", context: selectors.join(" "), at: start + lead });
 			}
 		}
-		void closing;
 	};
 	for (let i = 0; i < text.length; i++) {
 		const c = text[i]!;
@@ -89,13 +94,13 @@ function declarations(css: string): Decl[] {
 		} else if (c === "(" || c === "[") depth++;
 		else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
 		else if (depth === 0 && c === ";") {
-			flush(i, false);
+			flush(i);
 			start = i + 1;
 		} else if (depth === 0 && c === "{") {
 			selectors.push(text.slice(start, i).trim().replace(/\s+/g, " "));
 			start = i + 1;
 		} else if (depth === 0 && c === "}") {
-			flush(i, true);
+			flush(i);
 			selectors.pop();
 			start = i + 1;
 		}
@@ -165,7 +170,7 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 	const problems: Problem[] = [];
 	const text = stripComments(css);
 	const lineOf = (at: number) => text.slice(0, at).split("\n").length;
-	for (const { prop, value: raw, selector, at } of declarations(css)) {
+	for (const { prop, value: raw, selector, context, at } of declarations(css)) {
 		const value = raw.replace(/\s*!important\s*$/i, "");
 		const shown = `${prop}: ${raw}`.replace(/\s+/g, " ");
 		if (opts.allow?.some((a) => a.selector === selector && a.declaration === `${prop}: ${value}`)) continue;
@@ -175,7 +180,7 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		// Colour.
 		if (!/^(?:-webkit-)?mask(?:-image)?$/.test(prop)) {
 			const { plain, data } = colourText(value);
-			const inForced = /forced-colors/.test(selector);
+			const inForced = /forced-colors\s*:\s*active/.test(context);
 			if (HEX.test(plain) || COLOR_FN.test(plain)) say("colour outside tokens");
 			else if (!inForced && words(plain).some((w) => NAMED.has(w))) say("named colour");
 			if (data && (HEX.test(data) || COLOR_FN.test(data) || words(data.replace(/<\/?[a-z]+|[a-z-]+=/gi, " ")).some((w) => NAMED.has(w))))
@@ -201,12 +206,15 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		}
 		// Layers.
 		if (prop === "z-index" && !/^(?:0|-1|auto|inherit|var\(--z-[\w-]+\)|calc\(var\(--z-[\w-]+\) [+-] [12]\))$/.test(value)) say("raw z-index");
-		// Space: each top-level part; px inside arithmetic is the safe-area's.
+		// Space: each top-level part. Raw px inside arithmetic is allowed only when it adjusts a token or the safe area
+		// (calc(8px + env(safe-area-inset-top)), max(var(--space-2), 12px)); calc(17px + 2px) is a raw length.
 		if (SPACE_PROPS.test(prop)) {
 			const raw = top.filter((p) => {
 				const fn = fnName(p);
 				if (!fn) return LENGTH.test(p) && !/^-?[13]px$|^-?0(?:px)?$/.test(p);
-				return !ARITHMETIC.test(fn) && fn !== "var" && /\d(?:px|rem)\b/.test(p);
+				if (fn === "var") return false;
+				if (!/(?<![\w-])\d+(?:\.\d+)?(?:px|rem)\b/.test(p.replace(/var\([^)]*\)/g, ""))) return false;
+				return !ARITHMETIC.test(fn) || !/\b(?:env|var)\(/.test(p);
 			});
 			if (raw.length) say("raw spacing");
 		}
@@ -265,3 +273,37 @@ export function injectedCss(src: string): { text: string; line: number }[] {
 	}
 	return out;
 }
+
+/**
+ * The guard over the app: public/app/style.css and the CSS any script under public/ injects (the diff viewer, the
+ * file trees, any *_CSS or unsafeCSS) draw only with tokens. Variables count as defined when tokens.css, style.css,
+ * index.html's boot <style> or a script declares them. Returns one line per problem, `file:line why: declaration`.
+ * scripts/design-audit.ts --check prints these; test/node/design-tokens.test.ts expects none.
+ */
+export async function runGuard(publicDir = join(dirname(fileURLToPath(import.meta.url)), "../public")): Promise<string[]> {
+	const files: string[] = [];
+	(function walk(dir: string) {
+		for (const name of readdirSync(dir)) {
+			const p = join(dir, name);
+			if (statSync(p).isDirectory()) walk(p);
+			else if (/\.(tsx?|js)$/.test(name)) files.push(p);
+		}
+	})(publicDir);
+	const css = readFileSync(join(publicDir, "app/style.css"), "utf8");
+	const tokensCss = readFileSync(join(publicDir, "app/tokens.css"), "utf8");
+	const index = readFileSync(join(publicDir, "index.html"), "utf8");
+	const boot = [...index.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]!);
+	const scripts = files.map((f) => [relative(publicDir, f), readFileSync(f, "utf8")] as const);
+	const defined = definedProperties([css, tokensCss, ...boot], scripts.map(([, src]) => src));
+	// Content that isn't interface: a video's letterbox is black, a hosted page's own ground white.
+	const allow = [
+		{ selector: ".files-media-video", declaration: "background: #000" },
+		{ selector: ".viewer-body iframe", declaration: "background: #fff" },
+	];
+	const problems = checkCss(css, { defined, allow }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
+	for (const [name, src] of scripts)
+		for (const block of injectedCss(src))
+			for (const p of checkCss(block.text, { defined })) problems.push(`${name}:${block.line + p.line - 1} ${p.why}: ${p.text}`);
+	return problems;
+}
+

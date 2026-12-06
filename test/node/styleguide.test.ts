@@ -38,3 +38,24 @@ it("the guide's shell draws only with the design system's tokens", () => {
 	const defined = definedProperties([appCss, shell]);
 	expect(checkCss(shell, { defined }).map((p) => `styleguide.css:${p.line} ${p.why}: ${p.text}`)).toEqual([]);
 });
+
+// Every page, the specimen and mockup too: a var(--x) without a fallback names a property that the stylesheets the
+// page loads (style.css brings tokens.css by @import), or the page's own <style> and style="", declare. A renamed
+// token otherwise draws nothing, silently.
+const all = readdirSync(dir).filter((f) => f.endsWith(".html"));
+const sheets: Record<string, string> = {
+	"../public/app/style.css": appCss,
+	"../public/app/tokens.css": readFileSync("public/app/tokens.css", "utf8"),
+	"styleguide.css": shell,
+};
+it.each(all)("%s reads only variables something it loads declares", (page) => {
+	const html = readFileSync(`${dir}/${page}`, "utf8");
+	const linked = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]!).filter((h) => !h.startsWith("http"));
+	for (const h of linked) expect(sheets, `${page} links ${h}`).toHaveProperty([h]);
+	const inline = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]!);
+	const attrs = [...html.matchAll(/style="([^"]*)"/g)].map((m) => `x { ${m[1]} }`);
+	const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+	const defined = definedProperties([...linked.map((h) => sheets[h]!), ...inline, ...attrs], scripts);
+	const read = [...html.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((m) => m[1]!);
+	expect([...new Set(read.filter((v) => !defined.has(v)))]).toEqual([]);
+});

@@ -22,6 +22,20 @@
 :root[data-theme="dark"] {
 	color-scheme: dark;
 }
+/* A library's shadow root that sets its own color-scheme (@pierre/trees: light dark on its host) takes the page's, so
+   the light-dark() tokens handed to it follow Settings' theme, not the system's. */
+file-tree-container {
+	color-scheme: inherit;
+}
+/* Bold is the type scale's strong weight, 600: Geist loads 400, 500 and 600. */
+:where(b, strong) {
+	font-weight: 600;
+}
+/* Selected text: the design system's selection tint, with the words it was checked against. */
+::selection {
+	background: var(--color-text-selection);
+	color: var(--color-text);
+}
 
 * {
 	box-sizing: border-box;
@@ -273,7 +287,7 @@ body[data-tab="agent-page"] .bar {
 }
 .icon-button:hover {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 
 /*
@@ -515,7 +529,7 @@ body[data-tab="agent-page"] {
 	font: var(--type-input);
 }
 .files-search input::placeholder {
-	color: var(--color-text-muted);
+	color: var(--color-placeholder);
 }
 .files-search input:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
@@ -1276,8 +1290,8 @@ a.side-row:hover {
 	height: 16px;
 	opacity: 0.75;
 	transition:
-		transform 0.15s ease,
-		opacity 0.15s ease;
+		transform var(--duration-base) ease,
+		opacity var(--duration-base) ease;
 }
 .project-item:hover > .project-row-fold .icon,
 .project-row-fold:focus-visible .icon {
@@ -1286,7 +1300,7 @@ a.side-row:hover {
 /* On the chevron itself, a step more than the row's hover (and than the "on screen" fill it may sit on): what a click
    there does differs from the row's. A tint of the row's own ink, so it suits the sidebar in either theme. */
 .project-row-fold:is(:hover, :focus-visible) {
-	background: color-mix(in srgb, var(--color-text) 12%, transparent);
+	background: var(--color-tint-active);
 	color: var(--color-text);
 }
 .project-row-fold[aria-expanded="false"] .icon {
@@ -2035,11 +2049,11 @@ a.side-row.session-link[aria-current="page"] {
 	text-decoration: none;
 	box-shadow: var(--shadow-1);
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 120ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard);
 }
 .session-pr-link .mono {
 	font-weight: 500;
@@ -2109,9 +2123,9 @@ a.side-row.session-link[aria-current="page"] {
 	opacity: 0.62;
 	stroke-width: 1.75;
 	transition:
-		transform 150ms cubic-bezier(0.2, 0, 0, 1),
-		opacity 150ms ease,
-		color 150ms ease;
+		transform var(--duration-base) var(--ease-standard),
+		opacity var(--duration-base) ease,
+		color var(--duration-base) ease;
 }
 @media (hover: hover) {
 	.session-pr-link:hover .session-pr-out {
@@ -2348,19 +2362,19 @@ a.side-row.session-link[aria-current="page"] {
 	white-space: nowrap;
 	cursor: pointer;
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 .action-pill > .icon {
 	width: 14px;
 	height: 14px;
 	color: var(--color-text-muted);
 	transition:
-		transform 180ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms ease;
+		transform 180ms var(--ease-standard),
+		color var(--duration-base) ease;
 }
 .action-pill:disabled {
 	opacity: 0.45;
@@ -2581,7 +2595,7 @@ textarea.project-notes-field {
 	width: 16px;
 	height: 16px;
 	color: var(--color-text-muted);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-base) ease;
 }
 .project-fold-toggle[aria-expanded="true"] .icon {
 	transform: rotate(180deg);
@@ -3260,14 +3274,14 @@ textarea.project-notes-field {
 	box-shadow: var(--shadow-1);
 	cursor: pointer;
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 .changes-chip .icon {
 	color: var(--color-text-muted);
-	transition: color 150ms ease;
+	transition: color var(--duration-base) ease;
 }
 @media (hover: hover) {
 	.changes-chip:hover {
@@ -3573,7 +3587,7 @@ textarea.project-notes-field {
 }
 .changes-chevron {
 	color: var(--color-text-muted);
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .changes-row[aria-expanded="true"] .changes-chevron {
 	transform: rotate(90deg);
@@ -3743,7 +3757,7 @@ textarea.project-notes-field {
 	color: var(--color-text-muted);
 }
 .approval-more .icon {
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .approval-more[aria-expanded="true"] .icon {
 	transform: rotate(90deg);
@@ -3895,7 +3909,7 @@ textarea.project-notes-field {
 }
 :is(.approval-exact, .approval-ci details, .agent-proposal-brief) > summary::after {
 	content: "›";
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 :is(.approval-exact, .approval-ci details, .agent-proposal-brief)[open] > summary::after {
 	transform: rotate(90deg);
@@ -4147,7 +4161,7 @@ textarea.project-notes-field {
 	cursor: pointer;
 }
 .ticker-fold .icon {
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-base) ease;
 }
 .ticker-folded .ticker-fold .icon {
 	transform: rotate(-90deg);
@@ -4451,7 +4465,7 @@ body[data-tab="agent"] .bar {
 	position: relative;
 	z-index: var(--z-sticky);
 	background: var(--color-bg);
-	transition: box-shadow 0.15s;
+	transition: box-shadow var(--duration-base);
 }
 body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	box-shadow: 0 1px 0 var(--color-border-subtle), var(--shadow-edge-down);
@@ -4733,7 +4747,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .agent-ask-toggle > .icon {
 	flex: none;
 	color: var(--color-text-muted);
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .agent-ask-toggle[aria-expanded="true"] > .icon {
 	transform: rotate(90deg);
@@ -5008,7 +5022,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	z-index: calc(var(--z-popover) - 1);
 	overflow: hidden;
 	-webkit-tap-highlight-color: transparent;
-	animation: scrim-in 0.15s ease-out;
+	animation: scrim-in var(--duration-base) ease-out;
 }
 @keyframes scrim-in {
 	from {
@@ -5518,7 +5532,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .item.thinking summary::after {
 	content: "›";
 	margin-left: calc(-1 * var(--space-0-5));
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .item.thinking details[open] summary::after {
 	transform: rotate(90deg);
@@ -5987,10 +6001,10 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	box-shadow: var(--shadow-1);
 	cursor: pointer;
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 @media (hover: hover) {
 	.starter:hover {
@@ -6033,7 +6047,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .tool-group > summary::after {
 	content: "›";
 	flex: none;
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .tool-group[open] > summary::after {
 	transform: rotate(90deg);
@@ -6261,9 +6275,9 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	border-radius: var(--radius-full);
 	box-shadow: var(--shadow-1);
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
 }
 .draft-offer-take .icon {
 	flex: none;
@@ -6389,7 +6403,7 @@ textarea {
 .mention-row[aria-selected="true"] {
 	--color-text-muted: var(--color-on-selected);
 	--dot-idle: var(--color-on-selected);
-	--color-mark-edge: var(--color-on-selected);
+	--color-mark-edge: var(--color-mark-edge-selected);
 	background: var(--color-selected);
 	color: var(--color-on-selected);
 	box-shadow: inset 0 0 0 1px var(--color-selected-edge);
@@ -6450,7 +6464,7 @@ textarea {
 	border-color: var(--color-text-muted);
 }
 textarea::placeholder {
-	color: var(--color-text-muted);
+	color: var(--color-placeholder);
 }
 
 .actions {
@@ -6563,16 +6577,16 @@ button:where(.ghost) {
 	line-height: 1;
 	box-shadow: var(--shadow-1);
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 button:where(.ghost) .icon {
 	transition:
-		transform 180ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms ease;
+		transform 180ms var(--ease-standard),
+		color var(--duration-base) ease;
 }
 @media (hover: hover) {
 	button:where(.ghost:hover:not(:disabled)) {
@@ -6595,11 +6609,11 @@ button:where(.danger:not(.menu-row)) {
 	line-height: 1;
 	box-shadow: var(--shadow-1);
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 @media (hover: hover) {
 	button:where(.danger:not(.menu-row)):hover:not(:disabled) {
@@ -6777,6 +6791,8 @@ button:disabled {
 	background: var(--color-primary, var(--color-text));
 }
 :is(.page-view, .sheet, .token) :is(input, select, textarea):disabled {
+	background: var(--color-disabled-fill);
+	color: var(--color-disabled-text);
 	opacity: 0.45;
 	cursor: not-allowed;
 }
@@ -6786,7 +6802,7 @@ button:disabled {
 	min-height: var(--control-h-md);
 	padding-right: var(--space-8);
 	color: var(--color-text);
-	background-color: var(--color-bg);
+	background-color: var(--color-input);
 	background-image:
 		linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%, var(--color-text-muted) calc(50% + 1.5px), transparent calc(50% + 1.5px)),
 		linear-gradient(-45deg, transparent 50%, var(--color-text-muted) 50%, var(--color-text-muted) calc(50% + 1.5px), transparent calc(50% + 1.5px));
@@ -6826,7 +6842,7 @@ button:disabled {
 	padding: var(--space-1-5) var(--space-3);
 }
 .sheet-filter::placeholder {
-	color: var(--color-text-muted);
+	color: var(--color-placeholder);
 }
 /*
  * A modal: Add project and Recently deleted. The whole screen on a phone (.page's, or Add
@@ -7221,11 +7237,11 @@ button:disabled {
 	box-shadow: var(--shadow-1);
 	cursor: pointer;
 	transition:
-		color 150ms ease,
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		color var(--duration-base) ease,
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 @media (hover: hover) {
 	.memory-act-forget:hover:not(:disabled) {
@@ -7350,7 +7366,7 @@ button:disabled {
 	width: 16px;
 	height: 16px;
 	color: var(--color-text-muted);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-base) ease;
 }
 [aria-expanded="true"] > .memory-chevron {
 	transform: rotate(90deg);
@@ -7539,7 +7555,7 @@ button:disabled {
 	margin: 0;
 	padding: var(--space-2) var(--space-3);
 	color: var(--color-text);
-	background: var(--color-bg);
+	background: var(--color-input);
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-md);
 }
@@ -7659,7 +7675,7 @@ button.danger {
 	padding: var(--space-1-5) var(--space-2);
 	margin: var(--space-3) 0 var(--space-4);
 	color: var(--color-text);
-	background: var(--color-bg);
+	background: var(--color-input);
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-md);
 }
@@ -7826,7 +7842,7 @@ button.danger {
 	padding-bottom: 0;
 }
 .today-next-when {
-	font: var(--type-title-2);
+	font: var(--type-title-3);
 	font-variant-numeric: tabular-nums;
 	display: flex;
 	flex-wrap: wrap;
@@ -7843,9 +7859,6 @@ button.danger {
 .today-next-empty {
 	padding-top: var(--space-3);
 	border-top: 1px solid var(--color-border-subtle);
-}
-.today-next-empty .today-next-when {
-	font-size: var(--font-size-14);
 }
 .today-next-empty p:not(.today-next-when) {
 	font: var(--type-body);
@@ -8140,7 +8153,7 @@ button.danger {
 	height: 14px;
 	align-self: center;
 	color: var(--color-text-muted);
-	transition: transform 120ms ease;
+	transition: transform var(--duration-fast) ease;
 }
 .today-open[aria-expanded="true"] > .icon {
 	transform: rotate(90deg);
@@ -8679,10 +8692,10 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	color: var(--color-success);
 	text-decoration: none;
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 .artifact-live-dot {
 	width: 6px;
@@ -8739,8 +8752,8 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .artifact-public .icon {
 	opacity: 0.75;
 	transition:
-		transform 150ms cubic-bezier(0.2, 0, 0, 1),
-		opacity 150ms ease;
+		transform var(--duration-base) var(--ease-standard),
+		opacity var(--duration-base) ease;
 }
 /* Private wears a crisp quiet pill matching the card surface; its lock says it opens nothing. */
 .artifact-private {
@@ -9258,7 +9271,7 @@ a.side-row > * {
 .deploy-live,
 .deploy-build {
 	text-decoration: none;
-	transition: background-color 150ms ease;
+	transition: background-color var(--duration-base) ease;
 }
 .deploy-build[data-state="failed"] .deploy-state {
 	color: var(--color-danger);
@@ -9330,7 +9343,7 @@ a.side-row > * {
 	border-radius: var(--radius-lg);
 	background: var(--color-border-subtle);
 	cursor: pointer;
-	transition: background 0.15s ease;
+	transition: background var(--duration-base) ease;
 }
 .switch::before {
 	content: "";
@@ -9341,7 +9354,7 @@ a.side-row > * {
 	height: 20px;
 	border-radius: 50%;
 	background: var(--color-bg);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-base) ease;
 }
 .switch:checked {
 	background: var(--color-success-solid);
@@ -9457,7 +9470,7 @@ label.setting {
 	height: 12px;
 	background: currentColor;
 	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5l5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat;
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-base) ease;
 }
 .connector-tools[open] > summary::before {
 	transform: rotate(90deg);
@@ -9495,7 +9508,7 @@ label.setting {
 	height: 16px;
 	background: var(--color-text-muted);
 	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5l5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat;
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-base) ease;
 }
 .connector-add[open] > summary::after {
 	transform: rotate(90deg);
@@ -9656,7 +9669,7 @@ label.setting {
 	flex: 0 1 200px;
 	min-width: 0;
 	color: var(--color-text);
-	background: var(--color-bg);
+	background: var(--color-input);
 	border: 1px solid var(--color-border-strong);
 	min-height: var(--control-h-md);
 	padding: var(--space-1-5) var(--space-2);
@@ -9832,7 +9845,7 @@ a.integration-out:hover {
 .setup-keys input {
 	font: var(--type-body);
 	color: var(--color-text);
-	background: var(--color-bg);
+	background: var(--color-input);
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-md);
 	min-height: var(--control-h-md);
@@ -10212,7 +10225,7 @@ a.integration-out:hover {
 	overflow: visible;
 }
 .usage-grid {
-	stroke: var(--color-border-subtle);
+	stroke: var(--color-chart-grid);
 	stroke-width: 1;
 }
 .usage-base {
@@ -10236,7 +10249,7 @@ a.integration-out:hover {
 	outline: none;
 }
 .usage-bar {
-	fill: var(--color-text);
+	fill: var(--color-chart-1);
 }
 .usage-day:hover .usage-bar {
 	fill: var(--color-text);
@@ -10395,7 +10408,7 @@ a.integration-out:hover {
 	border-radius: var(--radius-md);
 }
 .chat-search::placeholder {
-	color: var(--color-text-muted);
+	color: var(--color-placeholder);
 }
 .chat-list {
 	display: grid;
@@ -10498,7 +10511,7 @@ a.integration-out:hover {
 	min-height: 32px;
 	padding: var(--space-0-5) var(--space-2);
 	margin: -3px 0;
-	background: var(--color-bg);
+	background: var(--color-input);
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-md);
 }
@@ -10634,10 +10647,10 @@ body[data-thread] .chat-status {
 	font-weight: 600;
 	box-shadow: var(--shadow-1), var(--shadow-highlight);
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1),
-		opacity 150ms ease;
+		background-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard),
+		opacity var(--duration-base) ease;
 }
 @media (hover: hover) {
 	.chat-delete .danger-button:hover:not(:disabled) {
@@ -10660,7 +10673,7 @@ body[data-thread] .chat-status {
 }
 .agents-chevron {
 	color: var(--color-text-muted);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-base) ease;
 }
 .agents-toggle[aria-expanded="false"] .agents-chevron {
 	transform: rotate(-90deg);
@@ -11263,7 +11276,7 @@ body:not([data-tab="agent"]) .agent-next {
 	box-sizing: border-box;
 }
 .agent-form select {
-	background: var(--color-bg);
+	background: var(--color-input);
 }
 /* Keep short single-line fields (Model, Timezone) well-proportioned inside the 1200px Agent column. */
 .agent-sec > .agent-field > :is(input[type="text"], select),
@@ -11575,7 +11588,7 @@ body:not([data-tab="agent"]) .agent-next {
 	border: 1px solid var(--color-border);
 	font: var(--type-button);
 	box-shadow: var(--shadow-3);
-	animation: save-pill-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+	animation: save-pill-in var(--duration-base) var(--ease-emphasized);
 }
 .save-pill-dot {
 	width: 6px;
@@ -11604,7 +11617,7 @@ body:not([data-tab="agent"]) .agent-next {
 	border-radius: var(--radius-md);
 	font: var(--type-button);
 	cursor: pointer;
-	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+	transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease, opacity var(--duration-fast) ease;
 }
 .save-pill > .save-pill-discard {
 	background: transparent;
@@ -11830,11 +11843,11 @@ a.setup-chip:hover {
 	box-shadow: var(--shadow-1);
 	cursor: pointer;
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms ease,
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) ease,
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 @media (hover: hover) {
 	.show-earlier:hover:not(:disabled) {
@@ -11881,7 +11894,7 @@ a.setup-chip:hover {
 	background: var(--color-success-mark);
 }
 .status-dot[data-tone="failed"] {
-	background: var(--color-danger-solid);
+	background: var(--color-danger-mark);
 }
 /* Paused: the pause mark of a player, two upright bars in the same neutral ink, so it is told from every dot by its
    shape. */
@@ -12821,7 +12834,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 }
 
 /*
- * The accent (--brand, ultramarine cobalt), where it is used, and only here: Send when there is something to send,
+ * The accent (--color-accent, ultramarine cobalt), where it is used, and only here: Send when there is something to send,
  * reply/approval/integration links, and a switch that is on. Focus rings stay ink through --focus, and the sidebar
  * keeps neutral ink so status dots stay primary. A task running is still green (--live) alone: Stop stays ink, and
  * Send, while a task runs, is the outlined Steer.
@@ -12845,7 +12858,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 .body a:hover {
 	text-decoration-color: currentColor;
 }
-/* A switch that is on: its track and knob read --primary and --on-primary, mapped here to the brand pair. */
+/* A switch that is on: its track and knob read --color-primary and --color-on-primary, mapped here to the accent pair. */
 .switch:checked {
 	--color-primary: var(--color-accent-solid);
 	--color-on-primary: var(--color-on-accent);
@@ -12858,7 +12871,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 	color: var(--color-on-primary);
 }
 
-/* Buttons: primary filled with --primary (the composer's Stop too, while a task runs); outlined ones lifted by
+/* Buttons: primary filled with --color-primary (the composer's Stop too, while a task runs); outlined ones lifted by
    shadow-xs. The mic keeps its danger outline while recording. */
 button.primary,
 #voice.primary:not(.recording) {
@@ -12869,11 +12882,11 @@ button.primary,
 button:where(.primary:not(.round)) {
 	box-shadow: var(--shadow-1), var(--shadow-highlight);
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1),
-		opacity 150ms ease;
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard),
+		opacity var(--duration-base) ease;
 }
 button.primary:hover:not(:disabled),
 #voice.primary:not(.recording):hover {
@@ -13118,7 +13131,7 @@ body:has(#mention-menu) .starters {
 	white-space: nowrap;
 	box-shadow: none;
 	cursor: pointer;
-	transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+	transition: background var(--duration-base) ease, color var(--duration-base) ease, box-shadow var(--duration-base) ease;
 }
 .theme-option:hover:not(:has(:checked)),
 .segmented > button:hover:not([aria-pressed="true"], [aria-current="page"]),
@@ -13176,7 +13189,7 @@ body:has(#mention-menu) .starters {
 
 /*
  * Switch: off, a knob of the card's colour with a fine edge on a mid-grey track; on, the brand track with its knob in
- * --on-brand (via --primary / --on-primary). The knob only moves and the track only darkens or lightens, so off never
+ * --color-on-accent (via --color-primary / --color-on-primary). The knob only moves and the track only darkens or lightens, so off never
  * reads as disabled (a dimmed switch is the disabled one). The off track keeps 3:1 against the page, the sidebar and
  * the cards, and the knob 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
  */
@@ -13184,7 +13197,7 @@ body:has(#mention-menu) .starters {
 	background: var(--color-border-strong);
 }
 .switch::before {
-	background: var(--color-surface);
+	background: var(--color-knob);
 	box-shadow: var(--shadow-control);
 }
 .switch:checked {
@@ -13302,7 +13315,7 @@ body:has(#mention-menu) .starters {
 		border-color 140ms ease,
 		color 140ms ease,
 		box-shadow 140ms ease,
-		transform 120ms ease;
+		transform var(--duration-fast) ease;
 }
 .body .share-button .share-icon {
 	color: var(--color-text-muted);
@@ -13518,7 +13531,7 @@ body:has(#mention-menu) .starters {
 .trace-fold > summary::after {
 	content: "›";
 	flex: none;
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .trace-fold[open] > summary::after {
 	transform: rotate(90deg);
@@ -13766,7 +13779,7 @@ body[data-thread] .bar-agent-next {
 	font-size: var(--font-size-14);
 	line-height: 1;
 	color: var(--color-text-muted);
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] > summary::after {
 	content: "›";
@@ -13958,7 +13971,7 @@ body[data-thread] .bar-agent-next {
 	font-size: var(--font-size-14);
 	line-height: 1;
 	color: var(--color-text-muted);
-	transition: transform 0.15s;
+	transition: transform var(--duration-base);
 }
 .card-run-fold[open] .card-run-head > .card-icon {
 	flex: none;
@@ -14801,10 +14814,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		color: var(--color-text);
 		box-shadow: var(--shadow-1);
 		transition:
-			background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-			border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-			box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-			transform 130ms cubic-bezier(0.2, 0, 0, 1);
+			background-color var(--duration-base) var(--ease-standard),
+			border-color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard),
+			transform 130ms var(--ease-standard);
 	}
 	.bar .tree-refresh {
 		display: none;
@@ -15371,14 +15384,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--color-text-muted);
 	box-shadow: var(--shadow-1);
 	transition:
-		background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		border-color 150ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms ease,
-		box-shadow 150ms cubic-bezier(0.2, 0, 0, 1),
-		transform 130ms cubic-bezier(0.2, 0, 0, 1);
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) ease,
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform 130ms var(--ease-standard);
 }
 .settings .deploy-check .icon {
-	transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
+	transition: transform 200ms var(--ease-standard);
 }
 @media (hover: hover) {
 	.settings .deploy-check:hover:not(:disabled) {
@@ -15432,9 +15445,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--color-text-muted);
 	opacity: 0;
 	transition:
-		opacity 150ms ease,
-		transform 150ms cubic-bezier(0.2, 0, 0, 1),
-		color 150ms ease;
+		opacity var(--duration-base) ease,
+		transform var(--duration-base) var(--ease-standard),
+		color var(--duration-base) ease;
 }
 .settings a.setting-link:hover .deploy-out,
 .settings a.setting-link:focus-visible .deploy-out {
@@ -16301,7 +16314,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 
 /*
- * What floats (a menu, the @ picker, a dialog, the phone's confirming sheet, the Save bar) is .surface-raised
+ * What floats (a menu, the @ picker, a dialog, the phone's confirming sheet, the Save bar, a toast) is .surface-raised
  * (tokens.css): in dark a step lighter than the page, so it shows where a shadow alone doesn't; an overlay edge and a
  * deep shadow, the same rule in both themes.
  */
@@ -16382,14 +16395,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .agent-form select {
 	background: var(--color-fill);
 	border: 1px solid var(--color-border-strong);
-	transition: border-color 120ms ease, background-color 120ms ease;
+	transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
 @media (hover: hover) {
 	.agent-form input[type="text"]:hover:not(:disabled),
 	.agent-form input[type="time"]:hover:not(:disabled),
 	.agent-form textarea:hover:not(:disabled),
 	.agent-form select:hover:not(:disabled) {
-		border-color: var(--color-text);
+		border-color: var(--color-border-strong-hover);
 	}
 }
 .agent-form input[type="text"]:focus,
@@ -16825,7 +16838,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	flex-direction: column;
 	gap: var(--space-5);
 	opacity: 0;
-	animation: skeleton-in 0.2s ease-out 0.15s forwards;
+	animation: skeleton-in 0.2s ease-out var(--duration-base) forwards;
 }
 .skeleton-reply {
 	display: flex;
@@ -16930,7 +16943,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-md);
 	background: var(--color-surface);
-	transition: border-color 120ms ease, background-color 120ms ease;
+	transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
 .agent-form .md-editor {
 	background: var(--color-fill);

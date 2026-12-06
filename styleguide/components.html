@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
 <link rel="stylesheet" href="../public/app/style.css" />
 <link rel="stylesheet" href="styleguide.css" />
+<script src="theme.js"></script>
 </head>
 <body class="sg">
 <div class="sg-layout">
@@ -173,7 +174,7 @@
 			<div class="sg-example">
 				<div class="sg-stage sg-canvas">
 					<dialog class="token surface-raised" open>
-						<form method="dialog" onsubmit="return false">
+						<form method="dialog" id="token-form" onsubmit="return false">
 							<p class="token-title">Connect this browser to PiTerm</p>
 							<p>Paste the access token from <code>~/.config/pi-term/token</code> on your Mac. It's saved only in this browser.</p>
 							<label class="visually-hidden" for="sg-token">Access token</label>

@@ -102,7 +102,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `:root`, `.surface-page` | the page; `.surface-page` returns to it inside another surface | ink on white | near-white on gray-2 |
 | `.surface-nav` | the sidebar | sand ground, sand ink and fills; accent is ink, as today | gray-1 ground; accent ink |
 | `.surface-graphite` | Today's running block | the dark roles on `#17181a` | the dark roles on gray-5 |
-| `.surface-raised` | menus, popovers, dialogs, the avatar picker, the Save bar | as the page (white) | gray-3 ground, fills a step up (gray-4/5/6); a sheet under 720px (full-screen or a bottom sheet) is the page there, as on main |
+| `.surface-raised` | menus, popovers, dialogs, the avatar picker, the Save bar, toasts and the update notice | as the page (white) | gray-3 ground, fills a step up (gray-4/5/6); a sheet under 720px (full-screen or a bottom sheet) is the page there, as on main |
 
 - Graphite is dark in both themes: its roles use the fixed dark steps, its fills and borders are tints of white,
   and its muted words and hues sit a little nearer white than on the dark page, because graphite is lighter.
@@ -198,7 +198,8 @@ style.css' theme rules, which load after it).
 
 ### 4.1 Families
 
-- **Geist** (`--font-sans`) for the interface. Weights 400, 500 and 600; drop 700 from the font request.
+- **Geist** (`--font-sans`) for the interface. Weights 400, 500 and 600; 700 is not in the font request. `<b>` and
+  `<strong>` are 600 (`:where(b, strong)` in style.css), so the browser never fakes a 700 it hasn't loaded.
 - **Martian Mono** (`--font-mono`), semi-condensed, for what the machine produced: times, amounts, counts, paths,
   commands, ids, model names, code and diffs. This is today's rule (style.css's header) and stays. `.mono` means
   mono: the Usage rules that set Geist under `.mono` change.
@@ -275,7 +276,9 @@ Rules:
   `--shadow-edge-down` / `-edge-up` a scroll edge where content passes under a bar. Dark mode raises a surface by
   lightening it too (`.surface-raised`).
 - **Motion:** `--duration-fast` 120ms (hover), `-base` 150ms, `-slow` 240ms (sheets, drawers); `--ease-standard`,
-  `--ease-emphasized`. Reduced motion keeps stopping all of it.
+  `--ease-emphasized`. Reduced motion keeps stopping all of it. Adopted in part: every duration and curve that
+  equalled a token reads it (142 values, no visible change). The rest stay raw for now (130, 140, 180, 200 and 220ms
+  transitions, and the loops of spinners and pulses, 1–7s), and the guard doesn't check motion.
 - **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`).
 
   | Token | Value | Today |
@@ -312,7 +315,7 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 | Page | Title | Sections | Groups and items | Supporting | Changes from today |
 |---|---|---|---|---|---|
 | Chat | agent name `title-2`, status `code-sm` muted | — | tool name `label`; approval title `title-3` | messages `reading`; tool state `small` muted (beside its 14px name); command `code-sm`; from labels `caption` muted | Greeting stays `display`. Tool rows 14.5 → 14. `.approval-what` gets one definition (15 and 14.5 today). |
-| Today | bar `title-1` | Needs attention, Next up, Today… `title-2` | a day or "In 2 hours" `title-3`; item `label` | detail `small` muted; time `code-sm` muted | The running block's title (17/600, a section heading's size) becomes `title-3` on graphite. |
+| Today | bar `title-1` | Needs attention, Next up, Today… `title-2` | a day or "In 2 hours" `title-3`; item `label` | detail `small` muted; time `code-sm` muted | The running block's title (17/600, a section heading's size) becomes `title-3` on graphite. "In 2 hours" (15/600 under a 17px heading) becomes `title-3` under `title-2`, and so does Next up's empty line ("Nothing coming up"), which was already 14px. |
 | Memory | bar `title-1` | `title-2` + `small` description | group `label` | role tag `caption` muted, not uppercase; source pills `label-xs`; budgets `code-sm` | Empty state `title-2`. |
 | Artifacts | bar `title-1` | `title-2` when the list is grouped | name `label` | `small` meta; tile title `label-sm` (was 12/600) | — |
 | Usage | bar `title-1` | `title-2` | figure label `small` muted; figure `figure-sm` | the total `figure`; cells `code-sm`; axis `caption`; table head `label-xs` muted | Figure 34 → 28, in mono. |
@@ -325,7 +328,8 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 
 ## 7. Migration
 
-Done, one commit per step on `pi/design-tokens-audit`. Screenshots of eight pages in both themes at 1280×800 and
+Done, one commit per step on `pi/design-tokens-audit`. Screenshots of eight routes (the chat, Today, Settings, Memory,
+Usage, Files, Artifacts, a new agent; a project page too from the review fixes on) in both themes at 1280×800 and
 390×844 were compared pixel by pixel after each step (two identical runs differ by 0 pixels).
 
 | Step | What changed | Measured |
@@ -346,12 +350,22 @@ tokenizer that respects strings, url()s and brackets. It checks each part of a v
 form (hex, `rgb()` … `oklch()`, `color()`, a named colour, a `var()` fallback's, one inside a data URI); a px/rem/pt
 font size; a weight other than 400/500/600 (`font-weight` or the `font` shorthand's); a px line height; a raw corner
 (or a `calc()` that adjusts no `--radius-*`); a raw z-index (or a `--z-*` adjusted by more than 2); a raw px or rem
-gap, padding or margin; and `var(--x)` with no fallback where nothing declares `--x` (a CSS declaration, or a
-script's `setProperty` or style-object key; a read doesn't count, nor a comment). It allows: mask gradients, em and %
-sizes, unitless line heights, 1px/3px nudges, px inside `calc()`/`env()`/`max()`/`min()`/`clamp()` (the safe-area
-arithmetic), system colours in `forced-colors`, `color-mix()` of tokens (not contrast-checked), and two declarations
+gap, padding or margin, inside a function too; and `var(--x)` with no fallback where nothing declares `--x` (a CSS
+declaration, or a script's `setProperty` or style-object key; a read doesn't count, nor a comment). It allows: mask
+gradients, em and % sizes, unitless line heights, 1px/3px nudges, px inside `calc()`/`env()`/`max()`/`min()`/`clamp()`
+when that function also reads `env()` or `var()` (the safe area, or a token adjusted: `calc(8px + env(…))` passes,
+`calc(17px + 2px)` fails), named colours anywhere inside `@media (forced-colors: active)`, `color-mix()` of tokens (not
+contrast-checked), and two declarations
 by their rule: `.files-media-video { background: #000 }` (a video's letterbox) and `.viewer-body iframe { background:
-#fff }` (a hosted page's own ground). index.html's boot splash (it paints before the stylesheet loads) and inline `style={{}}` widths are outside it.
+#fff }` (a hosted page's own ground). Outside it: index.html's boot splash (it paints before the stylesheet loads),
+inline `style={{}}` widths, and four kinds of value the tokens don't cover yet: widths, heights, letter-spacing and
+durations (§5, Motion). "Only tokens" means colour, type, corners, layers and spacing.
+
+Every colour role is read somewhere or reserved on purpose (test/node/design-tokens.test.ts). Reserved: the meaning
+families' unused steps (accent, success, danger, warning and merged each have the same text, bg, border, solid, hover
+and on- steps, so a new badge or button finds the step it needs), `--color-raised` (the ground `.surface-raised` gives
+its `--color-bg`; rules paint `bg`), and `--color-chart-2` (a chart's second series). A role outside those that
+nothing reads fails the test: wire it where §3 says it applies, or delete it.
 
 Browser floor: Safari 17.5 (iOS 17.5), Chrome 123, Firefox 120, for `light-dark()`. From step 3 an older browser
 draws no colours; that is accepted.

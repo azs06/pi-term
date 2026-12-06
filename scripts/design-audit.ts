@@ -1,9 +1,10 @@
 // Design audit of public/: colours, font sizes, font families and type tokens; --check is the design system's guard.
 // Run: node scripts/design-audit.ts [--json | --check]
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../public/", import.meta.url).pathname;
+const root = join(dirname(fileURLToPath(import.meta.url)), "../public");
 const files: string[] = [];
 (function walk(dir: string) {
 	for (const name of readdirSync(dir)) {
@@ -73,8 +74,9 @@ lines.forEach((line) => {
 	for (const m of val.match(named) || []) namedColors.set(m, (namedColors.get(m) || 0) + 1);
 });
 
-// Variables: defined vs used.
-const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+// Variables: defined (style.css or the generated tokens.css) vs used.
+const tokensCss = readFileSync(join(root, "app/tokens.css"), "utf8");
+const defined = new Set([...(css + tokensCss).matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
 const used = new Map<string, number>();
 for (const f of files) {
 	const src = readFileSync(f, "utf8");
@@ -93,7 +95,8 @@ const families = new Map<string, number>();
 lines.forEach((line, i) => {
 	if (/^\s*(\/\*|\*)/.test(line)) return;
 	let m;
-	if ((m = /^\s*font-size:\s*([^;]+);/.exec(line))) sizes.set(m[1].trim(), (sizes.get(m[1].trim()) || 0) + 1);
+	// A raw size counts; a token (var(--font-size-*), var(--type-*)) is the scale, not another size.
+	if ((m = /^\s*font-size:\s*([^;]+);/.exec(line)) && !/^var\(--/.test(m[1].trim())) sizes.set(m[1].trim(), (sizes.get(m[1].trim()) || 0) + 1);
 	if ((m = /^\s*font-weight:\s*([^;]+);/.exec(line))) weights.set(m[1].trim(), (weights.get(m[1].trim()) || 0) + 1);
 	if ((m = /^\s*line-height:\s*([^;]+);/.exec(line))) lineHeights.set(m[1].trim(), (lineHeights.get(m[1].trim()) || 0) + 1);
 	if ((m = /^\s*font-family:\s*([^;]+);/.exec(line))) families.set(m[1].trim(), (families.get(m[1].trim()) || 0) + 1);
@@ -104,7 +107,7 @@ lines.forEach((line, i) => {
 		else {
 			const s = /(\d+(?:\.\d+)?(?:px|rem|em))(?:\/([\d.]+\w*))?/.exec(v);
 			const w = /^(?:semi-condensed\s+|condensed\s+|italic\s+)*(\d{3}|normal|bold)\b/.exec(v);
-			const fam = /var\((--body|--mono|--reading)\)|system-ui|monospace|inherit$/.exec(v);
+			const fam = /var\(--font-[\w-]+\)|system-ui|monospace|inherit$/.exec(v);
 			if (s) sizes.set(s[1], (sizes.get(s[1]) || 0) + 1);
 			if (s?.[2]) lineHeights.set(s[2], (lineHeights.get(s[2]) || 0) + 1);
 			if (w) weights.set(w[1], (weights.get(w[1]) || 0) + 1);
@@ -148,22 +151,8 @@ const out = {
 };
 if (process.argv.includes("--check")) {
 	// The design system's guard (scripts/css-guard.ts): style.css and the CSS the app injects draw only with tokens.
-	const { checkCss, definedProperties, injectedCss } = await import("./css-guard.ts");
-	const tokensCss = readFileSync(join(root, "app/tokens.css"), "utf8");
-	const index = readFileSync(join(root, "index.html"), "utf8");
-	const boot = [...index.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]!);
-	const scripts = files.filter((f) => /\.(tsx?|js)$/.test(f)).map((f) => [relative(root, f), readFileSync(f, "utf8")] as const);
-	const defined = definedProperties([css, tokensCss, ...boot], scripts.map(([, src]) => src));
-	// Content that isn't interface: a video's letterbox is black, a hosted page's own ground white.
-	const allow = [
-		{ selector: ".files-media-video", declaration: "background: #000" },
-		{ selector: ".viewer-body iframe", declaration: "background: #fff" },
-	];
-	const problems = checkCss(css, { defined, allow }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
-	// CSS the app injects into shadow roots (the diff viewer, the file trees, any *_CSS or unsafeCSS): the same rules.
-	for (const [name, src] of scripts)
-		for (const block of injectedCss(src))
-			for (const p of checkCss(block.text, { defined })) problems.push(`${name}:${block.line + p.line - 1} ${p.why}: ${p.text}`);
+	const { runGuard } = await import("./css-guard.ts");
+	const problems = await runGuard(root);
 	if (problems.length) {
 		console.error(problems.join("\n") + `\n${problems.length} value(s) bypass the design system's tokens`);
 		process.exit(1);

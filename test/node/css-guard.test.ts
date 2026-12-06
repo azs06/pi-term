@@ -37,6 +37,9 @@ it.each([
 	[".a { padding: 13px 9px; }", "raw spacing"],
 	[".a { padding: 13px!important; }", "raw spacing"],
 	[".a { padding: 99px max(1px, 2px); }", "raw spacing"],
+	[".a { padding: calc(17px + 2px); }", "raw spacing"],
+	[".a { margin: 0 max(12px, 2rem); }", "raw spacing"],
+	[".a { gap: clamp(4px, 1vw, 12px); }", "raw spacing"],
 	[".a { gap: 1.25rem; }", "raw spacing"],
 	[".a { gap: 10px; }", "raw spacing"],
 ])("catches %s as a %s", (css, reason) => {
@@ -71,6 +74,18 @@ it("allows tokens, hairlines, safe-area arithmetic, masks, em sizes and system c
 }
 @media (forced-colors: active) { .b { outline: 2px solid CanvasText; } }`),
 	).toEqual([]);
+});
+
+it("allows raw px in arithmetic only when it adjusts a token or the safe area", () => {
+	expect(why(".a { padding: calc(17px + env(safe-area-inset-top)) max(var(--space-2), 12px) env(safe-area-inset-bottom, 8px); }")).toEqual([]);
+	expect(why(".a { margin: calc(var(--space-3) - 1px) min(2px, calc(4px + 1px)); }")).toEqual(["raw spacing"]);
+});
+
+it("allows a named colour only inside @media (forced-colors: active), at any depth", () => {
+	expect(why("@media (forced-colors: active) { .a .b { color: black; } }")).toEqual([]);
+	expect(why("@media (forced-colors: active) { @supports (display: grid) { .a { border-color: white; } } }")).toEqual([]);
+	expect(why("@media (prefers-contrast: more) { .a { color: black; } }")).toEqual(["named colour"]);
+	expect(why(".forced-colors-off { color: black; }"), "a class name that mentions it isn't the context").toEqual(["named colour"]);
 });
 
 it("allows exactly the declaration it is told to, in exactly that rule", () => {

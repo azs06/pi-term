@@ -7,7 +7,7 @@ does, and changes with it.
 | Page | What it shows |
 |---|---|
 | [index.html](index.html) | Overview, principles, and how to change the system |
-| [foundations.html](foundations.html) | Colour scales and roles, type, space, corners, elevation, motion, layers (read live from tokens.css) |
+| [foundations.html](foundations.html) | Colour scales and roles, type, space, corners, elevation, motion, layers (values read live from tokens.css) |
 | [surfaces.html](surfaces.html) | The page, the sidebar, graphite and raised surfaces, and how each re-themes what sits on it |
 | [components.html](components.html) | Buttons, fields, switches, segmented controls, cards and rows, status dots and pills, menus, dialogs, the approval card. Each is in the markup its React component renders, with that markup under it |
 | [patterns.html](patterns.html) | A page's anatomy and the hierarchy rules, with Today assembled from the app's markup |
@@ -31,5 +31,9 @@ does) and to show touch sizes (44px controls, 16px fields).
   shell) uses a raw colour, size, corner, layer or spacing value.
 - **When a component changes,** update its example here in the same change, copying the markup its `.tsx` renders.
   Each example names its component.
-- **When a token changes,** edit `scripts/design-tokens.ts` and run `node scripts/design-tokens.ts`. Foundations,
-  Surfaces and the specimen read the tokens live, so they need no edit.
+- **Every `var(--x)` a page reads is declared** by a stylesheet it loads or by the page itself; the same test fails
+  on a renamed token, which would otherwise draw nothing.
+- **When a token changes,** edit `scripts/design-tokens.ts` and run `node scripts/design-tokens.ts`. The swatches,
+  type samples and spacing bars read the tokens' values live, so a changed value shows without an edit. The lists
+  and labels are copied: Foundations' role list (it shows a selection, not every role), each type spec ("600 28/36")
+  and each px label. Update those by hand when a token is added, renamed or resized.

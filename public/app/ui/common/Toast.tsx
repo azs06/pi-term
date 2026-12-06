@@ -25,7 +25,7 @@ export function Toast() {
 		return () => clearTimeout(timer);
 	}, [toast]);
 	return (
-		<div id="toast" className={`toast${toast?.action ? " has-action" : ""}`} role="status" aria-live="polite" popover="manual" hidden={!toast} data-level={toast?.level} ref={ref} onClick={hideToast}>
+		<div id="toast" className={`toast surface-raised${toast?.action ? " has-action" : ""}`} role="status" aria-live="polite" popover="manual" hidden={!toast} data-level={toast?.level} ref={ref} onClick={hideToast}>
 			<span>{toast?.text}</span>
 			{toast?.action && (
 				<button
