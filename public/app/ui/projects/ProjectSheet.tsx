@@ -80,7 +80,7 @@ export function ProjectSheet() {
 	};
 
 	return (
-		<Dialog open={open} onClose={closeSheet} closeOnBackdrop id="project-sheet" className="sheet modal project-sheet surface-raised" aria-labelledby="project-sheet-title">
+		<Dialog open={open} onClose={closeSheet} closeOnBackdrop id="project-sheet" className="sheet modal project-sheet" aria-labelledby="project-sheet-title">
 			<header className="panel-head">
 				<button type="button" id="project-sheet-back" className="icon-button" aria-label="Back" title="Back" hidden={pane === "pick"} onClick={() => setPane("pick")}>
 					<Icon path={BACK_ICON} size={20} />

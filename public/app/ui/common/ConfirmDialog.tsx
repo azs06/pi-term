@@ -11,7 +11,7 @@ import { KeepWords } from "./KeepWords.tsx";
 export function ConfirmDialog() {
 	const { ask, busy, failed } = useStore(confirming);
 	return (
-		<Dialog id="confirm" className="token chat-delete confirm-dialog surface-raised" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text" open={ask !== undefined} onClose={dismissConfirm} closeOnBackdrop>
+		<Dialog id="confirm" className="token chat-delete confirm-dialog" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text" open={ask !== undefined} onClose={dismissConfirm} closeOnBackdrop>
 			<form method="dialog">
 				<p id="confirm-title" className="token-title">
 					<KeepWords text={ask?.title ?? ""} />

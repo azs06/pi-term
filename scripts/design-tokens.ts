@@ -248,6 +248,11 @@ const ROLES: Role[] = [
 	role("fill-active", "gray-5", "gray-5", { graphite: { light: tint("gray-d12", 0.16), dark: tint("gray-d12", 0.12) }, raised: { dark: "gray-d6" } }),
 	role("control", "#ffffff", "gray-6", { nav: { light: "#ffffff", dark: "gray-d6" }, graphite: { light: "gray-d6", dark: "gray-d8" }, raised: { dark: "gray-d7" } }),
 	role("knob", "#ffffff", "gray-2", { nav: { light: "#ffffff", dark: "gray-d2" }, graphite: both("gray-d2") }),
+	// Tints: the surface's words, faint, over whatever a transparent control sits on: a quiet ground (an empty state,
+	// a code span), a hover, and what is current or pressed (a picked segment, an open menu's button).
+	role("tint-subtle", tint("gray-12", 0.05)),
+	role("tint-hover", tint("gray-12", 0.07)),
+	role("tint-active", tint("gray-12", 0.1)),
 	// Words.
 	role("text", "gray-12"),
 	role("text-muted", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
@@ -279,7 +284,8 @@ const ROLES: Role[] = [
 	role("input", "#ffffff", "gray-2", { nav: { light: "#ffffff" }, graphite: { light: tint("gray-d12", 0.06), dark: tint("gray-d12", 0.05) }, raised: RAISED_BG }),
 	role("placeholder", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
 	role("disabled-fill", "gray-3", "gray-3", { raised: { dark: "gray-d4" } }),
-	role("disabled-text", "gray-9"),
+	role("disabled-text", "gray-9", "gray-9", { graphite: { light: "gray-d9", dark: "gray-d10" } }),
+	role("disabled-border", "gray-6", "gray-6", { graphite: both(tint("gray-d12", 0.12)), raised: { dark: "gray-d7" } }),
 	role("text-selection", "blue-5", "blue-6"),
 	// A tooltip: ink on light; on dark a lighter grey than any surface, with light words (an inverted near-white
 	// tooltip glared).
@@ -416,6 +422,18 @@ function checksFor(surface: Surface, theme: Theme): Check[] {
 	add("mark-edge-selected", "selected", 3);
 	add("text", "text-selection", 4.5);
 	add("on-tooltip", "tooltip", 4.5);
+	// Words on a tint, over each ground a transparent control sits on.
+	for (const tintRole of ["tint-subtle", "tint-hover", "tint-active"])
+		for (const g of ["bg", "canvas", "surface"]) {
+			const ground = at(g);
+			const over = at(tintRole, ground);
+			out.push({ what: `${theme} ${surface}: text on ${tintRole} over ${g}`, fg: at("text", over), bg: over, min: 4.5 });
+			out.push({ what: `${theme} ${surface}: text-muted on ${tintRole} over ${g}`, fg: at("text-muted", over), bg: over, min: 4.5 });
+		}
+	// A disabled control (DISABLED below): its words on its fill and on the page. WCAG
+	// asks nothing of a disabled control; 3:1 keeps it legible as what it is.
+	add("disabled-text", "disabled-fill", 3);
+	add("disabled-text", "bg", 3);
 	// A switch: its knob against the off track (a control's edge) and the checked one (the accent solid).
 	add("knob", "border-strong", 3);
 	add("knob", "accent-solid", 3);
@@ -472,6 +490,12 @@ const AVATARS: Record<string, [Hex, Hex]> = {
 
 /** The fields a touch screen sets at 16px. */
 const TOUCH_FIELDS = ':is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select)';
+/** What a disabled control's roles become (render's disabled block). */
+export const DISABLED: [string, string][] = [
+	...["text", "text-muted", "placeholder", "on-primary", "on-accent", "on-danger", "on-selected", "accent", "danger", "success-solid"].map((r): [string, string] => [r, "disabled-text"]),
+	...["primary", "primary-hover", "accent-solid", "accent-solid-hover", "danger-solid", "danger-solid-hover", "danger-bg", "selected", "input", "fill", "fill-hover", "knob"].map((r): [string, string] => [r, "disabled-fill"]),
+	...["border-subtle", "border", "border-hover", "border-strong", "border-strong-hover", "danger-border", "selected-edge"].map((r): [string, string] => [r, "disabled-border"]),
+];
 /** The size scale (px): 2px steps to 40, 4px steps to 56, then the few larger boxes and the layout widths in use. */
 const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 44, 48, 52, 56, 64, 72, 96, 120, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760];
 /** The faces' loops and their one gesture: a dot's bounce (and the stagger between three), a glow, a spark, a perk,
@@ -508,9 +532,6 @@ function render(): string {
 		for (let i = 0; i < 12; i++) out(`\t--${s.name}-d${i + 1}: ${s.dark[i]};`);
 		for (let i = 0; i < 12; i++) out(`\t--${s.name}-${i + 1}: light-dark(var(--${s.name}-l${i + 1}), var(--${s.name}-d${i + 1}));`);
 	}
-	out("\t/* Hover and press on a transparent control, on any surface: the local words' colour, faint. */");
-	out("\t--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);");
-	out("\t--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);");
 	out("\t/* Tier 3: an agent's tile, the faces' palette (ui/common/faces.ts): illustration, the same in both themes. */");
 	for (const [name, [tile, ink]] of Object.entries(AVATARS)) out(`\t--avatar-${name}: ${tile};\n\t--avatar-${name}-ink: ${ink};`);
 	out("\t/* Tier 3: the faces' motion (style.css .agent-face): an illustration's choreography, not the interface's. */");
@@ -729,6 +750,10 @@ ${TOUCH.map((d) => `\t${d}`).join("\n")}
 	surfaceBlock(".surface-nav", "nav", "The sidebar: warm sand in light, the darkest gray in dark; its accent is ink.");
 	surfaceBlock(".surface-graphite", "graphite", "Graphite: a dark block on the page (Today's running block), in both themes.");
 	surfaceBlock(".surface-raised", "raised", "What floats: a menu, popover or dialog. In dark, one step up from the page, its fills one step up again.");
+	out("\n/*\n * Disabled: a control that can't be used now re-themes its roles, as a surface does, so every kind of control (a button,\n * a field, a switch, a menu row) takes the same look through the roles it already reads: its words faint, its fill\n * and edge the disabled ones. Nothing is dimmed by opacity, so its contrast is the roles' (checked above).\n */");
+	out(":is(:disabled, [aria-disabled=\"true\"], [data-disabled]) {");
+	for (const [from, to] of DISABLED) out(`\t--color-${from}: var(--color-${to});`);
+	out("}");
 	out("\n/* A sheet fills a phone's screen: there it is the page, not something floating on it (raised from 720px). */");
 	out("@media (max-width: 719px) {");
 	out("\t.sheet.surface-raised {");

@@ -24,7 +24,7 @@ export function Viewer() {
 	const shown = useLocal((s) => s.viewer);
 	const kind = shown ? viewerKind(shown.type) : undefined;
 	return (
-		<Dialog open={shown !== undefined} onClose={closeViewer} id="viewer" className="sheet page viewer" aria-labelledby="viewer-title">
+		<Dialog surface="page" open={shown !== undefined} onClose={closeViewer} id="viewer" className="sheet page viewer" aria-labelledby="viewer-title">
 			<header className="panel-head">
 				<h2 id="viewer-title">{shown?.name}</h2>
 				<span className="viewer-actions">

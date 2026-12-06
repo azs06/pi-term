@@ -273,7 +273,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 	const words = claim ? claimWords(claim) : undefined;
 	const title = pane === "review" ? "Approve this machine?" : pane === "done" ? "Machine approved" : "Add machine";
 	return (
-		<Dialog open={open} onClose={onClose} closeOnBackdrop id="add-machine" className="sheet modal add-machine surface-raised" aria-labelledby="add-machine-title">
+		<Dialog open={open} onClose={onClose} closeOnBackdrop id="add-machine" className="sheet modal add-machine" aria-labelledby="add-machine-title">
 			<header className="panel-head">
 				<button type="button" id="add-machine-back" className="icon-button" aria-label="Back" title="Back" hidden={pane !== "review"} onClick={back}>
 					<Icon path={BACK_ICON} size={20} />

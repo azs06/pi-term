@@ -12,7 +12,7 @@ it("public/app/tokens.css is the generator's output", async () => {
 it("every generated colour pair meets its contrast", () => {
 	const { checks, failed } = generate();
 	// The exact count, so a refactor can't drop checks unnoticed: update it when roles or surfaces change.
-	expect(checks.length).toBe(954);
+	expect(checks.length).toBe(1114);
 	expect(failed.map((c) => `${c.what}: ${c.ratio.toFixed(2)}:1 < ${c.min}`)).toEqual([]);
 });
 
@@ -23,7 +23,8 @@ it("style.css draws only with the design system's tokens", async () => {
 });
 
 // A colour role nothing reads is checked for contrast but draws nothing, so the spec's claims about it go untested on
-// screen. Every --color-* role tokens.css declares is read (var(--color-x) in style.css or anything under public/),
+// screen. Every --color-* role tokens.css declares is read (var(--color-x) in style.css, anything under public/, or
+// tokens.css's own disabled block, which maps roles onto the disabled ones),
 // or reserved here, on purpose:
 //   - the meaning families (accent, success, danger, warning, merged) are an API: each has the same steps (text, bg,
 //     border, solid, their hovers, on-), so a new badge or button reaches for a step that exists, even if none does yet;
@@ -33,7 +34,7 @@ it("every colour role is read somewhere, or reserved on purpose", async () => {
 	const { readdirSync } = await import("node:fs");
 	const tokens = await readFile("public/app/tokens.css", "utf8");
 	const roles = [...new Set([...tokens.matchAll(/(--color-[\w-]+)\s*:/g)].map((m) => m[1]!))];
-	const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(css|tsx?|js|html)$/.test(e.name) && e.name !== "tokens.css" ? [`${d}/${e.name}`] : []));
+	const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(css|tsx?|js|html)$/.test(e.name) ? [`${d}/${e.name}`] : []));
 	const src = (await Promise.all(walk("public").map((f) => readFile(f, "utf8")))).join("\n");
 	const reserved = (r: string) => /^--color-(?:on-)?(?:accent|success|danger|warning|merged)(?:-|$)/.test(r) || ["--color-raised", "--color-chart-2"].includes(r);
 	const unread = roles.filter((r) => !new RegExp(`var\\(\\s*${r}\\s*[,)]`).test(src) && !reserved(r));
@@ -53,7 +54,7 @@ it("style.css's known debts only fall", async () => {
 	// Each stylesheet on its own: an injected block lives in its own shadow root, so its selectors are its own.
 	const now = { colorMix: 0, opacity: 0, repeatedSelectors: 0 };
 	for (const css of [await readFile("public/app/style.css", "utf8"), ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
-	const pins = { colorMix: 102, opacity: 34, repeatedSelectors: 116 };
+	const pins = { colorMix: 53, opacity: 11, repeatedSelectors: 116 };
 	const how = {
 		colorMix: "a color-mix() tint, use a role (--color-tint-hover, --color-tint-active, a fill or a border role)",
 		opacity: "an opacity between 0 and 1 on a control or words, use --color-text-muted, -faint or the disabled roles",
@@ -96,4 +97,24 @@ it("reduced motion reaches every transition", async () => {
 		.flatMap((d) => reads(d.value).filter((t) => !reduced.has(t)).map((t) => `${t} in ${d.prop}: ${d.value}`));
 	expect(stray).toEqual([]);
 	expect(declarations(css).filter((d) => d.prop.startsWith("--duration-")).map((d) => d.prop), "style.css redefines no duration").toEqual([]);
+});
+
+// What floats owns its surface: a dialog is .surface-raised because Dialog makes it so, not because each call site
+// remembers to (a whole-screen viewer says surface="page"); and only the sidebar sits on the drawer's layer.
+it("dialogs own their surface, and only the sidebar is on the drawer's layer", async () => {
+	const { readdirSync } = await import("node:fs");
+	const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : e.name.endsWith(".tsx") ? [`${d}/${e.name}`] : []));
+	const own = [];
+	for (const f of walk("public/app/ui")) {
+		const src = await readFile(f, "utf8");
+		for (const m of src.matchAll(/<Dialog\b[\s\S]*?>/g)) if (/className="[^"]*\bsurface-raised\b/.test(m[0])) own.push(f);
+	}
+	expect(own, "a <Dialog> call site that adds surface-raised itself").toEqual([]);
+	const dialog = await readFile("public/app/ui/common/Dialog.tsx", "utf8");
+	expect(dialog).toContain('surface = "raised"');
+	const { declarations } = await import("../../scripts/css-guard.ts");
+	const drawer = declarations(await readFile("public/app/style.css", "utf8"))
+		.filter((d) => d.prop === "z-index" && /--z-drawer/.test(d.value))
+		.map((d) => d.selector);
+	expect(drawer.every((sel) => /sidebar/.test(sel)), drawer.join(" | ")).toBe(true);
 });

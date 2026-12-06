@@ -81,7 +81,7 @@ export function DiffDialog() {
 	const on = shown.current;
 	const listed = on ? git?.repos.find((r) => r.path === on.repo) : undefined;
 	return (
-		<Dialog open={open} onClose={() => closePage("diff")} id="diff" className="diff" aria-labelledby="diff-title" data-view={view}>
+		<Dialog surface="page" open={open} onClose={() => closePage("diff")} id="diff" className="diff" aria-labelledby="diff-title" data-view={view}>
 			<header className="diff-head">
 				<button type="button" className="ghost files-back diff-back" onClick={() => setView("files")}>
 					<Icon path={BACK_ICON} size={14} />

@@ -265,9 +265,6 @@
 	--violet-10: light-dark(var(--violet-l10), var(--violet-d10));
 	--violet-11: light-dark(var(--violet-l11), var(--violet-d11));
 	--violet-12: light-dark(var(--violet-l12), var(--violet-d12));
-	/* Hover and press on a transparent control, on any surface: the local words' colour, faint. */
-	--color-tint-hover: color-mix(in srgb, currentColor 7%, transparent);
-	--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);
 	/* Tier 3: an agent's tile, the faces' palette (ui/common/faces.ts): illustration, the same in both themes. */
 	--avatar-orange: #4a2036;
 	--avatar-orange-ink: #ff9ec7;
@@ -557,6 +554,9 @@
 	--color-fill-active: light-dark(var(--gray-l5), var(--gray-d5));
 	--color-control: light-dark(#ffffff, var(--gray-d6));
 	--color-knob: light-dark(#ffffff, var(--gray-d2));
+	--color-tint-subtle: light-dark(color-mix(in srgb, var(--gray-l12) 5%, transparent), color-mix(in srgb, var(--gray-d12) 5%, transparent));
+	--color-tint-hover: light-dark(color-mix(in srgb, var(--gray-l12) 7%, transparent), color-mix(in srgb, var(--gray-d12) 7%, transparent));
+	--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
@@ -579,6 +579,7 @@
 	--color-placeholder: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d3));
 	--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-disabled-border: light-dark(var(--gray-l6), var(--gray-d6));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
 	--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
 	--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));
@@ -645,6 +646,9 @@
 	--color-fill-active: light-dark(var(--gray-l5), var(--gray-d5));
 	--color-control: light-dark(#ffffff, var(--gray-d6));
 	--color-knob: light-dark(#ffffff, var(--gray-d2));
+	--color-tint-subtle: light-dark(color-mix(in srgb, var(--gray-l12) 5%, transparent), color-mix(in srgb, var(--gray-d12) 5%, transparent));
+	--color-tint-hover: light-dark(color-mix(in srgb, var(--gray-l12) 7%, transparent), color-mix(in srgb, var(--gray-d12) 7%, transparent));
+	--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
@@ -667,6 +671,7 @@
 	--color-placeholder: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d3));
 	--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-disabled-border: light-dark(var(--gray-l6), var(--gray-d6));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
 	--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
 	--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));
@@ -735,6 +740,9 @@
 	--color-fill-active: light-dark(var(--sand-l5), var(--gray-d5));
 	--color-control: light-dark(#ffffff, var(--gray-d6));
 	--color-knob: light-dark(#ffffff, var(--gray-d2));
+	--color-tint-subtle: light-dark(color-mix(in srgb, var(--sand-l12) 5%, transparent), color-mix(in srgb, var(--gray-d12) 5%, transparent));
+	--color-tint-hover: light-dark(color-mix(in srgb, var(--sand-l12) 7%, transparent), color-mix(in srgb, var(--gray-d12) 7%, transparent));
+	--color-tint-active: light-dark(color-mix(in srgb, var(--sand-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--sand-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--sand-l11), var(--gray-d11));
 	--color-text-faint: light-dark(var(--sand-l9), var(--gray-d9));
@@ -757,6 +765,7 @@
 	--color-placeholder: light-dark(var(--sand-l11), var(--gray-d11));
 	--color-disabled-fill: light-dark(var(--sand-l3), var(--gray-d3));
 	--color-disabled-text: light-dark(var(--sand-l9), var(--gray-d9));
+	--color-disabled-border: light-dark(var(--sand-l6), var(--gray-d6));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
 	--color-tooltip: light-dark(var(--sand-l12), var(--gray-d7));
 	--color-on-tooltip: light-dark(var(--sand-l2), var(--gray-d12));
@@ -825,6 +834,9 @@
 	--color-fill-active: light-dark(color-mix(in srgb, var(--gray-d12) 16%, transparent), color-mix(in srgb, var(--gray-d12) 12%, transparent));
 	--color-control: light-dark(var(--gray-d6), var(--gray-d8));
 	--color-knob: var(--gray-d2);
+	--color-tint-subtle: color-mix(in srgb, var(--gray-d12) 5%, transparent);
+	--color-tint-hover: color-mix(in srgb, var(--gray-d12) 7%, transparent);
+	--color-tint-active: color-mix(in srgb, var(--gray-d12) 10%, transparent);
 	--color-text: var(--gray-d12);
 	--color-text-muted: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
 	--color-text-faint: var(--gray-d9);
@@ -846,7 +858,8 @@
 	--color-input: light-dark(color-mix(in srgb, var(--gray-d12) 6%, transparent), color-mix(in srgb, var(--gray-d12) 5%, transparent));
 	--color-placeholder: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
 	--color-disabled-fill: var(--gray-d3);
-	--color-disabled-text: var(--gray-d9);
+	--color-disabled-text: light-dark(var(--gray-d9), var(--gray-d10));
+	--color-disabled-border: color-mix(in srgb, var(--gray-d12) 12%, transparent);
 	--color-text-selection: var(--blue-d6);
 	--color-tooltip: light-dark(var(--gray-d7), var(--gray-d8));
 	--color-on-tooltip: var(--gray-d12);
@@ -915,6 +928,9 @@
 	--color-fill-active: light-dark(var(--gray-l5), var(--gray-d6));
 	--color-control: light-dark(#ffffff, var(--gray-d7));
 	--color-knob: light-dark(#ffffff, var(--gray-d2));
+	--color-tint-subtle: light-dark(color-mix(in srgb, var(--gray-l12) 5%, transparent), color-mix(in srgb, var(--gray-d12) 5%, transparent));
+	--color-tint-hover: light-dark(color-mix(in srgb, var(--gray-l12) 7%, transparent), color-mix(in srgb, var(--gray-d12) 7%, transparent));
+	--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
@@ -937,6 +953,7 @@
 	--color-placeholder: light-dark(var(--gray-l11), var(--gray-d11));
 	--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d4));
 	--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-disabled-border: light-dark(var(--gray-l6), var(--gray-d7));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
 	--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
 	--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));
@@ -994,6 +1011,43 @@
 	color: var(--color-text);
 }
 
+/*
+ * Disabled: a control that can't be used now re-themes its roles, as a surface does, so every kind of control (a button,
+ * a field, a switch, a menu row) takes the same look through the roles it already reads: its words faint, its fill
+ * and edge the disabled ones. Nothing is dimmed by opacity, so its contrast is the roles' (checked above).
+ */
+:is(:disabled, [aria-disabled="true"], [data-disabled]) {
+	--color-text: var(--color-disabled-text);
+	--color-text-muted: var(--color-disabled-text);
+	--color-placeholder: var(--color-disabled-text);
+	--color-on-primary: var(--color-disabled-text);
+	--color-on-accent: var(--color-disabled-text);
+	--color-on-danger: var(--color-disabled-text);
+	--color-on-selected: var(--color-disabled-text);
+	--color-accent: var(--color-disabled-text);
+	--color-danger: var(--color-disabled-text);
+	--color-success-solid: var(--color-disabled-text);
+	--color-primary: var(--color-disabled-fill);
+	--color-primary-hover: var(--color-disabled-fill);
+	--color-accent-solid: var(--color-disabled-fill);
+	--color-accent-solid-hover: var(--color-disabled-fill);
+	--color-danger-solid: var(--color-disabled-fill);
+	--color-danger-solid-hover: var(--color-disabled-fill);
+	--color-danger-bg: var(--color-disabled-fill);
+	--color-selected: var(--color-disabled-fill);
+	--color-input: var(--color-disabled-fill);
+	--color-fill: var(--color-disabled-fill);
+	--color-fill-hover: var(--color-disabled-fill);
+	--color-knob: var(--color-disabled-fill);
+	--color-border-subtle: var(--color-disabled-border);
+	--color-border: var(--color-disabled-border);
+	--color-border-hover: var(--color-disabled-border);
+	--color-border-strong: var(--color-disabled-border);
+	--color-border-strong-hover: var(--color-disabled-border);
+	--color-danger-border: var(--color-disabled-border);
+	--color-selected-edge: var(--color-disabled-border);
+}
+
 /* A sheet fills a phone's screen: there it is the page, not something floating on it (raised from 720px). */
 @media (max-width: 719px) {
 	.sheet.surface-raised {
@@ -1006,6 +1060,9 @@
 		--color-fill-active: light-dark(var(--gray-l5), var(--gray-d5));
 		--color-control: light-dark(#ffffff, var(--gray-d6));
 		--color-knob: light-dark(#ffffff, var(--gray-d2));
+		--color-tint-subtle: light-dark(color-mix(in srgb, var(--gray-l12) 5%, transparent), color-mix(in srgb, var(--gray-d12) 5%, transparent));
+		--color-tint-hover: light-dark(color-mix(in srgb, var(--gray-l12) 7%, transparent), color-mix(in srgb, var(--gray-d12) 7%, transparent));
+		--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 		--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 		--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
 		--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
@@ -1028,6 +1085,7 @@
 		--color-placeholder: light-dark(var(--gray-l11), var(--gray-d11));
 		--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d3));
 		--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
+		--color-disabled-border: light-dark(var(--gray-l6), var(--gray-d6));
 		--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
 		--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
 		--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));

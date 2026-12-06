@@ -30,7 +30,7 @@ role.
    a raw font size or a scale step. A one-off value means a token is missing; add it to the script.
 3. **One type scale, a few sizes.** Seven sizes on every screen and pointer, each with one job.
 4. **Write each theme once.** Each colour is `light-dark(light, dark)`, and the root's `color-scheme` picks the theme.
-5. **Contrast is checked by CI.** 954 checks, generated from the roles for every surface in both themes: text 4.5:1
+5. **Contrast is checked by CI.** 1,114 checks, generated from the roles for every surface in both themes: text 4.5:1
    (7:1 for body text on the page), control edges, focus rings, marks and solids against their ground 3:1, and
    hover and pressed states visibly different.
 
@@ -128,7 +128,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-fill` / `-hover` / `-active` | gray-3 / 4 / 5 | same | pills, the user's bubble, code, tool output, a picked row |
 | `--color-control` | white | gray-6 | the face of a control raised on a fill: a segmented thumb |
 | `--color-knob` | white | gray-2 | a switch's knob (≥3:1 on the off and on track) |
-| `--color-tint-hover` / `-active` | currentColor 7% / 12% | same | a hover or press on a transparent control, on any surface |
+| `--color-tint-subtle` / `-hover` / `-active` | gray-12 at 5% / 7% / 10% | same | a quiet ground (an empty state, a code span), a hover, and what is current or pressed, on a transparent control; re-declared on every surface from its own words, and checked: text and muted text on each tint over bg, canvas and surface. They replace 49 `color-mix()` tints at 11 strengths (4 to 13%). |
 | `--color-text` | gray-12 | gray-12 | content |
 | `--color-text-muted` | gray-11 | gray-11 | hints, metadata, descriptions; ≥4.5:1 on every ground and fill |
 | `--color-text-faint` | gray-9 | gray-9 | disabled and decorative only |
@@ -144,7 +144,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-mark-edge` | ink | transparent | the ring round a status dot that lets amber and bright green reach 3:1 on light grounds |
 | `--color-mark-edge-selected` | white | white | that ring on a selected fill, where ink would vanish |
 | `--color-input` / `--color-placeholder` | white / gray-11 | gray-2 / gray-11 | a field's ground and hint |
-| `--color-disabled-fill` / `--color-disabled-text` | gray-3 / gray-9 | same | a disabled control |
+| `--color-disabled-fill` / `-text` / `-border` | gray-3 / gray-9 / gray-6 | same | a disabled control. `:disabled`, `[aria-disabled="true"]` and `[data-disabled]` re-theme a control's roles onto these (tokens.css), as a surface does, so a button, field, switch or menu row each take the one look through the roles it reads; nothing is dimmed by opacity. Checked: disabled text 3:1 on the disabled fill and on the page. |
 | `--color-text-selection` | blue-5 | blue-6 | `::selection` |
 | `--color-scrim` | black 45% | black 70% | behind a dialog |
 | `--color-chart-1` / `-2` / `--color-chart-grid` | gray-12 / 11 / 6 | same | Usage's bars: charts are ink, not hue |
@@ -270,7 +270,11 @@ Rules:
   custom properties and no others (`LAYOUT_TOKENS` in scripts/css-guard.ts). `--card-pad-y` stays 18px for now:
   moving it to 16 moves every card.
 - **Control heights:** `--control-h-sm` 32 (a button in a row; was `--control-h-row`), `-md` 36 (was `--control-h`),
-  `-lg` 44. On touch: 44, 44, 48. style.css reads these; its own `--control-h` tokens are gone.
+  `-lg` 44. On touch: 44, 44, 48. style.css reads these; its own `--control-h` tokens are gone. A control's height
+  reads one of them, not a `--size-*`, so a touch screen raises it: 30 controls moved in PR 3 (the meter's summary,
+  the toast's answer, chips, folds, search fields, Approve and Deny on a phone). A control a computer draws at 40px
+  (an icon button, a menu's rows) and a one-word segment or a checkbox's label take `--touch-target` on touch. The
+  styleguide's rendered check holds every control to 44px each way on touch (§7).
 - **Sizes** (widths, heights, their min and max, flex bases): `--size-*`, named by the px value as `--font-size-*`
   are (and as Primer's base sizes are): 2px steps from 2 to 40, then 44, 48, 52, 56, 64, 72, 96, 120, and the layout
   widths 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760. The scale fixes which sizes
@@ -338,7 +342,8 @@ Canvas     --color-canvas, content column
       Group  title-3 (a day, a kind)
       Row  label name · small muted second line · code-sm muted time or amount · min-height control-h-sm
   Empty    title-2 · body muted · one button
-Dialog     .surface-raised · title-1 · body · buttons; border-overlay and shadow-4
+Dialog     .surface-raised (Dialog.tsx adds it; a whole-screen viewer says surface="page") · title-1 · body ·
+           buttons; border-overlay and shadow-4
 ```
 
 The page's or entity's name appears once, in the bar. The page body doesn't repeat it.

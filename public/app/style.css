@@ -384,7 +384,7 @@ body[data-tab="agent-page"] {
 	text-overflow: ellipsis;
 }
 .project-chip:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 
 /* The model picker, in the composer's tool row before the microphone: its name and a chevron in a quiet pill, muted until
@@ -401,7 +401,7 @@ body[data-tab="agent-page"] {
 	appearance: none;
 	min-width: 0;
 	max-width: 100%;
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	overflow: hidden;
 	color: var(--color-text-muted);
 	background: transparent;
@@ -412,7 +412,7 @@ body[data-tab="agent-page"] {
 	cursor: pointer;
 }
 .model select:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 	color: var(--color-text);
 }
 .model::after {
@@ -515,7 +515,7 @@ body[data-tab="agent-page"] {
 }
 .files-search input {
 	width: 100%;
-	height: var(--size-32);
+	height: var(--control-h-sm);
 	padding: 0 var(--space-6) 0 var(--space-8);
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-md);
@@ -788,8 +788,7 @@ body[data-tab="agent-page"] {
 	color: var(--color-text-muted);
 }
 .files-crumb-sep {
-	color: var(--color-text-muted);
-	opacity: 0.45;
+	color: var(--color-text-faint);
 }
 .files-crumb-link {
 	border: 0;
@@ -1140,7 +1139,6 @@ body[data-tab="agent-page"] {
 	text-align: right;
 	vertical-align: top;
 	color: var(--color-text-muted);
-	opacity: 0.55;
 	user-select: none;
 	border-right: 1px solid var(--color-border-subtle);
 	font-variant-numeric: tabular-nums;
@@ -1244,7 +1242,7 @@ a.side-row {
 }
 .git-repo summary:hover,
 a.side-row:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 /* An added project and the sessions under it. With sessions, a small chevron at the row's far edge says whether they
    are shown, and a tap on it folds them (ProjectsSection.tsx). */
@@ -1311,7 +1309,7 @@ a.side-row:hover {
 }
 /* An added project's row while its page is shown: marked as a chat's row is. */
 a.side-row[aria-current="page"] {
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 }
 /* A GitHub project's coding sessions under its row: indented past its icon, shorter, in the muted voice. */
 a.side-row.session-link {
@@ -1324,7 +1322,7 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text);
 }
 .git-repo[open] summary {
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 }
 
 .git-repo summary::-webkit-details-marker {
@@ -1423,7 +1421,7 @@ a.side-row.session-link[aria-current="page"] {
 	text-decoration: none;
 }
 .pr-row:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .pr-icon {
 	width: var(--icon-size-md);
@@ -1509,7 +1507,7 @@ a.side-row.session-link[aria-current="page"] {
 	padding: var(--space-1) var(--space-1-5);
 }
 .project-file:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .project-file-text {
 	display: grid;
@@ -1840,7 +1838,7 @@ a.side-row.session-link[aria-current="page"] {
 	text-decoration: none;
 }
 .project-deploy:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .project-deploy > .check-icon {
 	margin-top: 3px;
@@ -2137,7 +2135,7 @@ a.side-row.session-link[aria-current="page"] {
 	}
 }
 .session-row:hover {
-	background: color-mix(in srgb, var(--color-text) 5%, transparent);
+	background: var(--color-tint-subtle);
 }
 .session-item:has(> .session-pr-link:hover) > .session-row {
 	background: transparent;
@@ -2317,14 +2315,13 @@ a.side-row.session-link[aria-current="page"] {
 }
 .text-button:disabled {
 	cursor: default;
-	opacity: 0.45;
 }
 @media (hover: hover) {
 	.text-button:hover:not(:disabled),
 	.link-button:hover:not(:disabled) {
 		color: var(--color-text);
 		text-decoration-color: var(--color-text);
-		background: color-mix(in srgb, var(--color-text) 7%, transparent);
+		background: var(--color-tint-hover);
 	}
 }
 /*
@@ -2367,7 +2364,6 @@ a.side-row.session-link[aria-current="page"] {
 		color var(--duration-base) var(--ease-standard);
 }
 .action-pill:disabled {
-	opacity: 0.45;
 	cursor: default;
 	box-shadow: none;
 }
@@ -2445,9 +2441,6 @@ a.side-row.session-link[aria-current="page"] {
 	width: var(--size-40);
 	height: var(--size-40);
 }
-.session-start:disabled {
-	opacity: 0.45;
-}
 /* The task's files: + before the task, as tall as Start, and over them both the tray (the composer's) on a line of its
    own, inside the field's round corners. */
 .session-new {
@@ -2482,7 +2475,7 @@ a.side-row.session-link[aria-current="page"] {
 	border-radius: var(--radius-full);
 }
 .project-page .session-new .session-model select:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 	color: var(--color-text);
 }
 .project-edit-actions {
@@ -3060,7 +3053,7 @@ textarea.project-notes-field {
 	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
 }
 .project-repos li:hover {
-	background: color-mix(in srgb, var(--color-text) 4%, transparent);
+	background: var(--color-tint-subtle);
 }
 .project-repos .setting-text {
 	gap: 3px;
@@ -3090,7 +3083,7 @@ textarea.project-notes-field {
 .project-repos button.repo-add {
 	flex: none;
 	min-width: var(--size-64);
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: var(--space-1-5) var(--space-3);
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-full);
@@ -3248,7 +3241,7 @@ textarea.project-notes-field {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1-5);
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-3);
 	font: var(--type-label-sm);
 	font-variant-numeric: tabular-nums;
@@ -3559,7 +3552,7 @@ textarea.project-notes-field {
 	cursor: pointer;
 }
 .changes-row:hover {
-	background: color-mix(in srgb, var(--color-text) 5%, transparent);
+	background: var(--color-tint-subtle);
 }
 .changes-row:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-text);
@@ -3721,7 +3714,7 @@ textarea.project-notes-field {
 	display: inline-grid;
 	place-items: center;
 	width: var(--size-32);
-	height: var(--size-32);
+	height: var(--control-h-sm);
 	min-width: 0;
 	min-height: 0;
 	padding: 0;
@@ -4368,7 +4361,7 @@ textarea.project-notes-field {
 	display: none;
 }
 .update-notice .update-reload {
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-3);
 }
 .update-notice .update-later {
@@ -4395,7 +4388,7 @@ textarea.project-notes-field {
 	display: none;
 }
 .toast-action {
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-3);
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-md);
@@ -4692,7 +4685,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	gap: var(--space-1-5);
 	flex: 1 1 auto;
 	min-width: 0;
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	border-radius: var(--radius-md);
 	font: var(--type-label);
 	color: var(--color-text-muted);
@@ -4888,7 +4881,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .message-action:hover {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .message-action:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus, var(--color-text-muted));
@@ -5030,7 +5023,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .message-menu button:hover,
 .message-menu button:focus-visible {
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 	color: var(--color-text);
 }
 /* A rule between a menu's groups of rows (an agent's: pin and unread, then its profile, then delete). */
@@ -5160,7 +5153,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .code-copy:hover {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 /* Close to the block's edge, the focus ring is drawn inward. */
 .code-copy:focus-visible {
@@ -5181,7 +5174,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .code-wrap[aria-pressed="true"] {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 10%, transparent);
+	background: var(--color-tint-active);
 }
 /* Wrapped, a long line turns back at the box's edge: nothing to scroll to, so no edge fade or shadow (codeBlocks.ts
    measures again as the code's size changes). */
@@ -5330,7 +5323,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	border-top: 0;
 	font-weight: 500;
 	color: var(--color-text-muted);
-	background: color-mix(in srgb, var(--color-text) 4%, transparent);
+	background: var(--color-tint-subtle);
 }
 
 /*
@@ -5460,7 +5453,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-2);
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	font-size: var(--font-size-14);
 	cursor: pointer;
 	list-style: none;
@@ -5986,7 +5979,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	color: var(--color-text-muted);
 	font-size: var(--font-size-14);
 	list-style: none;
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	display: flex;
 	align-items: center;
 	gap: var(--space-1-5);
@@ -6055,7 +6048,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .meter summary {
 	display: flex;
 	align-items: center;
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-2);
 	border-radius: var(--radius-full);
 	cursor: pointer;
@@ -6069,7 +6062,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .meter summary:hover,
 .meter[open] summary {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .meter summary::-webkit-details-marker {
 	display: none;
@@ -6226,7 +6219,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	gap: var(--space-1-5);
 	flex: 0 1 auto;
 	min-width: 0;
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-3) 0 var(--space-2);
 	font: var(--type-label-sm);
 	color: var(--color-text);
@@ -6288,7 +6281,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 @media (hover: hover) {
 	.draft-offer-dismiss:hover {
 		color: var(--color-text);
-		background: color-mix(in srgb, var(--color-text) 8%, transparent);
+		background: var(--color-tint-hover);
 	}
 }
 @media (pointer: coarse) {
@@ -6455,7 +6448,7 @@ textarea::placeholder {
 }
 /* +: outlined; tinted, and a cross, while its menu is open. */
 .add[aria-expanded="true"] {
-	background: color-mix(in srgb, var(--color-text) 8%, transparent);
+	background: var(--color-tint-hover);
 }
 .add[aria-expanded="true"] .icon-open,
 .add:not([aria-expanded="true"]) .icon-close {
@@ -6592,6 +6585,14 @@ button:where(.primary) {
 	color: var(--color-bg);
 	border: 1px solid var(--color-text);
 }
+/* The two buttons drawn in a meaning's ink rather than a fill's role (primary in --color-text, danger in --color-danger):
+   disabled, the one disabled look (tokens.css), not that ink faded. */
+button:is(.primary, .danger):disabled {
+	background: var(--color-disabled-fill);
+	border-color: var(--color-disabled-border);
+	color: var(--color-disabled-text);
+	box-shadow: none;
+}
 button:where(.primary:not(.round)) {
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-3);
@@ -6601,7 +6602,6 @@ button:where(.primary:not(.round)) {
 }
 
 button:disabled {
-	opacity: 0.45;
 	cursor: default;
 }
 
@@ -6753,7 +6753,6 @@ button:disabled {
 :is(.page-view, .sheet, .token) :is(input, select, textarea):disabled {
 	background: var(--color-disabled-fill);
 	color: var(--color-disabled-text);
-	opacity: 0.45;
 	cursor: not-allowed;
 }
 /* A select: the inputs' look, its chevron drawn in the muted grey that reads on light and dark alike. */
@@ -7026,7 +7025,7 @@ button:disabled {
 .memory-search #memory-filter {
 	width: 100%;
 	max-width: none;
-	min-height: var(--size-36);
+	min-height: var(--control-h-md);
 	padding: 0 var(--space-3) 0 var(--space-8);
 	margin: 0;
 	background: var(--color-surface);
@@ -7116,7 +7115,6 @@ button:disabled {
 	font: var(--type-code-sm);
 	line-height: 1;
 	font-variant-numeric: tabular-nums;
-	opacity: 0.78;
 }
 
 .memory-summaries,
@@ -7167,7 +7165,6 @@ button:disabled {
 }
 .memory-span-badge.is-pending .memory-mono {
 	color: inherit;
-	opacity: 0.85;
 }
 .memory-entry-actions {
 	display: inline-flex;
@@ -7293,7 +7290,7 @@ button:disabled {
 .memory-entry-more {
 	min-width: var(--control-h-sm);
 	min-height: var(--control-h-sm);
-	opacity: 0.72;
+	color: var(--color-text-muted);
 }
 .memory-item:hover .memory-entry-more,
 .memory-entry-more:hover,
@@ -7495,7 +7492,7 @@ button:disabled {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	color: var(--color-text);
-	background: var(--color-fill, color-mix(in srgb, var(--color-text) 5%, transparent));
+	background: var(--color-fill, var(--color-tint-subtle));
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-md);
 }
@@ -7579,7 +7576,7 @@ button:disabled {
 .setting > button:not(.primary, .icon-button):hover:not(:disabled),
 :is(.page-view, .settings, .project-sheet) button.ghost:hover:not(:disabled) {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 6%, transparent);
+	background: var(--color-tint-subtle);
 }
 button.danger {
 	color: var(--color-danger);
@@ -7686,7 +7683,7 @@ button.danger {
 .settings-head small {
 	font: var(--type-small);
 	margin-left: var(--space-1-5);
-	opacity: 0.8;
+	color: var(--color-text-muted);
 }
 .page-list {
 	list-style: none;
@@ -8201,7 +8198,7 @@ button.danger {
 .settings-card.page-list:has(> .today-empty:only-child),
 .connectors-list.settings-card:has(> .connector-empty:only-child),
 .page-empty {
-	background: color-mix(in srgb, var(--color-text) 4%, transparent);
+	background: var(--color-tint-subtle);
 	border: 1px solid transparent;
 	box-shadow: none;
 }
@@ -8376,10 +8373,10 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	text-align: left;
 }
 .nav-row:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .nav-row[aria-current="page"] {
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 }
 .nav-row > span:first-of-type {
 	flex: 1;
@@ -8725,7 +8722,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 }
 .artifact-filter button[aria-pressed="true"] {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 }
 .artifact-count {
 	margin-left: var(--space-0-5);
@@ -8791,7 +8788,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	/* The card's own corners, inside its border; the card doesn't clip, so a focused card keeps its ring. */
 	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
 	color: var(--color-text-muted);
-	background: color-mix(in srgb, var(--color-text) 6%, transparent);
+	background: var(--color-tint-subtle);
 	border-bottom: 1px solid color-mix(in srgb, var(--color-border-subtle) 55%, transparent);
 }
 .artifact-preview .icon {
@@ -8914,7 +8911,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .tile-line {
 	height: var(--size-6);
 	border-radius: var(--radius-full);
-	background: color-mix(in srgb, var(--color-text) 13%, transparent);
+	background: var(--color-tint-active);
 }
 .tile-line.short {
 	width: 60%;
@@ -8923,7 +8920,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	height: var(--size-40);
 	margin-top: var(--space-0-5);
 	border-radius: var(--radius-xs);
-	background: color-mix(in srgb, var(--color-text) 8%, transparent);
+	background: var(--color-tint-hover);
 }
 .tile-field {
 	height: var(--size-14);
@@ -8943,7 +8940,7 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 }
 .tile-button.quiet {
 	width: var(--size-32);
-	background: color-mix(in srgb, var(--color-text) 12%, transparent);
+	background: var(--color-tint-active);
 }
 /* A PDF: an upright page, its top right corner folded over. */
 .tile-sheet {
@@ -9154,7 +9151,7 @@ a.side-row > * {
 	border: 0;
 }
 .setting-link:hover {
-	background: color-mix(in srgb, var(--color-text) 5%, transparent);
+	background: var(--color-tint-subtle);
 }
 .setting-value {
 	font: var(--type-label);
@@ -9230,7 +9227,7 @@ a.side-row > * {
 }
 .deploy-check:hover:not(:disabled) {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 5%, transparent);
+	background: var(--color-tint-subtle);
 }
 /* Theme: System, Light and Dark side by side, the chosen one tinted. */
 .theme-setting {
@@ -9261,7 +9258,7 @@ a.side-row > * {
 }
 .theme-option:has(:checked) {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 10%, transparent);
+	background: var(--color-tint-active);
 }
 .theme-option:has(:focus-visible) {
 	outline: var(--focus-ring-width) solid var(--color-focus);
@@ -9303,7 +9300,6 @@ a.side-row > * {
 	transform: translateX(18px);
 }
 .switch:disabled {
-	opacity: 0.45;
 	cursor: not-allowed;
 }
 .switch:disabled[aria-busy="true"] {
@@ -9457,7 +9453,7 @@ label.setting {
 @media (hover: hover) {
 	.connector-tools > summary:hover,
 	.connector-add > summary:hover {
-		background: color-mix(in srgb, var(--color-text) 9%, transparent);
+		background: var(--color-tint-active);
 	}
 }
 .connector-tool {
@@ -9511,9 +9507,6 @@ label.setting {
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-3);
 }
-.connector-form input:disabled {
-	opacity: 0.45;
-}
 .connector-form small {
 	font: var(--type-small);
 	color: var(--color-text-muted);
@@ -9553,7 +9546,7 @@ label.setting {
 	font: var(--type-title-3);
 	line-height: 1;
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 8%, transparent);
+	background: var(--color-tint-hover);
 }
 .integration-head .integration-tile {
 	width: var(--size-40);
@@ -9791,9 +9784,6 @@ a.integration-out:hover {
 	min-height: var(--control-h-md);
 	padding: var(--space-1-5) var(--space-2);
 	min-width: 0;
-}
-.setup-keys input:disabled {
-	opacity: 0.45;
 }
 .setup-keys button {
 	justify-self: start;
@@ -10339,7 +10329,7 @@ a.integration-out:hover {
 .chat-search {
 	font: var(--type-body);
 	width: 100%;
-	min-height: var(--size-36);
+	min-height: var(--control-h-md);
 	margin: 0 0 var(--space-1);
 	padding: var(--space-1-5) var(--space-2);
 	color: var(--color-text);
@@ -10370,10 +10360,10 @@ a.integration-out:hover {
 }
 .chat-row:hover,
 .chat-row:focus-within {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .chat-row:has(.chat-link[aria-current="page"]) {
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 }
 .chat-link {
 	flex: 1;
@@ -10411,7 +10401,7 @@ a.integration-out:hover {
 }
 .chat-more {
 	min-width: var(--size-32);
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	margin-right: var(--space-1);
 	opacity: 0;
 }
@@ -10448,7 +10438,7 @@ a.integration-out:hover {
 	font: inherit;
 	color: var(--color-text);
 	width: min(100%, var(--size-520));
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: var(--space-0-5) var(--space-2);
 	margin: -3px 0;
 	background: var(--color-input);
@@ -10664,10 +10654,10 @@ body[data-thread] .chat-status {
 }
 .agent-item:hover,
 .agent-item:has(.agent-row:focus-visible) {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .agent-item:has(.agent-row[aria-current="page"]) {
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 }
 /* An agent's ⋯ on its row: on hover or focus, and on the row of the chat on screen (a touch screen has no hover). */
 .agent-row-more {
@@ -10690,7 +10680,7 @@ body[data-thread] .chat-status {
 }
 .bar-agent[role="button"]:hover,
 .bar-agent[role="button"]:focus-visible {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 .agent-row {
 	flex: 1;
@@ -10814,7 +10804,7 @@ body[data-thread] .chat-status {
 .chat-all {
 	font: var(--type-small);
 	color: var(--color-text-muted);
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-2);
 	border: 0;
 	background: transparent;
@@ -10823,7 +10813,7 @@ body[data-thread] .chat-status {
 }
 .chat-all:hover {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 
 /* The bar: the agent the chat is with (its tile and name); only on the chat. */
@@ -10882,7 +10872,7 @@ body:not([data-tab="agent"]) .bar-agent {
 	align-items: center;
 	gap: var(--space-2);
 	flex: none;
-	min-height: var(--size-36);
+	min-height: var(--control-h-md);
 	margin-left: var(--space-1);
 	padding: var(--space-1-5) var(--space-3) var(--space-1-5) var(--space-2);
 	border: 1px solid var(--color-border-subtle);
@@ -11235,9 +11225,6 @@ body:not([data-tab="agent"]) .agent-next {
 	max-height: 50vh;
 	line-height: 1.5;
 }
-.agent-form input:disabled {
-	opacity: 0.45;
-}
 .agent-form [aria-invalid="true"] {
 	border-color: var(--color-danger);
 }
@@ -11274,7 +11261,7 @@ body:not([data-tab="agent"]) .agent-next {
 	gap: var(--space-2);
 }
 .agent-form .agent-chip {
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: var(--space-1-5) var(--space-3);
 	border-radius: var(--radius-full);
 	font: var(--type-button);
@@ -11290,7 +11277,7 @@ body:not([data-tab="agent"]) .agent-next {
 	align-items: center;
 	gap: var(--space-2);
 	font: var(--type-body);
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	cursor: pointer;
 }
 .agent-check input {
@@ -11339,9 +11326,6 @@ body:not([data-tab="agent"]) .agent-next {
 	width: auto;
 	min-width: 10.5em;
 }
-.agent-form .agent-runs-choice select:disabled {
-	opacity: 0.45;
-}
 .agent-days {
 	display: flex;
 	flex-wrap: wrap;
@@ -11351,7 +11335,7 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-form .agent-day {
 	width: var(--size-36);
 	min-width: var(--size-36);
-	height: var(--size-36);
+	height: var(--control-h-md);
 	padding: 0;
 	justify-content: center;
 }
@@ -11581,11 +11565,9 @@ body:not([data-tab="agent"]) .agent-next {
 .save-pill-kbd {
 	font: var(--type-code-sm);
 	line-height: 1;
-	opacity: 0.72;
 	letter-spacing: 0;
 }
 .save-pill > button:disabled {
-	opacity: 0.45;
 	cursor: default;
 }
 .save-pill > button:focus-visible {
@@ -11680,7 +11662,7 @@ body:not([data-tab="agent"]) .agent-next {
 	overflow-wrap: anywhere;
 }
 .agent-grant button {
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: var(--space-1) var(--space-2);
 	font: var(--type-small);
 }
@@ -11717,7 +11699,7 @@ body:not([data-tab="agent"]) .agent-next {
 }
 .segmented > button:is([aria-pressed="true"], [aria-current="page"]) {
 	color: var(--color-text);
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 }
 @media (max-width: 480px) {
 	/* On a phone the choices go under what they mean, the line at full width. */
@@ -11743,7 +11725,7 @@ a.setup-chip {
 	margin: var(--space-0-5) 0;
 }
 a.setup-chip:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 
 /* A built-in connector not added: its row opens its page, and Add sits at its end, a button of its own. */
@@ -11768,7 +11750,7 @@ a.setup-chip:hover {
 	display: block;
 	margin: var(--space-2) auto var(--space-1);
 	padding: var(--space-2) var(--space-4);
-	min-height: var(--size-36);
+	min-height: var(--control-h-md);
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-full);
 	background: var(--color-surface);
@@ -12649,7 +12631,6 @@ a.setup-chip:hover {
 	pointer-events: none;
 }
 .rail-tooltip-sub {
-	opacity: 0.68;
 	font-weight: 400;
 	font-size: var(--font-size-11);
 }
@@ -12752,7 +12733,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 }
 /* Elsewhere (Settings' list on a wide screen) a row on screen is the same neutral fill. */
 .nav-row[aria-current="page"] {
-	background: color-mix(in srgb, var(--color-text) 9%, transparent);
+	background: var(--color-tint-active);
 	font-weight: 500;
 }
 .bar .temp-toggle:not([aria-pressed="true"]) {
@@ -12763,7 +12744,7 @@ body[data-mac="offline"] #sidebar-toggle::after {
 }
 @media (hover: hover) {
 	.bar .temp-toggle:not([aria-pressed="true"]):hover {
-		background: color-mix(in srgb, var(--color-text) 7%, transparent);
+		background: var(--color-tint-hover);
 		color: var(--color-text);
 	}
 }
@@ -12921,7 +12902,7 @@ button:where(.primary:not(.round)):active:not(:disabled) {
 }
 .composer .round.add:hover,
 .composer .round.add[aria-expanded="true"] {
-	background: color-mix(in srgb, var(--color-text) 7%, transparent);
+	background: var(--color-tint-hover);
 }
 /* A waiting card is the one raised thing over the chat: the stronger edge and the large shadow, a step above the composer. */
 .approval:not(.approval-gone) {
@@ -13400,7 +13381,6 @@ body:has(#mention-menu) .starters {
 .body .share-button:disabled,
 .body .share-seg.share-act[aria-disabled="true"],
 .body .share-seg.share-act:disabled {
-	opacity: 0.6;
 	cursor: wait;
 }
 @media (pointer: coarse) {
@@ -13437,7 +13417,7 @@ body:has(#mention-menu) .starters {
 	color: var(--color-text-muted);
 	font-size: var(--font-size-14);
 	list-style: none;
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	display: flex;
 	align-items: center;
 	gap: var(--space-1-5);
@@ -13755,7 +13735,7 @@ body[data-thread] .bar-agent-next {
 	margin: var(--space-2) 0 calc(-1 * var(--space-1-5));
 }
 .item.brief > details.card > summary {
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	gap: var(--space-2);
 	font-size: var(--font-size-13);
 }
@@ -13836,7 +13816,7 @@ body[data-thread] .bar-agent-next {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1);
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-3);
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-md);
@@ -14383,7 +14363,7 @@ body[data-thread] .bar-agent-next {
 	}
 	.approval-foot > .approval-actions button {
 		flex: 0 1 auto;
-		min-height: var(--size-36);
+		min-height: var(--control-h-md);
 		padding: 0 var(--space-3);
 		font: var(--type-title-3);
 		line-height: 1;
@@ -15795,7 +15775,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	gap: var(--space-3);
 }
 .avatar-done {
-	min-height: var(--size-32);
+	min-height: var(--control-h-sm);
 	padding: 0 var(--space-3);
 }
 .avatar-tab {
@@ -16425,7 +16405,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	padding: var(--space-1) var(--space-2);
 	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
 	width: calc(100% + var(--size-16));
-	min-height: var(--size-36);
+	min-height: var(--control-h-md);
 	background: transparent;
 	border-color: transparent;
 	border-radius: var(--radius-md);
@@ -16525,8 +16505,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	align-items: center;
 	gap: var(--space-0-5);
 	font: var(--type-label-xs);
-	color: var(--color-text);
-	opacity: 0.8;
+	color: var(--color-text-muted);
 	margin-inline: 0;
 	padding: var(--space-0-5) var(--space-1);
 	min-height: 0;
@@ -16566,7 +16545,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .agent-meter {
 	height: var(--size-6);
 	border-radius: var(--radius-full);
-	background: color-mix(in srgb, var(--color-text) 10%, transparent);
+	background: var(--color-tint-active);
 	overflow: hidden;
 }
 .agent-meter-fill {
@@ -16592,7 +16571,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	flex: 1;
 	height: var(--size-6);
 	border-radius: var(--radius-full);
-	background: color-mix(in srgb, var(--color-text) 10%, transparent);
+	background: var(--color-tint-active);
 }
 .agent-pip.on {
 	background: var(--color-text);
@@ -16886,9 +16865,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .md-editor:has(> .md-editor-panel > [aria-invalid="true"]) {
 	border-color: var(--color-danger);
 }
-.md-editor[data-disabled] {
-	opacity: 0.6;
-}
 .md-editor:has(.project-notes-field) {
 	max-width: var(--measure-prose);
 }
@@ -17107,9 +17083,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 .machine-option[data-current] {
 	border-color: var(--color-border);
 	background: var(--color-fill);
-}
-.machine-option[data-disabled] {
-	opacity: 0.6;
 }
 .machine-option > label {
 	display: flex;
@@ -17370,5 +17343,25 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	:is(.dot, .status-dot, .check-icon, .device-dot, .save-pill-dot, .deploy-live-dot, .live-dot, .files-machine-dot, .agent-scheduled-dot) {
 		outline: 1px solid CanvasText;
+	}
+}
+
+/*
+ * A finger's target on a touch screen (WCAG 2.5.5, tokens.css --touch-target) for the controls a computer draws at
+ * 40px or narrower: an icon button, a menu's rows, a one-word segment, a checkbox's or radio's label.
+ */
+@media (pointer: coarse) {
+	.icon-button {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+	.message-menu button {
+		min-height: var(--touch-target);
+	}
+	.segmented > button {
+		min-width: var(--touch-target);
+	}
+	label:has(> input:is([type="checkbox"], [type="radio"]):not(.switch)) {
+		min-height: var(--touch-target);
 	}
 }

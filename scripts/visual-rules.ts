@@ -25,29 +25,8 @@ export const EXCEPTIONS: { contrast: Allowed; targets: Allowed } = {
 		// on purpose (docs/design-system.md §3.3).
 		'foundations light span.sg-swatch[text-faint] "Aa"': { worst: 3.35, why: "the faint role's own swatch" },
 		'foundations dark span.sg-swatch[text-faint] "Aa"': { worst: 4.05, why: "the faint role's own swatch" },
-		// Dimmed by opacity, under 4.5:1 today; PR 3 moves dimmed words onto the muted and faint roles.
-		...Object.fromEntries(
-			["1", "2", "3"].flatMap((n) => [
-				[`components light td.file-code-ln "${n}"`, { worst: 2.36, why: "line numbers at opacity 0.55" }],
-				[`components dark td.file-code-ln "${n}"`, { worst: 3.12, why: "line numbers at opacity 0.55" }],
-			]),
-		),
-		'components light span.memory-pill-count "5"': { worst: 3.71, why: "a pill's count at opacity 0.78" },
 	},
-	targets: {
-		// Under 44px on a touch screen today; PR 3 (controls on --control-h-* and --touch-target) raises each.
-		'components div.page-view > button.icon-button "More"': { worst: 40, why: "40px icon button" },
-		'components div.page-view.settings > input "Main writes a short brie"': { worst: 22, why: "a checkbox's label, one line tall" },
-		'components div.page-view.settings > input "Every day"': { worst: 22, why: "a radio's label, one line tall" },
-		'components div.page-view.settings > input "Weekdays"': { worst: 22, why: "a radio's label, one line tall" },
-		'components div.segmented.memory-view-tabs > button "All"': { worst: 40, why: "a one-word segment, 40px wide" },
-		'components div.message-menu.surface-raised > button.menu-row "Rename"': { worst: 40, why: "40px menu row" },
-		'components div.message-menu.surface-raised > button.menu-row "Pin"': { worst: 40, why: "40px menu row" },
-		'components div.message-menu.surface-raised > button.menu-row.danger "Delete"': { worst: 40, why: "40px menu row" },
-		'components div.toast.surface-raised.has-action > button.toast-action "Bring back"': { worst: 32, why: "32px toast answer" },
-		'components div.approval-actions > button.primary "Approve"': { worst: 36, why: "36px approval answer" },
-		'components div.approval-actions > button.ghost.approval-deny "Deny"': { worst: 36, why: "36px approval answer" },
-	},
+	targets: {},
 };
 
 /**

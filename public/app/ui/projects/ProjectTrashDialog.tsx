@@ -30,7 +30,7 @@ export function ProjectTrashDialog() {
 	const folder = project?.kind === "folder";
 	const { data: deleted } = useQuery({ ...trashQuery(projectShown ?? ""), enabled: folder });
 	return (
-		<Dialog open={opening !== undefined} onClose={closeTrash} closeOnBackdrop id="project-trash" className="sheet page modal project-trash surface-raised" aria-labelledby="project-trash-title">
+		<Dialog open={opening !== undefined} onClose={closeTrash} closeOnBackdrop id="project-trash" className="sheet page modal project-trash" aria-labelledby="project-trash-title">
 			<header className="panel-head">
 				<h2 id="project-trash-title">Recently deleted</h2>
 				<button type="button" id="project-trash-close" className="icon-button" aria-label="Close" title="Close" onClick={closeTrash}>

@@ -138,7 +138,7 @@ function DeviceSheet({ device, onClose }: { device: Device | undefined; onClose:
 		});
 
 	return (
-		<Dialog open={device !== undefined} onClose={onClose} closeOnBackdrop id="device-sheet" className="sheet modal device-sheet surface-raised" aria-labelledby="device-sheet-title">
+		<Dialog open={device !== undefined} onClose={onClose} closeOnBackdrop id="device-sheet" className="sheet modal device-sheet" aria-labelledby="device-sheet-title">
 			<header className="panel-head">
 				<button type="button" id="device-sheet-back" className="icon-button" aria-label="Back" title="Back" hidden={pane === "actions"} onClick={() => setPane("actions")}>
 					<Icon path={BACK_ICON} size={20} />

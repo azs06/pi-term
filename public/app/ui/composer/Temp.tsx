@@ -54,7 +54,7 @@ export function TempEndDialog() {
 	// Keep it as a chat, while offered: pressed only with the server there to answer (state.js keepReady), else why not.
 	const ready = keepReady({ keep: offered, connected });
 	return (
-		<Dialog id="temp-end" className="token chat-delete temp-end surface-raised" aria-labelledby="temp-end-title" open={asked !== undefined} onClose={answerTempLeave} closeOnBackdrop>
+		<Dialog id="temp-end" className="token chat-delete temp-end" aria-labelledby="temp-end-title" open={asked !== undefined} onClose={answerTempLeave} closeOnBackdrop>
 			<form method="dialog">
 				<p id="temp-end-title" className="token-title">End this temporary chat?</p>
 				<p>It will be deleted. Nothing from it is saved to your chats or added to {mainLabel()}'s memory.</p>
