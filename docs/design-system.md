@@ -429,8 +429,10 @@ cover: positions (`top`, `inset`), grid tracks (`grid-template-columns: 76px …
 
 The styleguide is checked as it renders (scripts/visual.ts, `.github/workflows/visual.yml`): axe-core's colour
 contrast in both themes, touch targets of 44px at 390px on a touch screen, and screenshots of every page and example
-against the PR's base. What those allow today (a decorative swatch, eight controls under 44px that PR 3 raises) is
-listed with its reason in `EXCEPTIONS`, which only shrinks. The styleguide shows what they check: the components' disabled,
+against the PR's base. What those allow today is listed with its reason and its worst value in `EXCEPTIONS`
+(scripts/visual-rules.ts), which only shrinks: the faint role's own swatch, and PR 3's debts (line numbers and a
+pill's count dimmed by opacity below 4.5:1; eleven controls under 44px on touch). axe gives no verdict on disabled
+controls; their look is held by the screenshots alone. The styleguide shows what they check: the components' disabled,
 invalid and busy states, the context meter, toasts and tooltips, sidebar rows, filters with counts, code lines and the
 empty states.
 

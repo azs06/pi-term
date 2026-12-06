@@ -300,18 +300,21 @@ body.sg {
 	color: var(--color-text-muted);
 }
 
-/* Drawn in place: what floats in the app (a toast, a tooltip, the sidebar) sits in the example's flow instead. */
+/* Drawn in place: what floats in the app (a toast, a tooltip, the sidebar) sits in the example's flow instead. Only
+   its place changes: its size, padding and edges stay the app's. */
 .sg-static :is(.toast, .rail-tooltip) {
 	position: static;
 	transform: none;
-	width: auto;
 }
 .sg-static.sidebar {
 	position: relative;
 	inset: auto;
 	z-index: auto;
-	width: var(--size-280);
+	width: var(--sidebar-w);
 	transform: none;
-	padding: var(--space-2);
-	border-radius: var(--radius-lg);
+}
+/* A page that draws the sidebar open (components.html's rows) says so on its body, as the app does; the guide's body
+   keeps no room for it. */
+body.sg[data-sidebar="open"] {
+	padding-left: 0;
 }

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="styleguide.css" />
 <script src="theme.js"></script>
 </head>
-<body class="sg">
+<body class="sg" data-sidebar="open">
 <div class="sg-layout">
 	<main class="sg-main">
 		<h1>Components</h1>
@@ -18,7 +18,7 @@
 		<section class="sg-section">
 			<h2>Buttons</h2>
 			<p><code>button</code> is ghost by default. One <code>.primary</code> per place, for the action the place is for; <code>.danger</code> for what deletes; <code>.text-button</code> for a quiet action in a row; <code>.action-pill</code> for a choice beside a field; <code>.icon-button</code> for an icon with a <code>title</code> and <code>aria-label</code>. Words are a verb: what happens (see <a href="writing.md">Writing</a>).</p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="buttons">
 				<div class="sg-stage">
 					<div class="page-view">
 						<div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
@@ -33,8 +33,8 @@
 				</div>
 			</div>
 			<h3>States</h3>
-			<p>Disabled: nothing happens yet (a form not filled in, a request on its way). Busy (<code>aria-busy</code>) is disabled while it works, its words saying what it does. <span style="font: var(--type-caption)">settings/Deploys.tsx, projects/ProjectPage.tsx</span></p>
-			<div class="sg-example">
+			<p>Disabled: nothing happens yet (a form not filled in, a request on its way). Busy (<code>aria-busy</code>) is disabled while it works, its words saying what it does. <span style="font: var(--type-caption)">projects/ProjectPage.tsx (Open in chat, Start)</span></p>
+			<div class="sg-example" data-sg-id="button-states">
 				<div class="sg-stage">
 					<div class="page-view">
 						<div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
@@ -55,7 +55,7 @@
 		<section class="sg-section">
 			<h2>Fields</h2>
 			<p>A label over its field, a hint under it. Fields draw a 3:1 edge (<code>--color-border-strong</code>), focus in ink. On a touch screen every field is 16px so iOS doesn't zoom. <span style="font: var(--type-caption)">agents/AgentFields.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="fields">
 				<div class="sg-stage sg-column">
 					<form class="agent-form" onsubmit="return false" style="display: grid; gap: var(--space-4); max-width: 480px">
 						<label class="agent-field">
@@ -76,8 +76,9 @@
 			</div>
 			<h3>Invalid and disabled</h3>
 			<p>An invalid field's edge is red, and the reason is under it in words (<code>role="alert"</code>). A disabled field can't be changed now; its hint says why. <span style="font: var(--type-caption)">agents/AgentFields.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="fields-invalid-disabled">
 				<div class="sg-stage sg-column">
+					<div class="page-view agent-page">
 					<form class="agent-form" onsubmit="return false" style="display: grid; gap: var(--space-4); max-width: 480px">
 						<label class="agent-field">
 							<span class="agent-field-label">Name</span>
@@ -90,11 +91,12 @@
 							<small>Set when the agent was made.</small>
 						</label>
 					</form>
+					</div>
 				</div>
 			</div>
 			<h3>Checkboxes, radios and switches</h3>
-			<p>A checkbox or radio inside a page; a <code>.switch</code> (with <code>role="switch"</code>) for a setting that takes effect at once. <span style="font: var(--type-caption)">sidebar/Experimental.tsx, settings/SettingsPage.tsx</span></p>
-			<div class="sg-example">
+			<p>A checkbox or radio inside a page; a <code>.switch</code> (with <code>role="switch"</code>) for a setting that takes effect at once. Disabled while it connects; busy while it asks the browser. <span style="font: var(--type-caption)">sidebar/Experimental.tsx, settings/SettingsPage.tsx, settings/Integrations.tsx, pages/AlertsSection.tsx</span></p>
+			<div class="sg-example" data-sg-id="checks-and-switches">
 				<div class="sg-stage">
 					<div class="page-view settings">
 						<div class="settings-card">
@@ -115,7 +117,7 @@
 								<input type="checkbox" class="switch" role="switch" checked disabled aria-busy="true" />
 							</label>
 						</div>
-						<div style="display: flex; gap: var(--space-5); margin-top: var(--space-4)">
+						<div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); margin-top: var(--space-4)">
 							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="checkbox" checked /> Main writes a short brief</label>
 							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r" checked /> Every day</label>
 							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r" /> Weekdays</label>
@@ -128,7 +130,7 @@
 		<section class="sg-section">
 			<h2>Segmented control</h2>
 			<p>Two to four choices of one kind, one picked (<code>aria-current="page"</code> for sections, a radio group for a setting). <span style="font: var(--type-caption)">settings/SettingsPage.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="segmented">
 				<div class="sg-stage">
 					<div class="page-view settings">
 						<nav class="segmented settings-sections" aria-label="Settings sections">
@@ -155,7 +157,7 @@
 		<section class="sg-section">
 			<h2>Filters with counts</h2>
 			<p>A segmented control whose choices carry a count, and pills that filter a list by source. <span style="font: var(--type-caption)">pages/MemoryPage.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="filters-with-counts">
 				<div class="sg-stage">
 					<div class="page-view memory-page">
 						<div class="segmented memory-view-tabs" role="group" aria-label="Memory view">
@@ -164,8 +166,8 @@
 							<button type="button" aria-pressed="false">Word for word <span class="memory-tab-count">14</span></button>
 						</div>
 						<div class="memory-source-pills" role="group" aria-label="Filter by source" style="margin-top: var(--space-4)">
-							<button type="button" class="memory-source-pill" aria-pressed="true">All sources</button>
-							<button type="button" class="memory-source-pill" aria-pressed="false">You <span class="memory-pill-count">9</span></button>
+							<button type="button" class="memory-source-pill" aria-pressed="false">All sources</button>
+							<button type="button" class="memory-source-pill" aria-pressed="true">You <span class="memory-pill-count">9</span></button>
 							<button type="button" class="memory-source-pill" aria-pressed="false">GitHub <span class="memory-pill-count">5</span></button>
 						</div>
 					</div>
@@ -176,7 +178,7 @@
 		<section class="sg-section">
 			<h2>Cards and rows</h2>
 			<p>A section's heading over a card of rows: each row's name (label), a muted second line (small), and its value or control on the right. A row that opens something is a button with a chevron. <span style="font: var(--type-caption)">settings/SettingsPage.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="cards-and-rows">
 				<div class="sg-stage">
 					<div class="page-view settings">
 						<h2 class="settings-head">Agent</h2>
@@ -196,7 +198,7 @@
 		<section class="sg-section">
 			<h2>Status, pills and badges</h2>
 			<p>One status dot everywhere, always beside its words: amber ring for your turn, green for working, red for failed, a grey bar for paused, an outline for stopped; no dot for ready. A pill names a state in words; a badge counts. <span style="font: var(--type-caption)">common/Icon.tsx StatusDot, common/dots.ts</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="status">
 				<div class="sg-stage">
 					<div class="page-view">
 						<div style="display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: center">
@@ -218,7 +220,7 @@
 		<section class="sg-section">
 			<h2>Menus</h2>
 			<p>A menu floats on <code>.surface-raised</code>: rows with an icon and a verb, a separator between groups, the destructive row last and red. <span style="font: var(--type-caption)">common/Menu.tsx MenuRow</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="menu">
 				<div class="sg-stage sg-canvas">
 					<div class="message-menu surface-raised" role="menu" aria-label="Chat">
 						<button type="button" class="menu-row" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span>Rename</span></button>
@@ -233,16 +235,17 @@
 		<section class="sg-section">
 			<h2>Sidebar rows</h2>
 			<p>An agent's row (its tile, name, last words, time and unread count) and a project's (its icon, name, state), on the sidebar's surface; the one on screen is filled and outlined. <span style="font: var(--type-caption)">agents/AgentRows.tsx, projects/ProjectsSection.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="sidebar-rows">
 				<div class="sg-stage">
 					<div class="sidebar surface-nav sg-static">
-						<div class="agent-list">
+						<div class="agent-list"><div class="agent-rows">
 							<div class="agent-item" data-agent="a1">
 								<a class="agent-row" href="#c/a1" aria-current="page" title="Reviewer">
 									<span class="agent-avatar-wrap"><span class="agent-avatar" aria-hidden="true">R</span></span>
 									<span class="agent-text"><span class="agent-name">Reviewer</span><span class="agent-preview">Left two comments on #142.</span></span>
 									<span class="agent-meta"><span class="agent-time">5m</span><span class="agent-unread" aria-label="2 unread">2</span></span>
 								</a>
+								<button type="button" class="icon-button agent-row-more" aria-label="Reviewer: settings, pause, delete" aria-haspopup="menu" title="Settings, pause, delete"><svg class="icon icon-dots" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
 							</div>
 							<div class="agent-item" data-agent="a2">
 								<a class="agent-row" href="#c/a2" title="Reddit scout: working">
@@ -251,7 +254,7 @@
 									<span class="agent-meta"><span class="status-dot" data-tone="working" aria-hidden="true"></span></span>
 								</a>
 							</div>
-						</div>
+						</div></div>
 						<div class="agent-list project-list">
 							<div class="project-item">
 								<a class="side-row project-link" href="#p/7" title="pi-term: soikat/pi-term at ~/code/pi-term">
@@ -271,7 +274,7 @@
 		<section class="sg-section">
 			<h2>The context meter</h2>
 			<p>What the chat has cost, opened from the composer: a raised list over the chat, each line's cost on the right in tabular figures. <span style="font: var(--type-caption)">composer/Composer.tsx Meter</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="context-meter">
 				<div class="sg-stage" style="padding-top: var(--size-200)">
 					<form class="composer" onsubmit="return false">
 						<div class="actions">
@@ -293,7 +296,7 @@
 		<section class="sg-section">
 			<h2>Toasts and tooltips</h2>
 			<p>A toast says what just happened, for a few seconds, raised; an error's words and edge are red; one with an answer has a button. A tooltip names a rail's icon, with its state beside it. Here drawn in place: in the app a toast floats over the composer and a tooltip beside the rail. <span style="font: var(--type-caption)">common/Toast.tsx, sidebar/Sidebar.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="toasts-and-tooltips">
 				<div class="sg-stage sg-canvas">
 					<div class="sg-static" style="display: grid; gap: var(--space-3); justify-items: start">
 						<div class="toast surface-raised" role="status" data-level="info"><span>Chat deleted.</span></div>
@@ -308,7 +311,7 @@
 		<section class="sg-section">
 			<h2>Empty states</h2>
 			<p>What shows where a list is empty: what will be here, and how to start it. Today the app draws these in five shapes; the spec (§6.1) asks for one, with a compact variant. <span style="font: var(--type-caption)">pages/ArtifactsPage.tsx, pages/MemoryPage.tsx, projects/ProjectTrashDialog.tsx, projects/FilesPanel.tsx, settings/Connectors.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="empty-states">
 				<div class="sg-stage">
 					<div class="page-view" style="display: grid; gap: var(--space-5)">
 						<div class="page-empty">
@@ -319,10 +322,12 @@
 							<p class="memory-empty-title">Nothing remembered yet</p>
 							<p class="page-empty">What you tell Main, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward 48 KB.</p>
 						</div>
-						<div class="modal-empty">
-							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>
-							<p class="modal-empty-title">Nothing deleted</p>
-							<p>Files deleted or replaced in pi-term wait here for 30 days, each to restore.</p>
+						<div class="surface-raised" style="border-radius: var(--radius-lg)">
+							<div class="modal-empty">
+								<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>
+								<p class="modal-empty-title">Nothing deleted</p>
+								<p>Files deleted or replaced in pi-term wait here for 30 days, each to restore.</p>
+							</div>
 						</div>
 						<div class="files-empty-inner">
 							<div class="files-alone-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg></div>
@@ -341,7 +346,7 @@
 		<section class="sg-section">
 			<h2>Code with line numbers</h2>
 			<p>A file in the reader: its lines numbered in muted mono beside the code, which keeps its spaces. <span style="font: var(--type-caption)">projects/FileText.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="code-lines">
 				<div class="sg-stage">
 					<div class="file-code-wrap">
 						<table class="file-code-table">
@@ -359,7 +364,7 @@
 		<section class="sg-section">
 			<h2>Dialogs</h2>
 			<p>A dialog is <code>.surface-raised</code> with an overlay edge and level-4 shadow: a title (title-1), what it does, the field if any, and the action on the right. A confirmation names what is lost. <span style="font: var(--type-caption)">settings/TokenDialog.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="dialog">
 				<div class="sg-stage sg-canvas">
 					<dialog class="token surface-raised" open>
 						<form method="dialog" id="token-form" onsubmit="return false">
@@ -378,7 +383,7 @@
 		<section class="sg-section">
 			<h2>Approval card</h2>
 			<p>What an agent asks to do, on the page: who asks and that it waits (amber), the request in words (title-3), exactly what runs (mono), then Approve (ink) and Deny. <span style="font: var(--type-caption)">transcript/ApprovalCards.tsx</span></p>
-			<div class="sg-example">
+			<div class="sg-example" data-sg-id="approval-card">
 				<div class="sg-stage sg-column">
 					<section class="approvals" aria-label="Waiting for your approval">
 						<div class="approval-slot">

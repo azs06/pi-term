@@ -4,84 +4,89 @@
  * these read what reaches the screen, color-mix() tints and dimmed words included.
  *
  *   node scripts/visual.ts check                 axe-core's colour contrast in both themes, and touch targets at
- *                                                390px with touch sizes; fails on any not in EXCEPTIONS
+ *                                                390px on a touch screen; fails on any finding EXCEPTIONS (visual-rules.ts) doesn't
+ *                                                allow, on one worse than it allows, and on an exception gone stale
  *   node scripts/visual.ts shots <out> [root]    a screenshot of each page and each example, light and dark, at
- *                                                1280px and at 390px with touch sizes; root is the checkout to draw
+ *                                                1280px and at 390px on touch; root is the checkout to draw
  *                                                (default: this one), so CI can draw a PR's base with the same script
  *   node scripts/visual.ts diff <a> <b> <out>    compares two shot folders pixel by pixel; writes each differing
  *                                                shot as a three-up (a, b, the difference in red) and summary.md;
- *                                                fails if any differ
+ *                                                exits 3 if any differ (1 is a crash)
  *
- * No baselines are stored: CI compares a PR against its base, drawn on the same machine, so font rendering never
- * differs between the two (.github/workflows/visual.yml). Needs Chromium: `npx playwright install chromium`.
+ * Deterministic: the fonts are served from a local copy (downloaded once, then reused, so a PR and its base draw with
+ * the same bytes), a page whose fonts don't load fails, and each example is drawn alone at the top of its page, named
+ * by its data-sg-id. No baselines are stored: CI compares a PR against its base drawn on the same machine
+ * (.github/workflows/visual.yml). Needs Chromium: `npx playwright install chromium`.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
+import { EXCEPTIONS, judge, pixelsDiffer, TOLERANCE, type Finding } from "./visual-rules.ts";
+
+export { EXCEPTIONS, judge, pixelsDiffer, TOLERANCE };
 
 const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The styleguide's pages: the ones drawn with the app's stylesheet (the specimen and mockup draw their own). */
 export const PAGES = ["index", "foundations", "surfaces", "components", "patterns"];
 const THEMES = ["light", "dark"] as const;
 const SIZES = { desk: { width: 1280, height: 900, touch: false }, phone: { width: 390, height: 844, touch: true } };
-/** A finger's target (tokens.css --touch-target). */
+/** A finger's target (tokens.css --touch-target; WCAG 2.5.5's 44px). */
 const TARGET = 44;
+/** The fonts the pages draw with: a page fails if any isn't loaded. */
+const FACES = ['500 16px "Geist"', '400 16px "Martian Mono"'];
+/** Where the fonts are kept between runs: the same bytes for a PR and its base. */
+const FONT_CACHE = process.env.VISUAL_FONT_CACHE ?? join(tmpdir(), "pi-term-visual-fonts");
 
-/**
- * What the checks allow, each with its reason: a known debt PR 3 of the design system's plan pays (the list only
- * shrinks), or something the rule doesn't apply to. A key is `page selector` for a target, `page selector` for a
- * contrast node.
- */
-export const EXCEPTIONS: { contrast: Record<string, string>; targets: Record<string, string> } = {
-	contrast: {
-		// The swatch of --color-text-faint draws the role in its own colour: decorative and disabled words, below 4.5:1
-		// on purpose (docs/design-system.md §3.3).
-		'foundations span.sg-swatch[text-faint] "Aa"': "the faint role's own swatch",
-	},
-	targets: {
-		// Under 44px on a touch screen today; PR 3 (controls on --control-h-* and --touch-target) raises each.
-		'components button.icon-button "More"': "40px icon button",
-		'components button "All"': "a one-word segment, 40px wide",
-		'components button.menu-row "Rename"': "40px menu row",
-		'components button.menu-row "Pin"': "40px menu row",
-		'components button.menu-row.danger "Delete"': "40px menu row",
-		'components button.toast-action "Bring back"': "32px toast answer",
-		'components button.primary "Approve"': "36px approval answer",
-		'components button.ghost.approval-deny "Deny"': "36px approval answer",
-	},
-};
+/** The fonts, from the local copy: fetched once from Google Fonts, then the same bytes every time. */
+async function withLocalFonts(page: Page): Promise<void> {
+	mkdirSync(FONT_CACHE, { recursive: true });
+	await page.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, async (route) => {
+		const file = join(FONT_CACHE, createHash("sha256").update(route.request().url()).digest("hex"));
+		if (!existsSync(file)) {
+			const res = await route.fetch();
+			if (!res.ok()) throw new Error(`${route.request().url()}: ${res.status()}`);
+			writeFileSync(`${file}.type`, res.headers()["content-type"] ?? "application/octet-stream");
+			writeFileSync(file, await res.body());
+		}
+		await route.fulfill({ body: readFileSync(file), contentType: readFileSync(`${file}.type`, "utf8"), headers: { "access-control-allow-origin": "*" } });
+	});
+}
 
 async function open(browser: Browser, root: string, page: string, theme: string, size: keyof typeof SIZES): Promise<Page> {
 	const { width, height, touch } = SIZES[size];
 	// A phone is a touch screen: Chromium matches (pointer: coarse) with touch and mobile on, so style.css's touch rules
 	// apply, as on a phone; the guide's own switch (data-pointer) applies the tokens' touch values on top.
 	const p = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: "no-preference", hasTouch: touch, isMobile: touch });
+	await withLocalFonts(p);
 	// The guide's own switches (styleguide/theme.js reads them in <head>): the theme, and touch sizes.
 	await p.addInitScript(([t, c]) => {
 		localStorage.setItem("sg-theme", t!);
 		localStorage.setItem("sg-touch", c!);
 	}, [theme, touch ? "1" : "0"]);
 	await p.goto(pathToFileURL(join(root, "styleguide", `${page}.html`)).href, { waitUntil: "load" });
-	// The fonts come from Google Fonts: a shot taken before they load would differ from one taken after.
-	await p.evaluate(async () => {
-		await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 5000))]);
-	});
+	// A shot taken with a fallback font would differ from one taken with the font: wait for them, and fail without.
+	const missing = await p.evaluate(async (faces) => {
+		await document.fonts.ready;
+		await Promise.all(faces.map((f) => document.fonts.load(f)));
+		return faces.filter((f) => !document.fonts.check(f));
+	}, FACES);
+	if (missing.length) throw new Error(`${page}: fonts not loaded: ${missing.join(", ")}`);
 	return p;
 }
 
-/** The examples on a page, named by the heading over them (a section's h2, and its h3 if one comes first). */
-async function examples(p: Page): Promise<{ name: string; index: number }[]> {
-	return p.$$eval(".sg-example", (els) =>
-		els.map((el, index) => {
-			const section = el.closest("section");
-			const h2 = section?.querySelector("h2")?.textContent ?? "example";
-			let h3 = "";
-			for (const h of section?.querySelectorAll("h3") ?? []) if (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) h3 = h.textContent ?? "";
-			const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-			return { name: [slug(h2), slug(h3)].filter(Boolean).join("--"), index };
-		}),
-	);
+/**
+ * The examples on a page, by their data-sg-id: each must have one, and no two the same. A guide from before the ids
+ * (a PR's base, drawn for the comparison) has none: its examples go unshot, and its pages are still compared whole.
+ */
+async function examples(p: Page, page: string): Promise<string[]> {
+	const ids = await p.$$eval(".sg-example", (els) => els.map((el) => el.getAttribute("data-sg-id") ?? ""));
+	if (ids.length && ids.every((id) => !id)) return [];
+	const bad = ids.filter((id, i) => !id || ids.indexOf(id) !== i);
+	if (bad.length) throw new Error(`${page}: every .sg-example needs its own data-sg-id (missing or repeated: ${JSON.stringify(bad)})`);
+	return ids;
 }
 
 export async function shots(out: string, root = SELF_ROOT): Promise<string[]> {
@@ -95,32 +100,27 @@ export async function shots(out: string, root = SELF_ROOT): Promise<string[]> {
 				for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) {
 					const p = await open(browser, root, page, theme, size);
 					const tag = `${theme}-${size}`;
-					const shoot = async (name: string, el?: string, index = 0) => {
-						const file = `${name}--${tag}.png`;
-						const opts = { animations: "disabled", caret: "hide", scale: "css" } as const;
-						const buf = el ? await p.locator(el).nth(index).screenshot(opts) : await p.screenshot({ ...opts, fullPage: true });
-						writeFileSync(join(out, file), buf);
-						written.push(file);
+					const opts = { animations: "disabled", caret: "hide", scale: "css" } as const;
+					const save = (name: string, buf: Buffer) => {
+						writeFileSync(join(out, `${name}--${tag}.png`), buf);
+						written.push(`${name}--${tag}.png`);
 					};
-					await shoot(page);
+					save(page, await p.screenshot({ ...opts, fullPage: true }));
 					// Each example alone at the top of the page, so an example added or grown above it doesn't move it
 					// by a fraction of a pixel and change how its edges are drawn.
 					await p.addStyleTag({ content: ".sg-solo-mode .sg-main > :not(.sg-solo-sec), .sg-solo-mode .sg-solo-sec > :not(.sg-solo) { display: none !important; }" });
-					const seen = new Map<string, number>();
-					for (const ex of await examples(p)) {
-						const n = (seen.get(ex.name) ?? 0) + 1;
-						seen.set(ex.name, n);
-						await p.evaluate((i) => {
+					for (const id of await examples(p, page)) {
+						await p.evaluate((sel: string) => {
 							document.querySelectorAll(".sg-solo, .sg-solo-sec").forEach((el) => el.classList.remove("sg-solo", "sg-solo-sec"));
-							const el = document.querySelectorAll(".sg-example")[i]!;
+							const el = document.querySelector(sel)!;
 							el.classList.add("sg-solo");
 							let sec: Element | null = el;
 							while (sec && sec.parentElement && !sec.parentElement.classList.contains("sg-main")) sec = sec.parentElement;
 							sec?.classList.add("sg-solo-sec");
 							document.documentElement.classList.add("sg-solo-mode");
 							window.scrollTo(0, 0);
-						}, ex.index);
-						await shoot(`${page}-${ex.name}-${n}`, ".sg-example.sg-solo");
+						}, `.sg-example[data-sg-id="${id}"]`);
+						save(`${page}-${id}`, await p.locator(`.sg-example[data-sg-id="${id}"]`).screenshot(opts));
 					}
 					await p.close();
 				}
@@ -131,22 +131,24 @@ export async function shots(out: string, root = SELF_ROOT): Promise<string[]> {
 	return written;
 }
 
-type Finding = { page: string; theme: string; key: string; what: string };
-
-/** axe-core's colour contrast (WCAG 2 AA), in both themes at 1280px; and touch targets at 390px with touch sizes. */
-export async function check(root = SELF_ROOT): Promise<{ contrast: Finding[]; targets: Finding[] }> {
-	const axe = readFileSync(join(root, "node_modules/axe-core/axe.min.js"), "utf8");
+/**
+ * axe-core's colour contrast (WCAG 2 AA), in both themes at 1280px: its violations, and its "incomplete" nodes that
+ * carry a computed ratio (axe holds back a verdict on one-character text, a count or a line number, though it measures
+ * it). The rest of "incomplete" (text over a pseudo-element, a disabled control: axe's rule exempts inactive
+ * controls) is counted as not judged. And touch targets at 390px on a touch screen.
+ */
+export async function check(root = SELF_ROOT): Promise<{ contrast: Finding[]; targets: Finding[]; unjudged: number }> {
+	const axe = readFileSync(join(SELF_ROOT, "node_modules/axe-core/axe.min.js"), "utf8");
 	const browser = await chromium.launch();
 	const contrast: Finding[] = [];
 	const targets: Finding[] = [];
+	let unjudged = 0;
 	try {
 		for (const page of PAGES) {
 			for (const theme of THEMES) {
 				const p = await open(browser, root, page, theme, "desk");
 				await p.addScriptTag({ content: axe });
 				const result = await p.evaluate(async () => {
-					// @ts-expect-error axe is the injected script's global
-					const r = await window.axe.run(document.querySelector(".sg-main") ?? document, { runOnly: ["color-contrast"], resultTypes: ["violations"] });
 					// A node's key names what it is, not where it is: its tag, classes, role in the guide, and words.
 					const name = (sel: string) => {
 						const el = document.querySelector(sel);
@@ -155,44 +157,56 @@ export async function check(root = SELF_ROOT): Promise<{ contrast: Finding[]; ta
 						const role = el.getAttribute("data-sg-role");
 						return `${el.tagName.toLowerCase()}${cls}${role ? `[${role}]` : ""} "${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 24)}"`;
 					};
-					return r.violations.flatMap((v: { nodes: { target: string[]; any: { data?: { contrastRatio?: number; expectedContrastRatio?: string; fgColor?: string; bgColor?: string } }[] }[] }) =>
-						v.nodes.map((n) => ({ key: name(n.target.join(" ")), data: n.any[0]?.data })),
-					);
+					type Node = { target: string[]; any: { data?: { contrastRatio?: number; expectedContrastRatio?: string; fgColor?: string; bgColor?: string } }[] };
+					// @ts-expect-error axe is the injected script's global
+					const r = await window.axe.run(document.querySelector(".sg-main") ?? document, { runOnly: ["color-contrast"], resultTypes: ["violations", "incomplete"] });
+					const nodes = (list: { nodes: Node[] }[]) => list.flatMap((v) => v.nodes);
+					const found = [...nodes(r.violations), ...nodes(r.incomplete).filter((n) => {
+						const d = n.any[0]?.data;
+						return d?.contrastRatio && d.expectedContrastRatio && d.contrastRatio < parseFloat(d.expectedContrastRatio);
+					})];
+					const unjudged = nodes(r.incomplete).filter((n) => !n.any[0]?.data?.contrastRatio).length;
+					return { unjudged, found: found.map((n) => ({ key: name(n.target.join(" ")), data: n.any[0]?.data })) };
 				});
-				for (const r of result)
-					contrast.push({ page, theme, key: `${page} ${r.key}`, what: `${r.data?.contrastRatio}:1 < ${r.data?.expectedContrastRatio} (${r.data?.fgColor} on ${r.data?.bgColor})` });
+				unjudged += result.unjudged;
+				for (const r of result.found)
+					contrast.push({ key: `${page} ${theme} ${r.key}`, value: r.data?.contrastRatio ?? 0, what: `${r.data?.contrastRatio}:1 < ${r.data?.expectedContrastRatio} (${r.data?.fgColor} on ${r.data?.bgColor})` });
 				await p.close();
 			}
 			const p = await open(browser, root, page, "light", "phone");
 			const small = await p.evaluate((min) => {
 				const out: { key: string; w: number; h: number }[] = [];
-				const sel = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="tab"], [role="switch"], [role="option"], [role="menuitem"]';
+				const sel = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="option"], [role="menuitem"], [tabindex]:not([tabindex="-1"])';
+				const tagOf = (el: Element) => `${el.tagName.toLowerCase()}${typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).join(".") : ""}`;
 				for (const el of document.querySelectorAll<HTMLElement>(`.sg-stage :is(${sel})`)) {
 					const r = el.getBoundingClientRect();
 					const cs = getComputedStyle(el);
 					if (r.width === 0 || r.height === 0 || cs.visibility === "hidden") continue;
-					// A link in a run of text sizes to the text (WCAG 2.5.8's inline exception).
+					// A link in a run of text sizes to the text (the inline exception of WCAG 2.5.5 and 2.5.8).
 					if (el.tagName === "A" && cs.display === "inline") continue;
-					// A checkbox or radio is hit through its label: measure the label.
+					// A checkbox or radio is hit through its label: measure the label, and name the control by it.
 					let box = r;
 					const label = (el as HTMLInputElement).labels?.[0];
 					if (label && /^(?:checkbox|radio)$/.test((el as HTMLInputElement).type)) box = label.getBoundingClientRect();
 					if (Math.min(box.width, box.height) + 0.5 < min) {
-						const cls = el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).join(".") : "";
-						const name = el.getAttribute("aria-label") ?? (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 24);
-						out.push({ key: `${el.tagName.toLowerCase()}${cls} "${name}"`, w: Math.round(box.width), h: Math.round(box.height) });
+						const words = el.getAttribute("aria-label") ?? ((el.textContent ?? "").trim() || label?.textContent || "");
+						// The nearest ancestor with a class says where it sits, so two buttons alike in two places differ.
+						let host = el.parentElement;
+						while (host && !(typeof host.className === "string" && host.className.trim())) host = host.parentElement;
+						out.push({ key: `${host ? tagOf(host) : "body"} > ${tagOf(el)} "${words.replace(/\s+/g, " ").trim().slice(0, 24)}"`, w: Math.round(box.width), h: Math.round(box.height) });
 					}
 				}
 				return out;
 			}, TARGET);
-			for (const s of small) targets.push({ page, theme: "light", key: `${page} ${s.key}`, what: `${s.w}×${s.h} < ${TARGET}px` });
+			for (const s of small) targets.push({ key: `${page} ${s.key}`, value: Math.min(s.w, s.h), what: `${s.w}×${s.h} < ${TARGET}px` });
 			await p.close();
 		}
 	} finally {
 		await browser.close();
 	}
-	return { contrast, targets };
+	return { contrast, targets, unjudged };
 }
+
 
 /** Pixel-compares two shot folders in Chromium's canvas (no image library): same name, same size, same pixels. */
 export async function diff(a: string, b: string, out: string): Promise<string[]> {
@@ -201,24 +215,27 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 	const browser = await chromium.launch();
 	const changed: string[] = [];
 	const lines: string[] = [];
+	let jitter = 0;
 	try {
 		const p = await browser.newPage();
+		await p.addInitScript(`globalThis.pixelsDiffer = ${pixelsDiffer.toString()};`);
+		await p.goto("about:blank");
 		for (const name of names) {
 			const inA = existsSync(join(a, name));
 			const inB = existsSync(join(b, name));
 			if (!inA || !inB) {
 				changed.push(name);
 				lines.push(`- ${name}: ${inA ? "gone" : "new"}`);
-				if (inB) writeFileSync(join(out, name), readFileSync(join(b, name)));
+				writeFileSync(join(out, name), readFileSync(join(inB ? b : a, name)));
 				continue;
 			}
 			const ra = readFileSync(join(a, name));
 			const rb = readFileSync(join(b, name));
 			if (ra.equals(rb)) continue;
 			const res = await p.evaluate(
-				async ([da, db]) => {
-					const load = (src: string) => new Promise<HTMLImageElement>((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = src; });
-					const [ia, ib] = await Promise.all([load(da!), load(db!)]);
+				async ([da, db, tol]) => {
+					const load = (src: string) => new Promise<HTMLImageElement>((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fail(new Error("not a PNG")); i.src = src; });
+					const [ia, ib] = await Promise.all([load(da as string), load(db as string)]);
 					const w = Math.max(ia.width, ib.width);
 					const h = Math.max(ia.height, ib.height);
 					const px = (img: HTMLImageElement) => {
@@ -228,6 +245,8 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 						return x.getImageData(0, 0, w, h).data;
 					};
 					const [pa, pb] = [px(ia), px(ib)];
+					// @ts-expect-error pixelsDiffer is the init script's global, this file's function
+					const { n, within, mask } = (globalThis.pixelsDiffer as typeof pixelsDiffer)(pa, pb, tol as number);
 					const out = document.createElement("canvas");
 					out.width = w * 3;
 					out.height = h;
@@ -235,22 +254,19 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 					o.drawImage(ia, 0, 0);
 					o.drawImage(ib, w, 0);
 					const d = o.createImageData(w, h);
-					let n = 0;
-					for (let i = 0; i < pa.length; i += 4) {
-						// A channel off by a few levels is anti-aliasing at an edge (it varies with where the edge falls
-						// within a pixel), not a change anyone sees.
-						const same = Math.abs(pa[i]! - pb[i]!) <= 8 && Math.abs(pa[i + 1]! - pb[i + 1]!) <= 8 && Math.abs(pa[i + 2]! - pb[i + 2]!) <= 8 && Math.abs(pa[i + 3]! - pb[i + 3]!) <= 8;
-						if (!same) n++;
-						d.data[i] = same ? pb[i]! * 0.25 + 191 : 230;
-						d.data[i + 1] = same ? pb[i + 1]! * 0.25 + 191 : 30;
-						d.data[i + 2] = same ? pb[i + 2]! * 0.25 + 191 : 30;
+					for (let i = 0; i < pb.length; i += 4) {
+						const hit = mask[i / 4] === 1;
+						d.data[i] = hit ? 230 : pb[i]! * 0.25 + 191;
+						d.data[i + 1] = hit ? 30 : pb[i + 1]! * 0.25 + 191;
+						d.data[i + 2] = hit ? 30 : pb[i + 2]! * 0.25 + 191;
 						d.data[i + 3] = 255;
 					}
 					o.putImageData(d, w * 2, 0);
-					return { n, sized: ia.width !== ib.width || ia.height !== ib.height, png: out.toDataURL("image/png") };
+					return { n, within, sized: ia.width !== ib.width || ia.height !== ib.height, png: out.toDataURL("image/png") };
 				},
-				[`data:image/png;base64,${ra.toString("base64")}`, `data:image/png;base64,${rb.toString("base64")}`],
+				[`data:image/png;base64,${ra.toString("base64")}`, `data:image/png;base64,${rb.toString("base64")}`, TOLERANCE] as const,
 			);
+			jitter += res.within;
 			if (res.n === 0 && !res.sized) continue;
 			changed.push(name);
 			lines.push(`- ${name}: ${res.n} px differ${res.sized ? " (size changed)" : ""}`);
@@ -259,24 +275,26 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 	} finally {
 		await browser.close();
 	}
-	writeFileSync(join(out, "summary.md"), changed.length ? `${changed.length} of ${names.length} shots differ (each file: before, after, the difference in red)\n\n${lines.join("\n")}\n` : `All ${names.length} shots are identical.\n`);
+	const note = `${jitter} px differed by ${TOLERANCE} levels or less (edge anti-aliasing) and were not counted.`;
+	writeFileSync(
+		join(out, "summary.md"),
+		changed.length ? `${changed.length} of ${names.length} shots differ (each file: before, after, the difference in red). ${note}\n\n${lines.join("\n")}\n` : `All ${names.length} shots are the same. ${note}\n`,
+	);
 	return changed;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const [cmd, ...args] = process.argv.slice(2);
 	if (cmd === "check") {
-		const { contrast, targets } = await check();
-		const report = (kind: "contrast" | "targets", found: Finding[]) => {
-			const allowed = EXCEPTIONS[kind];
-			const fail = found.filter((f) => !(f.key in allowed));
-			const stale = Object.keys(allowed).filter((k) => !found.some((f) => f.key === k));
-			for (const f of fail) console.error(`${kind}: ${f.key} [${f.theme}] ${f.what}`);
-			for (const k of stale) console.error(`${kind}: the exception "${k}" no longer applies: remove it from EXCEPTIONS`);
-			console.log(`${kind}: ${found.length} found, ${found.length - fail.length} allowed, ${fail.length} failing, ${stale.length} stale exceptions`);
-			return fail.length + stale.length;
-		};
-		const bad = report("contrast", contrast) + report("targets", targets);
+		const { contrast, targets, unjudged } = await check();
+		let bad = 0;
+		for (const [kind, found] of [["contrast", contrast], ["targets", targets]] as const) {
+			const { fail, allowedCount } = judge(found, EXCEPTIONS[kind]);
+			for (const f of fail) console.error(`${kind}: ${f}`);
+			console.log(`${kind}: ${found.length} found, ${allowedCount} allowed, ${fail.length} failing`);
+			bad += fail.length;
+		}
+		console.log(`contrast: ${unjudged} nodes axe gave no verdict on (disabled controls, text over a pseudo-element)`);
 		process.exit(bad ? 1 : 0);
 	} else if (cmd === "shots") {
 		const files = await shots(resolve(args[0] ?? "/tmp/visual/shots"), args[1] ? resolve(args[1]) : SELF_ROOT);
@@ -284,7 +302,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	} else if (cmd === "diff") {
 		const changed = await diff(resolve(args[0]!), resolve(args[1]!), resolve(args[2] ?? "/tmp/visual/diff"));
 		console.log(changed.length ? `${changed.length} shots differ` : "no shot differs");
-		process.exit(changed.length ? 1 : 0);
+		process.exit(changed.length ? 3 : 0);
 	} else {
 		console.error("usage: node scripts/visual.ts check | shots <out> [root] | diff <a> <b> <out>");
 		process.exit(2);

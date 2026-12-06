@@ -9,7 +9,7 @@ does, and changes with it.
 | [index.html](index.html) | Overview, principles, and how to change the system |
 | [foundations.html](foundations.html) | Colour scales and roles, type, space, corners, elevation, motion, layers (values read live from tokens.css) |
 | [surfaces.html](surfaces.html) | The page, the sidebar, graphite and raised surfaces, and how each re-themes what sits on it |
-| [components.html](components.html) | Buttons, fields, switches, segmented controls, cards and rows, status dots and pills, menus, dialogs, the approval card. Each is in the markup its React component renders, with that markup under it |
+| [components.html](components.html) | Buttons, fields and switches with their disabled, invalid and busy states, segmented controls, filters with counts, cards and rows, status dots and pills, menus, sidebar rows, the context meter, toasts and tooltips, the empty states, code with line numbers, dialogs, the approval card. Each is in the markup its React component renders, with that markup under it |
 | [patterns.html](patterns.html) | A page's anatomy and the hierarchy rules, with Today assembled from the app's markup |
 | [writing.md](writing.md) | How the interface talks: buttons, headings, states, errors, numbers |
 | [specimen.html](specimen.html) | Every scale step and colour role, light and dark side by side |
@@ -45,6 +45,10 @@ does) and to show touch sizes (44px controls, 16px fields).
     base drawn on the same machine. A PR that changes what the guide shows carries the `visual-change` label, and the
     diff (before, after, the difference in red) is in the run's artifact.
 
-  What either check allows today is listed, with its reason, in `EXCEPTIONS` in `scripts/visual.ts`: the list only
-  shrinks, and an exception that no longer applies fails too. Run it yourself with `npx playwright install chromium`,
-  then `node scripts/visual.ts check`, or `shots` and `diff` (the file's header says how).
+  What either check allows today is listed, with its reason and the worst value it allows, in `EXCEPTIONS` in
+  `scripts/visual-rules.ts`: a finding worse than that fails, the list only shrinks, and an exception that no longer
+  applies fails too. axe gives no verdict on a disabled control (its rule exempts inactive ones) or on text over a
+  pseudo-element; `check` prints how many, and only the screenshots show those. Every example needs its own
+  `data-sg-id`, which names its shot. The fonts are downloaded once and served from that copy, so two runs draw the
+  same. Run it yourself with `npx playwright install chromium`, then `node scripts/visual.ts check`, or `shots` and
+  `diff` (the file's header says how).
