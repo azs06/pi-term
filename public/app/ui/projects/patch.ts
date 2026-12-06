@@ -8,8 +8,8 @@ type Diffs = typeof import("@pierre/diffs");
 /** Loaded on first use (a chunk of its own in the build): most visits never open a diff. */
 let diffLib: Promise<Diffs> | undefined;
 /** The diff view's colors, type and corners, inside its shadow root; the page's variables reach in. */
-const DIFF_CSS = `:host { --diffs-dark-bg: var(--color-bg); --diffs-light-bg: var(--color-bg); --diffs-font-family: var(--font-mono); --diffs-font-size: 12px; }
-[data-separator-content], [data-diff-span] { border-radius: var(--radius); }`;
+const DIFF_CSS = `:host { --diffs-dark-bg: var(--color-bg); --diffs-light-bg: var(--color-bg); --diffs-font-family: var(--font-mono); --diffs-font-size: var(--font-size-12); }
+[data-separator-content], [data-diff-span] { border-radius: var(--radius-md); }`;
 
 /** A line under a diff, or in its place. */
 export const diffNote = (text: string) => Object.assign(document.createElement("p"), { className: "diff-note", textContent: text });

@@ -295,6 +295,7 @@
 	 *   title-3   a card's or a group's heading inside a section
 	 *   label     an item's name: a row, a setting, a field (one line)
 	 *   label-sm  an item's name in a dense list: the sidebar, menus, tabs
+	 *   label-xs  a pill's, a small button's or a tab's words
 	 *   body      a paragraph (several lines)
 	 *   reading   the chat's messages, notes and documents
 	 *   small     a secondary line: a hint, a description
@@ -312,6 +313,7 @@
 	--type-title-3: 600 14px/20px var(--font-sans);
 	--type-label: 500 14px/20px var(--font-sans);
 	--type-label-sm: 500 13px/18px var(--font-sans);
+	--type-label-xs: 500 12px/16px var(--font-sans);
 	--type-body: 400 14px/22px var(--font-sans);
 	--type-reading: 400 16px/26px var(--font-sans);
 	--type-small: 400 13px/18px var(--font-sans);
@@ -332,6 +334,15 @@
 	--font-size-16: 16px;
 	--font-size-20: 20px;
 	--font-size-28: 28px;
+	/* Glyphs aren't text: an emoji or a letter sized to its tile, a symbol in a control, a miniature preview. */
+	--glyph-size-10: 10px;
+	--glyph-size-15: 15px;
+	--glyph-size-18: 18px;
+	--glyph-size-22: 22px;
+	--glyph-size-24: 24px;
+	--glyph-size-26: 26px;
+	--glyph-size-30: 30px;
+	--glyph-size-38: 38px;
 	--tracking-display: -0.02em;
 	--tracking-title: -0.01em;
 	--tracking-overline: 0.06em;
@@ -372,6 +383,11 @@
 	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.14), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
 	--shadow-control: 0 0 0 1px light-dark(rgb(16 18 20 / 0.08), rgb(255 255 255 / 0.1)), 0 1px 3px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.45));
 	--shadow-up: 0 -4px 16px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.32));
+	/* A menu that opens upward (the composer's + menu, the @ picker): level 3, cast up. */
+	--shadow-3-up: 0 -8px 28px light-dark(rgb(16 18 20 / 0.16), rgb(0 0 0 / 0.5));
+	/* A scroll edge: content passes under a bar (the chat's bar, a card's foot). */
+	--shadow-edge-down: 0 6px 14px -8px light-dark(rgb(16 18 20 / 0.22), rgb(0 0 0 / 0.5));
+	--shadow-edge-up: 0 -6px 10px -6px light-dark(rgb(16 18 20 / 0.18), rgb(0 0 0 / 0.45));
 	--shadow-highlight: inset 0 1px 0 rgb(255 255 255 / 0.16);
 
 	/* Tier 2: motion. Material 3's standard curve, which style.css already uses most. */
@@ -397,12 +413,28 @@
 		--type-input: 400 16px/24px var(--font-sans);
 	}
 }
+/* A touch screen: every field is at least 16px, which keeps iOS Safari from zooming in when it takes focus. */
+@media (pointer: coarse) {
+	:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
+		font-size: max(var(--font-size-16), 1em) !important;
+	}
+}
+/* Printing: the light theme, whatever this device chose. */
+@media print {
+	:root,
+	:root[data-theme] {
+		color-scheme: light;
+	}
+}
 /* The same, on demand: a preview or test of a touch screen on a computer (docs/design-preview.html's phones). */
 [data-pointer="coarse"] {
 	--control-h-sm: 44px;
 	--control-h-md: 44px;
 	--control-h-lg: 48px;
 	--type-input: 400 16px/24px var(--font-sans);
+}
+[data-pointer="coarse"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
+	font-size: max(var(--font-size-16), 1em) !important;
 }
 
 /* Tier 2: colour roles (docs/design-system.md §3), and the surfaces that re-declare every one of them. */
@@ -439,6 +471,8 @@
 	--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d3));
 	--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
+	--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
+	--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));
 	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
 	--color-accent: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-accent-solid: light-dark(var(--blue-l9), var(--blue-d9));
@@ -525,6 +559,8 @@
 	--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d3));
 	--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
+	--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
+	--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));
 	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
 	--color-accent: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-accent-solid: light-dark(var(--blue-l9), var(--blue-d9));
@@ -613,6 +649,8 @@
 	--color-disabled-fill: light-dark(var(--sand-l3), var(--gray-d3));
 	--color-disabled-text: light-dark(var(--sand-l9), var(--gray-d9));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
+	--color-tooltip: light-dark(var(--sand-l12), var(--gray-d7));
+	--color-on-tooltip: light-dark(var(--sand-l2), var(--gray-d12));
 	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
 	--color-accent: light-dark(var(--sand-l12), var(--gray-d12));
 	--color-accent-solid: light-dark(var(--sand-l12), var(--gray-d12));
@@ -701,6 +739,8 @@
 	--color-disabled-fill: var(--gray-d3);
 	--color-disabled-text: var(--gray-d9);
 	--color-text-selection: var(--blue-d6);
+	--color-tooltip: light-dark(var(--gray-d7), var(--gray-d8));
+	--color-on-tooltip: var(--gray-d12);
 	--color-scrim: rgb(0 0 0 / 0.7);
 	--color-accent: color-mix(in srgb, var(--blue-d11) 75%, var(--blue-d12));
 	--color-accent-solid: var(--blue-d11);
@@ -789,6 +829,8 @@
 	--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d4));
 	--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
 	--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
+	--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
+	--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));
 	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
 	--color-accent: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-accent-solid: light-dark(var(--blue-l9), var(--blue-d9));
@@ -841,6 +883,97 @@
 	--code-token-comment: light-dark(var(--gray-l11), var(--gray-d11));
 	background: var(--color-bg);
 	color: var(--color-text);
+}
+
+/* A sheet fills a phone's screen: there it is the page, not something floating on it (raised from 720px). */
+@media (max-width: 719px) {
+	.sheet.surface-raised {
+		--color-bg: light-dark(#ffffff, var(--gray-d2));
+		--color-canvas: light-dark(var(--gray-l2), var(--gray-d1));
+		--color-surface: light-dark(#ffffff, var(--gray-d2));
+		--color-raised: light-dark(#ffffff, var(--gray-d3));
+		--color-fill: light-dark(var(--gray-l3), var(--gray-d3));
+		--color-fill-hover: light-dark(var(--gray-l4), var(--gray-d4));
+		--color-fill-active: light-dark(var(--gray-l5), var(--gray-d5));
+		--color-control: light-dark(#ffffff, var(--gray-d6));
+		--color-knob: light-dark(#ffffff, var(--gray-d2));
+		--color-text: light-dark(var(--gray-l12), var(--gray-d12));
+		--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
+		--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
+		--color-border-subtle: light-dark(var(--gray-l6), var(--gray-d6));
+		--color-border: light-dark(var(--gray-l7), var(--gray-d7));
+		--color-border-hover: light-dark(var(--gray-l8), var(--gray-d8));
+		--color-border-strong: light-dark(var(--gray-l9), var(--gray-d9));
+		--color-border-strong-hover: light-dark(var(--gray-l10), var(--gray-d10));
+		--color-border-overlay: light-dark(var(--gray-l6), var(--gray-d8));
+		--color-primary: light-dark(var(--gray-l12), var(--gray-d12));
+		--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-l12) 86%, #ffffff), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d2)));
+		--color-on-primary: light-dark(#ffffff, var(--gray-d1));
+		--color-focus: light-dark(var(--gray-l12), var(--gray-d12));
+		--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
+		--color-on-selected: #ffffff;
+		--color-selected-edge: light-dark(var(--gray-l12), var(--gray-d12));
+		--color-mark-edge: light-dark(var(--gray-l12), transparent);
+		--color-mark-edge-selected: #ffffff;
+		--color-input: light-dark(#ffffff, var(--gray-d2));
+		--color-placeholder: light-dark(var(--gray-l11), var(--gray-d11));
+		--color-disabled-fill: light-dark(var(--gray-l3), var(--gray-d3));
+		--color-disabled-text: light-dark(var(--gray-l9), var(--gray-d9));
+		--color-text-selection: light-dark(var(--blue-l5), var(--blue-d6));
+		--color-tooltip: light-dark(var(--gray-l12), var(--gray-d7));
+		--color-on-tooltip: light-dark(#ffffff, var(--gray-d12));
+		--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
+		--color-accent: light-dark(var(--blue-l11), var(--blue-d11));
+		--color-accent-solid: light-dark(var(--blue-l9), var(--blue-d9));
+		--color-accent-solid-hover: light-dark(var(--blue-l10), var(--blue-d10));
+		--color-on-accent: #ffffff;
+		--color-accent-bg: light-dark(var(--blue-l3), var(--blue-d3));
+		--color-accent-bg-hover: light-dark(var(--blue-l4), var(--blue-d4));
+		--color-accent-border: light-dark(var(--blue-l6), var(--blue-d6));
+		--color-accent-border-hover: light-dark(var(--blue-l8), var(--blue-d8));
+		--color-success: light-dark(var(--green-l11), var(--green-d11));
+		--color-success-solid: light-dark(var(--green-l9), var(--green-d9));
+		--color-success-bg: light-dark(var(--green-l3), var(--green-d3));
+		--color-success-bg-hover: light-dark(var(--green-l4), var(--green-d4));
+		--color-success-border: light-dark(var(--green-l6), var(--green-d6));
+		--color-success-border-hover: light-dark(var(--green-l8), var(--green-d8));
+		--color-danger: light-dark(var(--red-l11), var(--red-d11));
+		--color-danger-solid: light-dark(var(--red-l9), var(--red-d9));
+		--color-danger-solid-hover: light-dark(var(--red-l10), var(--red-d10));
+		--color-on-danger: #ffffff;
+		--color-danger-bg: light-dark(var(--red-l3), var(--red-d3));
+		--color-danger-bg-hover: light-dark(var(--red-l4), var(--red-d4));
+		--color-danger-border: light-dark(var(--red-l6), var(--red-d6));
+		--color-danger-border-hover: light-dark(var(--red-l8), var(--red-d8));
+		--color-warning: light-dark(var(--amber-l11), var(--amber-d11));
+		--color-warning-solid: light-dark(var(--amber-l9), var(--amber-d9));
+		--color-warning-solid-hover: light-dark(var(--amber-l10), var(--amber-d10));
+		--color-on-warning: light-dark(var(--amber-l12), var(--amber-d1));
+		--color-warning-bg: light-dark(var(--amber-l3), var(--amber-d3));
+		--color-warning-bg-hover: light-dark(var(--amber-l4), var(--amber-d4));
+		--color-warning-border: light-dark(var(--amber-l6), var(--amber-d6));
+		--color-warning-border-hover: light-dark(var(--amber-l8), var(--amber-d8));
+		--color-merged: light-dark(var(--violet-l11), var(--violet-d11));
+		--color-merged-solid: light-dark(var(--violet-l9), var(--violet-d9));
+		--color-merged-solid-hover: light-dark(var(--violet-l10), var(--violet-d10));
+		--color-on-merged: #ffffff;
+		--color-merged-bg: light-dark(var(--violet-l3), var(--violet-d3));
+		--color-merged-bg-hover: light-dark(var(--violet-l4), var(--violet-d4));
+		--color-merged-border: light-dark(var(--violet-l6), var(--violet-d6));
+		--color-merged-border-hover: light-dark(var(--violet-l8), var(--violet-d8));
+		--color-success-mark: light-dark(var(--green-l9), var(--green-d11));
+		--color-warning-mark: light-dark(var(--amber-l11), var(--amber-d9));
+		--color-danger-mark: light-dark(var(--red-l9), var(--red-d11));
+		--color-chart-1: light-dark(var(--gray-l12), var(--gray-d12));
+		--color-chart-2: light-dark(var(--gray-l11), var(--gray-d11));
+		--color-chart-grid: light-dark(var(--gray-l6), var(--gray-d6));
+		--code-token-keyword: light-dark(#b42371, #f47fae);
+		--code-token-string: light-dark(#2f7a3e, #7cc78d);
+		--code-token-function: light-dark(#6e48c4, #c4a2f5);
+		--code-token-constant: light-dark(#0b5cad, #7cb4f2);
+		--code-token-comment: light-dark(var(--gray-l11), var(--gray-d11));
+		background: var(--color-bg);
+	}
 }
 /* A group label in a rail (Files' folders, the sidebar's groups): the one uppercase style. */
 .overline {

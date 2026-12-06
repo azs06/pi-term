@@ -11,7 +11,7 @@ it("public/app/tokens.css is the generator's output", async () => {
 it("every generated colour pair meets its contrast", () => {
 	const { checks, failed } = generate();
 	// The exact count, so a refactor can't drop checks unnoticed: update it when roles or surfaces change.
-	expect(checks.length).toBe(946);
+	expect(checks.length).toBe(954);
 	expect(failed.map((c) => `${c.what}: ${c.ratio.toFixed(2)}:1 < ${c.min}`)).toEqual([]);
 });
 

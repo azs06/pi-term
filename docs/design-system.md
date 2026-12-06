@@ -102,14 +102,16 @@ sits, and surfaces nest in any order (the innermost wins):
 |---|---|---|---|
 | `:root`, `.surface-page` | the page; `.surface-page` returns to it inside another surface | ink on white | near-white on gray-2 |
 | `.surface-nav` | the sidebar | sand ground, sand ink and fills; accent is ink, as today | gray-1 ground; accent ink |
-| `.surface-graphite` | Today's running block, an approval card's header | the dark roles on `#17181a` | the dark roles on gray-5 |
-| `.surface-raised` | menus, popovers, dialogs | as the page (white) | gray-3 ground, fills a step up (gray-4/5/6) |
+| `.surface-graphite` | Today's running block | the dark roles on `#17181a` | the dark roles on gray-5 |
+| `.surface-raised` | menus, popovers, dialogs, the avatar picker, the Save bar | as the page (white) | gray-3 ground, fills a step up (gray-4/5/6); a sheet under 720px, where it fills the screen, is the page |
 
 - Graphite is dark in both themes: its roles use the fixed dark steps, its fills and borders are tints of white,
   and its muted words and hues sit a little nearer white than on the dark page, because graphite is lighter.
 - On graphite a filled button is the light hue with dark words (accent, danger, merged): a mid-tone solid can't clear
   3:1 against graphite and 4.5:1 under white words at once.
 - Each surface class also sets its own `background` and `color`.
+- An approval card is not graphite: it is a hairline card on the page with a Slack-style header (avatar, name,
+  status), as on main.
 - Roles are written in terms of scale steps, never another `--color-*`: a custom property's `var()` resolves where
   it is declared, so a role derived from `--color-text` at `:root` would keep the page's value inside a surface.
   The same is true of legacy aliases (§7).
@@ -134,7 +136,8 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-border-hover` | gray-8 | gray-8 | a hovered pill or card |
 | `--color-border-strong` / `-hover` | gray-9 / 10 | gray-9 / 10 | inputs, outlined buttons, the composer, a switch's off track (≥3:1) |
 | `--color-border-overlay` | gray-6 | gray-8 | a dialog's or popover's edge against the scrim |
-| `--color-primary` / `-hover` / `--color-on-primary` | ink | ink | the primary button, Stop, tooltips |
+| `--color-primary` / `-hover` / `--color-on-primary` | ink | ink | the primary button, Stop |
+| `--color-tooltip` / `--color-on-tooltip` | ink / white | gray-7 / near-white | a tooltip (in dark a lighter grey, not an inverted near-white) |
 | `--color-focus` | gray-12 | gray-12 | focus rings |
 | `--color-selected` / `--color-on-selected` / `--color-selected-edge` | ink / white / ink | gray-8 / white / gray-12 | the picked segment, chip, menu row or file |
 | `--color-mark-edge` | ink | transparent | the ring round a status dot that lets amber and bright green reach 3:1 on light grounds |
@@ -184,10 +187,11 @@ them (graphite takes the dark halves), and CI checks each at 4.5:1 on a fill and
 
 ### 3.6 Forced colours and print
 
-Under `forced-colors: active` the browser replaces these colours with the system's. Marks and selected states must
-not rely on colour alone: a status dot keeps its shape (ring for waiting, filled for working, cross for failed), and
-a selected row keeps `outline: 1px solid` so the system draws it. Printing uses the light theme
-(`@media print { :root { color-scheme: light } }`).
+Under `forced-colors: active` the system draws text, grounds and edges in its own colours and drops backgrounds
+and shadows. What is current or picked (`aria-current`, `aria-selected`, `aria-pressed`, `.is-active`) takes a
+2px `CanvasText` outline inset by 2px (style.css, end); status marks keep their own colours
+(`forced-color-adjust: none`) and the words beside them. Printing uses the light theme whatever this device chose
+(tokens.css: `@media print { :root, :root[data-theme] { color-scheme: light } }`).
 
 ## 4. Type
 
@@ -213,6 +217,7 @@ Seven sizes, the same on every screen and pointer: 11, 12, 13, 14, 16, 20, 28. L
 | `--type-title-3` | 600 14/20 | a card's or a group's heading inside a section |
 | `--type-label` | 500 14/20 | an item's name: a row, a setting, a field |
 | `--type-label-sm` | 500 13/18 | an item's name in a dense list: sidebar, menus, tabs |
+| `--type-label-xs` | 500 12/16 | a pill's, a small button's or a table head's words |
 | `--type-body` | 400 14/22 | a paragraph |
 | `--type-reading` | 400 16/26 | chat messages, notes, documents |
 | `--type-small` | 400 13/18 | a secondary line: hint, description |
@@ -228,8 +233,14 @@ Rules:
   text does not change, so the hierarchy is the same on every device. `[data-pointer="coarse"]` on an element applies
   the same values, for previews and tests on a computer.
 - Use a token whole (`font: var(--type-label)`). The `font` shorthand resets `font-variant-numeric` and leaves
-  `letter-spacing` alone, so: figures that line up add `.tabular`; display and title-1 add their `--tracking-*`.
-  The one allowed modifier is `font-weight: 600` for a strong word inside text.
+  `letter-spacing` alone, so: figures that line up add `tabular-nums`; display and title-1 add their `--tracking-*`.
+- Allowed modifiers: `font-weight` 400, 500 or 600 (a strong word, a count); `line-height: 1` on a control sized by
+  its padding rather than a height (50 rules: their boxes keep main's size); a unitless line height for prose sized
+  in `em` (a reply's tables and headings).
+- **Every field is at least 16px on a touch screen** (tokens.css, `pointer: coarse`), whatever its type token, so
+  iOS Safari doesn't zoom in on focus.
+- **Glyphs aren't text:** an emoji or a letter sized to its tile, a symbol in a control, a miniature preview use
+  `--glyph-size-*` (10, 15, 18, 22, 24, 26, 30, 38), not the type scale.
 - Muted colour goes with `small`, `caption` and `overline`, and with a navigation entry that isn't the current one
   (a tab, a sidebar group's toggle). Other labels and titles are `--color-text`.
 - A heading is never smaller than what it heads: title-3 (14/600) over 14/500 labels; title-2 (16) over title-3;
@@ -251,25 +262,27 @@ Rules:
 - **Layout tokens stay as they are** and are re-expressed in space steps: `--gutter` (16 → 28px at 720px),
   `--page-x` (16 / 24 / 40), `--card-pad-x` / `-y` (20 / 18 → 20 / 16), `--measure` (860 / 1120).
 - **Control heights:** `--control-h-sm` 32 (a button in a row; was `--control-h-row`), `-md` 36 (was `--control-h`),
-  `-lg` 44. On touch: 44, 44, 48.
+  `-lg` 44. On touch: 44, 44, 48. style.css reads these; its own `--control-h` tokens are gone.
 - **Focus:** `outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-offset)` (2px, 2px).
 - **Corners:** `--radius-xs` 4 (a badge in text), `-sm` 6 (chips, file pills), `-md` 8 (controls, rows), `-lg` 12
   (cards, composer, bubbles), `-xl` 16 (sheets), `-full` (pills, dots). Today's 5, 7, 10 and 13px corners go.
 - **Elevation:** `--shadow-1` card, `-2` hovered control or pill, `-3` menu, popover, approval card, `-4` dialog;
   `--shadow-control` a raised control on a fill; `--shadow-up` a bar docked at the foot; `--shadow-highlight` a
-  solid button's top edge. Dark mode raises a surface by lightening it too (`.surface-raised`).
+  solid button's top edge; `--shadow-3-up` a menu that opens upward (+, @, the context meter);
+  `--shadow-edge-down` / `-edge-up` a scroll edge where content passes under a bar. Dark mode raises a surface by
+  lightening it too (`.surface-raised`).
 - **Motion:** `--duration-fast` 120ms (hover), `-base` 150ms, `-slow` 240ms (sheets, drawers); `--ease-standard`,
   `--ease-emphasized`. Reduced motion keeps stopping all of it.
 - **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`).
 
   | Token | Value | Today |
   |---|---|---|
-  | `--z-raised` | 1 | 1, 2 (sticky page heads), 5 (an avatar's popover in place) |
-  | `--z-sticky` | 10 | 15 (the changes panel) |
+  | `--z-raised` | 1 | 1 (sticky table heads, a code block's copy button) |
+  | `--z-sticky` | 10 | 2 (page bars, over sticky table heads); the changes panel (15) is `--z-sticky` + 1 |
   | `--z-drawer` | 20 | 19 / 20 (sidebar backdrop / sidebar) |
-  | `--z-popover` | 30 | 25 (menu scrim), 35 (rail tooltip) |
+  | `--z-popover` | 30 | 25 (menu scrim), 35 (rail tooltip), 5 (the avatar picker, over sticky bars) |
   | `--z-dialog` | 40 | 40 / 41 (avatar picker scrim / picker) |
-  | `--z-toast` | 50 | 30 (toasts sat under dialogs; now above) |
+  | `--z-toast` | 50 | 30. Toasts are `popover` and dialogs `showModal()`: the browser's top layer orders them, not z-index |
 
 - **Breakpoints** (media queries can't read custom properties, so these are constants): 480 small phone, 640 phone,
   720 two panes, 960 docked sidebar. Also in use today, to fold into those: 420, 520, 820 and 1116.
@@ -320,11 +333,18 @@ Done, one commit per step on `pi/design-tokens-audit`. Screenshots of eight page
 | 4. Surfaces | `.surface-nav` on the sidebar, `.surface-graphite` on Today's running block, `.surface-raised` on menus, dialogs, sheets and the Save bar; their palettes and every dark-only block deleted | dark sidebar `#111214` → `#0d0e10` |
 | — Rename readers | every rule reads `--color-*` and `--shadow-*`; the aliases deleted; the undefined `--ink` fixed | 45 pixels (a device dot) |
 | 5. Type | every `font` reads a `--type-*` token, sizes `--font-size-*`; the page-scale block and Geist 700 gone; titles 20px at every width; the per-page table (§6.2) applied | the changes in §4.3 |
-| 6. Space, corners, shadows, layers | radii, drop shadows, z-index and spacing on the tokens; safe-area arithmetic (`calc(8px + env(…))`) stays | spacing moves by up to 2px |
-| 7. Guard | code and avatar colours generated; the last raw colours replaced; `design-audit.ts --check` in CI | the chat bar's scroll shadow, the switch track |
+| 6. Space, corners, shadows, layers | radii, drop shadows, z-index and spacing on the tokens; safe-area arithmetic (`calc(8px + env(…))`) and 1px/3px hairline nudges stay | spacing moves by up to 4px (28 → 24 between Usage's and the pages' sections) |
+| 7. Guard | code and avatar colours generated; the last raw colours replaced; `design-audit.ts --check` in CI | the switch track |
+| Review fixes | the sidebar's group labels; diff corners; phone sheets are the page; padding-sized controls keep main's height; picker layer; control heights and 16px touch fields; forced colours and print; tooltip roles; per-page table; a stronger guard | fixtures of the running block and an approval card against main's stylesheet |
 
-The guard allows mask gradients (`#000` sets alpha, not colour), the video's black letterbox, the hosted-app
-iframe's white page, and `em` font sizes (relative to the reply text they sit in).
+The guard (scripts/css-guard.ts, tested in test/node/css-guard.test.ts) reads every declaration of style.css and of
+the CSS injected from TypeScript (the diff viewer, the file trees), comments stripped, one per line or several on
+one. It fails on: a colour in any form (hex, `rgb()` … `oklch()`, `color()`, a named colour, a `%23` hex in a data
+URI); a px/rem/pt font size; a font weight other than 400/500/600; a px line height; a raw corner, z-index or
+spacing value; and `var(--x)` with no fallback where `--x` is defined nowhere (in CSS, or set by a script).
+It allows: mask gradients (`#000` sets alpha), em and % sizes, unitless line heights, 1px/3px nudges, safe-area
+arithmetic, system colours in `forced-colors`, the video's black letterbox and the hosted-app iframe's white
+page. index.html's boot splash (it paints before the stylesheet loads) and inline `style={{}}` widths are outside it.
 
 Browser floor: Safari 17.5 (iOS 17.5), Chrome 123, Firefox 120, for `light-dark()`. From step 3 an older browser
 draws no colours; that is accepted.

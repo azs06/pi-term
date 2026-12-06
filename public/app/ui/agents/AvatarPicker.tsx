@@ -80,7 +80,7 @@ export function AvatarPicker({ tile, colors, main = false, hero = false, error, 
 			{open && (
 				<>
 					<div className="avatar-scrim" aria-hidden="true" onClick={close}></div>
-					<div className="avatar-pop" role="dialog" aria-label={`Change ${name}'s face`} ref={pop} onKeyDown={keys}>
+					<div className="avatar-pop surface-raised" role="dialog" aria-label={`Change ${name}'s face`} ref={pop} onKeyDown={keys}>
 						<div className="avatar-pop-head">
 							<div className="segmented avatar-kinds" role="group" aria-label="Kind">
 								{(

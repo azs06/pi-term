@@ -281,6 +281,10 @@ const ROLES: Role[] = [
 	role("disabled-fill", "gray-3", "gray-3", { raised: { dark: "gray-d4" } }),
 	role("disabled-text", "gray-9"),
 	role("text-selection", "blue-5", "blue-6"),
+	// A tooltip: ink on light; on dark a lighter grey than any surface, with light words (an inverted near-white
+	// tooltip glared).
+	role("tooltip", "gray-12", "gray-7", { nav: { light: "sand-12", dark: "gray-d7" }, graphite: { light: "gray-d7", dark: "gray-d8" } }),
+	role("on-tooltip", "#ffffff", "gray-12", { nav: { light: "sand-2" } }),
 	role("scrim", "rgb(0 0 0 / 0.45)", "rgb(0 0 0 / 0.7)"),
 ];
 for (const m of MEANINGS) {
@@ -411,6 +415,7 @@ function checksFor(surface: Surface, theme: Theme): Check[] {
 	add("selected-edge", "bg", 3);
 	add("mark-edge-selected", "selected", 3);
 	add("text", "text-selection", 4.5);
+	add("on-tooltip", "tooltip", 4.5);
 	// A switch: its knob against the off track (a control's edge) and the checked one (the accent solid).
 	add("knob", "border-strong", 3);
 	add("knob", "accent-solid", 3);
@@ -511,6 +516,7 @@ function render(): string {
 	 *   title-3   a card's or a group's heading inside a section
 	 *   label     an item's name: a row, a setting, a field (one line)
 	 *   label-sm  an item's name in a dense list: the sidebar, menus, tabs
+	 *   label-xs  a pill's, a small button's or a tab's words
 	 *   body      a paragraph (several lines)
 	 *   reading   the chat's messages, notes and documents
 	 *   small     a secondary line: a hint, a description
@@ -528,6 +534,7 @@ function render(): string {
 	--type-title-3: 600 14px/20px var(--font-sans);
 	--type-label: 500 14px/20px var(--font-sans);
 	--type-label-sm: 500 13px/18px var(--font-sans);
+	--type-label-xs: 500 12px/16px var(--font-sans);
 	--type-body: 400 14px/22px var(--font-sans);
 	--type-reading: 400 16px/26px var(--font-sans);
 	--type-small: 400 13px/18px var(--font-sans);
@@ -548,6 +555,15 @@ function render(): string {
 	--font-size-16: 16px;
 	--font-size-20: 20px;
 	--font-size-28: 28px;
+	/* Glyphs aren't text: an emoji or a letter sized to its tile, a symbol in a control, a miniature preview. */
+	--glyph-size-10: 10px;
+	--glyph-size-15: 15px;
+	--glyph-size-18: 18px;
+	--glyph-size-22: 22px;
+	--glyph-size-24: 24px;
+	--glyph-size-26: 26px;
+	--glyph-size-30: 30px;
+	--glyph-size-38: 38px;
 	--tracking-display: -0.02em;
 	--tracking-title: -0.01em;
 	--tracking-overline: 0.06em;
@@ -588,6 +604,11 @@ function render(): string {
 	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.14), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
 	--shadow-control: 0 0 0 1px light-dark(rgb(16 18 20 / 0.08), rgb(255 255 255 / 0.1)), 0 1px 3px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.45));
 	--shadow-up: 0 -4px 16px light-dark(rgb(16 18 20 / 0.06), rgb(0 0 0 / 0.32));
+	/* A menu that opens upward (the composer's + menu, the @ picker): level 3, cast up. */
+	--shadow-3-up: 0 -8px 28px light-dark(rgb(16 18 20 / 0.16), rgb(0 0 0 / 0.5));
+	/* A scroll edge: content passes under a bar (the chat's bar, a card's foot). */
+	--shadow-edge-down: 0 6px 14px -8px light-dark(rgb(16 18 20 / 0.22), rgb(0 0 0 / 0.5));
+	--shadow-edge-up: 0 -6px 10px -6px light-dark(rgb(16 18 20 / 0.18), rgb(0 0 0 / 0.45));
 	--shadow-highlight: inset 0 1px 0 rgb(255 255 255 / 0.16);
 
 	/* Tier 2: motion. Material 3's standard curve, which style.css already uses most. */
@@ -610,9 +631,25 @@ function render(): string {
 ${TOUCH.map((d) => `\t\t${d}`).join("\n")}
 	}
 }
+/* A touch screen: every field is at least 16px, which keeps iOS Safari from zooming in when it takes focus. */
+@media (pointer: coarse) {
+	:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
+		font-size: max(var(--font-size-16), 1em) !important;
+	}
+}
+/* Printing: the light theme, whatever this device chose. */
+@media print {
+	:root,
+	:root[data-theme] {
+		color-scheme: light;
+	}
+}
 /* The same, on demand: a preview or test of a touch screen on a computer (docs/design-preview.html's phones). */
 [data-pointer="coarse"] {
 ${TOUCH.map((d) => `\t${d}`).join("\n")}
+}
+[data-pointer="coarse"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
+	font-size: max(var(--font-size-16), 1em) !important;
 }`);
 	const surfaceBlock = (selector: string, surface: Surface, note: string) => {
 		out(`\n/* ${note} */`);
@@ -628,6 +665,11 @@ ${TOUCH.map((d) => `\t${d}`).join("\n")}
 	surfaceBlock(".surface-nav", "nav", "The sidebar: warm sand in light, the darkest gray in dark; its accent is ink.");
 	surfaceBlock(".surface-graphite", "graphite", "Graphite: a dark block on the page (Today's running block, an approval card's header), in both themes.");
 	surfaceBlock(".surface-raised", "raised", "What floats: a menu, popover or dialog. In dark, one step up from the page, its fills one step up again.");
+	out("\n/* A sheet fills a phone's screen: there it is the page, not something floating on it (raised from 720px). */");
+	out("@media (max-width: 719px) {");
+	out("\t.sheet.surface-raised {");
+	for (const r of ROLES) out(`\t\t${prop(r)}: ${pairCss(valueOf(r, "page", "light"), valueOf(r, "page", "dark"))};`);
+	out("\t\tbackground: var(--color-bg);\n\t}\n}");
 	out(`/* A group label in a rail (Files' folders, the sidebar's groups): the one uppercase style. */
 .overline {
 	font: var(--type-overline);

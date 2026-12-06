@@ -147,33 +147,23 @@ const out = {
 	tsxStyle,
 };
 if (process.argv.includes("--check")) {
-	/*
-	 * The design system's guard (docs/design-system.md §7): style.css draws only with tokens. A colour (hex, rgb(),
-	 * hsl()) or a raw font size outside public/app/tokens.css fails, except a mask's alpha (#000 in a gradient that
-	 * only sets how much shows) and what ALLOWED names: content that isn't interface. Illustrations in TS (faces.ts)
-	 * are not checked.
-	 */
-	const ALLOWED = [
-		/\.files-media-video \{[^}]*background: #000;/, // a video's letterbox: black, as every player's
-		/\.viewer-body iframe \{[^}]*background: #fff;/, // a hosted page's own default ground
-	];
-	const allowed = new Set<number>();
-	for (const re of ALLOWED) {
-		const m = re.exec(css);
-		if (m) {
-			const at = css.slice(0, m.index + m[0].length).split("\n").length - 1;
-			allowed.add(at);
+	// The design system's guard (scripts/css-guard.ts): style.css and the CSS the app injects draw only with tokens.
+	const { checkCss, definedProperties } = await import("./css-guard.ts");
+	const tokensCss = readFileSync(join(root, "app/tokens.css"), "utf8");
+	const index = readFileSync(join(root, "index.html"), "utf8");
+	const scripts = files.filter((f) => /\.(tsx?|js)$/.test(f)).map((f) => readFileSync(f, "utf8"));
+	const defined = definedProperties([css, tokensCss, index, ...scripts]);
+	// Content that isn't interface: a video's letterbox is black, a hosted page's own ground white.
+	const allow = [/\.files-media-video \{[^}]*\}/, /\.viewer-body iframe \{[^}]*\}/];
+	const problems = checkCss(css, { defined, allow }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
+	// CSS the app injects into shadow roots (the diff viewer, the file trees): the same rules.
+	for (const f of ["app/ui/projects/patch.ts", "app/ui/projects/trees.tsx"]) {
+		const src = readFileSync(join(root, f), "utf8");
+		for (const m of src.matchAll(/`([^`]*\{[^`]*)`/g)) {
+			const at = src.slice(0, m.index).split("\n").length - 1;
+			for (const p of checkCss(m[1]!, { defined })) problems.push(`${f}:${at + p.line} ${p.why}: ${p.text}`);
 		}
 	}
-	const problems: string[] = [];
-	lines.forEach((line, i) => {
-		if (/^\s*(\/\*|\*)/.test(line) || allowed.has(i)) return;
-		if (/mask-image:/.test(line)) return;
-		if (/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/.test(line)) problems.push(`style.css:${i + 1} colour outside tokens: ${line.trim()}`);
-		// An em size is relative to the text it sits in (inline code, a heading in a reply): allowed.
-		if (/^\s*font-size:\s*[\d.]+px/.test(line) || /^\s*font:\s*[^;]*\d+(?:\.\d+)?px/.test(line))
-			problems.push(`style.css:${i + 1} raw font size: ${line.trim()}`);
-	});
 	if (problems.length) {
 		console.error(problems.join("\n") + `\n${problems.length} value(s) bypass the design system's tokens`);
 		process.exit(1);
