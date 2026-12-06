@@ -653,7 +653,7 @@ ${TOUCH.map((d) => `\t\t${d}`).join("\n")}
 		color-scheme: light;
 	}
 }
-/* The same, on demand: a preview or test of a touch screen on a computer (docs/design-preview.html's phones). */
+/* The same, on demand: a preview or test of a touch screen on a computer (styleguide/mockup.html's phones). */
 [data-pointer="coarse"] {
 ${TOUCH.map((d) => `\t${d}`).join("\n")}
 }

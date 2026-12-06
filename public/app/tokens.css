@@ -433,7 +433,7 @@
 		color-scheme: light;
 	}
 }
-/* The same, on demand: a preview or test of a touch screen on a computer (docs/design-preview.html's phones). */
+/* The same, on demand: a preview or test of a touch screen on a computer (styleguide/mockup.html's phones). */
 [data-pointer="coarse"] {
 	--control-h-sm: 44px;
 	--control-h-md: 44px;

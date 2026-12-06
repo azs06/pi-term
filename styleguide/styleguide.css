@@ -1,0 +1,299 @@
+/*
+ * The styleguide's own shell: the page around the examples. It draws with the design system's tokens like the app
+ * (test/node/styleguide.test.ts runs the guard over it). The examples inside .sg-example are the app's own markup and
+ * classes, drawn by public/app/style.css, which every page loads first.
+ */
+
+/* style.css lays the body out as the app (a full-height column that doesn't scroll): the guide is a document. */
+body.sg {
+	display: block;
+	height: auto;
+	overflow: auto;
+	margin: 0;
+	/* style.css makes room for the app's docked sidebar; the guide has its own nav. */
+	padding: 0;
+	background: var(--color-canvas);
+	color: var(--color-text);
+	font: var(--type-body);
+}
+.sg-layout {
+	display: grid;
+	grid-template-columns: 220px minmax(0, 1fr);
+	min-height: 100dvh;
+}
+@media (max-width: 719px) {
+	.sg-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* The nav: the sidebar's own surface. */
+.sg-nav {
+	position: sticky;
+	top: 0;
+	align-self: start;
+	height: 100dvh;
+	overflow-y: auto;
+	padding: var(--space-5) var(--space-3);
+	border-right: 1px solid var(--color-border-subtle);
+}
+@media (max-width: 719px) {
+	.sg-nav {
+		position: static;
+		height: auto;
+		border-right: 0;
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+}
+.sg-brand {
+	font: var(--type-title-3);
+	margin: 0 var(--space-2) var(--space-4);
+}
+.sg-nav a {
+	display: block;
+	padding: var(--space-1-5) var(--space-2);
+	border-radius: var(--radius-md);
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+	text-decoration: none;
+}
+.sg-nav a:hover {
+	background: var(--color-fill-hover);
+	color: var(--color-text);
+}
+.sg-nav a[aria-current="page"] {
+	background: var(--color-fill-active);
+	color: var(--color-text);
+}
+.sg-nav .overline {
+	display: block;
+	margin: var(--space-4) var(--space-2) var(--space-1);
+}
+.sg-controls {
+	display: grid;
+	gap: var(--space-2);
+	margin-top: var(--space-6);
+	padding: 0 var(--space-2);
+}
+.sg-controls label {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+
+/* The document. */
+.sg-main {
+	padding: var(--space-8) var(--space-8) var(--space-16);
+	max-width: 1080px;
+}
+@media (max-width: 719px) {
+	.sg-main {
+		padding: var(--space-6) var(--space-4) var(--space-12);
+	}
+}
+.sg-main > h1 {
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	margin: 0 0 var(--space-2);
+}
+.sg-main a:not(.sg-cards a) {
+	color: var(--color-accent);
+}
+.sg-lede {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	max-width: 68ch;
+	margin: 0 0 var(--space-8);
+}
+.sg-section {
+	margin: 0 0 var(--space-12);
+}
+.sg-section > h2 {
+	font: var(--type-title-2);
+	margin: 0 0 var(--space-1);
+}
+.sg-section > h3 {
+	font: var(--type-title-3);
+	margin: var(--space-6) 0 var(--space-2);
+}
+.sg-section > p,
+.sg-section > ul {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	max-width: 72ch;
+	margin: 0 0 var(--space-3);
+}
+.sg-section code,
+.sg-table code {
+	font: var(--type-code-sm);
+	background: var(--color-fill);
+	padding: 0 var(--space-1);
+	border-radius: var(--radius-xs);
+}
+.sg-do,
+.sg-dont {
+	font: var(--type-small);
+	padding-left: var(--space-3);
+	border-left: 2px solid var(--color-success-mark);
+	margin: var(--space-1) 0;
+	max-width: 72ch;
+}
+.sg-dont {
+	border-left-color: var(--color-danger-mark);
+}
+
+/* An example: the app's markup on its own ground, with its markup underneath. */
+.sg-example {
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-bg);
+	overflow: hidden;
+	margin: 0 0 var(--space-4);
+}
+.sg-stage {
+	padding: var(--space-5);
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-3);
+	align-items: center;
+}
+.sg-stage.sg-column {
+	display: grid;
+	align-items: stretch;
+}
+.sg-stage.sg-canvas {
+	background: var(--color-canvas);
+}
+.sg-example > details {
+	border-top: 1px solid var(--color-border-subtle);
+}
+.sg-example > details > summary {
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+	padding: var(--space-2) var(--space-4);
+	cursor: pointer;
+}
+.sg-example pre {
+	margin: 0;
+	padding: var(--space-3) var(--space-4) var(--space-4);
+	font: var(--type-code-sm);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	background: var(--color-fill);
+}
+/* The app positions some examples for its own layout (a menu at the pointer, a dialog over the page, a page that
+   scrolls): here they stand in the flow. */
+.sg-stage :is(.message-menu, .mention-menu, dialog.token, .sheet) {
+	position: static;
+	display: block;
+	inset: auto;
+	margin: 0;
+	transform: none;
+}
+.sg-stage .page-view {
+	overflow: visible;
+	height: auto;
+	padding: var(--space-5);
+	flex: 1 1 100%;
+}
+
+/* Tables of tokens. */
+.sg-table {
+	width: 100%;
+	border-collapse: collapse;
+	font: var(--type-small);
+	margin: 0 0 var(--space-4);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+.sg-table th {
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+	text-align: left;
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border-strong);
+}
+.sg-table td {
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border-subtle);
+	vertical-align: middle;
+}
+.sg-table tr:last-child td {
+	border-bottom: 0;
+}
+.sg-swatch {
+	display: inline-block;
+	width: var(--space-8);
+	height: var(--space-6);
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--color-border-subtle);
+	vertical-align: middle;
+}
+.sg-scales {
+	display: grid;
+	grid-template-columns: 64px repeat(12, minmax(0, 1fr));
+	gap: var(--space-0-5);
+	align-items: center;
+	margin: 0 0 var(--space-4);
+}
+.sg-scales b {
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+}
+.sg-scales span {
+	font: var(--type-code-sm);
+	color: var(--color-text-faint);
+	text-align: center;
+}
+.sg-scales i {
+	height: var(--space-8);
+	border-radius: var(--radius-xs);
+}
+.sg-two {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-4);
+}
+@media (max-width: 719px) {
+	.sg-two {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+.sg-box {
+	padding: var(--space-4);
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--color-border-subtle);
+	min-height: var(--space-16);
+}
+.sg-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: var(--space-3);
+}
+.sg-cards a {
+	display: block;
+	padding: var(--space-4);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-text);
+	text-decoration: none;
+	box-shadow: var(--shadow-1);
+}
+.sg-cards a:hover {
+	border-color: var(--color-border-hover);
+	box-shadow: var(--shadow-2);
+}
+.sg-cards b {
+	display: block;
+	font: var(--type-title-3);
+	margin-bottom: var(--space-1);
+}
+.sg-cards span {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}

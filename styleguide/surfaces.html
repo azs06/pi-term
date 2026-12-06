@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Surfaces · PiTerm styleguide</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
+<link rel="stylesheet" href="../public/app/style.css" />
+<link rel="stylesheet" href="styleguide.css" />
+</head>
+<body class="sg">
+<div class="sg-layout">
+	<main class="sg-main">
+		<h1>Surfaces</h1>
+		<p class="sg-lede">A surface re-declares every colour role, so a component reads the same names wherever it sits and gets that surface's colours. Surfaces nest; the innermost wins. Put the class on the element that is the surface.</p>
+
+		<section class="sg-section">
+			<h2>The four surfaces</h2>
+			<p>The same markup (a title, muted words, a pill, a button, a status dot) on each.</p>
+			<div class="sg-two" id="surfaces"></div>
+			<table class="sg-table">
+				<thead><tr><th>Class</th><th>Where</th><th>Light</th><th>Dark</th></tr></thead>
+				<tbody>
+					<tr><td><code>:root</code>, <code>.surface-page</code></td><td>the page; <code>.surface-page</code> returns to it inside another surface</td><td>ink on white</td><td>near-white on gray-2</td></tr>
+					<tr><td><code>.surface-nav</code></td><td>the sidebar</td><td>sand ground, sand ink; accent is ink</td><td>gray-1 ground; accent ink</td></tr>
+					<tr><td><code>.surface-graphite</code></td><td>Today's running block</td><td>dark roles on #17181a</td><td>dark roles on gray-5</td></tr>
+					<tr><td><code>.surface-raised</code></td><td>menus, popovers, dialogs, the avatar picker, the Save bar</td><td>as the page</td><td>gray-3 ground, fills a step up; a sheet under 720px is the page</td></tr>
+				</tbody>
+			</table>
+			<p class="sg-do">Write a role in terms of scale steps (tokens.css), never another <code>--color-*</code>: a custom property resolves where it is declared, so a derived role would keep the page's value inside a surface.</p>
+			<p class="sg-dont">Don't re-colour a component for one surface (<code>.sidebar .x { color: … }</code>): give the surface its role values instead, in <code>scripts/design-tokens.ts</code>.</p>
+		</section>
+
+		<section class="sg-section">
+			<h2>Today's running block</h2>
+			<p>The one graphite block: dark in both themes, its fills and edges tints of white.</p>
+			<div class="sg-example">
+				<div class="sg-stage sg-canvas">
+					<div class="page-view">
+						<section class="today-now surface-graphite" aria-label="Running now">
+							<div class="today-now-text">
+								<p class="today-now-state"><span class="status-dot" data-tone="working" aria-hidden="true"></span>Running now</p>
+								<p class="today-now-title">Watch storefront CI &amp; PRs</p>
+								<p class="today-now-detail">job_ci · every 2h · cloud · running</p>
+							</div>
+							<div class="today-now-actions"><button type="button" class="ghost today-action"><span class="today-action-label">Pause</span></button></div>
+						</section>
+					</div>
+				</div>
+			</div>
+		</section>
+	</main>
+</div>
+<script src="styleguide.js"></script>
+<script>
+	const sample = (cls, name, note) => `<div class="sg-box ${cls}" style="${cls ? "" : "background: var(--color-bg)"}">
+		<p style="font: var(--type-overline); letter-spacing: var(--tracking-overline); text-transform: uppercase; color: var(--color-text-muted); margin: 0 0 var(--space-2)">${name}</p>
+		<p style="font: var(--type-label); margin: 0">Reddit scout <span class="status-dot" data-tone="working" aria-hidden="true"></span></p>
+		<p style="font: var(--type-small); color: var(--color-text-muted); margin: var(--space-0-5) 0 var(--space-3)">${note}</p>
+		<div style="display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center">
+			<span style="font: var(--type-label-xs); padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-full); background: var(--color-fill); border: 1px solid var(--color-border)">Pill</span>
+			<span style="font: var(--type-label-xs); padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-full); background: var(--color-success-bg); border: 1px solid var(--color-success-border); color: var(--color-success)">Live</span>
+			<a href="#" style="font: var(--type-label-sm); color: var(--color-accent)">A link</a>
+			<span style="font: var(--type-button); padding: var(--space-1-5) var(--space-3); border-radius: var(--radius-md); background: var(--color-primary); color: var(--color-on-primary)">Primary</span>
+		</div>
+	</div>`;
+	document.getElementById("surfaces").innerHTML = [
+		["", "Page", "ink on white; the meaning hues as on every page"],
+		["surface-nav", "Sidebar (.surface-nav)", "warm sand in light; its accent is ink, as main's"],
+		["surface-graphite", "Graphite (.surface-graphite)", "dark in both themes; hues a step nearer white"],
+		["surface-raised", "Raised (.surface-raised)", "in dark a step lighter than the page, fills too"],
+	].map(([c, n, note]) => sample(c, n, note)).join("");
+</script>
+</body>
+</html>

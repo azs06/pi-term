@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Components · PiTerm styleguide</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
+<link rel="stylesheet" href="../public/app/style.css" />
+<link rel="stylesheet" href="styleguide.css" />
+</head>
+<body class="sg">
+<div class="sg-layout">
+	<main class="sg-main">
+		<h1>Components</h1>
+		<p class="sg-lede">The app's components, in the markup its React components render (the file is named under each heading) and drawn by its own stylesheet. Open "Markup" under an example to copy it. Several only take their look inside a page (<code>.page-view</code>), Settings (<code>.settings</code>) or the agent form (<code>.agent-form</code>); the examples include that context.</p>
+
+		<section class="sg-section">
+			<h2>Buttons</h2>
+			<p><code>button</code> is ghost by default. One <code>.primary</code> per place, for the action the place is for; <code>.danger</code> for what deletes; <code>.text-button</code> for a quiet action in a row; <code>.action-pill</code> for a choice beside a field; <code>.icon-button</code> for an icon with a <code>title</code> and <code>aria-label</code>. Words are a verb: what happens (see <a href="writing.md">Writing</a>).</p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view">
+						<div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
+							<button type="button" class="primary">Create agent</button>
+							<button type="button" class="ghost">Cancel</button>
+							<button type="button" class="danger">Delete</button>
+							<button type="button" class="primary" disabled>Saving…</button>
+							<button type="button" class="text-button">Show all</button>
+							<button type="button" class="action-pill">Grant ~/pi-term-sessions</button>
+							<button type="button" class="icon-button" title="More" aria-label="More"><svg class="icon icon-dots" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+						</div>
+					</div>
+				</div>
+			</div>
+			<p class="sg-do">A button sized by its padding sets <code>line-height: 1</code>; one sized by a height uses <code>min-height: var(--control-h-md)</code> (36px, 44px on touch).</p>
+			<p class="sg-dont">Don't colour a button to mean a state. Blue is Send and checked switches; red is destructive.</p>
+		</section>
+
+		<section class="sg-section">
+			<h2>Fields</h2>
+			<p>A label over its field, a hint under it. Fields draw a 3:1 edge (<code>--color-border-strong</code>), focus in ink. On a touch screen every field is 16px so iOS doesn't zoom. <span style="font: var(--type-caption)">agents/AgentFields.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage sg-column">
+					<form class="agent-form" onsubmit="return false" style="display: grid; gap: var(--space-4); max-width: 480px">
+						<label class="agent-field">
+							<span class="agent-field-label">Name</span>
+							<input type="text" placeholder="Agent name (e.g. Reddit scout)" />
+							<small>What the sidebar and its messages call it.</small>
+						</label>
+						<label class="agent-field">
+							<span class="agent-field-label">Brief</span>
+							<textarea rows="3" placeholder="What it needs to know for its work."></textarea>
+						</label>
+						<label class="agent-field">
+							<span class="agent-field-label">Model</span>
+							<select><option>DeepSeek V4.1 Flash</option><option>Claude Sonnet 5.5</option></select>
+						</label>
+					</form>
+				</div>
+			</div>
+			<h3>Checkboxes, radios and switches</h3>
+			<p>A checkbox or radio inside a page; a <code>.switch</code> (with <code>role="switch"</code>) for a setting that takes effect at once. <span style="font: var(--type-caption)">sidebar/Experimental.tsx, settings/SettingsPage.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view settings">
+						<div class="settings-card">
+							<label class="setting">
+								<span class="setting-text"><span>Multiple chats per agent</span><small>Experimental · On this device only.</small></span>
+								<input type="checkbox" class="switch" role="switch" />
+							</label>
+							<label class="setting">
+								<span class="setting-text"><span>Alerts on this device</span><small>Approvals, reminders, finished tasks</small></span>
+								<input type="checkbox" class="switch" role="switch" checked />
+							</label>
+						</div>
+						<div style="display: flex; gap: var(--space-5); margin-top: var(--space-4)">
+							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="checkbox" checked /> Main writes a short brief</label>
+							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r" checked /> Every day</label>
+							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r" /> Weekdays</label>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Segmented control</h2>
+			<p>Two to four choices of one kind, one picked (<code>aria-current="page"</code> for sections, a radio group for a setting). <span style="font: var(--type-caption)">settings/SettingsPage.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view settings">
+						<nav class="segmented settings-sections" aria-label="Settings sections">
+							<button type="button" aria-current="page">General</button>
+							<button type="button">Connectors</button>
+							<button type="button">Approvals</button>
+						</nav>
+						<div class="settings-card" style="margin-top: var(--space-4)">
+							<div class="setting theme-setting">
+								<span class="setting-text"><span>Theme</span><small>Match your system, or pick light or dark</small></span>
+								<fieldset class="theme-picker">
+									<legend class="visually-hidden">Theme</legend>
+									<label class="theme-option"><input type="radio" name="theme" checked /><span>System</span></label>
+									<label class="theme-option"><input type="radio" name="theme" /><span>Light</span></label>
+									<label class="theme-option"><input type="radio" name="theme" /><span>Dark</span></label>
+								</fieldset>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Cards and rows</h2>
+			<p>A section's heading over a card of rows: each row's name (label), a muted second line (small), and its value or control on the right. A row that opens something is a button with a chevron. <span style="font: var(--type-caption)">settings/SettingsPage.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view settings">
+						<h2 class="settings-head">Agent</h2>
+						<div class="settings-card">
+							<button type="button" class="setting setting-link"><span class="setting-text">Connectors</span><span class="setting-value">3</span></button>
+							<button type="button" class="setting setting-link"><span class="setting-text">Approvals</span><span class="setting-value">2 rules</span></button>
+							<div class="setting">
+								<span class="setting-text"><span>Access token</span><small>Saved here; Forget signs this browser out</small></span>
+								<button type="button" class="danger">Forget</button>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Status, pills and badges</h2>
+			<p>One status dot everywhere, always beside its words: amber ring for your turn, green for working, red for failed, a grey bar for paused, an outline for stopped; no dot for ready. A pill names a state in words; a badge counts. <span style="font: var(--type-caption)">common/Icon.tsx StatusDot, common/dots.ts</span></p>
+			<div class="sg-example">
+				<div class="sg-stage">
+					<div class="page-view">
+						<div style="display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: center">
+							<span style="display: inline-flex; gap: var(--space-2); align-items: center"><span class="status-dot" data-tone="turn" aria-hidden="true"></span>Your turn</span>
+							<span style="display: inline-flex; gap: var(--space-2); align-items: center"><span class="status-dot" data-tone="working" aria-hidden="true"></span>Working</span>
+							<span style="display: inline-flex; gap: var(--space-2); align-items: center"><span class="status-dot" data-tone="failed" aria-hidden="true"></span>Failed</span>
+							<span style="display: inline-flex; gap: var(--space-2); align-items: center"><span class="status-dot" data-tone="idle" aria-hidden="true"></span>Paused</span>
+							<span style="display: inline-flex; gap: var(--space-2); align-items: center"><span class="status-dot" data-tone="stopped" aria-hidden="true"></span>Stopped</span>
+							<span class="files-machine-badge is-live"><span class="files-machine-dot" aria-hidden="true"></span><span>Studio Mac</span></span>
+							<span class="files-machine-badge is-off"><span class="files-machine-dot" aria-hidden="true"></span><span>Offline</span></span>
+							<span class="chip" data-state="online"><span class="dot" aria-hidden="true"></span>Online</span>
+						</div>
+					</div>
+				</div>
+			</div>
+			<p class="sg-dont">Never a dot alone: its words say what it means, for anyone who can't tell the colours apart (and in forced colours, where the system draws it as a ring).</p>
+		</section>
+
+		<section class="sg-section">
+			<h2>Menus</h2>
+			<p>A menu floats on <code>.surface-raised</code>: rows with an icon and a verb, a separator between groups, the destructive row last and red. <span style="font: var(--type-caption)">common/Menu.tsx MenuRow</span></p>
+			<div class="sg-example">
+				<div class="sg-stage sg-canvas">
+					<div class="message-menu surface-raised" role="menu" aria-label="Chat">
+						<button type="button" class="menu-row" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span>Rename</span></button>
+						<button type="button" class="menu-row" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12M8 11l4 4 4-4"/></svg><span>Pin</span></button>
+						<hr class="menu-separator" role="separator" />
+						<button type="button" class="menu-row danger" role="menuitem"><svg class="icon" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg><span>Delete</span></button>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Dialogs</h2>
+			<p>A dialog is <code>.surface-raised</code> with an overlay edge and level-4 shadow: a title (title-1), what it does, the field if any, and the action on the right. A confirmation names what is lost. <span style="font: var(--type-caption)">settings/TokenDialog.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage sg-canvas">
+					<dialog class="token surface-raised" open>
+						<form method="dialog" onsubmit="return false">
+							<p class="token-title">Connect this browser to PiTerm</p>
+							<p>Paste the access token from <code>~/.config/pi-term/token</code> on your Mac. It's saved only in this browser.</p>
+							<label class="visually-hidden" for="sg-token">Access token</label>
+							<input id="sg-token" type="password" autocomplete="off" />
+							<p class="token-error">That token was refused. Check it and try again.</p>
+							<button type="submit" class="primary">Connect</button>
+						</form>
+					</dialog>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Approval card</h2>
+			<p>What an agent asks to do, on the page: who asks and that it waits (amber), the request in words (title-3), exactly what runs (mono), then Approve (ink) and Deny. <span style="font: var(--type-caption)">transcript/ApprovalCards.tsx</span></p>
+			<div class="sg-example">
+				<div class="sg-stage sg-column">
+					<section class="approvals" aria-label="Waiting for your approval">
+						<div class="approval-slot">
+							<article class="approval approval-open">
+								<header class="turn-head">
+									<span class="turn-bot-avatar" aria-hidden="true">π</span>
+									<span class="turn-name">Main</span>
+									<span class="status-dot" data-tone="turn" aria-hidden="true"></span>
+									<span class="turn-words">waiting for approval</span>
+									<span class="turn-place">1 of 2</span>
+								</header>
+								<div class="approval-attachment">
+									<div class="approval-row"><p class="approval-what">Push branch fix/checkout-tax to kilnandclay-demo/shop</p></div>
+									<div class="approval-command-structured approval-room">
+										<pre class="approval-command approval-command-shell"><span class="approval-cmd-prompt" aria-hidden="true">$ </span>git push -u origin fix/checkout-tax</pre>
+										<div class="approval-diff">
+											<div class="approval-diff-stat">2 files changed <span class="approval-diff-ins">+18</span><span class="approval-diff-del">−2</span></div>
+											<div class="approval-diff-files"><span class="approval-file-pill">src/checkout/tax.ts</span><span class="approval-file-pill">src/checkout/tax.test.ts</span></div>
+										</div>
+									</div>
+									<div class="approval-foot"><div class="approval-actions"><button type="button" class="primary">Approve</button><button type="button" class="ghost approval-deny">Deny</button></div></div>
+								</div>
+							</article>
+						</div>
+					</section>
+				</div>
+			</div>
+		</section>
+	</main>
+</div>
+<script src="styleguide.js"></script>
+</body>
+</html>

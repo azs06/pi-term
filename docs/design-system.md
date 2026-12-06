@@ -10,8 +10,7 @@ section headings at six different sizes.
 | [public/app/tokens.css](../public/app/tokens.css) | Generated from the script. `style.css` imports it first. |
 | [test/node/design-tokens.test.ts](../test/node/design-tokens.test.ts) | Fails CI if tokens.css is stale, any contrast check fails, the number of checks changes, or style.css bypasses the tokens. |
 | [scripts/design-audit.ts](../scripts/design-audit.ts) | Counts what the stylesheet uses; `--check` is the guard. |
-| [docs/design-system.html](design-system.html) | A specimen: the scales, colour roles and type, in light and dark. |
-| [docs/design-preview.html](design-preview.html) | A mockup of Today and a chat, on a computer and a phone, drawn only with the tokens. |
+| [styleguide/](../styleguide/README.md) | The styleguide: foundations, surfaces, components and page patterns drawn by the app's own stylesheet, a writing guide, the specimen and the mockup. |
 
 Edit the script, then run `node scripts/design-tokens.ts`. It prints the scales, refuses to write tokens.css if a
 contrast check fails, and lists the failures. `--verbose` prints every check; `--check` only verifies.

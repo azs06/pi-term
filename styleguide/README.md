@@ -1,0 +1,35 @@
+# PiTerm styleguide
+
+How PiTerm looks and reads, with live examples. Every page loads the app's real stylesheet
+(`../public/app/style.css`, which imports the generated `tokens.css`). So an example here renders exactly as the app
+does, and changes with it.
+
+| Page | What it shows |
+|---|---|
+| [index.html](index.html) | Overview, principles, and how to change the system |
+| [foundations.html](foundations.html) | Colour scales and roles, type, space, corners, elevation, motion, layers (read live from tokens.css) |
+| [surfaces.html](surfaces.html) | The page, the sidebar, graphite and raised surfaces, and how each re-themes what sits on it |
+| [components.html](components.html) | Buttons, fields, switches, segmented controls, cards and rows, status dots and pills, menus, dialogs, the approval card. Each is in the markup its React component renders, with that markup under it |
+| [patterns.html](patterns.html) | A page's anatomy and the hierarchy rules, with Today assembled from the app's markup |
+| [writing.md](writing.md) | How the interface talks: buttons, headings, states, errors, numbers |
+| [specimen.html](specimen.html) | Every scale step and colour role, light and dark side by side |
+| [mockup.html](mockup.html) | Today and a chat on a computer and a phone, drawn only with tokens |
+
+The rules themselves (why each token exists, the per-page table, the migration) are in
+[docs/design-system.md](../docs/design-system.md).
+
+## Opening it
+
+Open any `.html` file from a checkout of the repository in a browser. It needs no build or server, but it does need
+the repository's `public/app/` beside it. Use the sidebar to switch between light and dark (as the app's Settings
+does) and to show touch sizes (44px controls, 16px fields).
+
+## Keeping it true
+
+- **Examples use the app's classes, never their own.** `test/node/styleguide.test.ts` fails if an example uses a
+  class that `public/app/style.css` or `tokens.css` doesn't define. It also fails if `styleguide.css` (the guide's own
+  shell) uses a raw colour, size, corner, layer or spacing value.
+- **When a component changes,** update its example here in the same change, copying the markup its `.tsx` renders.
+  Each example names its component.
+- **When a token changes,** edit `scripts/design-tokens.ts` and run `node scripts/design-tokens.ts`. Foundations,
+  Surfaces and the specimen read the tokens live, so they need no edit.
