@@ -41,7 +41,7 @@ const FACES = ['500 16px "Geist"', '400 16px "Martian Mono"'];
 const FONT_CACHE = process.env.VISUAL_FONT_CACHE ?? join(tmpdir(), "pi-term-visual-fonts");
 
 /** The fonts, from the local copy: fetched once from Google Fonts, then the same bytes every time. */
-async function withLocalFonts(page: Page): Promise<void> {
+export async function withLocalFonts(page: Page): Promise<void> {
 	mkdirSync(FONT_CACHE, { recursive: true });
 	await page.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, async (route) => {
 		const file = join(FONT_CACHE, createHash("sha256").update(route.request().url()).digest("hex"));

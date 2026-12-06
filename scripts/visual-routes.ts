@@ -1,0 +1,95 @@
+/**
+ * The app's routes, as they render, with one checkout's stylesheet: the proof a CSS refactor (one rule per selector,
+ * files by area) changes nothing on screen. It drives a running local app (`npm run dev`, its test data) and serves
+ * the CSS from `root`, bundled with esbuild as the build does, in place of the app's own; the page, its scripts and its
+ * data are the same for both runs, so a difference is the stylesheet's. The clock is fixed, so "5m ago" draws the same,
+ * and the fonts come from the styleguide's local copy (scripts/visual.ts), so two runs draw with the same bytes.
+ *
+ *   node scripts/visual-routes.ts <out> [root]    each route of ROUTES, light and dark, at 1280×800 and at 390×844 on
+ *                                                 touch; VISUAL_URL is the app (default http://localhost:8787),
+ *                                                 VISUAL_TOKEN its access token (default dev)
+ *   node scripts/visual.ts diff <a> <b> <out>     compares two runs (the same diff as the styleguide's)
+ *
+ * Local only: CI has no seeded app to draw (docs/design-system.md §7).
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
+import { chromium } from "playwright";
+import { withLocalFonts } from "./visual.ts";
+
+const SELF_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+/** The routes the migration's screenshots covered (docs/design-system.md §7), and a project page. */
+export const ROUTES: Record<string, string> = {
+	chat: "",
+	today: "#today",
+	settings: "#settings",
+	memory: "#memory",
+	usage: "#usage",
+	files: "#files",
+	artifacts: "#artifacts",
+	agent: "#a/new",
+	project: process.env.VISUAL_PROJECT ?? "#p/JsQFHFA-BLdZ0b9_",
+};
+const SIZES = { desk: { width: 1280, height: 800, touch: false }, phone: { width: 390, height: 844, touch: true } };
+const CLOCK = new Date("2026-12-06T12:00:00Z");
+
+/** root's stylesheet, bundled (its @imports inlined) as scripts/build.ts does, not minified. */
+async function bundledCss(root: string): Promise<string> {
+	const r = await esbuild.build({ entryPoints: [join(root, "public/app/style.css")], bundle: true, write: false, logLevel: "silent" });
+	return r.outputFiles[0]!.text;
+}
+
+export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
+	mkdirSync(out, { recursive: true });
+	const url = process.env.VISUAL_URL ?? "http://localhost:8787";
+	const token = process.env.VISUAL_TOKEN ?? "dev";
+	const css = await bundledCss(root);
+	const browser = await chromium.launch();
+	const written: string[] = [];
+	try {
+		for (const [name, hash] of Object.entries(ROUTES))
+			for (const theme of ["light", "dark"])
+				for (const [size, { width, height, touch }] of Object.entries(SIZES)) {
+					const p = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
+					await p.clock.setFixedTime(CLOCK);
+					await withLocalFonts(p);
+					await p.route(/\/app\/style(?:-[A-Z0-9]+)?\.css(?:\?.*)?$/, (route) => route.fulfill({ body: css, contentType: "text/css" }));
+					await p.addInitScript(([t, th]) => {
+						localStorage.setItem("pi-term.token", t!);
+						localStorage.setItem("pi-term.theme", th!);
+					}, [token, theme]);
+					await p.goto(`${url}/${hash}`, { waitUntil: "load" });
+					await p.waitForLoadState("networkidle").catch(() => {});
+					await p.evaluate(() => document.fonts.ready);
+					// Wait for the page to stop growing (a chat's rows arrive over the socket), then put every scroller
+					// at its rest: a chat at its newest row, a page at its top.
+					await p.evaluate(async () => {
+						let last = -1;
+						for (let i = 0; i < 40; i++) {
+							const h = document.documentElement.scrollHeight + (document.querySelector("#scroller")?.scrollHeight ?? 0);
+							if (h === last) break;
+							last = h;
+							await new Promise((r) => setTimeout(r, 250));
+						}
+						const chat = document.querySelector<HTMLElement>("#scroller");
+						if (chat) chat.scrollTop = chat.scrollHeight;
+					});
+					await p.waitForTimeout(400);
+					const file = `${name}--${theme}-${size}.png`;
+					writeFileSync(join(out, file), await p.screenshot({ animations: "disabled", caret: "hide", scale: "css" }));
+					written.push(file);
+					await p.close();
+				}
+	} finally {
+		await browser.close();
+	}
+	return written;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	const [out, root] = process.argv.slice(2);
+	const files = await routes(resolve(out ?? "/tmp/visual/routes"), root ? resolve(root) : SELF_ROOT);
+	console.log(`${files.length} route shots`);
+}
