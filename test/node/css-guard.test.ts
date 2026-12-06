@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { checkCss, definedProperties, injectedCss } from "../../scripts/css-guard.ts";
+import { checkCss, debts, definedProperties, injectedCss } from "../../scripts/css-guard.ts";
 
 // What the design system's guard (scripts/css-guard.ts) catches, with the reason it gives: every way the reviews found
 // to slip past it, and what it is meant to allow.
@@ -45,7 +45,7 @@ it.each([
 	[".a { width: 13px; }", "raw size"],
 	[".a { max-width: min(460px, 100%); }", "raw size"],
 	[".a { width: calc(100% - 56px); }", "raw size"],
-	[".a { width: min(var(--modal-width, 560px), 100vw); }", "raw size"],
+	[".a { width: min(var(--x, 560px), 100vw); }", "raw size"],
 	[".a { flex: 1 1 220px; }", "raw size"],
 	[".a { min-height: 2.75rem; }", "raw size"],
 	[".a { letter-spacing: 0.02em; }", "raw letter-spacing"],
@@ -87,11 +87,32 @@ it.each([
 	[".a { box-shadow: 0 7px 19px var(--color-scrim); }", "raw shadow"],
 	[".a { box-shadow: var(--shadow-1), 0 2px 0 var(--color-border); }", "raw shadow"],
 	[".a { box-shadow: 0 0 0 5px var(--color-bg); }", "raw shadow"],
+	// The reviews' holes in those: units, keywords and tokens in a width, calc() in a shadow, the font shorthand.
+	[".a { border: 2rem solid var(--color-border); }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { border: 3pt solid var(--color-border); }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { border: 0.25em solid var(--color-border); }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { border-width: thick; }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { border: var(--space-2) solid var(--color-border); }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { column-rule: 4px solid var(--color-border); }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { box-shadow: 0 0 0 5rem var(--color-border); }", "raw shadow"],
+	[".a { box-shadow: 0 0 0 7pt var(--color-border); }", "raw shadow"],
+	[".a { box-shadow: 0 1px calc(20px) 0 var(--color-scrim); }", "raw shadow"],
+	[".a { box-shadow: 0 1px 0 var(--space-4) var(--color-scrim); }", "raw shadow"],
+	[".a { -webkit-box-shadow: 0 7px 19px var(--color-scrim); }", "raw shadow"],
+	[".a { font: 400 1em/1 Arial, sans-serif; }", "raw font family"],
+	[".a { font: 500 var(--font-size-14)/1.4 Georgia, serif; }", "raw font family"],
+	[".a { font: 400 0.92em/1 var(--font-mono), monospace; }", "raw font family"],
+	[".a { font-family: var(--font-size-12); }", "raw font family"],
+	// A name is checked wherever a colour can go, not only in the usual properties.
+	[".a { border-image: linear-gradient(red, blue) 1; }", "named colour"],
+	[".a { -webkit-text-stroke: 1px red; }", "named colour"],
+	[".a { backdrop-filter: drop-shadow(0 0 0 red); }", "named colour"],
+	[".a { list-style-image: linear-gradient(red, blue); }", "named colour"],
 ])("catches %s as a %s", (css, reason) => {
 	expect(why(css)).toContain(reason);
 });
 
-it("catches a variable declared nowhere, and not one with a fallback or one a script writes", () => {
+it("catches a variable declared nowhere, with or without a fallback, and not one a script writes", () => {
 	const defined = definedProperties([":root { --radius-md: 8px; } /* --ghost: 1px; */"], ['el.style.setProperty("--drawer-progress", "1"); const g = el.getPropertyValue("--gutter");']);
 	expect(why(".a { border-radius: var(--radius); }", defined)).toEqual(["--radius is defined nowhere"]);
 	expect(why(".a { border-radius: var( --radius ); }", defined)).toEqual(["--radius is defined nowhere"]);
@@ -189,6 +210,50 @@ it("allows the shapes it should: layout tokens, the three families, hairline and
 	transition-property: color;
 }`),
 	).toEqual([]);
+});
+
+it("allows a token's ring, the CSS-wide keywords, a family's own @font-face, and a var() in a string", () => {
+	expect(
+		why(`.a {
+	box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus);
+	box-shadow: var( --shadow-1 );
+	box-shadow: unset;
+	box-shadow: revert;
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	border: 1.5px solid var(--dot-idle, var(--color-text-muted));
+	font: semi-condensed 400 0.92em/1 var(--font-mono);
+	font: 400 var(--glyph-size-22)/1 var(--font-emoji);
+	font: var(--type-label);
+	font: inherit;
+	font-family: initial;
+}
+@font-face { font-family: "Geist"; }`),
+	).toEqual([]);
+	expect(why('.a { content: "var(--foo)"; }', new Set())).toEqual([]);
+});
+
+it("fails a token redefined outside tokens.css, given what tokens.css declares", () => {
+	const tokens = new Set(["--duration-fast", "--space-2", "--color-text"]);
+	const out = (css: string) => checkCss(css, { tokens }).map((p) => p.why);
+	expect(out(":root { --duration-fast: var(--duration-slow); }"), "it would undo reduced motion").toEqual(["redefines a token outside tokens.css"]);
+	expect(out(".a { --space-2: var(--space-3); }")).toEqual(["redefines a token outside tokens.css"]);
+	expect(out(".a { --color-text: var(--color-danger); }")).toEqual(["redefines a colour role outside tokens.css"]);
+	expect(out(".a { --mine: var(--space-2); }")).toEqual([]);
+});
+
+it("counts the debts: color-mix(), dims and every definition after a selector's first, in its context", () => {
+	expect(debts(".a { color: color-mix(in srgb, red 5%, blue); background: COLOR-MIX(in srgb, red, blue); }").colorMix).toBe(2);
+	const dims = ".a { opacity: 0.5; } .b { opacity: 50%; } .c { opacity: calc(1 - .5); } .d { opacity: .3 !IMPORTANT; } .e { opacity: 0.0; } .f { opacity: 1; } .g { opacity: 100%; } .h { opacity: var(--progress); } @keyframes k { 50% { opacity: 0.4; } }";
+	expect(debts(dims).opacity, "0.5, 50%, calc(), .3; not 0.0, 1, 100%, a script's var() or a keyframe").toBe(4);
+	const repeated = `.a {} .a {} .a {} .b {}
+@media (min-width: 1px) { .a {} .b {} .b {} }
+@media (min-width: 1px) { .b {} }
+@supports (display: grid) { .a {} }
+@keyframes k { 0% {} 0% {} }
+.c { & .d {} & .d {} }`;
+	// .a 3x top level (2 more), .b 3x in the one @media context (2 more), .d 2x nested in .c (1 more); .a in @media
+	// and in @supports are other contexts; keyframe steps aren't selectors.
+	expect(debts(repeated).repeatedSelectors).toBe(5);
 });
 
 it("knows the scales the generator makes", async () => {

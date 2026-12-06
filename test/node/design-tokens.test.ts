@@ -41,13 +41,19 @@ it("every colour role is read somewhere, or reserved on purpose", async () => {
 	expect(unread).toEqual([]);
 });
 
-// The debts the guard doesn't fail yet (scripts/css-guard.ts debts()), pinned so they can only fall. Adding one fails
-// here; removing one fails too, until its pin is lowered to the new count, so the pin never goes stale and the debt
-// can't creep back.
+// The debts the guard doesn't fail yet (scripts/css-guard.ts debts()), over style.css and the CSS the app injects,
+// pinned so they can only fall. Adding one fails here; removing one fails too, until its pin is lowered to the new
+// count, so the pin never goes stale and the debt can't creep back. (An equal trade, one removed and one added, passes:
+// review catches that, not this.)
 it("style.css's known debts only fall", async () => {
-	const { debts } = await import("../../scripts/css-guard.ts");
-	const now = debts(await readFile("public/app/style.css", "utf8"));
-	const pins = { colorMix: 102, opacity: 34, repeatedSelectors: 106 };
+	const { debts, injectedCss } = await import("../../scripts/css-guard.ts");
+	const { readdirSync } = await import("node:fs");
+	const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(tsx?|js)$/.test(e.name) ? [`${d}/${e.name}`] : []));
+	const injected = (await Promise.all(walk("public").map((f) => readFile(f, "utf8")))).flatMap((src) => injectedCss(src).map((b) => b.text));
+	// Each stylesheet on its own: an injected block lives in its own shadow root, so its selectors are its own.
+	const now = { colorMix: 0, opacity: 0, repeatedSelectors: 0 };
+	for (const css of [await readFile("public/app/style.css", "utf8"), ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
+	const pins = { colorMix: 102, opacity: 34, repeatedSelectors: 116 };
 	const how = {
 		colorMix: "a color-mix() tint, use a role (--color-tint-hover, --color-tint-active, a fill or a border role)",
 		opacity: "an opacity between 0 and 1 on a control or words, use --color-text-muted, -faint or the disabled roles",
@@ -60,17 +66,34 @@ it("style.css's known debts only fall", async () => {
 });
 
 // Reduced motion (tokens.css): the transition durations become all but zero, and every animation is off. That holds
-// only while every transition reads one of those durations: a loop's (blink, spin, pulse) or a face's would keep moving.
+// only while every transition, its duration and its delay, reads one of those durations: a loop's (blink, spin,
+// pulse), a face's or a delay token would keep moving or waiting. Custom properties are followed wherever they are
+// declared (style.css or tokens.css, every declaration of each), and no style.css rule may redefine a duration (the
+// guard fails a token redefined outside tokens.css).
 it("reduced motion reaches every transition", async () => {
 	const { REDUCED_DURATIONS } = await import("../../scripts/design-tokens.ts");
+	const { declarations } = await import("../../scripts/css-guard.ts");
 	const tokens = await readFile("public/app/tokens.css", "utf8");
 	const block = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(tokens)?.[1] ?? "";
 	for (const d of REDUCED_DURATIONS) expect(block, `--duration-${d}`).toContain(`--duration-${d}: 0.01ms;`);
 	expect(block).toMatch(/\*,\s*\*::before,\s*\*::after \{\s*animation: none !important;/);
-	const css = (await readFile("public/app/style.css", "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+	const css = await readFile("public/app/style.css", "utf8");
+	const decls = [...declarations(tokens), ...declarations(css)];
+	const custom = new Map<string, string[]>();
+	for (const d of decls) if (d.prop.startsWith("--")) custom.set(d.prop, [...(custom.get(d.prop) ?? []), d.value]);
 	const reduced = new Set(REDUCED_DURATIONS.map((d) => `--duration-${d}`));
-	const custom = new Map([...css.matchAll(/(--[\w-]+):\s*([^;{}]+);/g)].map((m) => [m[1]!, m[2]!]));
-	const reads = (v: string): string[] => [...v.matchAll(/var\((--[\w-]+)/g)].flatMap((m) => (m[1]!.startsWith("--duration-") || m[1]!.startsWith("--face-") || m[1]!.startsWith("--delay-") ? [m[1]!] : reads(custom.get(m[1]!) ?? "")));
-	const stray = [...css.matchAll(/(?<![\w-])transition(?:-duration)?:\s*([^;{}]+);/g)].flatMap((m) => reads(m[1]!).filter((t) => !reduced.has(t)).map((t) => `${t} in transition: ${m[1]!.trim()}`));
+	const timing = /^--(?:duration|face|delay)-/;
+	const reads = (v: string, seen = new Set<string>()): string[] =>
+		[...v.matchAll(/var\(\s*(--[\w-]+)/g)].flatMap((m) => {
+			const name = m[1]!;
+			if (timing.test(name)) return [name];
+			if (seen.has(name)) return [];
+			seen.add(name);
+			return (custom.get(name) ?? []).flatMap((x) => reads(x, seen));
+		});
+	const stray = declarations(css)
+		.filter((d) => /^transition(?:-duration|-delay)?$/.test(d.prop))
+		.flatMap((d) => reads(d.value).filter((t) => !reduced.has(t)).map((t) => `${t} in ${d.prop}: ${d.value}`));
 	expect(stray).toEqual([]);
+	expect(declarations(css).filter((d) => d.prop.startsWith("--duration-")).map((d) => d.prop), "style.css redefines no duration").toEqual([]);
 });

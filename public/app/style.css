@@ -6076,7 +6076,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .meter ul {
 	position: absolute;
-	z-index: var(--z-popover);
+	z-index: calc(var(--z-popover) - 2);
 	left: 0;
 	bottom: calc(100% + 8px);
 	box-sizing: border-box;
@@ -6334,7 +6334,7 @@ textarea {
 	left: 0;
 	right: 0;
 	bottom: calc(100% + 6px);
-	z-index: var(--z-popover);
+	z-index: calc(var(--z-popover) - 2);
 	max-height: min(var(--size-360), 45vh);
 	overflow-y: auto;
 	overscroll-behavior: contain;
@@ -16829,7 +16829,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 	/* Still there, so the wait still shows: a steady bar, dimmed, instead of one moving. */
 	.chat-syncing::after {
-		animation: none;
 		width: 100%;
 		opacity: 0.5;
 	}

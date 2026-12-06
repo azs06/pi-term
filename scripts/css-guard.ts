@@ -71,16 +71,31 @@ export const LAYOUT_TOKENS = new Set(
 		.split(" ")
 		.map((n) => `--${n}`),
 );
-/** Properties that take a colour; elsewhere a colour's name is a name (animation: pulse-red, grid-area: red). */
-const COLOUR_PROP = (p: string) =>
-	p.startsWith("--") ||
-	/^(?:color|fill|stroke|filter|caret-color|accent-color|scrollbar-color|stop-color|flood-color|lighting-color|text-shadow|box-shadow|text-decoration(?:-color)?|text-emphasis(?:-color)?|column-rule(?:-color)?|outline(?:-color)?|background(?:-color|-image)?|-webkit-text-fill-color|-webkit-tap-highlight-color)$/.test(p) ||
-	(/^border/.test(p) && !/radius|width|style|spacing|collapse|image/.test(p));
+/** Properties whose value is a name, where a colour's name is a name (animation: pulse-red, grid-area: red). */
+const NAME_PROP =
+	/^(?:animation(?:-name)?|grid-area|grid-template-areas|grid-(?:row|column)(?:-start|-end)?|transition-property|will-change|view-transition-name|container(?:-name)?|counter-(?:reset|increment|set)|font-family|anchor-name|position-anchor|timeline-scope|(?:scroll|view)-timeline(?:-name)?)$/;
 /** Border and outline widths: the hairline, the mark's edge, the focus ring's and selection's, and a thick rule. */
 const BORDER_WIDTHS = new Set([1, 1.5, 2, 3]);
-const BORDER_WIDTH_PROP = /^(?:border|outline)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-width)?$/;
+const BORDER_WIDTH_PROP = /^(?:border|outline|column-rule)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-width)?$/;
 /** A ring's spread (0 0 0 Npx): the same widths, and 2.5px (a live dot's halo). */
 const RING_WIDTHS = new Set([1, 1.5, 2, 2.5, 3]);
+/** Tokens that hold a length: in a border's width or a shadow's, only --focus-ring-width is one. */
+const LENGTH_TOKEN = /^--(?:space|size|radius|icon-size|control-h|glyph-size|font-size|touch-target)\b/;
+/** The three families. */
+const FAMILY = /^var\(--font-(?:sans|mono|emoji)\)$/;
+const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/;
+/** A value's parts at the top level, split at spaces, brackets respected (a comma stays on its word). */
+function splitTop(value: string): string[] {
+	const out: string[] = [""];
+	let depth = 0;
+	for (const c of value) {
+		if (c === "(") depth++;
+		else if (c === ")") depth--;
+		if (depth === 0 && /\s/.test(c)) out.push("");
+		else out[out.length - 1] += c;
+	}
+	return out.filter(Boolean);
+}
 
 /** A declaration; `selector` is its rule's, `context` every enclosing prelude (@media and rules), outermost first. */
 type Decl = { prop: string; value: string; selector: string; context: string; at: number };
@@ -113,7 +128,7 @@ function endOfString(css: string, i: number): number {
 }
 
 /** Every declaration, with the selector of the rule it is in. */
-function declarations(css: string): Decl[] {
+export function declarations(css: string): Decl[] {
 	const text = stripComments(css);
 	const out: Decl[] = [];
 	const selectors: string[] = [];
@@ -250,7 +265,7 @@ function colourText(value: string): { plain: string; data: string } {
 /** The words a value names, its custom-property names removed (var(--avatar-orange) names no colour). */
 const words = (v: string) => v.replace(/--[\w-]+/g, " ").split(/[^a-z]+/i).filter(Boolean).map((w) => w.toLowerCase());
 
-export function checkCss(css: string, opts: { defined?: Set<string>; allow?: Allow[] } = {}): Problem[] {
+export function checkCss(css: string, opts: { defined?: Set<string>; allow?: Allow[]; tokens?: Set<string> } = {}): Problem[] {
 	const problems: Problem[] = [];
 	const text = stripComments(css);
 	const lineOf = (at: number) => text.slice(0, at).split("\n").length;
@@ -266,7 +281,7 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 			const { plain, data } = colourText(value);
 			const inForced = /(?<!\bnot\s*)\(\s*forced-colors\s*:\s*active\s*\)/i.test(context);
 			if (HEX.test(plain) || COLOR_FN.test(plain)) say("colour outside tokens");
-			else if (!inForced && COLOUR_PROP(prop) && words(plain).some((w) => NAMED.has(w))) say("named colour");
+			else if (!inForced && !NAME_PROP.test(prop) && words(plain).some((w) => NAMED.has(w))) say("named colour");
 			if (data && (HEX.test(data) || COLOR_FN.test(data) || words(data.replace(/<\/?[a-z]+|[a-z-]+=/gi, " ")).some((w) => NAMED.has(w))))
 				say("colour in a data URI");
 		}
@@ -274,6 +289,13 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		const lens = lengths(value).filter((l) => l.n !== 0);
 		// Type.
 		if ((prop === "font-size" || prop === "font" || (prop.startsWith("--") && prop.includes("font-size"))) && lens.length) say("raw font size");
+		if (prop === "font" && !/^var\(--type-[\w-]+\)$/.test(value) && !CSS_WIDE.test(value)) {
+			// The family: what follows the size (and its line height), each a --font-* family.
+			const tokens = splitTop(value);
+			const size = tokens.findLastIndex((t) => t.includes("/") || /\d(?:px|rem|em|pt|%)|var\(--(?:font|glyph)-size/.test(t));
+			const family = tokens.slice(size + 1).join(" ").split(",").map((f) => f.trim());
+			if (size < 0 || !family.every((f) => FAMILY.test(f))) say("raw font family");
+		}
 		if (prop === "font") {
 			const weight = top.find((p) => /^\d{3}$|^(?:bold|bolder|lighter)$/i.test(p));
 			if (weight && !/^(?:400|500|600)$/.test(weight)) say("font weight outside 400/500/600");
@@ -310,18 +332,31 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 			if (RAW_TIME.test(bare)) say("raw duration");
 			if (RAW_EASE.test(bare)) say("raw easing");
 		}
-		// Tiers: a rule reads a role, never a scale step; a colour role is declared in tokens.css, not redefined here.
+		// Tiers: a rule reads a role, never a scale step; a token is declared in tokens.css, not redefined here (a
+		// --duration-* redefined after tokens.css would undo reduced motion).
 		if (SCALE_READ.test(value)) say("reads a scale step, not a role");
 		if (/^--(?:color|code-token)-/.test(prop)) say("redefines a colour role outside tokens.css");
+		else if (opts.tokens?.has(prop)) say("redefines a token outside tokens.css");
 		// A custom property's length: a token, unless the property is a layout token.
 		if (prop.startsWith("--") && !LAYOUT_TOKENS.has(prop) && !prop.includes("font-size") && !prop.endsWith("radius-override") && lens.length)
 			say("raw length in a custom property");
-		// Families: one of the three.
-		if (prop === "font-family" && !/^(?:inherit|initial|unset|var\(--font-[\w-]+\))$/.test(value)) say("raw font family");
-		// Border and outline widths.
-		if (BORDER_WIDTH_PROP.test(prop) && lens.some((l) => !BORDER_WIDTHS.has(Math.abs(l.n)))) say("border width outside 1, 1.5, 2, 3px");
+		// Families: one of the three (an @font-face names the family it declares).
+		if (prop === "font-family" && !/@font-face/.test(context) && !CSS_WIDE.test(value) && !FAMILY.test(value)) say("raw font family");
+		// Border and outline widths: a px literal of the four, 0, or --focus-ring-width; no keyword (thin, thick), no
+		// other unit, no other length token.
+		if (BORDER_WIDTH_PROP.test(prop)) {
+			const bad = splitTop(value).some((t) => {
+				if (/^(?:thin|medium|thick)$/i.test(t)) return true;
+				const len = /^-?(?:\d+\.?\d*|\.\d+)([a-z%]*)$/i.exec(t);
+				if (len) return parseFloat(t) !== 0 && !(len[1]!.toLowerCase() === "px" && BORDER_WIDTHS.has(Math.abs(parseFloat(t))));
+				const v = /^var\(\s*(--[\w-]+)/.exec(t);
+				if (v) return v[1] !== "--focus-ring-width" && LENGTH_TOKEN.test(v[1]!);
+				return /^calc\(|^(?:min|max|clamp)\(/i.test(t);
+			});
+			if (bad) say("border width outside 1, 1.5, 2, 3px");
+		}
 		// Shadows: a --shadow-* token, or the two literal shapes: a ring (0 0 0 Npx) and a 1px rule on one axis.
-		if (prop === "box-shadow" && !/^(?:none|inherit)$/.test(value)) {
+		if ((prop === "box-shadow" || prop === "-webkit-box-shadow") && value !== "none" && !CSS_WIDE.test(value)) {
 			const layers: string[] = [""];
 			let depth = 0;
 			for (const c of value) {
@@ -331,13 +366,17 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 				else layers[layers.length - 1] += c;
 			}
 			layers.forEach((l, i) => (layers[i] = l.trim()));
+			// Each layer, read in order: inset, then its lengths, then its colour. A length is a literal, or
+			// --focus-ring-width as a ring's spread; a calc() or another token in a length's place is raw.
 			const ok = (layer: string) => {
-				if (/^var\(--shadow-[\w-]+\)$/.test(layer)) return true;
-				const nums = parts(layer.replace(/^inset\s+/, "")).filter((p) => /^-?(?:\d+\.?\d*|\.\d+)[a-z]*$/i.test(p));
-				const px = (p: string) => (/^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(p) ? parseFloat(p) : NaN);
-				const n = nums.map(px);
-				if (nums.length === 4 && n[0] === 0 && n[1] === 0 && n[2] === 0) return RING_WIDTHS.has(n[3]!) || Number.isNaN(n[3]);
-				if (nums.length === 3 && n[2] === 0) return (n[0] === 0 && Math.abs(n[1]!) === 1) || (n[1] === 0 && Math.abs(n[0]!) === 1);
+				if (/^var\(\s*--shadow-[\w-]+\s*\)$/.test(layer)) return true;
+				const tokens = splitTop(layer).filter((t) => t !== "inset");
+				const isLen = (t: string) => /^-?(?:\d+\.?\d*|\.\d+)[a-z]*$/i.test(t) || /^var\(\s*--focus-ring-width\s*\)$/.test(t) || /^calc\(/i.test(t) || (/^var\(\s*(--[\w-]+)/.exec(t)?.[1] ?? "").match(LENGTH_TOKEN) !== null;
+				const lens = tokens.filter(isLen);
+				const n = lens.map((t) => (/^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(t) ? parseFloat(t) : NaN));
+				if (lens.length === 4 && n[0] === 0 && n[1] === 0 && n[2] === 0)
+					return RING_WIDTHS.has(n[3]!) || /^var\(\s*--focus-ring-width\s*\)$/.test(lens[3]!) || /^\d+(?:\.\d+)?(?:vmax|vmin|vw|vh)$/i.test(lens[3]!);
+				if (lens.length === 3 && n[2] === 0) return (n[0] === 0 && Math.abs(n[1]!) === 1) || (n[1] === 0 && Math.abs(n[0]!) === 1);
 				return false;
 			};
 			if (!layers.every(ok)) say("raw shadow");
@@ -345,7 +384,8 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		// Variables: every var() names something declared, with or without a fallback (a fallback that always wins is
 		// a retired name).
 		if (opts.defined) {
-			for (const v of value.matchAll(/var\(\s*(--[\w-]+)\s*[,)]/g)) if (!opts.defined.has(v[1]!)) say(`${v[1]} is defined nowhere`);
+			const unquoted = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+			for (const v of unquoted.matchAll(/var\(\s*(--[\w-]+)\s*[,)]/g)) if (!opts.defined.has(v[1]!)) say(`${v[1]} is defined nowhere`);
 		}
 	}
 	return problems;
@@ -355,12 +395,22 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
  * The debts the guard doesn't fail yet, counted so they can only fall (test/node/design-tokens.test.ts pins each):
  * `color-mix()` tints outside the roles, an `opacity` between 0 and 1 outside keyframes (a dimmed control or word,
  * whose contrast nothing checks), and selectors defined more than once in the same context (a later rule overriding an
- * earlier one, so a rule's place in the file decides what wins).
+ * earlier one, so a rule's place in the file decides what wins), counting every definition after the first.
  */
 export function debts(css: string): { colorMix: number; opacity: number; repeatedSelectors: number } {
 	const text = stripComments(css);
-	const colorMix = (text.match(/\bcolor-mix\(/g) ?? []).length;
-	const opacity = declarations(css).filter((d) => d.prop === "opacity" && !/@keyframes/.test(d.context) && /^0?\.\d+$/.test(d.value.replace(/\s*!important$/, ""))).length;
+	const colorMix = (text.match(/\bcolor-mix\(/gi) ?? []).length;
+	// A dim: a number strictly between 0 and 1, a percentage between 0 and 100, or arithmetic. A var() is a value a
+	// script sets (a drawer's progress), not counted.
+	const dim = (v: string) => {
+		const m = /^(\d*\.?\d+)(%?)$/.exec(v);
+		if (m) {
+			const n = parseFloat(m[1]!) / (m[2] ? 100 : 1);
+			return n > 0 && n < 1;
+		}
+		return /^calc\(/i.test(v);
+	};
+	const opacity = declarations(css).filter((d) => d.prop === "opacity" && !/@keyframes/.test(d.context) && dim(d.value.replace(/\s*!important\s*$/i, ""))).length;
 	const seen = new Map<string, number>();
 	const stack: string[] = [];
 	let start = 0;
@@ -384,7 +434,8 @@ export function debts(css: string): { colorMix: number; opacity: number; repeate
 			start = i + 1;
 		}
 	}
-	return { colorMix, opacity, repeatedSelectors: [...seen.values()].filter((n) => n > 1).length };
+	// Every definition after a selector's first in its context: a fifth .composer counts, as the second did.
+	return { colorMix, opacity, repeatedSelectors: [...seen.values()].reduce((sum, n) => sum + n - 1, 0) };
 }
 
 /**
@@ -468,10 +519,11 @@ export async function runGuard(publicDir = join(dirname(fileURLToPath(import.met
 		{ selector: ".switch:checked", declaration: "--color-primary: var(--color-accent-solid)" },
 		{ selector: ".switch:checked", declaration: "--color-on-primary: var(--color-on-accent)" },
 	];
-	const problems = checkCss(css, { defined, allow }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
+	const tokens = new Set(declarations(tokensCss).map((d) => d.prop).filter((p) => p.startsWith("--")));
+	const problems = checkCss(css, { defined, allow, tokens }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
 	for (const [name, src] of scripts)
 		for (const block of injectedCss(src))
-			for (const p of checkCss(block.text, { defined })) problems.push(`${name}:${block.line + p.line - 1} ${p.why}: ${p.text}`);
+			for (const p of checkCss(block.text, { defined, tokens })) problems.push(`${name}:${block.line + p.line - 1} ${p.why}: ${p.text}`);
 	return problems;
 }
 

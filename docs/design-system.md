@@ -265,10 +265,10 @@ Rules:
 
 - **Space** (4px grid): `--space-0-5` 2, `-1` 4, `-1-5` 6, `-2` 8, `-3` 12, `-4` 16, `-5` 20, `-6` 24, `-8` 32,
   `-10` 40, `-12` 48, `-16` 64. Today's 10, 14, 5, 7, 3 and 1px gaps round to the nearest step.
-- **Layout tokens stay as they are** and are re-expressed in space steps: `--gutter` (16 → 28px at 720px),
-  `--page-x` (16 / 24 / 40), `--card-pad-x` / `-y` (20 / 18), `--measure` (860 / 1120). They are raw px, set per
-  width; the guard allows a raw length in these custom properties and no others (`LAYOUT_TOKENS` in
-  scripts/css-guard.ts). `--card-pad-y` stays 18px for now: moving it to 16 moves every card.
+- **Layout tokens stay as they are:** `--gutter` (16 → 28px at 720px), `--page-x` (16 / 24 / 40), `--card-pad-x` /
+  `-y` (20 / 18), `--measure` (860 / 1120). They are raw px, set per width; the guard allows a raw length in these
+  custom properties and no others (`LAYOUT_TOKENS` in scripts/css-guard.ts). `--card-pad-y` stays 18px for now:
+  moving it to 16 moves every card.
 - **Control heights:** `--control-h-sm` 32 (a button in a row; was `--control-h-row`), `-md` 36 (was `--control-h`),
   `-lg` 44. On touch: 44, 44, 48. style.css reads these; its own `--control-h` tokens are gone.
 - **Sizes** (widths, heights, their min and max, flex bases): `--size-*`, named by the px value as `--font-size-*`
@@ -307,21 +307,24 @@ Rules:
   `prefers-reduced-motion` block.
 - **Tracking:** `--tracking-display` −0.02em, `-title` −0.01em, `-overline` 0.06em, `-code` 0.08em (a code read out
   and typed on another device: the pairing code). Otherwise none: the −0.005em, 0.01em and 0.02em nudges went.
-- **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`).
+- **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`). The composer's popups (the
+  context meter's spend, the @ picker) sit at `--z-popover` − 2: over the drawer and the page's bars, under a
+  long-press's scrim (− 1), which takes the tap that closes its menu. Opening the drawer over them closes them.
 
   | Token | Value | Today |
   |---|---|---|
   | `--z-raised` | 1 | 1 (sticky table heads, a code block's copy button) |
   | `--z-sticky` | 10 | 2 (page bars, over sticky table heads); `--z-sticky` + 1: the changes panel (15), the project page's session dock (5) and the avatar picker (5), over the page's sticky bars and under the drawer |
   | `--z-drawer` | 20 | 19 / 20 (sidebar backdrop / sidebar) |
-  | `--z-popover` | 30 | 25 (menu scrim), 35 (rail tooltip) |
+  | `--z-popover` | 30 | 25 (menu scrim), 35 (rail tooltip); the composer's popups were 20, now `--z-popover` − 2 |
   | `--z-dialog` | 40 | 40 / 41 (avatar picker scrim / picker) |
   | `--z-toast` | 50 | 30. Toasts are `popover` and dialogs `showModal()`: the browser's top layer orders them, not z-index |
 
 - **Breakpoints** (media queries can't read custom properties, so these are constants): 480 small phone, 640 phone,
-  720 two panes, 960 docked sidebar. 641 is 640's complement (`min-width: 641px`), so no width is in neither.
-  Two strays remain, one rule each, to fold into 480 and 640: 420 (a branch rule's buttons) and 520 (an agent's
-  ask preview). 820 and 1116 are container queries, the width of a page's column, not the screen's.
+  720 two panes, 960 docked sidebar. 641, 719 and 959 are their complements (`min-width: 641px`, `max-width:
+  719px`, `max-width: 959px`), so no width is in neither. Two strays remain, one rule each, to fold into 480 and 640:
+  420 (a branch rule's buttons) and 520 (an agent's ask preview). 720, 820 and 1116 in `@container` rules are a
+  page's column widths, not the screen's.
 
 ## 6. Hierarchy
 
@@ -397,26 +400,32 @@ or without a leading digit, nested in a function, a `var()` fallback), and fails
   `--code-token-*` declared outside tokens.css (five are allowed by their rule, each re-theming what sits inside it:
   the changes tree on the canvas, a selected @ row, a checked switch);
 - a raw length in a custom property, unless the property is a layout token (§5);
-- a `font-family` other than a `--font-*`;
-- a border or outline width other than 1, 1.5, 2 or 3px;
-- a `box-shadow` other than a `--shadow-*`, a ring (`0 0 0 Npx`, N one of 1, 1.5, 2, 2.5, 3) or a 1px rule on one
-  axis (`0 1px 0`, `-1px 0 0`);
+- any other token declared outside tokens.css (a `--duration-*` redefined in style.css would undo reduced motion);
+- a family other than `--font-sans`, `--font-mono` or `--font-emoji`, in `font-family` or the `font` shorthand
+  (a `@font-face` names its own);
+- a border, outline or column-rule width other than 1, 1.5, 2 or 3px, 0 or `--focus-ring-width`: no keyword (`thin`,
+  `thick`), no other unit, no other token;
+- a `box-shadow` other than a `--shadow-*`, a ring (`0 0 0 N`, N one of 1, 1.5, 2, 2.5, 3px, `--focus-ring-width`, or
+  a viewport unit for a spotlight's shade) or a 1px rule on one axis (`0 1px 0`, `-1px 0 0`), with no `calc()` or
+  other token in a length's place;
 - `var(--x)` where nothing declares `--x`, with or without a fallback (a fallback that always wins is a retired
   name), where a declaration is a CSS one or a script's `setProperty` or style-object key (a read doesn't count,
   nor a comment).
 
-A colour's name counts only in a property that takes a colour, so `animation: pulse-red` and `grid-area: red` pass.
-Three debts the guard doesn't fail yet are counted and pinned in test/node/design-tokens.test.ts, so each can only
-fall: 102 `color-mix()` tints, 34 opacities between 0 and 1 (dimmed controls and words, whose contrast nothing
-checks), and 106 selectors defined more than once in the same context.
+A colour's name counts everywhere except in a property whose value is a name, so `animation: pulse-red` and
+`grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. Three debts the guard doesn't fail yet are
+counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so each can only fall:
+102 `color-mix()` tints, 34 opacities between 0 and 1 (dimmed controls and words, whose contrast nothing checks; a
+value a script sets is not counted), and 116 definitions of a selector after its first in the same context.
 
 It allows mask gradients, em and % sizes, unitless line heights, `linear` and `steps()`, named colours anywhere
 inside `@media (forced-colors: active)` (not inside `not (forced-colors: active)`), `color-mix()` of tokens (not
-contrast-checked), and two declarations by their rule: `.files-media-video { background: #000 }` (a video's
-letterbox) and `.viewer-body iframe { background: #fff }` (a hosted page's own ground). Outside it: index.html's boot
-splash (it paints before the stylesheet loads), inline `style={{}}` widths, a custom property's sizes (a layout token
-such as `--sidebar-w: 268px` is where a raw size belongs), and four kinds of length the tokens don't cover: positions
-(`top`, `inset`), grid tracks (`grid-template-columns: 76px …`), transforms, and border and outline widths.
+contrast-checked), and seven declarations by their rule: `.files-media-video { background: #000 }` (a video's
+letterbox), `.viewer-body iframe { background: #fff }` (a hosted page's own ground), and the five colour roles
+re-themed in place above. Outside it: index.html's boot splash (it paints before the stylesheet loads), inline
+`style={{}}` (runtime values, but for the Files tree's indent), the layout tokens' raw lengths (§5), shadows other
+than `box-shadow` (`text-shadow`, `filter: drop-shadow()`; none are used), and three kinds of length the tokens don't
+cover: positions (`top`, `inset`), grid tracks (`grid-template-columns: 76px …`) and transforms.
 
 Every colour role is read somewhere or reserved on purpose (test/node/design-tokens.test.ts). Reserved: the meaning
 families' unused steps (accent, success, danger, warning and merged each have the same text, bg, border, solid, hover
