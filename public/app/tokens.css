@@ -516,6 +516,25 @@
 		color-scheme: light;
 	}
 }
+/*
+ * Reduced motion: nothing moves. Every transition reads a --duration-* step (the guard holds style.css to it), so the
+ * four become all but zero (0.01ms, not 0, so a transitionend still fires); every animation, the loops too, and those
+ * of ::before and ::after, is off. A rule that needs a resting state in place of its animation (a skeleton shown at
+ * once) says so under its own prefers-reduced-motion block.
+ */
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--duration-fast: 0.01ms;
+		--duration-base: 0.01ms;
+		--duration-moderate: 0.01ms;
+		--duration-slow: 0.01ms;
+	}
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+	}
+}
 /* The same, on demand: a preview or test of a touch screen on a computer (styleguide/mockup.html's phones). */
 [data-pointer="coarse"] {
 	--control-h-sm: 44px;

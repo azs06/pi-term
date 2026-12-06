@@ -263,11 +263,6 @@ body[data-tab="agent-page"] .bar {
 		transform: rotate(360deg);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.check-icon[data-tone="run"] .check-ring {
-		animation: none;
-	}
-}
 /* GitHub's mark (common/Icon.tsx GITHUB_ICON): the one filled icon, in the same colour. */
 .icon.icon-filled {
 	fill: currentColor;
@@ -1312,11 +1307,6 @@ a.side-row:hover {
 	}
 	.project-item:has(> .project-row-fold) > .project-link {
 		padding-right: var(--space-10);
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	:is(.project-row-fold .icon, .agents-chevron) {
-		transition: none;
 	}
 }
 /* An added project's row while its page is shown: marked as a chat's row is. */
@@ -2600,11 +2590,6 @@ textarea.project-notes-field {
 .project-fold-toggle[aria-expanded="true"] .icon {
 	transform: rotate(180deg);
 }
-@media (prefers-reduced-motion: reduce) {
-	.project-fold-toggle .icon {
-		transition: none;
-	}
-}
 .project-trash-row {
 	grid-column: 1 / -1;
 }
@@ -3318,11 +3303,6 @@ textarea.project-notes-field {
 		opacity: 0.45;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.published-chip .live-dot.building {
-		animation: none;
-	}
-}
 /* Its list, in the popover: a row per thing, its name a link over what it is and its address, its actions on the right. */
 .published-list {
 	width: min(var(--size-420), calc(100vw - 2 * var(--gutter) - var(--size-10)));
@@ -3634,11 +3614,6 @@ textarea.project-notes-field {
 	padding: var(--space-3) var(--gutter);
 	font: var(--type-small);
 	color: var(--color-text-muted);
-}
-@media (prefers-reduced-motion: reduce) {
-	.changes-chevron {
-		transition: none;
-	}
 }
 
 /* A part of the page that hit an error (common/Guard.tsx): a line in its place, with Try again and Reload. */
@@ -4139,11 +4114,6 @@ textarea.project-notes-field {
 		opacity: 0.35;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.ticker-dot {
-		animation: none;
-	}
-}
 .ticker-fold,
 .ticker-close {
 	flex: none;
@@ -4165,11 +4135,6 @@ textarea.project-notes-field {
 }
 .ticker-folded .ticker-fold .icon {
 	transform: rotate(-90deg);
-}
-@media (prefers-reduced-motion: reduce) {
-	.ticker-fold .icon {
-		transition: none;
-	}
 }
 .ticker-close.ticker-armed {
 	color: var(--color-danger);
@@ -4971,11 +4936,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	}
 	.message-buttons {
 		--action-inset: -12px;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.message-buttons {
-		transition: none;
 	}
 }
 .reaction {
@@ -6116,7 +6076,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 }
 .meter ul {
 	position: absolute;
-	z-index: var(--z-drawer);
+	z-index: var(--z-popover);
 	left: 0;
 	bottom: calc(100% + 8px);
 	box-sizing: border-box;
@@ -6128,7 +6088,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	gap: var(--space-1);
 	color: var(--color-text);
 	background: var(--color-surface);
-	border: 1px solid var(--color-border-subtle);
+	border: 1px solid var(--color-border-overlay);
 	border-radius: var(--radius-lg);
 	box-shadow: var(--shadow-3-up);
 }
@@ -6374,7 +6334,7 @@ textarea {
 	left: 0;
 	right: 0;
 	bottom: calc(100% + 6px);
-	z-index: var(--z-drawer);
+	z-index: var(--z-popover);
 	max-height: min(var(--size-360), 45vh);
 	overflow-y: auto;
 	overscroll-behavior: contain;
@@ -6847,14 +6807,14 @@ button:disabled {
 /*
  * A modal: Add project and Recently deleted. The whole screen on a phone (.page's, or Add
  * project's own); a dialog in the middle of a wide screen: on the surface colour, its title bar
- * fixed and only its body scrolling. Each sets its size in --modal-width and --modal-height.
+ * fixed and only its body scrolling, 560px wide; each sets its height in --modal-height.
  */
 @media (min-width: 720px) {
 	/* [open]: a display of its own would show the dialog while it is closed. */
 	.sheet.modal[open] {
 		position: fixed;
 		inset: 0;
-		width: min(var(--modal-width, var(--size-560)), calc(100vw - 2 * var(--gutter)));
+		width: min(var(--size-560), calc(100vw - 2 * var(--gutter)));
 		height: var(--modal-height, fit-content);
 		max-width: none;
 		max-height: min(var(--size-760), calc(100dvh - var(--size-48)));
@@ -7694,12 +7654,6 @@ button.danger {
 	color: var(--color-danger);
 }
 
-@media (prefers-reduced-motion: reduce) {
-	* {
-		animation: none !important;
-	}
-}
-
 @media (min-width: 720px) {
 	:root {
 		--gutter: 28px;
@@ -8182,11 +8136,6 @@ button.danger {
 .today-details .today-detail-text.failed {
 	color: var(--color-danger);
 }
-@media (prefers-reduced-motion: reduce) {
-	.today-open > .icon {
-		transition: none;
-	}
-}
 /* A phone: the title is a finger's 44px tall to tap, as the actions beside it are. */
 @media (max-width: 640px) {
 	.today-open {
@@ -8564,11 +8513,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 @keyframes run-pulse {
 	50% {
 		opacity: 0.35;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.run-pulse::before {
-		animation: none;
 	}
 }
 .run-time {
@@ -11538,7 +11482,7 @@ body:not([data-tab="agent"]) .agent-next {
 	position: absolute;
 	inset: auto 0 100%;
 	height: var(--size-16);
-	background: linear-gradient(to top, var(--foot-bg, var(--color-bg)), transparent);
+	background: linear-gradient(to top, var(--color-bg), transparent);
 	pointer-events: none;
 }
 /*
@@ -11647,11 +11591,6 @@ body:not([data-tab="agent"]) .agent-next {
 .save-pill > button:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: var(--focus-ring-offset);
-}
-@media (prefers-reduced-motion: reduce) {
-	.save-pill {
-		animation: none;
-	}
 }
 @media (pointer: coarse), (max-width: 640px) {
 	.save-pill-kbd {
@@ -13165,14 +13104,6 @@ body:has(#mention-menu) .starters {
 .changes-scope > button:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: -2px;
-}
-@media (prefers-reduced-motion: reduce) {
-	.theme-option,
-	.segmented > button,
-	.artifact-filter > button,
-	.changes-scope > button {
-		transition: none;
-	}
 }
 @media (pointer: coarse) {
 	.theme-option,
@@ -16891,7 +16822,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	/* Reduced motion turns every animation off (above), the fade-in too: shown at once instead. */
+	/* Reduced motion turns every animation off (tokens.css), the fade-in too: shown at once instead. */
 	.chat-skeleton,
 	.chat-syncing {
 		opacity: 1;

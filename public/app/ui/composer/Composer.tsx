@@ -90,7 +90,7 @@ const Meter = memo(function Meter() {
 	return (
 		<details id="meter" className="meter" hidden={m.total === 0 && m.context === undefined} ref={ref} onKeyDown={onKeyDown}>
 			<summary id="meter-summary" title={m.lastModel ? `Last answer by ${named(m.lastModel)}` : ""}>{summary}</summary>
-			<ul id="meter-models">
+			<ul id="meter-models" className="surface-raised">
 				<SpendRow label="this chat" amount={money(m.total)} />
 				{m.lastCost !== undefined && <SpendRow label="last answer" amount={money(m.lastCost)} />}
 				{m.models.map((x) => (

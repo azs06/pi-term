@@ -477,6 +477,8 @@ const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 3
 /** The faces' loops and their one gesture: a dot's bounce (and the stagger between three), a glow, a spark, a perk,
  * a blink (every 7.2s; every 6.4s on a face whose turn it is), a drift, a breath, and the wince when a run fails. */
 const FACE_MOTION: [string, string][] = [["dot", "1.8s"], ["dot-stagger", "0.3s"], ["glow", "2.2s"], ["spark", "2.6s"], ["perk", "5.4s"], ["blink", "7.2s"], ["blink-fast", "6.4s"], ["drift", "3.8s"], ["breathe", "4s"], ["wince", "0.52s"]];
+/** The durations a transition reads: under reduced motion, all but zero. The loops (blink, spin, pulse) are animations, turned off. */
+export const REDUCED_DURATIONS = ["fast", "base", "moderate", "slow"];
 /** What a touch screen changes: a finger's targets, and 16px fields so iOS doesn't zoom in on focus. Text stays. */
 const TOUCH = ["--control-h-sm: 44px;", "--control-h-md: 44px;", "--control-h-lg: 48px;", "--type-input: 400 16px/24px var(--font-sans);"];
 
@@ -688,6 +690,22 @@ ${TOUCH.map((d) => `\t\t${d}`).join("\n")}
 	:root:root,
 	:root:root[data-theme] {
 		color-scheme: light;
+	}
+}
+/*
+ * Reduced motion: nothing moves. Every transition reads a --duration-* step (the guard holds style.css to it), so the
+ * four become all but zero (0.01ms, not 0, so a transitionend still fires); every animation, the loops too, and those
+ * of ::before and ::after, is off. A rule that needs a resting state in place of its animation (a skeleton shown at
+ * once) says so under its own prefers-reduced-motion block.
+ */
+@media (prefers-reduced-motion: reduce) {
+	:root {
+${REDUCED_DURATIONS.map((d) => `\t\t--duration-${d}: 0.01ms;`).join("\n")}
+	}
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
 	}
 }
 /* The same, on demand: a preview or test of a touch screen on a computer (styleguide/mockup.html's phones). */

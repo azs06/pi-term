@@ -22,13 +22,18 @@
  *   motion     a duration or delay other than 0s (negative too), or a curve (ease…, cubic-bezier(), linear()), in
  *              transition or animation or their -duration, -delay and -timing-function, or in a custom property
  *              that holds one; the linear keyword and steps() are allowed
- *   variables  var(--x) without a fallback, where --x is declared nowhere (in CSS, or written by a script)
+ *   tiers      a read of a scale step (var(--gray-5)); a --color-* or --code-token-* declared outside tokens.css
+ *   custom     a raw length in a custom property, unless it is a layout token (LAYOUT_TOKENS)
+ *   families   a font-family other than a --font-* token
+ *   borders    a border or outline width other than 1, 1.5, 2, 3px
+ *   shadows    a box-shadow other than a --shadow-* token, a ring (0 0 0 Npx) or a 1px rule on one axis
+ *   variables  var(--x), with or without a fallback, where --x is declared nowhere (in CSS, or written by a script)
  *   lengths    each check above reads every length in the value: signed, with or without a leading digit, nested in
  *              a function, in a var() fallback
- * Not checked: positions (top, inset…), grid tracks, transforms, border and outline widths, and a custom property's
- * sizes (a layout token such as --sidebar-w is where a raw size belongs; its motion is checked).
+ * Not checked: positions (top, inset…), grid tracks and transforms. debts() counts what isn't failed yet.
  * Allowed: mask images (their #000 sets alpha), em and % sizes (relative to the text they sit in), unitless line
- * heights, named colours inside @media (forced-colors: active), color-mix() of tokens, and the declarations a caller allows by selector.
+ * heights, named colours inside @media (forced-colors: active) and in properties that don't take a colour (a
+ * keyframes' or grid area's name), color-mix() of tokens, and the declarations a caller allows by selector.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -53,6 +58,29 @@ const MOTION_PROPS = /^(?:transition|animation)(?:-duration|-delay|-timing-funct
 const RAW_TIME = /(?<![\w.])-?(?!0+(?:\.0+)?m?s\b)(?:\d+\.?\d*|\.\d+)m?s\b/i;
 /** A curve: CSS's ease keywords (not part of a longer name, such as a keyframes' ease-in-slide), cubic-bezier() and linear(). */
 const RAW_EASE = /(?<![\w-])(?:ease|ease-in|ease-out|ease-in-out)(?![\w-])|(?<![\w-])(?:cubic-bezier|linear)\(/i;
+
+/** The colour scales (scripts/design-tokens.ts FAMILIES): a rule reads their roles, never a step (--gray-5, --blue-d9). */
+export const SCALES = ["gray", "sand", "blue", "green", "red", "amber", "violet"];
+const SCALE_READ = new RegExp(`var\\(\\s*--(?:${SCALES.join("|")})-[ld]?\\d+\\s*[,)]`);
+/**
+ * The layout tokens: custom properties that hold a raw length on purpose, set per width or per page (a gutter, a
+ * column, a measure). Any other custom property holds a token, not a px value.
+ */
+export const LAYOUT_TOKENS = new Set(
+	"gutter modal-height changes-w action-inset code-fade sidebar-w sidebar-rail-w preview-h measure doc-pad page-x page-top page-lead page-gap page-max page-rail card-pad-y card-pad-x section-gap sg-measure"
+		.split(" ")
+		.map((n) => `--${n}`),
+);
+/** Properties that take a colour; elsewhere a colour's name is a name (animation: pulse-red, grid-area: red). */
+const COLOUR_PROP = (p: string) =>
+	p.startsWith("--") ||
+	/^(?:color|fill|stroke|filter|caret-color|accent-color|scrollbar-color|stop-color|flood-color|lighting-color|text-shadow|box-shadow|text-decoration(?:-color)?|text-emphasis(?:-color)?|column-rule(?:-color)?|outline(?:-color)?|background(?:-color|-image)?|-webkit-text-fill-color|-webkit-tap-highlight-color)$/.test(p) ||
+	(/^border/.test(p) && !/radius|width|style|spacing|collapse|image/.test(p));
+/** Border and outline widths: the hairline, the mark's edge, the focus ring's and selection's, and a thick rule. */
+const BORDER_WIDTHS = new Set([1, 1.5, 2, 3]);
+const BORDER_WIDTH_PROP = /^(?:border|outline)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-width)?$/;
+/** A ring's spread (0 0 0 Npx): the same widths, and 2.5px (a live dot's halo). */
+const RING_WIDTHS = new Set([1, 1.5, 2, 2.5, 3]);
 
 /** A declaration; `selector` is its rule's, `context` every enclosing prelude (@media and rules), outermost first. */
 type Decl = { prop: string; value: string; selector: string; context: string; at: number };
@@ -238,7 +266,7 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 			const { plain, data } = colourText(value);
 			const inForced = /(?<!\bnot\s*)\(\s*forced-colors\s*:\s*active\s*\)/i.test(context);
 			if (HEX.test(plain) || COLOR_FN.test(plain)) say("colour outside tokens");
-			else if (!inForced && words(plain).some((w) => NAMED.has(w))) say("named colour");
+			else if (!inForced && COLOUR_PROP(prop) && words(plain).some((w) => NAMED.has(w))) say("named colour");
 			if (data && (HEX.test(data) || COLOR_FN.test(data) || words(data.replace(/<\/?[a-z]+|[a-z-]+=/gi, " ")).some((w) => NAMED.has(w))))
 				say("colour in a data URI");
 		}
@@ -282,12 +310,81 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 			if (RAW_TIME.test(bare)) say("raw duration");
 			if (RAW_EASE.test(bare)) say("raw easing");
 		}
-		// Variables.
+		// Tiers: a rule reads a role, never a scale step; a colour role is declared in tokens.css, not redefined here.
+		if (SCALE_READ.test(value)) say("reads a scale step, not a role");
+		if (/^--(?:color|code-token)-/.test(prop)) say("redefines a colour role outside tokens.css");
+		// A custom property's length: a token, unless the property is a layout token.
+		if (prop.startsWith("--") && !LAYOUT_TOKENS.has(prop) && !prop.includes("font-size") && !prop.endsWith("radius-override") && lens.length)
+			say("raw length in a custom property");
+		// Families: one of the three.
+		if (prop === "font-family" && !/^(?:inherit|initial|unset|var\(--font-[\w-]+\))$/.test(value)) say("raw font family");
+		// Border and outline widths.
+		if (BORDER_WIDTH_PROP.test(prop) && lens.some((l) => !BORDER_WIDTHS.has(Math.abs(l.n)))) say("border width outside 1, 1.5, 2, 3px");
+		// Shadows: a --shadow-* token, or the two literal shapes: a ring (0 0 0 Npx) and a 1px rule on one axis.
+		if (prop === "box-shadow" && !/^(?:none|inherit)$/.test(value)) {
+			const layers: string[] = [""];
+			let depth = 0;
+			for (const c of value) {
+				if (c === "(") depth++;
+				else if (c === ")") depth--;
+				if (c === "," && depth === 0) layers.push("");
+				else layers[layers.length - 1] += c;
+			}
+			layers.forEach((l, i) => (layers[i] = l.trim()));
+			const ok = (layer: string) => {
+				if (/^var\(--shadow-[\w-]+\)$/.test(layer)) return true;
+				const nums = parts(layer.replace(/^inset\s+/, "")).filter((p) => /^-?(?:\d+\.?\d*|\.\d+)[a-z]*$/i.test(p));
+				const px = (p: string) => (/^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(p) ? parseFloat(p) : NaN);
+				const n = nums.map(px);
+				if (nums.length === 4 && n[0] === 0 && n[1] === 0 && n[2] === 0) return RING_WIDTHS.has(n[3]!) || Number.isNaN(n[3]);
+				if (nums.length === 3 && n[2] === 0) return (n[0] === 0 && Math.abs(n[1]!) === 1) || (n[1] === 0 && Math.abs(n[0]!) === 1);
+				return false;
+			};
+			if (!layers.every(ok)) say("raw shadow");
+		}
+		// Variables: every var() names something declared, with or without a fallback (a fallback that always wins is
+		// a retired name).
 		if (opts.defined) {
-			for (const v of value.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) if (!opts.defined.has(v[1]!)) say(`${v[1]} is defined nowhere`);
+			for (const v of value.matchAll(/var\(\s*(--[\w-]+)\s*[,)]/g)) if (!opts.defined.has(v[1]!)) say(`${v[1]} is defined nowhere`);
 		}
 	}
 	return problems;
+}
+
+/**
+ * The debts the guard doesn't fail yet, counted so they can only fall (test/node/design-tokens.test.ts pins each):
+ * `color-mix()` tints outside the roles, an `opacity` between 0 and 1 outside keyframes (a dimmed control or word,
+ * whose contrast nothing checks), and selectors defined more than once in the same context (a later rule overriding an
+ * earlier one, so a rule's place in the file decides what wins).
+ */
+export function debts(css: string): { colorMix: number; opacity: number; repeatedSelectors: number } {
+	const text = stripComments(css);
+	const colorMix = (text.match(/\bcolor-mix\(/g) ?? []).length;
+	const opacity = declarations(css).filter((d) => d.prop === "opacity" && !/@keyframes/.test(d.context) && /^0?\.\d+$/.test(d.value.replace(/\s*!important$/, ""))).length;
+	const seen = new Map<string, number>();
+	const stack: string[] = [];
+	let start = 0;
+	let depth = 0;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i]!;
+		if (c === '"' || c === "'") i = endOfString(text, i) - 1;
+		else if (c === "(" || c === "[") depth++;
+		else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+		else if (depth === 0 && c === ";") start = i + 1;
+		else if (depth === 0 && c === "{") {
+			const prelude = text.slice(start, i).trim().replace(/\s+/g, " ");
+			if (!prelude.startsWith("@") && !stack.some((p) => p.startsWith("@keyframes"))) {
+				const key = [...stack, prelude].join(" ⟩ ");
+				seen.set(key, (seen.get(key) ?? 0) + 1);
+			}
+			stack.push(prelude);
+			start = i + 1;
+		} else if (depth === 0 && c === "}") {
+			stack.pop();
+			start = i + 1;
+		}
+	}
+	return { colorMix, opacity, repeatedSelectors: [...seen.values()].filter((n) => n > 1).length };
 }
 
 /**
@@ -363,6 +460,13 @@ export async function runGuard(publicDir = join(dirname(fileURLToPath(import.met
 	const allow = [
 		{ selector: ".files-media-video", declaration: "background: #000" },
 		{ selector: ".viewer-body iframe", declaration: "background: #fff" },
+		// Roles redefined in place, each for what sits inside it: the changes tree on the canvas, a selected @ row's
+		// muted words and marks on the selection, a checked switch's track and knob in the accent.
+		{ selector: ".repo-changes-box .changed-tree", declaration: "--color-surface: var(--color-canvas)" },
+		{ selector: '.mention-row[aria-selected="true"]', declaration: "--color-text-muted: var(--color-on-selected)" },
+		{ selector: '.mention-row[aria-selected="true"]', declaration: "--color-mark-edge: var(--color-mark-edge-selected)" },
+		{ selector: ".switch:checked", declaration: "--color-primary: var(--color-accent-solid)" },
+		{ selector: ".switch:checked", declaration: "--color-on-primary: var(--color-on-accent)" },
 	];
 	const problems = checkCss(css, { defined, allow }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
 	for (const [name, src] of scripts)

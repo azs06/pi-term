@@ -72,6 +72,21 @@ it.each([
 	[".a { --slide: 0.22s cubic-bezier(0.22, 1, 0.36, 1); }", "raw duration"],
 	[".a { --slide: var(--duration-slow) ease-out; }", "raw easing"],
 	[".a { height: var(--space-4); }", "size from the spacing scale"],
+	// The tiers, families, border widths, shadows and custom properties.
+	[".a { color: var(--gray-11); }", "reads a scale step, not a role"],
+	[".a { background: var(--blue-d9); }", "reads a scale step, not a role"],
+	[".a { border-color: var(--sand-l6, var(--color-border)); }", "reads a scale step, not a role"],
+	[".a { --color-text: var(--color-danger); }", "redefines a colour role outside tokens.css"],
+	[".a { --code-token-keyword: var(--color-accent); }", "redefines a colour role outside tokens.css"],
+	[".a { --my-pad: 13px; }", "raw length in a custom property"],
+	[".a { --inset: calc(var(--space-2) + 3px); }", "raw length in a custom property"],
+	[".a { font-family: Arial, sans-serif; }", "raw font family"],
+	[".a { border: 5px solid var(--color-border); }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { outline-width: 4px; }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { border-top-width: 0.5px; }", "border width outside 1, 1.5, 2, 3px"],
+	[".a { box-shadow: 0 7px 19px var(--color-scrim); }", "raw shadow"],
+	[".a { box-shadow: var(--shadow-1), 0 2px 0 var(--color-border); }", "raw shadow"],
+	[".a { box-shadow: 0 0 0 5px var(--color-bg); }", "raw shadow"],
 ])("catches %s as a %s", (css, reason) => {
 	expect(why(css)).toContain(reason);
 });
@@ -82,7 +97,7 @@ it("catches a variable declared nowhere, and not one with a fallback or one a sc
 	expect(why(".a { border-radius: var( --radius ); }", defined)).toEqual(["--radius is defined nowhere"]);
 	expect(why(".a { width: var(--ghost); }", defined), "a commented-out declaration defines nothing").toEqual(["--ghost is defined nowhere"]);
 	expect(why(".a { width: var(--gutter); }", defined), "a script that only reads one defines nothing").toEqual(["--gutter is defined nowhere"]);
-	expect(why(".a { border-radius: var(--radius, 8px); }", defined)).not.toContain("--radius is defined nowhere");
+	expect(why(".a { border-radius: var(--radius, var(--radius-md)); }", defined), "a fallback that always wins is a retired name").toEqual(["--radius is defined nowhere"]);
 	expect(why(".a { opacity: var(--drawer-progress); border-radius: var(--radius-md); }", defined)).toEqual([]);
 });
 
@@ -143,6 +158,43 @@ it("allows sizes, tracking and motion that read tokens, relative units, a 1px ha
 	--sidebar-w: 268px;
 }`),
 	).toEqual([]);
+});
+
+it("allows the shapes it should: layout tokens, the three families, hairline and ring shadows, names that aren't colours", () => {
+	expect(
+		why(`.a {
+	--gutter: 16px;
+	--page-x: 24px;
+	--sidebar-w: 268px;
+	--diffs-font-size-override: var(--font-size-12);
+	--x: var(--space-2);
+	--doc-pad: 0px;
+	font-family: var(--font-mono);
+	font-family: inherit;
+	border: 1px solid var(--color-border);
+	border-left: 1.5px solid var(--color-border);
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline: 2px solid var(--color-focus);
+	border-width: 0 0 3px;
+	box-shadow: var(--shadow-2), var(--shadow-highlight);
+	box-shadow: inset 0 0 0 1px var(--color-border);
+	box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--color-success-mark) 22%, transparent);
+	box-shadow: 0 0 0 200vmax var(--color-scrim);
+	box-shadow: 0 -1px 0 var(--color-border-subtle), var(--shadow-edge-up);
+	box-shadow: -1px 0 0 var(--color-border-subtle);
+	box-shadow: none;
+	animation: pulse-red var(--duration-pulse) linear infinite;
+	grid-area: red;
+	grid-template-areas: "green teal";
+	transition-property: color;
+}`),
+	).toEqual([]);
+});
+
+it("knows the scales the generator makes", async () => {
+	const { SCALES } = await import("../../scripts/css-guard.ts");
+	const { generate } = await import("../../scripts/design-tokens.ts");
+	expect(SCALES).toEqual(generate().scales.map((s) => s.name));
 });
 
 it("reads a base64 data URI, and doesn't take a keyframes' name for a curve", () => {

@@ -40,3 +40,37 @@ it("every colour role is read somewhere, or reserved on purpose", async () => {
 	expect(roles.length).toBeGreaterThan(60);
 	expect(unread).toEqual([]);
 });
+
+// The debts the guard doesn't fail yet (scripts/css-guard.ts debts()), pinned so they can only fall. Adding one fails
+// here; removing one fails too, until its pin is lowered to the new count, so the pin never goes stale and the debt
+// can't creep back.
+it("style.css's known debts only fall", async () => {
+	const { debts } = await import("../../scripts/css-guard.ts");
+	const now = debts(await readFile("public/app/style.css", "utf8"));
+	const pins = { colorMix: 102, opacity: 34, repeatedSelectors: 106 };
+	const how = {
+		colorMix: "a color-mix() tint, use a role (--color-tint-hover, --color-tint-active, a fill or a border role)",
+		opacity: "an opacity between 0 and 1 on a control or words, use --color-text-muted, -faint or the disabled roles",
+		repeatedSelectors: "a selector defined again in the same context, add to its first rule instead",
+	};
+	for (const k of Object.keys(pins) as (keyof typeof pins)[]) {
+		const say = now[k] > pins[k] ? `${now[k] - pins[k]} more than pinned. For ${how[k]}` : `${pins[k] - now[k]} fewer: lower the pin for ${k} to ${now[k]}`;
+		expect(now[k], say).toBe(pins[k]);
+	}
+});
+
+// Reduced motion (tokens.css): the transition durations become all but zero, and every animation is off. That holds
+// only while every transition reads one of those durations: a loop's (blink, spin, pulse) or a face's would keep moving.
+it("reduced motion reaches every transition", async () => {
+	const { REDUCED_DURATIONS } = await import("../../scripts/design-tokens.ts");
+	const tokens = await readFile("public/app/tokens.css", "utf8");
+	const block = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(tokens)?.[1] ?? "";
+	for (const d of REDUCED_DURATIONS) expect(block, `--duration-${d}`).toContain(`--duration-${d}: 0.01ms;`);
+	expect(block).toMatch(/\*,\s*\*::before,\s*\*::after \{\s*animation: none !important;/);
+	const css = (await readFile("public/app/style.css", "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+	const reduced = new Set(REDUCED_DURATIONS.map((d) => `--duration-${d}`));
+	const custom = new Map([...css.matchAll(/(--[\w-]+):\s*([^;{}]+);/g)].map((m) => [m[1]!, m[2]!]));
+	const reads = (v: string): string[] => [...v.matchAll(/var\((--[\w-]+)/g)].flatMap((m) => (m[1]!.startsWith("--duration-") || m[1]!.startsWith("--face-") || m[1]!.startsWith("--delay-") ? [m[1]!] : reads(custom.get(m[1]!) ?? "")));
+	const stray = [...css.matchAll(/(?<![\w-])transition(?:-duration)?:\s*([^;{}]+);/g)].flatMap((m) => reads(m[1]!).filter((t) => !reduced.has(t)).map((t) => `${t} in transition: ${m[1]!.trim()}`));
+	expect(stray).toEqual([]);
+});

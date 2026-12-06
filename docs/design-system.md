@@ -266,7 +266,9 @@ Rules:
 - **Space** (4px grid): `--space-0-5` 2, `-1` 4, `-1-5` 6, `-2` 8, `-3` 12, `-4` 16, `-5` 20, `-6` 24, `-8` 32,
   `-10` 40, `-12` 48, `-16` 64. Today's 10, 14, 5, 7, 3 and 1px gaps round to the nearest step.
 - **Layout tokens stay as they are** and are re-expressed in space steps: `--gutter` (16 → 28px at 720px),
-  `--page-x` (16 / 24 / 40), `--card-pad-x` / `-y` (20 / 18 → 20 / 16), `--measure` (860 / 1120).
+  `--page-x` (16 / 24 / 40), `--card-pad-x` / `-y` (20 / 18), `--measure` (860 / 1120). They are raw px, set per
+  width; the guard allows a raw length in these custom properties and no others (`LAYOUT_TOKENS` in
+  scripts/css-guard.ts). `--card-pad-y` stays 18px for now: moving it to 16 moves every card.
 - **Control heights:** `--control-h-sm` 32 (a button in a row; was `--control-h-row`), `-md` 36 (was `--control-h`),
   `-lg` 44. On touch: 44, 44, 48. style.css reads these; its own `--control-h` tokens are gone.
 - **Sizes** (widths, heights, their min and max, flex bases): `--size-*`, named by the px value as `--font-size-*`
@@ -297,7 +299,12 @@ Rules:
   keywords. The agent faces' choreography is tier 3 (`--face-*`: each loop's period, the dots' stagger, the wince;
   `--face-blink` every 7.2s, `--face-blink-fast` every 6.4s on a face whose turn it is). The migration moved
   110–130ms to fast, 140ms to base, 180–220ms to moderate; the sidebar drawer (`--sidebar-slide`) from 220ms on its
-  own curve to `--duration-slow` and `--ease-emphasized`. Reduced motion keeps stopping all of it.
+  own curve to `--duration-slow` and `--ease-emphasized`.
+- **Reduced motion** (`prefers-reduced-motion: reduce`, in tokens.css): the four transition durations become 0.01ms,
+  so nothing slides or fades (the drawer included) and a `transitionend` still fires; every animation is off, those of
+  `::before` and `::after` too. A test holds every transition to those four durations, so a new one can't keep
+  moving. A rule whose animation leaves a resting state (a skeleton fading in) sets that state under its own
+  `prefers-reduced-motion` block.
 - **Tracking:** `--tracking-display` −0.02em, `-title` −0.01em, `-overline` 0.06em, `-code` 0.08em (a code read out
   and typed on another device: the pairing code). Otherwise none: the −0.005em, 0.01em and 0.02em nudges went.
 - **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`).
@@ -312,7 +319,9 @@ Rules:
   | `--z-toast` | 50 | 30. Toasts are `popover` and dialogs `showModal()`: the browser's top layer orders them, not z-index |
 
 - **Breakpoints** (media queries can't read custom properties, so these are constants): 480 small phone, 640 phone,
-  720 two panes, 960 docked sidebar. Also in use today, to fold into those: 420, 520, 820 and 1116.
+  720 two panes, 960 docked sidebar. 641 is 640's complement (`min-width: 641px`), so no width is in neither.
+  Two strays remain, one rule each, to fold into 480 and 640: 420 (a branch rule's buttons) and 520 (an agent's
+  ask preview). 820 and 1116 are container queries, the width of a page's column, not the screen's.
 
 ## 6. Hierarchy
 
@@ -384,8 +393,22 @@ or without a leading digit, nested in a function, a `var()` fallback), and fails
 - a letter-spacing other than 0, `normal` or a `--tracking-*`;
 - a duration or delay other than 0s (a negative one too), or a curve (the ease keywords, `cubic-bezier()`,
   `linear()`), in a transition or an animation, or in a custom property that holds one (`--sidebar-slide`);
-- `var(--x)` with no fallback where nothing declares `--x` (a CSS declaration, or a script's `setProperty` or
-  style-object key; a read doesn't count, nor a comment).
+- a read of a scale step (`var(--gray-5)`, `var(--blue-d9)`) instead of a role, and a `--color-*` or
+  `--code-token-*` declared outside tokens.css (five are allowed by their rule, each re-theming what sits inside it:
+  the changes tree on the canvas, a selected @ row, a checked switch);
+- a raw length in a custom property, unless the property is a layout token (§5);
+- a `font-family` other than a `--font-*`;
+- a border or outline width other than 1, 1.5, 2 or 3px;
+- a `box-shadow` other than a `--shadow-*`, a ring (`0 0 0 Npx`, N one of 1, 1.5, 2, 2.5, 3) or a 1px rule on one
+  axis (`0 1px 0`, `-1px 0 0`);
+- `var(--x)` where nothing declares `--x`, with or without a fallback (a fallback that always wins is a retired
+  name), where a declaration is a CSS one or a script's `setProperty` or style-object key (a read doesn't count,
+  nor a comment).
+
+A colour's name counts only in a property that takes a colour, so `animation: pulse-red` and `grid-area: red` pass.
+Three debts the guard doesn't fail yet are counted and pinned in test/node/design-tokens.test.ts, so each can only
+fall: 102 `color-mix()` tints, 34 opacities between 0 and 1 (dimmed controls and words, whose contrast nothing
+checks), and 106 selectors defined more than once in the same context.
 
 It allows mask gradients, em and % sizes, unitless line heights, `linear` and `steps()`, named colours anywhere
 inside `@media (forced-colors: active)` (not inside `not (forced-colors: active)`), `color-mix()` of tokens (not
