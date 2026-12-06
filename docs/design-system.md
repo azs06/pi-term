@@ -267,6 +267,15 @@ Rules:
   `--page-x` (16 / 24 / 40), `--card-pad-x` / `-y` (20 / 18 → 20 / 16), `--measure` (860 / 1120).
 - **Control heights:** `--control-h-sm` 32 (a button in a row; was `--control-h-row`), `-md` 36 (was `--control-h`),
   `-lg` 44. On touch: 44, 44, 48. style.css reads these; its own `--control-h` tokens are gone.
+- **Sizes** (widths, heights, their min and max, flex bases): `--size-*`, named by the px value as `--font-size-*`
+  are (and as Primer's base sizes are): 2px steps from 2 to 40, then 44, 48, 52, 56, 64, 72, 96, 120, and the layout
+  widths 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760. The scale fixes which sizes
+  exist; what a size is for is the rule's. Semantic sizes on top: `--icon-size-xs` … `-2xl` (12, 14, 16, 18, 20, 24),
+  `--touch-target` (44, a finger's target, inside `pointer: coarse`), `--control-h-*`, and the layout tokens below.
+  Relative sizes stay relative: %, viewport units, `ch`, `em` (an icon sized to its text). A 1px hairline is a
+  literal. The migration snapped the sizes off the scale to its nearest step: icons 11, 11.5, 12.5 → 12, 13 → 14,
+  15 and 17 → 16; dots and marks 3 → 4, 4.5 → 4, 5 and 6.5 → 6, 7 → 8, 9 → 10; boxes 42 → 44, 46 → 48, 60 → 64,
+  74 → 72, 100 → 96; layout 190 → 200, 220 and 248 → 240, 260 → 280, 300 → 320, 340 → 360, 460 → 480.
 - **Focus:** `outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-offset)` (2px, 2px).
 - **Corners:** `--radius-xs` 4 (a badge in text), `-sm` 6 (chips, file pills), `-md` 8 (controls, rows), `-lg` 12
   (cards, composer, bubbles), `-xl` 16 (sheets), `-full` (pills, dots). Today's 5, 7, 10 and 13px corners go.
@@ -275,10 +284,16 @@ Rules:
   solid button's top edge; `--shadow-3-up` a menu that opens upward (+, @, the context meter);
   `--shadow-edge-down` / `-edge-up` a scroll edge where content passes under a bar. Dark mode raises a surface by
   lightening it too (`.surface-raised`).
-- **Motion:** `--duration-fast` 120ms (hover), `-base` 150ms, `-slow` 240ms (sheets, drawers); `--ease-standard`,
-  `--ease-emphasized`. Reduced motion keeps stopping all of it. Adopted in part: every duration and curve that
-  equalled a token reads it (142 values, no visible change). The rest stay raw for now (130, 140, 180, 200 and 220ms
-  transitions, and the loops of spinners and pulses, 1–7s), and the guard doesn't check motion.
+- **Motion:** durations `--duration-fast` 120ms (a hover, a press), `-base` 150ms (a state change), `-moderate`
+  200ms (something moving or arriving: a toast, a meter's fill, a skeleton), `-slow` 240ms (sheets, drawers); loops
+  `--duration-blink` 1.1s (a caret, the syncing line), `-spin` 1.2s, `-pulse` 1.6s (a live dot); `--delay-notice` 2s
+  (how long a wait goes unremarked before the interface says what it waits for). Curves: `--ease-standard` for what
+  changes in place (it replaces CSS's `ease` everywhere), `--ease-emphasized`, `--ease-decelerate` for what arrives
+  (CSS's ease-out), `--ease-loop` for what goes and comes back (CSS's ease-in-out). `linear` and `steps()` stay
+  keywords. The agent faces' choreography is tier 3 (`--face-*`: each loop's period, the dots' stagger, the wince).
+  The migration moved 110–130ms to fast, 140ms to base, 180–220ms to moderate. Reduced motion keeps stopping all of it.
+- **Tracking:** `--tracking-display` −0.02em, `-title` −0.01em, `-overline` 0.06em, `-code` 0.08em (a code read out
+  and typed on another device: the pairing code). Otherwise none: the −0.005em, 0.01em and 0.02em nudges went.
 - **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`).
 
   | Token | Value | Today |
@@ -342,13 +357,17 @@ Usage, Files, Artifacts, a new agent; a project page too from the review fixes o
 | 5. Type | every `font` reads a `--type-*` token, sizes `--font-size-*`; the page-scale block and Geist 700 gone; titles 20px at every width; the per-page table (§6.2) applied | the changes in §4.3 |
 | 6. Space, corners, shadows, layers | radii, drop shadows, z-index and spacing on the tokens; safe-area arithmetic (`calc(8px + env(…))`) and 1px/3px hairline nudges stay | spacing moves by up to 4px (28 → 24 between Usage's and the pages' sections) |
 | 7. Guard | code and avatar colours generated; the last raw colours replaced; `design-audit.ts --check` in CI | the switch track |
+| 8. Sizes, tracking, motion | every width, height and flex basis reads a `--size-*` or a semantic size; letter-spacing a `--tracking-*`; every duration, delay and curve a token | the snaps listed in §5: the sidebar's nav icons 17 → 16px, status dots 7 → 8px, Memory's meter 9 → 10px; CSS's `ease` becomes the standard curve |
 | Review fixes | the sidebar's group labels; diff corners; phone sheets are the page; padding-sized controls keep main's height; picker layer; control heights and 16px touch fields; forced colours and print; tooltip roles; per-page table; a stronger guard | fixtures of the running block and an approval card against main's stylesheet |
 
 The guard (scripts/css-guard.ts, tested in test/node/css-guard.test.ts, each case by the reason it gives) reads
 every declaration of style.css and of every `*_CSS` / `unsafeCSS` template in the app's TypeScript, with a
 tokenizer that respects strings, url()s and brackets. It checks each part of a value and fails on: a colour in any
 form (hex, `rgb()` … `oklch()`, `color()`, a named colour, a `var()` fallback's, one inside a data URI); a px/rem/pt
-font size; a weight other than 400/500/600 (`font-weight` or the `font` shorthand's); a px line height; a raw corner
+font size; a weight other than 400/500/600 (`font-weight` or the `font` shorthand's); a px line height; a px or rem
+width, height, min or max of either, or flex basis, anywhere in the value (inside `calc()` and a `var()` fallback
+too; 0 and 1px allowed); a letter-spacing other than 0 or a `--tracking-*`; a duration or delay other than 0s, or a
+curve other than `linear` and `steps()`, in a transition or animation; a raw corner
 (or a `calc()` that adjusts no `--radius-*`); a raw z-index (or a `--z-*` adjusted by more than 2); a raw px or rem
 gap, padding or margin, inside a function too; and `var(--x)` with no fallback where nothing declares `--x` (a CSS
 declaration, or a script's `setProperty` or style-object key; a read doesn't count, nor a comment). It allows: mask
@@ -358,8 +377,9 @@ when that function also reads `env()` or `var()` (the safe area, or a token adju
 contrast-checked), and two declarations
 by their rule: `.files-media-video { background: #000 }` (a video's letterbox) and `.viewer-body iframe { background:
 #fff }` (a hosted page's own ground). Outside it: index.html's boot splash (it paints before the stylesheet loads),
-inline `style={{}}` widths, and four kinds of value the tokens don't cover yet: widths, heights, letter-spacing and
-durations (§5, Motion). "Only tokens" means colour, type, corners, layers and spacing.
+inline `style={{}}` widths, custom property definitions (a layout token such as `--sidebar-w: 268px` is where a raw
+size belongs), and four kinds of length the tokens don't cover: positions (`top`, `inset`), grid tracks
+(`grid-template-columns: 76px …`), transforms, and border and outline widths.
 
 Every colour role is read somewhere or reserved on purpose (test/node/design-tokens.test.ts). Reserved: the meaning
 families' unused steps (accent, success, danger, warning and merged each have the same text, bg, border, solid, hover

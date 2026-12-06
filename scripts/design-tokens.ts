@@ -473,6 +473,11 @@ const AVATARS: Record<string, [Hex, Hex]> = {
 /** The fields a touch screen sets at 16px. */
 const TOUCH_FIELDS = ':is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select)';
 /** What a touch screen changes: a finger's targets, and 16px fields so iOS doesn't zoom in on focus. Text stays. */
+/** The size scale (px): 2px steps to 40, 4px steps to 56, then the few larger boxes and the layout widths in use. */
+const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 44, 48, 52, 56, 64, 72, 96, 120, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760];
+/** The faces' loops and their one gesture: a dot's bounce (and the stagger between three), a glow, a spark, a perk,
+ * a blink and a slower one, a drift, a breath, and the wince when a run fails. */
+const FACE_MOTION: [string, string][] = [["dot", "1.8s"], ["dot-stagger", "0.3s"], ["glow", "2.2s"], ["spark", "2.6s"], ["perk", "5.4s"], ["blink", "7.2s"], ["blink-slow", "6.4s"], ["drift", "3.8s"], ["breathe", "4s"], ["wince", "0.52s"]];
 const TOUCH = ["--control-h-sm: 44px;", "--control-h-md: 44px;", "--control-h-lg: 48px;", "--type-input: 400 16px/24px var(--font-sans);"];
 
 function render(): string {
@@ -487,8 +492,9 @@ function render(): string {
  *
  * Three tiers. Components read tier 2 (and tier 3 where one exists), never a scale step or a raw value.
  *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the used color-scheme via light-dark().
- *   2. Semantic: --color-*, --font-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*, --z-*.
- *   3. Component: --code-token-* (Shiki's syntax colours) and --avatar-* (the faces' palette).
+ *   2. Semantic: --color-*, --font-*, --type-*, --tracking-*, --space-*, --size-*, --icon-size-*, --control-h-*,
+ *      --radius-*, --shadow-*, --duration-*, --delay-*, --ease-*, --z-*.
+ *   3. Component: --code-token-* (Shiki's syntax colours), --avatar-* (the faces' palette), --face-* (their motion).
  * Surfaces re-declare every --color-* role: .surface-page (the page, again, inside another surface), .surface-nav
  * (the sidebar), .surface-graphite (the dark blocks) and .surface-raised (what floats: menus, dialogs, toasts).
  * The theme is the root's color-scheme. Needs light-dark(): Safari 17.5, Chrome 123, Firefox 120.
@@ -505,6 +511,8 @@ function render(): string {
 	out("\t--color-tint-active: color-mix(in srgb, currentColor 12%, transparent);");
 	out("\t/* Tier 3: an agent's tile, the faces' palette (ui/common/faces.ts): illustration, the same in both themes. */");
 	for (const [name, [tile, ink]] of Object.entries(AVATARS)) out(`\t--avatar-${name}: ${tile};\n\t--avatar-${name}-ink: ${ink};`);
+	out("\t/* Tier 3: the faces' motion (style.css .agent-face): an illustration's choreography, not the interface's. */");
+	for (const [name, time] of FACE_MOTION) out(`\t--face-${name}: ${time};`);
 	out(`
 	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
 	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */
@@ -570,6 +578,8 @@ function render(): string {
 	--tracking-display: -0.02em;
 	--tracking-title: -0.01em;
 	--tracking-overline: 0.06em;
+	/* A code read out and typed on another device (the pairing code): its characters spaced apart. */
+	--tracking-code: 0.08em;
 
 	/* Tier 2: space, on a 4px grid (2 and 6 for the tight gaps between an icon and its words). */
 	--space-0-5: 2px;
@@ -588,7 +598,20 @@ function render(): string {
 	--control-h-sm: 32px;
 	--control-h-md: 36px;
 	--control-h-lg: 44px;
+	/* A finger's target on a touch screen, whatever the control: Apple's 44pt. It doesn't grow on touch; it is touch. */
+	--touch-target: 44px;
 	--focus-ring-width: 2px;
+
+	/* Tier 2: size, for widths and heights. Named by its px value, as --font-size-* are and as Primer's base sizes
+	   are: the scale fixes which sizes exist (2px steps to 40, then 4px to 56, then a few boxes and the layout
+	   widths); what a size is for is the rule's. Icons have their own steps. */
+${SIZES.map((n) => `\t--size-${n}: ${n}px;`).join("\n")}
+	--icon-size-xs: 12px;
+	--icon-size-sm: 14px;
+	--icon-size-md: 16px;
+	--icon-size-lg: 18px;
+	--icon-size-xl: 20px;
+	--icon-size-2xl: 24px;
 	--focus-ring-offset: 2px;
 
 	/* Tier 2: corners. Controls and rows md, the surfaces they sit on lg, sheets xl; pills and dots full. */
@@ -614,12 +637,24 @@ function render(): string {
 	--shadow-edge-up: 0 -6px 10px -6px light-dark(rgb(16 18 20 / 0.18), rgb(0 0 0 / 0.45));
 	--shadow-highlight: inset 0 1px 0 rgb(255 255 255 / 0.16);
 
-	/* Tier 2: motion. Material 3's standard curve, which style.css already uses most. */
+	/* Tier 2: motion. Material 3's standard curve for what changes in place; decelerate for what arrives (CSS's
+	   ease-out); loop for what goes and comes back, a pulse or a blink (CSS's ease-in-out). linear and steps() are
+	   mechanical, not a choice of feel, and stay keywords. */
 	--ease-standard: cubic-bezier(0.2, 0, 0, 1);
 	--ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-decelerate: cubic-bezier(0, 0, 0.58, 1);
+	--ease-loop: cubic-bezier(0.42, 0, 0.58, 1);
+	/* A hover or press · a state change · something moving or arriving · a sheet or a drawer. */
 	--duration-fast: 120ms;
 	--duration-base: 150ms;
+	--duration-moderate: 200ms;
 	--duration-slow: 240ms;
+	/* Loops: a caret's blink, a spinner's turn, a live dot's pulse. */
+	--duration-blink: 1.1s;
+	--duration-spin: 1.2s;
+	--duration-pulse: 1.6s;
+	/* How long a wait goes unremarked before the interface says what it is waiting for. */
+	--delay-notice: 2s;
 
 	/* Tier 2: layers. */
 	--z-raised: 1;

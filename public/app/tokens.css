@@ -4,8 +4,9 @@
  *
  * Three tiers. Components read tier 2 (and tier 3 where one exists), never a scale step or a raw value.
  *   1. Scales: --gray-1 … --gray-12 and the hues, each step following the used color-scheme via light-dark().
- *   2. Semantic: --color-*, --font-*, --type-*, --space-*, --radius-*, --shadow-*, --duration-*, --ease-*, --z-*.
- *   3. Component: --code-token-* (Shiki's syntax colours) and --avatar-* (the faces' palette).
+ *   2. Semantic: --color-*, --font-*, --type-*, --tracking-*, --space-*, --size-*, --icon-size-*, --control-h-*,
+ *      --radius-*, --shadow-*, --duration-*, --delay-*, --ease-*, --z-*.
+ *   3. Component: --code-token-* (Shiki's syntax colours), --avatar-* (the faces' palette), --face-* (their motion).
  * Surfaces re-declare every --color-* role: .surface-page (the page, again, inside another surface), .surface-nav
  * (the sidebar), .surface-graphite (the dark blocks) and .surface-raised (what floats: menus, dialogs, toasts).
  * The theme is the root's color-scheme. Needs light-dark(): Safari 17.5, Chrome 123, Firefox 120.
@@ -282,6 +283,17 @@
 	--avatar-teal-ink: #6fd6c4;
 	--avatar-slate: #1e2738;
 	--avatar-slate-ink: #8fa3c7;
+	/* Tier 3: the faces' motion (style.css .agent-face): an illustration's choreography, not the interface's. */
+	--face-dot: 1.8s;
+	--face-dot-stagger: 0.3s;
+	--face-glow: 2.2s;
+	--face-spark: 2.6s;
+	--face-perk: 5.4s;
+	--face-blink: 7.2s;
+	--face-blink-slow: 6.4s;
+	--face-drift: 3.8s;
+	--face-breathe: 4s;
+	--face-wince: 0.52s;
 
 	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
 	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */
@@ -347,6 +359,8 @@
 	--tracking-display: -0.02em;
 	--tracking-title: -0.01em;
 	--tracking-overline: 0.06em;
+	/* A code read out and typed on another device (the pairing code): its characters spaced apart. */
+	--tracking-code: 0.08em;
 
 	/* Tier 2: space, on a 4px grid (2 and 6 for the tight gaps between an icon and its words). */
 	--space-0-5: 2px;
@@ -365,7 +379,62 @@
 	--control-h-sm: 32px;
 	--control-h-md: 36px;
 	--control-h-lg: 44px;
+	/* A finger's target on a touch screen, whatever the control: Apple's 44pt. It doesn't grow on touch; it is touch. */
+	--touch-target: 44px;
 	--focus-ring-width: 2px;
+
+	/* Tier 2: size, for widths and heights. Named by its px value, as --font-size-* are and as Primer's base sizes
+	   are: the scale fixes which sizes exist (2px steps to 40, then 4px to 56, then a few boxes and the layout
+	   widths); what a size is for is the rule's. Icons have their own steps. */
+	--size-2: 2px;
+	--size-4: 4px;
+	--size-6: 6px;
+	--size-8: 8px;
+	--size-10: 10px;
+	--size-12: 12px;
+	--size-14: 14px;
+	--size-16: 16px;
+	--size-18: 18px;
+	--size-20: 20px;
+	--size-22: 22px;
+	--size-24: 24px;
+	--size-26: 26px;
+	--size-28: 28px;
+	--size-30: 30px;
+	--size-32: 32px;
+	--size-34: 34px;
+	--size-36: 36px;
+	--size-38: 38px;
+	--size-40: 40px;
+	--size-44: 44px;
+	--size-48: 48px;
+	--size-52: 52px;
+	--size-56: 56px;
+	--size-64: 64px;
+	--size-72: 72px;
+	--size-96: 96px;
+	--size-120: 120px;
+	--size-200: 200px;
+	--size-240: 240px;
+	--size-280: 280px;
+	--size-320: 320px;
+	--size-360: 360px;
+	--size-400: 400px;
+	--size-420: 420px;
+	--size-480: 480px;
+	--size-520: 520px;
+	--size-560: 560px;
+	--size-600: 600px;
+	--size-640: 640px;
+	--size-680: 680px;
+	--size-720: 720px;
+	--size-760: 760px;
+	--icon-size-xs: 12px;
+	--icon-size-sm: 14px;
+	--icon-size-md: 16px;
+	--icon-size-lg: 18px;
+	--icon-size-xl: 20px;
+	--icon-size-2xl: 24px;
 	--focus-ring-offset: 2px;
 
 	/* Tier 2: corners. Controls and rows md, the surfaces they sit on lg, sheets xl; pills and dots full. */
@@ -391,12 +460,24 @@
 	--shadow-edge-up: 0 -6px 10px -6px light-dark(rgb(16 18 20 / 0.18), rgb(0 0 0 / 0.45));
 	--shadow-highlight: inset 0 1px 0 rgb(255 255 255 / 0.16);
 
-	/* Tier 2: motion. Material 3's standard curve, which style.css already uses most. */
+	/* Tier 2: motion. Material 3's standard curve for what changes in place; decelerate for what arrives (CSS's
+	   ease-out); loop for what goes and comes back, a pulse or a blink (CSS's ease-in-out). linear and steps() are
+	   mechanical, not a choice of feel, and stay keywords. */
 	--ease-standard: cubic-bezier(0.2, 0, 0, 1);
 	--ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-decelerate: cubic-bezier(0, 0, 0.58, 1);
+	--ease-loop: cubic-bezier(0.42, 0, 0.58, 1);
+	/* A hover or press · a state change · something moving or arriving · a sheet or a drawer. */
 	--duration-fast: 120ms;
 	--duration-base: 150ms;
+	--duration-moderate: 200ms;
 	--duration-slow: 240ms;
+	/* Loops: a caret's blink, a spinner's turn, a live dot's pulse. */
+	--duration-blink: 1.1s;
+	--duration-spin: 1.2s;
+	--duration-pulse: 1.6s;
+	/* How long a wait goes unremarked before the interface says what it is waiting for. */
+	--delay-notice: 2s;
 
 	/* Tier 2: layers. */
 	--z-raised: 1;

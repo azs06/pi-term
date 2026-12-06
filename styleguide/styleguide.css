@@ -85,8 +85,10 @@ body.sg {
 
 /* The document. */
 .sg-main {
+	/* The guide's own column: a layout token, like the app's --measure. */
+	--sg-measure: 1080px;
 	padding: var(--space-8) var(--space-8) var(--space-16);
-	max-width: 1080px;
+	max-width: var(--sg-measure);
 }
 @media (max-width: 719px) {
 	.sg-main {

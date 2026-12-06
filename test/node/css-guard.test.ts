@@ -42,6 +42,19 @@ it.each([
 	[".a { gap: clamp(4px, 1vw, 12px); }", "raw spacing"],
 	[".a { gap: 1.25rem; }", "raw spacing"],
 	[".a { gap: 10px; }", "raw spacing"],
+	[".a { width: 13px; }", "raw size"],
+	[".a { max-width: min(460px, 100%); }", "raw size"],
+	[".a { width: calc(100% - 56px); }", "raw size"],
+	[".a { width: min(var(--modal-width, 560px), 100vw); }", "raw size"],
+	[".a { flex: 1 1 220px; }", "raw size"],
+	[".a { min-height: 2.75rem; }", "raw size"],
+	[".a { letter-spacing: 0.02em; }", "raw letter-spacing"],
+	[".a { letter-spacing: -0.5px; }", "raw letter-spacing"],
+	[".a { transition: color 140ms var(--ease-standard); }", "raw duration"],
+	[".a { animation: spin var(--duration-spin) ease-in-out infinite; }", "raw easing"],
+	[".a { transition: opacity var(--duration-fast) ease; }", "raw easing"],
+	[".a { transition-timing-function: cubic-bezier(0.2, 0, 0, 1); }", "raw easing"],
+	[".a { animation: dot var(--face-dot) linear calc(var(--face-phase, 0s) + 0.3s) infinite; }", "raw duration"],
 ])("catches %s as a %s", (css, reason) => {
 	expect(why(css)).toContain(reason);
 });
@@ -86,6 +99,32 @@ it("allows a named colour only inside @media (forced-colors: active), at any dep
 	expect(why("@media (forced-colors: active) { @supports (display: grid) { .a { border-color: white; } } }")).toEqual([]);
 	expect(why("@media (prefers-contrast: more) { .a { color: black; } }")).toEqual(["named colour"]);
 	expect(why(".forced-colors-off { color: black; }"), "a class name that mentions it isn't the context").toEqual(["named colour"]);
+});
+
+it("allows sizes, tracking and motion that read tokens, relative units, a 1px hairline, 0s and linear", () => {
+	expect(
+		why(`.a {
+	width: var(--icon-size-md);
+	height: 1px;
+	min-height: var(--touch-target);
+	max-width: min(var(--size-480), calc(100vw - 2 * var(--gutter)));
+	max-height: 70dvh;
+	width: 100%;
+	min-width: 12ch;
+	height: 1.15em;
+	flex: 1 1 auto;
+	flex-basis: 0;
+	letter-spacing: var(--tracking-title);
+	letter-spacing: 0;
+	transition: background-color var(--duration-fast) var(--ease-standard), opacity 0s linear;
+	animation: turn var(--duration-spin) linear infinite;
+	animation: blink var(--duration-blink) steps(1) infinite;
+	animation-delay: calc(var(--face-phase, 0s) + var(--face-dot-stagger));
+	top: 13px;
+	grid-template-columns: 76px 1fr;
+	--sidebar-w: 268px;
+}`),
+	).toEqual([]);
 });
 
 it("allows exactly the declaration it is told to, in exactly that rule", () => {

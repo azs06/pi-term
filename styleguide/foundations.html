@@ -60,6 +60,19 @@
 		</section>
 
 		<section class="sg-section">
+			<h2>Sizes</h2>
+			<p>Widths and heights read <code>--size-*</code>, named by their px value: 2px steps to 40, then 44, 48, 52, 56, 64, 72, 96, 120, and the layout widths 200 to 760. Relative sizes (%, viewport units, <code>ch</code>, <code>em</code>) stay relative; a 1px hairline is a literal.</p>
+			<table class="sg-table">
+				<thead><tr><th>Token</th><th>Value</th><th>Use</th></tr></thead>
+				<tbody>
+					<tr><td><code>--icon-size-xs</code> / <code>-sm</code> / <code>-md</code> / <code>-lg</code> / <code>-xl</code> / <code>-2xl</code></td><td>12 / 14 / 16 / 18 / 20 / 24</td><td>an icon: md beside 14px words, sm beside 12–13px</td></tr>
+					<tr><td><code>--control-h-sm</code> / <code>-md</code> / <code>-lg</code></td><td>32 / 36 / 44 (44 / 44 / 48 on touch)</td><td>a control's height</td></tr>
+					<tr><td><code>--touch-target</code></td><td>44</td><td>a finger's target, on a touch screen</td></tr>
+				</tbody>
+			</table>
+		</section>
+
+		<section class="sg-section">
 			<h2>Corners and elevation</h2>
 			<p>Controls and rows take <code>md</code>, the surfaces they sit on <code>lg</code>, sheets <code>xl</code>. Elevation: 1 a card, 2 a hovered control, 3 a menu or popover, 4 a dialog. In dark, a raised surface is also a step lighter.</p>
 			<div class="sg-example" data-no-markup><div class="sg-stage" id="corners"></div></div>
@@ -71,10 +84,14 @@
 			<table class="sg-table">
 				<thead><tr><th>Token</th><th>Value</th><th>Use</th></tr></thead>
 				<tbody>
-					<tr><td><code>--duration-fast</code></td><td>120ms</td><td>hover</td></tr>
+					<tr><td><code>--duration-fast</code></td><td>120ms</td><td>a hover, a press</td></tr>
 					<tr><td><code>--duration-base</code></td><td>150ms</td><td>most state changes</td></tr>
+					<tr><td><code>--duration-moderate</code></td><td>200ms</td><td>something moving or arriving: a toast, a meter's fill</td></tr>
 					<tr><td><code>--duration-slow</code></td><td>240ms</td><td>sheets, the drawer</td></tr>
-					<tr><td><code>--ease-standard</code></td><td>cubic-bezier(0.2, 0, 0, 1)</td><td>everything that moves</td></tr>
+					<tr><td><code>--duration-blink</code> / <code>-spin</code> / <code>-pulse</code></td><td>1.1s / 1.2s / 1.6s</td><td>loops: a caret, a spinner, a live dot</td></tr>
+					<tr><td><code>--delay-notice</code></td><td>2s</td><td>before the interface says what a wait is waiting for</td></tr>
+					<tr><td><code>--ease-standard</code></td><td>cubic-bezier(0.2, 0, 0, 1)</td><td>what changes in place</td></tr>
+					<tr><td><code>--ease-decelerate</code> / <code>--ease-loop</code></td><td>CSS's ease-out / ease-in-out</td><td>what arrives / what goes and comes back</td></tr>
 					<tr><td><code>--z-raised</code> / <code>-sticky</code> / <code>-drawer</code> / <code>-popover</code> / <code>-dialog</code> / <code>-toast</code></td><td>1 / 10 / 20 / 30 / 40 / 50</td><td>a backdrop sits one below what it backs; toasts and modal dialogs are in the browser's top layer</td></tr>
 				</tbody>
 			</table>

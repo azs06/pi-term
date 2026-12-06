@@ -15,7 +15,14 @@
  *   space      a raw px or rem gap, padding or margin other than 1px and 3px (hairline nudges); raw px inside
  *              calc(), env(), max(), min() or clamp() only when that function also reads env() or var() (the
  *              safe area, or a token adjusted): calc(8px + env(safe-area-inset-top)) passes, calc(17px + 2px) fails
+ *   sizes      a px or rem width, height, min/max of either, inline/block size or flex basis, anywhere in the
+ *              value (calc(100% - 56px) and a var() fallback too), other than 0 and 1px
+ *   tracking   a letter-spacing other than 0, normal or a --tracking-* token
+ *   motion     a duration or delay other than 0s, or a curve (ease…, cubic-bezier()), in transition or animation
+ *              or their -duration, -delay and -timing-function; linear and steps() are allowed
  *   variables  var(--x) without a fallback, where --x is declared nowhere (in CSS, or written by a script)
+ * Not checked: positions (top, inset…), grid tracks, transforms, border and outline widths, and custom property
+ * definitions (a layout token such as --sidebar-w is where a raw size belongs).
  * Allowed: mask images (their #000 sets alpha), em and % sizes (relative to the text they sit in), unitless line
  * heights, named colours inside @media (forced-colors: active), color-mix() of tokens, and the declarations a caller allows by selector.
  */
@@ -37,6 +44,13 @@ const HEX = /#[0-9a-f]{3,8}\b/i;
 const SPACE_PROPS = /^(?:gap|row-gap|column-gap|padding(?:-[a-z-]+)?|margin(?:-[a-z-]+)?)$/;
 const ARITHMETIC = /^(?:calc|env|max|min|clamp)$/i;
 const LENGTH = /^-?\d+(?:\.\d+)?(?:px|rem|pt)$/i;
+const SIZE_PROPS = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis|flex)$/;
+const MOTION_PROPS = /^(?:transition|animation)(?:-duration|-delay|-timing-function)?$/;
+/** A px or rem literal anywhere in a value (inside a function or a var() fallback too), other than 0 and a 1px hairline. */
+const RAW_SIZE = /(?<![\w.-])(?!0(?:\.0+)?(?:px|rem)\b|1px\b)\d*\.?\d+(?:px|rem)\b/i;
+/** A time other than 0s. */
+const RAW_TIME = /(?<![\w.-])(?!0+(?:\.0+)?m?s\b)\d*\.?\d+m?s\b/i;
+const RAW_EASE = /\b(?:ease|ease-in|ease-out|ease-in-out|cubic-bezier)\b/i;
 
 /** A declaration; `selector` is its rule's, `context` every enclosing prelude (@media and rules), outermost first. */
 type Decl = { prop: string; value: string; selector: string; context: string; at: number };
@@ -217,6 +231,18 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 				return !ARITHMETIC.test(fn) || !/\b(?:env|var)\(/.test(p);
 			});
 			if (raw.length) say("raw spacing");
+		}
+		// Sizes: every px or rem in a width, height or flex basis, inside arithmetic too, is a --size-* (or a semantic
+		// size: --icon-size-*, --control-h-*, --touch-target, a layout token). %, viewport units, ch and em are relative.
+		if (SIZE_PROPS.test(prop) && RAW_SIZE.test(value)) say("raw size");
+		// Tracking: a --tracking-* token, or none.
+		if (prop === "letter-spacing" && !/^(?:0|normal|inherit|var\(--tracking-[\w-]+\))$/.test(value)) say("raw letter-spacing");
+		// Motion: durations and delays are --duration-* / --delay-* (or a face's --face-*); curves are --ease-*.
+		// linear and steps() are mechanical and allowed; so is 0s. Custom property names are not read as words.
+		if (MOTION_PROPS.test(prop)) {
+			const bare = value.replace(/--[\w-]+/g, " ");
+			if (RAW_TIME.test(bare)) say("raw duration");
+			if (RAW_EASE.test(bare)) say("raw easing");
 		}
 		// Variables.
 		if (opts.defined) {

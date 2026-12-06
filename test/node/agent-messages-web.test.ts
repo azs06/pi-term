@@ -70,7 +70,7 @@ describe("review fixes", () => {
 
 	it("spaces the bubble from the reply above as the user's is, and caps it at 520px", () => {
 		expect(rule(".item.agent-message")).toContain("padding-top: var(--space-4)");
-		expect(rule(".item.agent-message .body")).toContain("max-width: min(100%, 520px)");
+		expect(rule(".item.agent-message .body")).toContain("max-width: min(100%, var(--size-520))");
 	});
 
 	it("fills the column on a phone, as Phone.dc.html has it", () => {
