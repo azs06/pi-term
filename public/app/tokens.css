@@ -295,7 +295,7 @@
 	 *   title-3   a card's or a group's heading inside a section
 	 *   label     an item's name: a row, a setting, a field (one line)
 	 *   label-sm  an item's name in a dense list: the sidebar, menus, tabs
-	 *   label-xs  a pill's, a small button's or a tab's words
+	 *   label-xs  a pill's, a badge's, a small button's or a table head's words
 	 *   body      a paragraph (several lines)
 	 *   reading   the chat's messages, notes and documents
 	 *   small     a secondary line: a hint, a description
@@ -413,16 +413,23 @@
 		--type-input: 400 16px/24px var(--font-sans);
 	}
 }
-/* A touch screen: every field is at least 16px, which keeps iOS Safari from zooming in when it takes focus. */
+/*
+ * A touch screen: every field is 16px, which keeps iOS Safari from zooming in when it takes focus (!important: it
+ * outranks each field's own type token, whatever its size). A one-line field's line grows with it; a textarea keeps
+ * its own. A field that should be larger than 16px on a phone has to say so with !important too.
+ */
 @media (pointer: coarse) {
 	:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
-		font-size: max(var(--font-size-16), 1em) !important;
+		font-size: var(--font-size-16) !important;
+	}
+	:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select) {
+		line-height: 1.25 !important;
 	}
 }
-/* Printing: the light theme, whatever this device chose. */
+/* Printing: the light theme, whatever this device chose (doubled :root, to outrank style.css' theme rules). */
 @media print {
-	:root,
-	:root[data-theme] {
+	:root:root,
+	:root:root[data-theme] {
 		color-scheme: light;
 	}
 }
@@ -434,7 +441,7 @@
 	--type-input: 400 16px/24px var(--font-sans);
 }
 [data-pointer="coarse"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
-	font-size: max(var(--font-size-16), 1em) !important;
+	font-size: var(--font-size-16) !important;
 }
 
 /* Tier 2: colour roles (docs/design-system.md §3), and the surfaces that re-declare every one of them. */
@@ -705,7 +712,7 @@
 	color: var(--color-text);
 }
 
-/* Graphite: a dark block on the page (Today's running block, an approval card's header), in both themes. */
+/* Graphite: a dark block on the page (Today's running block), in both themes. */
 .surface-graphite {
 	--color-bg: light-dark(#17181a, var(--gray-d5));
 	--color-canvas: light-dark(#17181a, var(--gray-d5));

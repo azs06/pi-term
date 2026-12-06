@@ -153,7 +153,7 @@
 	</section>
 	<section>
 		<h2 class="pv-h">Chat · dark</h2>
-		<p class="pv-note">Messages 16px; the bar's agent name 16px semibold; the approval card floats (.surface-raised) with a Slack-style header; Approve is ink, Deny outlined.</p>
+		<p class="pv-note">Messages 16px; the bar's agent name 16px semibold; the approval card is a hairline card on the page with a Slack-style header; Approve is ink, Deny outlined.</p>
 		<div class="pv-frame"><div class="screen dark" data-w="1280"><div data-mock="chat"></div></div></div>
 	</section>
 	<section>
@@ -260,7 +260,7 @@
 				<p>Found it on <b>Studio Mac</b>. <code>lineTaxCents()</code> was rounding each line item before summing instead of rounding the taxable subtotal once:</p>
 				${phone ? "" : `<div class="code"><div class="lang">diff</div><div class="del">- <span class="kw">return</span> items.<span class="fn">reduce</span>((sum, i) =&gt; sum + Math.<span class="fn">round</span>(i.cents * rate), <span class="num">0</span>);</div><div class="add">+ <span class="kw">return</span> Math.<span class="fn">round</span>(items.<span class="fn">reduce</span>((sum, i) =&gt; sum + i.cents, <span class="num">0</span>) * rate);</div></div>`}
 			</div>
-			<div class="approval surface-raised">
+			<div class="approval">
 				<div class="approval-head"><div class="logo" style="width:var(--space-5);height:var(--space-5)">π</div>Main <i class="dot"></i><span class="muted">waiting for approval</span></div>
 				<div class="approval-body">
 					<div class="approval-title">Push branch fix/checkout-tax to kilnandclay-demo/shop</div>

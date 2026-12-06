@@ -1,59 +1,88 @@
 import { expect, it } from "vitest";
-import { checkCss, definedProperties } from "../../scripts/css-guard.ts";
+import { checkCss, definedProperties, injectedCss } from "../../scripts/css-guard.ts";
 
-// What the design system's guard (scripts/css-guard.ts) catches: every way the reviews found to slip past the first one.
-const caught = (css: string, defined?: Set<string>) => checkCss(css, { defined }).map((p) => p.why);
+// What the design system's guard (scripts/css-guard.ts) catches, with the reason it gives: every way the reviews found
+// to slip past it, and what it is meant to allow.
+const why = (css: string, defined?: Set<string>) => checkCss(css, { defined }).map((p) => p.why);
 
-it("catches colours in every form, on one line or after a comment", () => {
-	for (const css of [
-		".a { color: red; }",
-		".a {\n\tcolor: #ff0000;\n}",
-		"/* x */ .a { color: #ff0000; }",
-		".a { background: oklch(0.6 0.1 240); }",
-		".a { color: color(srgb 1 0 0); }",
-		".a { border-color: rgb(0 0 0 / 0.1); }",
-		".a { background-image: url(\"data:image/svg+xml,<svg stroke='%23888888'/>\"); }",
-	])
-		expect(caught(css), css).not.toEqual([]);
+it.each([
+	[".a { color: red; }", "named colour"],
+	[".A { COLOR: Red; }", "named colour"],
+	[".a {\n\tcolor: #ff0000;\n}", "colour outside tokens"],
+	["/* x */ .a { color: #ff0000; }", "colour outside tokens"],
+	[".a { background: oklch(0.6 0.1 240); }", "colour outside tokens"],
+	[".a { color: color(srgb 1 0 0); }", "colour outside tokens"],
+	[".a { border-color: rgb(0 0 0 / 0.1); }", "colour outside tokens"],
+	[".a { color: var(--text, red); }", "named colour"],
+	[".a { background-image: url(\"data:image/svg+xml,<svg stroke='%23888888'/>\"); }", "colour in a data URI"],
+	[".a { background-image: url(\"data:image/svg+xml;charset=utf-8,<svg fill='%23ff0000'/>\"); }", "colour in a data URI"],
+	[".a { background-image: url(\"data:image/svg+xml;utf8,<svg stroke='red'/>\"); }", "colour in a data URI"],
+	[".a { background-image: url(\"data:image/svg+xml,<svg fill='rgb(1,2,3)'/>\"); }", "colour in a data URI"],
+])("catches %s as a %s", (css, reason) => {
+	expect(why(css)).toContain(reason);
 });
 
-it("catches raw type, corners, layers and spacing", () => {
-	for (const css of [
-		".a { font: 500 15px/1 Arial; }",
-		".a { font-size: 0.9375rem; }",
-		".a { font-size: calc(15px); }",
-		".a { --trees-font-size-override: 12px; }",
-		".a { font-weight: 700; }",
-		".a { line-height: 20px; }",
-		".a { border-radius: 7px; }",
-		".a { z-index: 9999; }",
-		".a { padding: 13px 9px; }",
-		".a { gap: 10px; }",
-	])
-		expect(caught(css), css).not.toEqual([]);
+it.each([
+	[".a { font: 500 15px/1 Arial; }", "raw font size"],
+	[".a { font-size: 0.9375rem; }", "raw font size"],
+	[".a { font-size: calc(15px); }", "raw font size"],
+	[".a { --trees-font-size-override: 12px; }", "raw font size"],
+	[".a { font-weight: 700; }", "font weight outside 400/500/600"],
+	[".a { font: 700 1em/1 var(--font-sans); }", "font weight outside 400/500/600"],
+	[".a { line-height: 20px; }", "raw line height"],
+	[".a { border-radius: 7px; }", "raw corner"],
+	[".a { border-radius: calc(99px); }", "raw corner"],
+	[".a { z-index: 9999; }", "raw z-index"],
+	[".a { z-index: calc(var(--z-sticky) + 9999); }", "raw z-index"],
+	[".a { padding: 13px 9px; }", "raw spacing"],
+	[".a { padding: 13px!important; }", "raw spacing"],
+	[".a { padding: 99px max(1px, 2px); }", "raw spacing"],
+	[".a { gap: 1.25rem; }", "raw spacing"],
+	[".a { gap: 10px; }", "raw spacing"],
+])("catches %s as a %s", (css, reason) => {
+	expect(why(css)).toContain(reason);
 });
 
-it("catches a variable defined nowhere, and not one with a fallback or one a script sets", () => {
-	const defined = definedProperties([":root { --radius-md: 8px; }", 'el.style.setProperty("--drawer-progress", "1")']);
-	expect(caught(".a { border-radius: var(--radius); }", defined)).toEqual(["--radius is defined nowhere"]);
-	expect(caught(".a { border-radius: var(--radius, 8px); }", defined)).not.toContain("--radius is defined nowhere");
-	expect(caught(".a { opacity: var(--drawer-progress); border-radius: var(--radius-md); }", defined)).toEqual([]);
+it("catches a variable declared nowhere, and not one with a fallback or one a script writes", () => {
+	const defined = definedProperties([":root { --radius-md: 8px; } /* --ghost: 1px; */"], ['el.style.setProperty("--drawer-progress", "1"); const g = el.getPropertyValue("--gutter");']);
+	expect(why(".a { border-radius: var(--radius); }", defined)).toEqual(["--radius is defined nowhere"]);
+	expect(why(".a { border-radius: var( --radius ); }", defined)).toEqual(["--radius is defined nowhere"]);
+	expect(why(".a { width: var(--ghost); }", defined), "a commented-out declaration defines nothing").toEqual(["--ghost is defined nowhere"]);
+	expect(why(".a { width: var(--gutter); }", defined), "a script that only reads one defines nothing").toEqual(["--gutter is defined nowhere"]);
+	expect(why(".a { border-radius: var(--radius, 8px); }", defined)).not.toContain("--radius is defined nowhere");
+	expect(why(".a { opacity: var(--drawer-progress); border-radius: var(--radius-md); }", defined)).toEqual([]);
 });
 
 it("allows tokens, hairlines, safe-area arithmetic, masks, em sizes and system colours", () => {
 	expect(
-		caught(`.a {
+		why(`.a {
 	color: var(--color-text);
 	font: var(--type-label);
+	font: 400 var(--glyph-size-22)/1 var(--font-emoji);
 	line-height: 1;
 	font-size: 0.92em;
 	border-radius: calc(var(--radius-lg) - 1px) var(--radius-full) 0 50%;
 	z-index: calc(var(--z-dialog) - 1);
-	padding: calc(8px + env(safe-area-inset-top)) var(--space-2) 1px;
+	padding: calc(8px + env(safe-area-inset-top)) var(--space-2) 1px max(var(--space-2), env(safe-area-inset-left));
 	margin-top: -3px;
 	mask-image: linear-gradient(to bottom, transparent, #000 6px);
 	background: var(--avatar-orange);
+	background: color-mix(in srgb, currentColor 7%, transparent);
 }
 @media (forced-colors: active) { .b { outline: 2px solid CanvasText; } }`),
 	).toEqual([]);
+});
+
+it("allows exactly the declaration it is told to, in exactly that rule", () => {
+	const allow = [{ selector: ".video", declaration: "background: #000" }];
+	expect(checkCss(".video { background: #000; }", { allow })).toEqual([]);
+	expect(checkCss(".video { background: #000; font-size: 13px; }", { allow }).map((p) => p.why)).toEqual(["raw font size"]);
+	expect(checkCss(".other .video { background: #000; }", { allow }).map((p) => p.why)).toEqual(["colour outside tokens"]);
+});
+
+it("reads the CSS a script injects, and not its other templates", () => {
+	const src = 'const label = `a ${x} b`;\nconst DIFF_CSS = `:host { --diffs-font-size: 12px; }\n[x] { border-radius: var(--radius); }`;\nconst other = `#fff`;\nopts = { unsafeCSS: `.a { gap: ${n}px; }` };';
+	const blocks = injectedCss(src);
+	expect(blocks.map((b) => b.line)).toEqual([2, 5]);
+	expect(why(blocks[0]!.text, new Set())).toEqual(["raw font size", "--radius is defined nowhere"]);
 });

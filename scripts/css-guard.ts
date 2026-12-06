@@ -1,23 +1,26 @@
 /**
  * The design system's guard (docs/design-system.md §7): CSS draws only with the tokens of public/app/tokens.css.
- * checkCss() returns every declaration that bypasses them. scripts/design-audit.ts --check runs it over
- * public/app/style.css and the CSS the app injects from TypeScript; test/node/design-tokens.test.ts runs that in CI,
- * and test/node/css-guard.test.ts shows what it catches.
+ * checkCss() returns every declaration that bypasses them, with why. scripts/design-audit.ts --check runs it over
+ * public/app/style.css and the CSS the app injects from TypeScript (injectedCss()); test/node/design-tokens.test.ts
+ * runs that in CI, and test/node/css-guard.test.ts shows what it catches and what it allows.
  *
- * Caught, in any declaration (one per line or several on one):
- *   colour     hex, rgb()/hsl()/hwb()/lab()/lch()/oklab()/oklch()/color(), a named colour, a %23 hex in a data URI
- *   type       a px/rem/pt font size (font-size, the font shorthand, a custom property named …font-size…);
- *              a font-weight other than 400, 500, 600; a px or rem line-height
- *   corners    a raw length in border-radius
- *   layers     a raw z-index other than 0, -1 or auto
- *   space      a raw px gap, padding or margin other than 1px and 3px (hairline nudges), outside calc()/env()/
- *              max()/min()/clamp() (the safe-area arithmetic)
- *   variables  var(--x) without a fallback, where --x is defined nowhere
- * Allowed: mask images (their #000 sets alpha, not colour), em and % sizes (relative to the text they sit in),
- * unitless line heights, system colours (forced-colors), and the exceptions a caller passes.
+ * Declarations are read with a tokenizer that respects strings, url()s and brackets, so a ";" inside a data URI, a
+ * rule on one line or a comment before a declaration changes nothing. Each value is checked part by part:
+ *   colour     hex, rgb()/hsl()/hwb()/lab()/lch()/oklab()/oklch()/color(), a named colour (a var() fallback too),
+ *              any of these inside a data URI (decoded)
+ *   type       a px/rem/pt font size (font-size, the font shorthand, a custom property named …font-size…); a weight
+ *              other than 400, 500, 600 (font-weight, or the font shorthand's); a px or rem line height
+ *   corners    a raw length in border-radius, unless it adjusts a --radius-* token (calc(var(--radius-lg) - 1px))
+ *   layers     a raw z-index, unless it is 0, -1, auto, a --z-* token, or one adjusted by 1 or 2
+ *   space      a raw px or rem gap, padding or margin other than 1px and 3px (hairline nudges); inside calc(),
+ *              env(), max(), min() and clamp() raw px are the safe-area arithmetic and allowed
+ *   variables  var(--x) without a fallback, where --x is declared nowhere (in CSS, or written by a script)
+ * Allowed: mask images (their #000 sets alpha), em and % sizes (relative to the text they sit in), unitless line
+ * heights, system colours (forced-colors), color-mix() of tokens, and the declarations a caller allows by selector.
  */
 
 export type Problem = { line: number; text: string; why: string };
+export type Allow = { selector: string; declaration: string };
 
 const NAMED = new Set(
 	"aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split(
@@ -27,74 +30,238 @@ const NAMED = new Set(
 const COLOR_FN = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i;
 const HEX = /#[0-9a-f]{3,8}\b/i;
 const SPACE_PROPS = /^(?:gap|row-gap|column-gap|padding(?:-[a-z-]+)?|margin(?:-[a-z-]+)?)$/;
-const ARITHMETIC = /\b(?:calc|env|max|min|clamp)\(/;
+const ARITHMETIC = /^(?:calc|env|max|min|clamp)$/i;
+const LENGTH = /^-?\d+(?:\.\d+)?(?:px|rem|pt)$/i;
 
-/** Comments become spaces, so offsets and line numbers stay where they were. */
-const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
-/** A value with its url()s and strings blanked (a selector-like or path-like text isn't a colour). */
-const withoutUrls = (v: string) => v.replace(/url\([^)]*\)/g, "url()").replace(/"[^"]*"|'[^']*'/g, '""');
+type Decl = { prop: string; value: string; selector: string; at: number };
 
-export function checkCss(css: string, opts: { defined?: Set<string>; allow?: RegExp[]; name?: string } = {}): Problem[] {
-	const text = stripComments(css);
-	const problems: Problem[] = [];
-	const allowed: [number, number][] = [];
-	for (const re of opts.allow ?? []) {
-		for (const m of text.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"))) allowed.push([m.index!, m.index! + m[0].length]);
+/** Comments become spaces, so offsets and line numbers stay where they were. Strings are left alone. */
+function stripComments(css: string): string {
+	let out = "";
+	for (let i = 0; i < css.length; i++) {
+		const c = css[i]!;
+		if (c === '"' || c === "'") {
+			const end = endOfString(css, i);
+			out += css.slice(i, end);
+			i = end - 1;
+		} else if (c === "/" && css[i + 1] === "*") {
+			const end = css.indexOf("*/", i + 2);
+			const stop = end < 0 ? css.length : end + 2;
+			out += css.slice(i, stop).replace(/[^\n]/g, " ");
+			i = stop - 1;
+		} else out += c;
 	}
+	return out;
+}
+function endOfString(css: string, i: number): number {
+	const q = css[i];
+	for (let j = i + 1; j < css.length; j++) {
+		if (css[j] === "\\") j++;
+		else if (css[j] === q) return j + 1;
+	}
+	return css.length;
+}
+
+/** Every declaration, with the selector of the rule it is in. */
+function declarations(css: string): Decl[] {
+	const text = stripComments(css);
+	const out: Decl[] = [];
+	const selectors: string[] = [];
+	let start = 0;
+	let depth = 0; // brackets: ( and [
+	const flush = (end: number, closing: boolean) => {
+		const chunk = text.slice(start, end);
+		const colon = topLevelColon(chunk);
+		if (colon > 0) {
+			const prop = chunk.slice(0, colon).trim().toLowerCase();
+			const value = chunk.slice(colon + 1).trim();
+			if (/^(?:--[\w-]+|-?[a-z][a-z-]*)$/.test(prop) && value) {
+				const lead = chunk.length - chunk.trimStart().length;
+				out.push({ prop, value, selector: selectors.at(-1) ?? "", at: start + lead });
+			}
+		}
+		void closing;
+	};
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i]!;
+		if (c === '"' || c === "'") {
+			i = endOfString(text, i) - 1;
+		} else if (c === "(" || c === "[") depth++;
+		else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+		else if (depth === 0 && c === ";") {
+			flush(i, false);
+			start = i + 1;
+		} else if (depth === 0 && c === "{") {
+			selectors.push(text.slice(start, i).trim().replace(/\s+/g, " "));
+			start = i + 1;
+		} else if (depth === 0 && c === "}") {
+			flush(i, true);
+			selectors.pop();
+			start = i + 1;
+		}
+	}
+	return out;
+}
+function topLevelColon(chunk: string): number {
+	let depth = 0;
+	for (let i = 0; i < chunk.length; i++) {
+		const c = chunk[i];
+		if (c === '"' || c === "'") i = endOfString(chunk, i) - 1;
+		else if (c === "(" || c === "[") depth++;
+		else if (c === ")" || c === "]") depth--;
+		else if (c === ":" && depth === 0) return i;
+	}
+	return -1;
+}
+
+/** A value's top-level parts: words, and functions with their arguments (`calc(…)`). */
+function parts(value: string): string[] {
+	const out: string[] = [];
+	let cur = "";
+	let depth = 0;
+	for (let i = 0; i < value.length; i++) {
+		const c = value[i]!;
+		if (c === '"' || c === "'") {
+			const end = endOfString(value, i);
+			cur += value.slice(i, end);
+			i = end - 1;
+			continue;
+		}
+		if (c === "(") depth++;
+		if (c === ")") depth--;
+		if (depth === 0 && /[\s,/]/.test(c)) {
+			if (cur) out.push(cur);
+			cur = "";
+			continue;
+		}
+		cur += c;
+	}
+	if (cur) out.push(cur);
+	return out;
+}
+const fnName = (part: string) => /^([a-z-]+)\(/i.exec(part)?.[1]?.toLowerCase();
+
+/** What a data URI draws, decoded; other url()s and strings blanked (a path or a name isn't a colour). */
+function colourText(value: string): { plain: string; data: string } {
+	let data = "";
+	const plain = value
+		.replace(/url\(\s*(?:"(data:[^"]*)"|'(data:[^']*)'|(data:[^)]*))\s*\)/gi, (_, a?: string, b?: string, c?: string) => {
+			const uri = a ?? b ?? c ?? "";
+			try {
+				data += " " + decodeURIComponent(uri.replace(/^data:[^,]*,/, ""));
+			} catch {
+				data += " " + uri;
+			}
+			return "url()";
+		})
+		.replace(/url\([^)]*\)/gi, "url()")
+		.replace(/"[^"]*"|'[^']*'/g, '""');
+	return { plain, data };
+}
+/** The words a value names, its custom-property names removed (var(--avatar-orange) names no colour). */
+const words = (v: string) => v.replace(/--[\w-]+/g, " ").split(/[^a-z]+/i).filter(Boolean).map((w) => w.toLowerCase());
+
+export function checkCss(css: string, opts: { defined?: Set<string>; allow?: Allow[] } = {}): Problem[] {
+	const problems: Problem[] = [];
+	const text = stripComments(css);
 	const lineOf = (at: number) => text.slice(0, at).split("\n").length;
-	const decl = /(--[\w-]+|[a-z-]+)\s*:\s*([^;{}]+?)\s*(?=;|\})/g;
-	for (const m of text.matchAll(decl)) {
-		const at = m.index!;
-		const prop = m[1]!.toLowerCase();
-		const value = m[2]!;
-		// A selector's pseudo-class (a:hover {) never reaches here: its "value" runs into the "{".
-		if (allowed.some(([a, b]) => at >= a && at < b)) continue;
-		const say = (why: string) => problems.push({ line: lineOf(at), text: `${prop}: ${value}`.replace(/\s+/g, " ").trim(), why });
-		const bare = withoutUrls(value);
-		const isMask = /^(?:-webkit-)?mask(?:-image)?$/.test(prop);
+	for (const { prop, value: raw, selector, at } of declarations(css)) {
+		const value = raw.replace(/\s*!important\s*$/i, "");
+		const shown = `${prop}: ${raw}`.replace(/\s+/g, " ");
+		if (opts.allow?.some((a) => a.selector === selector && a.declaration === `${prop}: ${value}`)) continue;
+		const say = (why: string) => problems.push({ line: lineOf(at), text: shown, why });
+		const top = parts(value);
 
 		// Colour.
-		if (!isMask) {
-			if (HEX.test(bare) || COLOR_FN.test(bare)) say("colour outside tokens");
-			else if (bare.replace(/var\([^)]*\)/g, "").split(/[^a-z-]+/i).some((w) => NAMED.has(w.toLowerCase()))) say("named colour");
-			if (/%23[0-9a-f]{3,8}/i.test(value)) say("colour in a data URI");
+		if (!/^(?:-webkit-)?mask(?:-image)?$/.test(prop)) {
+			const { plain, data } = colourText(value);
+			const inForced = /forced-colors/.test(selector);
+			if (HEX.test(plain) || COLOR_FN.test(plain)) say("colour outside tokens");
+			else if (!inForced && words(plain).some((w) => NAMED.has(w))) say("named colour");
+			if (data && (HEX.test(data) || COLOR_FN.test(data) || words(data.replace(/<\/?[a-z]+|[a-z-]+=/gi, " ")).some((w) => NAMED.has(w))))
+				say("colour in a data URI");
 		}
 		// Type.
-		const sizeish = prop === "font-size" || (prop.startsWith("--") && prop.includes("font-size"));
-		if (sizeish && /(?<![\w-])\d+(?:\.\d+)?(?:px|rem|pt)\b/.test(bare) && !/^max\(var\(--font-size-16\), 1em\)/.test(bare.replace(/\s*!important/, "")))
-			say("raw font size");
-		if (prop === "font" && /(?<![\w-])\d+(?:\.\d+)?(?:px|rem|pt)\b/.test(bare)) say("raw font size");
-		if (prop === "font-weight" && !/^(?:400|500|600|inherit|normal|var\(.+\))$/.test(bare.trim())) say("font weight outside 400/500/600");
-		if (prop === "line-height" && /\d(?:px|rem)\b/.test(bare)) say("raw line height");
+		const rawLengthIn = (v: string) => parts(v).some((p) => LENGTH.test(p) || (fnName(p) && /(?<![\w-])\d+(?:\.\d+)?(?:px|rem|pt)\b/.test(p.replace(/var\([^)]*\)/g, ""))));
+		if ((prop === "font-size" || (prop.startsWith("--") && prop.includes("font-size"))) && rawLengthIn(value)) say("raw font size");
+		if (prop === "font") {
+			const sizes = top.filter((p) => !/^(?:normal|italic|oblique|semi-condensed|condensed|expanded|small-caps)$/i.test(p));
+			if (sizes.some((p) => /^\d+(?:\.\d+)?(?:px|rem|pt)$/i.test(p))) say("raw font size");
+			const weight = top.find((p) => /^\d{3}$|^(?:bold|bolder|lighter)$/i.test(p));
+			if (weight && !/^(?:400|500|600)$/.test(weight)) say("font weight outside 400/500/600");
+		}
+		if (prop === "font-weight" && !/^(?:400|500|600|inherit|normal|var\(--[\w-]+\))$/.test(value)) say("font weight outside 400/500/600");
+		if (prop === "line-height" && top.some((p) => /\d(?:px|rem)$/i.test(p))) say("raw line height");
 		// Corners.
 		if (/^border(?:-[a-z]+)*-radius$/.test(prop) || (prop.startsWith("--") && prop.endsWith("radius-override"))) {
-			// A token adjusted by a hairline (calc(var(--radius-lg) - 1px), an inner corner) is the token.
-			const outside = bare.replace(/var\([^)]*\)/g, "T").replace(/calc\([^()]*\)/g, "T");
-			if (/(?<![\w-])[1-9]\d*(?:\.\d+)?(?:px|rem|em)\b/.test(outside)) say("raw corner");
+			for (const p of top) {
+				if (LENGTH.test(p) && !/^0(?:px)?$/.test(p)) say("raw corner");
+				else if (fnName(p) === "calc" && !/var\(--radius-/.test(p)) say("raw corner");
+			}
 		}
 		// Layers.
-		if (prop === "z-index" && !/^(?:0|-1|auto|inherit|var\(.+\)|calc\(var\(.+\))$/.test(bare.trim())) say("raw z-index");
-		// Space.
-		if (SPACE_PROPS.test(prop) && !ARITHMETIC.test(bare)) {
-			const raw = bare.split(/\s+/).filter((t) => /^-?\d+(?:\.\d+)?px$/.test(t) && !/^-?[13]px$/.test(t));
+		if (prop === "z-index" && !/^(?:0|-1|auto|inherit|var\(--z-[\w-]+\)|calc\(var\(--z-[\w-]+\) [+-] [12]\))$/.test(value)) say("raw z-index");
+		// Space: each top-level part; px inside arithmetic is the safe-area's.
+		if (SPACE_PROPS.test(prop)) {
+			const raw = top.filter((p) => {
+				const fn = fnName(p);
+				if (!fn) return LENGTH.test(p) && !/^-?[13]px$|^-?0(?:px)?$/.test(p);
+				return !ARITHMETIC.test(fn) && fn !== "var" && /\d(?:px|rem)\b/.test(p);
+			});
 			if (raw.length) say("raw spacing");
 		}
 		// Variables.
 		if (opts.defined) {
-			for (const v of value.matchAll(/var\((--[\w-]+)\s*\)/g)) if (!opts.defined.has(v[1]!)) say(`${v[1]} is defined nowhere`);
+			for (const v of value.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) if (!opts.defined.has(v[1]!)) say(`${v[1]} is defined nowhere`);
 		}
 	}
 	return problems;
 }
 
-/** Every custom property a stylesheet or a script defines (declared in CSS, or named as a string in TS). */
-export function definedProperties(sources: string[]): Set<string> {
+/**
+ * Every custom property something declares: a CSS declaration (comments stripped), or a script's write of one:
+ * setProperty("--x", …), a style object's "--x": key. A script that only reads one (getPropertyValue) defines nothing.
+ */
+export function definedProperties(stylesheets: string[], scripts: string[] = []): Set<string> {
 	const out = new Set<string>();
-	for (const src of sources) {
-		for (const m of src.matchAll(/(--[\w-]+)\s*:/g)) out.add(m[1]!);
-		// Set from a script: style={{ "--x": … }}, setProperty("--x", …), or a template that builds the name.
-		for (const m of src.matchAll(/["'`](--[\w-]+)["'`]/g)) out.add(m[1]!);
-		for (const m of src.matchAll(/["'`](--[\w-]+)-\$\{/g)) out.add(`${m[1]}-*`);
+	for (const css of stylesheets) for (const d of declarations(css)) if (d.prop.startsWith("--")) out.add(d.prop);
+	for (const src of scripts) {
+		const code = src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+		for (const m of code.matchAll(/setProperty\(\s*["'`](--[\w-]+)["'`]/g)) out.add(m[1]!);
+		for (const m of code.matchAll(/["'`](--[\w-]+)["'`]\s*:/g)) out.add(m[1]!);
+		for (const m of code.matchAll(/\[\s*["'`](--[\w-]+)["'`]\s*\]\s*:/g)) out.add(m[1]!);
+		// CSS a script holds (injectedCss) declares what it declares.
+		for (const css of injectedCss(src)) for (const d of declarations(css.text)) if (d.prop.startsWith("--")) out.add(d.prop);
+	}
+	return out;
+}
+
+/**
+ * The CSS a script injects: a template literal assigned to a *_CSS constant or given as unsafeCSS. Read with the
+ * template's own rules (escapes, ${…} with nested braces), so a stray backtick elsewhere can't misalign it.
+ */
+export function injectedCss(src: string): { text: string; line: number }[] {
+	const out: { text: string; line: number }[] = [];
+	for (const m of src.matchAll(/(?:\b[A-Z][A-Z0-9_]*_CSS\s*=|\bunsafeCSS\s*:)\s*`/g)) {
+		const start = m.index! + m[0].length;
+		let i = start;
+		let text = "";
+		while (i < src.length && src[i] !== "`") {
+			if (src[i] === "\\") {
+				text += src.slice(i, i + 2);
+				i += 2;
+			} else if (src[i] === "$" && src[i + 1] === "{") {
+				let depth = 1;
+				i += 2;
+				while (i < src.length && depth > 0) {
+					if (src[i] === "{") depth++;
+					else if (src[i] === "}") depth--;
+					i++;
+				}
+				text += "0";
+			} else text += src[i++];
+		}
+		out.push({ text, line: src.slice(0, start).split("\n").length });
 	}
 	return out;
 }

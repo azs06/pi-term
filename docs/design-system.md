@@ -29,7 +29,7 @@ before (54.6 KB against 52.9 KB), mostly the four surfaces each re-declaring eve
    a raw font size or a scale step. A one-off value means a token is missing; add it to the script.
 3. **One type scale, a few sizes.** Seven sizes on every screen and pointer, each with one job.
 4. **Write each theme once.** Each colour is `light-dark(light, dark)`, and the root's `color-scheme` picks the theme.
-5. **Contrast is checked by CI.** 946 checks, generated from the roles for every surface in both themes: text 4.5:1
+5. **Contrast is checked by CI.** 954 checks, generated from the roles for every surface in both themes: text 4.5:1
    (7:1 for body text on the page), control edges, focus rings, marks and solids against their ground 3:1, and
    hover and pressed states visibly different.
 
@@ -103,7 +103,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `:root`, `.surface-page` | the page; `.surface-page` returns to it inside another surface | ink on white | near-white on gray-2 |
 | `.surface-nav` | the sidebar | sand ground, sand ink and fills; accent is ink, as today | gray-1 ground; accent ink |
 | `.surface-graphite` | Today's running block | the dark roles on `#17181a` | the dark roles on gray-5 |
-| `.surface-raised` | menus, popovers, dialogs, the avatar picker, the Save bar | as the page (white) | gray-3 ground, fills a step up (gray-4/5/6); a sheet under 720px, where it fills the screen, is the page |
+| `.surface-raised` | menus, popovers, dialogs, the avatar picker, the Save bar | as the page (white) | gray-3 ground, fills a step up (gray-4/5/6); a sheet under 720px (full-screen or a bottom sheet) is the page there, as on main |
 
 - Graphite is dark in both themes: its roles use the fixed dark steps, its fills and borders are tints of white,
   and its muted words and hues sit a little nearer white than on the dark page, because graphite is lighter.
@@ -189,9 +189,11 @@ them (graphite takes the dark halves), and CI checks each at 4.5:1 on a fill and
 
 Under `forced-colors: active` the system draws text, grounds and edges in its own colours and drops backgrounds
 and shadows. What is current or picked (`aria-current`, `aria-selected`, `aria-pressed`, `.is-active`) takes a
-2px `CanvasText` outline inset by 2px (style.css, end); status marks keep their own colours
-(`forced-color-adjust: none`) and the words beside them. Printing uses the light theme whatever this device chose
-(tokens.css: `@media print { :root, :root[data-theme] { color-scheme: light } }`).
+2px `CanvasText` outline inset by 2px, in `:where()` so a focus ring (2px `Highlight`, offset 2px) still wins over
+it; selects, checkboxes and radios go back to the system's own (`appearance: auto`), which keep their arrow and tick;
+a status mark is a 1px `CanvasText` ring beside its words (style.css, end). Printing uses the light theme whatever this device chose
+(tokens.css: `@media print { :root:root, :root:root[data-theme] { color-scheme: light } }`, doubled to outrank
+style.css' theme rules, which load after it).
 
 ## 4. Type
 
@@ -234,11 +236,13 @@ Rules:
   the same values, for previews and tests on a computer.
 - Use a token whole (`font: var(--type-label)`). The `font` shorthand resets `font-variant-numeric` and leaves
   `letter-spacing` alone, so: figures that line up add `tabular-nums`; display and title-1 add their `--tracking-*`.
-- Allowed modifiers: `font-weight` 400, 500 or 600 (a strong word, a count); `line-height: 1` on a control sized by
-  its padding rather than a height (50 rules: their boxes keep main's size); a unitless line height for prose sized
-  in `em` (a reply's tables and headings).
-- **Every field is at least 16px on a touch screen** (tokens.css, `pointer: coarse`), whatever its type token, so
-  iOS Safari doesn't zoom in on focus.
+- Allowed modifiers: `font-weight` 400, 500 or 600 (a strong word, a count, a mono badge); `line-height: 1` where
+  main had it: a bare `button` and the controls sized by their padding rather than a height (their boxes keep main's
+  size), and a few one-line things that sit in a fixed box (the sidebar's brand, a tile's letter, a folded approval's
+  place); a unitless line height for prose sized in `em` (a reply's tables and headings).
+- **Every field is 16px on a touch screen** (tokens.css, `pointer: coarse`, `!important`), whatever its type token,
+  so iOS Safari doesn't zoom in on focus; a one-line field's line grows to 1.25 with it. The composer's model picker is
+  one of them: on a phone it reads 16px mono and truncates sooner than main's 12.5px.
 - **Glyphs aren't text:** an emoji or a letter sized to its tile, a symbol in a control, a miniature preview use
   `--glyph-size-*` (10, 15, 18, 22, 24, 26, 30, 38), not the type scale.
 - Muted colour goes with `small`, `caption` and `overline`, and with a navigation entry that isn't the current one
@@ -278,9 +282,9 @@ Rules:
   | Token | Value | Today |
   |---|---|---|
   | `--z-raised` | 1 | 1 (sticky table heads, a code block's copy button) |
-  | `--z-sticky` | 10 | 2 (page bars, over sticky table heads); the changes panel (15) is `--z-sticky` + 1 |
+  | `--z-sticky` | 10 | 2 (page bars, over sticky table heads); `--z-sticky` + 1: the changes panel (15), the project page's session dock (5) and the avatar picker (5), over the page's sticky bars and under the drawer |
   | `--z-drawer` | 20 | 19 / 20 (sidebar backdrop / sidebar) |
-  | `--z-popover` | 30 | 25 (menu scrim), 35 (rail tooltip), 5 (the avatar picker, over sticky bars) |
+  | `--z-popover` | 30 | 25 (menu scrim), 35 (rail tooltip) |
   | `--z-dialog` | 40 | 40 / 41 (avatar picker scrim / picker) |
   | `--z-toast` | 50 | 30. Toasts are `popover` and dialogs `showModal()`: the browser's top layer orders them, not z-index |
 
@@ -308,13 +312,13 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 
 | Page | Title | Sections | Groups and items | Supporting | Changes from today |
 |---|---|---|---|---|---|
-| Chat | agent name `title-2`, status `code-sm` muted | — | tool name `label`; approval title `title-3` | messages `reading`; tool state `small` muted; command `code-sm`; from labels `caption` muted | Greeting stays `display`. Tool rows 14.5 → 14. `.approval-what` gets one definition (15 and 14.5 today). |
+| Chat | agent name `title-2`, status `code-sm` muted | — | tool name `label`; approval title `title-3` | messages `reading`; tool state `small` muted (beside its 14px name); command `code-sm`; from labels `caption` muted | Greeting stays `display`. Tool rows 14.5 → 14. `.approval-what` gets one definition (15 and 14.5 today). |
 | Today | bar `title-1` | Needs attention, Next up, Today… `title-2` | a day or "In 2 hours" `title-3`; item `label` | detail `small` muted; time `code-sm` muted | The running block's title (17/600, a section heading's size) becomes `title-3` on graphite. |
-| Memory | bar `title-1` | `title-2` + `small` description | group `label` | role tag `caption` muted, not uppercase; budgets `code-sm` | Empty state `title-2`. |
+| Memory | bar `title-1` | `title-2` + `small` description | group `label` | role tag `caption` muted, not uppercase; source pills `label-xs`; budgets `code-sm` | Empty state `title-2`. |
 | Artifacts | bar `title-1` | `title-2` when the list is grouped | name `label` | `small` meta; tile title `label-sm` (was 12/600) | — |
-| Usage | bar `title-1` | `title-2` | figure label `small` muted; figure `figure-sm` | the total `figure`; table head `caption` muted; cells `code-sm`; axis `caption` | Figure 34 → 28, in mono. |
+| Usage | bar `title-1` | `title-2` | figure label `small` muted; figure `figure-sm` | the total `figure`; cells `code-sm`; axis `caption`; table head `label-xs` muted | Figure 34 → 28, in mono. |
 | Settings | bar `title-1` | `title-2` + `small` description | setting `label`; an integration's sub-heading `title-3` | value and hint `small` muted (a value was label-sized) | `.settings-head` gets one definition (three today). |
-| Project | bar `title-1` (the project's name) | cards `title-2` | side column heading `title-3`; session, PR `label` | facts `small` muted; badges `badge` | The in-page h1 goes, so the name shows once at every width. The side column's heading was 13.5px over 15px items. |
+| Project | bar `title-1` (the project's name) | cards `title-2` | side column heading `title-3`; session, PR `label` | facts `small` muted; badges and pills `label-xs` | The in-page h1 goes, so the name shows once at every width. The side column's heading was 13.5px over 15px items. |
 | Files | bar `title-1` | rail groups `.overline` | file rows `label-sm`; README name `title-3` | sizes, dates `code-sm` muted | Empty and error titles `title-2` (16/600 off-scale today). |
 | Agent page | bar `title-1` (the agent's name) | Today, Setup at a glance `title-2` | form groups (`.agent-section`) `title-3`; field labels `label` | hints `small`; metric heads `small` muted; metric values `figure-sm` | The name field becomes an ordinary input, not an 18px hero repeating the bar. The 11px uppercase eyebrows become `title-2`; the 15px section heads, which tied with field labels, become `title-3`. |
 | Sidebar | product name `title-3` | groups `.overline` | rows `label-sm` | preview `caption` muted; times `code-sm` muted; unread `badge` | Rows 13.5 → 13. |
@@ -337,14 +341,18 @@ Done, one commit per step on `pi/design-tokens-audit`. Screenshots of eight page
 | 7. Guard | code and avatar colours generated; the last raw colours replaced; `design-audit.ts --check` in CI | the switch track |
 | Review fixes | the sidebar's group labels; diff corners; phone sheets are the page; padding-sized controls keep main's height; picker layer; control heights and 16px touch fields; forced colours and print; tooltip roles; per-page table; a stronger guard | fixtures of the running block and an approval card against main's stylesheet |
 
-The guard (scripts/css-guard.ts, tested in test/node/css-guard.test.ts) reads every declaration of style.css and of
-the CSS injected from TypeScript (the diff viewer, the file trees), comments stripped, one per line or several on
-one. It fails on: a colour in any form (hex, `rgb()` … `oklch()`, `color()`, a named colour, a `%23` hex in a data
-URI); a px/rem/pt font size; a font weight other than 400/500/600; a px line height; a raw corner, z-index or
-spacing value; and `var(--x)` with no fallback where `--x` is defined nowhere (in CSS, or set by a script).
-It allows: mask gradients (`#000` sets alpha), em and % sizes, unitless line heights, 1px/3px nudges, safe-area
-arithmetic, system colours in `forced-colors`, the video's black letterbox and the hosted-app iframe's white
-page. index.html's boot splash (it paints before the stylesheet loads) and inline `style={{}}` widths are outside it.
+The guard (scripts/css-guard.ts, tested in test/node/css-guard.test.ts, each case by the reason it gives) reads
+every declaration of style.css and of every `*_CSS` / `unsafeCSS` template in the app's TypeScript, with a
+tokenizer that respects strings, url()s and brackets. It checks each part of a value and fails on: a colour in any
+form (hex, `rgb()` … `oklch()`, `color()`, a named colour, a `var()` fallback's, one inside a data URI); a px/rem/pt
+font size; a weight other than 400/500/600 (`font-weight` or the `font` shorthand's); a px line height; a raw corner
+(or a `calc()` that adjusts no `--radius-*`); a raw z-index (or a `--z-*` adjusted by more than 2); a raw px or rem
+gap, padding or margin; and `var(--x)` with no fallback where nothing declares `--x` (a CSS declaration, or a
+script's `setProperty` or style-object key; a read doesn't count, nor a comment). It allows: mask gradients, em and %
+sizes, unitless line heights, 1px/3px nudges, px inside `calc()`/`env()`/`max()`/`min()`/`clamp()` (the safe-area
+arithmetic), system colours in `forced-colors`, `color-mix()` of tokens (not contrast-checked), and two declarations
+by their rule: `.files-media-video { background: #000 }` (a video's letterbox) and `.viewer-body iframe { background:
+#fff }` (a hosted page's own ground). index.html's boot splash (it paints before the stylesheet loads) and inline `style={{}}` widths are outside it.
 
 Browser floor: Safari 17.5 (iOS 17.5), Chrome 123, Firefox 120, for `light-dark()`. From step 3 an older browser
 draws no colours; that is accepted.
@@ -422,7 +430,7 @@ The sidebar's own tokens (`.sidebar`, inside `.surface-nav`):
 | `--sidebar-badge-bg` | `--color-fill-active` |
 | `--sidebar-border` | `--color-border-subtle` |
 | `--sidebar-live-dot` | `--color-success-mark` |
-| `--sidebar-tooltip-bg`, `-fg` | `--color-primary`, `--color-on-primary` |
+| `--sidebar-tooltip-bg`, `-fg` | `--color-tooltip`, `--color-on-tooltip` |
 | `--sidebar-w`, `--sidebar-rail-w`, `--sidebar-slide` | stay (layout and motion, not colour) |
 
 Delete, no readers or transparent: `--line`, `--input`, `--ring`, `--knob`, `--knob-on`, `--go-edge`, `--on-live`,

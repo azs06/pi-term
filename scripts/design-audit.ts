@@ -148,22 +148,22 @@ const out = {
 };
 if (process.argv.includes("--check")) {
 	// The design system's guard (scripts/css-guard.ts): style.css and the CSS the app injects draw only with tokens.
-	const { checkCss, definedProperties } = await import("./css-guard.ts");
+	const { checkCss, definedProperties, injectedCss } = await import("./css-guard.ts");
 	const tokensCss = readFileSync(join(root, "app/tokens.css"), "utf8");
 	const index = readFileSync(join(root, "index.html"), "utf8");
-	const scripts = files.filter((f) => /\.(tsx?|js)$/.test(f)).map((f) => readFileSync(f, "utf8"));
-	const defined = definedProperties([css, tokensCss, index, ...scripts]);
+	const boot = [...index.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]!);
+	const scripts = files.filter((f) => /\.(tsx?|js)$/.test(f)).map((f) => [relative(root, f), readFileSync(f, "utf8")] as const);
+	const defined = definedProperties([css, tokensCss, ...boot], scripts.map(([, src]) => src));
 	// Content that isn't interface: a video's letterbox is black, a hosted page's own ground white.
-	const allow = [/\.files-media-video \{[^}]*\}/, /\.viewer-body iframe \{[^}]*\}/];
+	const allow = [
+		{ selector: ".files-media-video", declaration: "background: #000" },
+		{ selector: ".viewer-body iframe", declaration: "background: #fff" },
+	];
 	const problems = checkCss(css, { defined, allow }).map((p) => `style.css:${p.line} ${p.why}: ${p.text}`);
-	// CSS the app injects into shadow roots (the diff viewer, the file trees): the same rules.
-	for (const f of ["app/ui/projects/patch.ts", "app/ui/projects/trees.tsx"]) {
-		const src = readFileSync(join(root, f), "utf8");
-		for (const m of src.matchAll(/`([^`]*\{[^`]*)`/g)) {
-			const at = src.slice(0, m.index).split("\n").length - 1;
-			for (const p of checkCss(m[1]!, { defined })) problems.push(`${f}:${at + p.line} ${p.why}: ${p.text}`);
-		}
-	}
+	// CSS the app injects into shadow roots (the diff viewer, the file trees, any *_CSS or unsafeCSS): the same rules.
+	for (const [name, src] of scripts)
+		for (const block of injectedCss(src))
+			for (const p of checkCss(block.text, { defined })) problems.push(`${name}:${block.line + p.line - 1} ${p.why}: ${p.text}`);
 	if (problems.length) {
 		console.error(problems.join("\n") + `\n${problems.length} value(s) bypass the design system's tokens`);
 		process.exit(1);

@@ -65,5 +65,5 @@ it("keeps brand winning on reply links, approval links, and checked switches wit
 
 	// Dead theme-icon accent rule is removed, and file-table focus stays ink via --focus.
 	expect(css).not.toContain(".theme-option:has(:checked) .icon");
-	expect(css).toMatch(/\.file-table:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus/);
+	expect(css).toMatch(/\.file-table:focus-visible\s*\{[^}]*outline:\s*var\(--focus-ring-width\) solid var\(--color-focus/);
 });

@@ -470,6 +470,8 @@ const AVATARS: Record<string, [Hex, Hex]> = {
 	slate: ["#1e2738", "#8fa3c7"],
 };
 
+/** The fields a touch screen sets at 16px. */
+const TOUCH_FIELDS = ':is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select)';
 /** What a touch screen changes: a finger's targets, and 16px fields so iOS doesn't zoom in on focus. Text stays. */
 const TOUCH = ["--control-h-sm: 44px;", "--control-h-md: 44px;", "--control-h-lg: 48px;", "--type-input: 400 16px/24px var(--font-sans);"];
 
@@ -516,7 +518,7 @@ function render(): string {
 	 *   title-3   a card's or a group's heading inside a section
 	 *   label     an item's name: a row, a setting, a field (one line)
 	 *   label-sm  an item's name in a dense list: the sidebar, menus, tabs
-	 *   label-xs  a pill's, a small button's or a tab's words
+	 *   label-xs  a pill's, a badge's, a small button's or a table head's words
 	 *   body      a paragraph (several lines)
 	 *   reading   the chat's messages, notes and documents
 	 *   small     a secondary line: a hint, a description
@@ -631,16 +633,23 @@ function render(): string {
 ${TOUCH.map((d) => `\t\t${d}`).join("\n")}
 	}
 }
-/* A touch screen: every field is at least 16px, which keeps iOS Safari from zooming in when it takes focus. */
+/*
+ * A touch screen: every field is 16px, which keeps iOS Safari from zooming in when it takes focus (!important: it
+ * outranks each field's own type token, whatever its size). A one-line field's line grows with it; a textarea keeps
+ * its own. A field that should be larger than 16px on a phone has to say so with !important too.
+ */
 @media (pointer: coarse) {
-	:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
-		font-size: max(var(--font-size-16), 1em) !important;
+	${TOUCH_FIELDS} {
+		font-size: var(--font-size-16) !important;
+	}
+	:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select) {
+		line-height: 1.25 !important;
 	}
 }
-/* Printing: the light theme, whatever this device chose. */
+/* Printing: the light theme, whatever this device chose (doubled :root, to outrank style.css' theme rules). */
 @media print {
-	:root,
-	:root[data-theme] {
+	:root:root,
+	:root:root[data-theme] {
 		color-scheme: light;
 	}
 }
@@ -648,8 +657,8 @@ ${TOUCH.map((d) => `\t\t${d}`).join("\n")}
 [data-pointer="coarse"] {
 ${TOUCH.map((d) => `\t${d}`).join("\n")}
 }
-[data-pointer="coarse"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
-	font-size: max(var(--font-size-16), 1em) !important;
+[data-pointer="coarse"] ${TOUCH_FIELDS} {
+	font-size: var(--font-size-16) !important;
 }`);
 	const surfaceBlock = (selector: string, surface: Surface, note: string) => {
 		out(`\n/* ${note} */`);
@@ -663,7 +672,7 @@ ${TOUCH.map((d) => `\t${d}`).join("\n")}
 	out("}");
 	surfaceBlock(".surface-page", "page", "Back to the page's roles inside another surface (a menu opened from the sidebar).");
 	surfaceBlock(".surface-nav", "nav", "The sidebar: warm sand in light, the darkest gray in dark; its accent is ink.");
-	surfaceBlock(".surface-graphite", "graphite", "Graphite: a dark block on the page (Today's running block, an approval card's header), in both themes.");
+	surfaceBlock(".surface-graphite", "graphite", "Graphite: a dark block on the page (Today's running block), in both themes.");
 	surfaceBlock(".surface-raised", "raised", "What floats: a menu, popover or dialog. In dark, one step up from the page, its fills one step up again.");
 	out("\n/* A sheet fills a phone's screen: there it is the page, not something floating on it (raised from 720px). */");
 	out("@media (max-width: 719px) {");
