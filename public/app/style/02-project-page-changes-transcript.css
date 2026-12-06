@@ -292,29 +292,9 @@ textarea.project-notes-field {
 		border: 1px solid var(--color-border-subtle);
 	}
 }
-/* A modal with nothing to list: an icon, a title and a line, in the middle of what it has. */
+/* A dialog with nothing to list: the empty state (.empty-state), with room around it. */
 .modal-empty {
-	display: grid;
-	justify-items: center;
-	gap: var(--space-1-5);
 	padding: var(--space-12) var(--space-4);
-	text-align: center;
-	color: var(--color-text-muted);
-	font: var(--type-body);
-}
-.modal-empty p {
-	margin: 0;
-	max-width: var(--size-320);
-}
-.modal-empty .icon {
-	width: var(--size-32);
-	height: var(--size-32);
-	margin-bottom: var(--space-1-5);
-	stroke-width: 1.4;
-}
-.modal-empty-title {
-	font: var(--type-label);
-	color: var(--color-text);
 }
 @media (max-width: 719px) {
 	/* The whole screen: the empty state in its middle. */
@@ -696,10 +676,6 @@ textarea.project-notes-field {
 	border-radius: var(--radius-lg);
 	background: var(--color-surface);
 	font-size: var(--font-size-14);
-}
-.repo-search .sheet-filter:focus {
-	outline: none;
-	border-color: var(--color-text);
 }
 .project-sheet-github > .sheet-note {
 	flex: none;

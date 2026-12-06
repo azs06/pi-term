@@ -915,7 +915,7 @@ a.integration-out:hover {
 	grid-column: 1 / -1;
 }
 /* A phone: the buttons go under the patterns. */
-@media (max-width: 420px) {
+@media (max-width: 480px) {
 	.branch-rule {
 		grid-template-columns: auto auto 1fr;
 	}

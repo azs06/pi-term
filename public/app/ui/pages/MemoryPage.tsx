@@ -134,11 +134,9 @@ export function MemoryPage() {
 			</PageHead>
 
 			{empty ? (
-				<div className="memory-empty-card">
-					<p className="memory-empty-title">Nothing remembered yet</p>
-					<p className="page-empty">
-						What you tell {mainLabel()}, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward {formatKB(budget)}.
-					</p>
+				<div className="page-empty">
+					<p className="page-empty-title">Nothing remembered yet</p>
+					<p>What you tell {mainLabel()}, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward {formatKB(budget)}.</p>
 				</div>
 			) : data ? (
 				<>
@@ -194,13 +192,11 @@ export function MemoryPage() {
 									))}
 								</ol>
 							) : (
-								<div className="memory-empty-card is-quiet">
-									<p className="page-empty">
-										{wanted
-											? "No summary matches your search."
-											: `Nothing summarized yet. Recent exchanges are kept word for word below; as memory grows past ${formatKB(budget)}, the oldest lines fold into summaries here.`}
-									</p>
-								</div>
+								<p className="page-empty">
+									{wanted
+										? "No summary matches your search."
+										: `Nothing summarized yet. Recent exchanges are kept word for word below; as memory grows past ${formatKB(budget)}, the oldest lines fold into summaries here.`}
+								</p>
 							)}
 						</section>
 					)}
@@ -232,9 +228,7 @@ export function MemoryPage() {
 									))}
 								</ol>
 							) : (
-								<div className="memory-empty-card is-quiet">
-									<p className="page-empty">{wanted ? "No recent message matches your search." : "None right now: every message is folded into a summary above."}</p>
-								</div>
+								<p className="page-empty">{wanted ? "No recent message matches your search." : "None right now: every message is folded into a summary above."}</p>
 							)}
 						</section>
 					)}

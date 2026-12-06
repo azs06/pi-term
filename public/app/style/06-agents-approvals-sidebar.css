@@ -757,8 +757,8 @@ a.setup-chip:hover {
  * selector does, so the states earlier in the sheet (recording, busy, a temporary chat's composer, a settled approval,
  * your own reaction) are more specific and still win. Its focus ring is the --focus token: ink.
  */
-/* The composer's textarea is borderless inside the box: no field mark of its own. :root weighs it as much as the
-   every-field rule (04), which it follows. */
+/* The composer's textarea is borderless inside the box, which takes the field mark (07's .composer:has(...)): none
+   of its own. :root weighs it as much as the every-field rule (04), which it follows. */
 :root .composer textarea:focus-visible {
 	outline: none;
 }

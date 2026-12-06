@@ -590,13 +590,13 @@ function DirectoryView({
 
 			<div id="files-body" className="files-body files-dir-body">
 				{dir?.status === "error" ? (
-					<div className="files-empty-inner">
-						<div className="files-alone-icon">
+					<div className="empty-state files-empty-inner">
+						<div className="empty-state-icon">
 							<Icon path={FOLDER_ICON} />
 						</div>
-						<h2 className="files-alone-title">Could not open folder</h2>
-						<p className="files-alone-copy">{dir.error}</p>
-						<div className="files-alone-actions">
+						<h2 className="empty-state-title">Could not open folder</h2>
+						<p className="empty-state-body">{dir.error}</p>
+						<div className="empty-state-actions">
 							{parent && (
 								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
 									Back to parent
@@ -608,15 +608,15 @@ function DirectoryView({
 						</div>
 					</div>
 				) : dir?.status === "ready" && entries.length === 0 ? (
-					<div className="files-empty-inner">
-						<div className="files-alone-icon">
+					<div className="empty-state files-empty-inner">
+						<div className="empty-state-icon">
 							<Icon path={FOLDER_ICON} />
 						</div>
-						<h2 className="files-alone-title">This folder is empty</h2>
-						<p className="files-alone-copy">
+						<h2 className="empty-state-title">This folder is empty</h2>
+						<p className="empty-state-body">
 							No visible files in <code className="files-inline-code">{path}</code>. Hidden dotfiles are excluded from the browser.
 						</p>
-						<div className="files-alone-actions">
+						<div className="empty-state-actions">
 							{parent && (
 								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
 									Back to {crumbs.segments.at(-2)?.label ?? "parent"}
@@ -866,8 +866,8 @@ function MediaStage({ path, media }: { path: string; media: "image" | "video" | 
 	const [failed, setFailed] = useState(false);
 	if (failed) {
 		return (
-			<div className="files-empty-inner">
-				<p className="files-alone-copy">Could not preview this file inline.</p>
+			<div className="empty-state files-empty-inner">
+				<p className="empty-state-body">Could not preview this file inline.</p>
 				<a className="action-pill" href={url} target="_blank" rel="noopener">
 					Open raw
 				</a>

@@ -323,7 +323,7 @@
 
 		<section class="sg-section">
 			<h2>Empty states</h2>
-			<p>What shows where a list is empty: what will be here, and how to start it. Today the app draws these in five shapes; the spec (§6.1) asks for one, with a compact variant. <span style="font: var(--type-caption)">pages/ArtifactsPage.tsx, pages/MemoryPage.tsx, projects/ProjectTrashDialog.tsx, projects/FilesPanel.tsx, settings/Connectors.tsx</span></p>
+			<p>What shows where there is nothing yet: what will be here, and how to start it. Two shapes (spec §6.1). Inline, in a page or a card: a tinted panel, an optional title, the line, the action at its end. A whole pane or dialog: in its middle, an icon in a tile, a title, the line, the actions. <span style="font: var(--type-caption)">pages/ArtifactsPage.tsx, pages/MemoryPage.tsx, pages/TodayPage.tsx, projects/ProjectTrashDialog.tsx, projects/FilesPanel.tsx, settings/Connectors.tsx</span></p>
 			<div class="sg-example" data-sg-id="empty-states">
 				<div class="sg-stage">
 					<div class="page-view" style="display: grid; gap: var(--space-5)">
@@ -331,22 +331,22 @@
 							<p>Pages and small apps Main builds for you, and files it shares, are kept here, each with a link to open or share.</p>
 							<button type="button" class="ghost">Ask for a page</button>
 						</div>
-						<div class="memory-empty-card">
-							<p class="memory-empty-title">Nothing remembered yet</p>
-							<p class="page-empty">What you tell Main, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward 48 KB.</p>
+						<div class="page-empty">
+							<p class="page-empty-title">Nothing remembered yet</p>
+							<p>What you tell Main, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward 48 KB.</p>
 						</div>
 						<div class="surface-raised" style="border-radius: var(--radius-lg)">
-							<div class="modal-empty">
-								<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>
-								<p class="modal-empty-title">Nothing deleted</p>
-								<p>Files deleted or replaced in pi-term wait here for 30 days, each to restore.</p>
+							<div class="empty-state modal-empty">
+								<div class="empty-state-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></div>
+								<p class="empty-state-title">Nothing deleted</p>
+								<p class="empty-state-body">Files deleted or replaced in pi-term wait here for 30 days, each to restore.</p>
 							</div>
 						</div>
-						<div class="files-empty-inner">
-							<div class="files-alone-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg></div>
-							<h2 class="files-alone-title">This folder is empty</h2>
-							<p class="files-alone-copy">No visible files in <code class="files-inline-code">~/code/pi-term/tmp</code>. Hidden dotfiles are excluded from the browser.</p>
-							<div class="files-alone-actions"><button type="button" class="action-pill">Refresh</button></div>
+						<div class="empty-state files-empty-inner">
+							<div class="empty-state-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg></div>
+							<h2 class="empty-state-title">This folder is empty</h2>
+							<p class="empty-state-body">No visible files in <code class="files-inline-code">~/code/pi-term/tmp</code>. Hidden dotfiles are excluded from the browser.</p>
+							<div class="empty-state-actions"><button type="button" class="action-pill">Refresh</button></div>
 						</div>
 						<div class="settings">
 							<ul class="connectors-list settings-card"><li class="connector-empty">No servers yet. Connect one with its URL, below.</li></ul>

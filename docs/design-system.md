@@ -291,6 +291,8 @@ Rules:
   and its pips), 7 → 8, 9 → 10; boxes 15 → 16 (the collapsed rail's attention badge), 42 → 44, 46 → 48, 60 → 64,
   74 → 72, 100 → 96; layout 190 → 200, 220 and 248 → 240, 260 → 280, 300 → 320, 340 → 360, 460 → 480.
 - **Focus:** `outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-offset)` (2px, 2px).
+  A field's mark sits on its edge instead: the same outline at offset −1px, its border in `--color-focus`. The composer
+  is a field: the box takes that mark while you type in it, not the textarea inside, and its own buttons ring alone.
 - **Corners:** `--radius-xs` 4 (a badge in text), `-sm` 6 (chips, file pills), `-md` 8 (controls, rows), `-lg` 12
   (cards, composer, bubbles), `-xl` 16 (sheets), `-full` (pills, dots). Today's 5, 7, 10 and 13px corners go.
 - **Elevation:** `--shadow-1` card, `-2` hovered control or pill, `-3` menu, popover, approval card, `-4` dialog;
@@ -330,9 +332,9 @@ Rules:
 
 - **Breakpoints** (media queries can't read custom properties, so these are constants): 480 small phone, 640 phone,
   720 two panes, 960 docked sidebar. 641, 719 and 959 are their complements (`min-width: 641px`, `max-width:
-  719px`, `max-width: 959px`), so no width is in neither. Two strays remain, one rule each, to fold into 480 and 640:
-  420 (a branch rule's buttons) and 520 (an agent's ask preview). 720, 820 and 1116 in `@container` rules are a
-  page's column widths, not the screen's.
+  719px`, `max-width: 959px`), so no width is in neither. The last two strays are folded into 480: a branch rule's
+  buttons (420) and an agent's ask preview (520). 720, 820 and 1116 in `@container` rules are a page's column
+  widths, not the screen's.
 
 ## 6. Hierarchy
 
@@ -345,9 +347,11 @@ Canvas     --color-canvas, content column
     Card   --color-surface, border-subtle, radius-lg, shadow-1
       Group  title-3 (a day, a kind)
       Row  label name · small muted second line · code-sm muted time or amount · min-height control-h-sm
-  Empty    title-2 · body muted · one button
+  Empty    tinted panel (--color-tint-subtle, radius-lg) · optional title-3 · body muted · the action at its end
 Dialog     .surface-raised (Dialog.tsx adds it; a whole-screen viewer says surface="page") · title-1 · body ·
            buttons; border-overlay and shadow-4
+  Empty    a whole pane or dialog with nothing in it (.empty-state): centred · icon in a 40px tile · title-2 ·
+           body muted · actions
 ```
 
 The page's or entity's name appears once, in the bar. The page body doesn't repeat it.
@@ -358,7 +362,7 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 |---|---|---|---|---|---|
 | Chat | agent name `title-2`, status `code-sm` muted | — | tool name `label`; approval title `title-3` | messages `reading`; tool state `small` muted (beside its 14px name); command `code-sm`; from labels `caption` muted | Greeting stays `display`. Tool rows 14.5 → 14. `.approval-what` gets one definition (15 and 14.5 today). |
 | Today | bar `title-1` | Needs attention, Next up, Today… `title-2` | a day or "In 2 hours" `title-3`; item `label` | detail `small` muted; time `code-sm` muted | The running block's title (17/600, a section heading's size) becomes `title-3` on graphite. "In 2 hours" (15/600 under a 17px heading) becomes `title-3` under `title-2`, and so does Next up's empty line ("Nothing coming up"), which was already 14px. |
-| Memory | bar `title-1` | `title-2` + `small` description | group `label` | role tag `caption` muted, not uppercase; source pills `label-xs`; budgets `code-sm` | Empty state `title-2`. |
+| Memory | bar `title-1` | `title-2` + `small` description | group `label` | role tag `caption` muted, not uppercase; source pills `label-xs`; budgets `code-sm` | The empty state becomes the tinted panel, its title `title-3` (it was a card titled in `title-2`). |
 | Artifacts | bar `title-1` | `title-2` when the list is grouped | name `label` | `small` meta; tile title `label-sm` (was 12/600) | — |
 | Usage | bar `title-1` | `title-2` | figure label `small` muted; figure `figure-sm` | the total `figure`; cells `code-sm`; axis `caption`; table head `label-xs` muted | Figure 34 → 28, in mono. |
 | Settings | bar `title-1` | `title-2` + `small` description | setting `label`; an integration's sub-heading `title-3` | value and hint `small` muted (a value was label-sized) | `.settings-head` gets one definition (three today). |

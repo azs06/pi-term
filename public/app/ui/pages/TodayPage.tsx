@@ -392,7 +392,7 @@ function Recent({ events, zone, now }: { events: readonly ActivityEvent[]; zone:
 				Recent
 			</h2>
 			{days.length === 0 ? (
-				<p className="today-side-note">What happens to the agent's pull requests and scheduled jobs shows here: merges, CI, reviews, reports.</p>
+				<p className="page-empty">What happens to the agent's pull requests and scheduled jobs shows here: merges, CI, reviews, reports.</p>
 			) : (
 				days.map((day) => (
 					<section key={day.label} className="today-day" aria-label={`Recent: ${day.label}`}>
@@ -479,14 +479,14 @@ export function TodayPage() {
 							{next ? (
 								<NextUp item={next} zone={zone} now={now} />
 							) : (
-								<div className="today-next-empty">
-									<p className="today-next-when">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
+								<div className="page-empty">
+									<p className="page-empty-title">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
 									<p>{failed.length === 2 ? "They'll show here once the server answers." : `Reminders ${mainLabel()} sets for you, and jobs it runs on a schedule, show here, soonest first.`}</p>
 									{failed.length < 2 && (
-										<div className="today-next-actions">
+										<>
 											<AskButton label="Set a reminder" ask="Remind me at 5pm to " />
 											<AskButton label="Schedule a job" ask="Every weekday at 8am, " />
-										</div>
+										</>
 									)}
 								</div>
 							)}
@@ -540,7 +540,7 @@ export function TodayPage() {
 								<AskButton label="Write a note" ask="" />
 							</>
 						) : (
-							<div className="today-side-note">
+							<div className="page-empty">
 								<p>Notes you save from the chat (+, then Save as note, or a voice note) wait here for {mainLabel()}.</p>
 								<AskButton label="Write a note" ask="" />
 							</div>

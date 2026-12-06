@@ -1011,17 +1011,23 @@ body[data-tab="agent-page"] {
 	margin-bottom: 0;
 }
 
-/* Compact centered states: empty folder inside pane, and offline/no-roots alone */
-.files-empty-inner {
-	min-height: var(--size-280);
-	height: 100%;
-	padding: var(--space-8) var(--space-6);
+/*
+ * An empty pane or dialog (a folder with nothing in it, one that would not open, Trash with nothing deleted): in its
+ * middle, an icon in a tile, a title, a line or two, and what to do next. The Files setup card below (offline, no
+ * folders) is the same parts, left-aligned in a card. Each place says only how much room it takes.
+ */
+.empty-state {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
 	text-align: center;
 	gap: var(--space-2);
+}
+.files-empty-inner {
+	min-height: var(--size-280);
+	height: 100%;
+	padding: var(--space-8) var(--space-6);
 }
 .files-alone-stage {
 	flex: 1;
@@ -1048,6 +1054,7 @@ body[data-tab="agent-page"] {
 	justify-content: space-between;
 	gap: var(--space-3);
 }
+.empty-state-icon,
 .files-alone-icon {
 	width: var(--size-40);
 	height: var(--size-40);
@@ -1058,11 +1065,13 @@ body[data-tab="agent-page"] {
 	display: grid;
 	place-items: center;
 }
+.empty-state-title,
 .files-alone-title {
 	margin: 0;
 	font: var(--type-title-2);
 	color: var(--color-text);
 }
+.empty-state-body,
 .files-alone-copy {
 	margin: 0;
 	font: var(--type-body);
@@ -1086,12 +1095,16 @@ body[data-tab="agent-page"] {
 	font: var(--type-code);
 	color: var(--color-text);
 }
+.empty-state-actions,
 .files-alone-actions {
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
 	margin-top: var(--space-1);
 	flex-wrap: wrap;
+}
+.empty-state-actions {
+	justify-content: center;
 }
 
 /* Inline media stage */

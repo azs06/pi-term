@@ -171,7 +171,8 @@
 		gap: var(--space-1) var(--space-2);
 	}
 }
-@media (max-width: 520px) {
+/* A phone: no room for the preview beside the question's buttons. */
+@media (max-width: 480px) {
 	.agent-ask-preview {
 		display: none;
 	}

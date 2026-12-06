@@ -64,10 +64,12 @@ function Trash({ project, deleted }: { project: Project; deleted: TrashedFile[] 
 				) : !Array.isArray(deleted) ? (
 					<p className="sheet-note">Could not list them: {deleted.error}</p>
 				) : empty ? (
-					<div className="modal-empty">
-						<Icon path={TRASH_ICON} />
-						<p className="modal-empty-title">Nothing deleted</p>
-						<p className="">Files deleted or replaced in {project.name} wait here for 30 days, each to restore.</p>
+					<div className="empty-state modal-empty">
+						<div className="empty-state-icon">
+							<Icon path={TRASH_ICON} />
+						</div>
+						<p className="empty-state-title">Nothing deleted</p>
+						<p className="empty-state-body">Files deleted or replaced in {project.name} wait here for 30 days, each to restore.</p>
 					</div>
 				) : (
 					// A card each, with room between them.

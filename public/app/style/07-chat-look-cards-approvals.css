@@ -855,8 +855,9 @@ body:has(#mention-menu) .starters {
 	font-style: italic;
 }
 
-/* The composer: the page's colour, a control's edge (ink while you type in it), no shadow. Send is ink; while a task
-   runs, Stop is the outlined button in its place and Send, beside it, steers. */
+/* The composer: the page's colour, a control's edge, no shadow. While you type in it, every field's focus mark: two
+   pixels of --focus over its edge (focus on its own buttons rings those, not the box). Send is ink; while a task runs,
+   Stop is the outlined button in its place and Send, beside it, steers. */
 .composer {
 	background: var(--color-bg);
 	border: 1px solid var(--color-border-strong);
@@ -864,9 +865,10 @@ body:has(#mention-menu) .starters {
 	box-shadow: none;
 	padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
 }
-.composer:focus-within {
-	border-color: var(--color-text);
-	box-shadow: none;
+.composer:has(textarea:focus-visible) {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: -1px;
+	border-color: var(--color-focus);
 }
 .composer textarea {
 	padding: 0 0 var(--space-1);
