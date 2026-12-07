@@ -868,9 +868,11 @@ function MediaStage({ path, media }: { path: string; media: "image" | "video" | 
 		return (
 			<div className="empty-state files-empty-inner">
 				<p className="empty-state-body">Could not preview this file inline.</p>
-				<a className="action-pill" href={url} target="_blank" rel="noopener">
-					Open raw
-				</a>
+				<div className="empty-state-actions">
+					<a className="action-pill" href={url} target="_blank" rel="noopener">
+						Open raw
+					</a>
+				</div>
 			</div>
 		);
 	}

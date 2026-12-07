@@ -275,6 +275,10 @@
 	border: 1px solid var(--color-border);
 	box-shadow: var(--shadow-1);
 }
+/* Its id outweighs the every-field focus mark: the mark's edge, given back. */
+.memory-search #memory-filter:focus-visible {
+	border-color: var(--color-focus);
+}
 .memory-view-tabs .memory-tab-count {
 	font: var(--type-code-sm);
 	line-height: 1;
@@ -282,7 +286,7 @@
 	color: var(--color-text-muted);
 }
 
-/* Section headers & empty cards */
+/* Section headers */
 .memory-section-head {
 	display: flex;
 	align-items: baseline;
@@ -1164,13 +1168,15 @@ button.danger {
 	align-items: flex-start;
 	gap: var(--space-2);
 }
-.today-side > h2 {
+/* Over the page's section heads (07's 8px under them): the column's gap is the space, as in the other cards. */
+.today-page .today-side > h2 {
 	margin: 0;
 }
 .today-side > button {
 	margin-top: var(--space-1-5);
 }
-.today-notes {
+.today-notes,
+.today-side > .page-empty {
 	align-self: stretch;
 }
 .today-notes > li {
@@ -1423,8 +1429,15 @@ button.danger {
 }
 .page-empty > .page-empty-title {
 	flex-basis: 100%;
+	margin: 0;
 	font: var(--type-title-3);
 	color: var(--color-text);
+}
+/* Two actions or more: one group, which wraps as one and keeps a control's gap between them. */
+.page-empty-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
 }
 
 /*

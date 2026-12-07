@@ -135,7 +135,7 @@ export function MemoryPage() {
 
 			{empty ? (
 				<div className="page-empty">
-					<p className="page-empty-title">Nothing remembered yet</p>
+					<h2 className="page-empty-title">Nothing remembered yet</h2>
 					<p>What you tell {mainLabel()}, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward {formatKB(budget)}.</p>
 				</div>
 			) : data ? (

@@ -870,6 +870,11 @@ body:has(#mention-menu) .starters {
 	outline-offset: -1px;
 	border-color: var(--color-focus);
 }
+/* A temporary chat's composer is dashed: so is its mark, alone over the edge (two dash patterns would clash). */
+.composer.composer-temp:has(textarea:focus-visible) {
+	outline-style: dashed;
+	border-color: transparent;
+}
 .composer textarea {
 	padding: 0 0 var(--space-1);
 	font-size: var(--font-size-16);
@@ -2193,11 +2198,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 .settings-sec-head > .settings-head {
 	margin: 0;
-}
-
-/* An empty list's note (Memory's "Nothing summarized yet", Usage's "Nothing recorded") at the reading measure too. */
-.page-view .page-empty {
-	max-width: var(--measure-prose);
 }
 
 /* Prose keeps a reading measure in the wide column; lists, tables and tiles use the width. */

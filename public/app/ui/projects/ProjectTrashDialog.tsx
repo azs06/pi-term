@@ -68,7 +68,7 @@ function Trash({ project, deleted }: { project: Project; deleted: TrashedFile[] 
 						<div className="empty-state-icon">
 							<Icon path={TRASH_ICON} />
 						</div>
-						<p className="empty-state-title">Nothing deleted</p>
+						<h3 className="empty-state-title">Nothing deleted</h3>
 						<p className="empty-state-body">Files deleted or replaced in {project.name} wait here for 30 days, each to restore.</p>
 					</div>
 				) : (

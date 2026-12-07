@@ -483,10 +483,10 @@ export function TodayPage() {
 									<p className="page-empty-title">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
 									<p>{failed.length === 2 ? "They'll show here once the server answers." : `Reminders ${mainLabel()} sets for you, and jobs it runs on a schedule, show here, soonest first.`}</p>
 									{failed.length < 2 && (
-										<>
+										<div className="page-empty-actions">
 											<AskButton label="Set a reminder" ask="Remind me at 5pm to " />
 											<AskButton label="Schedule a job" ask="Every weekday at 8am, " />
-										</>
+										</div>
 									)}
 								</div>
 							)}

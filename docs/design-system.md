@@ -347,7 +347,9 @@ Canvas     --color-canvas, content column
     Card   --color-surface, border-subtle, radius-lg, shadow-1
       Group  title-3 (a day, a kind)
       Row  label name · small muted second line · code-sm muted time or amount · min-height control-h-sm
-  Empty    tinted panel (--color-tint-subtle, radius-lg) · optional title-3 · body muted · the action at its end
+  Empty    tinted panel (.page-empty: --color-tint-subtle, radius-lg, as wide as its card or section) · optional
+           title-3 · body muted (a line or two: no reading measure, so the action stays at its end) · the action at
+           its end (two or more: .page-empty-actions)
 Dialog     .surface-raised (Dialog.tsx adds it; a whole-screen viewer says surface="page") · title-1 · body ·
            buttons; border-overlay and shadow-4
   Empty    a whole pane or dialog with nothing in it (.empty-state): centred · icon in a 40px tile · title-2 ·
@@ -361,7 +363,7 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 | Page | Title | Sections | Groups and items | Supporting | Changes from today |
 |---|---|---|---|---|---|
 | Chat | agent name `title-2`, status `code-sm` muted | — | tool name `label`; approval title `title-3` | messages `reading`; tool state `small` muted (beside its 14px name); command `code-sm`; from labels `caption` muted | Greeting stays `display`. Tool rows 14.5 → 14. `.approval-what` gets one definition (15 and 14.5 today). |
-| Today | bar `title-1` | Needs attention, Next up, Today… `title-2` | a day or "In 2 hours" `title-3`; item `label` | detail `small` muted; time `code-sm` muted | The running block's title (17/600, a section heading's size) becomes `title-3` on graphite. "In 2 hours" (15/600 under a 17px heading) becomes `title-3` under `title-2`, and so does Next up's empty line ("Nothing coming up"), which was already 14px. |
+| Today | bar `title-1` | Needs attention, Next up, Today… `title-2` | a day or "In 2 hours" `title-3`; item `label` | detail `small` muted; time `code-sm` muted | The running block's title (17/600, a section heading's size) becomes `title-3` on graphite. "In 2 hours" (15/600 under a 17px heading) becomes `title-3` under `title-2`, and so does Next up's empty line ("Nothing coming up"), which was already 14px. An empty card (Next up, Recent, Notes) holds the tinted panel. |
 | Memory | bar `title-1` | `title-2` + `small` description | group `label` | role tag `caption` muted, not uppercase; source pills `label-xs`; budgets `code-sm` | The empty state becomes the tinted panel, its title `title-3` (it was a card titled in `title-2`). |
 | Artifacts | bar `title-1` | `title-2` when the list is grouped | name `label` | `small` meta; tile title `label-sm` (was 12/600) | — |
 | Usage | bar `title-1` | `title-2` | figure label `small` muted; figure `figure-sm` | the total `figure`; cells `code-sm`; axis `caption`; table head `label-xs` muted | Figure 34 → 28, in mono. |

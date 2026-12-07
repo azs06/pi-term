@@ -603,6 +603,10 @@
 		outline: var(--focus-ring-width) solid Highlight;
 		outline-offset: var(--focus-ring-offset);
 	}
+	/* The boxes that take their field's mark (the composer, a project's new-session box), and the fields, in Highlight. */
+	:root :is(.composer:has(textarea:focus-visible), .session-new:has(.session-task:focus-visible), :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea):focus-visible) {
+		outline-color: Highlight;
+	}
 	select,
 	input[type="checkbox"],
 	input[type="radio"],
