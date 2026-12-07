@@ -1,0 +1,196 @@
+@layer components {
+	/* Styled with .segmented / .artifact-filter / .theme-picker below. */
+	.changes-scope {
+		display: inline-flex;
+	}
+	/* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
+	/* A choice of one (Artifacts' kinds, Usage's period and measure): the Theme picker's tray, as wide as its choices. */
+	.artifact-filter {
+		display: flex;
+		flex-wrap: wrap;
+		width: fit-content;
+		max-width: 100%;
+		gap: var(--space-0-5);
+		margin-bottom: var(--space-4);
+		scrollbar-width: none;
+	}
+	.artifact-filter button {
+		font: var(--type-button);
+		min-height: calc(var(--control-h-md) - var(--size-6));
+		padding: 0 var(--space-3);
+		border: 0;
+		background: none;
+		color: var(--color-text-muted);
+		border-radius: var(--radius-md);
+		white-space: nowrap;
+	}
+	.artifact-filter button:hover {
+		color: var(--color-text);
+	}
+	.artifact-filter button[aria-pressed="true"] {
+		color: var(--color-text);
+		background: var(--color-tint-active);
+	}
+	.theme-picker {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: var(--space-1);
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	.theme-option {
+		font: var(--type-button);
+		position: relative;
+		display: grid;
+		justify-items: center;
+		gap: var(--space-1-5);
+		padding: var(--space-2) 0;
+		border-radius: var(--radius-md);
+		color: var(--color-text-muted);
+		cursor: pointer;
+	}
+	.theme-option:hover {
+		color: var(--color-text);
+	}
+	.theme-option:has(:checked) {
+		color: var(--color-text);
+		background: var(--color-tint-active);
+	}
+	.theme-option:has(:focus-visible) {
+		outline: var(--focus-ring-width) solid var(--color-focus);
+		outline-offset: var(--focus-ring-offset);
+	}
+	.theme-option input {
+		position: absolute;
+		opacity: 0;
+		pointer-events: none;
+	}
+	@media (min-width: 720px) {
+		.theme-picker {
+			display: flex;
+			gap: var(--space-0-5);
+			padding: 3px;
+			background: var(--color-bg);
+			border-radius: var(--radius-md);
+		}
+	}
+	@media (min-width: 720px) {
+		.theme-option {
+			padding: 0 var(--space-3);
+			height: calc(var(--control-h-md) - var(--size-6));
+			align-content: center;
+		}
+	}
+	@media (min-width: 720px) {
+		.theme-option .icon {
+			display: none;
+		}
+	}
+	/* An integration's "Used by": three choices side by side, the one in use filled. */
+	.segmented {
+		display: inline-flex;
+		flex: none;
+		padding: var(--space-0-5);
+		gap: var(--space-0-5);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+	}
+	.segmented > button {
+		font: var(--type-button);
+		color: var(--color-text-muted);
+		background: transparent;
+		border: 0;
+		border-radius: var(--radius-sm);
+		padding: 0 var(--space-2);
+		min-height: calc(var(--control-h-md) - var(--size-6));
+		white-space: nowrap;
+	}
+	.segmented > button:is([aria-pressed="true"], [aria-current="page"]) {
+		color: var(--color-text);
+		background: var(--color-tint-active);
+	}
+	/*
+	 * Segmented choices: a soft tinted pill track with a lifted active thumb, shared across Settings' Theme and sections,
+	 * Artifacts' kinds, Usage's period and measure, a file's Rendered/Table and Source, Changes' scope, an integration's
+	 * Used by, Agent tabs, and Avatar kinds.
+	 */
+	.theme-picker,
+	.segmented,
+	.artifact-filter,
+	.changes-scope {
+		display: inline-flex;
+		flex: none;
+		flex-wrap: nowrap;
+		align-items: center;
+		width: fit-content;
+		max-width: 100%;
+		gap: var(--space-0-5);
+		margin: 0;
+		padding: 3px;
+		background: var(--color-fill);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: calc(var(--radius-md) + 1px);
+		overflow: hidden;
+	}
+	/* Artifacts' kinds carry counts and can outgrow a narrow phone: the row scrolls sideways rather than cutting one off. */
+	.artifact-filter {
+		overflow-x: auto;
+	}
+	.artifact-filter > * {
+		flex: none;
+	}
+	.theme-option,
+	.segmented > button,
+	.artifact-filter > button,
+	.changes-scope > button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-1-5);
+		height: auto;
+		min-height: var(--size-28);
+		padding: 0 var(--space-3);
+		border: 0;
+		border-radius: calc(var(--radius-md) - 2px);
+		background: transparent;
+		color: var(--color-text-muted);
+		font: var(--type-label-sm);
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		box-shadow: none;
+		cursor: pointer;
+		transition: background var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);
+	}
+	.theme-option:hover:not(:has(:checked)),
+	.segmented > button:hover:not([aria-pressed="true"], [aria-current="page"]),
+	.artifact-filter > button:hover:not([aria-pressed="true"]),
+	.changes-scope > button:hover:not([aria-pressed="true"]) {
+		background: transparent;
+		color: var(--color-text);
+	}
+	.theme-option:has(:checked),
+	.segmented > button:is([aria-pressed="true"], [aria-current="page"]),
+	.artifact-filter > button[aria-pressed="true"],
+	.changes-scope > button[aria-pressed="true"] {
+		background: var(--color-control);
+		color: var(--color-text);
+		font-weight: 500;
+		box-shadow: var(--shadow-control);
+	}
+	.theme-option .icon {
+		display: none;
+	}
+	.artifact-filter > button .artifact-count {
+		color: var(--color-text-muted);
+		opacity: 1;
+		font: var(--type-caption);
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
+	}
+	.artifact-filter > button[aria-pressed="true"] .artifact-count {
+		color: var(--color-text-muted);
+		opacity: 1;
+	}
+}

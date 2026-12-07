@@ -39,6 +39,16 @@
 	outline-offset: -1px;
 	border-color: var(--color-focus);
 }
+/*
+ * An invalid field, anywhere (aria-invalid, which common/Field.tsx sets with its error): its edge in the danger colour,
+ * and its focus mark too. Over the field's own edge and the focus mark above, which weigh as much and come first.
+ */
+:root :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea)[aria-invalid="true"] {
+	border-color: var(--color-danger);
+}
+:root :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea)[aria-invalid="true"]:focus-visible {
+	outline-color: var(--color-danger);
+}
 /* The bar's model picker has no edge to draw on: the page's ring, standing off it as off the buttons beside it. */
 :root .model select:focus-visible {
 	outline-offset: var(--focus-ring-offset);
@@ -602,16 +612,6 @@
 	font: var(--type-small);
 	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
-}
-.memory-tool-chip {
-	display: inline-flex;
-	align-items: center;
-	padding: var(--space-0-5) var(--space-1-5);
-	border-radius: var(--radius-xs);
-	background: var(--color-fill);
-	border: 1px solid var(--color-border-subtle);
-	color: var(--color-text);
-	font: var(--type-code-sm);
 }
 .memory-group-rest {
 	font: var(--type-small);
@@ -1853,34 +1853,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .artifact-private {
 	color: var(--color-text-muted);
 	pointer-events: none;
-}
-/* The Artifacts page: filters by kind, then a grid of cards, two across on a phone. */
-/* A choice of one (Artifacts' kinds, Usage's period and measure): the Theme picker's tray, as wide as its choices. */
-.artifact-filter {
-	display: flex;
-	flex-wrap: wrap;
-	width: fit-content;
-	max-width: 100%;
-	gap: var(--space-0-5);
-	margin-bottom: var(--space-4);
-	scrollbar-width: none;
-}
-.artifact-filter button {
-	font: var(--type-button);
-	min-height: calc(var(--control-h-md) - var(--size-6));
-	padding: 0 var(--space-3);
-	border: 0;
-	background: none;
-	color: var(--color-text-muted);
-	border-radius: var(--radius-md);
-	white-space: nowrap;
-}
-.artifact-filter button:hover {
-	color: var(--color-text);
-}
-.artifact-filter button[aria-pressed="true"] {
-	color: var(--color-text);
-	background: var(--color-tint-active);
 }
 .artifact-count {
 	margin-left: var(--space-0-5);

@@ -510,7 +510,7 @@ const GroupRow = memo(function GroupRow({ group, startOpen }: { group: Group; st
 					{(tools.length > 0 || rest) && (
 						<span className="memory-group-meta">
 							{tools.map((tool) => (
-								<span key={tool} className="memory-tool-chip">
+								<span key={tool} className="tag tag-code tag-fill memory-tool-chip">
 									{tool}
 								</span>
 							))}

@@ -381,7 +381,7 @@ function Detail({ kind, what, detail, room }: { kind?: string; what?: string; de
 					{parsed.diff.files.length > 0 && (
 						<div className="approval-diff-files">
 							{parsed.diff.files.map((file, i) => (
-								<span key={i} className="approval-file-pill">
+								<span key={i} className="tag tag-code tag-fill approval-file-pill">
 									{file}
 								</span>
 							))}

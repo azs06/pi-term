@@ -175,7 +175,7 @@ function Facts({ project }: { project: Project | undefined }) {
 	const newest = deploys?.builds?.[0];
 	const newestTone = newest ? buildTone(newest.state) : undefined;
 	const deploy = newest && newestTone ? (
-		<span className={`project-badge${newest.state === "success" ? " project-badge-live" : newest.state === "failed" ? " project-badge-fail" : ""}`}>
+		<span className={`tag tag-wide tag-surface project-badge${newest.state === "success" ? " project-badge-live" : newest.state === "failed" ? " project-badge-fail" : ""}`}>
 			<StatusIcon tone={newestTone} />
 			{newest.state === "success" ? "main deployed" : newest.state === "failed" ? "main's deploy failed" : "main deploying"}
 		</span>
@@ -222,25 +222,25 @@ function Facts({ project }: { project: Project | undefined }) {
 					<span className="project-badges" aria-live={uploading ? "off" : "polite"}>
 						{deploy}
 						{onLocal && (
-							<span className="project-badge project-badge-live" title={`${repo!.path} on ${git?.machine ?? localName}`}>
+							<span className="tag tag-wide tag-surface project-badge project-badge-live" title={`${repo!.path} on ${git?.machine ?? localName}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
 								Active on {localName}
 							</span>
 						)}
 						{elsewhere.map(({ runnerId, name }) => (
-							<span key={runnerId} className="project-badge project-badge-live" title={`A clone of ${project.repo} on ${name}`}>
+							<span key={runnerId} className="tag tag-wide tag-surface project-badge project-badge-live" title={`A clone of ${project.repo} on ${name}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
 								Active on {name}
 							</span>
 						))}
 						{onCloud && (
-							<span className="project-badge project-badge-live" title={`On the cloud machine at ${project.path}`}>
+							<span className="tag tag-wide tag-surface project-badge project-badge-live" title={`On the cloud machine at ${project.path}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
 								Active on Cloud
 							</span>
 						)}
-						{syncing && <span className="project-badge">Syncing to cloud…</span>}
-						{uploading && <span className="project-badge">{uploading}</span>}
+						{syncing && <span className="tag tag-wide tag-surface project-badge">Syncing to cloud…</span>}
+						{uploading && <span className="tag tag-wide tag-surface project-badge">{uploading}</span>}
 					</span>
 				)}
 			</div>

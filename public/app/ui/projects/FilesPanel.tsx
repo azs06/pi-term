@@ -228,7 +228,7 @@ export function FilesPanel() {
 										<span className="files-rail-foot-path" title={activeRoot.path}>
 											{activeRoot.path}
 										</span>
-										<span className="files-access-pill">{accessLabel(activeRoot.access)}</span>
+										<span className="tag tag-fill tag-quiet files-access-pill">{accessLabel(activeRoot.access)}</span>
 									</div>
 									{activeRoot.note && <p className="files-rail-foot-note">{activeRoot.note}</p>}
 								</div>

@@ -80,6 +80,7 @@ export function classMeets(root = "public"): Meets {
 	for (const g of groups)
 		for (const a of g) {
 			known.add(a);
+			mentioned.add(a);
 			for (const b of g) pairs.add(`${a} ${b}`);
 		}
 	// A prefix built on ("device-" + id): every class it starts counts as mentioned.

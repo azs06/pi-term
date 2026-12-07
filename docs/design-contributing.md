@@ -7,7 +7,7 @@ A page for whoever changes the web app's stylesheet. The rules and the reasons a
 
 - **Tokens:** `scripts/design-tokens.ts` generates `public/app/tokens.css`. Never edit tokens.css by hand.
 - **Components:** `public/app/style/components/` holds each component's own look, one file each (the button, the
-  switch), in `@layer components`, over the element resets in `base.css` (`@layer base`). Every rule in the parts
+  switch, the segmented control, the tag; spec §6.3), in `@layer components`, over the element resets in `base.css` (`@layer base`). Every rule in the parts
   outweighs a layered one, whatever their selectors' weights: a page that places a component differently writes only
   what differs. A state that must win over every page (disabled, a touch size) stays at the end of the parts.
 - **Rules:** `public/app/style.css` imports tokens.css and the components, then nine parts in `public/app/style/`, in
@@ -78,6 +78,11 @@ selector's repeated definitions, `node scripts/css-merge.ts --markup public publ
 declaration up into the first definition, and `--into-last` down into the next, only where no rule between could tie
 with it; `--markup public` reads which classes can sit on one element (scripts/css-classes.ts), so a rule that never
 meets it isn't a tie. `--skip <file>` names selectors to leave alone.
+
+Before moving a rule into the components layer, list what will override it there: `node scripts/css-layer.ts
+<component.css>` prints, for each of its declarations, every page rule that sets the same property on an element it
+could match. Each must either have won before too (heavier, or later at the same weight) or be meant to; a focus mark
+or a touch size that has to win goes back to the end of the parts.
 
 ## What the guard's messages mean
 

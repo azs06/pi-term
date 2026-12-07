@@ -27,6 +27,7 @@ import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
+import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { useMainName } from "./main.ts";
 import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, type Sheet } from "./sheet.ts";
@@ -34,22 +35,6 @@ import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, t
 /** The fields that are typed as text. */
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
-/** A labelled field: its control, a hint under it, and the field's error when there is one (`after`: what follows it). */
-function Field({ label, error, hint, after, children }: { label: string; error?: string; hint?: ReactNode; after?: ReactNode; children: ReactNode }) {
-	return (
-		<label className="agent-field">
-			<span className="agent-field-label">{label}</span>
-			{children}
-			{hint && <small>{hint}</small>}
-			{error && (
-				<small className="agent-error" role="alert">
-					{error}
-				</small>
-			)}
-			{after}
-		</label>
-	);
-}
 
 /** A text input bound to a field of the sheet's: what is typed is kept, and the tile follows the name and letter. */
 function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sheet; field: TextField; invalid?: boolean; ref?: Ref<HTMLInputElement> } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
@@ -58,7 +43,7 @@ function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sh
 			type="text"
 			{...attributes}
 			value={String(sheet.fields[field] ?? "")}
-			aria-invalid={invalid ? "true" : undefined}
+			aria-invalid={invalid ? "true" : attributes["aria-invalid"]}
 			onChange={(event) => setField(sheet.key, field, event.target.value)}
 		/>
 	);
@@ -497,11 +482,11 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 						{visibleTools.length > 0 ? (
 							<span className="agent-glance-chips">
 								{visibleTools.map((label, index) => (
-									<span key={`${index}:${label}`} className="agent-glance-chip">
+									<span key={`${index}:${label}`} className="tag tag-wide tag-fill agent-glance-chip">
 										{label}
 									</span>
 								))}
-								{extraTools > 0 && <span className="agent-glance-chip">{`+${extraTools}`}</span>}
+								{extraTools > 0 && <span className="tag tag-wide tag-fill agent-glance-chip">{`+${extraTools}`}</span>}
 							</span>
 						) : (
 							<span>None</span>

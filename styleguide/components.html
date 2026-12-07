@@ -231,6 +231,26 @@
 		</section>
 
 		<section class="sg-section">
+			<h2>Tags</h2>
+			<p>A short static label in a pill: a root's access, a project's live state, a repo's word, an agent's tools, a folder a machine shares, a file an approval touches. It doesn't act; something that does is a button or a chip. One class, <code>.tag</code>, with variants named for what changes: <code>.tag-wide</code>, <code>.tag-fill</code> or <code>.tag-surface</code>, <code>.tag-quiet</code>, <code>.tag-small</code>, <code>.tag-code</code>. A page that places one adds only what differs. <span style="font: var(--type-caption)">style/components/tag.css; projects/FilesPanel.tsx, projects/ProjectPage.tsx, agents/AgentFields.tsx, transcript/ApprovalCards.tsx</span></p>
+			<div class="sg-example" data-sg-id="tags">
+				<div class="sg-stage">
+					<div class="page-view">
+						<div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
+							<span class="tag">archived</span>
+							<span class="tag tag-fill tag-quiet">Read and write</span>
+							<span class="tag tag-wide tag-surface">Syncing to cloud…</span>
+							<span class="tag tag-wide tag-fill">web_search</span>
+							<span class="tag tag-small tag-quiet">public</span>
+							<span class="tag tag-wide tag-small">~/code · read</span>
+							<span class="tag tag-code tag-fill">src/checkout/tax.ts</span>
+						</div>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
 			<h2>Menus</h2>
 			<p>A menu floats on <code>.surface-raised</code>: rows with an icon and a verb, a separator between groups, the destructive row last and red. <span style="font: var(--type-caption)">common/Menu.tsx MenuRow</span></p>
 			<div class="sg-example" data-sg-id="menu">
@@ -431,7 +451,7 @@
 										<pre class="approval-command approval-command-shell"><span class="approval-cmd-prompt" aria-hidden="true">$ </span>git push -u origin fix/checkout-tax</pre>
 										<div class="approval-diff">
 											<div class="approval-diff-stat">2 files changed <span class="approval-diff-ins">+18</span><span class="approval-diff-del">−2</span></div>
-											<div class="approval-diff-files"><span class="approval-file-pill">src/checkout/tax.ts</span><span class="approval-file-pill">src/checkout/tax.test.ts</span></div>
+											<div class="approval-diff-files"><span class="tag tag-code tag-fill approval-file-pill">src/checkout/tax.ts</span><span class="tag tag-code tag-fill approval-file-pill">src/checkout/tax.test.ts</span></div>
 										</div>
 									</div>
 									<div class="approval-foot"><div class="approval-actions"><button type="button" class="primary">Approve</button><button type="button" class="ghost approval-deny">Deny</button></div></div>

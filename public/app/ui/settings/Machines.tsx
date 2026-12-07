@@ -88,7 +88,7 @@ function MachineFolders({ runner }: { runner: Runner }) {
 					{folders.map((folder) => {
 						const isWorkspace = folder.path.replace(/\/+$/, "") === "~/workspace";
 						return (
-							<span key={folder.path} className="machine-folder-pill" title={folder.note ?? `${folder.path} (${folder.access})`}>
+							<span key={folder.path} className="tag tag-wide tag-small machine-folder-pill" title={folder.note ?? `${folder.path} (${folder.access})`}>
 								<code>{folder.path}</code>
 								<span className="machine-folder-mode">{folder.access}</span>
 								{canEdit && !isWorkspace && (

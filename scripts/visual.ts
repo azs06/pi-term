@@ -77,6 +77,54 @@ export async function open(browser: Browser, root: string, page: string, theme: 
 	return p;
 }
 
+/** A state as the pseudo-classes forced on a control and on its ancestors. */
+const FORCED: Record<string, { self: string[]; up: string[] }> = {
+	hover: { self: ["hover"], up: ["hover"] },
+	focus: { self: ["focus", "focus-visible"], up: ["focus-within"] },
+	active: { self: ["active", "hover"], up: ["active", "hover"] },
+};
+const CONTROLS = 'button, a[href], input, select, textarea, summary, [role="button"], [role="tab"], [role="switch"]';
+
+/** Forces a state on every control inside `scope` (and their ancestors); returns what undoes it, or none if no control. */
+async function force(p: Page, scope: string, { self, up }: { self: string[]; up: string[] }): Promise<(() => Promise<void>) | undefined> {
+	const cdp = await p.context().newCDPSession(p);
+	await cdp.send("DOM.enable");
+	await cdp.send("CSS.enable");
+	const { root } = await cdp.send("DOM.getDocument", { depth: -1 });
+	const { nodeId: scopeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: scope });
+	const { nodeIds } = await cdp.send("DOM.querySelectorAll", { nodeId: scopeId, selector: CONTROLS });
+	if (!nodeIds.length) {
+		await cdp.detach();
+		return undefined;
+	}
+	const ups = new Set<number>();
+	for (const id of nodeIds) {
+		let n = id;
+		for (;;) {
+			const { node } = await cdp.send("DOM.describeNode", { nodeId: n });
+			if (node.parentId === undefined || n === scopeId) break;
+			n = node.parentId;
+			ups.add(n);
+		}
+	}
+	for (const id of ups) if (!nodeIds.includes(id)) await cdp.send("CSS.forcePseudoState", { nodeId: id, forcedPseudoClasses: up });
+	for (const id of nodeIds) await cdp.send("CSS.forcePseudoState", { nodeId: id, forcedPseudoClasses: self });
+	await p.evaluate(() => {
+		for (const a of document.getAnimations()) {
+			try {
+				a.finish();
+			} catch {
+				a.pause();
+				a.currentTime = 0;
+			}
+		}
+	});
+	return async () => {
+		for (const id of [...ups, ...nodeIds]) await cdp.send("CSS.forcePseudoState", { nodeId: id, forcedPseudoClasses: [] }).catch(() => {});
+		await cdp.detach();
+	};
+}
+
 /**
  * The examples on a page, by their data-sg-id: each must have one, and no two the same. A guide from before the ids
  * (a PR's base, drawn for the comparison) has none: its examples go unshot, and its pages are still compared whole.
@@ -121,6 +169,14 @@ export async function shots(out: string, root = SELF_ROOT): Promise<string[]> {
 							window.scrollTo(0, 0);
 						}, `.sg-example[data-sg-id="${id}"]`);
 						save(`${page}-${id}`, await p.locator(`.sg-example[data-sg-id="${id}"]`).screenshot(opts));
+						// The components' states, drawn: every control in the example hovered, then focused from the
+						// keyboard, then pressed (forced, on the control and its ancestors, as a pointer or Tab sets them).
+						if (page === "components" && size === "desk")
+							for (const [state, forced] of Object.entries(FORCED)) {
+								const undo = await force(p, `.sg-example[data-sg-id="${id}"] .sg-stage`, forced);
+								if (undo) save(`${page}-${id}--${state}`, await p.locator(`.sg-example[data-sg-id="${id}"]`).screenshot(opts));
+								await undo?.();
+							}
 					}
 					await p.close();
 				}
@@ -147,6 +203,17 @@ export async function check(root = SELF_ROOT): Promise<{ contrast: Finding[]; ta
 		for (const page of PAGES) {
 			for (const theme of THEMES) {
 				const p = await open(browser, root, page, theme, "desk");
+				// Contrast is read at rest: an entrance (a toast fading in) is finished first, a loop stopped at its start.
+				await p.evaluate(() => {
+					for (const a of document.getAnimations()) {
+						try {
+							a.finish();
+						} catch {
+							a.pause();
+							a.currentTime = 0;
+						}
+					}
+				});
 				await p.addScriptTag({ content: axe });
 				const result = await p.evaluate(async () => {
 					// A node's key names what it is, not where it is: its tag, classes, role in the guide, and words.

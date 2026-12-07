@@ -185,7 +185,7 @@ function ItemRow({ item, conversationId, mode }: { item: PublishedItem; conversa
 			icon={item.kind === "file" ? FILE_ICON : ARTIFACTS_ICON}
 			name={item.name}
 			badge={
-				<span className={`published-badge${item.publicUrl ? " public" : ""}`} title={badge.title}>
+				<span className={`tag tag-small tag-quiet published-badge${item.publicUrl ? " public" : ""}`} title={badge.title}>
 					{badge.text}
 				</span>
 			}

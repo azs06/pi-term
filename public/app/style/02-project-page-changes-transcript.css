@@ -731,12 +731,9 @@ textarea.project-notes-field {
 	align-items: center;
 	gap: var(--space-1) var(--space-1-5);
 }
+/* A repo's words (private, archived): tags (.tag), without the label's tracking. */
 .repo-badge {
-	font: var(--type-label-xs);
 	letter-spacing: 0;
-	padding: var(--space-0-5) var(--space-1-5);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-full);
 }
 /* Add: an outlined pill in the text color (a list's text buttons are muted), filled when pointed at; Added is quiet. */
 .project-repos button.repo-add {
@@ -1004,13 +1001,10 @@ textarea.project-notes-field {
 	gap: var(--space-2);
 	min-width: 0;
 }
+/* Public or private beside a published page's name: a tag (.tag .tag-small .tag-quiet), a hairline lower. */
 .published-badge {
 	flex: none;
-	padding: 1px var(--space-1-5);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-full);
-	font: var(--type-small);
-	color: var(--color-text-muted);
+	padding-block: 1px;
 }
 .published-badge.public {
 	border-color: var(--color-success-border);
@@ -1145,10 +1139,6 @@ textarea.project-notes-field {
 	gap: var(--space-1-5) var(--space-2);
 	padding: var(--space-2) var(--gutter);
 	border-bottom: 1px solid var(--color-border-subtle);
-}
-/* Styled with .segmented / .artifact-filter / .theme-picker below. */
-.changes-scope {
-	display: inline-flex;
 }
 .changes-collapse {
 	font: var(--type-button);

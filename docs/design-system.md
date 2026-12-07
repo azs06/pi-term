@@ -380,6 +380,20 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 | Sidebar | product name `title-3` | groups `.overline` | rows `label-sm` | preview `caption` muted; times `code-sm` muted; unread `badge` | Rows 13.5 → 13. |
 | Menus, sheets | `.surface-raised`; sheet title `title-1` | — | menu rows `label-sm` | shortcuts `code-sm` muted | — |
 
+### 6.3 Components
+
+Each component's own look is one file in `public/app/style/components/`, in `@layer components` (over the element
+resets in `@layer base`), so every page rule outweighs it and a page that places one says only what differs. A state
+that must win over every page (disabled, a focus mark, a touch size) stays at the end of the parts.
+
+| Component | File | Variants and states |
+|---|---|---|
+| Button | button.css | `.ghost` (outlined), `.primary` (filled), `.danger` (destructive), `.round` (the composer's), `.icon-button`; hover and press. Busy (`aria-busy`): a turning ring after its words, still under reduced motion; disabled: the disabled roles. |
+| Switch | switch.css | on, off, disabled, busy (a progress cursor) |
+| Segmented | segmented.css | `.segmented`, `.theme-picker`, `.artifact-filter`, `.changes-scope`: one track, the picked segment raised; counts in mono |
+| Tag | tag.css | `.tag`, a static label in a pill: `.tag-wide`, `.tag-fill` / `.tag-surface`, `.tag-quiet`, `.tag-small`, `.tag-code`. It doesn't act: a button or a chip does. |
+| Field | (style/04, unlayered) | the field mark on focus, and invalid (`aria-invalid`): the danger edge and mark, on every field. `ui/common/Field.tsx` is the labelled field: it names its hint and error to the control (`aria-describedby`) and marks it invalid while there is an error. |
+
 ## 7. Enforcement
 
 The migration that put the app on these tokens, step by step, and what each old name became, is in
@@ -387,7 +401,7 @@ The migration that put the app on these tokens, step by step, and what each old 
 means: [design-contributing.md](design-contributing.md).
 
 The guard (scripts/css-guard.ts, tested in test/node/css-guard.test.ts, each case by the reason it gives) reads
-every declaration of style.css's parts (`public/app/style/*.css`, in cascade order) and of every `*_CSS` / `unsafeCSS` template in the app's TypeScript, with a
+every declaration of style.css's components and parts (`public/app/style/components/*.css` and `public/app/style/*.css`, in cascade order) and of every `*_CSS` / `unsafeCSS` template in the app's TypeScript, with a
 tokenizer that respects strings, url()s and brackets. It reads every length in a value wherever it sits (signed, with
 or without a leading digit, nested in a function, a `var()` fallback), and fails on:
 

@@ -1,0 +1,34 @@
+import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode, useId } from "react";
+
+/**
+ * A labelled field: its name, its control, a hint under it, and its error when there is one. The control is told
+ * about both: aria-describedby names the hint and the error, and aria-invalid marks it while there is an error, which
+ * also draws it in the danger edge (style/04: the one invalid look for every field). `after`: what follows it.
+ */
+export function Field({ label, error, hint, after, className = "agent-field", children }: { label: string; error?: string; hint?: ReactNode; after?: ReactNode; className?: string; children: ReactNode }) {
+	const id = useId();
+	const hintId = hint ? `${id}-hint` : undefined;
+	const errorId = error ? `${id}-error` : undefined;
+	const described = [hintId, errorId].filter(Boolean).join(" ") || undefined;
+	// The first element child is the control (a TextInput passes what it is given on to its input).
+	let told = false;
+	const kids = Children.map(children, (child) => {
+		if (told || !isValidElement(child)) return child;
+		told = true;
+		const el = child as ReactElement<{ "aria-describedby"?: string; "aria-invalid"?: boolean }>;
+		return cloneElement(el, { "aria-describedby": described, "aria-invalid": error ? true : el.props["aria-invalid"] });
+	});
+	return (
+		<label className={className}>
+			<span className={`${className}-label`}>{label}</span>
+			{kids}
+			{hint && <small id={hintId}>{hint}</small>}
+			{error && (
+				<small id={errorId} className="agent-error" role="alert">
+					{error}
+				</small>
+			)}
+			{after}
+		</label>
+	);
+}

@@ -556,7 +556,7 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 			{fields.length > 0 && (
 				<div className="settings-card integration">
 					{fields.map((field) => (
-						<Field key={field.key} plugin={plugin} field={field} canStoreSecrets={answer.canStoreSecrets} />
+						<SettingField key={field.key} plugin={plugin} field={field} canStoreSecrets={answer.canStoreSecrets} />
 					))}
 				</div>
 			)}
@@ -694,7 +694,7 @@ function onCommit(handler: (input: HTMLInputElement) => void) {
 }
 
 /** A setting's row: its name, then a control by its type. A secret is never shown, only whether it is set. */
-function Field({ plugin, field, canStoreSecrets }: { plugin: Plugin; field: PluginField; canStoreSecrets: boolean }) {
+function SettingField({ plugin, field, canStoreSecrets }: { plugin: Plugin; field: PluginField; canStoreSecrets: boolean }) {
 	const saveSetting = useSaveSetting(plugin);
 	const [busy, setBusy] = useState(false);
 	const save = async (value: unknown) => {

@@ -12,7 +12,9 @@
 @import "./tokens.css";
 @import "./style/components/base.css";
 @import "./style/components/button.css";
+@import "./style/components/segmented.css";
 @import "./style/components/switch.css";
+@import "./style/components/tag.css";
 @import "./style/01-base-files-projects.css";
 @import "./style/02-project-page-changes-transcript.css";
 @import "./style/03-chat-and-composer.css";

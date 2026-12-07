@@ -658,15 +658,9 @@ body[data-tab="agent-page"] {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* A root's access, a tag (.tag .tag-fill .tag-quiet) in the rail's head. */
 .files-access-pill {
 	flex: none;
-	padding: var(--space-0-5) var(--space-1-5);
-	border-radius: var(--radius-full);
-	border: 1px solid var(--color-border-subtle);
-	background: var(--color-fill);
-	color: var(--color-text-muted);
-	font: var(--type-label-xs);
-	white-space: nowrap;
 }
 .files-rail-foot-note {
 	margin: 0;
@@ -1635,18 +1629,6 @@ a.side-row.session-link[aria-current="page"] {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-1-5);
-}
-.project-badge {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-1);
-	padding: var(--space-0-5) var(--space-2);
-	border-radius: var(--radius-full);
-	border: 1px solid var(--color-border-subtle);
-	background: var(--color-surface);
-	color: var(--color-text);
-	font: var(--type-label-xs);
-	white-space: nowrap;
 }
 .project-badge-live {
 	background: var(--color-success-bg);

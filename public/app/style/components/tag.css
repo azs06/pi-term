@@ -1,0 +1,45 @@
+/*
+ * The tag: a short static label in a pill (a file's access, a project's live state, a repo's word, an agent's tools, a
+ * folder on a machine, a tool a memory used, a file an approval touches). It doesn't act: something that does is a
+ * button or a chip. One look, its edge the faint rule, in the label's small type; the variants are named for what
+ * changes:
+ *   .tag-wide     more room either side (a badge with a dot, an agent's tool)
+ *   .tag-fill     on the fill (it sits on a card); .tag-surface on the surface (it sits on the canvas)
+ *   .tag-quiet    muted words (a note beside the name, not the name)
+ *   .tag-small    the small body type instead of the label's
+ *   .tag-code     a name in code: mono, a small corner, wrapping (a path can be long)
+ * A page that places one says only what differs (flex: none in a row, a width cap): it is in the components layer.
+ */
+@layer components {
+	.tag {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-0-5) var(--space-1-5);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-full);
+		color: var(--color-text);
+		font: var(--type-label-xs);
+		white-space: nowrap;
+	}
+	.tag-wide {
+		padding-inline: var(--space-2);
+	}
+	.tag-fill {
+		background: var(--color-fill);
+	}
+	.tag-surface {
+		background: var(--color-surface);
+	}
+	.tag-quiet {
+		color: var(--color-text-muted);
+	}
+	.tag-small {
+		font: var(--type-small);
+	}
+	.tag-code {
+		border-radius: var(--radius-xs);
+		font: var(--type-code-sm);
+		white-space: normal;
+	}
+}

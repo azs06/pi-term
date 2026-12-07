@@ -290,41 +290,6 @@ a.side-row > * {
 	flex-direction: column;
 	align-items: stretch;
 }
-.theme-picker {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: var(--space-1);
-	margin: 0;
-	padding: 0;
-	border: 0;
-}
-.theme-option {
-	font: var(--type-button);
-	position: relative;
-	display: grid;
-	justify-items: center;
-	gap: var(--space-1-5);
-	padding: var(--space-2) 0;
-	border-radius: var(--radius-md);
-	color: var(--color-text-muted);
-	cursor: pointer;
-}
-.theme-option:hover {
-	color: var(--color-text);
-}
-.theme-option:has(:checked) {
-	color: var(--color-text);
-	background: var(--color-tint-active);
-}
-.theme-option:has(:focus-visible) {
-	outline: var(--focus-ring-width) solid var(--color-focus);
-	outline-offset: var(--focus-ring-offset);
-}
-.theme-option input {
-	position: absolute;
-	opacity: 0;
-	pointer-events: none;
-}
 label.setting {
 	cursor: pointer;
 }
@@ -333,21 +298,6 @@ label.setting {
 	.theme-setting {
 		flex-direction: row;
 		align-items: center;
-	}
-	.theme-picker {
-		display: flex;
-		gap: var(--space-0-5);
-		padding: 3px;
-		background: var(--color-bg);
-		border-radius: var(--radius-md);
-	}
-	.theme-option {
-		padding: 0 var(--space-3);
-		height: calc(var(--control-h-md) - var(--size-6));
-		align-content: center;
-	}
-	.theme-option .icon {
-		display: none;
 	}
 }
 /* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */

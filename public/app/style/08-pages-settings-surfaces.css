@@ -1650,17 +1650,9 @@
 	gap: var(--space-1);
 	min-width: 0;
 }
+/* An agent's tool at a glance: a tag (.tag .tag-wide .tag-fill), cut short with an ellipsis. */
 .agent-glance-chip {
-	display: inline-flex;
-	align-items: center;
 	max-width: 100%;
-	padding: var(--space-0-5) var(--space-2);
-	border-radius: var(--radius-full);
-	background: var(--color-fill);
-	border: 1px solid var(--color-border-subtle);
-	color: var(--color-text);
-	font: var(--type-label-xs);
-	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }

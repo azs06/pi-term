@@ -19,6 +19,7 @@ export function TokenDialog() {
 		<Dialog
 			id="token-dialog"
 			className="token"
+			aria-labelledby="token-title"
 			open={ask !== undefined}
 			ref={dialog}
 			// The close event comes a moment after: a refusal since then has shown it again, and stays asked.
@@ -32,15 +33,17 @@ export function TokenDialog() {
 					submitToken(input.current?.value ?? "");
 				}}
 			>
-				<p className="token-title">Connect this browser to PiTerm</p>
+				<p id="token-title" className="token-title">
+					Connect this browser to PiTerm
+				</p>
 				<p>
 					Paste the access token from <code>~/.config/pi-term/token</code> on your Mac. It's saved only in this browser.
 				</p>
 				<label className="visually-hidden" htmlFor="token-input">
 					Access token
 				</label>
-				<input id="token-input" type="password" autoComplete="off" spellCheck={false} required ref={input} />
-				<p id="token-error" className="token-error" hidden={!ask?.refused}>
+				<input id="token-input" type="password" autoComplete="off" spellCheck={false} required ref={input} aria-invalid={ask?.refused ? true : undefined} aria-describedby={ask?.refused ? "token-error" : undefined} />
+				<p id="token-error" className="token-error" role="alert" hidden={!ask?.refused}>
 					That token was refused. Check it and try again.
 				</p>
 				<button type="submit" className="primary">

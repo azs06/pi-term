@@ -523,14 +523,10 @@
 	flex-wrap: wrap;
 	gap: var(--space-1-5);
 }
+/* A folder a machine shares: a tag (.tag .tag-wide .tag-small), its path and its mode a little apart. */
 .machine-folder-pill {
-	display: inline-flex;
-	align-items: center;
 	gap: var(--space-1-5);
-	padding: 3px var(--space-2);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-full);
-	font: var(--type-small);
+	padding-block: 3px;
 }
 .machine-folder-mode {
 	color: var(--color-text-muted);
