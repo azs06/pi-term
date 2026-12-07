@@ -128,7 +128,7 @@ async function force(p: Page, scope: string, { self, up }: { self: string[]; up:
 	});
 	return async () => {
 		for (const id of [...ups, ...nodeIds]) await cdp.send("CSS.forcePseudoState", { nodeId: id, forcedPseudoClasses: [] }).catch(() => {});
-		await still.evaluate((el) => el.remove());
+		await still.evaluate((el) => (el as Element).remove());
 		await cdp.detach();
 	};
 }
