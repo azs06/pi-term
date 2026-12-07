@@ -625,6 +625,10 @@
  * draw in a meaning's ink or a section's own fill and shadow (a page's actions, the approval card, Settings, the agent
  * form), so the rule is last and specific enough to win there too. A ghost keeps its own ground.
  */
+/* A disabled button shows no pointer, over every page rule that gives a button one. */
+button:disabled {
+	cursor: default;
+}
 button:is(.primary, .danger, .ghost):not(.menu-row):is(:disabled, [aria-disabled="true"]):not([data-static]) {
 	border-color: var(--color-disabled-border);
 	color: var(--color-disabled-text);
@@ -647,6 +651,10 @@ button:is(.primary, .danger):not(.menu-row):is(:disabled, [aria-disabled="true"]
  * listed below. Last in the file, so a rule that sizes one for a computer doesn't win over it on touch.
  */
 @media (pointer: coarse) {
+	.round {
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
 	.icon-button {
 		min-width: var(--touch-target);
 		min-height: var(--touch-target);

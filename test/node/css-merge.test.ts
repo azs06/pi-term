@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { family, important, merge, mergeFiles, orphans, specificity } from "../../scripts/css-merge.ts";
+import { family, foldFiles, foldIntoLast, important, merge, mergeFiles, orphans, specificity } from "../../scripts/css-merge.ts";
+import { classMeets, mayMeet, subject } from "../../scripts/css-classes.ts";
 
 // The selector merge (scripts/css-merge.ts) only rewrites what can't change which declaration wins.
 const out = (css: string) => merge(css).css.replace(/\s+/g, " ").trim();
@@ -60,4 +61,32 @@ it("folds across files as one stylesheet, each keeping its rules", () => {
 
 it("refuses nested CSS", () => {
 	expect(() => merge(".a { color: red; .b { color: blue; } }")).toThrow(/nested/);
+});
+
+it("folds into the last definition where nothing between ties, and keeps what would cross a tie", () => {
+	const fold = (css: string, meet?: (a: string, b: string) => boolean) => foldIntoLast(css, new Set(), meet).css.replace(/\s+/g, " ").trim();
+	expect(fold(".a { color: red; padding: 0; }\n.b { margin: 0; }\n.a { color: blue; }\n")).toBe(".b { margin: 0; } .a { padding: 0; color: blue; }");
+	// A rule of the same weight between that sets the same thing: moved past it, the earlier would win.
+	expect(fold(".a { background: red; }\n.b { background: blue; }\n.a { color: blue; }\n")).toBe(".a { background: red; } .b { background: blue; } .a { color: blue; }");
+	// Unless no element can carry both (the markup says .a and .b never meet).
+	expect(fold(".a { background: red; }\n.b { background: blue; }\n.a { color: blue; }\n", () => false)).toBe(".b { background: blue; } .a { background: red; color: blue; }");
+	// What a later definition overrides is dead, and goes.
+	expect(fold(".a { color: red; }\n.b { color: blue; }\n.a { color: green; }\n")).toBe(".b { color: blue; } .a { color: green; }");
+	// A comment directly above goes with the rule; a banner set off by a blank line stays.
+	expect(foldIntoLast("/* banner */\n\n/* why */\n.a { padding: 0; }\n.b { margin: 0; }\n.a { color: blue; }\n").css).toContain("/* banner */");
+	expect(foldIntoLast("/* why */\n.a { padding: 0; }\n.b { margin: 0; }\n.a { color: blue; }\n").css.indexOf("/* why */")).toBeGreaterThan(foldIntoLast("/* why */\n.a { padding: 0; }\n.b { margin: 0; }\n.a { color: blue; }\n").css.indexOf(".b"));
+});
+
+it("folds across files without losing a file's first rule or its marker", () => {
+	const { texts } = foldFiles([".a { padding: 4px; }\n.x { color: red; }\n", ".a { color: blue; }\n"]);
+	expect(texts.map((t) => t.replace(/\s+/g, " ").trim())).toEqual([".x { color: red; }", ".a { padding: 4px; color: blue; }"]);
+});
+
+it("reads which classes meet on one element from the markup", () => {
+	expect(subject(".row:hover > .icon.big::before")).toEqual({ classes: ["icon", "big"], pseudo: "before" });
+	expect(subject(":is(.a, .b) .c:not(.d)")).toEqual({ classes: ["c"], pseudo: "" });
+	const meets = classMeets("public");
+	expect(meets.meet("agent-avatar", "approval-tile"), "ApprovalCards renders them together").toBe(true);
+	expect(meets.meet("approval", "approval-gone")).toBe(true);
+	expect(mayMeet(meets, ".a::before", ".a")).toBe(false);
 });

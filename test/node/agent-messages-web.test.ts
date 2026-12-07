@@ -62,9 +62,8 @@ describe("review fixes", () => {
 	// The CSS as Main.dc.html and Phone.dc.html have it (the token colours are the app's: --surface and --rule, as the
 	// approval card's, so the bubble follows the dark theme).
 	const css = stylesheet().text;
-	// A rule at the top level (a line of its own); after `from`, the first one, at any depth.
-	const rule = (selector: string, from?: number) => {
-		const at = from === undefined ? css.search(new RegExp(`(?<=^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`)) : css.indexOf(`${selector} {`, from);
+	const rule = (selector: string, from = 0) => {
+		const at = css.indexOf(`${selector} {`, from);
 		expect(at).toBeGreaterThanOrEqual(0);
 		return css.slice(at, css.indexOf("}", at));
 	};

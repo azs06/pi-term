@@ -1,41 +1,24 @@
 /* A file's line (its table's size, or Markdown) beside Table / Source. */
 .file-read-bar > .file-note {
-	margin: 0;
 	font: var(--type-small);
 	color: var(--color-text-muted);
 }
 /* A table (pt.css table.t): heads in the muted voice over a control's edge, rows on the page's rules, figures in the
    mono at the right; it scrolls inside its box when it is wider or longer than the page. */
 .file-table {
-	min-height: 0;
-	overflow: auto;
-	overscroll-behavior: contain;
 	border: 0;
 	border-radius: 0;
-	background: var(--color-bg);
 }
 .file-table table {
-	border-collapse: separate;
-	border-spacing: 0;
-	min-width: 100%;
-	color: var(--color-text);
 	font: var(--type-body);
 }
 .file-table :is(th, td) {
-	text-align: left;
-	vertical-align: top;
-	border-bottom: 1px solid var(--color-border-subtle);
 	padding: var(--space-2) var(--space-4) var(--space-2) 0;
 }
 .file-table :is(th, td):last-child {
 	padding-right: 0;
 }
 .file-table th {
-	position: sticky;
-	top: 0;
-	z-index: var(--z-raised);
-	font-weight: 600;
-	white-space: nowrap;
 	font: var(--type-label-sm);
 	color: var(--color-text-muted);
 	background: var(--color-bg);
@@ -81,8 +64,6 @@
 /* Today sections as crisp cards on the canvas (nested day groups inside Recent stay flat inside Recent's card). */
 .today-main,
 .today-schedule {
-	display: flex;
-	flex-direction: column;
 	gap: var(--section-gap);
 }
 .today-next,
@@ -121,38 +102,15 @@
 }
 /* Wider than the card all the same (a long model name, a narrow phone): a shadow at the edge with more beyond it,
    covered by one in the card's colour that scrolls with the table once that edge is reached (no script). */
-.usage-table {
-	/* The tables (table.t): heads in the muted voice over a control's edge, figures right-aligned in the mono. */
-	overflow-x: auto;
-	overscroll-behavior-x: contain;
-	background:
-		linear-gradient(to right, var(--color-surface) 50%, transparent) left / 32px 100% no-repeat local,
-		linear-gradient(to left, var(--color-surface) 50%, transparent) right / 32px 100% no-repeat local,
-		linear-gradient(to right, var(--color-scroll-shade), transparent) left / 14px 100% no-repeat scroll,
-		linear-gradient(to left, var(--color-scroll-shade), transparent) right / 14px 100% no-repeat scroll;
-}
 .file-table,
 .file-table th {
 	background: var(--color-surface);
 }
 /* Agent page sections as crisp cards on the canvas. */
 .agent-form {
-	/*
- * An agent's page (AgentPage.tsx, AgentTabProfile.dc.html and AgentTabCustomize.dc.html), in the chat's place as
- * Settings is: its fields on two tabs (Main's and the New agent form on one page), in sections, one column. Fields in
- * the Connectors form's look.
- */
-	display: grid;
-	/* One column as wide as the page's: no field or code block widens it. */
-	grid-template-columns: minmax(0, 1fr);
 	gap: var(--section-gap);
 }
 .agent-sec {
-	/* A section: its name, then its fields. */
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: var(--space-4);
-	min-width: 0;
 	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
@@ -235,9 +193,6 @@
 		display: none;
 	}
 	.project-head {
-		flex-direction: column;
-		align-items: stretch;
-		gap: var(--space-3);
 		margin-bottom: var(--space-4);
 	}
 	.project-page #project-sessions.project-card {
@@ -258,17 +213,9 @@
 		margin-bottom: var(--space-2);
 	}
 	.session-list {
-		/* A session's row on two lines, as a phone's lists have them: its title with the row's whole width (two lines of it
-	   at most), then a quiet line of what there is to say: its PR (number and state, a link out to GitHub of its own),
-	   what an open one waits on, and how long ago. An untitled session shows its branch for a title. */
-		display: block;
 		margin-top: var(--space-1-5);
 	}
 	.session-row {
-		grid-row: 1 / 3;
-		grid-template-rows: subgrid;
-		min-height: 0;
-		padding-block: 0;
 		margin: 0;
 		padding-inline: 0;
 		border-radius: 0;
@@ -1293,13 +1240,6 @@
 /* The phone's confirming sheet and bottom Save bar: an edge along the top, a shadow upward. */
 @media (max-width: 640px) {
 	.save-pill {
-		flex: 1;
-		max-width: none;
-		border-radius: 0;
-		border-inline: 0;
-		border-bottom: 0;
-		margin-inline: calc(-1 * var(--space-4));
-		padding: var(--space-2) var(--space-4) calc(10px + env(safe-area-inset-bottom));
 		box-shadow: var(--shadow-up);
 	}
 }
@@ -1354,14 +1294,6 @@
 .agent-form input[type="time"],
 .agent-form textarea,
 .agent-form select {
-	font: var(--type-body);
-	color: var(--color-text);
-	border-radius: var(--radius-md);
-	padding: var(--space-1-5) var(--space-2);
-	min-width: 0;
-	min-height: var(--control-h-md);
-	width: 100%;
-	box-sizing: border-box;
 	background: var(--color-fill);
 	border: 1px solid var(--color-border-strong);
 	transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);

@@ -90,7 +90,6 @@
 	background: var(--color-accent-solid-hover);
 }
 .body a {
-	text-underline-offset: 3px;
 	color: var(--color-accent);
 	text-decoration-color: var(--color-underline);
 }
@@ -98,15 +97,6 @@
 	text-decoration-color: currentColor;
 }
 .agent-avatar {
-	flex: none;
-	display: grid;
-	place-items: center;
-	width: var(--size-34);
-	height: var(--size-34);
-	background: var(--color-text);
-	color: var(--color-bg);
-	font: var(--type-title-3);
-	line-height: 1;
 	border-radius: var(--radius-md);
 }
 .agent-avatar:not([data-color]) {
@@ -150,19 +140,26 @@
 	}
 }
 
+/* The chat: the user's turn is shadcn's Bubble; code and tool output sit inset on the muted fill. */
+.item.user .body {
+	overflow-wrap: anywhere;
+	background: var(--color-fill);
+	white-space: pre-wrap;
+	color: var(--color-text);
+	max-width: min(82%, var(--size-600));
+	padding: var(--space-2) var(--space-4);
+	font-size: var(--font-size-16);
+	line-height: 1.55;
+}
 .item.user .body .mention {
 	color: inherit;
 	text-decoration: underline;
 	text-underline-offset: 2px;
 }
 .item.agent-message .body {
-	max-width: min(100%, var(--size-520));
-	padding: var(--space-2) var(--space-3);
-	border-radius: var(--radius-lg);
 	overflow-wrap: anywhere;
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	box-shadow: var(--shadow-1);
 }
 .body code,
 .body pre,
@@ -171,35 +168,17 @@
 	background: var(--color-fill);
 }
 .body pre {
-	background: var(--color-surface);
-	margin: 1em 0;
-	padding: var(--space-3) var(--space-4);
-	border-radius: var(--radius-lg);
-	overflow-x: auto;
-	line-height: 1.6;
 	border: 1px solid var(--color-border-subtle);
-}
-.body pre code {
-	padding: 0;
-	border-radius: 0;
-	font-size: var(--font-size-13);
-	line-height: inherit;
-	/* Go and Makefiles indent with tabs: 4 columns, not the browser's 8. */
-	tab-size: 4;
-	background: none;
 }
 .reaction {
-	display: inline-grid;
-	place-items: center;
-	min-width: var(--size-32);
-	min-height: var(--size-28);
-	padding: 0 var(--space-1-5);
-	font: var(--type-body);
-	line-height: 1;
-	border: 1px solid var(--color-border-subtle);
-	background: var(--color-fill);
 	border-color: transparent;
 	border-radius: var(--radius-full);
+}
+/* Its +: an outlined round icon on the composer's own surface, not a well of the page's colour. */
+.composer .round.add {
+	background: transparent;
+	box-shadow: none;
+	border: 1px solid var(--color-border-strong);
 }
 .composer .round.add:hover,
 .composer .round.add[aria-expanded="true"] {
@@ -227,19 +206,6 @@
 /* The @ picker stands clear of the composer, lifted off the page (an edge and the larger shadow), and what it would
    half cover under it (a new chat's starters) steps aside while it is open rather than showing sliced. */
 .mention-menu {
-	position: absolute;
-	left: 0;
-	right: 0;
-	z-index: calc(var(--z-popover) - 2);
-	max-height: min(var(--size-360), 45vh);
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	padding: var(--space-1);
-	color: var(--color-text);
-	background: var(--color-surface);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
-	bottom: calc(100% + var(--size-10));
 	border-color: var(--color-border-overlay);
 	box-shadow: var(--shadow-4);
 }
@@ -263,25 +229,13 @@ body:has(#mention-menu) .starters {
 }
 /* A phone's Recently deleted row closes the project's card of rows (hidden on a wide screen). */
 .project-trash-row {
-	grid-column: 1 / -1;
 	border: 1px solid var(--color-border-subtle);
 	border-top: 0;
-	box-shadow: var(--shadow-1);
 }
 .artifact-card:hover {
 	border-color: var(--color-border-strong);
 }
 .artifact-preview {
-	position: relative;
-	display: grid;
-	place-items: center;
-	height: var(--preview-h);
-	overflow: hidden;
-	/* The card's own corners, inside its border; the card doesn't clip, so a focused card keeps its ring. */
-	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
-	color: var(--color-text-muted);
-	border-bottom: 1px solid var(--color-border-faint);
-	background: var(--color-fill);
 	border-bottom-color: var(--color-border-subtle);
 }
 @media (min-width: 720px) {
@@ -351,8 +305,7 @@ body:has(#mention-menu) .starters {
 	border-radius: calc(var(--radius-md) + 1px);
 	overflow: hidden;
 }
-/* Artifacts' kinds carry counts and can outgrow a narrow phone: the row scrolls sideways rather than cutting one off
-   (over the segmented row's overflow: hidden above, so it can't join .artifact-filter's first rule in 04). */
+/* Artifacts' kinds carry counts and can outgrow a narrow phone: the row scrolls sideways rather than cutting one off. */
 .artifact-filter {
 	overflow-x: auto;
 }
@@ -435,29 +388,14 @@ body:has(#mention-menu) .starters {
  * on the inset fill in ink, its keywords bold and its comments italic and grey.
  */
 .item.user .body {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	/* The chat: the user's turn is shadcn's Bubble; code and tool output sit inset on the muted fill. */
-	background: var(--color-fill);
-	color: var(--color-text);
-	max-width: min(82%, var(--size-600));
-	padding: var(--space-2) var(--space-4);
-	font-size: var(--font-size-16);
-	line-height: 1.55;
 	border: 0;
 	border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
 }
 .item.assistant .body {
-	font-family: var(--font-sans);
 	font-size: var(--font-size-16);
 	line-height: 1.62;
 }
 .body code {
-	/* Inline code: a word set in the mono face on a small chip, a little smaller than the words around it; a chip that
-   wraps keeps its padding and corners on each line. */
-	font: semi-condensed 0.85em/1.4 var(--font-mono);
-	box-decoration-break: clone;
-	-webkit-box-decoration-break: clone;
 	font-size: 0.82em;
 	background: var(--color-fill);
 	padding: 1px var(--space-1);
@@ -795,10 +733,6 @@ body:has(#mention-menu) .starters {
 /* The work: a 2px rule down its left edge, a line per call: the tool's name in ink, its state in words, then what it
    was given in the machine's mono. No node beside each call: the word says the state. */
 .tool-list {
-	list-style: none;
-	display: grid;
-	/* An auto column grows to the longest nowrap command and scrolls the whole transcript sideways. */
-	grid-template-columns: minmax(0, 1fr);
 	margin: var(--space-1) 0 var(--space-2) var(--space-0-5);
 	padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);
 	border-left: 2px solid var(--color-border-subtle);
@@ -808,90 +742,33 @@ body:has(#mention-menu) .starters {
 	padding: 0;
 }
 .tool-node {
-	/* Tool calls: a node on the group's line, then the command and what the Mac printed. */
-/*
- * Each call's node, on the page's colour so the group's line breaks around it (Rows.tsx NODES). A call still going
- * carries the accent, still (the chat's tail is the one thing that moves): starting, an accent ring; running, an accent
- * dot. Waiting on the user's approval, a grey ring: it is not working. Done, a grey check; failed, a red cross.
- */
-	position: absolute;
-	left: calc(-1 * var(--size-22) - 0.5px);
-	/* Centred on the call's first line (14px code at 1.6). */
-	top: calc(var(--space-4) - 1px);
-	width: var(--size-12);
-	height: var(--size-12);
-	border-radius: 50%;
-	background: var(--color-bg);
-	fill: none;
-	stroke: var(--color-text-muted);
-	stroke-width: 1.5;
-	stroke-linecap: round;
-	stroke-linejoin: round;
 	display: none;
 }
 .tool-card summary {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	cursor: pointer;
-	list-style: none;
-	min-width: 0;
 	gap: var(--space-0-5) var(--space-2);
 }
 .tool-name {
-	/* A call's line reads as code at the chat's secondary size: the tool's name in ink, its state in words beside it, what
-   it was given in grey after them. */
-	flex: none;
 	font: var(--type-label);
-	color: var(--color-text);
 }
 .tool-state {
-	/* The state in words, in the interface's type (the call itself is the code), right after the name it belongs to. */
-	flex: none;
 	margin-left: 0;
 	font: var(--type-small);
-	color: var(--color-text-muted);
 }
 /* A finished call says "done", as every call says its state. */
 .item.tool[data-state="done"] .tool-state {
 	display: inline;
 }
 .tool-cmd {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	/* Basis 0: it takes what is left of the call's line (cut short), never a line of its own. */
-	flex: 1 1 0;
-	min-width: 0;
 	font: var(--type-code-sm);
-	color: var(--color-text-muted);
 	align-self: center;
 }
 .item.tool[data-state="failed"] :is(.tool-name, .tool-state) {
 	color: var(--color-danger);
 }
 .tool-reason {
-	/* A failure's reason, from its result, under the call, wrapping to three lines; the output stays folded under it. */
-	flex: 1 1 100%;
-	min-width: 0;
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 3;
-	overflow: hidden;
-	overflow-wrap: anywhere;
 	font: var(--type-body);
-	color: var(--color-text-muted);
 }
 .tool-output {
-	/* What the call printed: capped, scrolling inside, and faded at the cut while there is more below (Rows.tsx data-more). */
-	margin: var(--space-2) 0 0;
-	max-height: min(var(--size-320), 45vh);
-	overflow: auto;
-	overscroll-behavior: contain;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	color: var(--color-text-muted);
-	padding: var(--space-2) var(--space-3);
 	font: var(--type-code-sm);
 	background: var(--color-fill);
 	border-radius: var(--radius-md);
@@ -909,32 +786,15 @@ body:has(#mention-menu) .starters {
 	font: var(--type-code);
 }
 .code-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-3);
-	font: var(--type-small);
-	color: var(--color-text-muted);
-	white-space: normal;
-	-webkit-user-select: none;
-	user-select: none;
 	border-bottom: 0;
 	padding: var(--space-1) var(--space-1) 0 var(--space-3);
 	min-height: var(--size-34);
 }
 .code-lang {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 	font: var(--type-code-sm);
 	color: var(--color-text-muted);
 }
 .body .code-scroll > code {
-	display: inline-block;
-	vertical-align: top;
-	min-width: 100%;
-	line-height: inherit;
 	padding: var(--space-1-5) var(--space-3) var(--space-3);
 }
 .tok-keyword {
@@ -956,20 +816,8 @@ body:has(#mention-menu) .starters {
    pixels of --focus over its edge (focus on its own buttons rings those, not the box). Send is ink; while a task runs,
    Stop is the outlined button in its place and Send, beside it, steers. */
 .composer {
-	/* The chat's primary surface: the input first, roomy, with twice a card's corner; its controls in one row under it. */
-	box-sizing: border-box;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: var(--space-1);
-	max-width: var(--size-760);
-	width: calc(100% - 2 * var(--gutter));
-	margin: var(--space-1) auto calc(12px + env(safe-area-inset-bottom));
-	/* What the "@" picker (.mention-menu) opens over and is as wide as. */
-	position: relative;
-	background: var(--color-bg);
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-lg);
-	box-shadow: none;
 	padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
 }
 .composer:has(textarea:focus-visible) {
@@ -983,9 +831,6 @@ body:has(#mention-menu) .starters {
 	border-color: transparent;
 }
 .composer textarea {
-	background: transparent;
-	border: 0;
-	min-height: calc(1.45em + var(--size-10));
 	padding: 0 0 var(--space-1);
 	font-size: var(--font-size-16);
 }
@@ -997,18 +842,8 @@ body:has(#mention-menu) .starters {
 #stop.primary:hover {
 	background: var(--color-fill);
 }
-.composer .round.add {
-	/* Its +: an outlined round icon on the composer's own surface, not a well of the page's colour. */
-	background: transparent;
-	box-shadow: none;
-	border: 1px solid var(--color-border-strong);
-}
 
 .bar-agent-status {
-	color: var(--color-text-muted);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1-5);
@@ -1406,10 +1241,6 @@ body[data-thread] .bar-agent-next {
 
 /* Scheduled agent's next check at the end of its chat: centered hairline divider in the machine's mono. */
 .agent-next {
-	/* A scheduled agent's next check, after its chat: as quiet as a notice between its messages. */
-	max-width: var(--size-720);
-	margin: 0 auto;
-	text-align: center;
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
@@ -1448,12 +1279,10 @@ body[data-thread] .bar-agent-next {
 	border-radius: var(--radius-lg);
 }
 .approval-gone {
-	outline-offset: -1px;
 	padding-top: var(--space-3);
 	outline: 0;
 	background: var(--color-bg);
 	border: 1px solid var(--color-border-subtle);
-	box-shadow: none;
 }
 .turn-head {
 	display: flex;
@@ -1538,11 +1367,6 @@ body[data-thread] .bar-agent-next {
 	flex: none;
 }
 .approval-what {
-	/* The question is the card's title and wraps whole; a post's start follows it on up to three lines while folded. */
-	margin: 0;
-	flex: 1 1 12em;
-	min-width: 0;
-	overflow-wrap: anywhere;
 	font: var(--type-title-3);
 	color: var(--color-text);
 }
@@ -1555,17 +1379,6 @@ body[data-thread] .bar-agent-next {
  * card itself scrolls, its choices held at its foot: nothing is ever cut off out of reach.
  */
 .approvals {
-	/* Notices */
-/* Outward actions waiting for the user's approval, above the composer. */
-	gap: var(--space-2);
-	padding: var(--space-2) var(--gutter) var(--space-1);
-	/* Several cards, or a long one with the keyboard up, scroll here instead of covering the conversation. */
-	max-height: 50dvh;
-	overflow-y: auto;
-	max-width: calc(var(--size-760) + 2 * var(--gutter));
-	width: 100%;
-	margin: 0 auto;
-	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
 }
@@ -1584,18 +1397,6 @@ body[data-thread] .bar-agent-next {
 	min-height: 0;
 }
 .approval {
-	/*
- * A card is a decision the run is paused on, laid out as ChatGPT's and Claude's permission requests are: a quiet line
- * saying the run waits, the question as the card's title, what it acts on whole in a code box, then the two choices
- * with the primary last, at the card's foot. Calm: ink and the page's own surfaces, no alarm colour, nothing moving.
- */
-	/* A long unbroken word (a URL in a reason) wraps inside the card rather than widening the strip. */
-	min-width: 0;
-	border-radius: var(--radius-lg);
-	box-shadow: var(--shadow-2);
-	padding: var(--space-3) var(--space-4);
-	gap: var(--space-2);
-	overscroll-behavior: contain;
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
@@ -1644,17 +1445,8 @@ body[data-thread] .bar-agent-next {
 	box-shadow: 0 -1px 0 var(--color-border-subtle), var(--shadow-edge-up);
 }
 .approval-command {
-	/* What Approve lets happen (a command, an email, a PR), whole in the code type on an inset fill, legible at the chat's
-   secondary size; a long one scrolls in its box (the strip itself is capped too). */
-	margin: 0;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	--box: light-dark(var(--color-fill), var(--color-bg));
 	max-height: none;
 	padding: var(--space-2) var(--space-3);
-	background: var(--color-fill);
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-sm);
 	color: var(--color-text);
@@ -1814,10 +1606,6 @@ body[data-thread] .bar-agent-next {
 		justify-content: flex-start;
 	}
 	.approval-foot > .approval-actions button {
-		/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
-	   still last. */
-		min-width: fit-content;
-		white-space: nowrap;
 		flex: 0 1 auto;
 		min-height: var(--control-h-md);
 		padding: 0 var(--space-3);
@@ -1905,25 +1693,14 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 .approval-warn {
-	font: var(--type-small);
 	color: var(--color-text);
 	font-weight: 500;
 }
 /* Another card waiting: compact attachment strip with a subtle left bar under the open card. */
 .approval-folded {
-	/* Another card waiting while one is open (Approvals.tsx): one line, its question cut short and a chevron, at a row's
-   height; a tap opens it and folds the other. */
-	display: flex;
-	align-items: center;
-	width: 100%;
-	min-height: var(--size-44);
-	color: var(--color-text);
-	text-align: left;
-	cursor: pointer;
 	gap: var(--space-2);
 	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-3);
 	font: var(--type-small);
-	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
 	border-left: 3px solid var(--color-border-hover);
 	border-radius: var(--radius-md);

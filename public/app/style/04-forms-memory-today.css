@@ -895,10 +895,6 @@
 	padding: var(--page-top) max(var(--page-x), (100% - var(--page-max)) / 2) var(--space-10);
 }
 .files-panel {
-	/* Files: unified split-pane workspace on desktop (tree rail + directory/file viewer); single-pane on phones. */
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
 	background: var(--color-canvas);
 }
 .settings-head small {
@@ -924,6 +920,11 @@
  */
 #today {
 	container: today / inline-size;
+}
+.today-main,
+.today-schedule {
+	display: flex;
+	flex-direction: column;
 }
 /* Room for a rail beside a 760px schedule (760 + 56 + 300), and notes waiting in it: they move to it, so they show
    without scrolling. With none, the schedule keeps the page's width and the hint stays at its foot. */
@@ -1432,6 +1433,25 @@
 	inherits: false;
 	initial-value: 0;
 }
+.sidebar {
+	display: flex;
+	flex-direction: column;
+	border: 0;
+	width: min(calc(100% - var(--size-56)), var(--size-360));
+	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
+	transition: transform var(--sidebar-slide);
+	position: fixed;
+	z-index: var(--z-drawer);
+	/* Flat against the left edge, full height. On a phone a strip of the chat stays in view beside it, as in the
+	ChatGPT and Claude apps: tapping or swiping it closes the drawer. From 960px up it docks as a column (below). */
+	inset: 0 auto 0 0;
+	overflow: hidden;
+	/* Shut, it waits one width off screen, drawn and inert (Sidebar.tsx), never hidden: a drawer hidden until a finger
+	pulls it showed as a blank sheet for the frames it took to draw. */
+	--drawer-progress: 0;
+	color: var(--color-text);
+	background: var(--color-bg);
+}
 body[data-sidebar="open"] .sidebar {
 	--drawer-progress: 1;
 }
@@ -1472,8 +1492,23 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);
 	}
+	body:not([data-sidebar="open"]) .sidebar {
+		width: var(--sidebar-rail-w);
+		visibility: visible;
+	}
 }
 
+.sidebar-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+.sidebar-title {
+	display: inline-flex;
+	align-items: center;
+	color: var(--color-text);
+}
 /* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π in the colour
    that reads on it (ink on white; in the graphite sidebar, a light tile with a graphite π). */
 .brand-mark {
@@ -1553,6 +1588,18 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	gap: var(--space-0-5);
 	min-width: 0;
 }
+/* The list, Devices, Background and Projects scroll together between the head and the foot. */
+.sidebar-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow-y: auto;
+	/* Up and down only: overflow-y alone makes it scroll sideways too, by the few pixels a row is left short of when a
+	scrollbar that takes room shows (macOS's "Show scroll bars: Always", a mouse plugged in). */
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+}
 .sidebar-scroll > * {
 	flex: none;
 }
@@ -1563,6 +1610,10 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	padding: var(--space-2) var(--space-2);
 }
 
+/* The foot: Settings, on a rule across the sidebar. */
+.sidebar-foot {
+	flex: none;
+}
 
 /* Sidebar headings trail off into a rule, like the repo rows under them. */
 .sidebar-heading {
@@ -1882,6 +1933,18 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+.artifact-preview {
+	display: grid;
+	place-items: center;
+	overflow: hidden;
+	/* The card's own corners, inside its border; the card doesn't clip, so a focused card keeps its ring. */
+	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+	border-bottom: 1px solid var(--color-border-faint);
+	position: relative;
+	height: var(--preview-h);
+	color: var(--color-text-muted);
+	background: var(--color-fill);
 }
 .artifact-preview .icon {
 	width: var(--size-28);

@@ -409,6 +409,12 @@ body[data-tab="agent-page"] {
 	color: var(--color-text);
 }
 
+/* Files: unified split-pane workspace on desktop (tree rail + directory/file viewer); single-pane on phones. */
+.files-panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
 .files-machine-badge {
 	display: inline-flex;
 	align-items: center;
@@ -1484,6 +1490,13 @@ a.side-row.session-link[aria-current="page"] {
 	margin: 0;
 	padding: 0;
 }
+.project-file {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: var(--space-1) var(--space-1-5);
+	min-height: var(--size-52);
+}
 .project-file:hover {
 	background: var(--color-tint-hover);
 }
@@ -1526,13 +1539,6 @@ a.side-row.session-link[aria-current="page"] {
 	align-items: center;
 	gap: var(--space-1);
 	color: var(--color-text);
-}
-.project-file {
-	display: flex;
-	align-items: center;
-	gap: var(--space-1-5);
-	padding: var(--space-1) var(--space-1-5);
-	min-height: var(--size-52);
 }
 .project-files > li + li {
 	border-top: 1px solid var(--color-border-subtle);

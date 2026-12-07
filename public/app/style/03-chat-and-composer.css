@@ -178,6 +178,9 @@
 	}
 }
 
+.item.assistant .body {
+	font-family: var(--font-sans);
+}
 .body > :first-child {
 	margin-top: 0;
 }
@@ -295,6 +298,17 @@
 		--action-inset: -12px;
 	}
 }
+.reaction {
+	display: inline-grid;
+	place-items: center;
+	min-width: var(--size-32);
+	min-height: var(--size-28);
+	padding: 0 var(--space-1-5);
+	font: var(--type-body);
+	line-height: 1;
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+}
 .reaction[data-mine="true"] {
 	background: var(--color-fill-active);
 	border-color: var(--color-border-strong);
@@ -410,9 +424,36 @@
 	overflow-wrap: anywhere;
 }
 
+.body a {
+	text-underline-offset: 3px;
+}
 
+/* Inline code: a word set in the mono face on a small chip, a little smaller than the words around it; a chip that
+   wraps keeps its padding and corners on each line. */
+.body code {
+	font: semi-condensed 0.85em/1.4 var(--font-mono);
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
+}
 
+.body pre {
+	background: var(--color-surface);
+	margin: 1em 0;
+	padding: var(--space-3) var(--space-4);
+	border-radius: var(--radius-lg);
+	overflow-x: auto;
+	line-height: 1.6;
+}
 
+.body pre code {
+	padding: 0;
+	font-size: var(--font-size-13);
+	line-height: inherit;
+	border-radius: 0;
+	/* Go and Makefiles indent with tabs: 4 columns, not the browser's 8. */
+	tab-size: 4;
+	background: none;
+}
 
 /*
  * A reply's code block once the transcript has finished it (ui/transcript/codeBlocks.ts): a slim header, its language on
@@ -428,6 +469,23 @@
 	/* The copy button's z-index orders it within the block, never over the bars the chat scrolls under. */
 	isolation: isolate;
 	line-height: 1.55;
+}
+.code-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	white-space: normal;
+	-webkit-user-select: none;
+	user-select: none;
+}
+.code-lang {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .code-copy {
 	position: relative;
@@ -525,6 +583,12 @@
 .code-scroll[data-overflow="both"] {
 	-webkit-mask-image: linear-gradient(to right, transparent, #000 var(--code-fade), #000 calc(100% - var(--code-fade)), transparent);
 	mask-image: linear-gradient(to right, transparent, #000 var(--code-fade), #000 calc(100% - var(--code-fade)), transparent);
+}
+.body .code-scroll > code {
+	display: inline-block;
+	vertical-align: top;
+	min-width: 100%;
+	line-height: inherit;
 }
 .tok-string {
 	color: var(--code-token-string);
@@ -793,6 +857,27 @@
 	border-top: 1px solid var(--color-border-subtle);
 }
 
+/* Tool calls: a node on the group's line, then the command and what the Mac printed. */
+/*
+ * Each call's node, on the page's colour so the group's line breaks around it (Rows.tsx NODES). A call still going
+ * carries the accent, still (the chat's tail is the one thing that moves): starting, an accent ring; running, an accent
+ * dot. Waiting on the user's approval, a grey ring: it is not working. Done, a grey check; failed, a red cross.
+ */
+.tool-node {
+	border-radius: 50%;
+	stroke: var(--color-text-muted);
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	position: absolute;
+	left: calc(-1 * var(--size-22) - 0.5px);
+	/* Centred on the call's first line (14px code at 1.6). */
+	top: calc(var(--space-4) - 1px);
+	width: var(--size-12);
+	height: var(--size-12);
+	background: var(--color-bg);
+	fill: none;
+}
 .item.tool[data-state="starting"] .tool-node {
 	stroke: var(--color-success);
 }
@@ -805,13 +890,52 @@
 	stroke-width: 1.75;
 }
 
+.tool-card summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	cursor: pointer;
+	list-style: none;
+	min-width: 0;
+}
+/* A failure's reason, from its result, under the call, wrapping to three lines; the output stays folded under it. */
+.tool-reason {
+	flex: 1 1 100%;
+	min-width: 0;
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow-wrap: anywhere;
+	color: var(--color-text-muted);
+}
 
 .tool-card summary::-webkit-details-marker {
 	display: none;
 }
 
+/* A call's line reads as code at the chat's secondary size: the tool's name in ink, its state in words beside it, what
+   it was given in grey after them. */
+.tool-name {
+	flex: none;
+	color: var(--color-text);
+}
 
+.tool-cmd {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	/* Basis 0: it takes what is left of the call's line (cut short), never a line of its own. */
+	flex: 1 1 0;
+	min-width: 0;
+	color: var(--color-text-muted);
+}
 
+/* The state in words, in the interface's type (the call itself is the code), right after the name it belongs to. */
+.tool-state {
+	flex: none;
+	color: var(--color-text-muted);
+}
 .tool-list > .item.tool > .tool-node {
 	top: var(--space-2);
 }
@@ -852,6 +976,17 @@
 	color: var(--color-danger);
 }
 
+/* What the call printed: capped, scrolling inside, and faded at the cut while there is more below (Rows.tsx data-more). */
+.tool-output {
+	margin: var(--space-2) 0 0;
+	overflow: auto;
+	white-space: pre-wrap;
+	padding: var(--space-2) var(--space-3);
+	max-height: min(var(--size-320), 45vh);
+	overscroll-behavior: contain;
+	overflow-wrap: anywhere;
+	color: var(--color-text-muted);
+}
 .tool-output[data-more] {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
 }
@@ -1209,7 +1344,27 @@
 .tool-group-failed {
 	color: var(--color-danger);
 }
+.tool-list {
+	display: grid;
+	/* An auto column grows to the longest nowrap command and scrolls the whole transcript sideways. */
+	grid-template-columns: minmax(0, 1fr);
+	list-style: none;
+}
 
+/* The chat's primary surface: the input first, roomy, with twice a card's corner; its controls in one row under it. */
+.composer {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-1);
+	margin: var(--space-1) auto calc(12px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	max-width: var(--size-760);
+	width: calc(100% - 2 * var(--gutter));
+	/* What the "@" picker (.mention-menu) opens over and is as wide as. */
+	position: relative;
+	background: var(--color-bg);
+	box-shadow: none;
+}
 
 /* The context meter: a quiet line beside the +, whose list opens over the composer. */
 .meter {
@@ -1470,6 +1625,21 @@
 	height: var(--size-120);
 }
 
+.mention-menu {
+	overflow-y: auto;
+	padding: var(--space-1);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	position: absolute;
+	left: 0;
+	right: 0;
+	z-index: calc(var(--z-popover) - 2);
+	max-height: min(var(--size-360), 45vh);
+	overscroll-behavior: contain;
+	color: var(--color-text);
+	bottom: calc(100% + var(--size-10));
+}
 .mention-section {
 	padding: var(--space-2) var(--space-2) var(--space-0-5);
 	font: var(--type-small);
@@ -1535,6 +1705,11 @@
 	color: var(--color-text-muted);
 }
 
+.composer textarea {
+	background: transparent;
+	border: 0;
+	min-height: calc(1.45em + var(--size-10));
+}
 
 .actions {
 	display: flex;

@@ -16,15 +16,18 @@
  *                                                        exits 3 if anything does
  *
  * Transitions are finished and loops stopped at their start before a read, so a value is never caught mid-way.
- * Values that follow the clock or the data (a scroll position, a caret) aren't read; layout values are, so a box that
- * grows or moves shows. Local only, like the route shots.
+ * Custom properties aren't read (what they hold reaches the screen through the properties that read them), nor a
+ * caret's colour; layout values are, so a box that grows or moves shows. An element in one run only is the pages'
+ * data, said and not counted; a ::before or ::after in one run only is the stylesheet's, and counted. What it can't
+ * see: a state the page doesn't reach (a dialog open, an approval waiting, a running job) unless the DOM has it, and
+ * states at phone size (read at rest only). Local only, like the route shots.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
-import { open, PAGES, SIZES, withLocalFonts } from "./visual.ts";
+import { FACES, open, PAGES, SIZES, withLocalFonts } from "./visual.ts";
 import { bundledCss, openRoute, projectRoute, ROUTES } from "./visual-routes.ts";
 
 const SELF_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -44,7 +47,7 @@ type Snapshot = Record<string, string>;
 
 /** In the page: the properties read (every longhand Chromium computes, but those that follow the clock or a caret). */
 function propsInPage(): string[] {
-	const skip = /^(?:caret-color|cursor|-webkit-locale|transition-.*|animation-.*|will-change|content-visibility|view-transition-.*)$/;
+	const skip = /^(?:caret-color|-webkit-locale|animation-play-state|will-change|content-visibility|view-transition-.*)$/;
 	// Custom properties are left out: what they hold reaches the screen through the properties that read them.
 	return [...getComputedStyle(document.documentElement)].filter((p) => !p.startsWith("--") && !skip.test(p)).sort();
 }
@@ -113,7 +116,11 @@ async function capture(p: Page, withStates: boolean): Promise<Record<string, Sna
 		const index = new Map(all.map((el, i) => [el, i]));
 		return all
 			.map((el, i) => ({ el, i }))
-			.filter(({ el }) => el.matches(sel) && (el as HTMLElement).offsetParent !== null)
+			.filter(({ el }) => {
+				if (!el.matches(sel)) return false;
+				const r = el.getBoundingClientRect();
+				return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
+			})
 			.map(({ el, i }) => {
 				const up: number[] = [];
 				for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) up.push(index.get(a)!);
@@ -135,9 +142,10 @@ async function capture(p: Page, withStates: boolean): Promise<Record<string, Sna
 			const name = read["\u0000control"]!;
 			delete read["\u0000control"];
 			for (const [k, v] of Object.entries(read)) {
-				// An element that came after the page was read at rest (the data still arriving) has nothing to compare.
-				if (out.rest![k] === undefined) continue;
-				const was = out.rest![k]!.split("\u0001");
+				// An element that came after the page was read at rest (the data still arriving) has nothing to compare;
+				// a ::before or ::after the state draws (none at rest) is compared whole.
+				if (out.rest![k] === undefined && !/::(?:before|after)$/.test(k)) continue;
+				const was = out.rest![k]?.split("\u0001") ?? [];
 				const now = v.split("\u0001");
 				const moved = now.flatMap((x, i) => (was[i] === x ? [] : [`${i}=${x}`]));
 				if (moved.length) snap[`${name} ⟩ ${k}`] = moved.join("\u0001");
@@ -197,6 +205,15 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 			else {
 				const live = await openRoute(browser, { url, token, css, name, hash: hashes[name]!, theme, size, reducedMotion: "no-preference" });
 				html = await live.evaluate(() => {
+					// What React sets as properties, written back as attributes so the copy keeps it: a ticked box, a
+					// field's value, a picked option.
+					for (const el of document.querySelectorAll("input")) {
+						if (el.checked) el.setAttribute("checked", "");
+						else el.removeAttribute("checked");
+						if (el.type !== "checkbox" && el.type !== "radio" && el.value) el.setAttribute("value", el.value);
+					}
+					for (const el of document.querySelectorAll("textarea")) el.textContent = el.value;
+					for (const el of document.querySelectorAll("option")) el.toggleAttribute("selected", el.selected);
 					for (const el of document.querySelectorAll("script, link[rel='modulepreload']")) el.remove();
 					for (const el of document.querySelectorAll("link[rel='stylesheet']")) if (/\/app\/style/.test(el.getAttribute("href") ?? "")) el.setAttribute("data-visual-style", "");
 					return `<!doctype html>${document.documentElement.outerHTML}`;
@@ -204,14 +221,19 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 				await live.close();
 			}
 			writeFileSync(join(out, "dom", `${key}.html`), html);
-			const { width, height, touch } = (await import("./visual.ts")).SIZES[size];
+			const { width, height, touch } = SIZES[size];
 			const p = await browser.newPage({ viewport: { width, height: size === "desk" ? 800 : height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch, reducedMotion: "no-preference" });
 			await withLocalFonts(p);
 			const page = html.replace(/<link[^>]*data-visual-style[^>]*>/, () => `<style>${css}</style>`);
 			if (page === html) throw new Error(`${key}: no app stylesheet in the page to swap (its URL no longer matches?)`);
 			await p.route(`${url}/__visual-styles`, (r) => r.fulfill({ body: page, contentType: "text/html" }));
 			await p.goto(`${url}/__visual-styles`, { waitUntil: "load" });
-			await p.evaluate(() => document.fonts.ready);
+			const missing = await p.evaluate(async (faces) => {
+				await document.fonts.ready;
+				await Promise.all(faces.map((f) => document.fonts.load(f)));
+				return faces.filter((f) => !document.fonts.check(f));
+			}, FACES);
+			if (missing.length) throw new Error(`${key}: fonts not loaded: ${missing.join(", ")}`);
 			save(out, key, await capture(p, size === "desk"));
 			written.push(key);
 			await p.close();
@@ -242,7 +264,8 @@ export function diff(a: string, b: string): { lines: string[]; count: number; do
 		const props = Object.values(da.props ?? db.props ?? {});
 		const propsB = Object.values(db.props ?? da.props ?? {});
 		if (props.join() !== propsB.join()) throw new Error(`${name}: the two runs read different properties (another Chromium?)`);
-		for (const state of Object.keys(da).filter((s) => s !== "props")) {
+		for (const state of [...new Set([...Object.keys(da), ...Object.keys(db)])].filter((s) => s !== "props")) {
+			da[state] ??= {};
 			const sa = da[state]!;
 			const sb = db[state] ?? {};
 			const byProp = new Map<string, string[]>();
@@ -252,6 +275,12 @@ export function diff(a: string, b: string): { lines: string[]; count: number; do
 				if (state !== "rest" && (sa[k] === undefined || sb[k] === undefined)) {
 					sa[k] ??= "";
 					sb[k] ??= "";
+				}
+				// A ::before or ::after in one run only: the stylesheet gave or took its content. Counted.
+				if ((sa[k] === undefined || sb[k] === undefined) && /::(?:before|after)$/.test(k)) {
+					const what = sa[k] === undefined ? "(::before or ::after added)" : "(::before or ::after removed)";
+					byProp.set(what, [...(byProp.get(what) ?? []), k]);
+					continue;
 				}
 				// An element in one run only: the page's data moved (a chat row arrived), not the stylesheet. Said, not
 				// counted; its siblings after it are then compared by their new places.

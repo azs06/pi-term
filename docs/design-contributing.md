@@ -12,7 +12,8 @@ A page for whoever changes the web app's stylesheet. The rules and the reasons a
   what differs. A state that must win over every page (disabled, a touch size) stays at the end of the parts.
 - **Rules:** `public/app/style.css` imports tokens.css and the components, then nine parts in `public/app/style/`, in
   cascade order. A rule's place decides what it wins against: put a new rule in the part for its area, after what it
-  overrides. Each selector has one definition per context (two exceptions, pinned): add to it, don't define it again.
+  overrides. Add to a selector's definition rather than defining it again (the ones left are pinned and can only fall).
+  Don't use `!important` in a component file: a layered one beats every page's.
 - **Styleguide:** `styleguide/*.html` draws the app's components with the app's stylesheet. Open
   `styleguide/index.html` from a checkout.
 
@@ -70,10 +71,12 @@ VISUAL_DOM=/tmp/styles/base/dom node scripts/visual-styles.ts routes /tmp/styles
 node scripts/visual-styles.ts diff /tmp/styles/base /tmp/styles/head
 ```
 
-The second routes run reads the same still copies of the pages as the first, so a live chat changes nothing. To fold
-a selector's repeated definitions, `node scripts/css-merge.ts public/app/style/*.css` moves a declaration up only
-where no rule between could tie with it; `--into-last` folds each into its last definition regardless, for a refactor
-the computed styles then check (`--skip <file>` names what must stay).
+The second routes run reads the same still copies of the pages as the first, so a live chat changes nothing. It
+reads the states only at desk size, and only what the local data draws: a fold must be sound on its own. To fold a
+selector's repeated definitions, `node scripts/css-merge.ts --markup public public/app/style/*.css` moves a
+declaration up into the first definition, and `--into-last` down into the next, only where no rule between could tie
+with it; `--markup public` reads which classes can sit on one element (scripts/css-classes.ts), so a rule that never
+meets it isn't a tie. `--skip <file>` names selectors to leave alone.
 
 ## What the guard's messages mean
 

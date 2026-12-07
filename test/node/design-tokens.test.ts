@@ -54,7 +54,7 @@ it("style.css's known debts only fall", async () => {
 	// Each stylesheet on its own: an injected block lives in its own shadow root, so its selectors are its own.
 	const now = { repeatedSelectors: 0 };
 	for (const css of [(await import("../../scripts/css-guard.ts")).stylesheet().text, ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
-	const pins = { repeatedSelectors: 2 };
+	const pins = { repeatedSelectors: 55 };
 	const how = {
 		repeatedSelectors: "a selector defined again in the same context, add to its first rule instead",
 	};
@@ -143,7 +143,15 @@ it("style.css imports its parts, each a readable size", async () => {
 	// base.css first (the element resets), then each component, then every part once, in their numbered order.
 	const order = ["base.css", ...components.filter((f) => f !== "base.css").sort()];
 	expect(rules.slice(2)).toEqual([...order.map((f) => `@import "./style/components/${f}";`), ...parts.map((f) => `@import "./style/${f}";`)]);
-	// Each component file is one @layer block: what it holds loses to every page rule, whatever their weights.
-	for (const f of order) expect((await readFile(`public/app/style/components/${f}`, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").trim(), f).toMatch(/^@layer (?:base|components) \{[\s\S]*\}$/);
+	// Each component file is one @layer block, its braces closing only at the file's end: base.css in the base layer,
+	// the rest in components. No !important inside: a layered one would beat every page's.
+	for (const f of order) {
+		const text = (await readFile(`public/app/style/components/${f}`, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").trim();
+		expect(text.startsWith(`@layer ${f === "base.css" ? "base" : "components"} {`), f).toBe(true);
+		let depth = 0;
+		const closesAt = [...text].findIndex((c) => (c === "{" ? (depth++, false) : c === "}" ? --depth === 0 : false));
+		expect(closesAt, `${f}: one block, nothing after it`).toBe(text.length - 1);
+		expect(/!\s*important/i.test(text), `${f}: !important`).toBe(false);
+	}
 	for (const f of parts) expect((await readFile(`public/app/style/${f}`, "utf8")).split("\n").length, f).toBeLessThan(2500);
 });

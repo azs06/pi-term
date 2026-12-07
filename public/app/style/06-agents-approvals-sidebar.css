@@ -3,6 +3,12 @@
 	display: grid;
 	min-width: 0;
 }
+.bar-agent-status {
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 @media (max-width: 640px) {
 	/* A phone's bar names the agent, as the ChatGPT and Claude apps do: no tile, the day under the name (Phone.dc.html). */
 	.bar-agent[data-agent] .agent-avatar {
@@ -16,6 +22,12 @@
 /* Over today's limit, the spend says so in the danger color. */
 .bar-agent-status[data-over] {
 	color: var(--color-danger);
+}
+/* A scheduled agent's next check, after its chat: as quiet as a notice between its messages. */
+.agent-next {
+	margin: 0 auto;
+	text-align: center;
+	max-width: var(--size-720);
 }
 body:not([data-tab="agent"]) .agent-next {
 	display: none;
@@ -36,6 +48,23 @@ body:not([data-tab="agent"]) .agent-next {
 	padding: var(--space-1-5) 0;
 }
 
+/*
+ * An agent's page (AgentPage.tsx, AgentTabProfile.dc.html and AgentTabCustomize.dc.html), in the chat's place as
+ * Settings is: its fields on two tabs (Main's and the New agent form on one page), in sections, one column. Fields in
+ * the Connectors form's look.
+ */
+.agent-form {
+	display: grid;
+	/* One column as wide as the page's: no field or code block widens it. */
+	grid-template-columns: minmax(0, 1fr);
+}
+/* A section: its name, then its fields. */
+.agent-sec {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-4);
+	min-width: 0;
+}
 .agent-sec > .agent-section {
 	margin: 0;
 }
@@ -136,6 +165,19 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-limits-note {
 	font: var(--type-small);
 	color: var(--color-text-muted);
+}
+.agent-form input[type="text"],
+.agent-form input[type="time"],
+.agent-form textarea,
+.agent-form select {
+	font: var(--type-body);
+	color: var(--color-text);
+	border-radius: var(--radius-md);
+	padding: var(--space-1-5) var(--space-2);
+	min-width: 0;
+	min-height: var(--control-h-md);
+	width: 100%;
+	box-sizing: border-box;
 }
 .agent-form select {
 	background: var(--color-input);
@@ -382,6 +424,10 @@ body:not([data-tab="agent"]) .agent-next {
 	border-color: var(--color-text);
 	color: var(--color-bg);
 }
+.agent-actions button.primary:hover:not(:disabled) {
+	background-color: var(--color-primary-hover);
+	border-color: var(--color-primary-hover);
+}
 /* Narrower than a computer (the header's actions sit at the page's top there), the form's Cancel and Save stay in view
    at the page's foot while the fields scroll, over the page's own bottom padding. */
 .agent-form > .agent-actions {
@@ -521,6 +567,15 @@ body:not([data-tab="agent"]) .agent-next {
 	}
 	.page-view:has(.save-dock) {
 		scroll-padding-bottom: var(--size-120);
+	}
+	.save-pill {
+		flex: 1;
+		max-width: none;
+		border-radius: 0;
+		border-inline: 0;
+		border-bottom: 0;
+		padding: var(--space-2) var(--space-4) calc(10px + env(safe-area-inset-bottom));
+		margin-inline: calc(-1 * var(--space-4));
 	}
 	.save-pill-words {
 		flex: 1;
@@ -756,23 +811,6 @@ a.setup-chip:hover {
  * and avatar status/unread badges, Background runs, Projects with lossless rail flyouts, and a pinned Devices + Settings footer.
  */
 .sidebar {
-	position: fixed;
-	z-index: var(--z-drawer);
-	/* Flat against the left edge, full height. On a phone a strip of the chat stays in view beside it, as in the
-	   ChatGPT and Claude apps: tapping or swiping it closes the drawer. From 960px up it docks as a column (below). */
-	inset: 0 auto 0 0;
-	width: min(calc(100% - var(--size-56)), var(--size-360));
-	display: flex;
-	flex-direction: column;
-	overflow: hidden;
-	border: 0;
-	/* Shut, it waits one width off screen, drawn and inert (Sidebar.tsx), never hidden: a drawer hidden until a finger
-	   pulls it showed as a blank sheet for the frames it took to draw. */
-	--drawer-progress: 0;
-	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
-	transition: transform var(--sidebar-slide);
-	color: var(--color-text);
-	background: var(--color-bg);
 	padding: calc(10px + env(safe-area-inset-top)) var(--space-2) 0 max(10px, env(safe-area-inset-left));
 }
 @media (min-width: 960px) {
@@ -787,21 +825,14 @@ a.setup-chip:hover {
 }
 
 .sidebar-head {
-	flex: none;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	padding: 0 var(--space-0-5) var(--space-2) var(--space-1-5);
 	min-height: var(--size-44);
 	gap: var(--space-2);
 }
 .sidebar-title {
-	display: inline-flex;
-	align-items: center;
 	font: var(--type-title-3);
 	line-height: 1;
 	gap: var(--space-2);
-	color: var(--color-text);
 }
 .sidebar .brand-mark {
 	width: var(--size-26);
@@ -860,16 +891,6 @@ a.setup-chip:hover {
 }
 
 .sidebar-scroll {
-	/* The list, Devices, Background and Projects scroll together between the head and the foot. */
-	flex: 1 1 auto;
-	min-height: 0;
-	display: flex;
-	flex-direction: column;
-	overflow-y: auto;
-	/* Up and down only: overflow-y alone makes it scroll sideways too, by the few pixels a row is left short of when a
-	   scrollbar that takes room shows (macOS's "Show scroll bars: Always", a mouse plugged in). */
-	overflow-x: hidden;
-	overscroll-behavior: contain;
 	gap: var(--space-3);
 	padding-bottom: var(--space-2);
 }
@@ -1293,8 +1314,6 @@ a.setup-chip:hover {
 
 /* Footer: Devices status pill on the left, Settings button on the right (stacked vertically in the 56px rail). */
 .sidebar-foot {
-	/* The foot: Settings, on a rule across the sidebar. */
-	flex: none;
 	margin: var(--space-1-5) calc(-1 * var(--space-2)) 0;
 	padding: var(--space-2) var(--space-2) calc(10px + env(safe-area-inset-bottom));
 	border-top: 1px solid var(--color-border-subtle);
@@ -1398,8 +1417,6 @@ a.setup-chip:hover {
    ========================================================================= */
 @media (min-width: 960px) {
 	body:not([data-sidebar="open"]) .sidebar {
-		width: var(--sidebar-rail-w);
-		visibility: visible;
 		padding-inline: 0;
 	}
 	body:not([data-sidebar="open"]) .sidebar .sidebar-head {

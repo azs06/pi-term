@@ -1,8 +1,17 @@
-/*
- * The switch, in one place: its track in a control's edge, its knob, on and off, disabled and busy. In the components
- * layer, as the button is; the disabled knob stays at the end of the parts, over every page.
- */
 @layer components {
+	/* A switch: a track that fills with the accent while on, its knob at the far end. */
+	.switch {
+		flex: none;
+		margin: 0;
+		border-radius: var(--radius-lg);
+		cursor: pointer;
+		appearance: none;
+		position: relative;
+		width: var(--size-44);
+		height: var(--size-26);
+		transition: background var(--duration-base) var(--ease-standard);
+		background: var(--color-border-strong);
+	}
 	.switch:disabled {
 		cursor: not-allowed;
 	}
@@ -15,19 +24,6 @@
 	 * reads as disabled (a disabled switch's knob is the disabled text, its track the disabled edge or fill). The off track keeps 3:1 against the page, the sidebar and
 	 * the cards, and the knob 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
 	 */
-	.switch {
-		/* A switch: a track that fills with the accent while on, its knob at the far end. */
-		appearance: none;
-		flex: none;
-		position: relative;
-		width: var(--size-44);
-		height: var(--size-26);
-		margin: 0;
-		border-radius: var(--radius-lg);
-		cursor: pointer;
-		transition: background var(--duration-base) var(--ease-standard);
-		background: var(--color-border-strong);
-	}
 	.switch::before {
 		content: "";
 		position: absolute;

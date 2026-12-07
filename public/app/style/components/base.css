@@ -1,7 +1,3 @@
-/*
- * The element resets, in the lowest layer (style.css: @layer base, components): every page rule and every component
- * outweighs them, whatever its selector's weight. What a bare button, field or box is before anything styles it.
- */
 @layer base {
 	* {
 		box-sizing: border-box;
@@ -27,9 +23,6 @@
 		background: transparent;
 		color: var(--color-text);
 		min-height: var(--size-44);
-	}
-	button:disabled {
-		cursor: default;
 	}
 	textarea {
 		resize: none;
