@@ -19,6 +19,8 @@
 	--page-max: 1200px;
 	--page-rail: 300px;
 	--measure-prose: 72ch;
+	/* An artifact tile's least width: 260px, and 150px on a phone (two to a row from 344px). */
+	--tile-min: 260px;
 	--card-pad-y: 18px;
 	--card-pad-x: 20px;
 	--section-gap: 20px;
@@ -1800,7 +1802,7 @@ a.side-row.session-link[aria-current="page"] {
 }
 .repo-status-badge.dirty {
 	background: var(--color-warning-bg);
-	border: 1px solid var(--color-warning-border);
+	border: 1px solid var(--color-warning-border-hover);
 	color: var(--color-warning-mark);
 }
 .repo-status-badge.clean {
@@ -2092,9 +2094,6 @@ a.side-row.session-link[aria-current="page"] {
 		border-color: var(--color-merged-border-hover);
 		box-shadow: var(--shadow-2);
 	}
-	.session-item > .session-pr-link.pr-merged:hover .session-pr-out {
-		color: var(--color-merged);
-	}
 }
 .session-item > .session-pr-link.pr-merged:active {
 	background: var(--color-merged-bg-hover);
@@ -2212,7 +2211,7 @@ a.side-row.session-link[aria-current="page"] {
 }
 @container sessions (min-width: 720px) {
 	.session-list {
-		/* What a PR waits on as wide as its words, at most 192px: the titles keep the rest. */
+		/* What a PR waits on as wide as its words, at most 200px: the titles keep the rest. */
 		grid-template-columns: minmax(0, 1fr) auto fit-content(var(--size-200)) auto;
 	}
 	.session-row > .session-checks {

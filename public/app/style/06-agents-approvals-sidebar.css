@@ -529,6 +529,7 @@ body:not([data-tab="agent"]) .agent-next {
 	}
 	.save-pill > .save-pill-save:hover:not(:disabled) {
 		background: var(--color-primary-hover);
+		border-color: var(--color-primary-hover);
 	}
 }
 .save-pill > .save-pill-save {
@@ -1586,7 +1587,7 @@ a.setup-chip:hover {
 /* Floating rail tooltip (rendered outside .sidebar-scroll so it is never clipped by overflow) */
 .rail-tooltip {
 	position: fixed;
-	left: calc(var(--sidebar-rail-w) + 8px);
+	left: calc(var(--sidebar-rail-w) + var(--space-2));
 	transform: translateY(-50%);
 	z-index: var(--z-popover);
 	display: inline-flex;

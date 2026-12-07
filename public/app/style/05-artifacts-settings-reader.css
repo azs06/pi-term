@@ -55,7 +55,7 @@
 .artifact-card .artifact-more {
 	position: absolute;
 	right: var(--space-1);
-	top: calc(var(--preview-h) + 6px);
+	top: calc(var(--preview-h) + var(--space-1-5));
 }
 @media (pointer: coarse) {
 	.artifact-card .artifact-more {

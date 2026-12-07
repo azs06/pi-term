@@ -409,6 +409,7 @@
 	--size-52: 52px;
 	--size-56: 56px;
 	--size-64: 64px;
+	--size-68: 68px;
 	--size-72: 72px;
 	--size-96: 96px;
 	--size-120: 120px;
@@ -867,7 +868,7 @@
 	--color-tint-active: color-mix(in srgb, var(--gray-d12) 10%, transparent);
 	--color-text: var(--gray-d12);
 	--color-text-muted: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
-	--color-text-faint: var(--gray-d9);
+	--color-text-faint: light-dark(var(--gray-d9), var(--gray-d10));
 	--color-border-subtle: color-mix(in srgb, var(--gray-d12) 12%, transparent);
 	--color-border: color-mix(in srgb, var(--gray-d12) 18%, transparent);
 	--color-border-hover: color-mix(in srgb, var(--gray-d12) 28%, transparent);
@@ -1042,7 +1043,7 @@
 	--color-chart-grid: light-dark(var(--gray-l6), var(--gray-d6));
 	--color-scrollbar: light-dark(color-mix(in srgb, var(--gray-l12) 28%, transparent), color-mix(in srgb, var(--gray-d12) 28%, transparent));
 	--color-scroll-shade: light-dark(color-mix(in srgb, var(--gray-l12) 18%, transparent), color-mix(in srgb, var(--gray-d12) 18%, transparent));
-	--color-border-faint: light-dark(color-mix(in srgb, var(--gray-l6) 60%, transparent), color-mix(in srgb, var(--gray-d6) 60%, transparent));
+	--color-border-faint: light-dark(color-mix(in srgb, var(--gray-l6) 60%, transparent), color-mix(in srgb, var(--gray-d7) 60%, transparent));
 	--color-underline: color-mix(in srgb, currentColor 70%, transparent);
 	--color-underline-faint: color-mix(in srgb, currentColor 40%, transparent);
 	--color-halo: light-dark(color-mix(in srgb, var(--gray-l12) 18%, transparent), color-mix(in srgb, var(--gray-d12) 18%, transparent));

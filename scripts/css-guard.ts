@@ -62,8 +62,10 @@ const ARITHMETIC = /^(?:calc|env|max|min|clamp)$/i;
 const SIZE_PROPS = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis|flex)$/;
 /** Where a thing sits or how far it moves: an offset, a scroll margin, a ring's offset, a translation. */
 const POSITION_PROPS = /^(?:top|right|bottom|left|inset(?:-[a-z-]+)?|scroll-(?:margin|padding)(?:-[a-z-]+)?|outline-offset|text-underline-offset|translate|transform)$/;
-/** A grid's tracks. */
-const TRACK_PROPS = /^grid-(?:template|auto)-(?:columns|rows)$/;
+/** A grid's tracks, in the longhands and the two shorthands. */
+const TRACK_PROPS = /^grid(?:-template)?$|^grid-(?:template|auto)-(?:columns|rows)$/;
+/** The properties that dim. */
+const OPACITY_PROPS = /^(?:opacity|fill-opacity|stroke-opacity)$/;
 const MOTION_PROPS = /^(?:transition|animation)(?:-duration|-delay|-timing-function)?$/;
 /** A time other than 0s, signed or not (a negative delay starts a loop part-way). */
 const RAW_TIME = /(?<![\w.])-?(?!0+(?:\.0+)?m?s\b)(?:\d+\.?\d*|\.\d+)m?s\b/i;
@@ -78,7 +80,7 @@ const SCALE_READ = new RegExp(`var\\(\\s*--(?:${SCALES.join("|")})-[ld]?\\d+\\s*
  * column, a measure). Any other custom property holds a token, not a px value.
  */
 export const LAYOUT_TOKENS = new Set(
-	"gutter modal-height changes-w action-inset code-fade sidebar-w sidebar-rail-w preview-h measure doc-pad page-x page-top page-lead page-gap page-max page-rail card-pad-y card-pad-x section-gap sg-measure sg-nav sg-card"
+	"gutter modal-height changes-w action-inset code-fade sidebar-w sidebar-rail-w preview-h measure doc-pad page-x page-top page-lead page-gap page-max page-rail card-pad-y card-pad-x section-gap sg-measure sg-nav sg-card tile-min"
 		.split(" ")
 		.map((n) => `--${n}`),
 );
@@ -88,8 +90,8 @@ const NAME_PROP =
 /** Border and outline widths: the hairline, the mark's edge, the focus ring's and selection's, and a thick rule. */
 const BORDER_WIDTHS = new Set([1, 1.5, 2, 3]);
 const BORDER_WIDTH_PROP = /^(?:border|outline|column-rule)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-width)?$/;
-/** A ring's spread (0 0 0 Npx): the same widths, and 2.5px (a live dot's halo). */
-const RING_WIDTHS = new Set([1, 1.5, 2, 2.5, 3]);
+/** A ring's spread (0 0 0 Npx): the same widths. */
+const RING_WIDTHS = new Set([1, 1.5, 2, 3]);
 /** Tokens that hold a length: in a border's width or a shadow's, only --focus-ring-width is one. */
 const LENGTH_TOKEN = /^--(?:space|size|radius|icon-size|control-h|glyph-size|font-size|touch-target)\b/;
 /** The three families. */
@@ -247,7 +249,10 @@ function lengths(value: string): Length[] {
 			const m = /^-?(?:\d+\.?\d*|\.\d+)(?:px|rem|pt)\b/i.exec(v.slice(i));
 			if (m) {
 				const at = [...stack].reverse().find((f) => f.fn);
-				out.push({ text: m[0], n: parseFloat(m[0]), fn: at?.fn, inner: at ? value.slice(at.open - at.fn.length, close(at.open)) : undefined });
+				// n is in px, whatever the unit (a rem is 16px, a pt 4/3px), so an allowance in px holds for every unit.
+				const unit = /[a-z]+$/i.exec(m[0])![0].toLowerCase();
+				const n = parseFloat(m[0]) * (unit === "rem" ? 16 : unit === "pt" ? 4 / 3 : 1);
+				out.push({ text: m[0], n, fn: at?.fn, inner: at ? value.slice(at.open - at.fn.length, close(at.open)) : undefined });
 				i += m[0].length - 1;
 			}
 		}
@@ -334,23 +339,35 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 			if (lens.some((l) => Math.abs(l.n) !== 1)) say("raw size");
 			if (/var\(\s*--space-/.test(value) && !/\b(?:calc|max|min|clamp)\(/.test(value)) say("size from the spacing scale");
 		}
-		// Positions: an offset or a move is a token (a --space-* step, or a size where it follows a box's size), or a
-		// nudge of 3px or less on its own (optical alignment), or a literal adjusting a token inside arithmetic.
-		if (POSITION_PROPS.test(prop)) {
-			const ok = (l: Length) => (l.fn === undefined || /^(?:translate[xyz3d]*|scale|rotate)$/i.test(l.fn) ? Math.abs(l.n) <= 3 : ARITHMETIC.test(l.fn) && /\b(?:env|var)\(/.test(l.inner ?? ""));
-			if (lens.some((l) => !ok(l))) say("raw position");
+		// Positions: an offset or a move is a token (a --space-* step, or a size where it follows a box's size); a
+		// literal is a nudge of 3px or less, alone (optical alignment) or adjusting a token or the safe area inside
+		// arithmetic. (perspective() is a depth, not a move.)
+		if (POSITION_PROPS.test(prop) && lens.some((l) => l.fn !== "perspective" && Math.abs(l.n) > 3)) say("raw position");
+		// Tracks: a column's or row's width is a --size-* (or a semantic size or layout token), as a box's is; a
+		// spacing token is not a track.
+		if (TRACK_PROPS.test(prop)) {
+			if (lens.some((l) => Math.abs(l.n) !== 1 && !(l.fn && ARITHMETIC.test(l.fn) && /\bvar\(/.test(l.inner ?? "") && Math.abs(l.n) <= 3))) say("raw grid track");
+			if (/var\(\s*--space-/.test(value)) say("raw grid track");
 		}
-		// Tracks: a column's or row's width is a --size-* (or a semantic size or layout token), as a box's is.
-		if (TRACK_PROPS.test(prop) && lens.some((l) => Math.abs(l.n) !== 1 && !(l.fn && ARITHMETIC.test(l.fn) && /\bvar\(/.test(l.inner ?? "")))) say("raw grid track");
 		// Colour: a mix is a role (tokens.css), checked where text sits on it; an opacity between 0 and 1 dims a
-		// control or a word past what any contrast check sees. Keyframes fade; a script's var() is a progress.
-		if (/\bcolor-mix\(/i.test(value)) say("color-mix() outside the roles");
-		if (prop === "opacity" && !/@(?:-webkit-)?keyframes/.test(context)) {
-			const m = /^(\d*\.?\d+)(%?)$/.exec(value);
-			if (m ? parseFloat(m[1]!) / (m[2] ? 100 : 1) > 0 && parseFloat(m[1]!) / (m[2] ? 100 : 1) < 1 : /^calc\(/i.test(value)) say("dimmed by opacity");
-		}
+		// control or a word past what any contrast check sees. Keyframes fade; a script's var() is a progress, so
+		// arithmetic that reads one passes, but a literal fallback beside it (var(--x, 0.5)) is a dim.
+		const unquoted = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+		if (/\bcolor-mix\(/i.test(unquoted)) say("color-mix() outside the roles");
+		const dims = (v: string) => {
+			const fallback = /var\(\s*--[\w-]+\s*,\s*([^()]+?)\s*\)/.exec(v);
+			if (fallback && dims(fallback[1]!)) return true;
+			if (/\bvar\(/.test(v)) return false;
+			if (/^(?:calc|min|max|clamp)\(/i.test(v)) return true;
+			const m = /^\+?((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(v);
+			if (!m) return false;
+			const n = Number(m[1]) / (m[2] ? 100 : 1);
+			return n > 0 && n < 1;
+		};
+		if (OPACITY_PROPS.test(prop) && !/@(?:-webkit-)?keyframes/.test(context) && dims(value)) say("dimmed by opacity");
+		if (prop === "filter" && [...value.matchAll(/\bopacity\(\s*([^)]*)\)/gi)].some((m) => dims(m[1]!.trim()))) say("dimmed by opacity");
 		// A fallback for a token tokens.css always defines never draws: it hides a typo, or a retired name's value.
-		if (opts.tokens) for (const v of value.matchAll(/var\(\s*(--[\w-]+)\s*,/g)) if (opts.tokens.has(v[1]!)) say(`a fallback for ${v[1]}, which is always defined`);
+		if (opts.tokens) for (const v of unquoted.matchAll(/var\(\s*(--[\w-]+)\s*,/g)) if (opts.tokens.has(v[1]!)) say(`a fallback for ${v[1]}, which is always defined`);
 		// Tracking: a --tracking-* token, or none.
 		if (prop === "letter-spacing" && !/^(?:0|normal|inherit|var\(--tracking-[\w-]+\))$/.test(value)) say("raw letter-spacing");
 		// Motion: durations and delays are --duration-* / --delay-* (or a face's --face-*); curves are --ease-*.

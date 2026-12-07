@@ -34,7 +34,7 @@ role.
    a raw font size or a scale step. A one-off value means a token is missing; add it to the script.
 3. **One type scale, a few sizes.** Seven sizes on every screen and pointer, each with one job.
 4. **Write each theme once.** Each colour is `light-dark(light, dark)`, and the root's `color-scheme` picks the theme.
-5. **Contrast is checked by CI.** 1,130 checks, generated from the roles for every surface in both themes: text 4.5:1
+5. **Contrast is checked by CI.** 1,156 checks, generated from the roles for every surface in both themes: text 4.5:1
    (7:1 for body text on the page), control edges, focus rings, marks and solids against their ground 3:1, and
    hover and pressed states visibly different.
 
@@ -135,7 +135,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-tint-subtle` / `-hover` / `-active` | gray-12 at 5% / 7% / 10% | same | a quiet ground (an empty state, a code span), a hover, and what is current or pressed, on a transparent control; re-declared on every surface from its own words, and checked: text and muted text on each tint over bg, canvas and surface. They replace 49 `color-mix()` tints at 11 strengths (4 to 13%), each moved to its nearest step, so a few hovers read `-subtle` and a few static grounds `-hover`: the names say the strength's usual use, not a rule. |
 | `--color-text` | gray-12 | gray-12 | content |
 | `--color-text-muted` | gray-11 | gray-11 | hints, metadata, descriptions; ≥4.5:1 on every ground and fill |
-| `--color-text-faint` | gray-9 | gray-9 | disabled and decorative only |
+| `--color-text-faint` | gray-9 | gray-9 | decorative words and icons: a row's chevron until pointed at, an arrow out, a resting sync bar; checked at 3:1 on the page (a graphic's minimum; gray-d10 on graphite in dark). Words to read are `--color-text-muted` |
 | `--color-border-subtle` | gray-6 | gray-6 | dividers, card edges, the bar's rule, a segmented track |
 | `--color-border` | gray-7 | gray-7 | pills |
 | `--color-border-hover` | gray-8 | gray-8 | a hovered pill or card |
@@ -151,11 +151,11 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-disabled-fill` / `-text` / `-border` | gray-3 / gray-9 / gray-6 | same | a disabled control. `:disabled` and `[aria-disabled="true"]` re-theme a control's roles onto these (tokens.css), as a surface does, so a button, field, switch or menu row each take the one look through the roles it reads; nothing is dimmed by opacity. It goes on a control, never on a row or a container that holds live controls or words to read (a machine that can't be picked is `data-unavailable`, its name muted). A button disabled because it has nothing to open (a heading pinned open, a row with no detail, a repo's "Added") is `data-static` and keeps its look. Buttons drawn in ink or a section's own fill (primary, danger, ghost) take the look in one rule, last in style.css; a switch's knob is the disabled text; a ticked box or chosen radio keeps its mark in it. Checked: disabled text 3:1 on the disabled fill, and on bg, canvas and surface. |
 | `--color-text-selection` | blue-5 | blue-6 | `::selection` |
 | `--color-scrim` | black 45% | black 70% | behind a dialog |
-| `--color-chart-1` / `-2` / `-3` / `--color-chart-grid` | gray-12 / 11 / 9 / 6 | same | Usage's bars, Memory's meter: charts are ink, not hue; the third series is checked at 3:1 on the page and a card |
-| `--color-border-faint` | gray-6 at 60% | same | a divider fainter than a card's edge: inside a tile, between a preview's rows |
-| `--color-scrollbar` / `--color-scroll-shade` | gray-12 at 28% / 18% | same | a scrollbar's thumb; the shade at a scroller's edge with more beyond it |
-| `--color-underline` / `-faint` | the words' colour at 70% / 40% | same | a link's underline; a quieter one in long text (a report) |
-| `--color-halo` / `--color-success-halo` / `--color-warning-halo` | gray-12 at 18%; green-9, amber-9 at 22% | gray-12; green-11, amber-9 | the 2px or 3px ring round a pressed chip, and round a live or building dot |
+| `--color-chart-1` / `-2` / `-3` / `--color-chart-grid` | gray-12 / 11 / 9 / 6 | same | Usage's bars, Memory's meter: charts are ink, not hue; the third series is checked at 3:1 on the page, a card and a fill (no chart sits on graphite, where it is gray-d10) |
+| `--color-border-faint` | gray-6 at 60% | same (gray-7 at 60% raised in dark) | a divider fainter than a card's edge: inside a tile, between a preview's rows; on graphite gray-d12 at 8%. Not checked: a divider carries no meaning alone |
+| `--color-scrollbar` / `--color-scroll-shade` | gray-12 at 28% / 18% | same | a scrollbar's thumb; the shade at a scroller's edge with more beyond it (beside the scrollbar, so not checked) |
+| `--color-underline` / `-faint` | the words' colour at 70% / 40% | same | a link's underline; a quieter one in long text (a report). It follows the link's own colour |
+| `--color-halo` / `--color-success-halo` / `--color-warning-halo` | gray-12 at 18%; green-9, amber-9 at 22% | gray-12 at 18%; green-11, amber-9 at 22% | the 2px or 3px ring round a pressed chip, and round a live or building dot: each has its own mark and edge, so the halo isn't checked |
 
 ### 3.4 Meaning roles (tier 2)
 
@@ -411,19 +411,22 @@ or without a leading digit, nested in a function, a `var()` fallback), and fails
   (a `@font-face` names its own);
 - a border, outline or column-rule width other than 1, 1.5, 2 or 3px, 0 or `--focus-ring-width`: no keyword (`thin`,
   `thick`), no other unit, no other token;
-- a `box-shadow` other than a `--shadow-*`, a ring (`0 0 0 N`, N one of 1, 1.5, 2, 2.5, 3px, `--focus-ring-width`, or
+- a `box-shadow` other than a `--shadow-*`, a ring (`0 0 0 N`, N one of 1, 1.5, 2, 3px, `--focus-ring-width`, or
   a viewport unit for a spotlight's shade) or a 1px rule on one axis (`0 1px 0`, `-1px 0 0`), with no `calc()` or
   other token in a length's place;
 - `var(--x)` where nothing declares `--x`, with or without a fallback (a fallback that always wins is a retired
   name), where a declaration is a CSS one or a script's `setProperty` or style-object key (a read doesn't count,
   nor a comment); and a fallback for a token tokens.css always defines (it never draws);
 - a position over 3px (`top`, `inset`, a scroll margin or padding, a ring's or underline's offset, a translation),
-  unless it is a token or a literal adjusting one inside arithmetic (`calc(var(--space-4) - 1px)`): 3px or less is
-  optical alignment;
-- a grid track in px other than 1px: a `--size-*` or a layout token;
+  alone or inside arithmetic: a token, or a nudge of 3px or less (optical alignment), alone or adjusting a token or
+  the safe area (`calc(var(--space-4) - 1px)`); every unit is weighed in px (a rem is 16px);
+- a grid track in px other than 1px, in the longhands and `grid` and `grid-template`: a `--size-*` or a layout token
+  (a spacing token isn't a track);
 - a `color-mix()`: a tint or a blend is a colour role, generated and checked in tokens.css;
-- an `opacity` between 0 and 1 outside keyframes: quieter words are `--color-text-muted` or `-faint`, a disabled
-  control takes the disabled roles, a hover its `-hover` role (a script's `var()`, a drawer's progress, passes).
+- an `opacity`, `fill-opacity`, `stroke-opacity` or `filter: opacity()` between 0 and 1 outside keyframes, written
+  any way (`min()`, `5e-1`, a literal fallback): quieter words are `--color-text-muted` or `-faint`, a disabled
+  control takes the disabled roles, a hover its `-hover` role (a script's `var()`, a drawer's progress, passes, in
+  arithmetic too).
 
 A colour's name counts everywhere except in a property whose value is a name, so `animation: pulse-red` and
 `grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. One debt the guard doesn't fail yet is

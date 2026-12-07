@@ -256,7 +256,7 @@ const ROLES: Role[] = [
 	// Words.
 	role("text", "gray-12"),
 	role("text-muted", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
-	role("text-faint", "gray-9"),
+	role("text-faint", "gray-9", "gray-9", { graphite: { dark: "gray-d10" } }),
 	// Lines: a divider or card's edge; a pill's or tab track's; hovered; a control's 3:1 edge and its hover; a dialog's.
 	role("border-subtle", "gray-6", "gray-6", { graphite: both(tint("gray-d12", 0.12)), raised: { dark: "gray-d7" } }),
 	role("border", "gray-7", "gray-7", { graphite: both(tint("gray-d12", 0.18)), raised: { dark: "gray-d7" } }),
@@ -347,7 +347,7 @@ ROLES.push(role("chart-1", "gray-12"), role("chart-2", "gray-11"), role("chart-3
 ROLES.push(
 	role("scrollbar", tint("gray-12", 0.28)),
 	role("scroll-shade", tint("gray-12", 0.18)),
-	role("border-faint", tint("gray-6", 0.6), tint("gray-6", 0.6), { graphite: both(tint("gray-d12", 0.08)) }),
+	role("border-faint", tint("gray-6", 0.6), tint("gray-6", 0.6), { graphite: both(tint("gray-d12", 0.08)), raised: { dark: tint("gray-d7", 0.6) } }),
 	role("underline", tint("currentColor", 0.7)),
 	role("underline-faint", tint("currentColor", 0.4)),
 	role("halo", tint("gray-12", 0.18)),
@@ -467,8 +467,12 @@ function checksFor(surface: Surface, theme: Theme): Check[] {
 		add(`${r}-solid`, "bg", 3);
 		if (surface === "page" || surface === "nav") add(`${r}-solid`, "raised", 3);
 	}
-	// A chart's third series is a graphic (Memory's meter and its key): 3:1 on the page and a card.
-	for (const g of ["bg", "surface"]) add("chart-3", g, 3);
+	// A chart's third series is a graphic (Memory's meter on its fill, and its key): 3:1 on the page, a card and a
+	// fill. No chart sits on graphite.
+	if (surface !== "graphite") for (const g of ["bg", "surface", "fill"]) add("chart-3", g, 3);
+	// Faint words and icons (a row's chevron until pointed at, an arrow out, a resting sync bar): 3:1 on the page, a
+	// graphic's minimum; words that must be read are --color-text-muted.
+	add("text-faint", "bg", 3);
 	// Code is read on a fill and on a card.
 	for (const c of ["code-keyword", "code-string", "code-function", "code-constant", "code-comment"])
 		for (const g of ["fill", "surface"]) add(c, g, 4.5);
@@ -513,7 +517,7 @@ export const DISABLED: [string, string][] = [
 	...["border-subtle", "border", "border-hover", "border-strong", "border-strong-hover", "danger-border", "selected-edge"].map((r): [string, string] => [r, "disabled-border"]),
 ];
 /** The size scale (px): 2px steps to 40, 4px steps to 56, then the few larger boxes and the layout widths in use. */
-const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 44, 48, 52, 56, 64, 72, 96, 120, 160, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760];
+const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 44, 48, 52, 56, 64, 68, 72, 96, 120, 160, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760];
 /** The faces' loops and their one gesture: a dot's bounce (and the stagger between three), a glow, a spark, a perk,
  * a blink (every 7.2s; every 6.4s on a face whose turn it is), a drift, a breath, and the wince when a run fails. */
 const FACE_MOTION: [string, string][] = [["dot", "1.8s"], ["dot-stagger", "0.3s"], ["glow", "2.2s"], ["spark", "2.6s"], ["perk", "5.4s"], ["blink", "7.2s"], ["blink-fast", "6.4s"], ["drift", "3.8s"], ["breathe", "4s"], ["wince", "0.52s"]];

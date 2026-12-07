@@ -12,7 +12,7 @@ it("public/app/tokens.css is the generator's output", async () => {
 it("every generated colour pair meets its contrast", () => {
 	const { checks, failed } = generate();
 	// The exact count, so a refactor can't drop checks unnoticed: update it when roles or surfaces change.
-	expect(checks.length).toBe(1146);
+	expect(checks.length).toBe(1156);
 	expect(failed.map((c) => `${c.what}: ${c.ratio.toFixed(2)}:1 < ${c.min}`)).toEqual([]);
 });
 
@@ -124,6 +124,10 @@ it("the contributor page explains every message the guard prints", async () => {
 	const messages = [...new Set([...guard.matchAll(/say\("([^"]+)"\)/g)].map((m) => m[1]!))];
 	expect(messages.length).toBeGreaterThan(15);
 	expect(messages.filter((m) => !page.includes(m))).toEqual([]);
+	// The messages built from a template: each one's fixed words.
+	const built = [...guard.matchAll(/say\(`([^`]+)`\)/g)].map((m) => m[1]!.split(/\$\{[^}]*\}/).map((w) => w.trim()).filter((w) => w.length > 8)).flat();
+	expect(built.length).toBeGreaterThan(1);
+	expect(built.filter((w) => !page.includes(w))).toEqual([]);
 	expect(page).toContain("is defined nowhere");
 });
 

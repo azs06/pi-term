@@ -376,7 +376,7 @@
 	color: var(--color-text-muted);
 }
 .message-menu .menu-emoji[aria-pressed="true"] {
-	background: var(--color-tint-active);
+	background: var(--color-fill-active);
 }
 .message-menu .menu-row {
 	display: flex;

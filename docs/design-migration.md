@@ -32,7 +32,7 @@ After #335, the design system's own PRs:
 | #338 | States on roles: one disabled look, tints as roles, dialogs own their surface, touch heights, dimmed words | target exceptions 11 → 0; color-mix() 102 → 53; opacities 34 → 11 |
 | #339 | Structure: dead declarations removed and repeated selectors folded (116 → 76), controls drawn the same outside a page, style.css split into parts in cascade order, route screenshots | On the styleguide, only its own sidebar differs (its theme radios and Touch box now drawn as the app draws them); 0 pixels on its examples and on nine routes; the bundle byte-identical across the split |
 | #340 | Polish: one empty state in two shapes, the composer's focus mark, the stray breakpoints folded | Memory, Today and the composer's two focus states differ, as listed |
-| #341 | Adoption: every `color-mix()` and fractional opacity a role (eight new ones, checked), and the guard fails both; positions, grid tracks and fallbacks that never draw are checked too | color-mix() 46 → 0; opacities 11 → 0; raw positions and tracks 77 → 0; 1,146 contrast checks |
+| #341 | Adoption: every `color-mix()` and fractional opacity a role (nine new ones; the third chart series and faint words checked at 3:1), and the guard fails both; positions, grid tracks and fallbacks that never draw are checked too | color-mix() 46 → 0; opacities 11 → 0; raw positions and tracks 80 → 0; 1,156 contrast checks |
 
 ## Legacy → new (what each old name became)
 

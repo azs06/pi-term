@@ -83,8 +83,8 @@ that went, for you to move or delete.
 | redefines a colour role outside tokens.css, redefines a token outside tokens.css | Change it in `scripts/design-tokens.ts`; a role re-themed in place for what sits inside is allowed by selector in `runGuard`. |
 | `--x` is defined nowhere | A typo, or a retired name kept alive by its fallback: read the real token. |
 | a fallback for `--x`, which is always defined | Drop the fallback: tokens.css always defines `--x`, so it never draws. |
-| raw position | A `--space-*` (or a `--size-*` where the offset follows a box's size); a nudge of 3px or less is fine, and so is a literal adjusting a token (`calc(var(--space-4) - 1px)`). |
-| raw grid track | A `--size-*`, a semantic size or a layout token, as a box's width; `minmax(0, 1fr)` and `1px` are fine. |
+| raw position | A `--space-*` (or a `--size-*` where the offset follows a box's size); a nudge of 3px or less is fine, alone or adjusting a token (`calc(var(--space-4) - 1px)`). A rem counts as 16px. |
+| raw grid track | A `--size-*`, a semantic size or a layout token, as a box's width (not a `--space-*`); `minmax(0, 1fr)` and `1px` are fine. |
 | color-mix() outside the roles | Use a role: a tint (`--color-tint-*`), a fill, a border (`--color-border-faint` … `-strong`), a meaning's `-bg` or `-border`, `--color-halo`, `--color-scroll-shade`, `--color-underline`. None fits: add one in `scripts/design-tokens.ts`, where it is checked. |
 | dimmed by opacity | Quieter words or icons are `--color-text-muted` or `--color-text-faint`; a disabled control takes the disabled roles; a hover is a `-hover` role. Keyframes may fade, and a script's `var()` may set it. |
 

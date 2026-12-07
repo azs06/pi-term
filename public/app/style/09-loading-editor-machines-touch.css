@@ -307,7 +307,7 @@
 }
 .machine-tag-restricted {
 	color: var(--color-warning-mark);
-	border-color: var(--color-warning-border);
+	border-color: var(--color-warning-border-hover);
 }
 .machine-tag-current {
 	color: var(--color-text);
@@ -429,7 +429,7 @@
 	padding: var(--space-2) var(--space-2);
 	font: var(--type-small);
 	color: var(--color-text);
-	border: 1px solid var(--color-warning-border);
+	border: 1px solid var(--color-warning-border-hover);
 	border-radius: var(--radius-md);
 	background: var(--color-warning-bg);
 }

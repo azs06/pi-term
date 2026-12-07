@@ -198,7 +198,7 @@ it("allows the shapes it should: layout tokens, the three families, hairline and
 	border-width: 0 0 3px;
 	box-shadow: var(--shadow-2), var(--shadow-highlight);
 	box-shadow: inset 0 0 0 1px var(--color-border);
-	box-shadow: 0 0 0 2.5px var(--color-success-halo);
+	box-shadow: 0 0 0 2px var(--color-success-halo);
 	box-shadow: 0 0 0 200vmax var(--color-scrim);
 	box-shadow: 0 -1px 0 var(--color-border-subtle), var(--shadow-edge-up);
 	box-shadow: -1px 0 0 var(--color-border-subtle);
@@ -247,11 +247,25 @@ it("fails a mix, a dim, a raw position or track, and a fallback that never draws
 	const dims = ".a { opacity: 0.5; } .b { opacity: 50%; } .c { opacity: calc(1 - .5); } .d { opacity: .3 !IMPORTANT; } .e { opacity: 0.0; } .f { opacity: 1; } .g { opacity: 100%; } .h { opacity: var(--progress); } @keyframes k { 50% { opacity: 0.4; } }";
 	expect(out(dims), "0.5, 50%, calc(), .3; not 0.0, 1, 100%, a script's var() or a keyframe").toEqual(Array(4).fill("dimmed by opacity"));
 	expect(out(".a { top: 9px; right: -12px; inset: 0 16px auto; transform: translateY(8px); outline-offset: 4px; scroll-padding-bottom: 24px; }")).toEqual(Array(6).fill("raw position"));
-	expect(out(".a { top: -1px; left: 0.5px; transform: translate(1.5px, -3px) scale(1.1); bottom: calc(100% + var(--space-2)); top: calc(var(--space-4) - 1px); right: calc(env(safe-area-inset-right) + 8px); }"), "nudges and adjusted tokens").toEqual([]);
+	expect(out(".a { top: -1px; left: 0.5px; transform: translate(1.5px, -3px) scale(1.1); bottom: calc(100% + var(--space-2)); top: calc(var(--space-4) - 1px); right: calc(env(safe-area-inset-right) + 3px); }"), "nudges and adjusted tokens").toEqual([]);
 	expect(out(".a { grid-template-columns: 76px minmax(0, 1fr); grid-auto-rows: minmax(30px, auto); }")).toEqual(["raw grid track", "raw grid track"]);
 	expect(out(".a { grid-template-columns: var(--size-72) minmax(0, 1fr) 1px; }")).toEqual([]);
 	expect(out(".a { background: var(--color-primary, var(--color-text)); margin: var(--space-2, var(--space-3)); }")).toEqual(["a fallback for --color-primary, which is always defined", "a fallback for --space-2, which is always defined"]);
 	expect(out(".a { width: var(--drawer-w, 300px); }"), "a script's property may be unset").not.toContain("a fallback for --drawer-w, which is always defined");
+	// Every unit is weighed in px: a rem is 16px, so 3rem is no nudge and 1rem no hairline.
+	expect(out(".a { top: 3rem; transform: translateY(0.25rem); }")).toEqual(["raw position", "raw position"]);
+	expect(out(".a { grid-template-columns: 1rem 1fr; }")).toEqual(["raw grid track"]);
+	// Arithmetic: a nudge of 3px adjusts a token; more is raw, beside a token too.
+	expect(out(".a { top: calc(100% + 2px); left: calc(var(--space-1) + 400px); }")).toEqual(["raw position"]);
+	expect(out(".a { transform: perspective(var(--size-600)) rotate(45deg) scale(1.1); }"), "a depth, an angle, a factor").toEqual([]);
+	// The shorthands' tracks, and a spacing token as one.
+	expect(out(".a { grid-template: auto / 76px 1fr; grid: auto / 76px 1fr; grid-template-columns: var(--space-8) 1fr; }")).toEqual(Array(3).fill("raw grid track"));
+	// Every way to dim, and what a script sets.
+	const dim = ".a { opacity: var(--x, .5); } .b { opacity: min(.5, 1); } .c { opacity: clamp(.2, .5, 1); } .d { opacity: 5e-1; } .e { opacity: +.5; } .f { fill-opacity: 0.4; } .g { stroke-opacity: 40%; } .h { filter: opacity(0.5); }";
+	expect(out(dim)).toEqual(Array(8).fill("dimmed by opacity"));
+	expect(out(".a { opacity: calc(1 - var(--drawer-progress)); } .b { filter: opacity(1); }")).toEqual([]);
+	// Words in a string are words.
+	expect(out('.a { content: "color-mix(in srgb, red, blue)"; } .b { content: "var(--color-primary, red)"; }')).toEqual([]);
 });
 
 it("counts the debt: every definition after a selector's first, in its context", () => {

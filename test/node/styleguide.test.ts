@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { checkCss, definedProperties, stylesheet } from "../../scripts/css-guard.ts";
+import { checkCss, declarations, definedProperties, stylesheet } from "../../scripts/css-guard.ts";
 
 // The styleguide (styleguide/) shows the app's own components: its examples may only use classes the app's stylesheet
 // defines, and its own shell draws with the design system's tokens like the app.
@@ -36,7 +36,9 @@ it.each(pages)("%s uses only classes the app (or the guide's shell, sg-*) define
 
 it("the guide's shell draws only with the design system's tokens", () => {
 	const defined = definedProperties([appCss, shell]);
-	expect(checkCss(shell, { defined }).map((p) => `styleguide.css:${p.line} ${p.why}: ${p.text}`)).toEqual([]);
+	// The tokens too, so a fallback for one that is always defined fails here as in the app.
+	const tokens = new Set(declarations(readFileSync("public/app/tokens.css", "utf8")).map((d) => d.prop).filter((p) => p.startsWith("--")));
+	expect(checkCss(shell, { defined, tokens }).map((p) => `styleguide.css:${p.line} ${p.why}: ${p.text}`)).toEqual([]);
 });
 
 // Every page, the specimen and mockup too: a var(--x) without a fallback names a property that the stylesheets the

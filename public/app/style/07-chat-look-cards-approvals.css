@@ -88,7 +88,6 @@
 }
 #send.primary:not(:disabled):hover {
 	background: var(--color-accent-solid-hover);
-	opacity: 1;
 }
 .body a {
 	color: var(--color-accent);
@@ -212,9 +211,7 @@ button:where(.primary:not(.round)):active:not(:disabled) {
 .composer .round.add[aria-expanded="true"] {
 	background: var(--color-tint-hover);
 }
-/* On a dark page a shadow doesn't show: the card takes the composer's lifted surface, and its code box sinks to the page's. */
 .approval {
-	background: var(--color-raised);
 	overscroll-behavior: contain;
 }
 /* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
@@ -2209,7 +2206,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	margin-bottom: var(--space-5);
 }
 #artifacts .artifact-grid {
-	grid-template-columns: repeat(auto-fill, minmax(var(--size-280), 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr));
 	/* Every tile as tall as the tallest (one with a third line), row after row. */
 	grid-auto-rows: 1fr;
 	gap: var(--space-5);
@@ -2249,7 +2246,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 @media (max-width: 640px) {
 	#artifacts .artifact-grid {
-		grid-template-columns: repeat(auto-fill, minmax(var(--size-160), 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr));
 		gap: var(--space-3);
 	}
 	#artifacts .artifact-card {

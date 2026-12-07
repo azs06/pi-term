@@ -19,9 +19,16 @@
 /* A time field's clock: the app's, in the muted words (Chromium's own is an image, which only dims). */
 :root input[type="time"]::-webkit-calendar-picker-indicator {
 	background: var(--color-text-muted);
-	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") center / contain no-repeat;
-	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") center / contain no-repeat;
+	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") center / var(--icon-size-md) no-repeat;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") center / var(--icon-size-md) no-repeat;
 	cursor: pointer;
+}
+/* Forced colours paint a background in the field's colour: the clock keeps the words' instead. */
+@media (forced-colors: active) {
+	:root input[type="time"]::-webkit-calendar-picker-indicator {
+		forced-color-adjust: none;
+		background: CanvasText;
+	}
 }
 /*
  * One focus mark for every field: its edge in --focus, two pixels, over its own border (an outline standing off a
@@ -387,7 +394,7 @@
 }
 .memory-span-badge.is-pending {
 	background: var(--color-warning-bg);
-	border-color: var(--color-warning-border);
+	border-color: var(--color-warning-border-hover);
 	color: var(--color-warning-mark);
 }
 .memory-span-badge.is-pending .memory-mono {
@@ -1032,7 +1039,7 @@ button.danger {
 	color: var(--color-text-muted);
 	margin: 0;
 }
-/* The rows: ruled above, the time in a 76px column, the words, the actions at the far edge. */
+/* The rows: ruled above, the time in a 72px column, the words, the actions at the far edge. */
 .today-list,
 .today-notes {
 	list-style: none;
@@ -1103,7 +1110,7 @@ button.danger {
 @container today-list (min-width: 820px) {
 	.today-row {
 		/* The actions' column fits the pill buttons (Run now + Pause; Resume / Cancel), so last runs align cleanly. */
-		grid-template-columns: var(--size-72) minmax(0, 1fr) minmax(0, var(--size-200)) minmax(var(--size-160), auto);
+		grid-template-columns: var(--size-72) minmax(0, 1fr) minmax(0, var(--size-200)) minmax(var(--size-200), auto);
 	}
 	.today-last {
 		display: block;
@@ -1210,7 +1217,7 @@ button.danger {
  * the outcome's mark before what happened, where it opens at the far end; a day's merges folded into one line that opens.
  */
 .today-attention .today-row {
-	border-top-color: var(--color-danger-border);
+	border-top-color: var(--color-danger-border-hover);
 }
 .today-recent-day {
 	margin: var(--space-3) 0 var(--space-0-5);
@@ -1935,14 +1942,14 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .artifact-grid {
 	list-style: none;
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(var(--size-200), 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr));
 	gap: var(--space-4);
 	margin: 0;
 	padding: 0;
 }
 @media (max-width: 640px) {
 	.artifact-grid {
-		grid-template-columns: repeat(auto-fill, minmax(var(--size-160), 1fr));
+		--tile-min: 150px;
 		gap: var(--space-3);
 	}
 	.artifact-card {
