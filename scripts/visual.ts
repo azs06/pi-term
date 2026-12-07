@@ -32,7 +32,7 @@ const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The styleguide's pages: the ones drawn with the app's stylesheet (the specimen and mockup draw their own). */
 export const PAGES = ["index", "foundations", "surfaces", "components", "patterns"];
 const THEMES = ["light", "dark"] as const;
-const SIZES = { desk: { width: 1280, height: 900, touch: false }, phone: { width: 390, height: 844, touch: true } };
+export const SIZES = { desk: { width: 1280, height: 900, touch: false }, phone: { width: 390, height: 844, touch: true } };
 /** A finger's target (tokens.css --touch-target; WCAG 2.5.5's 44px). */
 const TARGET = 44;
 /** The fonts the pages draw with: a page fails if any isn't loaded. */
@@ -55,7 +55,7 @@ export async function withLocalFonts(page: Page): Promise<void> {
 	});
 }
 
-async function open(browser: Browser, root: string, page: string, theme: string, size: keyof typeof SIZES): Promise<Page> {
+export async function open(browser: Browser, root: string, page: string, theme: string, size: keyof typeof SIZES): Promise<Page> {
 	const { width, height, touch } = SIZES[size];
 	// A phone is a touch screen: Chromium matches (pointer: coarse) with touch and mobile on, so style.css's touch rules
 	// apply, as on a phone; the guide's own switch (data-pointer) applies the tokens' touch values on top.

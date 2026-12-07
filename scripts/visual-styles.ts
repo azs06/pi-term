@@ -1,0 +1,259 @@
+/**
+ * The computed styles of every element, before and after a CSS change: the proof a refactor that moves rules (folding
+ * a selector's definitions, giving a component one home) changes nothing, stronger than screenshots. A screenshot
+ * sees a page at rest; this reads every element's computed value of every property, its ::before and ::after, and each
+ * control again while hovered, focused from the keyboard and pressed (Chromium's forced pseudo-states, on the control
+ * and its ancestors, as a real pointer or focus sets them).
+ *
+ *   node scripts/visual-styles.ts guide <out> [root]     the styleguide's pages, light and dark, at 1280px and at 390px
+ *                                                        on touch (the states at 1280px), drawn by root's stylesheet
+ *   node scripts/visual-styles.ts routes <out> [root]    the running app's routes (scripts/visual-routes.ts: VISUAL_URL,
+ *                                                        VISUAL_TOKEN, VISUAL_PROJECT), with root's stylesheet swapped in
+ *   node scripts/visual-styles.ts diff <a> <b>           what differs: each property, how many elements, and where;
+ *                                                        exits 3 if anything does
+ *
+ * Transitions are finished and loops stopped at their start before a read, so a value is never caught mid-way.
+ * Values that follow the clock or the data (a scroll position, a caret) aren't read; layout values are, so a box that
+ * grows or moves shows. Local only, like the route shots.
+ */
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { chromium, type Browser, type CDPSession, type Page } from "playwright";
+import { open, PAGES, SIZES } from "./visual.ts";
+import { bundledCss, openRoute, projectRoute, ROUTES } from "./visual-routes.ts";
+
+const SELF_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+/** What a state is: the pseudo-classes forced on the control, and on each of its ancestors. */
+const STATES: Record<string, { self: string[]; up: string[] }> = {
+	hover: { self: ["hover"], up: ["hover"] },
+	focus: { self: ["focus", "focus-visible"], up: ["focus-within"] },
+	active: { self: ["active", "hover"], up: ["active", "hover"] },
+};
+/** The controls whose states are read: what a pointer or Tab reaches. */
+const CONTROLS = 'a[href], button, input, select, textarea, summary, label, [role="button"], [role="tab"], [role="switch"], [role="option"], [role="menuitem"], [tabindex]:not([tabindex="-1"])';
+/**
+ * One snapshot: element key → its values, in PROPS order, joined; a pseudo-element is the key plus "::before". A
+ * state's snapshot holds only what the state changes from rest: "i=value" pairs for the properties that moved.
+ */
+type Snapshot = Record<string, string>;
+
+/** In the page: the properties read (every longhand Chromium computes, but those that follow the clock or a caret). */
+function propsInPage(): string[] {
+	const skip = /^(?:caret-color|cursor|-webkit-locale|transition-.*|animation-.*|will-change|content-visibility|view-transition-.*)$/;
+	return [...getComputedStyle(document.documentElement)].filter((p) => !skip.test(p)).sort();
+}
+
+/** In the page: marks every element with its index (for the CDP node ids), and returns its stable key. */
+function snapshotInPage([props, scope]: [string[], number | null]): Snapshot {
+	const out: Snapshot = {};
+	const all = [...document.querySelectorAll("body *")] as Element[];
+	const root = scope === null ? document.body : all[scope]!;
+	const keyOf = (el: Element): string => {
+		const parts: string[] = [];
+		for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+			if (e.id) {
+				parts.unshift(`#${e.id}`);
+				break;
+			}
+			const same = e.parentElement ? [...e.parentElement.children].filter((c) => c.tagName === e!.tagName) : [e];
+			parts.unshift(`${e.tagName.toLowerCase()}${same.length > 1 ? `:${same.indexOf(e) + 1}` : ""}`);
+		}
+		return parts.join(">");
+	};
+	const read = (cs: CSSStyleDeclaration) => props.map((p) => cs.getPropertyValue(p)).join("\u0001");
+	for (const el of [root, ...root.querySelectorAll("*")]) {
+		if (el === document.body && scope !== null) continue;
+		const k = keyOf(el);
+		out[k] = read(getComputedStyle(el));
+		for (const pe of ["::before", "::after"]) {
+			const cs = getComputedStyle(el, pe);
+			if (cs.content !== "none" && cs.content !== "normal") out[`${k}${pe}`] = read(cs);
+		}
+	}
+	return out;
+}
+
+/** Finishes every transition and finite animation, and stops each loop at its start, so a read sees where it rests. */
+async function settle(p: Page) {
+	await p.evaluate(async () => {
+		await new Promise((r) => requestAnimationFrame(() => r(null)));
+		for (const a of document.getAnimations()) {
+			try {
+				a.finish();
+			} catch {
+				a.pause();
+				a.currentTime = 0;
+			}
+		}
+	});
+}
+
+/** The page at rest, then each control in each state: the control's own corner of the page (its row, its card). */
+async function capture(p: Page, withStates: boolean): Promise<Record<string, Snapshot>> {
+	await settle(p);
+	const props = await p.evaluate(propsInPage);
+	const out: Record<string, Snapshot> = { rest: await p.evaluate(snapshotInPage, [props, null] as [string[], null]) };
+	if (!withStates) return out;
+	const cdp: CDPSession = await p.context().newCDPSession(p);
+	await cdp.send("DOM.enable");
+	await cdp.send("CSS.enable");
+	const { root } = await cdp.send("DOM.getDocument", { depth: -1 });
+	const { nodeIds } = await cdp.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: "body *" });
+	// Each control, and the ancestors a real pointer or focus would set too; the corner read is the nearest ancestor
+	// holding at most 150 elements (a row, a card), so a hover that restyles a sibling (.row:hover .icon) shows.
+	const plan = await p.evaluate((sel) => {
+		const all = [...document.querySelectorAll("body *")];
+		const index = new Map(all.map((el, i) => [el, i]));
+		return all
+			.map((el, i) => ({ el, i }))
+			.filter(({ el }) => el.matches(sel) && (el as HTMLElement).offsetParent !== null)
+			.map(({ el, i }) => {
+				const up: number[] = [];
+				for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) up.push(index.get(a)!);
+				let corner = el;
+				while (corner.parentElement && corner.parentElement !== document.body && corner.parentElement.querySelectorAll("*").length <= 150) corner = corner.parentElement;
+				return { i, up, corner: index.get(corner)! };
+			});
+	}, CONTROLS);
+	for (const [state, { self, up }] of Object.entries(STATES)) {
+		const snap: Snapshot = {};
+		for (const c of plan) {
+			const force = (i: number, classes: string[]) => cdp.send("CSS.forcePseudoState", { nodeId: nodeIds[i]!, forcedPseudoClasses: classes });
+			await force(c.i, self);
+			for (const a of c.up) await force(a, up);
+			await settle(p);
+			const read = await p.evaluate(snapshotInPage, [props, c.corner] as [string[], number]);
+			// The page's DOM is the same in both runs (only the stylesheet differs), so a control's index names it. Only
+			// what the state changed from rest is kept: it is what the state draws, and it keeps a run's files small.
+			for (const [k, v] of Object.entries(read)) {
+				const was = out.rest![k]?.split("\u0001");
+				const now = v.split("\u0001");
+				const moved = now.flatMap((x, i) => (was?.[i] === x ? [] : [`${i}=${x}`]));
+				if (moved.length) snap[`control ${c.i} ⟩ ${k}`] = moved.join("\u0001");
+			}
+			await force(c.i, []);
+			for (const a of c.up) await force(a, []);
+		}
+		out[state] = snap;
+	}
+	await cdp.detach();
+	out.props = Object.fromEntries(props.map((p, i) => [String(i), p]));
+	return out;
+}
+
+function save(out: string, name: string, data: Record<string, Snapshot>) {
+	writeFileSync(join(out, `${name}.json.gz`), gzipSync(JSON.stringify(data)));
+}
+
+export async function guide(out: string, root = SELF_ROOT): Promise<string[]> {
+	mkdirSync(out, { recursive: true });
+	const browser: Browser = await chromium.launch();
+	const written: string[] = [];
+	try {
+		for (const page of PAGES)
+			for (const theme of ["light", "dark"])
+				for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) {
+					const p = await open(browser, root, page, theme, size);
+					save(out, `${page}--${theme}-${size}`, await capture(p, size === "desk"));
+					written.push(`${page}--${theme}-${size}`);
+					await p.close();
+				}
+	} finally {
+		await browser.close();
+	}
+	return written;
+}
+
+export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
+	mkdirSync(out, { recursive: true });
+	const url = process.env.VISUAL_URL ?? "http://localhost:8787";
+	const token = process.env.VISUAL_TOKEN ?? "dev";
+	const css = await bundledCss(root);
+	const project = await projectRoute(url, token);
+	const browser = await chromium.launch();
+	const written: string[] = [];
+	try {
+		for (const [name, hash] of Object.entries(project ? { ...ROUTES, project } : ROUTES))
+			for (const theme of ["light", "dark"])
+				for (const size of ["desk", "phone"] as const) {
+					const p = await openRoute(browser, { url, token, css, name, hash, theme, size, reducedMotion: "no-preference" });
+					save(out, `${name}--${theme}-${size}`, await capture(p, size === "desk"));
+					written.push(`${name}--${theme}-${size}`);
+					await p.close();
+				}
+	} finally {
+		await browser.close();
+	}
+	return written;
+}
+
+/** What differs between two runs: by property, with how many elements and the first few, per page and state. */
+export function diff(a: string, b: string): { lines: string[]; count: number } {
+	const names = [...new Set([...readdirSync(a), ...readdirSync(b)])].filter((n) => n.endsWith(".json.gz")).sort();
+	const lines: string[] = [];
+	let count = 0;
+	for (const name of names) {
+		let da: Record<string, Snapshot>;
+		let db: Record<string, Snapshot>;
+		try {
+			da = JSON.parse(gunzipSync(readFileSync(join(a, name))).toString());
+			db = JSON.parse(gunzipSync(readFileSync(join(b, name))).toString());
+		} catch {
+			lines.push(`${name}: in one run only`);
+			count++;
+			continue;
+		}
+		const props = Object.values(da.props ?? {});
+		const propsB = Object.values(db.props ?? {});
+		if (props.join() !== propsB.join()) throw new Error(`${name}: the two runs read different properties (another Chromium?)`);
+		for (const state of Object.keys(da).filter((s) => s !== "props")) {
+			const sa = da[state]!;
+			const sb = db[state] ?? {};
+			const byProp = new Map<string, string[]>();
+			for (const k of new Set([...Object.keys(sa), ...Object.keys(sb)])) {
+				if (sa[k] === sb[k]) continue;
+				// A state that changes nothing on one side and something on the other: compare against "nothing".
+				if (state !== "rest" && (sa[k] === undefined || sb[k] === undefined)) {
+					sa[k] ??= "";
+					sb[k] ??= "";
+				}
+				if (sa[k] === undefined || sb[k] === undefined) {
+					const what = sa[k] === undefined ? "(new)" : "(gone)";
+					byProp.set(what, [...(byProp.get(what) ?? []), k]);
+					continue;
+				}
+				// Rest holds every value in order; a state holds "i=value" pairs for what it changed.
+				const parse = (s: string) => (s === "" ? [] : state === "rest" ? s.split("\u0001").map((v, i) => [String(i), v] as const) : s.split("\u0001").map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] as const));
+				const ma = new Map(parse(sa[k]!));
+				const mb = new Map(parse(sb[k]!));
+				for (const i of new Set([...ma.keys(), ...mb.keys()])) {
+					const [va, vb] = [ma.get(i) ?? "(rest)", mb.get(i) ?? "(rest)"];
+					if (va !== vb) byProp.set(props[Number(i)]!, [...(byProp.get(props[Number(i)]!) ?? []), `${k}: ${va} → ${vb}`]);
+				}
+			}
+			for (const [prop, where] of byProp) {
+				count += where.length;
+				lines.push(`${name.replace(".json.gz", "")} ${state} ${prop}: ${where.length} (${where.slice(0, 3).join(" | ")})`);
+			}
+		}
+	}
+	return { lines, count };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	const [cmd, ...args] = process.argv.slice(2);
+	if (cmd === "guide" || cmd === "routes") {
+		const done = await (cmd === "guide" ? guide : routes)(resolve(args[0] ?? `/tmp/visual/styles-${cmd}`), args[1] ? resolve(args[1]) : SELF_ROOT);
+		console.log(`${done.length} pages read`);
+	} else if (cmd === "diff") {
+		const { lines, count } = diff(resolve(args[0]!), resolve(args[1]!));
+		for (const l of lines) console.log(l);
+		console.log(count ? `${count} computed values differ` : "no computed value differs");
+		process.exit(count ? 3 : 0);
+	} else {
+		console.error("usage: node scripts/visual-styles.ts guide|routes <out> [root] | diff <a> <b>");
+		process.exit(1);
+	}
+}

@@ -22,7 +22,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { chromium, type Page } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { FACES, withLocalFonts } from "./visual.ts";
 
 const SELF_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -53,7 +53,7 @@ export const STATES: Record<string, { hash: string; act: (p: Page) => Promise<vo
 const DEVICE = ["pi-term-device", "visual-routes-0001"];
 
 /** The project page to draw: VISUAL_PROJECT, or the app's first project; none (an app without one) draws no page. */
-async function projectRoute(url: string, token: string): Promise<string | undefined> {
+export async function projectRoute(url: string, token: string): Promise<string | undefined> {
 	if (process.env.VISUAL_PROJECT) return process.env.VISUAL_PROJECT;
 	const res = await fetch(`${url}/projects`, { headers: { authorization: `Bearer ${token}` } });
 	if (!res.ok) throw new Error(`${url}/projects: ${res.status}`);
@@ -65,7 +65,7 @@ const SIZES = { desk: { width: 1280, height: 800, touch: false }, phone: { width
 const CLOCK = new Date("2026-12-06T12:00:00Z");
 
 /** root's stylesheet, bundled (its @imports inlined) as scripts/build.ts does, not minified. */
-async function bundledCss(root: string): Promise<string> {
+export async function bundledCss(root: string): Promise<string> {
 	const r = await esbuild.build({ entryPoints: [join(root, "public/app/style.css")], bundle: true, write: false, logLevel: "silent" });
 	return r.outputFiles[0]!.text;
 }
@@ -85,44 +85,8 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 	try {
 		for (const [name, hash, act] of routes)
 			for (const theme of ["light", "dark"])
-				for (const [size, { width, height, touch }] of Object.entries(SIZES)) {
-					const p = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch, reducedMotion: "reduce" });
-					await p.clock.setFixedTime(CLOCK);
-					await withLocalFonts(p);
-					let swapped = 0;
-					await p.route(/\/app\/style(?:-[A-Z0-9]+)?\.css(?:\?.*)?$/, (route) => (swapped++, route.fulfill({ body: css, contentType: "text/css" })));
-					await p.addInitScript(([t, th, dk, dv]) => {
-						localStorage.setItem("pi-term.token", t!);
-						localStorage.setItem("pi-term.theme", th!);
-						localStorage.setItem(dk!, dv!);
-					}, [token, theme, ...DEVICE]);
-					await p.goto(`${url}/${hash}`, { waitUntil: "load" });
-					await p.waitForLoadState("networkidle").catch(() => {});
-					// A shot with a fallback font would differ from one with the font: wait for them, and fail without.
-					const missing = await p.evaluate(async (faces) => {
-						await document.fonts.ready;
-						await Promise.all(faces.map((f) => document.fonts.load(f)));
-						return faces.filter((f) => !document.fonts.check(f));
-					}, FACES);
-					if (missing.length) throw new Error(`${name}: fonts not loaded: ${missing.join(", ")}`);
-					// Both runs drawing the app's own stylesheet would compare equal: the swap must have happened.
-					if (!swapped) throw new Error(`${name}: the stylesheet was not swapped in (its URL no longer matches?)`);
-					if (name === "project") await p.waitForSelector(".project-page", { timeout: 10000 }).catch(() => {
-						throw new Error(`${hash}: no project page drew`);
-					});
-					// Wait for the page to stop growing (a chat's rows arrive over the socket), then put every scroller
-					// at its rest: a chat at its newest row, a page at its top.
-					await p.evaluate(async () => {
-						let last = -1;
-						for (let i = 0; i < 40; i++) {
-							const h = document.documentElement.scrollHeight + (document.querySelector("#scroller")?.scrollHeight ?? 0);
-							if (h === last) break;
-							last = h;
-							await new Promise((r) => setTimeout(r, 250));
-						}
-						const chat = document.querySelector<HTMLElement>("#scroller");
-						if (chat) chat.scrollTop = chat.scrollHeight;
-					});
+				for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) {
+					const p = await openRoute(browser, { url, token, css, name, hash, theme, size });
 					if (act) await act(p);
 					await p.waitForTimeout(400);
 					const file = `${name}--${theme}-${size}.png`;
@@ -134,6 +98,56 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 		await browser.close();
 	}
 	return written;
+}
+
+/**
+ * A route of the running app, drawn with `css` in place of its own stylesheet, at rest: fonts loaded, the page done
+ * growing, every scroller at its rest. Fails as routes() describes.
+ */
+export async function openRoute(
+	browser: Browser,
+	{ url, token, css, name, hash, theme, size, reducedMotion = "reduce" }: { url: string; token: string; css: string; name: string; hash: string; theme: string; size: keyof typeof SIZES; reducedMotion?: "reduce" | "no-preference" },
+): Promise<Page> {
+	const { width, height, touch } = SIZES[size];
+	const p = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch, reducedMotion });
+	await p.clock.setFixedTime(CLOCK);
+	await withLocalFonts(p);
+	let swapped = 0;
+	await p.route(/\/app\/style(?:-[A-Z0-9]+)?\.css(?:\?.*)?$/, (route) => (swapped++, route.fulfill({ body: css, contentType: "text/css" })));
+	await p.addInitScript(([t, th, dk, dv]) => {
+		localStorage.setItem("pi-term.token", t!);
+		localStorage.setItem("pi-term.theme", th!);
+		localStorage.setItem(dk!, dv!);
+	}, [token, theme, ...DEVICE]);
+	await p.goto(`${url}/${hash}`, { waitUntil: "load" });
+	await p.waitForLoadState("networkidle").catch(() => {});
+	// A shot with a fallback font would differ from one with the font: wait for them, and fail without.
+	const missing = await p.evaluate(async (faces) => {
+		await document.fonts.ready;
+		await Promise.all(faces.map((f) => document.fonts.load(f)));
+		return faces.filter((f) => !document.fonts.check(f));
+	}, FACES);
+	if (missing.length) throw new Error(`${name}: fonts not loaded: ${missing.join(", ")}`);
+	// Both runs drawing the app's own stylesheet would compare equal: the swap must have happened.
+	if (!swapped) throw new Error(`${name}: the stylesheet was not swapped in (its URL no longer matches?)`);
+	if (name === "project")
+		await p.waitForSelector(".project-page", { timeout: 10000 }).catch(() => {
+			throw new Error(`${hash}: no project page drew`);
+		});
+	// Wait for the page to stop growing (a chat's rows arrive over the socket), then put every scroller at its rest: a
+	// chat at its newest row, a page at its top.
+	await p.evaluate(async () => {
+		let last = -1;
+		for (let i = 0; i < 40; i++) {
+			const h = document.documentElement.scrollHeight + (document.querySelector("#scroller")?.scrollHeight ?? 0);
+			if (h === last) break;
+			last = h;
+			await new Promise((r) => setTimeout(r, 250));
+		}
+		const chat = document.querySelector<HTMLElement>("#scroller");
+		if (chat) chat.scrollTop = chat.scrollHeight;
+	});
+	return p;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
