@@ -6,8 +6,13 @@ A page for whoever changes the web app's stylesheet. The rules and the reasons a
 ## Where things are
 
 - **Tokens:** `scripts/design-tokens.ts` generates `public/app/tokens.css`. Never edit tokens.css by hand.
-- **Rules:** `public/app/style.css` imports tokens.css, then nine parts in `public/app/style/`, in cascade order. A
-  rule's place decides what it wins against: put a new rule in the part for its area, after what it overrides.
+- **Components:** `public/app/style/components/` holds each component's own look, one file each (the button, the
+  switch), in `@layer components`, over the element resets in `base.css` (`@layer base`). Every rule in the parts
+  outweighs a layered one, whatever their selectors' weights: a page that places a component differently writes only
+  what differs. A state that must win over every page (disabled, a touch size) stays at the end of the parts.
+- **Rules:** `public/app/style.css` imports tokens.css and the components, then nine parts in `public/app/style/`, in
+  cascade order. A rule's place decides what it wins against: put a new rule in the part for its area, after what it
+  overrides. Each selector has one definition per context (two exceptions, pinned): add to it, don't define it again.
 - **Styleguide:** `styleguide/*.html` draws the app's components with the app's stylesheet. Open
   `styleguide/index.html` from a checkout.
 
@@ -54,14 +59,21 @@ node scripts/visual-routes.ts /tmp/routes/head .
 node scripts/visual.ts diff /tmp/routes/base /tmp/routes/head /tmp/routes/diff
 ```
 
-To fold a selector's repeated definitions, run the merge over the parts, in order, then draw both checks above:
+For a change that moves rules (into a component file, from one part to another), compare every element's computed
+styles, at rest and with each control hovered, focused and pressed; a screenshot sees only the page at rest:
 
 ```
-node scripts/css-merge.ts public/app/style/*.css
+node scripts/visual-styles.ts guide /tmp/styles/base <a checkout of your base>
+node scripts/visual-styles.ts routes /tmp/styles/base <a checkout of your base>     (the app running)
+node scripts/visual-styles.ts guide /tmp/styles/head .
+VISUAL_DOM=/tmp/styles/base/dom node scripts/visual-styles.ts routes /tmp/styles/head .
+node scripts/visual-styles.ts diff /tmp/styles/base /tmp/styles/head
 ```
 
-It moves a declaration up only where no rule between could tie with it, and lists the comments it left above rules
-that went, for you to move or delete.
+The second routes run reads the same still copies of the pages as the first, so a live chat changes nothing. To fold
+a selector's repeated definitions, `node scripts/css-merge.ts public/app/style/*.css` moves a declaration up only
+where no rule between could tie with it; `--into-last` folds each into its last definition regardless, for a refactor
+the computed styles then check (`--skip <file>` names what must stay).
 
 ## What the guard's messages mean
 

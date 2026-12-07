@@ -1,0 +1,146 @@
+/*
+ * The button, in one place: the outlined (.ghost), filled (.primary) and destructive (.danger) looks, the round
+ * composer buttons and the icon button, and their hover and press. In the components layer, so a page that places a
+ * button differently (a smaller one in a list, a toast's) says only what differs, with any selector, and wins; the
+ * disabled look and the touch sizes stay outside it, at the end of the parts, because they must win over every page.
+ */
+@layer components {
+	.icon-button {
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+		min-width: var(--size-40);
+		min-height: var(--size-40);
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		color: var(--color-text-muted);
+	}
+	.icon-button:hover {
+		color: var(--color-text);
+		background: var(--color-tint-hover);
+	}
+	/* +, the microphone, Queue, Stop and Send: one size, round, one stroke; only their colors differ. */
+	.round {
+		display: inline-grid;
+		flex: none;
+		place-items: center;
+		width: var(--size-40);
+		height: var(--size-40);
+		min-height: 0;
+		padding: 0;
+		border-radius: 50%;
+	}
+	@media (pointer: coarse) {
+		.round {
+			width: var(--touch-target);
+			height: var(--touch-target);
+		}
+	}
+	button:where(.ghost) {
+		min-height: var(--control-h-md);
+		padding: 0 var(--space-3);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		color: var(--color-text);
+		font: var(--type-button);
+		line-height: 1;
+		box-shadow: var(--shadow-1);
+		transition:
+			background-color var(--duration-base) var(--ease-standard),
+			border-color var(--duration-base) var(--ease-standard),
+			color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard),
+			transform var(--duration-fast) var(--ease-standard);
+	}
+	@media (hover: hover) {
+		button:where(.ghost:hover:not(:disabled)) {
+			background: var(--color-fill);
+			border-color: var(--color-border-hover);
+			box-shadow: var(--shadow-2);
+		}
+	}
+	button:where(.ghost:active:not(:disabled)) {
+		box-shadow: none;
+	}
+	button:where(.danger:not(.menu-row)) {
+		min-height: var(--control-h-md);
+		padding: 0 var(--space-3);
+		border: 1px solid var(--color-danger);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		color: var(--color-danger);
+		font: var(--type-button);
+		line-height: 1;
+		box-shadow: var(--shadow-1);
+		transition:
+			background-color var(--duration-base) var(--ease-standard),
+			border-color var(--duration-base) var(--ease-standard),
+			color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard),
+			transform var(--duration-fast) var(--ease-standard);
+	}
+	@media (hover: hover) {
+		button:where(.danger:not(.menu-row)):hover:not(:disabled) {
+			background: var(--color-danger-bg);
+			border-color: var(--color-danger);
+			color: var(--color-danger);
+			box-shadow: var(--shadow-2);
+		}
+	}
+	button:where(.danger:not(.menu-row)):active:not(:disabled) {
+		box-shadow: none;
+	}
+	button:where(.primary) {
+		background: var(--color-text);
+		color: var(--color-bg);
+		border: 1px solid var(--color-text);
+	}
+	button:where(.primary:not(.round)) {
+		min-height: var(--control-h-md);
+		padding: 0 var(--space-3);
+		font: var(--type-button);
+		line-height: 1;
+		box-shadow: var(--shadow-1), var(--shadow-highlight);
+	}
+	button.danger {
+		color: var(--color-danger);
+		border-color: var(--color-danger);
+	}
+	@media (hover: hover) {
+		button.danger:not(.menu-row):hover:not(:disabled) {
+			color: var(--color-danger);
+			border-color: var(--color-danger);
+			background: var(--color-danger-bg);
+		}
+	}
+	/* Primary: filled with --color-primary (the composer's Stop too, while a task runs). */
+	button.primary {
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
+	}
+	button:where(.primary:not(.round)) {
+		transition:
+			background-color var(--duration-base) var(--ease-standard),
+			border-color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard),
+			transform var(--duration-fast) var(--ease-standard);
+	}
+	button.primary:hover:not(:disabled) {
+		background-color: var(--color-primary-hover);
+		border-color: var(--color-primary-hover);
+	}
+	@media (hover: hover) {
+		button:where(.primary:not(.round)):hover:not(:disabled) {
+			box-shadow: var(--shadow-2), var(--shadow-highlight);
+		}
+	}
+	button:where(.primary:not(.round)):active:not(:disabled) {
+		box-shadow: none;
+	}
+	.round.add[aria-expanded="true"] {
+		background: var(--color-fill);
+	}
+}

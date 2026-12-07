@@ -8,7 +8,10 @@
  *   node scripts/visual-styles.ts guide <out> [root]     the styleguide's pages, light and dark, at 1280px and at 390px
  *                                                        on touch (the states at 1280px), drawn by root's stylesheet
  *   node scripts/visual-styles.ts routes <out> [root]    the running app's routes (scripts/visual-routes.ts: VISUAL_URL,
- *                                                        VISUAL_TOKEN, VISUAL_PROJECT), with root's stylesheet swapped in
+ *                                                        VISUAL_TOKEN, VISUAL_PROJECT), read from a still copy of each
+ *                                                        page's DOM with root's stylesheet; the copies are written to
+ *                                                        <out>/dom, and VISUAL_DOM=<that folder> reads the same copies
+ *                                                        again, so a second run compares the same elements
  *   node scripts/visual-styles.ts diff <a> <b>           what differs: each property, how many elements, and where;
  *                                                        exits 3 if anything does
  *
@@ -21,7 +24,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
-import { open, PAGES, SIZES } from "./visual.ts";
+import { open, PAGES, SIZES, withLocalFonts } from "./visual.ts";
 import { bundledCss, openRoute, projectRoute, ROUTES } from "./visual-routes.ts";
 
 const SELF_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -42,11 +45,12 @@ type Snapshot = Record<string, string>;
 /** In the page: the properties read (every longhand Chromium computes, but those that follow the clock or a caret). */
 function propsInPage(): string[] {
 	const skip = /^(?:caret-color|cursor|-webkit-locale|transition-.*|animation-.*|will-change|content-visibility|view-transition-.*)$/;
-	return [...getComputedStyle(document.documentElement)].filter((p) => !skip.test(p)).sort();
+	// Custom properties are left out: what they hold reaches the screen through the properties that read them.
+	return [...getComputedStyle(document.documentElement)].filter((p) => !p.startsWith("--") && !skip.test(p)).sort();
 }
 
 /** In the page: marks every element with its index (for the CDP node ids), and returns its stable key. */
-function snapshotInPage([props, scope]: [string[], number | null]): Snapshot {
+function snapshotInPage([props, scope, control]: [string[], number | null, number?]): Snapshot {
 	const out: Snapshot = {};
 	const all = [...document.querySelectorAll("body *")] as Element[];
 	const root = scope === null ? document.body : all[scope]!;
@@ -62,7 +66,8 @@ function snapshotInPage([props, scope]: [string[], number | null]): Snapshot {
 		}
 		return parts.join(">");
 	};
-	const read = (cs: CSSStyleDeclaration) => props.map((p) => cs.getPropertyValue(p)).join("\u0001");
+	const read = (cs: CSSStyleDeclaration) => props.map((p) => cs.getPropertyValue(p).replace(/\s+/g, " ")).join("\u0001");
+	if (control !== undefined) out["\u0000control"] = keyOf(all[control]!);
 	for (const el of [root, ...root.querySelectorAll("*")]) {
 		if (el === document.body && scope !== null) continue;
 		const k = keyOf(el);
@@ -94,7 +99,7 @@ async function settle(p: Page) {
 async function capture(p: Page, withStates: boolean): Promise<Record<string, Snapshot>> {
 	await settle(p);
 	const props = await p.evaluate(propsInPage);
-	const out: Record<string, Snapshot> = { rest: await p.evaluate(snapshotInPage, [props, null] as [string[], null]) };
+	const out: Record<string, Snapshot> = { rest: await p.evaluate(snapshotInPage, [props, null] as [string[], null]), props: Object.fromEntries(props.map((p, i) => [String(i), p])) };
 	if (!withStates) return out;
 	const cdp: CDPSession = await p.context().newCDPSession(p);
 	await cdp.send("DOM.enable");
@@ -124,14 +129,18 @@ async function capture(p: Page, withStates: boolean): Promise<Record<string, Sna
 			await force(c.i, self);
 			for (const a of c.up) await force(a, up);
 			await settle(p);
-			const read = await p.evaluate(snapshotInPage, [props, c.corner] as [string[], number]);
-			// The page's DOM is the same in both runs (only the stylesheet differs), so a control's index names it. Only
-			// what the state changed from rest is kept: it is what the state draws, and it keeps a run's files small.
+			const read = await p.evaluate(snapshotInPage, [props, c.corner, c.i] as [string[], number, number]);
+			// A control is named by its place in the page, as every element is. Only what the state changed from rest
+			// is kept: it is what the state draws, and it keeps a run's files small.
+			const name = read["\u0000control"]!;
+			delete read["\u0000control"];
 			for (const [k, v] of Object.entries(read)) {
-				const was = out.rest![k]?.split("\u0001");
+				// An element that came after the page was read at rest (the data still arriving) has nothing to compare.
+				if (out.rest![k] === undefined) continue;
+				const was = out.rest![k]!.split("\u0001");
 				const now = v.split("\u0001");
-				const moved = now.flatMap((x, i) => (was?.[i] === x ? [] : [`${i}=${x}`]));
-				if (moved.length) snap[`control ${c.i} ⟩ ${k}`] = moved.join("\u0001");
+				const moved = now.flatMap((x, i) => (was[i] === x ? [] : [`${i}=${x}`]));
+				if (moved.length) snap[`${name} ⟩ ${k}`] = moved.join("\u0001");
 			}
 			await force(c.i, []);
 			for (const a of c.up) await force(a, []);
@@ -139,7 +148,6 @@ async function capture(p: Page, withStates: boolean): Promise<Record<string, Sna
 		out[state] = snap;
 	}
 	await cdp.detach();
-	out.props = Object.fromEntries(props.map((p, i) => [String(i), p]));
 	return out;
 }
 
@@ -167,22 +175,47 @@ export async function guide(out: string, root = SELF_ROOT): Promise<string[]> {
 }
 
 export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
-	mkdirSync(out, { recursive: true });
+	mkdirSync(join(out, "dom"), { recursive: true });
 	const url = process.env.VISUAL_URL ?? "http://localhost:8787";
 	const token = process.env.VISUAL_TOKEN ?? "dev";
+	const domDir = process.env.VISUAL_DOM;
 	const css = await bundledCss(root);
-	const project = await projectRoute(url, token);
+	const project = domDir ? undefined : await projectRoute(url, token);
+	const names = domDir
+		? readdirSync(domDir).filter((f) => f.endsWith(".html")).map((f) => f.replace(/\.html$/, ""))
+		: Object.keys(project ? { ...ROUTES, project } : ROUTES).flatMap((n) => ["light", "dark"].flatMap((t) => ["desk", "phone"].map((s) => `${n}--${t}-${s}`)));
+	const hashes: Record<string, string> = project ? { ...ROUTES, project } : ROUTES;
 	const browser = await chromium.launch();
 	const written: string[] = [];
 	try {
-		for (const [name, hash] of Object.entries(project ? { ...ROUTES, project } : ROUTES))
-			for (const theme of ["light", "dark"])
-				for (const size of ["desk", "phone"] as const) {
-					const p = await openRoute(browser, { url, token, css, name, hash, theme, size, reducedMotion: "no-preference" });
-					save(out, `${name}--${theme}-${size}`, await capture(p, size === "desk"));
-					written.push(`${name}--${theme}-${size}`);
-					await p.close();
-				}
+		for (const key of names) {
+			const [, name, theme, size] = /^(.+)--(light|dark)-(desk|phone)$/.exec(key)! as unknown as [string, string, string, "desk" | "phone"];
+			// A live page keeps changing (a chat's rows, a machine's state): its DOM is read once, then each stylesheet is
+			// read against that still copy, its scripts gone.
+			let html: string;
+			if (domDir) html = readFileSync(join(domDir, `${key}.html`), "utf8");
+			else {
+				const live = await openRoute(browser, { url, token, css, name, hash: hashes[name]!, theme, size, reducedMotion: "no-preference" });
+				html = await live.evaluate(() => {
+					for (const el of document.querySelectorAll("script, link[rel='modulepreload']")) el.remove();
+					for (const el of document.querySelectorAll("link[rel='stylesheet']")) if (/\/app\/style/.test(el.getAttribute("href") ?? "")) el.setAttribute("data-visual-style", "");
+					return `<!doctype html>${document.documentElement.outerHTML}`;
+				});
+				await live.close();
+			}
+			writeFileSync(join(out, "dom", `${key}.html`), html);
+			const { width, height, touch } = (await import("./visual.ts")).SIZES[size];
+			const p = await browser.newPage({ viewport: { width, height: size === "desk" ? 800 : height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch, reducedMotion: "no-preference" });
+			await withLocalFonts(p);
+			const page = html.replace(/<link[^>]*data-visual-style[^>]*>/, () => `<style>${css}</style>`);
+			if (page === html) throw new Error(`${key}: no app stylesheet in the page to swap (its URL no longer matches?)`);
+			await p.route(`${url}/__visual-styles`, (r) => r.fulfill({ body: page, contentType: "text/html" }));
+			await p.goto(`${url}/__visual-styles`, { waitUntil: "load" });
+			await p.evaluate(() => document.fonts.ready);
+			save(out, key, await capture(p, size === "desk"));
+			written.push(key);
+			await p.close();
+		}
 	} finally {
 		await browser.close();
 	}
@@ -190,10 +223,11 @@ export async function routes(out: string, root = SELF_ROOT): Promise<string[]> {
 }
 
 /** What differs between two runs: by property, with how many elements and the first few, per page and state. */
-export function diff(a: string, b: string): { lines: string[]; count: number } {
+export function diff(a: string, b: string): { lines: string[]; count: number; dom: number } {
 	const names = [...new Set([...readdirSync(a), ...readdirSync(b)])].filter((n) => n.endsWith(".json.gz")).sort();
 	const lines: string[] = [];
 	let count = 0;
+	let dom = 0;
 	for (const name of names) {
 		let da: Record<string, Snapshot>;
 		let db: Record<string, Snapshot>;
@@ -205,8 +239,8 @@ export function diff(a: string, b: string): { lines: string[]; count: number } {
 			count++;
 			continue;
 		}
-		const props = Object.values(da.props ?? {});
-		const propsB = Object.values(db.props ?? {});
+		const props = Object.values(da.props ?? db.props ?? {});
+		const propsB = Object.values(db.props ?? da.props ?? {});
 		if (props.join() !== propsB.join()) throw new Error(`${name}: the two runs read different properties (another Chromium?)`);
 		for (const state of Object.keys(da).filter((s) => s !== "props")) {
 			const sa = da[state]!;
@@ -219,9 +253,10 @@ export function diff(a: string, b: string): { lines: string[]; count: number } {
 					sa[k] ??= "";
 					sb[k] ??= "";
 				}
+				// An element in one run only: the page's data moved (a chat row arrived), not the stylesheet. Said, not
+				// counted; its siblings after it are then compared by their new places.
 				if (sa[k] === undefined || sb[k] === undefined) {
-					const what = sa[k] === undefined ? "(new)" : "(gone)";
-					byProp.set(what, [...(byProp.get(what) ?? []), k]);
+					dom++;
 					continue;
 				}
 				// Rest holds every value in order; a state holds "i=value" pairs for what it changed.
@@ -239,7 +274,7 @@ export function diff(a: string, b: string): { lines: string[]; count: number } {
 			}
 		}
 	}
-	return { lines, count };
+	return { lines, count, dom };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -248,8 +283,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		const done = await (cmd === "guide" ? guide : routes)(resolve(args[0] ?? `/tmp/visual/styles-${cmd}`), args[1] ? resolve(args[1]) : SELF_ROOT);
 		console.log(`${done.length} pages read`);
 	} else if (cmd === "diff") {
-		const { lines, count } = diff(resolve(args[0]!), resolve(args[1]!));
+		const { lines, count, dom } = diff(resolve(args[0]!), resolve(args[1]!));
 		for (const l of lines) console.log(l);
+		if (dom) console.log(`${dom} elements are in one run only (the pages' data differs between the runs; not counted)`);
 		console.log(count ? `${count} computed values differ` : "no computed value differs");
 		process.exit(count ? 3 : 0);
 	} else {

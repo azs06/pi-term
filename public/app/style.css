@@ -8,7 +8,11 @@
  * still decides what it wins. A part is named for the areas it mostly holds; moving a rule between parts moves it in
  * the cascade, so check it with scripts/visual.ts and scripts/visual-routes.ts (docs/design-contributing.md).
  */
+@layer base, components;
 @import "./tokens.css";
+@import "./style/components/base.css";
+@import "./style/components/button.css";
+@import "./style/components/switch.css";
 @import "./style/01-base-files-projects.css";
 @import "./style/02-project-page-changes-transcript.css";
 @import "./style/03-chat-and-composer.css";

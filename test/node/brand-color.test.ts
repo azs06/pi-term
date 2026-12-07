@@ -27,7 +27,7 @@ it("keeps brand winning on reply links, approval links, and checked switches wit
 	expect(approvalLinkBlocks.at(-1)).toMatch(/\bcolor:\s*var\(--color-accent\)\s*;/);
 
 	// Checked switches map both track (primary) and knob (on-primary) to the accent.
-	const switchBlocks = [...css.matchAll(/^\.switch:checked\s*\{([^}]*)\}/gm)].map((m) => m[1] ?? "").join("\n");
+	const switchBlocks = [...css.matchAll(/^\s*\.switch:checked\s*\{([^}]*)\}/gm)].map((m) => m[1] ?? "").join("\n");
 	expect(switchBlocks).toMatch(/--color-primary:\s*var\(--color-accent-solid\)\s*;/);
 	expect(switchBlocks).toMatch(/--color-on-primary:\s*var\(--color-on-accent\)\s*;/);
 

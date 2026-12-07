@@ -325,37 +325,6 @@ a.side-row > * {
 	opacity: 0;
 	pointer-events: none;
 }
-/* A switch: a track that fills with the accent while on, its knob at the far end. */
-.switch {
-	appearance: none;
-	flex: none;
-	position: relative;
-	width: var(--size-44);
-	height: var(--size-26);
-	margin: 0;
-	border-radius: var(--radius-lg);
-	cursor: pointer;
-	transition: background var(--duration-base) var(--ease-standard);
-}
-.switch::before {
-	content: "";
-	position: absolute;
-	top: 3px;
-	left: 3px;
-	width: var(--size-20);
-	height: var(--size-20);
-	border-radius: 50%;
-	transition: transform var(--duration-base) var(--ease-standard);
-}
-.switch:checked::before {
-	transform: translateX(var(--size-18));
-}
-.switch:disabled {
-	cursor: not-allowed;
-}
-.switch:disabled[aria-busy="true"] {
-	cursor: progress;
-}
 label.setting {
 	cursor: pointer;
 }
@@ -1036,9 +1005,6 @@ a.integration-out:hover {
 	gap: var(--space-3);
 	margin-bottom: var(--space-4);
 }
-.file-read-bar > .file-note {
-	margin: 0;
-}
 .file-source {
 	margin: 0;
 	font: var(--type-code);
@@ -1064,35 +1030,12 @@ a.integration-out:hover {
 	border: 1px dashed var(--color-border-subtle);
 	border-radius: var(--radius-md);
 }
-.file-table {
-	min-height: 0;
-	overflow: auto;
-	overscroll-behavior: contain;
-}
 .files-body .file-table {
 	max-height: min(70vh, var(--size-720));
 }
 .file-table:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: var(--focus-ring-offset);
-}
-.file-table table {
-	border-collapse: separate;
-	border-spacing: 0;
-	min-width: 100%;
-	color: var(--color-text);
-}
-.file-table :is(th, td) {
-	text-align: left;
-	vertical-align: top;
-	border-bottom: 1px solid var(--color-border-subtle);
-}
-.file-table th {
-	position: sticky;
-	top: 0;
-	z-index: var(--z-raised);
-	font-weight: 600;
-	white-space: nowrap;
 }
 /* A short value stays on one line (a date, a name); a long one or one with line breaks wraps in a column of its own. */
 .file-table td {
@@ -1221,13 +1164,6 @@ a.integration-out:hover {
 .usage-day:hover .usage-bar {
 	fill: var(--color-text);
 }
-.usage-day.picked .usage-bar {
-	fill: var(--color-text);
-	stroke-width: 2px;
-	paint-order: stroke;
-	outline: var(--focus-ring-width) solid var(--color-text);
-	outline-offset: 1px;
-}
 .usage-day:focus-visible .usage-hit {
 	fill: none;
 	stroke: var(--color-focus);
@@ -1270,11 +1206,6 @@ a.integration-out:hover {
 	font: var(--type-code-sm);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
-}
-/* The tables (table.t): heads in the muted voice over a control's edge, figures right-aligned in the mono. */
-.usage-table {
-	overflow-x: auto;
-	overscroll-behavior-x: contain;
 }
 .usage-table:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
@@ -1723,17 +1654,6 @@ body[data-thread] .chat-status {
 	color: var(--color-text);
 	text-align: left;
 	font: inherit;
-}
-.agent-avatar {
-	flex: none;
-	display: grid;
-	place-items: center;
-	width: var(--size-34);
-	height: var(--size-34);
-	background: var(--color-text);
-	color: var(--color-bg);
-	font: var(--type-title-3);
-	line-height: 1;
 }
 .agent-text {
 	flex: 1;

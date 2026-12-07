@@ -305,16 +305,77 @@ export function merge(css: string): { css: string; moved: number; left: number }
 	return { css, moved, left };
 }
 
+/**
+ * Folds every definition of a selector into its last, in the same context, without asking what lies between: each
+ * earlier definition's live declarations (those no later one overrides) move, in order, to the top of the last, and
+ * its comments with them. Unlike merge(), this can change what wins: a declaration moved past a rule of the same
+ * specificity that sets the same property on the same element now beats it. So it is for a refactor checked by the
+ * computed styles of every page (scripts/visual-styles.ts): `skip` names the selectors (context ⟩ prelude) that check
+ * showed must stay where they are.
+ */
+export function foldIntoLast(css: string, skip: Set<string> = new Set()): { css: string; folded: string[] } {
+	const folded: string[] = [];
+	for (let guard = 0; guard < 2000; guard++) {
+		const rules = leafRules(css);
+		const byKey = new Map<string, Rule[]>();
+		for (const r of rules) {
+			const key = `${r.context} ⟩ ${r.prelude}`;
+			byKey.set(key, [...(byKey.get(key) ?? []), r]);
+		}
+		const hit = [...byKey].find(([k, list]) => list.length > 1 && !skip.has(k));
+		if (!hit) break;
+		const [key, list] = hit;
+		const last = list.at(-1)!;
+		const lastDecls = decls(css.slice(last.open + 1, last.close));
+		const earlier = list.slice(0, -1);
+		// Each earlier rule's declarations a later definition doesn't override, and its comments (inside and above).
+		const carried: string[] = [];
+		earlier.forEach((r, i) => {
+			const later = [...list.slice(i + 1, -1).flatMap((x) => decls(css.slice(x.open + 1, x.close))), ...lastDecls];
+			const above = css.slice(r.start, r.selStart).trim();
+			if (above.startsWith("/*")) carried.push(above);
+			for (const d of decls(css.slice(r.open + 1, r.close))) if (!d.prop || !later.some((e) => beats(e, d))) carried.push(ended(d));
+		});
+		const body = css.slice(last.open + 1, last.close);
+		const indent = /\n(\t+)\S/.exec(body)?.[1] ?? "\t";
+		const newLast = [...carried, ...lastDecls.map(ended)].map((t) => `\n${indent}${t.trim()}`).join("") + `\n${indent.slice(1)}`;
+		css = css.slice(0, last.open + 1) + newLast + css.slice(last.close);
+		// Then cut the earlier ones, last first, each with the comments above it (carried).
+		for (const r of [...earlier].reverse()) {
+			const above = css.slice(r.start, r.selStart);
+			css = cut(css, above.trim().startsWith("/*") ? r.start + (above.length - above.trimStart().length) : r.selStart, r.close);
+		}
+		folded.push(key);
+	}
+	return { css: dropEmptyBlocks(css), folded };
+}
+
 /** Files joined as one stylesheet, each after a marker comment (a comment above a rule is never cut), and split back. */
 const MARK = (i: number) => `/*css-merge:part ${i}*/\n`;
 export function mergeFiles(texts: string[]): { texts: string[]; moved: number; left: number } {
 	const { css, moved, left } = merge(texts.map((t, i) => MARK(i) + t).join(""));
+	return { texts: splitParts(css, texts.length), moved, left };
+}
+function splitParts(css: string, n: number): string[] {
 	const out = css.split(/\/\*css-merge:part \d+\*\/\n/).slice(1);
-	if (out.length !== texts.length) throw new Error("css-merge: a part's marker was lost");
-	return { texts: out, moved, left };
+	if (out.length !== n) throw new Error("css-merge: a part's marker was lost");
+	return out;
+}
+export function foldFiles(texts: string[], skip?: Set<string>): { texts: string[]; folded: string[] } {
+	const { css, folded } = foldIntoLast(texts.map((t, i) => MARK(i) + t).join(""), skip);
+	return { texts: splitParts(css, texts.length), folded };
 }
 
-if (process.argv[1]?.endsWith("css-merge.ts")) {
+if (process.argv[1]?.endsWith("css-merge.ts") && process.argv[2] === "--into-last") {
+	// node scripts/css-merge.ts --into-last [--skip <file of keys, one a line>] <file.css>...
+	const args = process.argv.slice(3);
+	const skipAt = args.indexOf("--skip");
+	const skip = new Set(skipAt >= 0 ? readFileSync(args.splice(skipAt, 2)[1]!, "utf8").split("\n").filter(Boolean) : []);
+	const { texts, folded } = foldFiles(args.map((f) => readFileSync(f, "utf8")), skip);
+	args.forEach((f, i) => writeFileSync(f, texts[i]!.replace(/^(\t*)\}(?=\S)/gm, "$1}\n")));
+	for (const k of folded) console.log(`folded into its last: ${k}`);
+	console.log(`${folded.length} selectors folded into their last definition; check them with scripts/visual-styles.ts`);
+} else if (process.argv[1]?.endsWith("css-merge.ts")) {
 	const files = process.argv.slice(2);
 	const { texts, moved, left } = mergeFiles(files.map((f) => readFileSync(f, "utf8")));
 	// A rule cut out takes the line break before the next one with it: put it back.

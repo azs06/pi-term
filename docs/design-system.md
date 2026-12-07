@@ -10,7 +10,8 @@ section headings at six different sizes.
 | [public/app/tokens.css](../public/app/tokens.css) | Generated from the script. `style.css` imports it first. |
 | [test/node/design-tokens.test.ts](../test/node/design-tokens.test.ts) | Fails CI if tokens.css is stale, any contrast check fails, the number of checks changes, or style.css bypasses the tokens. |
 | [scripts/design-audit.ts](../scripts/design-audit.ts) | Counts what the stylesheet uses; `--check` is the guard. |
-| [public/app/style.css](../public/app/style.css) | Imports tokens.css, then the app's rules in `style/*.css`, nine parts in cascade order. |
+| [public/app/style.css](../public/app/style.css) | Imports tokens.css, the components (`style/components/*.css`, in `@layer base, components`: each component's own look in one file, under every page rule), then the app's rules in `style/*.css`, nine parts in cascade order. |
+| [scripts/visual-styles.ts](../scripts/visual-styles.ts) | Every element's computed styles on the styleguide and the app's routes, at rest and with each control hovered, focused and pressed: the proof a refactor that moves rules changes nothing. Local. |
 | [scripts/visual.ts](../scripts/visual.ts), [scripts/visual-routes.ts](../scripts/visual-routes.ts) | The styleguide checked as it renders (contrast, targets, screenshots against the base; in CI), and the app's routes drawn with a checkout's stylesheet (local, against a running app). |
 | [docs/design-contributing.md](design-contributing.md) | How to add a colour, a size or a component, and what each check's message means. |
 | [docs/design-migration.md](design-migration.md) | How the app moved onto the system, and what each old token became. |
@@ -430,8 +431,10 @@ or without a leading digit, nested in a function, a `var()` fallback), and fails
 
 A colour's name counts everywhere except in a property whose value is a name, so `animation: pulse-red` and
 `grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. One debt the guard doesn't fail yet is
-counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so it can only fall: 76
-definitions of a selector after its first in the same context (116 at #335). `color-mix()` tints (102 at #335) and
+counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so it can only fall: 2
+definitions of a selector after its first in the same context (116 at #335, 76 at #339; #342 folded the rest, its
+computed styles unchanged). One is `.artifact-filter`'s sideways scroll, which must follow the segmented rows' rule
+that hides overflow. `color-mix()` tints (102 at #335) and
 opacities between 0 and 1 (34) were debts until #341, which made each a role and turned both into failures.
 
 It allows mask gradients, em and % sizes, unitless line heights, `linear` and `steps()`, named colours anywhere

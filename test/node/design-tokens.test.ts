@@ -54,7 +54,7 @@ it("style.css's known debts only fall", async () => {
 	// Each stylesheet on its own: an injected block lives in its own shadow root, so its selectors are its own.
 	const now = { repeatedSelectors: 0 };
 	for (const css of [(await import("../../scripts/css-guard.ts")).stylesheet().text, ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
-	const pins = { repeatedSelectors: 76 };
+	const pins = { repeatedSelectors: 2 };
 	const how = {
 		repeatedSelectors: "a selector defined again in the same context, add to its first rule instead",
 	};
@@ -131,15 +131,19 @@ it("the contributor page explains every message the guard prints", async () => {
 	expect(page).toContain("is defined nowhere");
 });
 
-// style.css is imports only: tokens.css, then its parts, each under 2,500 lines.
+// style.css is imports only: the layer order, tokens.css, the layered components, then its parts, each under 2,500 lines.
 it("style.css imports its parts, each a readable size", async () => {
 	const { readdirSync } = await import("node:fs");
 	const css = await readFile("public/app/style.css", "utf8");
 	const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").trim().split("\n").filter(Boolean);
-	expect(rules.every((l) => /^@import "\.\/(?:tokens\.css|style\/[\w-]+\.css)";$/.test(l)), rules.join("\n")).toBe(true);
+	expect(rules[0]).toBe("@layer base, components;");
+	expect(rules[1]).toBe('@import "./tokens.css";');
+	const components = readdirSync("public/app/style/components").filter((f) => f.endsWith(".css"));
 	const parts = readdirSync("public/app/style").filter((f) => f.endsWith(".css")).sort();
-	// tokens.css first, then every part once, in their numbered order: none left out, none twice.
-	expect(rules[0]).toBe('@import "./tokens.css";');
-	expect(rules.slice(1)).toEqual(parts.map((f) => `@import "./style/${f}";`));
+	// base.css first (the element resets), then each component, then every part once, in their numbered order.
+	const order = ["base.css", ...components.filter((f) => f !== "base.css").sort()];
+	expect(rules.slice(2)).toEqual([...order.map((f) => `@import "./style/components/${f}";`), ...parts.map((f) => `@import "./style/${f}";`)]);
+	// Each component file is one @layer block: what it holds loses to every page rule, whatever their weights.
+	for (const f of order) expect((await readFile(`public/app/style/components/${f}`, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").trim(), f).toMatch(/^@layer (?:base|components) \{[\s\S]*\}$/);
 	for (const f of parts) expect((await readFile(`public/app/style/${f}`, "utf8")).split("\n").length, f).toBeLessThan(2500);
 });

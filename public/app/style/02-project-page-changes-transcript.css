@@ -99,6 +99,10 @@
 	field-sizing: content;
 }
 .session-task {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-body);
+	color: var(--color-text);
 	box-sizing: border-box;
 	min-height: var(--size-40);
 	max-height: 40vh;
@@ -116,6 +120,15 @@
 /* The task's files: + before the task, as tall as Start, and over them both the tray (the composer's) on a line of its
    own, inside the field's round corners. */
 .session-new {
+	/* A new session's task: one rounded field with Start inside at its end (the chat composer's arrow), as ChatGPT's
+   prompt box; the field ringed while it has the focus. It grows with what is typed, Start staying at its foot. */
+	display: flex;
+	align-items: flex-end;
+	gap: var(--space-1-5);
+	padding: var(--space-1-5);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-full);
+	background: var(--color-tint-subtle);
 	flex-wrap: wrap;
 }
 .session-add.round {
@@ -255,9 +268,6 @@ textarea.project-notes-field {
 .project-fold-toggle[aria-expanded="true"] .icon {
 	transform: rotate(180deg);
 }
-.project-trash-row {
-	grid-column: 1 / -1;
-}
 /* Recently deleted: a modal (the whole screen on a phone, a dialog in the middle of a wide screen). */
 .project-trash-error {
 	display: block;
@@ -323,11 +333,6 @@ textarea.project-notes-field {
 	}
 	.project-page {
 		padding-top: var(--space-1);
-	}
-	.project-head {
-		flex-direction: column;
-		align-items: stretch;
-		gap: var(--space-3);
 	}
 	.project-icon,
 	.project-title h1,
@@ -427,12 +432,6 @@ textarea.project-notes-field {
 		min-height: var(--touch-target);
 		min-width: var(--touch-target);
 	}
-	/* A session's row on two lines, as a phone's lists have them: its title with the row's whole width (two lines of it
-	   at most), then a quiet line of what there is to say: its PR (number and state, a link out to GitHub of its own),
-	   what an open one waits on, and how long ago. An untitled session shows its branch for a title. */
-	.session-list {
-		display: block;
-	}
 	/* The second line's columns: the PR, what it waits on (which gives way first, cut short), the age (never cut), and
 	   what is left over. Its height is the PR link's tap height, so that link's box stays out of the title's line. */
 	.session-item {
@@ -440,12 +439,6 @@ textarea.project-notes-field {
 		grid-template-rows: auto minmax(var(--size-30), auto);
 		row-gap: 0;
 		padding-block: var(--space-2) var(--space-1);
-	}
-	.session-row {
-		grid-row: 1 / 3;
-		grid-template-rows: subgrid;
-		min-height: 0;
-		padding-block: 0;
 	}
 	.session-row > .session-text {
 		grid-column: 1 / -1;
@@ -1284,43 +1277,6 @@ textarea.project-notes-field {
 	margin: auto;
 }
 
-/* Notices */
-/* Outward actions waiting for the user's approval, above the composer. */
-.approvals {
-	gap: var(--space-2);
-	padding: var(--space-2) var(--gutter) var(--space-1);
-	/* Several cards, or a long one with the keyboard up, scroll here instead of covering the conversation. */
-	max-height: 50dvh;
-	overflow-y: auto;
-	max-width: calc(var(--size-760) + 2 * var(--gutter));
-	width: 100%;
-	margin: 0 auto;
-	box-sizing: border-box;
-}
-/*
- * A card is a decision the run is paused on, laid out as ChatGPT's and Claude's permission requests are: a quiet line
- * saying the run waits, the question as the card's title, what it acts on whole in a code box, then the two choices
- * with the primary last, at the card's foot. Calm: ink and the page's own surfaces, no alarm colour, nothing moving.
- */
-.approval {
-	/* A long unbroken word (a URL in a reason) wraps inside the card rather than widening the strip. */
-	min-width: 0;
-	border-radius: var(--radius-lg);
-	box-shadow: var(--shadow-2);
-	padding: var(--space-3) var(--space-4);
-	gap: var(--space-2);
-}
-/* Another card waiting while one is open (Approvals.tsx): one line, its question cut short and a chevron, at a row's
-   height; a tap opens it and folds the other. */
-.approval-folded {
-	display: flex;
-	align-items: center;
-	width: 100%;
-	min-height: var(--size-44);
-	color: var(--color-text);
-	text-align: left;
-	cursor: pointer;
-}
 .approval-folded > .icon {
 	color: var(--color-text-muted);
 }
@@ -1359,29 +1315,12 @@ textarea.project-notes-field {
 .approval-more[aria-expanded="true"] .icon {
 	transform: rotate(90deg);
 }
-/* The question is the card's title and wraps whole; a post's start follows it on up to three lines while folded. */
-.approval-what {
-	margin: 0;
-	flex: 1 1 12em;
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
 /* A card about a machine leads its question with the machine's icon (the sidebar's Devices have the same). */
 .approval-what-icon {
 	width: var(--icon-size-lg);
 	height: var(--icon-size-lg);
 	margin-right: var(--space-1-5);
 	vertical-align: -3px;
-}
-/* What Approve lets happen (a command, an email, a PR), whole in the code type on an inset fill, legible at the chat's
-   secondary size; a long one scrolls in its box (the strip itself is capped too). */
-.approval-command {
-	margin: 0;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	--box: light-dark(var(--color-fill), var(--color-bg));
 }
 .approval-toggle {
 	cursor: pointer;
@@ -1473,9 +1412,6 @@ textarea.project-notes-field {
 	max-height: 7.5em;
 	overflow-y: auto;
 }
-.approval-warn {
-	font: var(--type-small);
-}
 /* A card's folds (the exact request, the workflows, Main's brief) open as the chat's work lines do: muted words and a
    "›" that turns, never the browser's triangle. */
 :is(.approval-exact, .approval-ci details, .agent-proposal-brief) > summary {
@@ -1516,19 +1452,10 @@ textarea.project-notes-field {
 }
 /* A phone: full-width choices in one row at the foot, under the thumb, each a full touch target. */
 @media (max-width: 640px) {
-	/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
-	   still last. */
-	.approval-foot > .approval-actions button {
-		min-width: fit-content;
-		white-space: nowrap;
-	}
 	/* Shorter, so a long email's buttons stay in the strip's view (it scrolls in its box). */
 	.approval-command {
 		max-height: calc(5 * 1.55em + var(--size-20));
 	}
-}
-.approval-gone {
-	outline-offset: -1px;
 }
 .approval-gone .approval-what {
 	font: var(--type-body);
@@ -2065,10 +1992,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
-.item.user .body {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-}
 
 /* A message from another agent or Main (Main.dc.html, Phone.dc.html): who sent it, over a bordered bubble on the left. */
 .item.agent-message {
@@ -2081,12 +2004,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .item.agent-message .from-label {
 	font: var(--type-small);
 	color: var(--color-text-muted);
-}
-.item.agent-message .body {
-	max-width: min(100%, var(--size-520));
-	padding: var(--space-2) var(--space-3);
-	border-radius: var(--radius-lg);
-	overflow-wrap: anywhere;
 }
 /* On a phone it fills the column (Phone.dc.html). */
 @media (max-width: 640px) {

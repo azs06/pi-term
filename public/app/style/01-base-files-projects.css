@@ -51,21 +51,7 @@ file-tree-container {
 	color: var(--color-text);
 }
 
-* {
-	box-sizing: border-box;
-}
 
-/* Browsers round controls their own way (Safari's search field is a pill): every control takes the one corner. */
-input,
-select,
-textarea,
-button {
-	border-radius: var(--radius-md);
-}
-input[type="search"] {
-	-webkit-appearance: none;
-	appearance: none;
-}
 
 [hidden] {
 	display: none !important;
@@ -284,21 +270,6 @@ body[data-tab="agent-page"] .bar {
 	stroke: none;
 }
 
-.icon-button {
-	display: inline-grid;
-	place-items: center;
-	flex: none;
-	min-width: var(--size-40);
-	min-height: var(--size-40);
-	padding: 0;
-	border: 0;
-	border-radius: var(--radius-md);
-	color: var(--color-text-muted);
-}
-.icon-button:hover {
-	color: var(--color-text);
-	background: var(--color-tint-hover);
-}
 body > * {
 	flex: none;
 	min-width: 0;
@@ -438,12 +409,6 @@ body[data-tab="agent-page"] {
 	color: var(--color-text);
 }
 
-/* Files: unified split-pane workspace on desktop (tree rail + directory/file viewer); single-pane on phones. */
-.files-panel {
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
-}
 .files-machine-badge {
 	display: inline-flex;
 	align-items: center;
@@ -1519,12 +1484,6 @@ a.side-row.session-link[aria-current="page"] {
 	margin: 0;
 	padding: 0;
 }
-.project-file {
-	display: flex;
-	align-items: center;
-	gap: var(--space-1-5);
-	padding: var(--space-1) var(--space-1-5);
-}
 .project-file:hover {
 	background: var(--color-tint-hover);
 }
@@ -1569,6 +1528,10 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text);
 }
 .project-file {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: var(--space-1) var(--space-1-5);
 	min-height: var(--size-52);
 }
 .project-files > li + li {
@@ -2239,17 +2202,6 @@ a.side-row.session-link[aria-current="page"] {
 	min-height: 0;
 	padding: var(--space-0-5) var(--space-1-5);
 }
-/* A new session's task: one rounded field with Start inside at its end (the chat composer's arrow), as ChatGPT's
-   prompt box; the field ringed while it has the focus. It grows with what is typed, Start staying at its foot. */
-.session-new {
-	display: flex;
-	align-items: flex-end;
-	gap: var(--space-1-5);
-	padding: var(--space-1-5);
-	border: 1px solid var(--color-border-strong);
-	border-radius: var(--radius-full);
-	background: var(--color-tint-subtle);
-}
 /* Focused, the box takes the fields' one focus mark (its edge in --focus, two pixels); the text inside, none of its own. */
 .session-new:has(.session-task:focus-visible) {
 	outline: var(--focus-ring-width) solid var(--color-focus);
@@ -2258,12 +2210,6 @@ a.side-row.session-link[aria-current="page"] {
 }
 .project-page .session-new .session-task:focus-visible {
 	outline: none;
-}
-.session-task {
-	flex: 1;
-	min-width: 0;
-	font: var(--type-body);
-	color: var(--color-text);
 }
 .project-card-head {
 	display: flex;
