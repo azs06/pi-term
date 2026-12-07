@@ -269,5 +269,9 @@ describe("one Save for both tabs", () => {
 		expect(fieldHtml).toContain(`aria-labelledby="${labelId}"`);
 		expect(fieldHtml).toContain(`aria-describedby="${hintId} ${errorId}"`);
 		expect(fieldHtml).toContain('aria-invalid="true"');
+
+		const customLabelHtml = renderToStaticMarkup(createElement(Field, { label: "Model", children: createElement("input", { type: "text", "aria-label": "Custom model" }) }));
+		expect(customLabelHtml).toContain('aria-label="Custom model"');
+		expect(customLabelHtml).not.toContain("aria-labelledby");
 	});
 });

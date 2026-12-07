@@ -19,9 +19,10 @@ export function Field({ label, error, hint, after, className = "agent-field", ch
 	const kids = Children.map(children, (child) => {
 		if (told || !isValidElement(child)) return child;
 		told = true;
-		const el = child as ReactElement<{ "aria-describedby"?: string; "aria-invalid"?: boolean; "aria-labelledby"?: string }>;
+		const el = child as ReactElement<{ "aria-describedby"?: string; "aria-invalid"?: boolean; "aria-label"?: string; "aria-labelledby"?: string }>;
 		const described = [el.props["aria-describedby"], ids].filter(Boolean).join(" ") || undefined;
-		return cloneElement(el, { "aria-labelledby": el.props["aria-labelledby"] ?? labelId, "aria-describedby": described, "aria-invalid": error ? true : el.props["aria-invalid"] });
+		const labelledBy = el.props["aria-labelledby"] ?? (el.props["aria-label"] ? undefined : labelId);
+		return cloneElement(el, { "aria-labelledby": labelledBy, "aria-describedby": described, "aria-invalid": error ? true : el.props["aria-invalid"] });
 	});
 	return (
 		<label className={className}>

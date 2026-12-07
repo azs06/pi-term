@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { family, foldFiles, foldIntoLast, important, merge, mergeFiles, orphans, specificity } from "../../scripts/css-merge.ts";
 import { classMeets, mayMeet, subject } from "../../scripts/css-classes.ts";
@@ -94,13 +97,85 @@ it("reads which classes meet on one element from the markup", () => {
 	expect(meets.tags.get("approval-file-pill")?.has("span")).toBe(true);
 	expect(mayMeet(meets, ".approval-file-pill", "button.ghost"), "only ever on a span").toBe(false);
 	expect(mayMeet(meets, "h1", "button")).toBe(false);
-	// When the subject has no class, the parent compounds must meet too: `>` parents are one element, a known
-	// container's direct children only carry its markup's classes, and a descendant ancestor must exist in markup.
+	// When the subject has no class, `>` parents must meet and a statically-scanned container's direct children only
+	// carry its markup's classes; unknown/library ancestor classes (e.g. .hljs) are never rejected.
 	expect(mayMeet(meets, ".segmented > button", ".save-pill > button")).toBe(false);
 	expect(mayMeet(meets, ".segmented > button", ".agent-form > nav.segmented.agent-tabs > button")).toBe(true);
 	expect(mayMeet(meets, ".segmented > button", ".files-node-btn")).toBe(false);
 	expect(mayMeet(meets, ".segmented > button", "button:disabled")).toBe(true);
-	expect(mayMeet(meets, ".segmented > button", ".no-such-ancestor button")).toBe(false);
+	// Soundness regressions on real markup: comments inside tags/JSX, library ancestors, :is() with types, innerHTML, prefixes.
+	expect(mayMeet(meets, ".md-editor > div", ".md-editor-bar")).toBe(true);
+	expect(mayMeet(meets, ".session-row > span", ".session-text")).toBe(true);
+	expect(mayMeet(meets, ".hljs button", "button.ghost")).toBe(true);
+	expect(mayMeet(meets, ".foo:is(button, a)", "button.foo")).toBe(true);
+	expect(mayMeet(meets, ".md-editor-preview > :first-child", ".tag")).toBe(true);
+	expect(mayMeet(meets, ".device-abc button", "button")).toBe(true);
+});
+
+it("stays sound on comments, dynamic classNames, mixed child expressions, dangerouslySetInnerHTML, refs, prefixes, and :is()", () => {
+	const dir = mkdtempSync(join(tmpdir(), "css-classes-"));
+	try {
+		writeFileSync(
+			join(dir, "Sample.tsx"),
+			`export function Sample({ cond, icon, cls, extra, html, boxRef, id }: any) {
+				const pref = "device-" + id;
+				return (
+					<div>
+						<div
+							className="md-editor"
+							// line comment inside opening tag
+							/* block comment inside opening tag */
+							data-ok="1"
+						>
+							<div className="md-editor-bar" />
+						</div>
+						<a className="session-row">
+							{/* apostrophe doesn't break balanced() */}
+							<span className="session-text">hi</span>
+						</a>
+						<div className="rich" dangerouslySetInnerHTML={{ __html: html }} />
+						<div className="ref-box" ref={boxRef} />
+						<div className="mixed">{cond ? <b className="bold" /> : icon}</div>
+						<div className="plain"><span className="leaf" /></div>
+						<div className="other-box"><span className="other-leaf" /></div>
+						<button className={\`tpl-btn \${extra}\`} />
+						<button className={cx("helper-btn", extra)} />
+						<button className={cls} />
+						<button className="ghost" />
+						<button className="foo" />
+					</div>
+				);
+			}`,
+		);
+		writeFileSync(join(dir, "dom.ts"), `export function init(el: HTMLElement) { el.className = "js-parent"; }\n`);
+		const meets = classMeets(dir);
+		// Comments in opening tags and JSX comments with apostrophes still scan children.
+		expect(mayMeet(meets, ".md-editor > div", ".md-editor-bar")).toBe(true);
+		expect(mayMeet(meets, ".session-row > span", ".session-text")).toBe(true);
+		// Unknown/library ancestor classes and prefix-built classes are never rejected.
+		expect(mayMeet(meets, ".hljs button", "button.ghost")).toBe(true);
+		expect(mayMeet(meets, ".device-abc button", "button")).toBe(true);
+		expect(meets.named("device-abc")).toBe(true);
+		// :is() does not merge a type onto a preceding compound or rewrite combinators after >, +, ~.
+		expect(mayMeet(meets, ".foo:is(button, a)", "button.foo")).toBe(true);
+		expect(mayMeet(meets, "div > :is(.plain .leaf)", ".leaf")).toBe(true);
+		expect(mayMeet(meets, ".plain > :is(.other-box .leaf)", ".leaf")).toBe(true);
+		// dangerouslySetInnerHTML, ref, mixed JSX/non-JSX children, and JS-only parents are wildChildren.
+		expect(mayMeet(meets, ".rich > :first-child", ".other-leaf")).toBe(true);
+		expect(mayMeet(meets, ".ref-box > :first-child", ".other-leaf")).toBe(true);
+		expect(mayMeet(meets, ".mixed > span", ".other-leaf")).toBe(true);
+		expect(mayMeet(meets, ".js-parent > span", ".other-leaf")).toBe(true);
+		// Dynamic classNames (template with ${...}, helper cx(...)) are wild and meet any class.
+		expect(meets.wild.has("tpl-btn")).toBe(true);
+		expect(meets.wild.has("helper-btn")).toBe(true);
+		expect(mayMeet(meets, ".plain > button", ".tpl-btn")).toBe(true);
+		expect(mayMeet(meets, ".plain > button", ".helper-btn")).toBe(true);
+		expect(mayMeet(meets, ".plain > span", ".unknown-lib-class")).toBe(true);
+		// Plain static container still rejects an unrelated statically-placed sibling class.
+		expect(mayMeet(meets, ".plain > span", ".other-leaf")).toBe(false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 it("lists the page rules that newly override a layered component rule, and only those", async () => {

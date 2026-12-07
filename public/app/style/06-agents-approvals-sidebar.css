@@ -540,6 +540,10 @@ body:not([data-tab="agent"]) .agent-next {
 	color: var(--color-on-primary);
 	border: 1px solid var(--color-primary);
 }
+/* .save-pill > button already spaces its flex items with gap (--space-1-5), so the busy ring needs no extra margin. */
+.save-pill > .save-pill-save[aria-busy="true"]::after {
+	margin-left: 0;
+}
 .save-pill-kbd {
 	font: var(--type-code-sm);
 	line-height: 1;

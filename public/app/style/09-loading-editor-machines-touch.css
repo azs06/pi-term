@@ -643,9 +643,11 @@ button:is(.primary, .danger):not(.menu-row):is(:disabled, [aria-disabled="true"]
 	background: var(--color-disabled-border);
 }
 /* Busy: working on it, which disabled alone doesn't say (the ring after its words is the button's, components).
-   Here after the pages so a page's button cursor (like .save-pill > button) doesn't turn it back to pointer. */
+   Here after the pages and !important (like the invalid block below) so heavier page disabled rules
+   (.text-button:disabled, .action-pill:disabled, .agent-ask-toggle:disabled, .link-button:disabled) or a page's
+   button cursor (.save-pill > button) can't override it. */
 button[aria-busy="true"] {
-	cursor: progress;
+	cursor: progress !important;
 }
 
 /*

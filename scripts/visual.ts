@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
-import { ancestorIds, EXCEPTIONS, judge, pixelsDiffer, shotChanged, STATE_JITTER_PX, TOLERANCE, type Finding } from "./visual-rules.ts";
+import { ancestorIds, EXCEPTIONS, formatDiffSummary, judge, pixelsDiffer, shotChanged, TOLERANCE, type Finding } from "./visual-rules.ts";
 
 export { EXCEPTIONS, judge, pixelsDiffer, TOLERANCE };
 
@@ -283,8 +283,8 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 	const browser = await chromium.launch();
 	const changed: string[] = [];
 	const lines: string[] = [];
+	const allowedFocus: { name: string; n: number }[] = [];
 	let jitter = 0;
-	let stateJitter = 0;
 	try {
 		const p = await browser.newPage();
 		await p.addInitScript(`globalThis.pixelsDiffer = ${pixelsDiffer.toString()};`);
@@ -337,7 +337,7 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 			);
 			jitter += res.within;
 			if (!shotChanged(name, res.n, res.sized)) {
-				stateJitter += res.n;
+				if (res.n > 0) allowedFocus.push({ name, n: res.n });
 				continue;
 			}
 			changed.push(name);
@@ -347,12 +347,7 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 	} finally {
 		await browser.close();
 	}
-	const stateNote = stateJitter ? `, plus ${stateJitter} px in state shots within the ${STATE_JITTER_PX} px flake allowance` : "";
-	const note = `${jitter} px differed by ${TOLERANCE} levels or less (edge anti-aliasing)${stateNote} and were not counted.`;
-	writeFileSync(
-		join(out, "summary.md"),
-		changed.length ? `${changed.length} of ${names.length} shots differ (each file: before, after, the difference in red). ${note}\n\n${lines.join("\n")}\n` : `All ${names.length} shots are the same. ${note}\n`,
-	);
+	writeFileSync(join(out, "summary.md"), formatDiffSummary(names.length, lines, jitter, allowedFocus));
 	return changed;
 }
 

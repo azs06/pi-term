@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { expect, it } from "vitest";
-import { ancestorIds, EXCEPTIONS, judge, pixelsDiffer, shotChanged, STATE_JITTER_PX, TOLERANCE } from "../../scripts/visual-rules.ts";
+import { ancestorIds, EXCEPTIONS, FOCUS_JITTER_PX, formatDiffSummary, judge, pixelsDiffer, shotChanged, TOLERANCE } from "../../scripts/visual-rules.ts";
 
 // The rendered checks' own logic (scripts/visual-rules.ts, used by scripts/visual.ts), without a browser: what the diff counts as a change, and how a
 // finding meets its exception. The checks themselves run in .github/workflows/visual.yml.
@@ -16,12 +16,22 @@ it("counts a change of 3 levels and up, and not the anti-aliasing under it", () 
 	expect(pixelsDiffer(flat(100), flat(100), TOLERANCE)).toMatchObject({ n: 0, within: 0 });
 });
 
-it("allows small pixel-count jitter on state shots only, and never hides a size change or a rest-shot diff", () => {
+it("allows focus-ring jitter on --focus-- shots only, keeps hover/active/rest strict, and lists allowed shots in summary.md", () => {
 	expect(shotChanged("components-buttons--light-desk.png", 0, false)).toBe(false);
 	expect(shotChanged("components-buttons--light-desk.png", 1, false), "rest shot: 1 px is a change").toBe(true);
-	expect(shotChanged("components-checks-and-switches--focus--dark-desk.png", STATE_JITTER_PX, false), "state shot at threshold").toBe(false);
-	expect(shotChanged("components-checks-and-switches--focus--dark-desk.png", STATE_JITTER_PX + 1, false), "state shot over threshold").toBe(true);
-	expect(shotChanged("components-buttons--hover--light-desk.png", 0, true), "size change always counts").toBe(true);
+	expect(shotChanged("components-buttons--hover--light-desk.png", 1, false), "hover shot: 1 px is a change").toBe(true);
+	expect(shotChanged("components-buttons--active--light-desk.png", 1, false), "active shot: 1 px is a change").toBe(true);
+	expect(shotChanged("components-checks-and-switches--focus--dark-desk.png", FOCUS_JITTER_PX, false), "focus shot at threshold").toBe(false);
+	expect(shotChanged("components-checks-and-switches--focus--dark-desk.png", FOCUS_JITTER_PX + 1, false), "focus shot over threshold").toBe(true);
+	expect(shotChanged("components-checks-and-switches--focus--dark-desk.png", 0, true), "size change always counts").toBe(true);
+	const summary = formatDiffSummary(208, [], 12, [
+		{ name: "components-checks-and-switches--focus--dark-desk.png", n: 48 },
+		{ name: "components-segmented--focus--light-desk.png", n: 6 },
+	]);
+	expect(summary).toContain("All 208 shots are the same.");
+	expect(summary).toContain("54 px across 2 focus shots");
+	expect(summary).toContain("- components-checks-and-switches--focus--dark-desk.png: 48 px");
+	expect(summary).toContain("- components-segmented--focus--light-desk.png: 6 px");
 });
 
 it("walks a DOM tree's children map to collect a control's ancestors (such as its wrapping label) up to scope", () => {

@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 export type Meets = {
 	meet: (a: string, b: string) => boolean;
+	named: (c: string) => boolean;
 	wild: Set<string>;
 	known: Set<string>;
 	mentioned: Set<string>;
@@ -45,13 +46,91 @@ function skipString(src: string, i: number): number {
 	return src.length;
 }
 
+/** Whether a className expression only evaluates to static string literals (or empty/falsy): templates with `${`, helpers, and variables are dynamic. */
+function isStaticClassExpr(expr: string): boolean {
+	let s = expr.trim();
+	if (s.startsWith("{") && balanced(s, 0) === s) s = s.slice(1, -1).trim();
+	while (s.startsWith("(") && balanced(s, 0) === s) s = s.slice(1, -1).trim();
+	if (!s || s === "undefined" || s === "null" || s === "false") return true;
+	if ((s[0] === '"' || s[0] === "'" || s[0] === "`") && skipString(s, 0) === s.length) {
+		return s[0] !== "`" || !s.includes("${");
+	}
+	let depth = 0;
+	let qAt = -1;
+	let qDepth = 0;
+	let lastOr = -1;
+	let lastAnd = -1;
+	for (let i = 0; i < s.length; i++) {
+		const c = s[i]!;
+		if (c === "/" && s[i + 1] === "/") {
+			const nl = s.indexOf("\n", i + 2);
+			if (nl === -1) break;
+			i = nl;
+			continue;
+		}
+		if (c === "/" && s[i + 1] === "*") {
+			const cl = s.indexOf("*/", i + 2);
+			if (cl === -1) break;
+			i = cl + 1;
+			continue;
+		}
+		if (c === '"' || c === "'" || c === "`") {
+			i = skipString(s, i) - 1;
+			continue;
+		}
+		if (c === "(" || c === "[" || c === "{") depth++;
+		else if (c === ")" || c === "]" || c === "}") depth--;
+		else if (depth === 0) {
+			if ((c === "|" && s[i + 1] === "|") || (c === "?" && s[i + 1] === "?")) {
+				if (qAt === -1) lastOr = i;
+				i++;
+			} else if (c === "&" && s[i + 1] === "&") {
+				if (qAt === -1) lastAnd = i;
+				i++;
+			} else if (c === "?" && s[i + 1] !== ".") {
+				if (qAt === -1) qAt = i;
+				else qDepth++;
+			} else if (c === ":" && qAt !== -1) {
+				if (qDepth === 0) {
+					return isStaticClassExpr(s.slice(qAt + 1, i)) && isStaticClassExpr(s.slice(i + 1));
+				}
+				qDepth--;
+			}
+		}
+	}
+	if (lastOr !== -1) return isStaticClassExpr(s.slice(0, lastOr)) && isStaticClassExpr(s.slice(lastOr + 2));
+	if (lastAnd !== -1) return isStaticClassExpr(s.slice(lastAnd + 2));
+	return false;
+}
+
 /**
  * Scans JSX (.tsx) or HTML (.html) element nesting to record which classes sit on direct children of each parent
- * class. Any parent that directly contains an uppercase component, a JSX-free `{expr}` (which could render children),
- * a child with a dynamic/spread className, or any malformed nesting goes into `wildChildren` so the check stays sound.
+ * class. Any parent that directly contains an uppercase component, a non-JSX child `{expr}`, `dangerouslySetInnerHTML`,
+ * a `ref`, a child with a dynamic/spread className, or any malformed tag/nesting goes into `wildChildren` so the check stays sound.
  */
 function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<string>>, wildChildren: Set<string>): void {
 	type Frame = { tag: string; classes: string[] };
+	const skipGap = (at: number, limit: number): number => {
+		let i = at;
+		while (i < limit) {
+			if (/\s/.test(src[i]!)) {
+				i++;
+				continue;
+			}
+			if (!isHtml && src[i] === "/" && src[i + 1] === "/") {
+				const nl = src.indexOf("\n", i + 2);
+				i = nl === -1 ? limit : Math.min(nl + 1, limit);
+				continue;
+			}
+			if (!isHtml && src[i] === "/" && src[i + 1] === "*") {
+				const cl = src.indexOf("*/", i + 2);
+				i = cl === -1 ? limit : Math.min(cl + 2, limit);
+				continue;
+			}
+			break;
+		}
+		return i;
+	};
 	const markParentWild = (stack: Frame[]) => {
 		for (let k = stack.length - 1; k >= 0; k--) {
 			if (!stack[k]!.tag) continue;
@@ -73,33 +152,41 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 			return;
 		}
 	};
-	const parseOpenTag = (at: number): { end: number; tag: string; selfClose: boolean; classes: string[]; dynamic: boolean } | undefined => {
-		if (src[at + 1] === ">") return { end: at + 2, tag: "", selfClose: false, classes: [], dynamic: false };
+	const parseOpenTag = (at: number, recordFail = true): { end: number; tag: string; selfClose: boolean; classes: string[]; dynamic: boolean; wildOwn: boolean } | undefined => {
+		if (src[at + 1] === ">") return { end: at + 2, tag: "", selfClose: false, classes: [], dynamic: false, wildOwn: false };
 		const m = /^<([A-Za-z][\w.-]*)(?=[\s/>])/.exec(src.slice(at, at + 80));
 		if (!m) return undefined;
 		const tag = m[1]!;
 		let i = at + 1 + tag.length;
 		const classes: string[] = [];
 		let dynamic = false;
+		let wildOwn = false;
+		const fail = () => {
+			if (recordFail) for (const c of classes) wildChildren.add(c);
+			return undefined;
+		};
 		while (i < src.length) {
-			while (i < src.length && /\s/.test(src[i]!)) i++;
-			if (i >= src.length) return undefined;
-			if (src[i] === "/" && src[i + 1] === ">") return { end: i + 2, tag, selfClose: true, classes, dynamic };
-			if (src[i] === ">") return { end: i + 1, tag, selfClose: isHtml && HTML_VOID.has(tag.toLowerCase()), classes, dynamic };
+			i = skipGap(i, src.length);
+			if (i >= src.length) return fail();
+			if (src[i] === "/" && src[i + 1] === ">") return { end: i + 2, tag, selfClose: true, classes, dynamic, wildOwn };
+			if (src[i] === ">") return { end: i + 1, tag, selfClose: isHtml && HTML_VOID.has(tag.toLowerCase()), classes, dynamic, wildOwn };
 			if (!isHtml && src[i] === "{") {
 				const expr = balanced(src, i);
-				if (/^\{\s*\.\.\./.test(expr)) dynamic = true;
+				if (/^\{\s*\.\.\./.test(expr)) {
+					dynamic = true;
+					wildOwn = true;
+				}
 				i += expr.length;
 				continue;
 			}
 			const am = /^([A-Za-z_:][\w:.-]*)/.exec(src.slice(i, i + 64));
-			if (!am) return undefined;
+			if (!am) return fail();
 			const attr = am[1]!;
 			i += attr.length;
-			while (i < src.length && /\s/.test(src[i]!)) i++;
+			i = skipGap(i, src.length);
 			if (src[i] !== "=") continue;
 			i++;
-			while (i < src.length && /\s/.test(src[i]!)) i++;
+			i = skipGap(i, src.length);
 			const c = src[i];
 			let val = "";
 			if (c === '"' || c === "'") {
@@ -113,14 +200,492 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 				const start = i;
 				while (i < src.length && !/[\s>]/.test(src[i]!)) i++;
 				val = `"${src.slice(start, i)}"`;
-			} else return undefined;
+			} else return fail();
+			if (!isHtml && (attr === "dangerouslySetInnerHTML" || attr === "ref")) wildOwn = true;
 			if ((isHtml && attr === "class") || (!isHtml && attr === "className")) {
 				const ws = words(val);
 				classes.push(...ws);
-				if (val.startsWith("{") && (!ws.length || /\bclassName\b|props\.|\.\.\./.test(val.slice(1, -1).replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, "")))) dynamic = true;
+				if (!isHtml && !isStaticClassExpr(val)) dynamic = true;
 			}
 		}
+		return fail();
+	};
+	/** Purely skips a JSX element from `<` to past its closing tag, without recording children. */
+	const skipJsx = (at: number, limit: number): number | undefined => {
+		const open = parseOpenTag(at, false);
+		if (!open || open.end > limit) return undefined;
+		if (open.selfClose || (!isHtml && HTML_VOID.has(open.tag.toLowerCase()))) return open.end;
+		let i = open.end;
+		while (i < limit) {
+			const c = src[i]!;
+			if (!isHtml && c === "{") {
+				i += balanced(src, i).length;
+				continue;
+			}
+			if (c === "<") {
+				const cm = /^<\/([A-Za-z][\w.-]*)?\s*>/.exec(src.slice(i, Math.min(limit, i + 80)));
+				if (cm) return (cm[1] ?? "") === open.tag ? i + cm[0].length : undefined;
+				const nested = skipJsx(i, limit);
+				if (nested !== undefined) {
+					i = nested;
+					continue;
+				}
+			}
+			i++;
+		}
 		return undefined;
+	};
+	const handleElement = (open: NonNullable<ReturnType<typeof parseOpenTag>>, end: number, stack: Frame[]): number => {
+		if (/^[A-Z]/.test(open.tag)) {
+			markParentWild(stack);
+			for (const c of open.classes) wildChildren.add(c);
+		} else if (open.tag) {
+			recordChild(stack, open.classes, open.dynamic);
+			if (open.wildOwn) for (const c of open.classes) wildChildren.add(c);
+			else for (const c of open.classes) if (!children.has(c)) children.set(c, new Set());
+		}
+		if (open.selfClose || (!isHtml && HTML_VOID.has(open.tag.toLowerCase()))) return open.end;
+		return scanChildrenMode(open.end, end, { tag: open.tag, classes: open.classes }, stack);
+	};
+	/** Scans all non-nested `return` statements in a `.map` callback block; returns true only if every return yields pure JSX/inert values. */
+	const scanBlockReturns = (start: number, end: number, stack: Frame[]): boolean => {
+		let sawReturn = false;
+		let allOk = true;
+		let i = start;
+		let prev = "";
+		let prevWord = "";
+		while (i < end) {
+			const next = skipGap(i, end);
+			if (next !== i) {
+				i = next;
+				continue;
+			}
+			const c = src[i]!;
+			if (c === '"' || c === "'" || c === "`") {
+				i = skipString(src, i);
+				prev = '"';
+				prevWord = "";
+				continue;
+			}
+			// Skip nested arrow/function bodies so their returns don't count as the .map callback's returns.
+			if (c === "=" && src[i + 1] === ">") {
+				i = skipGap(i + 2, end);
+				if (i < end && src[i] === "{") {
+					const body = balanced(src, i);
+					scanCode(i + 1, Math.min(end, i + body.length - 1), []);
+					i += body.length;
+				}
+				prev = ">";
+				prevWord = "";
+				continue;
+			}
+			if (c === "(" || c === "[") {
+				const grp = balanced(src, i);
+				scanCode(i + 1, Math.min(end, i + grp.length - 1), []);
+				i += grp.length;
+				prev = c === "(" ? ")" : "]";
+				prevWord = "";
+				continue;
+			}
+			if (c === "<" && (!prev || /[^a-zA-Z0-9_$)\]]/.test(prev) || JSX_PREV_KW.has(prevWord))) {
+				const open = parseOpenTag(i);
+				if (open) {
+					i = handleElement(open, end, []);
+					prev = ">";
+					prevWord = "";
+					continue;
+				}
+			}
+			if (/[A-Za-z_$]/.test(c)) {
+				let j = i + 1;
+				while (j < end && /[\w$]/.test(src[j]!)) j++;
+				const word = src.slice(i, j);
+				if (word === "function" && prev !== ".") {
+					let k = skipGap(j, end);
+					if (k < end && /[A-Za-z_$]/.test(src[k]!)) {
+						while (k < end && /[\w$]/.test(src[k]!)) k++;
+						k = skipGap(k, end);
+					}
+					if (k < end && src[k] === "(") k = skipGap(k + balanced(src, k).length, end);
+					if (k < end && src[k] === "{") {
+						const body = balanced(src, k);
+						scanCode(k + 1, Math.min(end, k + body.length - 1), []);
+						i = k + body.length;
+						prev = "}";
+						prevWord = "";
+						continue;
+					}
+				}
+				if (word === "return" && prev !== ".") {
+					sawReturn = true;
+					const exprStart = skipGap(j, end);
+					if (exprStart >= end || src[exprStart] === ";" || src[exprStart] === "}") {
+						i = exprStart + (src[exprStart] === ";" ? 1 : 0);
+						prev = ";";
+						prevWord = "";
+						continue;
+					}
+					// Find the end of the returned expression at depth 0.
+					let k = exprStart;
+					let kPrev = "";
+					let kWord = "";
+					while (k < end) {
+						const nk = skipGap(k, end);
+						if (nk !== k) {
+							k = nk;
+							continue;
+						}
+						const ch = src[k]!;
+						if (ch === ";" || ch === "}") break;
+						if (ch === '"' || ch === "'" || ch === "`") {
+							k = skipString(src, k);
+							kPrev = '"';
+							kWord = "";
+							continue;
+						}
+						if (ch === "(" || ch === "[" || ch === "{") {
+							k += balanced(src, k).length;
+							kPrev = ")";
+							kWord = "";
+							continue;
+						}
+						if (ch === "<" && (!kPrev || /[^a-zA-Z0-9_$)\]]/.test(kPrev) || JSX_PREV_KW.has(kWord))) {
+							const jsxEnd = skipJsx(k, end);
+							if (jsxEnd !== undefined) {
+								k = jsxEnd;
+								kPrev = ">";
+								kWord = "";
+								continue;
+							}
+						}
+						if (/[A-Za-z_$]/.test(ch)) {
+							let m = k + 1;
+							while (m < end && /[\w$]/.test(src[m]!)) m++;
+							kWord = src.slice(k, m);
+							kPrev = src[m - 1]!;
+							k = m;
+							continue;
+						}
+						kPrev = ch;
+						kWord = "";
+						k++;
+					}
+					const ok = scanChildExpr(exprStart, k, stack);
+					allOk = allOk && ok;
+					i = k < end && src[k] === ";" ? k + 1 : k;
+					prev = ";";
+					prevWord = "";
+					continue;
+				}
+				prevWord = word;
+				prev = src[j - 1]!;
+				i = j;
+				continue;
+			}
+			prev = c;
+			prevWord = "";
+			i++;
+		}
+		return sawReturn && allOk;
+	};
+	/**
+	 * Scans a JSX child expression `{expr}` and returns true only when every value it can render is static JSX,
+	 * fragments, or inert primitives (`null`, `undefined`, booleans, strings, numbers). Anything else (e.g. `{cond ? <b/> : icon}`,
+	 * `{children}`, `{fn()}`) returns false so the enclosing parent goes into `wildChildren`.
+	 */
+	const scanChildExpr = (start: number, end: number, stack: Frame[]): boolean => {
+		let a = skipGap(start, end);
+		let b = end;
+		while (b > a && /\s/.test(src[b - 1]!)) b--;
+		while (a < b && src[a] === "(") {
+			const grp = balanced(src, a);
+			if (a + grp.length <= b && skipGap(a + grp.length, b) === b) {
+				b = a + grp.length - 1;
+				a = skipGap(a + 1, b);
+				while (b > a && /\s/.test(src[b - 1]!)) b--;
+				continue;
+			}
+			break;
+		}
+		if (a >= b) return true;
+		// String/template literal (always renders text, never an element).
+		if (src[a] === '"' || src[a] === "'" || src[a] === "`") {
+			const next = skipString(src, a);
+			if (next <= b && skipGap(next, b) === b) return true;
+		}
+		// Null, undefined, boolean, or number literal (renders nothing or text).
+		const prim = /^(?:null|undefined|false|true|\d+(?:\.\d+)?|\.\d+)\b/.exec(src.slice(a, Math.min(b, a + 32)));
+		if (prim && skipGap(a + prim[0].length, b) === b) return true;
+		// Single JSX element or fragment spanning the entire expression.
+		if (src[a] === "<") {
+			const open = parseOpenTag(a);
+			if (open) {
+				const after = handleElement(open, b, stack);
+				if (skipGap(after, b) === b) return true;
+				scanCode(after, b, []);
+				return false;
+			}
+		}
+		// Array literal of child expressions.
+		if (src[a] === "[") {
+			const grp = balanced(src, a);
+			if (a + grp.length <= b && skipGap(a + grp.length, b) === b) {
+				const items: [number, number][] = [];
+				let itemStart = a + 1;
+				const innerEnd = a + grp.length - 1;
+				let i = itemStart;
+				let prev = "";
+				let prevWord = "";
+				while (i < innerEnd) {
+					const ni = skipGap(i, innerEnd);
+					if (ni !== i) {
+						i = ni;
+						continue;
+					}
+					const c = src[i]!;
+					if (c === '"' || c === "'" || c === "`") {
+						i = skipString(src, i);
+						prev = '"';
+						prevWord = "";
+					} else if (c === "(" || c === "[" || c === "{") {
+						i += balanced(src, i).length;
+						prev = ")";
+						prevWord = "";
+					} else if (c === "<" && (!prev || /[^a-zA-Z0-9_$)\]]/.test(prev) || JSX_PREV_KW.has(prevWord))) {
+						const jsxEnd = skipJsx(i, innerEnd);
+						if (jsxEnd !== undefined) {
+							i = jsxEnd;
+							prev = ">";
+							prevWord = "";
+						} else {
+							prev = c;
+							prevWord = "";
+							i++;
+						}
+					} else if (c === ",") {
+						items.push([itemStart, i]);
+						itemStart = i + 1;
+						prev = c;
+						prevWord = "";
+						i++;
+					} else if (/[A-Za-z_$]/.test(c)) {
+						let j = i + 1;
+						while (j < innerEnd && /[\w$]/.test(src[j]!)) j++;
+						prevWord = src.slice(i, j);
+						prev = src[j - 1]!;
+						i = j;
+					} else {
+						prev = c;
+						prevWord = "";
+						i++;
+					}
+				}
+				items.push([itemStart, innerEnd]);
+				let allOk = true;
+				for (const [s0, e0] of items) {
+					if (skipGap(s0, e0) < e0) allOk = scanChildExpr(s0, e0, stack) && allOk;
+				}
+				return allOk;
+			}
+		}
+		// Scan for top-level ternary (`? :`), logical (`||`, `??`, `&&`), or trailing `.map(...)`.
+		let qAt = -1;
+		let qDepth = 0;
+		let colonAt = -1;
+		let lastOr = -1;
+		let lastAnd = -1;
+		let mapParenAt = -1;
+		let i = a;
+		let prev = "";
+		let prevWord = "";
+		while (i < b) {
+			const ni = skipGap(i, b);
+			if (ni !== i) {
+				i = ni;
+				continue;
+			}
+			const c = src[i]!;
+			if (c === '"' || c === "'" || c === "`") {
+				i = skipString(src, i);
+				prev = '"';
+				prevWord = "";
+				continue;
+			}
+			if (c === "(" || c === "[" || c === "{") {
+				const grp = balanced(src, i);
+				if (c === "(" && qAt === -1 && prevWord === "map" && i + grp.length <= b && skipGap(i + grp.length, b) === b) {
+					// Confirm `.map(` (not a bare `map(` or `flatMap(`).
+					let p = i - 1;
+					while (p >= a && /\s/.test(src[p]!)) p--;
+					if (p >= a + 3 && src.slice(p - 3, p + 1) === ".map") mapParenAt = i;
+				}
+				i += grp.length;
+				prev = c === "(" ? ")" : c === "[" ? "]" : "}";
+				prevWord = "";
+				continue;
+			}
+			if (c === "<" && (!prev || /[^a-zA-Z0-9_$)\]]/.test(prev) || JSX_PREV_KW.has(prevWord))) {
+				const jsxEnd = skipJsx(i, b);
+				if (jsxEnd !== undefined) {
+					i = jsxEnd;
+					prev = ">";
+					prevWord = "";
+					continue;
+				}
+			}
+			if ((c === "|" && src[i + 1] === "|") || (c === "?" && src[i + 1] === "?")) {
+				if (qAt === -1) lastOr = i;
+				prev = c;
+				prevWord = "";
+				i += 2;
+				continue;
+			}
+			if (c === "&" && src[i + 1] === "&") {
+				if (qAt === -1) lastAnd = i;
+				prev = c;
+				prevWord = "";
+				i += 2;
+				continue;
+			}
+			if (c === "?" && src[i + 1] !== ".") {
+				if (qAt === -1) qAt = i;
+				else qDepth++;
+				prev = c;
+				prevWord = "";
+				i++;
+				continue;
+			}
+			if (c === ":" && qAt !== -1) {
+				if (qDepth === 0 && colonAt === -1) {
+					colonAt = i;
+					break;
+				}
+				if (qDepth > 0) qDepth--;
+				prev = c;
+				prevWord = "";
+				i++;
+				continue;
+			}
+			if (/[A-Za-z_$]/.test(c)) {
+				let j = i + 1;
+				while (j < b && /[\w$]/.test(src[j]!)) j++;
+				prevWord = src.slice(i, j);
+				prev = src[j - 1]!;
+				i = j;
+				continue;
+			}
+			prev = c;
+			prevWord = "";
+			i++;
+		}
+		if (qAt !== -1 && colonAt !== -1) {
+			scanCode(a, qAt, []);
+			const ok1 = scanChildExpr(qAt + 1, colonAt, stack);
+			const ok2 = scanChildExpr(colonAt + 1, b, stack);
+			return ok1 && ok2;
+		}
+		if (lastOr !== -1) {
+			const ok1 = scanChildExpr(a, lastOr, stack);
+			const ok2 = scanChildExpr(lastOr + 2, b, stack);
+			return ok1 && ok2;
+		}
+		if (lastAnd !== -1) {
+			scanCode(a, lastAnd, []);
+			return scanChildExpr(lastAnd + 2, b, stack);
+		}
+		if (mapParenAt !== -1) {
+			const grp = balanced(src, mapParenAt);
+			const argStart = skipGap(mapParenAt + 1, mapParenAt + grp.length - 1);
+			// Find the end of the first argument to `.map(cb, thisArg?)`.
+			let argEnd = mapParenAt + grp.length - 1;
+			let k = argStart;
+			let kPrev = "";
+			let kWord = "";
+			while (k < argEnd) {
+				const nk = skipGap(k, argEnd);
+				if (nk !== k) {
+					k = nk;
+					continue;
+				}
+				const ch = src[k]!;
+				if (ch === ",") {
+					argEnd = k;
+					break;
+				}
+				if (ch === '"' || ch === "'" || ch === "`") {
+					k = skipString(src, k);
+					kPrev = '"';
+					kWord = "";
+				} else if (ch === "(" || ch === "[" || ch === "{") {
+					k += balanced(src, k).length;
+					kPrev = ")";
+					kWord = "";
+				} else if (ch === "<" && (!kPrev || /[^a-zA-Z0-9_$)\]]/.test(kPrev) || JSX_PREV_KW.has(kWord))) {
+					const jsxEnd = skipJsx(k, argEnd);
+					if (jsxEnd !== undefined) {
+						k = jsxEnd;
+						kPrev = ">";
+						kWord = "";
+					} else {
+						kPrev = ch;
+						kWord = "";
+						k++;
+					}
+				} else if (/[A-Za-z_$]/.test(ch)) {
+					let m = k + 1;
+					while (m < argEnd && /[\w$]/.test(src[m]!)) m++;
+					kWord = src.slice(k, m);
+					kPrev = src[m - 1]!;
+					k = m;
+				} else {
+					kPrev = ch;
+					kWord = "";
+					k++;
+				}
+			}
+			// Check for arrow callback `(...) => ...` or `function(...) { ... }`.
+			let arrowAt = -1;
+			for (let m = argStart; m < argEnd; ) {
+				const nm = skipGap(m, argEnd);
+				if (nm !== m) {
+					m = nm;
+					continue;
+				}
+				const ch = src[m]!;
+				if (ch === "=" && src[m + 1] === ">") {
+					arrowAt = m;
+					break;
+				}
+				if (ch === '"' || ch === "'" || ch === "`") m = skipString(src, m);
+				else if (ch === "(" || ch === "[" || ch === "{") m += balanced(src, m).length;
+				else m++;
+			}
+			if (arrowAt !== -1) {
+				const bodyStart = skipGap(arrowAt + 2, argEnd);
+				if (bodyStart < argEnd && src[bodyStart] === "{") {
+					const body = balanced(src, bodyStart);
+					if (bodyStart + body.length <= argEnd && skipGap(bodyStart + body.length, argEnd) === argEnd) {
+						return scanBlockReturns(bodyStart + 1, bodyStart + body.length - 1, stack);
+					}
+				} else {
+					return scanChildExpr(bodyStart, argEnd, stack);
+				}
+			} else if (/^(?:async\s+)?function\b/.test(src.slice(argStart, argEnd))) {
+				let m = argStart;
+				while (m < argEnd && src[m] !== "{") {
+					if (src[m] === "(") m += balanced(src, m).length;
+					else m++;
+				}
+				if (m < argEnd && src[m] === "{") {
+					const body = balanced(src, m);
+					if (m + body.length <= argEnd && skipGap(m + body.length, argEnd) === argEnd) {
+						return scanBlockReturns(m + 1, m + body.length - 1, stack);
+					}
+				}
+			}
+		}
+		scanCode(a, b, []);
+		return false;
 	};
 	const scanChildrenMode = (start: number, end: number, frame: Frame, stack: Frame[]): number => {
 		stack.push(frame);
@@ -129,11 +694,7 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 			const c = src[i]!;
 			if (!isHtml && c === "{") {
 				const expr = balanced(src, i);
-				const inner = expr.slice(1, -1).trim();
-				if (inner && !/^\/\*[\s\S]*\*\/$/.test(inner)) {
-					const hasJsx = scanCode(i + 1, i + expr.length - 1, stack);
-					if (!hasJsx || /\bchildren\b/.test(inner)) markParentWild(stack);
-				}
+				if (!scanChildExpr(i + 1, i + expr.length - 1, stack)) markParentWild(stack);
 				i += expr.length;
 				continue;
 			}
@@ -157,12 +718,10 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 				}
 				const open = parseOpenTag(i);
 				if (open) {
-					if (/^[A-Z]/.test(open.tag)) markParentWild(stack);
-					else if (open.tag) recordChild(stack, open.classes, open.dynamic);
-					if (open.selfClose || (!isHtml && HTML_VOID.has(open.tag.toLowerCase()))) i = open.end;
-					else i = scanChildrenMode(open.end, end, { tag: open.tag, classes: open.classes }, stack);
+					i = handleElement(open, end, stack);
 					continue;
 				}
+				if (!isHtml) markParentWild(stack);
 			}
 			i++;
 		}
@@ -200,10 +759,7 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 				const open = parseOpenTag(i);
 				if (open) {
 					foundJsx = true;
-					if (/^[A-Z]/.test(open.tag)) markParentWild(stack);
-					else if (open.tag) recordChild(stack, open.classes, open.dynamic);
-					if (open.selfClose || HTML_VOID.has(open.tag.toLowerCase())) i = open.end;
-					else i = scanChildrenMode(open.end, end, { tag: open.tag, classes: open.classes }, stack);
+					i = handleElement(open, end, stack);
 					prev = ">";
 					prevWord = "";
 					continue;
@@ -234,28 +790,64 @@ function walk(dir: string): string[] {
 	});
 }
 
-/** The balanced text from an opening bracket at `at` to its match. */
+/** The balanced text from an opening bracket at `at` to its match, skipping strings and JS/CSS comments. */
 function balanced(src: string, at: number): string {
 	const open = src[at]!;
 	const close = open === "{" ? "}" : open === "(" ? ")" : "]";
 	let depth = 0;
 	for (let i = at; i < src.length; i++) {
 		const c = src[i]!;
-		if (c === '"' || c === "'" || c === "`") {
-			const q = c;
-			for (i++; i < src.length && src[i] !== q; i++) if (src[i] === "\\") i++;
+		if (c === "/" && src[i + 1] === "/") {
+			const nl = src.indexOf("\n", i + 2);
+			if (nl === -1) return src.slice(at);
+			i = nl;
+		} else if (c === "/" && src[i + 1] === "*") {
+			const cl = src.indexOf("*/", i + 2);
+			if (cl === -1) return src.slice(at);
+			i = cl + 1;
+		} else if (c === '"' || c === "'" || c === "`") {
+			i = skipString(src, i) - 1;
 		} else if (c === open) depth++;
 		else if (c === close && --depth === 0) return src.slice(at, i + 1);
 	}
 	return src.slice(at);
 }
 
-/** The words of every string literal in an expression (a template's fixed parts too). */
+/** The words of every string literal in an expression (a template's fixed parts and interpolations too). */
 function words(expr: string): string[] {
 	const out: string[] = [];
-	for (const m of expr.matchAll(/"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`/g)) {
-		const text = (m[1] ?? m[2] ?? m[3] ?? "").replace(/\$\{[^}]*\}/g, " ");
-		out.push(...text.split(/\s+/).filter((w) => /^-?[a-z_][\w-]*$/i.test(w)));
+	for (let i = 0; i < expr.length; i++) {
+		const c = expr[i]!;
+		if (c === "/" && expr[i + 1] === "/") {
+			const nl = expr.indexOf("\n", i + 2);
+			if (nl === -1) break;
+			i = nl;
+		} else if (c === "/" && expr[i + 1] === "*") {
+			const cl = expr.indexOf("*/", i + 2);
+			if (cl === -1) break;
+			i = cl + 1;
+		} else if (c === '"' || c === "'" || c === "`") {
+			const end = skipString(expr, i);
+			const raw = expr.slice(i + 1, end - (expr[end - 1] === c ? 1 : 0));
+			if (c === "`") {
+				let fixed = "";
+				for (let j = 0; j < raw.length; j++) {
+					if (raw[j] === "\\") {
+						fixed += raw[j]! + (raw[j + 1] ?? "");
+						j++;
+					} else if (raw[j] === "$" && raw[j + 1] === "{") {
+						const inner = balanced(raw, j + 1);
+						out.push(...words(inner.slice(1, -1)));
+						fixed += " ";
+						j += inner.length;
+					} else fixed += raw[j]!;
+				}
+				out.push(...fixed.split(/\s+/).filter((w) => /^-?[a-z_][\w-]*$/i.test(w)));
+			} else {
+				out.push(...raw.split(/\s+/).filter((w) => /^-?[a-z_][\w-]*$/i.test(w)));
+			}
+			i = end - 1;
+		}
 	}
 	return out;
 }
@@ -273,9 +865,10 @@ export function classMeets(root = "public"): Meets {
 	const wildChildren = new Set<string>();
 	const classList = new Set<string>();
 	// Every word of every string that could be a class list: a class built elsewhere (["project-open", "in chat"],
-	// "device-" + id) is mentioned, but not where it lands, so it meets everything. A class no source names can't
-	// be on any element.
+	// "device-" + id) is mentioned, but not where it lands, so it meets everything. A class no source names may still
+	// come from a library (e.g. .hljs) or generated string, so it also meets everything.
 	const mentioned = new Set<string>();
+	const rawPrefixes = new Set<string>();
 	for (const file of walk(root)) {
 		const src = readFileSync(file, "utf8");
 		const staticMarkup = file.endsWith(".tsx") || file.endsWith(".html");
@@ -283,19 +876,25 @@ export function classMeets(root = "public"): Meets {
 		// A string that could be a class list: one to three lowercase class names (prose is longer, or capitalised).
 		for (const m of src.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`]*)`/g)) {
 			const text = (m[1] ?? m[2] ?? m[3] ?? "").replace(/\$\{[^}]*\}/g, " ").trim();
-			if (/^[a-z][a-z0-9-]*(?: +[a-z][a-z0-9-]*){0,2} *-?$/.test(text)) for (const w of text.split(/\s+/)) mentioned.add(w.replace(/-$/, ""));
+			if (/^[a-z][a-z0-9-]*(?: +[a-z][a-z0-9-]*){0,2} *-?$/.test(text)) {
+				for (const w of text.split(/\s+/)) {
+					if (w.endsWith("-")) rawPrefixes.add(w);
+					mentioned.add(w.replace(/-$/, ""));
+				}
+			}
 		}
 		for (const m of src.matchAll(/\bclass:\s*("[^"]*"|`[^`]*`)/g)) {
 			const ws = words(m[1]!);
 			groups.push(ws);
 			onTag(undefined, ws);
+			if (!isStaticClassExpr(m[1]!)) for (const w of ws) wild.add(w);
 			for (const w of ws) wildChildren.add(w);
 		}
 		// JSX and DOM: className="…", className={…}, el.className = …;
 		for (const m of src.matchAll(/\bclassName\s*(=)\s*/g)) {
 			const at = m.index! + m[0].length;
 			const c = src[at];
-			const expr = c === "{" ? balanced(src, at) : c === '"' || c === "'" || c === "`" ? src.slice(at, src.indexOf(c, at + 1) + 1) : src.slice(at, src.indexOf(";", at));
+			const expr = c === "{" ? balanced(src, at) : c === '"' || c === "'" || c === "`" ? src.slice(at, skipString(src, at)) : src.slice(at, src.indexOf(";", at));
 			const ws = words(expr);
 			// The element: the JSX tag this className sits in (a component's name is no element: any).
 			const open = src.lastIndexOf("<", m.index!);
@@ -303,8 +902,8 @@ export function classMeets(root = "public"): Meets {
 			const inElement = Boolean(tag && !/[<>]/.test(src.slice(open + 1, m.index!).replace(/\{[^{}]*\}/g, "")));
 			onTag(inElement ? tag : undefined, ws);
 			if (!staticMarkup || !inElement) for (const w of ws) wildChildren.add(w);
-			// A className that hands on a prop (className={cx("row", className)}) meets whatever the caller passes.
-			if (c === "{" && /\bclassName\b|props\.|\.\.\./.test(expr.slice(1, -1).replace(/"[^"]*"|'[^']*'|`[^`]*`/g, ""))) for (const w of ws) wild.add(w);
+			// A className built from a template with ${...}, a helper (cx(...)), or a variable can meet any class.
+			if (!isStaticClassExpr(expr)) for (const w of ws) wild.add(w);
 			groups.push(ws);
 		}
 		for (const m of src.matchAll(/<([a-z][\w-]*)\b[^<>]*?\bclass="([^"]*)"/g)) {
@@ -317,6 +916,7 @@ export function classMeets(root = "public"): Meets {
 			const ws = words(m[2]!);
 			groups.push(ws);
 			onTag(m[1], ws);
+			if (!isStaticClassExpr(m[2]!)) for (const w of ws) wild.add(w);
 			for (const w of ws) wildChildren.add(w);
 		}
 		for (const m of src.matchAll(/classList\.(?:add|toggle|replace)\(([^)]*)\)/g)) {
@@ -338,8 +938,13 @@ export function classMeets(root = "public"): Meets {
 			for (const b of g) pairs.add(`${a} ${b}`);
 		}
 	// A prefix built on ("device-" + id): every class it starts counts as mentioned.
-	const prefixes = [...mentioned].filter((w) => [...mentioned].some((x) => x !== w && x.startsWith(`${w}-`)) || w.endsWith("-"));
-	const named = (c: string) => mentioned.has(c) || prefixes.some((p) => c.startsWith(`${p}-`));
+	const prefixSet = new Set<string>(rawPrefixes);
+	for (const w of mentioned) {
+		if (w.endsWith("-")) prefixSet.add(w);
+		else if ([...mentioned].some((x) => x !== w && x.startsWith(`${w}-`))) prefixSet.add(`${w}-`);
+	}
+	const prefixes = [...prefixSet];
+	const named = (c: string) => mentioned.has(c) || prefixes.some((p) => c.startsWith(p));
 	for (const c of mentioned)
 		if (!known.has(c)) {
 			wild.add(c);
@@ -351,7 +956,7 @@ export function classMeets(root = "public"): Meets {
 		if (!named(a) || !named(b) || !known.has(a) || !known.has(b)) return true;
 		return wild.has(a) || wild.has(b) || pairs.has(`${a} ${b}`);
 	};
-	return { meet, wild, known, mentioned, tags, children, wildChildren, classList };
+	return { meet, named, wild, known, mentioned, tags, children, wildChildren, classList };
 }
 
 /** Splits a complex selector at its rightmost top-level combinator (`>`, `+`, `~`, or space). */
@@ -397,7 +1002,7 @@ function splitArgs(sel: string): string[] {
 	return out.map((x) => x.trim()).filter(Boolean);
 }
 
-/** Expands top-level `:is(...)` and `:where(...)` (not inside `:not()`/`:has()`) into equivalent selector branches. */
+/** Expands top-level `:is(...)` and `:where(...)` (not inside `:not()`/`:has()`) into equivalent selector branches when sound. */
 function expandIs(sel: string, cap = 32): string[] {
 	let depth = 0;
 	for (let i = 0; i < sel.length; i++) {
@@ -408,18 +1013,28 @@ function expandIs(sel: string, cap = 32): string[] {
 			const args = splitArgs(group.slice(1, -1));
 			const before = sel.slice(0, i);
 			const after = sel.slice(open + group.length);
-			// Inline only if each branch fits without rewriting combinators across compounds.
-			const atStart = !before.trim() || /[\s>+~]$/.test(before);
-			const safe = args.length > 0 && args.length <= cap && (atStart || args.every((a) => !splitLast(a).comb));
+			// Inline only when concatenation preserves CSS syntax and combinator meaning:
+			// - never join a type/universal selector onto a preceding compound (`.foo:is(button, a)` -> `.foobutton`);
+			// - never inline an argument with a combinator after any preceding compound/combinator (`div > :is(.a .b)`);
+			// - never truncate branches past `cap` (leave unexpanded so the check answers may-meet).
+			const onlyAtStart = !before.trim();
+			const atCompoundStart = onlyAtStart || /[\s>+~]$/.test(before);
+			const hasComb = args.some((a) => Boolean(splitLast(a).comb));
+			const safeBefore = atCompoundStart || args.every((a) => /^[.#\[:]/.test(a));
+			const safeAfter = !after || !/^[a-zA-Z_*]/.test(after);
+			const safe = args.length > 0 && args.length <= cap && safeBefore && safeAfter && (!hasComb || onlyAtStart);
 			if (safe) {
 				const expanded: string[] = [];
+				let overflow = false;
 				for (const arg of args) {
-					for (const sub of expandIs(`${before}${arg}${after}`, Math.max(1, Math.floor(cap / args.length)))) {
-						expanded.push(sub);
-						if (expanded.length >= cap) return expanded;
+					const subs = expandIs(`${before}${arg}${after}`, cap - expanded.length);
+					if (expanded.length + subs.length > cap) {
+						overflow = true;
+						break;
 					}
+					expanded.push(...subs);
 				}
-				return expanded;
+				if (!overflow) return expanded;
 			}
 			i = open + group.length - 1;
 			continue;
@@ -482,27 +1097,25 @@ function mayMeetOne(meets: Meets, a: string, b: string): boolean {
 	if (!sa.classes.every((x) => sb.classes.every((y) => meets.meet(x, y)))) return false;
 	// For `>`, both parent compounds match the same parentElement, so they must meet too.
 	if (pa.comb === ">" && pb.comb === ">" && !mayMeet(meets, pa.prefix, pb.prefix)) return false;
-	// When a selector matches direct children of a known parent class (`P > ...`), a subject class on the other
-	// selector can only match if the markup puts that class on a direct child of `P` (or classList toggles it).
+	// When a selector matches direct children of a known parent class (`P > ...`), a statically-placed subject class
+	// on the other selector can only match if the markup puts that class on a direct child of `P`. Any child class that
+	// is unknown, unnamed, wild, or toggled via classList could land anywhere, and a parent class never seen by
+	// scanChildren has unknown children (wild), not none.
 	const childFits = (parentSel: string, childClasses: string[]) => {
 		if (!childClasses.length) return true;
 		for (const p of subject(parentSel).classes) {
 			if (!meets.known.has(p) || meets.wildChildren.has(p)) continue;
 			const allowed = meets.children.get(p);
+			if (!allowed) continue;
 			for (const c of childClasses) {
-				if (meets.classList.has(c)) continue;
-				if (!allowed?.has(c)) return false;
+				if (!meets.named(c) || !meets.known.has(c) || meets.wild.has(c) || meets.classList.has(c)) continue;
+				if (!allowed.has(c)) return false;
 			}
 		}
 		return true;
 	};
 	if (pa.comb === ">" && !childFits(pa.prefix, sb.classes)) return false;
 	if (pb.comb === ">" && !childFits(pb.prefix, sa.classes)) return false;
-	// For a descendant combinator when the subject has no class, an ancestor class must at least be known to the markup
-	// (an unused/dead ancestor selector can't wrap a live element).
-	const ancestorKnown = (sel: string) => subject(sel).classes.every((c) => meets.mentioned.has(c));
-	if (pa.comb === " " && !sa.classes.length && !ancestorKnown(pa.prefix)) return false;
-	if (pb.comb === " " && !sb.classes.length && !ancestorKnown(pb.prefix)) return false;
 	return true;
 }
 
