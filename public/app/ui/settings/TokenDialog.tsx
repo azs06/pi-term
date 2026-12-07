@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { patch } from "../../store/app.ts";
 import { submitToken } from "../../store/connection.ts";
 import { useApp } from "../../store/hooks.ts";
@@ -10,11 +10,18 @@ import { Dialog } from "../common/Dialog.tsx";
  */
 export function TokenDialog() {
 	const ask = useApp((s) => s.session.tokenAsk);
+	const [announced, setAnnounced] = useState(false);
 	const input = useRef<HTMLInputElement>(null);
 	const dialog = useRef<HTMLDialogElement>(null);
 	useLayoutEffect(() => {
 		if (ask) input.current?.focus();
 	}, [ask]);
+	// Render the refusal text after Dialog's layout effect calls showModal(), so the live region mutates while the
+	// dialog is open and screen readers announce it (the focused input's aria-describedby also points at #token-error).
+	useEffect(() => {
+		setAnnounced(Boolean(ask?.refused));
+	}, [ask]);
+	const showRefused = Boolean(ask?.refused && announced);
 	return (
 		<Dialog
 			id="token-dialog"
@@ -43,9 +50,9 @@ export function TokenDialog() {
 					Access token
 				</label>
 				<input id="token-input" type="password" autoComplete="off" spellCheck={false} required ref={input} aria-invalid={ask?.refused ? true : undefined} aria-describedby={ask?.refused ? "token-error" : undefined} />
-				{/* The live region is always there; its words arrive with a refusal, so a reader announces them. */}
+				{/* Kept mounted; words arrive in an effect after showModal() opens the dialog, so the alert announces. */}
 				<p id="token-error" className="token-error" role="alert">
-					{ask?.refused ? "That token was refused. Check it and try again." : null}
+					{showRefused ? "That token was refused. Check it and try again." : null}
 				</p>
 				<button type="submit" className="primary">
 					Connect

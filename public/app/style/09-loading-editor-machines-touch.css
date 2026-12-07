@@ -642,6 +642,11 @@ button:is(.primary, .danger):not(.menu-row):is(:disabled, [aria-disabled="true"]
 .switch:disabled:not(:checked) {
 	background: var(--color-disabled-border);
 }
+/* Busy: working on it, which disabled alone doesn't say (the ring after its words is the button's, components).
+   Here after the pages so a page's button cursor (like .save-pill > button) doesn't turn it back to pointer. */
+button[aria-busy="true"] {
+	cursor: progress;
+}
 
 /*
  * A finger's target on a touch screen (WCAG 2.5.5, tokens.css --touch-target) for the controls a computer draws at

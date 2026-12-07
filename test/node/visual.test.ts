@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { expect, it } from "vitest";
-import { EXCEPTIONS, judge, pixelsDiffer, TOLERANCE } from "../../scripts/visual-rules.ts";
+import { ancestorIds, EXCEPTIONS, judge, pixelsDiffer, shotChanged, STATE_JITTER_PX, TOLERANCE } from "../../scripts/visual-rules.ts";
 
 // The rendered checks' own logic (scripts/visual-rules.ts, used by scripts/visual.ts), without a browser: what the diff counts as a change, and how a
 // finding meets its exception. The checks themselves run in .github/workflows/visual.yml.
@@ -14,6 +14,40 @@ it("counts a change of 3 levels and up, and not the anti-aliasing under it", () 
 	const jitter = pixelsDiffer(flat(245), flat(244), TOLERANCE);
 	expect([jitter.n, jitter.within]).toEqual([0, 16]);
 	expect(pixelsDiffer(flat(100), flat(100), TOLERANCE)).toMatchObject({ n: 0, within: 0 });
+});
+
+it("allows small pixel-count jitter on state shots only, and never hides a size change or a rest-shot diff", () => {
+	expect(shotChanged("components-buttons--light-desk.png", 0, false)).toBe(false);
+	expect(shotChanged("components-buttons--light-desk.png", 1, false), "rest shot: 1 px is a change").toBe(true);
+	expect(shotChanged("components-checks-and-switches--focus--dark-desk.png", STATE_JITTER_PX, false), "state shot at threshold").toBe(false);
+	expect(shotChanged("components-checks-and-switches--focus--dark-desk.png", STATE_JITTER_PX + 1, false), "state shot over threshold").toBe(true);
+	expect(shotChanged("components-buttons--hover--light-desk.png", 0, true), "size change always counts").toBe(true);
+});
+
+it("walks a DOM tree's children map to collect a control's ancestors (such as its wrapping label) up to scope", () => {
+	// doc(1) -> body(2) -> stage(3) -> fieldset(4) -> label(5) -> input(6) + nested button(7)
+	const tree = {
+		nodeId: 1,
+		children: [
+			{
+				nodeId: 2,
+				children: [
+					{
+						nodeId: 3,
+						children: [
+							{
+								nodeId: 4,
+								children: [{ nodeId: 5, children: [{ nodeId: 6 }, { nodeId: 7 }] }],
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+	expect(ancestorIds(tree, [6], 3)).toEqual([5, 4, 3]);
+	// Excludes controls themselves if one control wraps another.
+	expect(ancestorIds(tree, [5, 6], 3)).toEqual([4, 3]);
 });
 
 it("allows a finding only as bad as its exception, once, and fails a stale exception", () => {

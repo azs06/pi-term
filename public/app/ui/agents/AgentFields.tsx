@@ -50,7 +50,7 @@ function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sh
 }
 
 /** A select bound to a field of the sheet's; an option may have a title (`[value, label, title]`). */
-function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
+function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
 	return (
 		<select data-field={field} {...attributes} value={sheet.fields[field]} aria-invalid={invalid ? "true" : attributes["aria-invalid"]} onChange={(event) => setField(sheet.key, field, event.target.value)}>
 			{options.map(([value, label, title]) => (

@@ -10,11 +10,45 @@
 export const TOLERANCE = 2;
 /**
  * A forced state's shot (a hover, a focus, a press) draws its rounded rings and shadows through one more compositing
- * pass, and an edge pixel of one may land 3 or 4 levels off between two runs of one commit (one pixel in 208 shots).
- * Those shots are compared at this tolerance; a state that changes, changes far more.
+ * pass, so a few edge pixels can land more than TOLERANCE levels apart between two runs of one commit (measured 2 to
+ * 57 px; the smallest real change in a state shot is ~730 px). Comparing at TOLERANCE (2) keeps a 4-level scale step
+ * visible while ignoring up to this many over-tolerance pixels on a state shot.
  */
-export const STATE_TOLERANCE = 4;
-export const toleranceFor = (name: string) => (/--(?:hover|focus|active)--/.test(name) ? STATE_TOLERANCE : TOLERANCE);
+export const STATE_JITTER_PX = 100;
+export const isStateShot = (name: string) => /--(?:hover|focus|active)--/.test(name);
+/** Whether a shot counts as changed given its over-tolerance pixel count and whether its dimensions changed. */
+export const shotChanged = (name: string, diffPx: number, sized: boolean) => sized || diffPx > (isStateShot(name) ? STATE_JITTER_PX : 0);
+
+export type DomNode = { nodeId: number; children?: DomNode[] };
+
+/**
+ * Every ancestor nodeId of `nodeIds` up to `stopId` (inclusive), built from the tree CDP's `DOM.getDocument({ depth: -1 })`
+ * returns (CDP's `DOM.describeNode` returns no `parentId`, so walking `children` is how ancestors are found). Excludes
+ * `nodeIds` themselves so a nested control keeps its own state.
+ */
+export function ancestorIds(root: DomNode, nodeIds: number[], stopId?: number): number[] {
+	const parent = new Map<number, number>();
+	const stack: DomNode[] = [root];
+	while (stack.length) {
+		const node = stack.pop()!;
+		for (const child of node.children ?? []) {
+			parent.set(child.nodeId, node.nodeId);
+			stack.push(child);
+		}
+	}
+	const own = new Set(nodeIds);
+	const ups = new Set<number>();
+	for (const id of nodeIds) {
+		let n = id;
+		while (n !== stopId) {
+			const p = parent.get(n);
+			if (p === undefined) break;
+			if (!own.has(p)) ups.add(p);
+			n = p;
+		}
+	}
+	return [...ups];
+}
 
 /** A finding: its key, the measured value (a ratio or px) and what it means in words. */
 export type Finding = { key: string; value: number; what: string };

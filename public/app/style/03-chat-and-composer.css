@@ -1789,10 +1789,6 @@ button:where(.ghost) .icon {
 button:disabled {
 	cursor: default;
 }
-/* Busy: working on it, which disabled alone doesn't say (the ring after its words is the button's, components). */
-button[aria-busy="true"] {
-	cursor: progress;
-}
 
 /*
  * Pages over the chat (Memory, Artifacts and Settings, opened from the sidebar). Dressed like the Files tree: rows on the page

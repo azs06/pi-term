@@ -94,6 +94,13 @@ it("reads which classes meet on one element from the markup", () => {
 	expect(meets.tags.get("approval-file-pill")?.has("span")).toBe(true);
 	expect(mayMeet(meets, ".approval-file-pill", "button.ghost"), "only ever on a span").toBe(false);
 	expect(mayMeet(meets, "h1", "button")).toBe(false);
+	// When the subject has no class, the parent compounds must meet too: `>` parents are one element, a known
+	// container's direct children only carry its markup's classes, and a descendant ancestor must exist in markup.
+	expect(mayMeet(meets, ".segmented > button", ".save-pill > button")).toBe(false);
+	expect(mayMeet(meets, ".segmented > button", ".agent-form > nav.segmented.agent-tabs > button")).toBe(true);
+	expect(mayMeet(meets, ".segmented > button", ".files-node-btn")).toBe(false);
+	expect(mayMeet(meets, ".segmented > button", "button:disabled")).toBe(true);
+	expect(mayMeet(meets, ".segmented > button", ".no-such-ancestor button")).toBe(false);
 });
 
 it("lists the page rules that newly override a layered component rule, and only those", async () => {
@@ -104,4 +111,19 @@ it("lists the page rules that newly override a layered component rule, and only 
 	const found = overrides(comp, page, meet);
 	// .x weighs as much and now wins; .a .tag weighed more and won before too; .y sets something else.
 	expect(found.map((o) => `${o.page} ${o.prop} ${o.where}`)).toEqual([".x color p.css:1"]);
+});
+
+it("excludes unrelated button rules like .files-node-btn from .segmented > button overrides under real markup", async () => {
+	const { overrides } = await import("../../scripts/css-layer.ts");
+	const { stylesheet } = await import("../../scripts/css-guard.ts");
+	const meets = classMeets("public");
+	const { parts } = stylesheet();
+	const pageCss = parts.filter((p) => !p.file.includes("components/")).map((p) => `/*part ${p.file.replace("style/", "")}*/\n${p.text}`).join("\n");
+	const comp = "@layer components { .segmented > button { display: inline-flex; cursor: pointer; } }";
+	const found = overrides(comp, pageCss, (a, b) => mayMeet(meets, a, b));
+	const pages = found.map((o) => o.page);
+	expect(pages).not.toContain(".files-node-btn");
+	expect(pages).not.toContain(".save-pill > button");
+	expect(pages).toContain("button:disabled");
+	expect(pages).toContain('button[aria-busy="true"]');
 });

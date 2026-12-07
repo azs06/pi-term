@@ -199,8 +199,9 @@ body:not([data-tab="agent"]) .agent-next {
 	max-height: 50vh;
 	line-height: 1.5;
 }
-/* A field's error, wherever common/Field.tsx draws one. */
-.agent-error {
+/* A field's error, wherever common/Field.tsx draws one (outweighs .agent-field small). */
+.agent-error,
+.agent-field .agent-error {
 	color: var(--color-danger);
 }
 .agent-form .agent-warning {
@@ -544,7 +545,7 @@ body:not([data-tab="agent"]) .agent-next {
 	line-height: 1;
 	letter-spacing: 0;
 }
-.save-pill > button:disabled {
+.save-pill > button:disabled:not([aria-busy="true"]) {
 	cursor: default;
 }
 .save-pill > button:focus-visible {
