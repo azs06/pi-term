@@ -71,7 +71,8 @@ VISUAL_DOM=/tmp/styles/base/dom node scripts/visual-styles.ts routes /tmp/styles
 node scripts/visual-styles.ts diff /tmp/styles/base /tmp/styles/head
 ```
 
-The second routes run reads the same still copies of the pages as the first, so a live chat changes nothing. It
+The second routes run reads the same still copies of the pages as the first, so a live chat changes nothing; the
+app must still run for the pages' images and icons. It
 reads the states only at desk size, and only what the local data draws: a fold must be sound on its own. To fold a
 selector's repeated definitions, `node scripts/css-merge.ts --markup public public/app/style/*.css` moves a
 declaration up into the first definition, and `--into-last` down into the next, only where no rule between could tie

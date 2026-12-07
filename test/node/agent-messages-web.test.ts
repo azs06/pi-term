@@ -78,5 +78,9 @@ describe("review fixes", () => {
 		expect(phone).toBeGreaterThanOrEqual(0);
 		expect(rule(".item.agent-message", phone)).toContain("align-items: stretch");
 		expect(rule(".item.agent-message .body", phone)).toContain("max-width: none");
+		// And it wins: no rule of the same weight after it sets the bubble's width again.
+		const after = css.slice(phone);
+		const later = [...after.matchAll(/(?:^|\n)\.item\.agent-message \.body \{([^}]*)\}/g)].filter((m) => /max-width/.test(m[1]!));
+		expect(later).toEqual([]);
 	});
 });

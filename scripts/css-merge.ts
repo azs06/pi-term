@@ -409,14 +409,16 @@ async function markup(args: string[]): Promise<((a: string, b: string) => boolea
 	return (a, b) => mayMeet(meets, a, b);
 }
 
-if (process.argv[1]?.endsWith("css-merge.ts") && process.argv[2] === "--into-last") {
+if (process.argv[1]?.endsWith("css-merge.ts") && process.argv.includes("--into-last")) {
 	// node scripts/css-merge.ts --into-last [--markup public] [--skip <file of keys, one a line>] <file.css>...
-	const args = process.argv.slice(3);
+	const args = process.argv.slice(2).filter((a) => a !== "--into-last");
 	const meet = await markup(args);
 	const skipAt = args.indexOf("--skip");
 	if (skipAt >= 0 && !args[skipAt + 1]) throw new Error("--skip needs a file: one selector (context ⟩ prelude) a line");
 	const skip = new Set(skipAt >= 0 ? readFileSync(args.splice(skipAt, 2)[1]!, "utf8").split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : []);
 	const { texts, folded, moved } = foldFiles(args.map((f) => readFileSync(f, "utf8")), skip, meet);
+	const all = new Set(leafRules(args.map((f) => readFileSync(f, "utf8")).join("\n")).map((r) => `${r.context} ⟩ ${r.prelude}`));
+	for (const k of skip) if (!all.has(k)) console.warn(`--skip: no selector "${k}" in these files`);
 	args.forEach((f, i) => writeFileSync(f, texts[i]!.replace(/^(\t*)\}(?=\S)/gm, "$1}\n")));
 	for (const k of folded) console.log(`folded into a later definition: ${k}`);
 	console.log(`${moved} declarations moved; ${folded.length} selectors lost a definition`);

@@ -1675,7 +1675,6 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--color-on-primary);
 	font: var(--type-title-3);
 	line-height: 1;
-	box-shadow: var(--shadow-1), var(--shadow-highlight);
 }
 .waitbar .waitbar-review:hover:not(:disabled) {
 	background: var(--color-primary-hover);

@@ -1785,8 +1785,10 @@ button:where(.ghost) .icon {
 		transform var(--duration-moderate) var(--ease-standard),
 		color var(--duration-base) var(--ease-standard);
 }
-
-
+/* A disabled button shows no pointer (where it was before the components layer: the page rules after it still win). */
+button:disabled {
+	cursor: default;
+}
 
 /*
  * Pages over the chat (Memory, Artifacts and Settings, opened from the sidebar). Dressed like the Files tree: rows on the page
