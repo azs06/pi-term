@@ -39,16 +39,6 @@
 	outline-offset: -1px;
 	border-color: var(--color-focus);
 }
-/*
- * An invalid field, anywhere (aria-invalid, which common/Field.tsx sets with its error): its edge in the danger colour,
- * and its focus mark too. Over the field's own edge and the focus mark above, which weigh as much and come first.
- */
-:root :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea)[aria-invalid="true"] {
-	border-color: var(--color-danger);
-}
-:root :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea)[aria-invalid="true"]:focus-visible {
-	outline-color: var(--color-danger);
-}
 /* The bar's model picker has no edge to draw on: the page's ring, standing off it as off the buttons beside it. */
 :root .model select:focus-visible {
 	outline-offset: var(--focus-ring-offset);
@@ -857,6 +847,10 @@
 .token-error {
 	font: var(--type-body);
 	color: var(--color-danger);
+}
+/* Its live region stays in the dialog; with no refusal it holds nothing and takes no room. */
+.token-error:empty {
+	margin: 0;
 }
 
 /* ========================================================================================================================

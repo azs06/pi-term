@@ -195,7 +195,7 @@ function RepoRow({ r, onFailed }: { r: SheetRepo; onFailed: (text: string) => vo
 				{(badges.length > 0 || about) && (
 					<small className="repo-meta">
 						{badges.map((word) => (
-							<span key={word} className="tag repo-badge">
+							<span key={word} className="tag tag-quiet repo-badge">
 								{word}
 							</span>
 						))}

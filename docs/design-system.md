@@ -388,11 +388,11 @@ that must win over every page (disabled, a focus mark, a touch size) stays at th
 
 | Component | File | Variants and states |
 |---|---|---|
-| Button | button.css | `.ghost` (outlined), `.primary` (filled), `.danger` (destructive), `.round` (the composer's), `.icon-button`; hover and press. Busy (`aria-busy`): a turning ring after its words, still under reduced motion; disabled: the disabled roles. |
+| Button | button.css | `.ghost` (outlined), `.primary` (filled), `.danger` (destructive), `.round` (the composer's), `.icon-button`; hover and press. Busy (`aria-busy`): a progress cursor, and on a `.primary`, `.ghost` or `.danger` text button a turning ring after its words (still under reduced motion; its gap kept in forced colours); disabled: the disabled roles. |
 | Switch | switch.css | on, off, disabled, busy (a progress cursor) |
-| Segmented | segmented.css | `.segmented`, `.theme-picker`, `.artifact-filter`, `.changes-scope`: one track, the picked segment raised; counts in mono |
+| Segmented | segmented.css | `.segmented`, `.theme-picker`, `.artifact-filter`, `.changes-scope`: one track, the picked segment raised; a kind's count in the caption's tabular figures |
 | Tag | tag.css | `.tag`, a static label in a pill: `.tag-wide`, `.tag-fill` / `.tag-surface`, `.tag-quiet`, `.tag-small`, `.tag-code`. It doesn't act: a button or a chip does. |
-| Field | (style/04, unlayered) | the field mark on focus, and invalid (`aria-invalid`): the danger edge and mark, on every field. `ui/common/Field.tsx` is the labelled field: it names its hint and error to the control (`aria-describedby`) and marks it invalid while there is an error. |
+| Field | (style/04 and 09, unlayered) | the field mark on focus (04), and invalid (`aria-invalid`, 09): the danger edge, at rest, hovered and focused, and the danger mark, over every page's field rules; in forced colours the system's. `ui/common/Field.tsx` is the labelled field: it names its hint and error to the control (`aria-describedby`) and marks it invalid while there is an error. |
 
 ## 7. Enforcement
 
@@ -446,7 +446,7 @@ or without a leading digit, nested in a function, a `var()` fallback), and fails
 
 A colour's name counts everywhere except in a property whose value is a name, so `animation: pulse-red` and
 `grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. One debt the guard doesn't fail yet is
-counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so it can only fall: 55
+counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so it can only fall: 54
 definitions of a selector after its first in the same context (116 at #335, 76 at #339). Each is held apart by a rule
 between its definitions that could tie with it: same weight, same property, and (by the app's markup) an element
 that could carry both. Folding one of those means moving that rule too, by hand, with the computed styles checked. `color-mix()` tints (102 at #335) and

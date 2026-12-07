@@ -199,10 +199,8 @@ body:not([data-tab="agent"]) .agent-next {
 	max-height: 50vh;
 	line-height: 1.5;
 }
-.agent-form [aria-invalid="true"] {
-	border-color: var(--color-danger);
-}
-.agent-form .agent-error {
+/* A field's error, wherever common/Field.tsx draws one. */
+.agent-error {
 	color: var(--color-danger);
 }
 .agent-form .agent-warning {

@@ -43,8 +43,9 @@ export function TokenDialog() {
 					Access token
 				</label>
 				<input id="token-input" type="password" autoComplete="off" spellCheck={false} required ref={input} aria-invalid={ask?.refused ? true : undefined} aria-describedby={ask?.refused ? "token-error" : undefined} />
-				<p id="token-error" className="token-error" role="alert" hidden={!ask?.refused}>
-					That token was refused. Check it and try again.
+				{/* The live region is always there; its words arrive with a refusal, so a reader announces them. */}
+				<p id="token-error" className="token-error" role="alert">
+					{ask?.refused ? "That token was refused. Check it and try again." : null}
 				</p>
 				<button type="submit" className="primary">
 					Connect

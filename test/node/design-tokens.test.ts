@@ -54,7 +54,7 @@ it("style.css's known debts only fall", async () => {
 	// Each stylesheet on its own: an injected block lives in its own shadow root, so its selectors are its own.
 	const now = { repeatedSelectors: 0 };
 	for (const css of [(await import("../../scripts/css-guard.ts")).stylesheet().text, ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
-	const pins = { repeatedSelectors: 55 };
+	const pins = { repeatedSelectors: 54 };
 	const how = {
 		repeatedSelectors: "a selector defined again in the same context, add to its first rule instead",
 	};

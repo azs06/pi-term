@@ -89,4 +89,19 @@ it("reads which classes meet on one element from the markup", () => {
 	expect(meets.meet("agent-avatar", "approval-tile"), "ApprovalCards renders them together").toBe(true);
 	expect(meets.meet("approval", "approval-gone")).toBe(true);
 	expect(mayMeet(meets, ".a::before", ".a")).toBe(false);
+	// A class in a className of four or more words is named too; and the markup says which element it is on.
+	expect(meets.mentioned.has("tag-code")).toBe(true);
+	expect(meets.tags.get("approval-file-pill")?.has("span")).toBe(true);
+	expect(mayMeet(meets, ".approval-file-pill", "button.ghost"), "only ever on a span").toBe(false);
+	expect(mayMeet(meets, "h1", "button")).toBe(false);
+});
+
+it("lists the page rules that newly override a layered component rule, and only those", async () => {
+	const { overrides } = await import("../../scripts/css-layer.ts");
+	const meet = () => true;
+	const comp = "@layer components { .tag { color: red; padding: 0; } }";
+	const page = "/*part p.css*/\n.x { color: blue; }\n.a .tag { color: green; }\n.y { margin: 0; }\n";
+	const found = overrides(comp, page, meet);
+	// .x weighs as much and now wins; .a .tag weighed more and won before too; .y sets something else.
+	expect(found.map((o) => `${o.page} ${o.prop} ${o.where}`)).toEqual([".x color p.css:1"]);
 });

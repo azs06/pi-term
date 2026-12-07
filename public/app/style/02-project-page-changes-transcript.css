@@ -731,7 +731,7 @@ textarea.project-notes-field {
 	align-items: center;
 	gap: var(--space-1) var(--space-1-5);
 }
-/* A repo's words (private, archived): tags (.tag), without the label's tracking. */
+/* A repo's words (private, archived): quiet tags (.tag .tag-quiet), without the label's tracking. */
 .repo-badge {
 	letter-spacing: 0;
 }

@@ -1425,16 +1425,6 @@
 	background: var(--color-surface);
 	border-color: var(--color-focus);
 }
-/* Invalid borders always win over rest, hover, focus, and hero-name specificity. */
-.agent-form :is(input, textarea, select)[aria-invalid="true"],
-.agent-form :is(input, textarea, select)[aria-invalid="true"]:hover,
-.agent-form :is(input, textarea, select)[aria-invalid="true"]:focus,
-.agent-form input[type="text"].agent-hero-name[aria-invalid="true"],
-.agent-form input[type="text"].agent-hero-name[aria-invalid="true"]:hover,
-.agent-form input[type="text"].agent-hero-name[aria-invalid="true"]:focus,
-.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name[aria-invalid="true"] {
-	border-color: var(--color-danger);
-}
 .agent-form textarea.agent-hero-purpose {
 	min-height: calc(2.6lh + var(--size-14));
 	padding: var(--space-2) var(--space-3);

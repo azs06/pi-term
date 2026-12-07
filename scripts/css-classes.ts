@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export type Meets = { meet: (a: string, b: string) => boolean; wild: Set<string>; known: Set<string>; mentioned: Set<string> };
+export type Meets = { meet: (a: string, b: string) => boolean; wild: Set<string>; known: Set<string>; mentioned: Set<string>; tags: Map<string, Set<string>> };
 
 function walk(dir: string): string[] {
 	return readdirSync(dir).flatMap((n) => {
@@ -49,6 +49,12 @@ function words(expr: string): string[] {
 export function classMeets(root = "public"): Meets {
 	const groups: string[][] = [];
 	const wild = new Set<string>();
+	// The elements each class is put on, where the markup says (<span className="…">): a class only ever on spans
+	// can't be on a button.
+	const tags = new Map<string, Set<string>>();
+	const onTag = (tag: string | undefined, ws: string[]) => {
+		for (const w of ws) tags.set(w, (tags.get(w) ?? new Set()).add(tag ?? "*"));
+	};
 	// Every word of every string that could be a class list: a class built elsewhere (["project-open", "in chat"],
 	// "device-" + id) is mentioned, but not where it lands, so it meets everything. A class no source names can't
 	// be on any element.
@@ -67,12 +73,22 @@ export function classMeets(root = "public"): Meets {
 			const c = src[at];
 			const expr = c === "{" ? balanced(src, at) : c === '"' || c === "'" || c === "`" ? src.slice(at, src.indexOf(c, at + 1) + 1) : src.slice(at, src.indexOf(";", at));
 			const ws = words(expr);
+			// The element: the JSX tag this className sits in (a component's name is no element: any).
+			const open = src.lastIndexOf("<", m.index!);
+			const tag = /^<([a-z][\w-]*)\b/.exec(src.slice(open, m.index!))?.[1];
+			onTag(tag && !/[<>]/.test(src.slice(open + 1, m.index!).replace(/\{[^{}]*\}/g, "")) ? tag : undefined, ws);
 			// A className that hands on a prop (className={cx("row", className)}) meets whatever the caller passes.
 			if (c === "{" && /\bclassName\b|props\.|\.\.\./.test(expr.slice(1, -1).replace(/"[^"]*"|'[^']*'|`[^`]*`/g, ""))) for (const w of ws) wild.add(w);
 			groups.push(ws);
 		}
-		for (const m of src.matchAll(/\bclass="([^"]*)"/g)) groups.push(m[1]!.split(/\s+/).filter(Boolean));
-		for (const m of src.matchAll(/\bhtml\(\s*"[\w-]+"\s*,\s*("[^"]*"|`[^`]*`)/g)) groups.push(words(m[1]!));
+		for (const m of src.matchAll(/<([a-z][\w-]*)\b[^<>]*?\bclass="([^"]*)"/g)) {
+			groups.push(m[2]!.split(/\s+/).filter(Boolean));
+			onTag(m[1], m[2]!.split(/\s+/).filter(Boolean));
+		}
+		for (const m of src.matchAll(/\bhtml\(\s*"([\w-]+)"\s*,\s*("[^"]*"|`[^`]*`)/g)) {
+			groups.push(words(m[2]!));
+			onTag(m[1], words(m[2]!));
+		}
 		for (const m of src.matchAll(/classList\.(?:add|toggle|replace)\(([^)]*)\)/g)) for (const w of words(m[1]!)) wild.add(w);
 	}
 	const pairs = new Set<string>();
@@ -93,11 +109,11 @@ export function classMeets(root = "public"): Meets {
 		if (!named(a) || !named(b) || !known.has(a) || !known.has(b)) return true;
 		return wild.has(a) || wild.has(b) || pairs.has(`${a} ${b}`);
 	};
-	return { meet, wild, known, mentioned };
+	return { meet, wild, known, mentioned, tags };
 }
 
-/** A complex selector's subject: its last compound, the classes it requires, and its pseudo-element. */
-export function subject(sel: string): { classes: string[]; pseudo: string } {
+/** A complex selector's subject: its last compound, the classes it requires, its element (or none), and its pseudo-element. */
+export function subject(sel: string): { classes: string[]; pseudo: string; tag?: string } {
 	let depth = 0;
 	let last = 0;
 	for (let i = 0; i < sel.length; i++) {
@@ -115,7 +131,7 @@ export function subject(sel: string): { classes: string[]; pseudo: string } {
 		if (!depth) bare += c;
 		if (c === ")" || c === "]") depth--;
 	}
-	return { classes: [...bare.matchAll(/\.([\w-]+)/g)].map((m) => m[1]!), pseudo: /::?(before|after|placeholder|marker|selection|backdrop|-webkit-[\w-]+)\b/.exec(bare)?.[1] ?? "" };
+	return { classes: [...bare.matchAll(/\.([\w-]+)/g)].map((m) => m[1]!), pseudo: /::?(before|after|placeholder|marker|selection|backdrop|-webkit-[\w-]+)\b/.exec(bare)?.[1] ?? "", tag: /^([a-z][\w-]*)/i.exec(bare)?.[1]?.toLowerCase() };
 }
 
 /** Whether one element (or pseudo-element) could match both complex selectors' subjects. */
@@ -123,5 +139,9 @@ export function mayMeet(meets: Meets, a: string, b: string): boolean {
 	const sa = subject(a);
 	const sb = subject(b);
 	if (sa.pseudo !== sb.pseudo) return false;
+	if (sa.tag && sb.tag && sa.tag !== sb.tag) return false;
+	// A class the markup only puts on other elements can't be on this one.
+	const fits = (classes: string[], tag?: string) => !tag || classes.every((c) => !meets.known.has(c) || meets.wild.has(c) || [...(meets.tags.get(c) ?? ["*"])].some((t) => t === "*" || t === tag));
+	if (!fits(sa.classes, sb.tag) || !fits(sb.classes, sa.tag)) return false;
 	return sa.classes.every((x) => sb.classes.every((y) => meets.meet(x, y)));
 }

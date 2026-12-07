@@ -84,6 +84,8 @@ const FORCED: Record<string, { self: string[]; up: string[] }> = {
 	active: { self: ["active", "hover"], up: ["active", "hover"] },
 };
 const CONTROLS = 'button, a[href], input, select, textarea, summary, [role="button"], [role="tab"], [role="switch"]';
+/** A disabled control can be pointed at, but not focused or pressed. */
+const ENABLED = ':not(:disabled, [aria-disabled="true"])';
 
 /** Forces a state on every control inside `scope` (and their ancestors); returns what undoes it, or none if no control. */
 async function force(p: Page, scope: string, { self, up }: { self: string[]; up: string[] }): Promise<(() => Promise<void>) | undefined> {
@@ -92,7 +94,8 @@ async function force(p: Page, scope: string, { self, up }: { self: string[]; up:
 	await cdp.send("CSS.enable");
 	const { root } = await cdp.send("DOM.getDocument", { depth: -1 });
 	const { nodeId: scopeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: scope });
-	const { nodeIds } = await cdp.send("DOM.querySelectorAll", { nodeId: scopeId, selector: CONTROLS });
+	const selector = self.includes("hover") && !self.includes("active") ? CONTROLS : CONTROLS.split(", ").map((c) => `${c}${ENABLED}`).join(", ");
+	const { nodeIds } = await cdp.send("DOM.querySelectorAll", { nodeId: scopeId, selector });
 	if (!nodeIds.length) {
 		await cdp.detach();
 		return undefined;
