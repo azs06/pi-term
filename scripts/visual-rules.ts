@@ -8,6 +8,13 @@
  * edge falls in a pixel. Adjacent scale steps differ by 4 levels or more (gray-l2 to gray-l3), so 2 still sees them.
  */
 export const TOLERANCE = 2;
+/**
+ * A forced state's shot (a hover, a focus, a press) draws its rounded rings and shadows through one more compositing
+ * pass, and an edge pixel of one may land 3 or 4 levels off between two runs of one commit (one pixel in 208 shots).
+ * Those shots are compared at this tolerance; a state that changes, changes far more.
+ */
+export const STATE_TOLERANCE = 4;
+export const toleranceFor = (name: string) => (/--(?:hover|focus|active)--/.test(name) ? STATE_TOLERANCE : TOLERANCE);
 
 /** A finding: its key, the measured value (a ratio or px) and what it means in words. */
 export type Finding = { key: string; value: number; what: string };

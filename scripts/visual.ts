@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
-import { EXCEPTIONS, judge, pixelsDiffer, TOLERANCE, type Finding } from "./visual-rules.ts";
+import { EXCEPTIONS, judge, pixelsDiffer, STATE_TOLERANCE, TOLERANCE, toleranceFor, type Finding } from "./visual-rules.ts";
 
 export { EXCEPTIONS, judge, pixelsDiffer, TOLERANCE };
 
@@ -111,7 +111,11 @@ async function force(p: Page, scope: string, { self, up }: { self: string[]; up:
 		}
 	}
 	for (const id of ups) if (!nodeIds.includes(id)) await cdp.send("CSS.forcePseudoState", { nodeId: id, forcedPseudoClasses: up });
+	// A forced state starts its transitions on the next style pass: with them off, each control draws at its end value
+	// at once, so two runs draw the same pixels.
+	const still = await p.addStyleTag({ content: "*, *::before, *::after { transition: none !important; }" });
 	for (const id of nodeIds) await cdp.send("CSS.forcePseudoState", { nodeId: id, forcedPseudoClasses: self });
+	await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
 	await p.evaluate(() => {
 		for (const a of document.getAnimations()) {
 			try {
@@ -124,6 +128,7 @@ async function force(p: Page, scope: string, { self, up }: { self: string[]; up:
 	});
 	return async () => {
 		for (const id of [...ups, ...nodeIds]) await cdp.send("CSS.forcePseudoState", { nodeId: id, forcedPseudoClasses: [] }).catch(() => {});
+		await still.evaluate((el) => el.remove());
 		await cdp.detach();
 	};
 }
@@ -336,7 +341,7 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 					o.putImageData(d, w * 2, 0);
 					return { n, within, sized: ia.width !== ib.width || ia.height !== ib.height, png: out.toDataURL("image/png") };
 				},
-				[`data:image/png;base64,${ra.toString("base64")}`, `data:image/png;base64,${rb.toString("base64")}`, TOLERANCE] as const,
+				[`data:image/png;base64,${ra.toString("base64")}`, `data:image/png;base64,${rb.toString("base64")}`, toleranceFor(name)] as const,
 			);
 			jitter += res.within;
 			if (res.n === 0 && !res.sized) continue;
@@ -347,7 +352,7 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 	} finally {
 		await browser.close();
 	}
-	const note = `${jitter} px differed by ${TOLERANCE} levels or less (edge anti-aliasing) and were not counted.`;
+	const note = `${jitter} px differed by ${TOLERANCE} levels or less (${STATE_TOLERANCE} in a state's shot; edge anti-aliasing) and were not counted.`;
 	writeFileSync(
 		join(out, "summary.md"),
 		changed.length ? `${changed.length} of ${names.length} shots differ (each file: before, after, the difference in red). ${note}\n\n${lines.join("\n")}\n` : `All ${names.length} shots are the same. ${note}\n`,
