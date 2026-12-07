@@ -12,7 +12,7 @@ it("public/app/tokens.css is the generator's output", async () => {
 it("every generated colour pair meets its contrast", () => {
 	const { checks, failed } = generate();
 	// The exact count, so a refactor can't drop checks unnoticed: update it when roles or surfaces change.
-	expect(checks.length).toBe(1130);
+	expect(checks.length).toBe(1146);
 	expect(failed.map((c) => `${c.what}: ${c.ratio.toFixed(2)}:1 < ${c.min}`)).toEqual([]);
 });
 
@@ -42,8 +42,8 @@ it("every colour role is read somewhere, or reserved on purpose", async () => {
 	expect(unread).toEqual([]);
 });
 
-// The debts the guard doesn't fail yet (scripts/css-guard.ts debts()), over style.css and the CSS the app injects,
-// pinned so they can only fall. Adding one fails here; removing one fails too, until its pin is lowered to the new
+// The debt the guard doesn't fail yet (scripts/css-guard.ts debts()), over style.css and the CSS the app injects,
+// pinned so it can only fall. Adding one fails here; removing one fails too, until its pin is lowered to the new
 // count, so the pin never goes stale and the debt can't creep back. (An equal trade, one removed and one added, passes:
 // review catches that, not this.)
 it("style.css's known debts only fall", async () => {
@@ -52,12 +52,10 @@ it("style.css's known debts only fall", async () => {
 	const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(tsx?|js)$/.test(e.name) ? [`${d}/${e.name}`] : []));
 	const injected = (await Promise.all(walk("public").map((f) => readFile(f, "utf8")))).flatMap((src) => injectedCss(src).map((b) => b.text));
 	// Each stylesheet on its own: an injected block lives in its own shadow root, so its selectors are its own.
-	const now = { colorMix: 0, opacity: 0, repeatedSelectors: 0 };
+	const now = { repeatedSelectors: 0 };
 	for (const css of [(await import("../../scripts/css-guard.ts")).stylesheet().text, ...injected]) for (const [k, n] of Object.entries(debts(css))) now[k as keyof typeof now] += n;
-	const pins = { colorMix: 46, opacity: 11, repeatedSelectors: 76 };
+	const pins = { repeatedSelectors: 76 };
 	const how = {
-		colorMix: "a color-mix() tint, use a role (--color-tint-hover, --color-tint-active, a fill or a border role)",
-		opacity: "an opacity between 0 and 1 on a control or words, use --color-text-muted, -faint or the disabled roles",
 		repeatedSelectors: "a selector defined again in the same context, add to its first rule instead",
 	};
 	for (const k of Object.keys(pins) as (keyof typeof pins)[]) {

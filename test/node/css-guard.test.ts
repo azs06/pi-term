@@ -136,7 +136,6 @@ it("allows tokens, hairlines, safe-area arithmetic, masks, em sizes and system c
 	margin-top: -3px;
 	mask-image: linear-gradient(to bottom, transparent, #000 6px);
 	background: var(--avatar-orange);
-	background: color-mix(in srgb, currentColor 7%, transparent);
 }
 @media (forced-colors: active) { .b { outline: 2px solid CanvasText; } }`),
 	).toEqual([]);
@@ -174,8 +173,8 @@ it("allows sizes, tracking and motion that read tokens, relative units, a 1px ha
 	animation: turn var(--duration-spin) linear infinite;
 	animation: blink var(--duration-blink) steps(1) infinite;
 	animation-delay: calc(var(--face-phase, 0s) + var(--face-dot-stagger));
-	top: 13px;
-	grid-template-columns: 76px 1fr;
+	top: 3px;
+	grid-template-columns: var(--size-72) 1fr;
 	--sidebar-w: 268px;
 }`),
 	).toEqual([]);
@@ -199,7 +198,7 @@ it("allows the shapes it should: layout tokens, the three families, hairline and
 	border-width: 0 0 3px;
 	box-shadow: var(--shadow-2), var(--shadow-highlight);
 	box-shadow: inset 0 0 0 1px var(--color-border);
-	box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--color-success-mark) 22%, transparent);
+	box-shadow: 0 0 0 2.5px var(--color-success-halo);
 	box-shadow: 0 0 0 200vmax var(--color-scrim);
 	box-shadow: 0 -1px 0 var(--color-border-subtle), var(--shadow-edge-up);
 	box-shadow: -1px 0 0 var(--color-border-subtle);
@@ -241,10 +240,21 @@ it("fails a token redefined outside tokens.css, given what tokens.css declares",
 	expect(out(".a { --mine: var(--space-2); }")).toEqual([]);
 });
 
-it("counts the debts: color-mix(), dims and every definition after a selector's first, in its context", () => {
-	expect(debts(".a { color: color-mix(in srgb, red 5%, blue); background: COLOR-MIX(in srgb, red, blue); }").colorMix).toBe(2);
+it("fails a mix, a dim, a raw position or track, and a fallback that never draws", () => {
+	const tokens = new Set(["--color-primary", "--space-2"]);
+	const out = (css: string) => checkCss(css, { tokens }).map((p) => p.why);
+	expect(out(".a { color: color-mix(in srgb, var(--color-text) 5%, transparent); background: COLOR-MIX(in srgb, var(--a), var(--b)); }")).toEqual(["color-mix() outside the roles", "color-mix() outside the roles"]);
 	const dims = ".a { opacity: 0.5; } .b { opacity: 50%; } .c { opacity: calc(1 - .5); } .d { opacity: .3 !IMPORTANT; } .e { opacity: 0.0; } .f { opacity: 1; } .g { opacity: 100%; } .h { opacity: var(--progress); } @keyframes k { 50% { opacity: 0.4; } }";
-	expect(debts(dims).opacity, "0.5, 50%, calc(), .3; not 0.0, 1, 100%, a script's var() or a keyframe").toBe(4);
+	expect(out(dims), "0.5, 50%, calc(), .3; not 0.0, 1, 100%, a script's var() or a keyframe").toEqual(Array(4).fill("dimmed by opacity"));
+	expect(out(".a { top: 9px; right: -12px; inset: 0 16px auto; transform: translateY(8px); outline-offset: 4px; scroll-padding-bottom: 24px; }")).toEqual(Array(6).fill("raw position"));
+	expect(out(".a { top: -1px; left: 0.5px; transform: translate(1.5px, -3px) scale(1.1); bottom: calc(100% + var(--space-2)); top: calc(var(--space-4) - 1px); right: calc(env(safe-area-inset-right) + 8px); }"), "nudges and adjusted tokens").toEqual([]);
+	expect(out(".a { grid-template-columns: 76px minmax(0, 1fr); grid-auto-rows: minmax(30px, auto); }")).toEqual(["raw grid track", "raw grid track"]);
+	expect(out(".a { grid-template-columns: var(--size-72) minmax(0, 1fr) 1px; }")).toEqual([]);
+	expect(out(".a { background: var(--color-primary, var(--color-text)); margin: var(--space-2, var(--space-3)); }")).toEqual(["a fallback for --color-primary, which is always defined", "a fallback for --space-2, which is always defined"]);
+	expect(out(".a { width: var(--drawer-w, 300px); }"), "a script's property may be unset").not.toContain("a fallback for --drawer-w, which is always defined");
+});
+
+it("counts the debt: every definition after a selector's first, in its context", () => {
 	const repeated = `.a {} .a {} .a {} .b {}
 @media (min-width: 1px) { .a {} .b {} .b {} }
 @media (min-width: 1px) { .b {} }

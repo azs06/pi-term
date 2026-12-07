@@ -17,8 +17,11 @@ body.sg {
 	font: var(--type-body);
 }
 .sg-layout {
+	/* The guide's nav, and its swatch cards' least width: layout tokens of its own. */
+	--sg-nav: 220px;
+	--sg-card: 220px;
 	display: grid;
-	grid-template-columns: 220px minmax(0, 1fr);
+	grid-template-columns: var(--sg-nav) minmax(0, 1fr);
 	min-height: 100dvh;
 }
 @media (max-width: 719px) {
@@ -237,7 +240,7 @@ body.sg {
 }
 .sg-scales {
 	display: grid;
-	grid-template-columns: 64px repeat(12, minmax(0, 1fr));
+	grid-template-columns: var(--size-64) repeat(12, minmax(0, 1fr));
 	gap: var(--space-0-5);
 	align-items: center;
 	margin: 0 0 var(--space-4);
@@ -273,7 +276,7 @@ body.sg {
 }
 .sg-cards {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(var(--sg-card), 1fr));
 	gap: var(--space-3);
 }
 .sg-cards a {

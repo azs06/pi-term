@@ -151,7 +151,11 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-disabled-fill` / `-text` / `-border` | gray-3 / gray-9 / gray-6 | same | a disabled control. `:disabled` and `[aria-disabled="true"]` re-theme a control's roles onto these (tokens.css), as a surface does, so a button, field, switch or menu row each take the one look through the roles it reads; nothing is dimmed by opacity. It goes on a control, never on a row or a container that holds live controls or words to read (a machine that can't be picked is `data-unavailable`, its name muted). A button disabled because it has nothing to open (a heading pinned open, a row with no detail, a repo's "Added") is `data-static` and keeps its look. Buttons drawn in ink or a section's own fill (primary, danger, ghost) take the look in one rule, last in style.css; a switch's knob is the disabled text; a ticked box or chosen radio keeps its mark in it. Checked: disabled text 3:1 on the disabled fill, and on bg, canvas and surface. |
 | `--color-text-selection` | blue-5 | blue-6 | `::selection` |
 | `--color-scrim` | black 45% | black 70% | behind a dialog |
-| `--color-chart-1` / `-2` / `--color-chart-grid` | gray-12 / 11 / 6 | same | Usage's bars: charts are ink, not hue |
+| `--color-chart-1` / `-2` / `-3` / `--color-chart-grid` | gray-12 / 11 / 9 / 6 | same | Usage's bars, Memory's meter: charts are ink, not hue; the third series is checked at 3:1 on the page and a card |
+| `--color-border-faint` | gray-6 at 60% | same | a divider fainter than a card's edge: inside a tile, between a preview's rows |
+| `--color-scrollbar` / `--color-scroll-shade` | gray-12 at 28% / 18% | same | a scrollbar's thumb; the shade at a scroller's edge with more beyond it |
+| `--color-underline` / `-faint` | the words' colour at 70% / 40% | same | a link's underline; a quieter one in long text (a report) |
+| `--color-halo` / `--color-success-halo` / `--color-warning-halo` | gray-12 at 18%; green-9, amber-9 at 22% | gray-12; green-11, amber-9 | the 2px or 3px ring round a pressed chip, and round a live or building dot |
 
 ### 3.4 Meaning roles (tier 2)
 
@@ -281,7 +285,7 @@ Rules:
   styleguide's rendered check holds every control to 44px each way on touch (§7).
 - **Sizes** (widths, heights, their min and max, flex bases): `--size-*`, named by the px value as `--font-size-*`
   are (and as Primer's base sizes are): 2px steps from 2 to 40, then 44, 48, 52, 56, 64, 72, 96, 120, and the layout
-  widths 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760. The scale fixes which sizes
+  widths 160, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760. The scale fixes which sizes
   exist; what a size is for is the rule's. Semantic sizes on top: `--icon-size-xs` … `-2xl` (12, 14, 16, 18, 20, 24),
   `--touch-target` (44, a finger's target: inside `pointer: coarse`, and in the phone-width rules, 640 and 719px),
   `--control-h-*`, and the layout tokens below. A spacing token is not a size: a box 16px wide is `--size-16`.
@@ -412,29 +416,34 @@ or without a leading digit, nested in a function, a `var()` fallback), and fails
   other token in a length's place;
 - `var(--x)` where nothing declares `--x`, with or without a fallback (a fallback that always wins is a retired
   name), where a declaration is a CSS one or a script's `setProperty` or style-object key (a read doesn't count,
-  nor a comment).
+  nor a comment); and a fallback for a token tokens.css always defines (it never draws);
+- a position over 3px (`top`, `inset`, a scroll margin or padding, a ring's or underline's offset, a translation),
+  unless it is a token or a literal adjusting one inside arithmetic (`calc(var(--space-4) - 1px)`): 3px or less is
+  optical alignment;
+- a grid track in px other than 1px: a `--size-*` or a layout token;
+- a `color-mix()`: a tint or a blend is a colour role, generated and checked in tokens.css;
+- an `opacity` between 0 and 1 outside keyframes: quieter words are `--color-text-muted` or `-faint`, a disabled
+  control takes the disabled roles, a hover its `-hover` role (a script's `var()`, a drawer's progress, passes).
 
 A colour's name counts everywhere except in a property whose value is a name, so `animation: pulse-red` and
-`grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. Three debts the guard doesn't fail yet are
-counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so each can only fall:
-46 `color-mix()` tints (102 at #335), 11 opacities between 0 and 1 (34; dimmed controls and words, whose contrast
-nothing checks; a value a script sets is not counted), and 76 definitions of a selector after its first in the same
-context (116).
+`grid-area: red` pass and `border-image: linear-gradient(red, …)` fails. One debt the guard doesn't fail yet is
+counted over style.css and the injected CSS and pinned in test/node/design-tokens.test.ts, so it can only fall: 76
+definitions of a selector after its first in the same context (116 at #335). `color-mix()` tints (102 at #335) and
+opacities between 0 and 1 (34) were debts until #341, which made each a role and turned both into failures.
 
 It allows mask gradients, em and % sizes, unitless line heights, `linear` and `steps()`, named colours anywhere
-inside `@media (forced-colors: active)` (not inside `not (forced-colors: active)`), `color-mix()` of tokens (not
-contrast-checked), and seven declarations by their rule: `.files-media-video { background: #000 }` (a video's
+inside `@media (forced-colors: active)` (not inside `not (forced-colors: active)`), and seven declarations by their rule: `.files-media-video { background: #000 }` (a video's
 letterbox), `.viewer-body iframe { background: #fff }` (a hosted page's own ground), and the five colour roles
 re-themed in place above. Outside it: index.html's boot splash (it paints before the stylesheet loads), inline
 `style={{}}` (runtime values, but for the Files tree's indent), the layout tokens' raw lengths (§5), shadows other
-than `box-shadow` (`text-shadow`, `filter: drop-shadow()`; none are used), and three kinds of length the tokens don't
-cover: positions (`top`, `inset`), grid tracks (`grid-template-columns: 76px …`) and transforms.
+than `box-shadow` (`text-shadow`, `filter: drop-shadow()`; none are used), and a background's or mask's own
+position and size (a select's drawn chevron).
 
 The styleguide is checked as it renders (scripts/visual.ts, `.github/workflows/visual.yml`): axe-core's colour
 contrast in both themes, touch targets of 44px at 390px on a touch screen (a disabled control takes no tap, so it is
 none), and screenshots of every page and example against the PR's base. What those allow today is listed with its reason and its worst value in `EXCEPTIONS`
-(scripts/visual-rules.ts), which only shrinks: the faint role's own swatch, and PR 3's debts (line numbers and a
-pill's count dimmed by opacity below 4.5:1; eleven controls under 44px on touch). axe gives no verdict on disabled
+(scripts/visual-rules.ts), which only shrinks: today the faint role's own two swatches, and nothing else (#338 fixed
+the dimmed line numbers and counts and the eleven controls under 44px on touch). axe gives no verdict on disabled
 controls; their look is held by the screenshots alone. The styleguide shows what they check: the components' disabled,
 invalid and busy states, the context meter, toasts and tooltips, sidebar rows, filters with counts, code lines and the
 empty states.

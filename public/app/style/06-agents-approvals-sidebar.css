@@ -428,7 +428,7 @@ body:not([data-tab="agent"]) .agent-next {
    at the page's foot while the fields scroll, over the page's own bottom padding. */
 .agent-form > .agent-actions {
 	position: sticky;
-	bottom: -40px;
+	bottom: calc(-1 * var(--space-10));
 	z-index: var(--z-raised);
 	margin-bottom: calc(-1 * var(--space-10));
 	padding: var(--space-3) 0 calc(16px + env(safe-area-inset-bottom));
@@ -454,7 +454,7 @@ body:not([data-tab="agent"]) .agent-next {
 @keyframes save-pill-in {
 	from {
 		opacity: 0;
-		transform: translateY(8px);
+		transform: translateY(var(--space-2));
 	}
 	to {
 		opacity: 1;
@@ -463,7 +463,7 @@ body:not([data-tab="agent"]) .agent-next {
 }
 .save-dock {
 	position: sticky;
-	bottom: 20px;
+	bottom: var(--space-5);
 	z-index: var(--z-sticky);
 	display: flex;
 	justify-content: center;
@@ -471,7 +471,7 @@ body:not([data-tab="agent"]) .agent-next {
 	pointer-events: none;
 }
 .page-view:has(.save-dock) {
-	scroll-padding-bottom: 96px;
+	scroll-padding-bottom: var(--size-96);
 }
 .save-pill {
 	pointer-events: auto;
@@ -528,7 +528,7 @@ body:not([data-tab="agent"]) .agent-next {
 		color: var(--color-text);
 	}
 	.save-pill > .save-pill-save:hover:not(:disabled) {
-		opacity: 0.9;
+		background: var(--color-primary-hover);
 	}
 }
 .save-pill > .save-pill-save {
@@ -555,13 +555,13 @@ body:not([data-tab="agent"]) .agent-next {
 }
 @media (max-width: 640px) {
 	.save-dock {
-		bottom: -40px;
+		bottom: calc(-1 * var(--space-10));
 		margin-top: 0;
 		margin-bottom: calc(-1 * var(--space-10));
 		justify-content: stretch;
 	}
 	.page-view:has(.save-dock) {
-		scroll-padding-bottom: 120px;
+		scroll-padding-bottom: var(--size-120);
 	}
 	.save-pill {
 		flex: 1;
@@ -1137,8 +1137,8 @@ a.setup-chip:hover {
 .avatar-unread {
 	display: none;
 	position: absolute;
-	top: -4px;
-	right: -5px;
+	top: calc(-1 * var(--space-1));
+	right: calc(-1 * var(--space-1));
 	min-width: var(--size-16);
 	height: var(--size-16);
 	padding: 0 var(--space-1);
@@ -1186,7 +1186,7 @@ a.setup-chip:hover {
 .sidebar .agent-new-thread {
 	position: absolute;
 	top: 50%;
-	right: 6px;
+	right: var(--space-1-5);
 	transform: translateY(-50%);
 	min-width: var(--size-26);
 	min-height: var(--size-26);
@@ -1202,7 +1202,7 @@ a.setup-chip:hover {
 	color: var(--color-text);
 }
 .sidebar .agent-item[data-agent="main"] .agent-new-thread:not([hidden]) ~ .agent-row-more {
-	right: 36px;
+	right: var(--size-36);
 }
 .sidebar .agent-item:is(:hover, :focus-within) .agent-row-more {
 	visibility: visible;
@@ -1363,7 +1363,7 @@ a.setup-chip:hover {
 }
 .device-dot[data-state="online"] {
 	background: var(--color-success-mark);
-	box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success-mark) 22%, transparent);
+	box-shadow: 0 0 0 2px var(--color-success-halo);
 }
 .device-dot[data-state="offline"] {
 	background: var(--color-text-faint);
@@ -1563,7 +1563,7 @@ a.setup-chip:hover {
 	}
 	body:not([data-sidebar="open"]) .sidebar .devices-dots {
 		position: absolute;
-		right: -5px;
+		right: calc(-1 * var(--space-1));
 		bottom: -3px;
 		gap: var(--space-0-5);
 	}

@@ -85,7 +85,7 @@ body {
 	scrollbar-color: transparent transparent;
 }
 *:is(:hover, :focus-within) {
-	scrollbar-color: color-mix(in srgb, var(--color-text) 28%, transparent) transparent;
+	scrollbar-color: var(--color-scrollbar) transparent;
 }
 /* Safari, which draws its own from these instead. */
 @supports not (scrollbar-color: auto) {
@@ -103,7 +103,7 @@ body {
 		background-color: transparent;
 	}
 	:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
-		background-color: color-mix(in srgb, var(--color-text) 28%, transparent);
+		background-color: var(--color-scrollbar);
 	}
 }
 
@@ -422,8 +422,8 @@ body[data-tab="agent-page"] {
 .model::after {
 	content: "";
 	position: absolute;
-	right: 10px;
-	top: calc(50% - 6px);
+	right: var(--size-10);
+	top: calc(50% - var(--space-1-5));
 	width: var(--size-12);
 	height: var(--size-12);
 	background: var(--color-text-muted);
@@ -511,7 +511,7 @@ body[data-tab="agent-page"] {
 }
 .files-search-icon {
 	position: absolute;
-	left: 9px;
+	left: var(--space-2);
 	width: var(--icon-size-md);
 	height: var(--icon-size-md);
 	color: var(--color-text-muted);
@@ -536,7 +536,7 @@ body[data-tab="agent-page"] {
 }
 .files-kbd {
 	position: absolute;
-	right: 7px;
+	right: var(--space-1-5);
 	padding: var(--space-0-5) var(--space-1);
 	border-radius: var(--radius-xs);
 	border: 1px solid var(--color-border-subtle);
@@ -647,7 +647,6 @@ body[data-tab="agent-page"] {
 .files-node.is-active .files-node-chev,
 .files-node.is-active .files-node-icon {
 	color: var(--color-on-selected);
-	opacity: 0.9;
 }
 .files-node-name {
 	flex: 1;
@@ -1192,7 +1191,7 @@ body[data-tab="agent-page"] {
 		margin: 0;
 	}
 	.files-shell {
-		grid-template-columns: minmax(232px, 276px) minmax(0, 1fr);
+		grid-template-columns: minmax(var(--size-240), var(--size-280)) minmax(0, 1fr);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-1);
@@ -1298,14 +1297,15 @@ a.side-row:hover {
 .project-row-fold .icon {
 	width: var(--icon-size-md);
 	height: var(--icon-size-md);
-	opacity: 0.75;
+	/* Quieter than the row's words until the row is pointed at. */
+	color: var(--color-text-faint);
 	transition:
 		transform var(--duration-base) var(--ease-standard),
-		opacity var(--duration-base) var(--ease-standard);
+		color var(--duration-base) var(--ease-standard);
 }
 .project-item:hover > .project-row-fold .icon,
 .project-row-fold:focus-visible .icon {
-	opacity: 1;
+	color: inherit;
 }
 /* On the chevron itself, a step more than the row's hover (and than the "on screen" fill it may sit on): what a click
    there does differs from the row's. A tint of the row's own ink, so it suits the sidebar in either theme. */
@@ -1800,7 +1800,7 @@ a.side-row.session-link[aria-current="page"] {
 }
 .repo-status-badge.dirty {
 	background: var(--color-warning-bg);
-	border: 1px solid color-mix(in srgb, var(--color-warning-mark) 35%, transparent);
+	border: 1px solid var(--color-warning-border);
 	color: var(--color-warning-mark);
 }
 .repo-status-badge.clean {
@@ -2093,7 +2093,6 @@ a.side-row.session-link[aria-current="page"] {
 		box-shadow: var(--shadow-2);
 	}
 	.session-item > .session-pr-link.pr-merged:hover .session-pr-out {
-		opacity: 1;
 		color: var(--color-merged);
 	}
 }
@@ -2124,18 +2123,15 @@ a.side-row.session-link[aria-current="page"] {
 	width: var(--icon-size-xs);
 	height: var(--icon-size-xs);
 	margin-left: 1px;
-	color: var(--color-text-muted);
-	opacity: 0.62;
+	color: var(--color-text-faint);
 	stroke-width: 1.75;
 	transition:
 		transform var(--duration-base) var(--ease-standard),
-		opacity var(--duration-base) var(--ease-standard),
 		color var(--duration-base) var(--ease-standard);
 }
 @media (hover: hover) {
 	.session-pr-link:hover .session-pr-out {
 		color: var(--color-text);
-		opacity: 1;
 	}
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -2217,7 +2213,7 @@ a.side-row.session-link[aria-current="page"] {
 @container sessions (min-width: 720px) {
 	.session-list {
 		/* What a PR waits on as wide as its words, at most 192px: the titles keep the rest. */
-		grid-template-columns: minmax(0, 1fr) auto fit-content(192px) auto;
+		grid-template-columns: minmax(0, 1fr) auto fit-content(var(--size-200)) auto;
 	}
 	.session-row > .session-checks {
 		grid-column: 3;
@@ -2253,7 +2249,7 @@ a.side-row.session-link[aria-current="page"] {
 	padding: var(--space-1-5);
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-full);
-	background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg));
+	background: var(--color-tint-subtle);
 }
 /* Focused, the box takes the fields' one focus mark (its edge in --focus, two pixels); the text inside, none of its own. */
 .session-new:has(.session-task:focus-visible) {

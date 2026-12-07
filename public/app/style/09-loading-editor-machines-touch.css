@@ -76,7 +76,7 @@
 	/* Still there, so the wait still shows: a steady bar, dimmed, instead of one moving. */
 	.chat-syncing::after {
 		width: 100%;
-		opacity: 0.5;
+		background: var(--color-text-faint);
 	}
 }
 
@@ -307,7 +307,7 @@
 }
 .machine-tag-restricted {
 	color: var(--color-warning-mark);
-	border-color: color-mix(in srgb, var(--color-warning-mark) 40%, transparent);
+	border-color: var(--color-warning-border);
 }
 .machine-tag-current {
 	color: var(--color-text);
@@ -429,9 +429,9 @@
 	padding: var(--space-2) var(--space-2);
 	font: var(--type-small);
 	color: var(--color-text);
-	border: 1px solid color-mix(in srgb, var(--color-warning-mark) 45%, transparent);
+	border: 1px solid var(--color-warning-border);
 	border-radius: var(--radius-md);
-	background: color-mix(in srgb, var(--color-warning-mark) 10%, transparent);
+	background: var(--color-warning-bg);
 }
 .add-machine .pair-presets {
 	margin: 0;

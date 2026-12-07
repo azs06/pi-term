@@ -338,8 +338,22 @@ ROLES.push(
 	role("warning-mark", "amber-11", "amber-9"),
 	role("danger-mark", "red-9", "red-11", { graphite: both(GRAPHITE_HUE.danger) }),
 );
-// Charts are ink: a series, a second series, the grid.
-ROLES.push(role("chart-1", "gray-12"), role("chart-2", "gray-11"), role("chart-grid", "gray-6"));
+// Charts are ink: a series, a second series, a third (Memory's word-for-word share), the grid.
+ROLES.push(role("chart-1", "gray-12"), role("chart-2", "gray-11"), role("chart-3", "gray-9", "gray-9", { graphite: both("gray-d10") }), role("chart-grid", "gray-6"));
+// What the app drew with color-mix() in its rules, as roles (each mix moved to its nearest step):
+// a scrollbar's thumb; the shade at a scroller's edge with more beyond it; a divider fainter than a card's edge (inside
+// a tile or a list's rows); a link's underline, and a quieter one (a report's long text); the halo round a pressed
+// chip and a live dot's.
+ROLES.push(
+	role("scrollbar", tint("gray-12", 0.28)),
+	role("scroll-shade", tint("gray-12", 0.18)),
+	role("border-faint", tint("gray-6", 0.6), tint("gray-6", 0.6), { graphite: both(tint("gray-d12", 0.08)) }),
+	role("underline", tint("currentColor", 0.7)),
+	role("underline-faint", tint("currentColor", 0.4)),
+	role("halo", tint("gray-12", 0.18)),
+	role("success-halo", tint("green-9", 0.22), tint("green-11", 0.22)),
+	role("warning-halo", tint("amber-9", 0.22)),
+);
 // Tier 3: syntax colours (Shiki's CSS-variables theme), kept from style.css; outside the meaning hues, code only.
 // Graphite takes their dark halves (it is dark in both themes); the comment is the surface's muted words.
 ROLES.push(
@@ -453,6 +467,8 @@ function checksFor(surface: Surface, theme: Theme): Check[] {
 		add(`${r}-solid`, "bg", 3);
 		if (surface === "page" || surface === "nav") add(`${r}-solid`, "raised", 3);
 	}
+	// A chart's third series is a graphic (Memory's meter and its key): 3:1 on the page and a card.
+	for (const g of ["bg", "surface"]) add("chart-3", g, 3);
 	// Code is read on a fill and on a card.
 	for (const c of ["code-keyword", "code-string", "code-function", "code-constant", "code-comment"])
 		for (const g of ["fill", "surface"]) add(c, g, 4.5);
@@ -497,7 +513,7 @@ export const DISABLED: [string, string][] = [
 	...["border-subtle", "border", "border-hover", "border-strong", "border-strong-hover", "danger-border", "selected-edge"].map((r): [string, string] => [r, "disabled-border"]),
 ];
 /** The size scale (px): 2px steps to 40, 4px steps to 56, then the few larger boxes and the layout widths in use. */
-const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 44, 48, 52, 56, 64, 72, 96, 120, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760];
+const SIZES = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 44, 48, 52, 56, 64, 72, 96, 120, 160, 200, 240, 280, 320, 360, 400, 420, 480, 520, 560, 600, 640, 680, 720, 760];
 /** The faces' loops and their one gesture: a dot's bounce (and the stagger between three), a glow, a spark, a perk,
  * a blink (every 7.2s; every 6.4s on a face whose turn it is), a drift, a breath, and the wince when a run fails. */
 const FACE_MOTION: [string, string][] = [["dot", "1.8s"], ["dot-stagger", "0.3s"], ["glow", "2.2s"], ["spark", "2.6s"], ["perk", "5.4s"], ["blink", "7.2s"], ["blink-fast", "6.4s"], ["drift", "3.8s"], ["breathe", "4s"], ["wince", "0.52s"]];

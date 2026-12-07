@@ -20,13 +20,13 @@
 	right: -1px;
 	width: var(--size-18);
 	height: var(--size-18);
-	background: color-mix(in srgb, var(--color-text) 14%, var(--color-surface));
+	background: var(--color-fill-active);
 	border-bottom-left-radius: var(--radius-xs);
 }
 .tile-kind {
 	position: absolute;
-	left: 12px;
-	bottom: 9px;
+	left: var(--space-3);
+	bottom: var(--space-2);
 	font: var(--type-badge);
 	line-height: 1;
 	color: var(--color-text-muted);
@@ -54,7 +54,7 @@
 /* The ⋯ button at the card's foot, beside the name and its line. */
 .artifact-card .artifact-more {
 	position: absolute;
-	right: 4px;
+	right: var(--space-1);
 	top: calc(var(--preview-h) + 6px);
 }
 @media (pointer: coarse) {
@@ -348,7 +348,7 @@ a.side-row > * {
 	transition: transform var(--duration-base) var(--ease-standard);
 }
 .switch:checked::before {
-	transform: translateX(18px);
+	transform: translateX(var(--size-18));
 }
 .switch:disabled {
 	cursor: not-allowed;
@@ -711,7 +711,7 @@ a.integration-out {
 	gap: var(--space-1);
 	color: var(--color-accent);
 	text-decoration: underline;
-	text-decoration-color: color-mix(in srgb, currentColor 70%, transparent);
+	text-decoration-color: var(--color-underline);
 	text-underline-offset: 3px;
 }
 .integration-warn a {
@@ -782,7 +782,7 @@ a.integration-out:hover {
 	margin: var(--space-0-5) 0;
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-lg);
-	background: var(--color-fill, color-mix(in srgb, var(--color-text) 5%, var(--color-surface)));
+	background: var(--color-fill);
 	color: var(--color-text);
 }
 .copy-row > .code-head {
@@ -983,7 +983,7 @@ a.integration-out:hover {
 	overflow: auto;
 	display: flex;
 	flex-direction: column;
-	background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg));
+	background: var(--color-tint-subtle);
 }
 .viewer-doc {
 	flex: none;
@@ -1073,7 +1073,7 @@ a.integration-out:hover {
 	max-height: min(70vh, var(--size-720));
 }
 .file-table:focus-visible {
-	outline: var(--focus-ring-width) solid var(--color-focus, var(--color-text));
+	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: var(--focus-ring-offset);
 }
 .file-table table {
@@ -1657,7 +1657,7 @@ body[data-thread] .chat-status {
 	.agent-add::after {
 		content: "";
 		position: absolute;
-		inset: -4px 0 -4px -8px;
+		inset: calc(-1 * var(--space-1)) 0 calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
 	}
 }
 .agent-add[hidden] {
@@ -1908,7 +1908,7 @@ body:not([data-tab="agent"]) .bar-agent {
 	font: var(--type-button);
 }
 .temp-toggle:hover {
-	background: color-mix(in srgb, var(--color-text) 7%, var(--color-surface));
+	background: var(--color-tint-hover);
 }
 body:not([data-tab="agent"]) .temp-toggle,
 body:not([data-tab="agent"]) .temp-banner {
@@ -1968,7 +1968,7 @@ body:not([data-tab="agent"]) .temp-banner {
 }
 .composer.composer-temp {
 	border: 1.5px dashed var(--color-text-muted);
-	background: color-mix(in srgb, var(--color-bg) 45%, var(--color-surface));
+	background: var(--color-bg);
 }
 
 /* End this temporary chat?: the delete dialog's card; End and delete deletes it, so it is the dialog's one filled red

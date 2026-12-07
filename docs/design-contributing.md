@@ -26,7 +26,7 @@ A page for whoever changes the web app's stylesheet. The rules and the reasons a
   `prefers-reduced-motion` block.
 - **A state.** Disabled is `disabled` or `aria-disabled="true"` on the control: the roles do the rest. A button
   disabled because it has nothing to open is `data-static`. Hover and press on a transparent control are the tint
-  roles. Don't dim with `opacity`.
+  roles. Don't dim with `opacity` (the guard fails it), and don't mix a colour in a rule (`color-mix()` fails too).
 - **Something that floats.** A dialog is `<Dialog>`, which adds `.surface-raised`; a menu or popover puts
   `.surface-raised` on itself and sits on `--z-popover`.
 - **A component.** Add its example to `styleguide/components.html` in the markup its `.tsx` renders, with its own
@@ -82,6 +82,11 @@ that went, for you to move or delete.
 | reads a scale step, not a role | Read the role the step is for (`--color-border`, not `--gray-7`). |
 | redefines a colour role outside tokens.css, redefines a token outside tokens.css | Change it in `scripts/design-tokens.ts`; a role re-themed in place for what sits inside is allowed by selector in `runGuard`. |
 | `--x` is defined nowhere | A typo, or a retired name kept alive by its fallback: read the real token. |
+| a fallback for `--x`, which is always defined | Drop the fallback: tokens.css always defines `--x`, so it never draws. |
+| raw position | A `--space-*` (or a `--size-*` where the offset follows a box's size); a nudge of 3px or less is fine, and so is a literal adjusting a token (`calc(var(--space-4) - 1px)`). |
+| raw grid track | A `--size-*`, a semantic size or a layout token, as a box's width; `minmax(0, 1fr)` and `1px` are fine. |
+| color-mix() outside the roles | Use a role: a tint (`--color-tint-*`), a fill, a border (`--color-border-faint` … `-strong`), a meaning's `-bg` or `-border`, `--color-halo`, `--color-scroll-shade`, `--color-underline`. None fits: add one in `scripts/design-tokens.ts`, where it is checked. |
+| dimmed by opacity | Quieter words or icons are `--color-text-muted` or `--color-text-faint`; a disabled control takes the disabled roles; a hover is a `-hover` role. Keyframes may fade, and a script's `var()` may set it. |
 
-The pinned debts (`color-mix()` tints, fractional opacities, repeated selectors) fail when their count changes: a
-new one says what to use instead; one removed asks you to lower its pin to the new count.
+The pinned debt (repeated selectors) fails when its count changes: a new one says what to use instead; one removed
+asks you to lower its pin to the new count.

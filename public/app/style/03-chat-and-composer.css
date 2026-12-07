@@ -5,7 +5,7 @@
 	}
 	.report-head {
 		display: grid;
-		grid-template-columns: 28px minmax(0, 1fr);
+		grid-template-columns: var(--size-28) minmax(0, 1fr);
 		align-items: center;
 		gap: var(--space-1) var(--space-2);
 	}
@@ -251,7 +251,7 @@
 	background: var(--color-tint-hover);
 }
 .message-action:focus-visible {
-	outline: var(--focus-ring-width) solid var(--color-focus, var(--color-text-muted));
+	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: 1px;
 }
 /* "Copied" (or why not) beside the check, as a code block's Copy says it. */
@@ -309,8 +309,8 @@
 	border: 1px solid var(--color-border-subtle);
 }
 .reaction[data-mine="true"] {
-	background: color-mix(in srgb, var(--color-text) 14%, var(--color-surface));
-	border-color: color-mix(in srgb, var(--color-text) 45%, var(--color-border-subtle));
+	background: var(--color-fill-active);
+	border-color: var(--color-border-strong);
 }
 .reactions button.reaction:hover {
 	border-color: var(--color-text-muted);
@@ -376,7 +376,7 @@
 	color: var(--color-text-muted);
 }
 .message-menu .menu-emoji[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--color-text) 18%, transparent);
+	background: var(--color-tint-active);
 }
 .message-menu .menu-row {
 	display: flex;
@@ -555,19 +555,19 @@
 .body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
 	content: "";
 	position: absolute;
-	top: 37px;
+	top: var(--size-36);
 	bottom: 0;
 	right: 0;
 	width: var(--size-20);
 	pointer-events: none;
-	background: linear-gradient(to left, color-mix(in srgb, var(--color-text) 24%, transparent), transparent);
+	background: linear-gradient(to left, var(--color-scroll-shade), transparent);
 	border-radius: 0 0 var(--radius-lg) 0;
 }
 .body pre[data-code-block]:has(> .code-scroll[data-overflow="start"])::after,
 .body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
 	right: auto;
 	left: 0;
-	background: linear-gradient(to right, color-mix(in srgb, var(--color-text) 24%, transparent), transparent);
+	background: linear-gradient(to right, var(--color-scroll-shade), transparent);
 	border-radius: 0 0 0 var(--radius-lg);
 }
 .code-scroll[data-overflow="end"] {
@@ -604,7 +604,7 @@
 	.code-copy::after {
 		content: "";
 		position: absolute;
-		inset: -8px;
+		inset: calc(-1 * var(--space-2));
 	}
 	.code-tools {
 		gap: var(--space-2);
@@ -614,7 +614,7 @@
 		justify-content: center;
 	}
 	.code-tools > .code-copy::after {
-		inset: -8px -4px;
+		inset: calc(-1 * var(--space-2)) calc(-1 * var(--space-1));
 	}
 }
 
@@ -863,9 +863,9 @@
  */
 .tool-node {
 	position: absolute;
-	left: -22.5px;
+	left: calc(-1 * var(--size-22) - 0.5px);
 	/* Centred on the call's first line (14px code at 1.6). */
-	top: 15px;
+	top: calc(var(--space-4) - 1px);
 	width: var(--size-12);
 	height: var(--size-12);
 	border-radius: 50%;
@@ -931,7 +931,7 @@
 	flex: none;
 }
 .tool-list > .item.tool > .tool-node {
-	top: 8px;
+	top: var(--space-2);
 }
 
 .item.tool:is([data-state="running"], [data-state="starting"]) .tool-state {
@@ -1391,7 +1391,7 @@
 	position: absolute;
 	z-index: calc(var(--z-popover) - 2);
 	left: 0;
-	bottom: calc(100% + 8px);
+	bottom: calc(100% + var(--space-2));
 	box-sizing: border-box;
 	width: min(var(--size-480), 100%);
 	list-style: none;
@@ -1470,8 +1470,8 @@
 }
 .tray button {
 	position: absolute;
-	top: -6px;
-	right: -6px;
+	top: calc(-1 * var(--space-1-5));
+	right: calc(-1 * var(--space-1-5));
 	z-index: var(--z-raised);
 	width: var(--size-24);
 	height: var(--size-24);
@@ -1498,7 +1498,7 @@
 	.tray button::after {
 		content: "";
 		position: absolute;
-		inset: -10px;
+		inset: calc(-1 * var(--size-10));
 	}
 }
 .tray .file-chip {
@@ -1737,10 +1737,6 @@ textarea::placeholder {
 }
 .round .icon {
 	stroke-width: 2;
-}
-/* Stop is the filled button in Send's place while a task runs (Composer.tsx Actions); Send beside it steers, outlined. */
-#stop:hover {
-	background: color-mix(in srgb, var(--color-text) 80%, transparent);
 }
 /* +: outlined; tinted, and a cross, while its menu is open. */
 .add[aria-expanded="true"] {
@@ -2006,8 +2002,8 @@ select:disabled {
 	margin: 0;
 	padding: 0;
 	background: var(--color-bg);
-	/* An edge of 3:1 against the page in every style (the rule tokens are fainter than a control's edge may be). */
-	border: 1px solid color-mix(in srgb, var(--color-text) 45%, transparent);
+	/* A control's edge: 3:1 against the page. */
+	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-xs);
 	cursor: pointer;
 }
@@ -2021,27 +2017,27 @@ select:disabled {
 	pointer-events: none;
 }
 :root input[type="checkbox"]:not(.switch):checked {
-	background: var(--color-primary, var(--color-text));
-	border-color: var(--color-primary, var(--color-text));
+	background: var(--color-primary);
+	border-color: var(--color-primary);
 }
 /* The tick, in the color that reads on the primary. */
 :root input[type="checkbox"]:not(.switch):checked::before {
 	content: "";
 	width: var(--size-12);
 	height: var(--size-12);
-	background: var(--color-on-primary, var(--color-bg));
+	background: var(--color-on-primary);
 	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 10.5l3.5 3.5 7.5-8'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 /* A radio chosen: its ring in the primary, a dot in its middle. */
 :root input[type="radio"]:checked {
-	border-color: var(--color-primary, var(--color-text));
+	border-color: var(--color-primary);
 }
 :root input[type="radio"]:checked::before {
 	content: "";
 	width: var(--size-8);
 	height: var(--size-8);
 	border-radius: 50%;
-	background: var(--color-primary, var(--color-text));
+	background: var(--color-primary);
 }
 :root :is(input[type="checkbox"]:not(.switch), input[type="radio"]):disabled {
 	border-color: var(--color-disabled-border);

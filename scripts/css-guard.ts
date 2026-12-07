@@ -30,10 +30,17 @@
  *   variables  var(--x), with or without a fallback, where --x is declared nowhere (in CSS, or written by a script)
  *   lengths    each check above reads every length in the value: signed, with or without a leading digit, nested in
  *              a function, in a var() fallback
- * Not checked: positions (top, inset…), grid tracks and transforms. debts() counts what isn't failed yet.
+ *   positions  a px or rem offset (top, inset…), scroll margin or padding, ring or underline offset, or translation
+ *              over 3px (a nudge of 3px or less is optical alignment), unless it adjusts a token inside arithmetic
+ *   tracks     a px or rem grid track other than 1px: a --size-* or a layout token, as a box's width is
+ *   mixes      a color-mix(): a tint or blend is a colour role (tokens.css), so it is checked where words sit on it
+ *   dims       an opacity between 0 and 1 outside keyframes: a dimmed control or word is a colour role instead
+ *   fallbacks  var(--x, …) where tokens.css always defines --x: the fallback never draws, and hides a retired name
+ * debts() counts what isn't failed yet: a selector defined again in its context.
  * Allowed: mask images (their #000 sets alpha), em and % sizes (relative to the text they sit in), unitless line
  * heights, named colours inside @media (forced-colors: active) and in properties that don't take a colour (a
- * keyframes' or grid area's name), color-mix() of tokens, and the declarations a caller allows by selector.
+ * keyframes' or grid area's name), an opacity set by a script's var() (a drawer's progress), and the declarations a
+ * caller allows by selector.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -53,6 +60,10 @@ const HEX = /#[0-9a-f]{3,8}\b/i;
 const SPACE_PROPS = /^(?:gap|row-gap|column-gap|padding(?:-[a-z-]+)?|margin(?:-[a-z-]+)?)$/;
 const ARITHMETIC = /^(?:calc|env|max|min|clamp)$/i;
 const SIZE_PROPS = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis|flex)$/;
+/** Where a thing sits or how far it moves: an offset, a scroll margin, a ring's offset, a translation. */
+const POSITION_PROPS = /^(?:top|right|bottom|left|inset(?:-[a-z-]+)?|scroll-(?:margin|padding)(?:-[a-z-]+)?|outline-offset|text-underline-offset|translate|transform)$/;
+/** A grid's tracks. */
+const TRACK_PROPS = /^grid-(?:template|auto)-(?:columns|rows)$/;
 const MOTION_PROPS = /^(?:transition|animation)(?:-duration|-delay|-timing-function)?$/;
 /** A time other than 0s, signed or not (a negative delay starts a loop part-way). */
 const RAW_TIME = /(?<![\w.])-?(?!0+(?:\.0+)?m?s\b)(?:\d+\.?\d*|\.\d+)m?s\b/i;
@@ -67,7 +78,7 @@ const SCALE_READ = new RegExp(`var\\(\\s*--(?:${SCALES.join("|")})-[ld]?\\d+\\s*
  * column, a measure). Any other custom property holds a token, not a px value.
  */
 export const LAYOUT_TOKENS = new Set(
-	"gutter modal-height changes-w action-inset code-fade sidebar-w sidebar-rail-w preview-h measure doc-pad page-x page-top page-lead page-gap page-max page-rail card-pad-y card-pad-x section-gap sg-measure"
+	"gutter modal-height changes-w action-inset code-fade sidebar-w sidebar-rail-w preview-h measure doc-pad page-x page-top page-lead page-gap page-max page-rail card-pad-y card-pad-x section-gap sg-measure sg-nav sg-card"
 		.split(" ")
 		.map((n) => `--${n}`),
 );
@@ -323,6 +334,23 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 			if (lens.some((l) => Math.abs(l.n) !== 1)) say("raw size");
 			if (/var\(\s*--space-/.test(value) && !/\b(?:calc|max|min|clamp)\(/.test(value)) say("size from the spacing scale");
 		}
+		// Positions: an offset or a move is a token (a --space-* step, or a size where it follows a box's size), or a
+		// nudge of 3px or less on its own (optical alignment), or a literal adjusting a token inside arithmetic.
+		if (POSITION_PROPS.test(prop)) {
+			const ok = (l: Length) => (l.fn === undefined || /^(?:translate[xyz3d]*|scale|rotate)$/i.test(l.fn) ? Math.abs(l.n) <= 3 : ARITHMETIC.test(l.fn) && /\b(?:env|var)\(/.test(l.inner ?? ""));
+			if (lens.some((l) => !ok(l))) say("raw position");
+		}
+		// Tracks: a column's or row's width is a --size-* (or a semantic size or layout token), as a box's is.
+		if (TRACK_PROPS.test(prop) && lens.some((l) => Math.abs(l.n) !== 1 && !(l.fn && ARITHMETIC.test(l.fn) && /\bvar\(/.test(l.inner ?? "")))) say("raw grid track");
+		// Colour: a mix is a role (tokens.css), checked where text sits on it; an opacity between 0 and 1 dims a
+		// control or a word past what any contrast check sees. Keyframes fade; a script's var() is a progress.
+		if (/\bcolor-mix\(/i.test(value)) say("color-mix() outside the roles");
+		if (prop === "opacity" && !/@(?:-webkit-)?keyframes/.test(context)) {
+			const m = /^(\d*\.?\d+)(%?)$/.exec(value);
+			if (m ? parseFloat(m[1]!) / (m[2] ? 100 : 1) > 0 && parseFloat(m[1]!) / (m[2] ? 100 : 1) < 1 : /^calc\(/i.test(value)) say("dimmed by opacity");
+		}
+		// A fallback for a token tokens.css always defines never draws: it hides a typo, or a retired name's value.
+		if (opts.tokens) for (const v of value.matchAll(/var\(\s*(--[\w-]+)\s*,/g)) if (opts.tokens.has(v[1]!)) say(`a fallback for ${v[1]}, which is always defined`);
 		// Tracking: a --tracking-* token, or none.
 		if (prop === "letter-spacing" && !/^(?:0|normal|inherit|var\(--tracking-[\w-]+\))$/.test(value)) say("raw letter-spacing");
 		// Motion: durations and delays are --duration-* / --delay-* (or a face's --face-*); curves are --ease-*.
@@ -392,25 +420,13 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 }
 
 /**
- * The debts the guard doesn't fail yet, counted so they can only fall (test/node/design-tokens.test.ts pins each):
- * `color-mix()` tints outside the roles, an `opacity` between 0 and 1 outside keyframes (a dimmed control or word,
- * whose contrast nothing checks), and selectors defined more than once in the same context (a later rule overriding an
- * earlier one, so a rule's place in the file decides what wins), counting every definition after the first.
+ * The debt the guard doesn't fail yet, counted so it can only fall (test/node/design-tokens.test.ts pins it): selectors
+ * defined more than once in the same context (a later rule overriding an earlier one, so a rule's place in the file
+ * decides what wins), counting every definition after the first. (color-mix() tints and opacities were debts too,
+ * until #341 made each a role and the guard failed them.)
  */
-export function debts(css: string): { colorMix: number; opacity: number; repeatedSelectors: number } {
+export function debts(css: string): { repeatedSelectors: number } {
 	const text = stripComments(css);
-	const colorMix = (text.match(/\bcolor-mix\(/gi) ?? []).length;
-	// A dim: a number strictly between 0 and 1, a percentage between 0 and 100, or arithmetic. A var() is a value a
-	// script sets (a drawer's progress), not counted.
-	const dim = (v: string) => {
-		const m = /^(\d*\.?\d+)(%?)$/.exec(v);
-		if (m) {
-			const n = parseFloat(m[1]!) / (m[2] ? 100 : 1);
-			return n > 0 && n < 1;
-		}
-		return /^calc\(/i.test(v);
-	};
-	const opacity = declarations(css).filter((d) => d.prop === "opacity" && !/@keyframes/.test(d.context) && dim(d.value.replace(/\s*!important\s*$/i, ""))).length;
 	const seen = new Map<string, number>();
 	const stack: string[] = [];
 	let start = 0;
@@ -435,7 +451,7 @@ export function debts(css: string): { colorMix: number; opacity: number; repeate
 		}
 	}
 	// Every definition after a selector's first in its context: a fifth .composer counts, as the second did.
-	return { colorMix, opacity, repeatedSelectors: [...seen.values()].reduce((sum, n) => sum + n - 1, 0) };
+	return { repeatedSelectors: [...seen.values()].reduce((sum, n) => sum + n - 1, 0) };
 }
 
 /**

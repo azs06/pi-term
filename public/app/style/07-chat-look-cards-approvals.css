@@ -92,7 +92,7 @@
 }
 .body a {
 	color: var(--color-accent);
-	text-decoration-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+	text-decoration-color: var(--color-underline);
 }
 .body a:hover {
 	text-decoration-color: currentColor;
@@ -123,12 +123,12 @@ button:where(.primary:not(.round)) {
 		background-color var(--duration-base) var(--ease-standard),
 		border-color var(--duration-base) var(--ease-standard),
 		box-shadow var(--duration-base) var(--ease-standard),
-		transform var(--duration-fast) var(--ease-standard),
-		opacity var(--duration-base) var(--ease-standard);
+		transform var(--duration-fast) var(--ease-standard);
 }
 button.primary:hover:not(:disabled),
 #voice.primary:not(.recording):hover {
-	opacity: 0.92;
+	background-color: var(--color-primary-hover);
+	border-color: var(--color-primary-hover);
 }
 @media (hover: hover) {
 	button:where(.primary:not(.round)):hover:not(:disabled) {
@@ -214,7 +214,7 @@ button:where(.primary:not(.round)):active:not(:disabled) {
 }
 /* On a dark page a shadow doesn't show: the card takes the composer's lifted surface, and its code box sinks to the page's. */
 .approval {
-	background: light-dark(var(--color-surface), color-mix(in srgb, var(--color-surface) 25%, var(--color-fill)));
+	background: var(--color-raised);
 	overscroll-behavior: contain;
 }
 /* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
@@ -222,7 +222,7 @@ button:where(.primary:not(.round)):active:not(:disabled) {
 .approval :is(.approval-links a, .approval-quote-head a) {
 	color: var(--color-accent);
 	text-decoration: underline;
-	text-decoration-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+	text-decoration-color: var(--color-underline);
 }
 .approval :is(.approval-links a, .approval-quote-head a):hover {
 	text-decoration-color: currentColor;
@@ -239,7 +239,7 @@ button:where(.primary:not(.round)):active:not(:disabled) {
 /* The @ picker stands clear of the composer, lifted off the page (an edge and the larger shadow), and what it would
    half cover under it (a new chat's starters) steps aside while it is open rather than showing sliced. */
 .mention-menu {
-	bottom: calc(100% + 10px);
+	bottom: calc(100% + var(--size-10));
 	border-color: var(--color-border-overlay);
 	box-shadow: var(--shadow-4);
 }
@@ -611,9 +611,6 @@ body:has(#mention-menu) .starters {
 		background: var(--color-success-bg-hover);
 		color: var(--color-success);
 	}
-	.body .file-share a.share-live-link:hover .share-out-icon {
-		opacity: 1;
-	}
 }
 .body .share-live-dot {
 	width: var(--size-6);
@@ -629,10 +626,7 @@ body:has(#mention-menu) .starters {
 .body .share-out-icon {
 	width: var(--icon-size-xs);
 	height: var(--icon-size-xs);
-	opacity: 0.78;
-	transition:
-		transform var(--duration-base) var(--ease-standard),
-		opacity var(--duration-base) var(--ease-standard);
+	transition: transform var(--duration-base) var(--ease-standard);
 }
 .body .share-seg.share-act {
 	cursor: pointer;
@@ -1105,7 +1099,7 @@ body[data-thread] .bar-agent-next {
 }
 .item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a.bare-link::after {
 	position: absolute;
-	right: 6px;
+	right: var(--space-1-5);
 	top: 0;
 }
 .body > .card-text {
@@ -1616,7 +1610,7 @@ body[data-thread] .bar-agent-next {
 .approval-foot > .approval-show-all::after {
 	content: "";
 	position: absolute;
-	inset: -8px 0 -8px;
+	inset: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2));
 }
 .approval-foot > .approval-actions {
 	justify-content: flex-start;
@@ -1936,7 +1930,8 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 @media (hover: hover) {
 	:is(.page-actions, .project-head) button.primary:hover:not(:disabled) {
-		opacity: 0.92;
+		background-color: var(--color-primary-hover);
+		border-color: var(--color-primary-hover);
 		box-shadow: var(--shadow-2), var(--shadow-highlight);
 	}
 }
@@ -2214,7 +2209,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	margin-bottom: var(--space-5);
 }
 #artifacts .artifact-grid {
-	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(var(--size-280), 1fr));
 	/* Every tile as tall as the tallest (one with a third line), row after row. */
 	grid-auto-rows: 1fr;
 	gap: var(--space-5);
@@ -2254,7 +2249,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 @media (max-width: 640px) {
 	#artifacts .artifact-grid {
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(var(--size-160), 1fr));
 		gap: var(--space-3);
 	}
 	#artifacts .artifact-card {

@@ -102,8 +102,8 @@
 	background:
 		linear-gradient(to right, var(--color-surface) 50%, transparent) left / 32px 100% no-repeat local,
 		linear-gradient(to left, var(--color-surface) 50%, transparent) right / 32px 100% no-repeat local,
-		linear-gradient(to right, color-mix(in srgb, var(--color-text) 16%, transparent), transparent) left / 14px 100% no-repeat scroll,
-		linear-gradient(to left, color-mix(in srgb, var(--color-text) 16%, transparent), transparent) right / 14px 100% no-repeat scroll;
+		linear-gradient(to right, var(--color-scroll-shade), transparent) left / 14px 100% no-repeat scroll,
+		linear-gradient(to left, var(--color-scroll-shade), transparent) right / 14px 100% no-repeat scroll;
 }
 .file-table,
 .file-table th {
@@ -356,7 +356,8 @@
 }
 @media (hover: none) {
 	.settings .deploy-out {
-		opacity: 0.55;
+		opacity: 1;
+		color: var(--color-text-faint);
 	}
 }
 .settings .deploy-live-pill {
@@ -379,7 +380,7 @@
 	height: var(--size-6);
 	border-radius: 50%;
 	background: var(--color-success-mark);
-	box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--color-success-mark) 22%, transparent);
+	box-shadow: 0 0 0 2px var(--color-success-halo);
 	flex: none;
 }
 .settings .deploy-live-pill[data-guessed] {
@@ -744,7 +745,7 @@
 }
 .avatar-pop {
 	position: absolute;
-	top: calc(100% + 8px);
+	top: calc(100% + var(--space-2));
 	left: 0;
 	z-index: calc(var(--z-sticky) + 1);
 	display: grid;
@@ -1314,7 +1315,7 @@
 /* Scroll margin and programmatic focus target styling for Configure section jumps. */
 .agent-sec,
 #agent-sec-schedule {
-	scroll-margin-top: 20px;
+	scroll-margin-top: var(--space-5);
 }
 .agent-sec > .agent-section[tabindex="-1"]:focus:not(:focus-visible),
 #agent-sec-schedule > legend[tabindex="-1"]:focus:not(:focus-visible) {
@@ -1323,7 +1324,7 @@
 .agent-sec > .agent-section[tabindex="-1"]:focus-visible,
 #agent-sec-schedule > legend[tabindex="-1"]:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
-	outline-offset: 4px;
+	outline-offset: var(--space-1);
 	border-radius: var(--radius-xs);
 }
 
@@ -1362,8 +1363,8 @@
 }
 .avatar-edit-badge {
 	position: absolute;
-	right: -4px;
-	bottom: -4px;
+	right: calc(-1 * var(--space-1));
+	bottom: calc(-1 * var(--space-1));
 	width: var(--size-22);
 	height: var(--size-22);
 	border-radius: var(--radius-full);
@@ -1457,7 +1458,7 @@
 /* Bento Today metrics: adapts cleanly to column width (not just viewport width). */
 .agent-bento {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(var(--size-200), 1fr));
 	gap: var(--space-3);
 }
 .agent-metric {
