@@ -343,7 +343,8 @@ textarea.project-notes-field {
 		align-items: stretch;
 		gap: var(--space-3);
 	}
-	.project-icon,
+	.project-icon:not(:has(.project-icon-pop)),
+	.project-icon .project-icon-trigger,
 	.project-title h1,
 	.project-head .project-head-more {
 		display: none;

@@ -39,6 +39,8 @@ export type Project = {
 	id: string;
 	kind: "github" | "folder";
 	name: string;
+	icon?: string;
+	color?: string;
 	repo?: string;
 	path: string;
 	open: boolean;

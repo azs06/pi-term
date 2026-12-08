@@ -3,7 +3,7 @@ import { avatarText, emojiAvatar } from "../../state.js";
 import type { Tile } from "../../store/types.ts";
 import type { DotTone } from "./dots.ts";
 import { type FaceExpression, type FaceId, faceInner, faceOf } from "./faces.ts";
-import { FOLDER_ICON, GITHUB_ICON, MORE_ICON, REPO_ICON } from "./icons.ts";
+import { FOLDER_ICON, GITHUB_ICON, MORE_ICON, PROJECT_ICON_PATHS, type ProjectIconId, REPO_ICON } from "./icons.ts";
 
 export { FOLDER_ICON, GITHUB_ICON, REPO_ICON };
 
@@ -26,8 +26,41 @@ export function Icon({ path, size, className = "icon" }: { path: string; size?: 
 	);
 }
 
-/** A project's icon by what it is: GitHub's mark for one on GitHub, a folder for files. */
-export const projectIcon = (project: { readonly kind?: string; readonly repo?: string }) => (project.kind === "folder" || (project.kind === undefined && !project.repo) ? FOLDER_ICON : GITHUB_ICON);
+/** A project's default or preset SVG icon path (falls back to folder / GitHub mark when unset or when an emoji is worn). */
+export const projectIcon = (project: { readonly kind?: string; readonly repo?: string; readonly icon?: string }): string => {
+	if (project.icon && project.icon in PROJECT_ICON_PATHS) return PROJECT_ICON_PATHS[project.icon as ProjectIconId];
+	return project.kind === "folder" || (project.kind === undefined && !project.repo) ? FOLDER_ICON : GITHUB_ICON;
+};
+
+/**
+ * A project's icon: its chosen emoji when set, else its preset line icon (or default folder / GitHub mark), tinted by
+ * its chosen colour (`data-project-color`). Used in the sidebar, collapsed rail, project header, chat chip and @ menu.
+ */
+export function ProjectGlyph({
+	project,
+	size,
+	className = "",
+}: {
+	project: { readonly kind?: string; readonly repo?: string; readonly icon?: string; readonly color?: string };
+	size?: number;
+	className?: string;
+}) {
+	const emoji = emojiAvatar(project.icon);
+	const cls = ["project-glyph", emoji && "project-glyph-emoji", className].filter(Boolean).join(" ");
+	const style = size !== undefined ? ({ "--icon-size": `${size}px` } as CSSProperties) : undefined;
+	if (emoji) {
+		return (
+			<span className={cls} style={style} aria-hidden="true">
+				{emoji}
+			</span>
+		);
+	}
+	return (
+		<span className={cls} data-project-color={project.color || undefined} style={style} aria-hidden="true">
+			<Icon path={projectIcon(project)} size={size} />
+		</span>
+	);
+}
 
 /** How a check, a review or a build stands, as StatusIcon draws it. */
 export type CheckTone = "ok" | "fail" | "wait" | "run";

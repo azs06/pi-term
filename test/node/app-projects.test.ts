@@ -3,6 +3,9 @@ import { qk, queryClient } from "../../public/app/store/queries.ts";
 import { addSessionFiles, clearSessionError, dropSessionFile, endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
 import { commit } from "../../public/app/store/conversation.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
+import { FOLDER_ICON, GITHUB_ICON, projectIcon } from "../../public/app/ui/common/Icon.tsx";
+import { PROJECT_ICON_PATHS } from "../../public/app/ui/common/icons.ts";
+import { updateProjectAppearance } from "../../public/app/ui/projects/ProjectIconPicker.tsx";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
 import { fileFacts, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
 
@@ -329,5 +332,44 @@ describe("New session's files", () => {
 		await addSessionFiles("g", [file("b.png", "image/png")]);
 		await startSession(project, "Fix it");
 		expect(posts[2].requestId).not.toBe(posts[0].requestId);
+	});
+});
+
+describe("project icon and colour customization", () => {
+	it("resolves preset icon paths and falls back to folder / GitHub mark for default or emoji icons", () => {
+		expect(projectIcon({ kind: "folder" })).toBe(FOLDER_ICON);
+		expect(projectIcon({ kind: "github", repo: "me/app" })).toBe(GITHUB_ICON);
+		expect(projectIcon({ kind: "folder", icon: "globe" })).toBe(PROJECT_ICON_PATHS.globe);
+		expect(projectIcon({ kind: "github", repo: "me/app", icon: "rocket" })).toBe(PROJECT_ICON_PATHS.rocket);
+		expect(projectIcon({ kind: "folder", icon: "🚀" })).toBe(FOLDER_ICON);
+	});
+
+	it("optimistically updates project icon and colour, persists via PUT, and rolls back on failure", async () => {
+		const initial: Projects = {
+			available: true,
+			open: "a",
+			github: false,
+			folders: true,
+			limits: {},
+			list: [{ id: "a", kind: "folder", name: "Reddit integration", path: "~/cloud/projects/reddit", open: true }],
+		};
+		queryClient.setQueryData(qk.projects, initial);
+
+		const okFetch = answering({ project: { ...initial.list[0], icon: "globe", color: "blue" } });
+		const pending = updateProjectAppearance(initial.list[0], { icon: "globe", color: "blue" });
+		// Optimistic update happens synchronously before fetch resolves.
+		expect(queryClient.getQueryData<Projects>(qk.projects)?.list[0]).toMatchObject({ icon: "globe", color: "blue" });
+		await pending;
+		expect(okFetch).toHaveBeenCalledWith(
+			"/projects/a",
+			expect.objectContaining({ method: "PUT", body: JSON.stringify({ icon: "globe", color: "blue" }) }),
+		);
+		expect(queryClient.getQueryData<Projects>(qk.projects)?.list[0]).toMatchObject({ icon: "globe", color: "blue" });
+
+		// Failure rolls back to the pre-update cache state.
+		answering([500, { error: "boom" }]);
+		const current = queryClient.getQueryData<Projects>(qk.projects)!.list[0];
+		await updateProjectAppearance(current, { icon: "star", color: "red" });
+		expect(queryClient.getQueryData<Projects>(qk.projects)?.list[0]).toMatchObject({ icon: "globe", color: "blue" });
 	});
 });

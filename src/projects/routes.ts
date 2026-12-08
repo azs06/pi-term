@@ -4,7 +4,7 @@ import { repoKey } from "../github/branches.ts";
 import type { TrackedPr } from "../github/prs.ts";
 import { deleteFile, listTrash, putFile, readFile, restoreFile } from "./files.ts";
 import { fetchRepo, GitHubFailed, listInstallationRepos, listOpenPullRequests } from "./github.ts";
-import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView, validLocalPath } from "./projects.ts";
+import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, MAX_PROJECTS, type Project, PROJECT_ID, projectLimits, projectName, projectPath, type Projects, projectView, validLocalPath, validProjectColor, validProjectIcon } from "./projects.ts";
 
 /**
  * The app's `/projects` routes (README "Projects", HTTP API). The AgentDO owns what they need (`deps`): the storage,
@@ -110,7 +110,19 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			if (bucket === undefined) return fail("File storage is not set up on this deployment.", 503);
 			const name = projectName(body.name);
 			if (typeof name !== "string") return fail(name.error);
-			project = projects.create({ kind: "folder", name });
+			let icon: string | undefined;
+			if (body.icon !== undefined) {
+				const checked = validProjectIcon(body.icon);
+				if (typeof checked !== "string") return fail(checked.error);
+				if (checked !== "") icon = checked;
+			}
+			let color: string | undefined;
+			if (body.color !== undefined) {
+				const checked = validProjectColor(body.color);
+				if (typeof checked !== "string") return fail(checked.error);
+				if (checked !== "") color = checked;
+			}
+			project = projects.create({ kind: "folder", name, ...(icon !== undefined && { icon }), ...(color !== undefined && { color }) });
 		} else {
 			return fail('kind must be "github" or "folder".');
 		}
@@ -141,12 +153,22 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		if (request.method !== "PUT") return fail("Use PUT or DELETE here.", 405);
 		const body = await jsonBody(request);
 		if (body === undefined) return fail("Send a JSON object.");
-		const change: { name?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> } = {};
+		const change: { name?: string; icon?: string; color?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> } = {};
 		if (body.name !== undefined) {
 			if (project.kind !== "folder") return fail("A GitHub project is named after its repo.");
 			const name = projectName(body.name);
 			if (typeof name !== "string") return fail(name.error);
 			change.name = name;
+		}
+		if (body.icon !== undefined) {
+			const icon = validProjectIcon(body.icon);
+			if (typeof icon !== "string") return fail(icon.error);
+			change.icon = icon;
+		}
+		if (body.color !== undefined) {
+			const color = validProjectColor(body.color);
+			if (typeof color !== "string") return fail(color.error);
+			change.color = color;
 		}
 		if (body.instructions !== undefined) {
 			if (typeof body.instructions !== "string") return fail("instructions must be text.");

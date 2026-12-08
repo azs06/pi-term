@@ -137,6 +137,8 @@ type Local = {
 	trashSeq: number;
 	/** The file the viewer shows, while it is open. */
 	viewer?: Shown;
+	/** Project id whose icon picker popover is open (from its header button or ⋯ menu). */
+	iconPicker?: string;
 };
 
 export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionErrors: {}, sessionModels: {}, starting: {}, trashSeq: 0 }));
@@ -304,6 +306,11 @@ export function closeTrash(): void {
 /** The trash opening changed in place (a Restore started or settled): drawn again. */
 export function trashChanged(): void {
 	local.setState((s) => ({ trashSeq: s.trashSeq + 1 }));
+}
+
+/** Open or close a project's icon picker popover. */
+export function setProjectIconPicker(id: string | undefined): void {
+	local.setState({ iconPicker: id });
 }
 
 /* ---------- A folder's files: viewed and downloaded as blobs (a plain link would carry no token before Access) ---------- */

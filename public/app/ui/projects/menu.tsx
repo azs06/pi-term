@@ -4,8 +4,8 @@ import { api } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
-import { endEdit, projectFileUrl, refreshGit, shownProject } from "./data.ts";
-import { TRASH_ICON, UPLOAD_ICON } from "./parts.tsx";
+import { endEdit, projectFileUrl, refreshGit, setProjectIconPicker, shownProject } from "./data.ts";
+import { projectIcon, TRASH_ICON, UPLOAD_ICON } from "./parts.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import type { Project } from "../../store/projects.ts";
 
@@ -47,6 +47,14 @@ export function openProjectMenu(at: HTMLElement): void {
 	const { id } = project;
 	openMenu(
 		<>
+			<MenuRow
+				icon={projectIcon(project)}
+				label="Change icon…"
+				onClick={() => {
+					closeMenu();
+					setProjectIconPicker(id);
+				}}
+			/>
 			{project.kind === "folder" && (
 				<MenuRow
 					icon={UPLOAD_ICON}
