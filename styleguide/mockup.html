@@ -41,12 +41,12 @@
 	.side-name { font: var(--type-title-3); flex: 1; }
 	.side-tabs { display: flex; gap: var(--space-1); margin: var(--space-3) 0 var(--space-4); padding: 0 var(--space-1); }
 	.tab { height: var(--control-h-sm); min-width: var(--control-h-sm); padding: 0 var(--space-2); border-radius: var(--radius-md); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1-5); color: var(--color-text-muted); font: var(--type-label-sm); position: relative; }
-	.tab.on { background: var(--color-fill-active); color: var(--color-text); }
+	.tab.on { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1); color: var(--color-text); }
 	.badge { font: var(--type-badge); font-variant-numeric: tabular-nums; min-width: var(--space-4); height: var(--space-4); padding: 0 var(--space-1); border-radius: var(--radius-full); background: var(--color-danger-solid); color: var(--color-on-danger); display: inline-grid; place-items: center; }
 	.badge.count { background: var(--color-fill-active); color: var(--color-text); position: absolute; top: calc(-1 * var(--space-0-5)); right: calc(-1 * var(--space-1)); }
 	.group { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-2); margin: var(--space-2) 0 var(--space-1); color: var(--color-text-muted); }
 	.row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-2); border-radius: var(--radius-md); min-height: var(--control-h-lg); }
-	.row.on { background: var(--color-fill-active); }
+	.row.on { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1); }
 	/* An agent's tile: the faces' palette (style.css --avatar-*, tier 3, the same in both themes). */
 	.tile { width: var(--space-8); height: var(--space-8); border-radius: var(--radius-md); display: grid; place-items: center; font: var(--type-label-sm); font-weight: 600; flex: none; }
 	.row-main { flex: 1; min-width: 0; }
@@ -202,7 +202,7 @@
 				<span class="tab">${ico("chart")}</span>
 			</div>
 			<div class="group"><span class="overline">Agents</span>${ico("plus")}</div>
-			<div class="row ${active === "chat" ? "on" : ""}"><div class="tile" style="background:var(--color-fill-active);color:var(--color-text)">M</div><div class="row-main"><div class="row-name">Main</div><div class="row-sub">Found it on Studio Mac…</div></div><div class="row-meta">2m</div></div>
+			<div class="row ${active === "chat" ? "on" : ""}"><div class="tile" style="background:var(--color-fill-hover);box-shadow:inset 0 0 0 1px var(--color-border-subtle);color:var(--color-text)">M</div><div class="row-main"><div class="row-name">Main</div><div class="row-sub">Found it on Studio Mac…</div></div><div class="row-meta">2m</div></div>
 			<div class="row"><div class="tile" style="background:#123a36;color:#6fd6c4">B</div><div class="row-main"><div class="row-name">Bookkeeper</div><div class="row-sub">November studio spend…</div></div><div class="row-meta">28m</div></div>
 			<div class="row"><div class="tile" style="background:#14334a;color:#7cc8ff">R</div><div class="row-main"><div class="row-name">Reddit scout</div><div class="row-sub">Found 2 threads in r/Pottery…</div></div><div class="row-meta">1h<span class="unread">1</span></div></div>
 			<div class="group" style="margin-top:var(--space-4)"><span class="overline">Projects</span>${ico("plus")}</div>

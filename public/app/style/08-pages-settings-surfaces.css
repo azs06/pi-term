@@ -669,8 +669,8 @@
 	font-size: var(--glyph-size-18);
 }
 .sidebar .agent-avatar[data-emoji]:not([data-color]) {
-	background: var(--color-fill-active);
-	box-shadow: none;
+	background: var(--color-fill-hover);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 }
 :is(.bar-agent, .page-lead-slot) .agent-avatar[data-emoji],
 .agent-avatar.turn-face[data-emoji],
