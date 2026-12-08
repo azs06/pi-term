@@ -66,7 +66,7 @@ function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 		case "tools":
 			return <Tools item={item} />;
 		case "tool":
-			return <Tool item={item} />;
+			return <Tool item={item} standalone />;
 		case "ask":
 			return <Ask item={item} />;
 		case "session":
@@ -401,12 +401,12 @@ function Trace({ ids }: { ids: string }) {
 						)}
 					</span>
 				</summary>
-				<div className="trace-rail">
+				<div className="trace-rail" data-tools-only={hasThinking ? undefined : "true"}>
 					{parts.map((part) =>
 						part.kind === "thinking" ? (
 							<Quoted key={String(part.id)} className="body thinking-part" text={part.text} />
 						) : (
-							<ol key={String(part.id)} className="trace-tools">
+							<ol key={String(part.id)} className="trace-tools surface-graphite">
 								{part.tools.map((tool) => (
 									<Tool key={String(tool.id)} item={tool} />
 								))}
@@ -469,7 +469,7 @@ function Tools({ item }: { item: ToolsItem }) {
 						)}
 					</span>
 				</summary>
-				<ol className="tool-list">
+				<ol className="tool-list surface-graphite">
 					{item.tools.map((tool) => (
 						<Tool key={String(tool.id)} item={tool} />
 					))}
@@ -488,7 +488,7 @@ const NODES: Record<ToolState, string> = {
 	failed: "M3.5 3.5l5 5M8.5 3.5l-5 5",
 };
 
-function Tool({ item }: { item: ToolItem }) {
+function Tool({ item, standalone = false }: { item: ToolItem; standalone?: boolean }) {
 	const output = item.result ?? item.output ?? "";
 	// While this chat waits on an approval, its calls still going wait with it, not "running" (live.ts waitingOnYou).
 	const waiting = useConv((c) => item.status !== "done" && waitingOnYou(c.approvals, c.focusId, c.focus.agentId));
@@ -506,17 +506,19 @@ function Tool({ item }: { item: ToolItem }) {
 	}, [open]);
 	// The block cursor's one place: the end of a shell command while it runs (not while it waits on you, or once done).
 	const shell = shellCursor(item.name, state);
+	const prompt = item.name === "bash" ? "$" : "›";
 	const command = toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined);
 	return (
-		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state} data-shell={shell ? "running" : undefined}>
+		<li className={standalone ? "item tool tool-solo surface-graphite" : "item tool"} data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state} data-shell={shell ? "running" : undefined}>
 			<svg className="tool-node" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
 				<path d={NODES[state]} />
 			</svg>
 			<details className="tool-card" ref={details}>
 				<summary>
-					{/* The state beside the name it is about, not across the row: "bash running", "read failed". */}
+					<span className="tool-prompt" aria-hidden="true">
+						{prompt}
+					</span>
 					<span className="tool-name">{item.name}</span>
-					<span className="tool-state">{TOOL_STATE_WORDS[state]}</span>
 					{shell ? (
 						// The command and its cursor share the line's rest: a long command is cut short, the cursor kept after it.
 						<span className="tool-shell">
@@ -524,8 +526,9 @@ function Tool({ item }: { item: ToolItem }) {
 							<span className="shell-cursor" aria-hidden="true"></span>
 						</span>
 					) : (
-						<span className="tool-cmd">{command}</span>
+						command && <span className="tool-cmd">{command}</span>
 					)}
+					<span className="tool-state">{TOOL_STATE_WORDS[state]}</span>
 					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
 				<ToolOutput output={output} status={item.status} failed={state === "failed"} />
