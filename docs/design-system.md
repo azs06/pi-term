@@ -130,8 +130,8 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-bg` | white | gray-2 | the chat, the bar, a page's head |
 | `--color-canvas` | gray-2 | gray-1 | a page's ground, under its cards |
 | `--color-surface` | white | gray-2 | a card |
-| `--color-raised` | white | gray-3 | the ground of a menu, popover or dialog (put `.surface-raised` on it) |
-| `--color-fill` / `-hover` / `-active` | gray-3 / 4 / 5 | same | pills, the user's bubble, code, tool output, a picked row |
+| `--color-raised` | white | gray-3 | the ground of a menu, popover or dialog (put `.surface-raised` on it), and the sidebar's picked row on `.surface-nav` |
+| `--color-fill` / `-hover` / `-active` | gray-3 / 4 / 5 | same | pills, the user's bubble, code, tool output, neutral avatar tiles, pressed fills |
 | `--color-control` | white | gray-6 | the face of a control raised on a fill: a segmented thumb |
 | `--color-knob` | white | gray-2 | a switch's knob (≥3:1 on the off and on track) |
 | `--color-tint-subtle` / `-hover` / `-active` | gray-12 at 5% / 7% / 10% | same | a quiet ground (an empty state, a code span), a hover, and what is current or pressed, on a transparent control; re-declared on every surface from its own words, and checked: text and muted text on each tint over bg, canvas and surface. They replace 49 `color-mix()` tints at 11 strengths (4 to 13%), each moved to its nearest step, so a few hovers read `-subtle` and a few static grounds `-hover`: the names say the strength's usual use, not a rule. |

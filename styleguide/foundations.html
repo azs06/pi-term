@@ -118,8 +118,8 @@
 		families.map((f) => `<div class="sg-scales"><b>${f}</b>${Array.from({ length: 12 }, (_, i) => `<i style="background: var(--${f}-${i + 1})" title="--${f}-${i + 1}"></i>`).join("")}</div>`).join("");
 
 	const NEUTRAL = [
-		["bg", "the chat, the bar, a page's head"], ["canvas", "a page's ground, under its cards"], ["surface", "a card"], ["raised", "a menu, popover or dialog (.surface-raised)"],
-		["fill", "a pill, the user's bubble, code"], ["fill-hover", "a fill, hovered"], ["fill-active", "pressed, or a picked row"], ["control", "a segmented thumb"],
+		["bg", "the chat, the bar, a page's head"], ["canvas", "a page's ground, under its cards"], ["surface", "a card"], ["raised", "a menu, popover or dialog (.surface-raised); the sidebar's picked row"],
+		["fill", "a pill, the user's bubble, code"], ["fill-hover", "a fill, hovered; neutral sidebar avatar tiles"], ["fill-active", "a pressed fill"], ["control", "a segmented thumb"],
 		["text", "content"], ["text-muted", "hints, metadata (4.5:1 everywhere)"], ["text-faint", "disabled and decorative only"],
 		["border-subtle", "dividers, card edges"], ["border", "pills"], ["border-hover", "a hovered pill or card"], ["border-strong", "inputs, outlined buttons (3:1)"], ["border-overlay", "a dialog against the scrim"],
 		["primary", "the primary button, Stop"], ["selected", "the picked segment, chip or row"], ["focus", "focus rings"], ["tooltip", "a tooltip"],

@@ -1308,7 +1308,8 @@ a.integration-out:hover {
 	background: var(--color-tint-hover);
 }
 .chat-row:has(.chat-link[aria-current="page"]) {
-	background: var(--color-tint-active);
+	background: var(--color-raised);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1);
 }
 .chat-link {
 	flex: 1;

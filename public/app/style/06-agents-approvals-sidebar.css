@@ -945,15 +945,16 @@ a.setup-chip:hover {
 	white-space: nowrap;
 }
 .sidebar .sidebar-nav .view-pill:hover {
-	background: var(--color-fill-hover);
+	background: var(--color-tint-subtle);
 	color: var(--color-text);
 }
 .sidebar .sidebar-nav .view-pill[aria-current="page"] {
 	flex: 1 1 0;
 	min-width: 0;
 	padding: 0 var(--space-2);
-	background: var(--color-fill-active);
-	border-color: var(--color-border);
+	background: var(--color-raised);
+	border-color: var(--color-border-subtle);
+	box-shadow: var(--shadow-1);
 	color: var(--color-text);
 	font-weight: 600;
 	overflow: hidden;
@@ -1066,13 +1067,13 @@ a.setup-chip:hover {
 	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 }
-/* Hover and active selection on sidebar items */
+/* Hover and active selection on sidebar items: whisper mist on hover, lifted card (--color-raised) when picked. */
 .sidebar :is(.nav-row, .agent-item, a.side-row, .git-repo summary):hover {
-	background: var(--color-fill-hover);
+	background: var(--color-tint-subtle);
 }
 .sidebar :is(.nav-row[aria-current="page"], .agent-item:has(.agent-row[aria-current="page"]), a.side-row[aria-current="page"]) {
-	background: var(--color-fill-active);
-	box-shadow: inset 0 0 0 1px var(--color-border);
+	background: var(--color-raised);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1);
 	color: var(--color-text);
 }
 .sidebar .nav-row[aria-current="page"],
@@ -1106,7 +1107,8 @@ a.setup-chip:hover {
 	line-height: 1;
 }
 .sidebar .agent-avatar:not([data-color]) {
-	background: var(--color-fill-active);
+	background: var(--color-fill-hover);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 	color: var(--color-text);
 }
 /* Avatar corner badges (working/waiting/failed dot + unread count): revealed in the 56px rail so zero status is lost. */
@@ -1134,6 +1136,9 @@ a.setup-chip:hover {
 	font-variant-numeric: tabular-nums;
 	text-align: center;
 	box-shadow: 0 0 0 1.5px var(--color-bg);
+}
+.sidebar .agent-item:has(.agent-row[aria-current="page"]) :is(.avatar-status, .avatar-unread) {
+	box-shadow: 0 0 0 2px var(--color-raised);
 }
 .sidebar .agent-text {
 	gap: 1px;
