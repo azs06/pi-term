@@ -11,12 +11,41 @@ import { listFiles } from "./files.ts";
 
 export type ProjectKind = "github" | "folder";
 
+/** Curated preset icons a project may wear instead of its default folder / GitHub mark. */
+export const PROJECT_ICONS = [
+	"folder",
+	"book",
+	"code",
+	"terminal",
+	"globe",
+	"sparkles",
+	"rocket",
+	"briefcase",
+	"chart",
+	"palette",
+	"camera",
+	"wrench",
+	"home",
+	"flask",
+	"shield",
+	"star",
+] as const;
+export type ProjectIconName = (typeof PROJECT_ICONS)[number];
+
+/** Project icon colour names (mapped to theme-aware semantic tokens in the app); "" is the neutral default. */
+export const PROJECT_COLORS = ["", "blue", "green", "amber", "red", "purple"] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
 /** One project the user added. KV `project:<id>`. */
 export type Project = {
 	readonly id: string;
 	readonly kind: ProjectKind;
 	/** github: the repo's name part; folder: the user's name for it. */
 	readonly name: string;
+	/** Optional preset icon name (PROJECT_ICONS) or a single emoji; omitted for the default folder / GitHub mark. */
+	readonly icon?: string;
+	/** Optional colour name (PROJECT_COLORS, non-empty); omitted for the neutral default ink. */
+	readonly color?: string;
 	/** github only: "owner/name" as GitHub spells it. */
 	readonly repo?: string;
 	/** folder only: its folder under ~/cloud/projects, fixed when it is created (a rename keeps it). */
@@ -181,6 +210,29 @@ export function projectName(raw: unknown): string | { error: string } {
 	return name;
 }
 
+/** A project's icon: "" (clears to default), a preset name from PROJECT_ICONS, or a single emoji; or why it is invalid. */
+export function validProjectIcon(raw: unknown): string | { error: string } {
+	if (raw === null || raw === "") return "";
+	if (typeof raw !== "string") return { error: "icon must be a supported icon name or a single emoji." };
+	const value = raw.trim();
+	if (value === "") return "";
+	if ((PROJECT_ICONS as readonly string[]).includes(value)) return value;
+	if (value.length <= 16) {
+		const graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)];
+		if (graphemes.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(value)) return value;
+	}
+	return { error: "icon must be a supported icon name or a single emoji." };
+}
+
+/** A project's icon colour: "" (clears to default) or a name from PROJECT_COLORS; or why it is invalid. */
+export function validProjectColor(raw: unknown): string | { error: string } {
+	if (raw === null || raw === "") return "";
+	if (typeof raw !== "string") return { error: "color must be a supported project color." };
+	const value = raw.trim();
+	if ((PROJECT_COLORS as readonly string[]).includes(value)) return value;
+	return { error: "color must be a supported project color." };
+}
+
 /** A project's local folder path on a machine, normalized, or why it is invalid. */
 export function validLocalPath(raw: unknown): string | { error: string } {
 	if (typeof raw !== "string") return { error: "path must be text." };
@@ -223,16 +275,20 @@ export class Projects {
 	}
 
 	/** Add a project (already checked: the repo, or the folder's name). */
-	create(fields: { kind: "github"; repo: string; name: string } | { kind: "folder"; name: string }): Project {
+	create(fields: ({ kind: "github"; repo: string; name: string } | { kind: "folder"; name: string }) & { icon?: string; color?: string }): Project {
 		const removed = [...this.kv.list<Removed>({ prefix: REMOVED_PREFIX })].map(([, tombstone]) => tombstone);
 		const taken = new Set([...this.list(), ...removed].flatMap((p) => (p.slug === undefined ? [] : [p.slug])));
 		// A removed folder's files wait out their 30 days under its id, never under a new project's.
 		let id = randomId(12);
 		while (this.kv.get(PROJECT_PREFIX + id) !== undefined || this.kv.get(REMOVED_PREFIX + id) !== undefined) id = randomId(12);
+		const appearance = {
+			...(fields.icon ? { icon: fields.icon } : {}),
+			...(fields.color ? { color: fields.color } : {}),
+		};
 		const project: Project =
 			fields.kind === "github"
-				? { id, kind: "github", name: fields.name, repo: fields.repo, instructions: "", notes: "", createdAt: this.now() }
-				: { id, kind: "folder", name: fields.name, slug: folderSlug(fields.name, taken), instructions: "", notes: "", createdAt: this.now() };
+				? { id, kind: "github", name: fields.name, repo: fields.repo, ...appearance, instructions: "", notes: "", createdAt: this.now() }
+				: { id, kind: "folder", name: fields.name, slug: folderSlug(fields.name, taken), ...appearance, instructions: "", notes: "", createdAt: this.now() };
 		this.kv.put(PROJECT_PREFIX + id, project);
 		// The user's later yes: a declined repo stops being one.
 		if (fields.kind === "github") {
@@ -243,14 +299,18 @@ export class Projects {
 		return project;
 	}
 
-	update(id: string, change: { name?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> }): Project | undefined {
+	update(id: string, change: { name?: string; icon?: string; color?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> }): Project | undefined {
 		const project = this.get(id);
 		if (project === undefined) return undefined;
-		const { localPaths: prevLocalPaths, ...rest } = project;
+		const { localPaths: prevLocalPaths, icon: prevIcon, color: prevColor, ...rest } = project;
 		const nextLocalPaths = change.localPaths !== undefined ? (Object.keys(change.localPaths).length > 0 ? change.localPaths : undefined) : prevLocalPaths;
+		const nextIcon = change.icon !== undefined ? (change.icon !== "" ? change.icon : undefined) : prevIcon;
+		const nextColor = change.color !== undefined ? (change.color !== "" ? change.color : undefined) : prevColor;
 		const next: Project = {
 			...rest,
 			...(change.name !== undefined && { name: change.name }),
+			...(nextIcon !== undefined && { icon: nextIcon }),
+			...(nextColor !== undefined && { color: nextColor }),
 			...(change.instructions !== undefined && { instructions: change.instructions }),
 			...(nextLocalPaths !== undefined && { localPaths: nextLocalPaths }),
 		};
@@ -427,6 +487,8 @@ export function projectView(project: Project, state: { open: boolean; machine: M
 		id: project.id,
 		kind: project.kind,
 		name: project.name,
+		...(project.icon !== undefined && { icon: project.icon }),
+		...(project.color !== undefined && { color: project.color }),
 		...(project.repo !== undefined && { repo: project.repo }),
 		path: projectFolder(project),
 		open: state.open,

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { bytes } from "../../src/memory/view.ts";
 import { projectSectionText } from "../../src/projects/extension.ts";
-import { CONTEXT_CHARS, folderSlug, type Project, projectPath, SECTION_BYTES } from "../../src/projects/projects.ts";
+import { CONTEXT_CHARS, folderSlug, type Project, PROJECT_COLORS, PROJECT_ICONS, projectPath, Projects, projectView, SECTION_BYTES, validProjectColor, validProjectIcon } from "../../src/projects/projects.ts";
+import { projectsRoute } from "../../src/projects/routes.ts";
 import { baseAfterSyncDown, cloneScript, conflictName, downloadScript, parseScan, planSyncDown, planWriteBack, scanScript, uploadScript } from "../../src/projects/sync.ts";
 
 const md5 = (c: string) => c.repeat(32);
@@ -191,5 +192,86 @@ describe("the project section", () => {
 		expect(bytes(files)).toBeLessThanOrEqual(SECTION_BYTES);
 		expect(files).toContain("END");
 		expect(files).not.toContain("page-039");
+	});
+});
+
+describe("project icons and colours", () => {
+	const memoryKv = () => {
+		const map = new Map<string, unknown>();
+		return {
+			get: <T>(key: string) => map.get(key) as T | undefined,
+			put: (key: string, value: unknown) => void map.set(key, value),
+			delete: (key: string) => map.delete(key),
+			list: <T>({ prefix = "" }: { prefix?: string } = {}) =>
+				new Map([...map.entries()].filter(([k]) => k.startsWith(prefix)) as [string, T][]),
+		};
+	};
+
+	it("validates preset icons, single emojis, colours, and clearing values", () => {
+		for (const icon of PROJECT_ICONS) expect(validProjectIcon(icon)).toBe(icon);
+		for (const color of PROJECT_COLORS) expect(validProjectColor(color)).toBe(color);
+		expect(validProjectIcon("")).toBe("");
+		expect(validProjectIcon(null)).toBe("");
+		expect(validProjectIcon("  🚀  ")).toBe("🚀");
+		expect(validProjectIcon("👩‍💻")).toBe("👩‍💻");
+		expect(validProjectIcon("not-an-icon")).toEqual({ error: expect.any(String) });
+		expect(validProjectIcon("🚀🚀")).toEqual({ error: expect.any(String) });
+		expect(validProjectIcon(123)).toEqual({ error: expect.any(String) });
+		expect(validProjectColor(null)).toBe("");
+		expect(validProjectColor("neon")).toEqual({ error: expect.any(String) });
+		expect(validProjectColor(42)).toEqual({ error: expect.any(String) });
+	});
+
+	it("persists, updates, clears, and returns icon and colour via /projects routes", async () => {
+		const bucket = { list: async () => ({ objects: [], truncated: false }) } as unknown as R2Bucket;
+		const store = new Projects(memoryKv(), bucket, () => 1_000);
+		const deps = {
+			projects: store,
+			bucket,
+			machineStamp: () => undefined,
+			open: (id: string) => store.open(id),
+			close: () => store.close(),
+			remove: (id: string) => store.remove(id),
+			sessions: async () => [],
+			startSession: async () => ({}),
+			askNotes: async (project: Project) => project,
+		};
+		const call = (path: string, method: string, body?: unknown) =>
+			projectsRoute(
+				new Request(`https://pi.test${path}`, {
+					method,
+					...(body !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+				}),
+				new URL(`https://pi.test${path}`),
+				deps,
+			);
+
+		// Reject invalid icon/color on create
+		const badCreate = await call("/projects", "POST", { kind: "folder", name: "Docs", icon: "unknown-icon" });
+		expect(badCreate.status).toBe(400);
+
+		// Create with custom icon + color
+		const createdRes = await call("/projects", "POST", { kind: "folder", name: "Reddit integration", icon: "globe", color: "blue" });
+		expect(createdRes.status).toBe(201);
+		const created = (await createdRes.json()) as { project: ReturnType<typeof projectView> };
+		expect(created.project.icon).toBe("globe");
+		expect(created.project.color).toBe("blue");
+
+		// Update to an emoji and clear colour
+		const emojiRes = await call(`/projects/${created.project.id}`, "PUT", { icon: "🚀", color: "" });
+		expect(emojiRes.status).toBe(200);
+		const withEmoji = (await emojiRes.json()) as { project: ReturnType<typeof projectView> };
+		expect(withEmoji.project.icon).toBe("🚀");
+		expect(withEmoji.project.color).toBeUndefined();
+
+		// Reset icon to default
+		const resetRes = await call(`/projects/${created.project.id}`, "PUT", { icon: "" });
+		expect(resetRes.status).toBe(200);
+		const reset = (await resetRes.json()) as { project: ReturnType<typeof projectView> };
+		expect(reset.project.icon).toBeUndefined();
+
+		// Reject invalid color on PUT
+		const badPut = await call(`/projects/${created.project.id}`, "PUT", { color: "magenta" });
+		expect(badPut.status).toBe(400);
 	});
 });

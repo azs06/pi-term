@@ -50,6 +50,8 @@ export type Candidate = {
 	folder?: boolean;
 	/** Its own icon, where its kind has one (a project: a folder, or a repo), else its section's. */
 	icon?: string;
+	/** Project icon metadata so custom icons, colours and emoji draw identically in the "@" menu. */
+	project?: { kind?: string; repo?: string; icon?: string; color?: string };
 };
 
 export type Section = "Agents" | "Chats" | "Projects" | "Artifacts" | "Files";

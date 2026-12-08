@@ -30,7 +30,8 @@ import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../commo
 import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { ProjectIconPicker } from "./ProjectIconPicker.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
@@ -60,7 +61,7 @@ export function ProjectPage() {
 	const wide = useMediaQuery(MEDIA.wide);
 	const narrow = useMediaQuery(MEDIA.narrow);
 	const more = (
-		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
+		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Icon, upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
 			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
@@ -68,7 +69,7 @@ export function ProjectPage() {
 		<section id="project" className="page-view project-page" aria-label={project?.name ?? "Project"} hidden={tab !== "project"} data-kind={project?.kind} ref={panel}>
 			{wide ? (
 				<>
-					<PageHead shown={tab === "project" && !loading}>
+					<PageHead shown={tab === "project" && !loading} lead={project && <ProjectIconPicker project={project} size={18} />}>
 						<OpenButton project={project} />
 						{more}
 					</PageHead>
@@ -76,8 +77,8 @@ export function ProjectPage() {
 				</>
 			) : (
 			<header className="project-head" hidden={loading}>
-				<span id="project-icon" className="project-icon" aria-hidden="true">
-					{project && <Icon path={projectIcon(project)} />}
+				<span id="project-icon" className="project-icon">
+					{project && <ProjectIconPicker project={project} size={22} />}
 				</span>
 				<div className="project-title">
 					<h1 id="project-name">{project?.name}</h1>

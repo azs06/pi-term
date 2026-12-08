@@ -6,8 +6,8 @@ import { useApp, useShallow, useTab } from "../../store/hooks.ts";
 import { queryClient } from "../../store/queries.ts";
 import { goToProject, refetchProjects, sessionsQuery } from "./data.ts";
 import { listedProjects, type Project, type Projects, projectsQuery, type Session } from "../../store/projects.ts";
-import { Icon } from "../common/Icon.tsx";
-import { FOLDER_ICON, MORE_ICON, REFRESH_ICON } from "../common/icons.ts";
+import { Icon, ProjectGlyph } from "../common/Icon.tsx";
+import { MORE_ICON, REFRESH_ICON } from "../common/icons.ts";
 import { loadTree, refreshButton } from "./folders.ts";
 import { openProjectMenu } from "./menu.tsx";
 
@@ -79,7 +79,7 @@ export function ProjectChip() {
 			: "This chat works in a project";
 	return (
 		<button type="button" id="project-chip" className="chip project-chip" hidden={!target} aria-label="Open project" title={title} data-project={target?.id} onClick={() => target && goToProject(target.id)}>
-			<Icon path={FOLDER_ICON} size={16} /><span id="project-chip-name">{name}</span>
+			{target && <ProjectGlyph project={target} size={16} />}<span id="project-chip-name">{name}</span>
 		</button>
 	);
 }

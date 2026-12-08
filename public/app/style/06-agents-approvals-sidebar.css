@@ -1236,6 +1236,11 @@ a.setup-chip:hover {
 }
 .sidebar .git-icon {
 	position: relative;
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
 	color: var(--color-text-muted);
 	margin-right: 0;
 }
@@ -1410,6 +1415,11 @@ a.setup-chip:hover {
 		align-items: center;
 		gap: var(--space-2);
 		padding-inline: 0;
+		/* Hide the classic scrollbar track in the 56px rail so a 15px gutter never shifts rail icons off-center. */
+		scrollbar-width: none;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-scroll::-webkit-scrollbar {
+		display: none;
 	}
 	body:not([data-sidebar="open"]) .sidebar .sidebar-rail-rule {
 		display: block;

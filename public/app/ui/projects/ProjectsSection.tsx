@@ -10,7 +10,7 @@ import { patch } from "../../store/app.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer, setProjectFolded, setProjectsOpen, setSidebar } from "../../store/persist.ts";
 import { goTo } from "../../store/route.ts";
-import { Icon } from "../common/Icon.tsx";
+import { Icon, ProjectGlyph } from "../common/Icon.tsx";
 import { CHEVRON_DOWN_ICON, PLUS_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { goToProject, plural } from "./data.ts";
@@ -341,7 +341,7 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 				}}
 			>
 				<span className="git-icon">
-					<Icon path={projectIcon(project)} />
+					<ProjectGlyph project={project} />
 					{railDotTone && <span className="project-rail-dot" data-tone={railDotTone} aria-hidden="true"></span>}
 				</span>
 				<span className="git-name">{project.name}</span>

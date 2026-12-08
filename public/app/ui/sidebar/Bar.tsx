@@ -14,8 +14,8 @@ import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PENCIL_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { Icon } from "../common/Icon.tsx";
-import { ARTIFACTS_ICON, BACK_ICON, FOLDER_ICON, LINK_ICON, PLUS_ICON } from "../common/icons.ts";
+import { Icon, projectIcon } from "../common/Icon.tsx";
+import { ARTIFACTS_ICON, BACK_ICON, LINK_ICON, PLUS_ICON } from "../common/icons.ts";
 import { drawerEls, PANEL_ICON, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
@@ -247,7 +247,7 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 			{prUrl && <MenuRow icon={LINK_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
 			{/* In this menu's place: the list replaces it (one menu at a time). */}
 			{artifacts !== undefined && <MenuRow icon={ARTIFACTS_ICON} label="Artifacts from this chat" onClick={() => openMenu(<PublishedList conversationId={artifacts} mode="all" />, at)} />}
-			{session && <MenuRow icon={FOLDER_ICON} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
+			{session && <MenuRow icon={projectIcon(session.project)} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
 			{renameId !== undefined && <MenuRow icon={PENCIL_ICON} label="Rename" onClick={act(() => startRename(renameId))} />}
 			{chat && (
 				<>
