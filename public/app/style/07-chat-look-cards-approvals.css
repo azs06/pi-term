@@ -628,6 +628,11 @@ body:has(#mention-menu) .starters {
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-2);
 }
+.trace-rail[data-tools-only="true"] {
+	margin-left: 0;
+	padding: 0;
+	border-left: 0;
+}
 .trace-rail .thinking-part {
 	color: var(--color-text-muted);
 	font-size: var(--font-size-14);
@@ -635,26 +640,36 @@ body:has(#mention-menu) .starters {
 	font-style: italic;
 	margin: 0;
 }
-.trace-tools {
+
+/*
+ * Tool calls, bash operations and programs: rendered inside a dark graphite terminal surface (.surface-graphite) with
+ * monospace `$` / `›` prompts, right-aligned status, live blinking block cursor, and inset stdout when opened.
+ */
+.trace-tools,
+.tool-list {
 	list-style: none;
-	margin: 0;
-	padding: 0;
+	max-width: min(100%, var(--size-640));
+	margin: var(--space-1-5) 0 var(--space-2);
+	padding: var(--space-2) 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: var(--space-1-5);
+	gap: 0;
 }
-.trace-tools > .item.tool {
-	padding: 0;
+.trace-rail:not([data-tools-only="true"]) .trace-tools {
+	margin: 0;
 }
-
-/* The work: a 2px rule down its left edge, a line per call: the tool's name in ink, its state in words, then what it
-   was given in the machine's mono. No node beside each call: the word says the state. */
-.tool-list {
-	margin: var(--space-1) 0 var(--space-2) var(--space-0-5);
-	padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);
-	border-left: 2px solid var(--color-border-subtle);
-	gap: var(--space-1-5);
+.item.tool.tool-solo {
+	max-width: min(100%, var(--size-640));
+	margin: var(--space-1-5) 0;
+	padding: var(--space-1-5) 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
 }
+.trace-tools > .item.tool,
 .tool-list > .item.tool {
 	padding: 0;
 }
@@ -662,14 +677,43 @@ body:has(#mention-menu) .starters {
 	display: none;
 }
 .tool-card summary {
+	align-items: baseline;
 	gap: var(--space-0-5) var(--space-2);
+	padding: var(--space-1) var(--space-3);
+	font: var(--type-code-sm);
+	transition: background var(--duration-fast);
+}
+.tool-card summary:hover {
+	background: var(--color-tint-subtle);
+}
+.tool-card summary:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: calc(-1 * var(--focus-ring-width));
+}
+.tool-prompt {
+	flex: none;
+	font: var(--type-code-sm);
+	font-weight: 600;
+	color: var(--color-text-faint);
+	user-select: none;
+}
+.item.tool:is([data-state="running"], [data-state="starting"]) .tool-prompt {
+	color: var(--color-success);
+}
+.item.tool[data-state="failed"] .tool-prompt {
+	color: var(--color-danger);
 }
 .tool-name {
-	font: var(--type-label);
+	font: var(--type-code-sm);
+	font-weight: 600;
+	color: var(--color-text);
 }
 .tool-state {
-	margin-left: 0;
-	font: var(--type-small);
+	margin-left: auto;
+	padding-left: var(--space-2);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	white-space: nowrap;
 }
 /* A finished call says "done", as every call says its state. */
 .item.tool[data-state="done"] .tool-state {
@@ -677,18 +721,46 @@ body:has(#mention-menu) .starters {
 }
 .tool-cmd {
 	font: var(--type-code-sm);
-	align-self: center;
+	color: var(--color-text-muted);
+	align-self: baseline;
 }
 .item.tool[data-state="failed"] :is(.tool-name, .tool-state) {
 	color: var(--color-danger);
 }
 .tool-reason {
-	font: var(--type-body);
+	font: var(--type-code-sm);
+	color: var(--color-danger);
+	padding-left: var(--space-4);
 }
 .tool-output {
+	margin: var(--space-1) var(--space-3) var(--space-2) var(--space-6);
 	font: var(--type-code-sm);
 	background: var(--color-fill);
-	border-radius: var(--radius-md);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-sm);
+	color: var(--color-text-muted);
+}
+.item.tool[data-state="failed"] .tool-output {
+	border-color: var(--color-danger-border);
+}
+.tool-card > .tool-raw,
+.tool-card > .tool-ran-on {
+	margin-left: var(--space-6);
+	margin-bottom: var(--space-1-5);
+}
+@media (max-width: 640px) {
+	.trace-tools,
+	.tool-list,
+	.item.tool.tool-solo {
+		max-width: none;
+	}
+	.tool-output {
+		margin-left: var(--space-3);
+	}
+	.tool-card > .tool-raw,
+	.tool-card > .tool-ran-on {
+		margin-left: var(--space-3);
+	}
 }
 
 /* Code: the inset fill, no edge, ink on it; a keyword bold, a comment italic and grey, everything else ink. */
