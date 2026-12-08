@@ -770,11 +770,11 @@ a.setup-chip:hover {
 	background: var(--color-danger-mark);
 }
 /* Paused: the pause mark of a player, two upright bars in the same neutral ink, so it is told from every dot by its
-   shape. */
+   shape. Proportional stops keep the two bars symmetrical at any size. */
 .status-dot[data-tone="idle"] {
 	height: var(--size-10);
 	border-radius: 0;
-	background: linear-gradient(to right, var(--dot-idle, var(--color-text-muted)) 3px, transparent 3px, transparent 5px, var(--dot-idle, var(--color-text-muted)) 5px);
+	background: linear-gradient(to right, var(--dot-idle, var(--color-text-muted)) 0 37.5%, transparent 37.5% 62.5%, var(--dot-idle, var(--color-text-muted)) 62.5% 100%);
 	box-shadow: none;
 }
 /* Stopped (over today's limit, or a card its agent stopped waiting on): the same ring, its left half filled, so it is
@@ -1120,6 +1120,25 @@ a.setup-chip:hover {
 	width: var(--size-10);
 	height: var(--size-10);
 	box-shadow: 0 0 0 2px var(--color-bg);
+}
+/* Paused in the collapsed rail: a crisp circular corner badge with centered symmetrical pause bars so it never
+   bleeds into the avatar corner or distorts when scaled. */
+.avatar-status[data-tone="idle"] {
+	right: calc(-1 * var(--space-1));
+	bottom: calc(-1 * var(--space-1));
+	width: var(--size-14);
+	height: var(--size-14);
+	border-radius: var(--radius-full);
+	background-color: var(--color-raised);
+	background-image: linear-gradient(to right, var(--color-text-muted) 0 34%, transparent 34% 66%, var(--color-text-muted) 66% 100%);
+	background-size: var(--size-6) var(--size-6);
+	background-position: center;
+	background-repeat: no-repeat;
+	box-shadow: 0 0 0 2px var(--color-bg), inset 0 0 0 1px var(--color-border);
+}
+/* Stopped (over today's limit) in the collapsed rail: keep an opaque backing behind the unfilled half. */
+.avatar-status[data-tone="stopped"] {
+	background-color: var(--color-raised);
 }
 .avatar-unread {
 	display: none;
