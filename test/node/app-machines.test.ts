@@ -204,14 +204,14 @@ describe("pt machines", () => {
 });
 
 describe("review fixes (PR #318)", () => {
-	it("shows no phantom Mac when no local machine has ever connected (cloud only)", () => {
+	it("shows no phantom Mac when no local machine has ever connected (Cloud alone)", () => {
 		expect(deriveMachines([{ ...LINUX, online: true }, CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([
 			["box", "online"],
 			["cloud", "online"],
 		]);
-		// Nothing paired yet (or only cloud online): cloud only, no phantom Mac.
+		// Nothing paired yet (or only cloud online): Cloud alone, no phantom Mac.
 		expect(deriveMachines([CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "online"]]);
-		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "cloud only"]]);
+		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "stopped"]]);
 	});
 
 	it("says an approved fallback is instead of the chat's machine once that one wakes, not that it sleeps", () => {

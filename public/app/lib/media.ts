@@ -15,6 +15,8 @@ export const MEDIA = {
 	phone: "(pointer: coarse) and (max-width: 640px), (pointer: coarse) and (max-height: 500px)",
 	/** Scrolls jump rather than glide. */
 	reducedMotion: "(prefers-reduced-motion: reduce)",
+	/** The OS or browser prefers dark appearance (used when Theme is "system"). */
+	dark: "(prefers-color-scheme: dark)",
 } as const;
 
 const lists = new Map<string, MediaQueryList>();

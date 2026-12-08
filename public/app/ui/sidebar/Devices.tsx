@@ -39,9 +39,9 @@ export function machineMetaLine(machine: MachineEntry): string | undefined {
 	return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
-/** One machine's compact summary text without repeating its name (e.g. "Cloud only", not "Cloud cloud only"). */
+/** One machine's compact summary text (e.g. "Mac online", "Cloud stopped"). */
 function machineSummary(machine: MachineEntry): string {
-	return machine.label === "cloud only" ? "Cloud only" : `${machine.name} ${machine.label}`;
+	return `${machine.name} ${machine.label}`;
 }
 
 /** Subscribed flyout content so live connection/runner changes update while the popover is open. */
@@ -95,7 +95,7 @@ export const Devices = memo(function Devices() {
 	const machines = useMachines();
 	const connected = useApp((s) => s.session.connected);
 	const primary = machines[0]!;
-	const cloudOnly = machines.length === 1 && primary.label === "cloud only";
+	const cloudStandby = machines.length === 1 && primary.id === "cloud" && primary.state === "offline";
 	const summary = machines.map(machineSummary).join(" · ");
 	const onlineCount = machines.filter((d) => d.state === "online").length;
 	const overallState = !connected ? "unknown" : onlineCount > 0 ? "online" : "offline";
@@ -109,8 +109,8 @@ export const Devices = memo(function Devices() {
 			aria-haspopup="menu"
 			data-state={overallState}
 			title={summary}
-			data-tip={machines.length === 1 ? (cloudOnly ? "Cloud only" : primary.name) : "Machines"}
-			data-tip-sub={machines.length === 1 ? (cloudOnly ? undefined : primary.label) : summary}
+			data-tip={machines.length === 1 ? primary.name : "Machines"}
+			data-tip-sub={machines.length === 1 ? primary.label : summary}
 			onClick={(event) => openMachinesMenu(event.currentTarget.getBoundingClientRect())}
 		>
 			<span className="devices-pill-icon" aria-hidden="true">
@@ -122,8 +122,8 @@ export const Devices = memo(function Devices() {
 				</span>
 			</span>
 			<span className="devices-pill-text">
-				<span className="devices-pill-name">{machines.length === 1 ? (cloudOnly ? "Cloud only" : primary.name) : `${onlineCount}/${machines.length} online`}</span>
-				{machines.length === 1 && !cloudOnly && <span className="devices-pill-state">{primary.label}</span>}
+				<span className="devices-pill-name">{machines.length === 1 ? primary.name : `${onlineCount}/${machines.length} online`}</span>
+				{machines.length === 1 && !cloudStandby && <span className="devices-pill-state">{primary.label}</span>}
 			</span>
 		</button>
 	);

@@ -14,6 +14,7 @@ import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import type { Theme } from "../../store/app.ts";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { setTheme } from "../../store/persist.ts";
+import { themeShortcutLabel } from "../sidebar/ThemeToggle.tsx";
 import { qk, queryClient } from "../../store/queries.ts";
 import { applyRoute, goBack, goTo, replaceUrl, type SettingsSection, takeOpener } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
@@ -182,7 +183,7 @@ export function SettingsPage() {
 								<div className="setting theme-setting">
 									<span className="setting-text" aria-hidden="true">
 										<span>Theme</span>
-										<small>Match your system, or pick light or dark</small>
+										<small>Match your system, or pick light or dark ({themeShortcutLabel()})</small>
 									</span>
 									<fieldset id="theme" className="theme-picker">
 										<legend className="visually-hidden">Theme</legend>

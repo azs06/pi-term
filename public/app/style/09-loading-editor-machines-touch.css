@@ -676,12 +676,13 @@ button[aria-busy="true"] {
 		align-items: center;
 		min-height: var(--touch-target);
 	}
-	/* The rest a computer draws under 44px: the sidebar's close, its views, Devices and Settings at its foot, a
+	/* The rest a computer draws under 44px: the sidebar's close, its views, Devices, Theme toggle and Settings at its foot, a
 	   project's fold, the save pill, the Markdown editor's tabs and tools, a reply's share buttons, the artifacts'
 	   filter. */
 	.sidebar #sidebar-close,
 	.sidebar .sidebar-nav .view-pill,
 	.sidebar .devices-pill,
+	.sidebar .sidebar-foot .sidebar-theme-btn,
 	.sidebar .sidebar-foot .sidebar-settings-btn,
 	.project-row-fold,
 	.save-pill > button,

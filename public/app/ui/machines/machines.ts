@@ -20,7 +20,7 @@ export type MachineEntry = {
 	name: string;
 	hostname?: string;
 	state: "online" | "offline" | "unknown";
-	/** The state in words: online, disconnected, cloud only, stopped (the cloud machine alongside local machines), checking (the app is offline). */
+	/** The state in words: online, disconnected, stopped (the cloud machine), checking (the app is offline). */
 	label: string;
 	primary?: boolean;
 	restricted?: boolean;
@@ -32,14 +32,14 @@ export type MachineEntry = {
 /**
  * The Machines list: only paired local machines that have connected at least once (never-connected tokens are hidden
  * here, staying in Settings → Machines), followed by the cloud machine. When no local machine has ever connected, the
- * list shows Cloud alone ("cloud only" while on standby, "online" while awake) instead of a phantom Mac.
+ * list shows Cloud alone ("stopped" while on standby, "online" while awake) instead of a phantom Mac.
  */
 export function deriveMachines(runners: readonly Runner[], connected: boolean, now = Date.now()): MachineEntry[] {
 	const seenOwn = ownMachines([...runners]).filter((runner) => runner.online || runner.state !== "never");
 	const cloud = runners.find((runner) => runner.runnerId === "cloud");
 	if (seenOwn.length === 0) {
 		const state = !connected ? "unknown" : cloud?.online ? "online" : "offline";
-		const label = !connected ? "checking" : cloud?.online ? "online" : "cloud only";
+		const label = !connected ? "checking" : cloud?.online ? "online" : "stopped";
 		return [{ id: "cloud", name: "Cloud", ...(cloud?.hostname !== undefined && { hostname: cloud.hostname }), state, label }];
 	}
 	const several = seenOwn.length > 1;
