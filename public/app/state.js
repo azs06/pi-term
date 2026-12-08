@@ -898,14 +898,62 @@ export function notesRequestTitle(text) {
 }
 
 /**
- * What the "Asked Main" card shows opened: the answer (Markdown, rendered like a reply), or a line while there is none.
+ * What an agent's "Asked Main's memory" disclosure shows opened: the answer (Markdown, rendered like a reply), or a
+ * line while there is none.
  * @param {{ status?: string, result?: string, output?: string }} item
+ * @param {string} [main]
  * @returns {{ markdown: string } | { text: string }}
  */
-export function askBody(item) {
+export function askBody(item, main = mainLabel()) {
 	const output = item.result ?? item.output ?? "";
-	if (output) return { markdown: output };
-	return { text: item.status === "done" ? "(no answer)" : `${mainLabel()}'s memory is looking…` };
+	if (output.trim()) return { markdown: output };
+	return { text: item.status === "done" ? "(no answer)" : `${main}'s memory is looking…` };
+}
+
+/** Strip inline Markdown formatting from one line so a collapsed preview reads as plain prose. */
+function stripInlineMarkdown(line) {
+	return line
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/`([^`]+)`/g, "$1")
+		.replace(/(\*\*|__|~~)(.*?)\1/g, "$2")
+		.replace(/(^|[\s(])([*_])([^*_]+)\2(?=[\s).,!?:;]|$)/g, "$1$3")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+/**
+ * First prose sentence from an `ask_main` Markdown answer for the collapsed preview: skips fenced code blocks,
+ * horizontal rules, and (when prose follows) headings, then strips Markdown markers.
+ * @param {string} text
+ * @returns {string}
+ */
+export function askGist(text) {
+	if (typeof text !== "string" || !text.trim()) return "";
+	let inFence = false;
+	let fallback = "";
+	let prose = "";
+	for (const raw of text.split(/\r?\n/)) {
+		const trimmed = raw.trim();
+		if (/^```/.test(trimmed)) {
+			inFence = !inFence;
+			continue;
+		}
+		if (inFence || !trimmed || /^[-*_]{3,}$/.test(trimmed)) continue;
+		const isHeading = /^#{1,6}\s+/.test(trimmed);
+		const isList = /^(?:[-*+]|\d+[.)])\s+/.test(trimmed);
+		const stripped = stripInlineMarkdown(trimmed.replace(/^>\s*/, "").replace(/^#{1,6}\s+/, "").replace(/^(?:[-*+]|\d+[.)])\s+/, ""));
+		if (!stripped) continue;
+		if (!fallback) fallback = stripped;
+		if (!isHeading && !isList) {
+			prose = stripped;
+			break;
+		}
+	}
+	const chosen = prose || fallback;
+	if (!chosen) return "";
+	const sentence = chosen.match(/^(.+?[.!?])(?:\s|$)/);
+	return sentence ? sentence[1] : chosen;
 }
 
 /**
@@ -946,12 +994,39 @@ export function tapOpensCard(click, onControl, selecting) {
 }
 
 /**
- * The "Asked Main" card's state words: answered, not answered (an error: a timeout, its limit), or still asking.
- * @param {{ status?: string, isError?: boolean }} item
+ * The "Asked Main's memory" disclosure's state words: asking…, answered, or no answer (error or empty result).
+ * @param {{ status?: string, isError?: boolean, result?: string, output?: string }} item
  */
 export function askState(item) {
 	if (item.status !== "done") return "asking…";
-	return item.isError ? "no answer" : "answered";
+	if (item.isError) return "no answer";
+	const output = item.result ?? item.output ?? "";
+	return output.trim() ? "answered" : "no answer";
+}
+
+/**
+ * Structured pieces for an agent's question to Main's memory (Rows.tsx Ask): verb, target ("Main's memory"), state,
+ * collapsed state-adaptive preview (question while asking, answer gist once settled, error line on failure), and the
+ * verb beside Main's memory in the expanded reply turn.
+ * @param {{ question?: string, status?: string, isError?: boolean, result?: string, output?: string }} item
+ * @param {string} [main]
+ * @returns {{ verb: string, target: string, state: string, preview: string, previewKind: "question" | "answer" | "error" | "empty", answerVerb: string }}
+ */
+export function askParts(item, main = mainLabel()) {
+	const target = `${main}'s memory`;
+	const state = askState(item);
+	const output = (item.result ?? item.output ?? "").trim();
+	const firstLine = (value) => (typeof value === "string" ? value.trim().split(/\r?\n/)[0].replace(/\s+/g, " ").trim() : "");
+	if (item.status !== "done") {
+		return { verb: "Asking", target, state, preview: firstLine(item.question), previewKind: "question", answerVerb: "" };
+	}
+	if (item.isError) {
+		return { verb: "Asked", target, state, preview: firstLine(output), previewKind: "error", answerVerb: "couldn't answer" };
+	}
+	if (!output) {
+		return { verb: "Asked", target, state, preview: "", previewKind: "empty", answerVerb: "had no answer" };
+	}
+	return { verb: "Asked", target, state, preview: askGist(output), previewKind: "answer", answerVerb: "answered" };
 }
 
 /**
