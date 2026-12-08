@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, useEffect } from "react";
+import { type KeyboardEvent, useEffect, useState } from "react";
 import { agentStatusLine, MAIN_CONVERSATION, type SummaryAgent } from "../../state.js";
 import { useConnected, useConv, useShownAgent, useTab } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import type { FaceExpression } from "../common/faces.ts";
-import { Avatar } from "../common/Icon.tsx";
+import { Avatar, Icon } from "../common/Icon.tsx";
+import { CHEVRON_DOWN_ICON } from "../common/icons.ts";
+import { useMenuOpenFor } from "../common/Menu.tsx";
 import { agentRunState, faceExpression, waitingOnYou } from "../transcript/live.ts";
 import { openAgentMenu, openMainMenu } from "./AgentMenu.tsx";
 import { useMainName, useMainRun, useMainTile } from "./main.ts";
@@ -32,10 +34,12 @@ export function BarAgent() {
 	// Main's own chat (not a thread with it): its name opens Main's menu, as an agent's does.
 	const mainMenu = tab === "agent" && !agent && mainShown;
 	const button = Boolean(agent) || mainMenu;
+	const [barEl, setBarEl] = useState<HTMLSpanElement | null>(null);
+	const menuOpen = useMenuOpenFor(barEl);
 	// The agent's name in the bar opens its menu, as its sidebar row's ⋯ does.
 	const open = (bar: HTMLElement) => {
-		if (shown?.agent) openAgentMenu({ id: shown.id, pinned: (shown as { pinned?: boolean }).pinned, agent: shown.agent as SummaryAgent }, bar.getBoundingClientRect());
-		else if (mainMenu) openMainMenu(bar.getBoundingClientRect());
+		if (shown?.agent) openAgentMenu({ id: shown.id, pinned: (shown as { pinned?: boolean }).pinned, agent: shown.agent as SummaryAgent }, bar.getBoundingClientRect(), bar);
+		else if (mainMenu) openMainMenu(bar.getBoundingClientRect(), bar);
 	};
 	const keys = (event: KeyboardEvent<HTMLSpanElement>) => {
 		if (event.key !== "Enter" && event.key !== " ") return;
@@ -45,19 +49,24 @@ export function BarAgent() {
 	};
 	return (
 		<span
+			ref={setBarEl}
 			id="bar-agent"
 			className="bar-agent"
 			data-agent={agent ? "" : undefined}
 			role={button ? "button" : undefined}
 			tabIndex={button ? 0 : undefined}
 			aria-haspopup={button ? "menu" : undefined}
+			aria-expanded={button ? menuOpen : undefined}
 			title={mainMenu ? "Settings" : undefined}
 			onClick={(event) => open(event.currentTarget)}
 			onKeyDown={keys}
 		>
 			{agent ? <Avatar key={`agent:${details?.id ?? agent.id}`} agent={details ?? { name: agent.title }} expression={expression} id="bar-agent-avatar" /> : <Avatar key="main" agent={mainShown ? mainTile : { name: mainName }} expression={faceExpression(mainRun)} id="bar-agent-avatar" />}
 			<span className="bar-agent-text">
-				<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : mainName}</span>
+				<span className="bar-agent-head">
+					<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : mainName}</span>
+					{button && <Icon path={CHEVRON_DOWN_ICON} size={14} className="icon bar-agent-chevron" />}
+				</span>
 				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>
 					{pct !== undefined && (
 						<span className="bar-agent-meter" aria-hidden="true">

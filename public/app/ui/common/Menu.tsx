@@ -21,21 +21,57 @@ export type Spot = { rect: Rect; radius: number };
 type MenuState = { content?: ReactNode; at: Rect; focus: "first" | "none"; place: Placement; spot?: Spot; closeOnMove: boolean; opener?: HTMLElement; seq: number; placed: number };
 const menu = createStore<MenuState>(() => ({ at: pointRect(0, 0), focus: "none", place: {}, closeOnMove: false, seq: 0, placed: 0 }));
 
+/** The trigger whose pointerdown just light-dismissed the open popover, so its click doesn't reopen it. */
+let dismissedOpener: HTMLElement | undefined;
+let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+let dismissClickCleanup: (() => void) | undefined;
+
+function clearDismissed(): void {
+	dismissedOpener = undefined;
+	if (dismissTimer !== undefined) {
+		clearTimeout(dismissTimer);
+		dismissTimer = undefined;
+	}
+	dismissClickCleanup?.();
+	dismissClickCleanup = undefined;
+}
+
+function sameTrigger(a: HTMLElement | undefined, b: HTMLElement | undefined): boolean {
+	return Boolean(a && b && (a === b || a.contains(b) || b.contains(a)));
+}
+
 /**
  * Show `content` (menu rows) at `at`: below it if it fits, else above, kept inside the window (menuPlace.ts, with
  * `align` and `fallback`). `focus: "first"` (the default) puts focus on its first row, as app.js openMenu; a message's
  * menu opened by a tap passes "none". `spot`: a long-pressed message, kept clear while the rest of the page dims (a
  * phone's message menu only; every other menu opens over the page as it is). `closeOnMove`: close when an external
- * container scrolls or the window resizes (rail/footer flyouts).
+ * container scrolls or the window resizes (rail/footer flyouts). `trigger`: the button that opened this menu so a
+ * second click on it closes the menu cleanly even after popover="auto" light-dismisses on pointerdown.
  */
 export function openMenu(
 	content: ReactNode,
 	at: Rect,
-	{ focus = "first", spot, closeOnMove = false, ...place }: { focus?: "first" | "none"; spot?: Spot; closeOnMove?: boolean } & Placement = {},
+	{ focus = "first", spot, closeOnMove = false, trigger, ...place }: { focus?: "first" | "none"; spot?: Spot; closeOnMove?: boolean; trigger?: HTMLElement } & Placement = {},
 ): void {
 	const active = typeof document !== "undefined" && typeof HTMLElement !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-	const opener = active && !host?.contains(active) ? active : menu.getState().opener;
+	const caller = trigger ?? (active && !host?.contains(active) ? active : undefined);
+	if (sameTrigger(dismissedOpener, caller)) {
+		clearDismissed();
+		return;
+	}
+	clearDismissed();
+	const current = menu.getState();
+	if (current.content !== undefined && sameTrigger(current.opener, caller)) {
+		closeMenu();
+		return;
+	}
+	const opener = caller ?? current.opener;
 	menu.setState((m) => ({ content, at, focus, place, spot, closeOnMove, opener, seq: m.seq + 1, placed: m.placed + 1 }));
+}
+
+/** Whether the popover menu is currently open for `trigger`. */
+export function useMenuOpenFor(trigger: HTMLElement | null): boolean {
+	return useStore(menu, (m) => m.content !== undefined && trigger !== null && sameTrigger(m.opener, trigger));
 }
 
 /** Place the open menu again (its rows grew: More reactions). */
@@ -95,6 +131,33 @@ export function MenuHost() {
 		el?.addEventListener("toggle", toggled);
 		return () => el?.removeEventListener("toggle", toggled);
 	}, []);
+	// Catch a second click on the menu's own trigger BEFORE popover="auto" light-dismisses on pointerdown, so the
+	// following click event closes the menu instead of immediately reopening it.
+	const open = content !== undefined;
+	useEffect(() => {
+		if (!open) return;
+		const down = (event: PointerEvent) => {
+			const target = event.target instanceof Node ? event.target : null;
+			const opener = menu.getState().opener;
+			if (!target || !opener || !opener.contains(target)) return;
+			clearDismissed();
+			dismissedOpener = opener;
+			const onDocClick = () => clearDismissed();
+			const finish = () => {
+				dismissTimer = setTimeout(clearDismissed, 250);
+			};
+			document.addEventListener("click", onDocClick, { once: true });
+			document.addEventListener("pointerup", finish, { once: true, capture: true });
+			document.addEventListener("pointercancel", finish, { once: true, capture: true });
+			dismissClickCleanup = () => {
+				document.removeEventListener("click", onDocClick);
+				document.removeEventListener("pointerup", finish, true);
+				document.removeEventListener("pointercancel", finish, true);
+			};
+		};
+		document.addEventListener("pointerdown", down, true);
+		return () => document.removeEventListener("pointerdown", down, true);
+	}, [open]);
 	// A long-pressed message or anchored sidebar flyout that moves on external scroll or resize closes instead of stranding
 	// the popover beside the wrong row. Scrolling inside the menu itself is preserved.
 	const dismissOnMove = content !== undefined && (spot !== undefined || closeOnMove);

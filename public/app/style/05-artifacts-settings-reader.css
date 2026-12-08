@@ -1616,16 +1616,33 @@ body[data-thread] .chat-status {
 .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
 	visibility: visible;
 }
-/* On an agent's chat, its name in the bar opens its menu. */
+/* On an agent's chat (or Main's own), its name in the bar opens its menu: no grey fill on hover, a down chevron shows instead. */
 .bar-agent[role="button"] {
 	cursor: pointer;
 	border-radius: var(--radius-md);
 	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5));
 	padding: var(--space-1) var(--space-1-5);
 }
-.bar-agent[role="button"]:hover,
 .bar-agent[role="button"]:focus-visible {
-	background: var(--color-tint-hover);
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.bar-agent-head {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	min-width: 0;
+}
+.bar-agent-chevron {
+	flex: none;
+	color: var(--color-text-muted);
+	opacity: 0;
+	transition: opacity var(--duration-fast);
+}
+.bar-agent[role="button"]:hover .bar-agent-chevron,
+.bar-agent[role="button"]:focus-visible .bar-agent-chevron,
+.bar-agent[role="button"][aria-expanded="true"] .bar-agent-chevron {
+	opacity: 1;
 }
 .agent-row {
 	flex: 1;
