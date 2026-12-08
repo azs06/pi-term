@@ -37,13 +37,12 @@ describe("the Machines list", () => {
 		]);
 	});
 
-	it("with several machines, says which is primary or Restricted, each one's platform, and when one asleep was last seen", () => {
+	it("with several machines, says which is primary or Restricted, each one's platform, and when one disconnected was last seen (omitting never-connected)", () => {
 		const never = { runnerId: "new", hostname: "new", name: "New one", online: false, models: [], state: "never" as const };
 		expect(deriveMachines([MAC, LINUX, OFFICE, never, CLOUD], true, NOW)).toEqual([
 			{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online", primary: true, platform: "macOS" },
-			{ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "asleep", platform: "Linux", seen: "last seen 3h ago" },
+			{ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "disconnected", platform: "Linux", seen: "last seen 3h ago" },
 			{ id: "office", name: "Office PC", hostname: "OFFICE-PC", state: "online", label: "online", restricted: true, platform: "Windows (WSL)" },
-			{ id: "new", name: "New one", hostname: "new", state: "offline", label: "never connected" },
 			{ id: "cloud", name: "Cloud", hostname: "cloud", state: "online", label: "online" },
 		]);
 		// A machine named by the user is called that everywhere; the Mac without a name stays "Mac".
@@ -205,16 +204,14 @@ describe("pt machines", () => {
 });
 
 describe("review fixes (PR #318)", () => {
-	it("shows no phantom Mac asleep when the one machine paired isn't the Mac", () => {
+	it("shows no phantom Mac when no local machine has ever connected (cloud only)", () => {
 		expect(deriveMachines([{ ...LINUX, online: true }, CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([
 			["box", "online"],
 			["cloud", "online"],
 		]);
-		// Nothing paired yet: the Mac reads as asleep, as before machines had tokens.
-		expect(deriveMachines([CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([
-			["mac", "asleep"],
-			["cloud", "online"],
-		]);
+		// Nothing paired yet (or only cloud online): cloud only, no phantom Mac.
+		expect(deriveMachines([CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "online"]]);
+		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "cloud only"]]);
 	});
 
 	it("says an approved fallback is instead of the chat's machine once that one wakes, not that it sleeps", () => {

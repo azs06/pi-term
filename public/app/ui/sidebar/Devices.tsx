@@ -26,13 +26,22 @@ function useMachines(): MachineEntry[] {
 }
 
 /**
- * The line under a machine's name: its hostname (as with one machine), or with several its platform, when one asleep
- * was last seen, and its hostname last, where a long one is cut.
+ * The line under a machine's name: its hostname (skipping fallbacks that just repeat the name or id, like "mac" under
+ * "Mac" or "cloud" under "Cloud"), or with several its platform, when one disconnected was last seen, and its hostname.
  */
-function metaLine(machine: MachineEntry): string | undefined {
-	const host = machine.hostname && machine.hostname !== machine.name ? machine.hostname : undefined;
+export function machineMetaLine(machine: MachineEntry): string | undefined {
+	const rawHost = machine.hostname?.trim();
+	const host =
+		rawHost && rawHost.toLowerCase() !== machine.name.toLowerCase() && rawHost.toLowerCase() !== machine.id.toLowerCase()
+			? rawHost
+			: undefined;
 	const parts = [machine.platform, machine.seen, host].filter(Boolean);
 	return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/** One machine's compact summary text without repeating its name (e.g. "Cloud only", not "Cloud cloud only"). */
+function machineSummary(machine: MachineEntry): string {
+	return machine.label === "cloud only" ? "Cloud only" : `${machine.name} ${machine.label}`;
 }
 
 /** Subscribed flyout content so live connection/runner changes update while the popover is open. */
@@ -42,7 +51,7 @@ function MachinesMenu() {
 		<div className="sidebar-flyout" role="presentation">
 			<div className="sidebar-flyout-head">Machines</div>
 			{machines.map((machine) => {
-				const meta = metaLine(machine);
+				const meta = machineMetaLine(machine);
 				return (
 					<button key={machine.id} type="button" className="menu-row sidebar-flyout-device" role="menuitem" data-machine={machine.id} onClick={closeMenu}>
 						<Icon path={DEVICE_ICONS[machine.id] ?? DEVICE_ICONS.mac} />
@@ -62,9 +71,9 @@ function MachinesMenu() {
 								</span>
 							)}
 						</span>
-						<span className="device-flyout-state" data-state={machine.state}>
+						<span className="device-flyout-state" data-state={machine.state} title={machine.label}>
 							<span className="device-dot" data-state={machine.state} aria-hidden="true"></span>
-							<span>{machine.label}</span>
+							<span className="visually-hidden">{machine.label}</span>
 						</span>
 					</button>
 				);
@@ -86,9 +95,11 @@ export const Devices = memo(function Devices() {
 	const machines = useMachines();
 	const connected = useApp((s) => s.session.connected);
 	const primary = machines[0]!;
-	const summary = machines.map((d) => `${d.name} ${d.label}`).join(" · ");
+	const cloudOnly = machines.length === 1 && primary.label === "cloud only";
+	const summary = machines.map(machineSummary).join(" · ");
 	const onlineCount = machines.filter((d) => d.state === "online").length;
 	const overallState = !connected ? "unknown" : onlineCount > 0 ? "online" : "offline";
+	const railIcon = machines.length === 1 && primary.id === "cloud" ? DEVICE_ICONS.cloud : DEVICE_ICONS.mac;
 	return (
 		<button
 			type="button"
@@ -98,12 +109,12 @@ export const Devices = memo(function Devices() {
 			aria-haspopup="menu"
 			data-state={overallState}
 			title={summary}
-			data-tip={machines.length === 1 ? primary.name : "Machines"}
-			data-tip-sub={machines.length === 1 ? primary.label : summary}
+			data-tip={machines.length === 1 ? (cloudOnly ? "Cloud only" : primary.name) : "Machines"}
+			data-tip-sub={machines.length === 1 ? (cloudOnly ? undefined : primary.label) : summary}
 			onClick={(event) => openMachinesMenu(event.currentTarget.getBoundingClientRect())}
 		>
 			<span className="devices-pill-icon" aria-hidden="true">
-				<Icon path={DEVICE_ICONS.mac} />
+				<Icon path={railIcon} />
 				<span className="devices-dots">
 					{machines.map((machine) => (
 						<span key={machine.id} className="device-dot" data-state={machine.state}></span>
@@ -111,8 +122,8 @@ export const Devices = memo(function Devices() {
 				</span>
 			</span>
 			<span className="devices-pill-text">
-				<span className="devices-pill-name">{machines.length === 1 ? primary.name : `${onlineCount}/${machines.length} online`}</span>
-				{machines.length === 1 && <span className="devices-pill-state">{primary.label}</span>}
+				<span className="devices-pill-name">{machines.length === 1 ? (cloudOnly ? "Cloud only" : primary.name) : `${onlineCount}/${machines.length} online`}</span>
+				{machines.length === 1 && !cloudOnly && <span className="devices-pill-state">{primary.label}</span>}
 			</span>
 		</button>
 	);

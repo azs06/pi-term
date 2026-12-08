@@ -20,41 +20,42 @@ export type MachineEntry = {
 	name: string;
 	hostname?: string;
 	state: "online" | "offline" | "unknown";
-	/** The state in words: online, asleep, never connected, stopped (the cloud machine), checking (the app is offline). */
+	/** The state in words: online, disconnected, cloud only, stopped (the cloud machine alongside local machines), checking (the app is offline). */
 	label: string;
 	primary?: boolean;
 	restricted?: boolean;
 	platform?: string;
-	/** "last seen 3h ago", for one of several machines that is asleep and has been seen. */
+	/** "last seen 3h ago", for one of several machines that is disconnected and has been seen. */
 	seen?: string;
 };
 
 /**
- * The Machines list: the Mac first (a missing one reads as asleep, as before machines had tokens, while no other
- * machine of the user's is paired), then the others in the server's order (the primary first), then the cloud machine. With one machine of the user's, each row is
- * as it was (name, hostname, state); with several, a row also says which is primary or Restricted, its platform, and
- * when one asleep was last seen.
+ * The Machines list: only paired local machines that have connected at least once (never-connected tokens are hidden
+ * here, staying in Settings → Machines), followed by the cloud machine. When no local machine has ever connected, the
+ * list shows Cloud alone ("cloud only" while on standby, "online" while awake) instead of a phantom Mac.
  */
 export function deriveMachines(runners: readonly Runner[], connected: boolean, now = Date.now()): MachineEntry[] {
-	const mac = runners.find((runner) => runner.runnerId === "mac");
-	const others = runners.filter((runner) => runner.runnerId !== "mac");
-	const several = severalMachines([...runners]);
-	const listed: { runner: Runner | undefined; id: string }[] = [{ runner: mac, id: "mac" }, ...others.map((runner) => ({ runner, id: runner.runnerId }))];
-	// The Mac stays first while it is paired; a server listing several with another as primary puts that one first.
-	// With none called "mac" and another machine paired (a Linux box paired from the web), there is no Mac to show asleep.
-	if (mac === undefined && ownMachines([...runners]).length > 0) listed.shift();
-	return listed.map(({ runner, id }) => {
-		const state = !connected ? "unknown" : runner?.online ? "online" : "offline";
-		const never = runner?.state === "never";
-		const label = !connected ? "checking" : runner?.online ? "online" : id === "cloud" ? "stopped" : never ? "never connected" : "asleep";
-		const entry: MachineEntry = { id, name: machineLabel([...runners], id), hostname: runner?.hostname, state, label };
+	const seenOwn = ownMachines([...runners]).filter((runner) => runner.online || runner.state !== "never");
+	const cloud = runners.find((runner) => runner.runnerId === "cloud");
+	if (seenOwn.length === 0) {
+		const state = !connected ? "unknown" : cloud?.online ? "online" : "offline";
+		const label = !connected ? "checking" : cloud?.online ? "online" : "cloud only";
+		return [{ id: "cloud", name: "Cloud", ...(cloud?.hostname !== undefined && { hostname: cloud.hostname }), state, label }];
+	}
+	const several = seenOwn.length > 1;
+	const listed: Runner[] = cloud ? [...seenOwn, cloud] : seenOwn;
+	return listed.map((runner) => {
+		const id = runner.runnerId;
+		const state = !connected ? "unknown" : runner.online ? "online" : "offline";
+		const label = !connected ? "checking" : runner.online ? "online" : id === "cloud" ? "stopped" : "disconnected";
+		const entry: MachineEntry = { id, name: machineLabel([...runners], id), hostname: runner.hostname, state, label };
 		if (!several || id === "cloud") return entry;
 		return {
 			...entry,
-			...(runner?.primary && { primary: true }),
-			...(runner?.restricted && { restricted: true }),
-			...(platformLabel(runner?.os) && { platform: platformLabel(runner?.os) }),
-			...(state === "offline" && !never && runner?.lastSeenAt !== undefined && { seen: `last seen ${ago(runner.lastSeenAt, now)}` }),
+			...(runner.primary && { primary: true }),
+			...(runner.restricted && { restricted: true }),
+			...(platformLabel(runner.os) && { platform: platformLabel(runner.os) }),
+			...(state === "offline" && runner.lastSeenAt !== undefined && { seen: `last seen ${ago(runner.lastSeenAt, now)}` }),
 		};
 	});
 }
