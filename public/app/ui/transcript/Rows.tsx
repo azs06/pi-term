@@ -4,7 +4,7 @@
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentAskParts, askBody, askNotSent, askNotSentBody, askParts, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskParts, askBody, askNotSent, askNotSentBody, askParts, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
@@ -74,10 +74,11 @@ function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 		case "divider":
 		case "notice":
 			return <Line item={item} />;
+		case "brief":
+			return <BriefCard item={item} own />;
 		case "job":
 		case "capture":
 		case "ticker":
-		case "brief":
 		case "github":
 		case "plugin":
 			return <Card item={item} own />;
@@ -653,7 +654,55 @@ function CardTime({ at }: { at?: number }) {
 }
 
 /**
- * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line:
+ * pi-term's request to Main (agent brief / refresh, or project-notes update): a quiet left-ruled disclosure matching
+ * AgentAsk and Trace. Collapsed: chevron, asked mark, title, muted single-line purpose/scope peek, and date pill on
+ * the right. Expanded: 2px left rail with the purpose/scope up front and large prior briefs/notes + LLM instructions
+ * folded into secondary disclosures so system prompts never crowd the transcript.
+ */
+function BriefCard({ item, own = false }: { item: CardItem; own?: boolean }) {
+	const main = useMainName();
+	const view = useMemo(() => briefRequestView(item.title, item.text, main), [item.title, item.text, main]);
+	return (
+		<li className="item brief" data-row-id={own ? String(item.id) : undefined}>
+			<details className="brief-disclosure">
+				<summary>
+					<Icon path={CHEVRON_RIGHT} size={14} className="icon brief-chevron" />
+					<Icon path={ASKED_ICON} size={14} className="icon card-icon" />
+					<span className="brief-title">
+						{view.verb && <span className="brief-verb">{`${view.verb} `}</span>}
+						<span className="brief-subject">{view.subject}</span>
+					</span>
+					{view.peek && <span className="brief-peek">{view.peek}</span>}
+					<CardTime at={item.at} />
+				</summary>
+				<div className="brief-rail">
+					{view.primary && (
+						<div className="brief-primary">
+							<div className="brief-section-label">{view.primary.label}</div>
+							<p className="brief-purpose">{view.primary.text}</p>
+						</div>
+					)}
+					{view.sections.map((section) => (
+						<details key={section.label} className="brief-sub">
+							<summary>
+								<Icon path={CHEVRON_RIGHT} size={14} className="icon brief-chevron" />
+								<span className="brief-sub-label">{section.label}</span>
+								{section.meta && <span className="brief-sub-meta">{`· ${section.meta}`}</span>}
+							</summary>
+							<div className="brief-sub-body">
+								{section.mono ? <p className="brief-instructions">{section.text}</p> : <Quoted className="body brief-quoted" text={section.text} />}
+							</div>
+						</details>
+					))}
+					{view.fallback && <Quoted className="body brief-quoted" text={view.fallback} />}
+				</div>
+			</details>
+		</li>
+	);
+}
+
+/**
+ * A job report, a note, a GitHub event, an integration's notice or a ticker folds to one line:
  * its mark, its label, the first line of its text and, on the right, when it came (always with the date). A tap shows
  * the rest. `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus there
  * holds off a run forming around it (ChatView.tsx useCardRuns).

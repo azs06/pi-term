@@ -8,6 +8,7 @@ import {
 	askGist,
 	askParts,
 	briefRequestTitle,
+	briefRequestView,
 	dollars,
 	lastMessage,
 	MAIN_CONVERSATION,
@@ -221,6 +222,74 @@ describe("Main's brief request", () => {
 		const shown = lastMessage([{ id: 1, kind: "pi.user", model: [{ role: "user", content: request, timestamp: 1 }] }], null);
 		expect(previewText(shown)).toBe("Brief asked for Reddit scout");
 		expect(previewText({ text: "Plan Lisbon", at: 1, from: "user" })).toBe("You: Plan Lisbon");
+	});
+
+	it("parses brief refresh, project notes update, and legacy prompts into structured rail sections", () => {
+		const refreshBody = [
+			"Write a brief for the agent Trip helper (id agmcj). It is for, in the user's words:",
+			"<agent_purpose>",
+			"Help me plan my Lisbon trip in May: places, bookings, and day plans.",
+			"</agent_purpose>",
+			"",
+			"Search your memory (recall, zoom) for what it needs.",
+			"",
+			"Its brief now, from 2026-10-20, to replace:",
+			"<agent_brief>",
+			"No travel preferences recorded yet.",
+			"</agent_brief>",
+			"",
+			"Its own notes, which the agent wrote itself:",
+			"<agent_notes>",
+			"Asked user for May dates.",
+			"</agent_notes>",
+		].join("\n");
+		const brief = briefRequestView("Brief refresh asked for Trip helper", refreshBody, "Main");
+		expect(brief).toEqual({
+			verb: "Brief refresh asked for",
+			subject: "Trip helper",
+			peek: "Help me plan my Lisbon trip in May: places, bookings, and day plans.",
+			primary: { label: "Agent purpose", text: "Help me plan my Lisbon trip in May: places, bookings, and day plans." },
+			sections: [
+				{ label: "Previous brief", meta: "from 2026-10-20", text: "No travel preferences recorded yet." },
+				{ label: "Agent's notes", text: "Asked user for May dates." },
+				{ label: "Instructions sent to Main", text: "Search your memory (recall, zoom) for what it needs.", mono: true },
+			],
+		});
+
+		const notesBody = [
+			"Bring your notes on the project pi-term (the GitHub repo azs06/pi-term, id p1) up to date. Find what changed.",
+			"",
+			"Its notes now, last edited by the user on 2026-10-19. They can be wrong:",
+			"<project_notes>",
+			"Design system in progress.",
+			"</project_notes>",
+			"",
+			"Its coding sessions, the most recently active first:",
+			"<project_sessions>",
+			"- Session 1: branch main",
+			"- Session 2: branch polish",
+			"</project_sessions>",
+		].join("\n");
+		const notes = briefRequestView("Notes update asked for pi-term", notesBody, "Atlas");
+		expect(notes).toEqual({
+			verb: "Notes update asked for",
+			subject: "pi-term",
+			peek: "Bring your notes on the project pi-term (the GitHub repo azs06/pi-term, id p1) up to date.",
+			primary: { label: "Scope", text: "Bring your notes on the project pi-term (the GitHub repo azs06/pi-term, id p1) up to date." },
+			sections: [
+				{ label: "Current notes", meta: "edited by you · 2026-10-19", text: "Design system in progress." },
+				{ label: "Coding sessions", meta: "2 sessions", text: "- Session 1: branch main\n- Session 2: branch polish" },
+				{ label: "Instructions sent to Atlas", text: "Find what changed.", mono: true },
+			],
+		});
+
+		expect(briefRequestView("Brief asked for Scout", "Plain legacy text without tags.")).toEqual({
+			verb: "Brief asked for",
+			subject: "Scout",
+			peek: "Plain legacy text without tags.",
+			sections: [],
+			fallback: "Plain legacy text without tags.",
+		});
 	});
 });
 

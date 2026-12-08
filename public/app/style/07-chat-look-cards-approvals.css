@@ -830,11 +830,9 @@ body[data-thread] .bar-agent-next {
    hairlines (its mark, its label, the first line of its text, when it came on the right, a chevron), no box; cards one
    after another share one hairline. Open, the whole text sits under the label. Green is only ever "working", so neither
    the row nor the label takes it. */
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) {
+.item:is(.job, .capture, .ticker, .github, .plugin) {
 	border-left: 0;
 	padding: 0;
-}
-.item:is(.job, .capture, .ticker, .github, .plugin) {
 	margin: var(--space-2) 0;
 	border-top: 1px solid var(--color-border-subtle);
 	border-bottom: 1px solid var(--color-border-subtle);
@@ -846,12 +844,12 @@ body[data-thread] .bar-agent-next {
 	margin-top: 0;
 	border-top: 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary {
+.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary {
 	align-items: center;
 	gap: var(--space-2);
 	min-height: var(--size-44);
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary::after {
+.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary::after {
 	content: "›";
 	flex: none;
 	margin-left: 0;
@@ -860,17 +858,16 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text-muted);
 	transition: transform var(--duration-base);
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] > summary::after {
+.item:is(.job, .capture, .ticker, .github, .plugin) > details.card[open] > summary::after {
 	content: "›";
 	transform: rotate(90deg);
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary:focus-visible {
+.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: var(--focus-ring-offset);
 	border-radius: var(--radius-xs);
 }
 .item.job .item-label,
-.item.brief .item-label,
 .item.capture .item-label,
 .item.ticker .item-label,
 .item.github .item-label,
@@ -880,7 +877,7 @@ body[data-thread] .bar-agent-next {
 	letter-spacing: 0;
 }
 /* Open, the first line keeps its room (hidden, not gone), so the time on the right stays where it was. */
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
+.item:is(.job, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
 	display: block;
 	visibility: hidden;
 }
@@ -902,22 +899,164 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text);
 }
 
-/* pi-term's request to Main: no row of its own, a quiet line hung off the reply it brought. */
+/*
+ * pi-term's request to Main (Rows.tsx BriefCard): a quiet left-ruled disclosure matching AgentAsk and Trace.
+ * Collapsed: chevron, asked mark, title, muted purpose/scope peek, and date pill on the right. Expanded: 2px left rail
+ * with the purpose/scope up front and large previous briefs/notes + LLM instructions in nested folds.
+ */
 .item.brief {
-	margin: var(--space-2) 0 calc(-1 * var(--space-1-5));
+	border-left: 0;
+	padding: var(--space-1) 0;
+	margin: var(--space-2) 0 var(--space-1);
 }
-.item.brief > details.card > summary {
+.brief-disclosure {
+	max-width: min(100%, var(--size-640));
+	min-width: 0;
+}
+.brief-disclosure > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-width: 0;
 	min-height: var(--control-h-sm);
-	gap: var(--space-2);
-	font-size: var(--font-size-13);
+	padding: var(--space-0-5) 0;
+	border-radius: var(--radius-md);
+	font: var(--type-label);
+	color: var(--color-text-muted);
+	cursor: pointer;
+	list-style: none;
 }
-.item.brief .item-label {
-	font: var(--type-label-sm);
+.brief-disclosure > summary::-webkit-details-marker {
+	display: none;
+}
+.brief-disclosure > summary:hover .brief-verb {
 	color: var(--color-text);
+}
+.brief-disclosure > summary:focus-visible,
+.brief-sub > summary:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.brief-disclosure > summary > .card-icon {
+	flex: none;
+	color: var(--color-text-muted);
+}
+.brief-chevron {
+	flex: none;
+	color: var(--color-text-faint);
+	transition: transform var(--duration-base);
+}
+.brief-disclosure[open] > summary > .brief-chevron,
+.brief-sub[open] > summary > .brief-chevron {
+	transform: rotate(90deg);
+}
+.brief-title {
+	flex: none;
+	white-space: nowrap;
+	color: var(--color-text-muted);
+}
+.brief-verb {
+	transition: color var(--duration-base);
+}
+.brief-subject {
+	font-weight: 600;
+	color: var(--color-text);
+}
+.brief-peek {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.brief-disclosure[open] .brief-peek {
+	display: none;
+}
+.brief-rail {
+	max-width: min(100%, var(--size-640));
+	margin: var(--space-2) 0 var(--space-1-5) var(--space-1-5);
+	padding: var(--space-1) 0 var(--space-0-5) var(--space-4);
+	border-left: 2px solid var(--color-border-subtle);
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+}
+.brief-primary {
+	min-width: 0;
+}
+.brief-section-label {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+	margin-bottom: var(--space-1);
+}
+.brief-purpose {
+	margin: 0;
+	font: var(--type-body);
+	color: var(--color-text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.brief-sub {
+	border-top: 1px solid var(--color-border-faint);
+	padding-top: var(--space-2);
+	min-width: 0;
+}
+.brief-sub > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--control-h-sm);
+	border-radius: var(--radius-sm);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	cursor: pointer;
+	list-style: none;
+}
+.brief-sub > summary::-webkit-details-marker {
+	display: none;
+}
+.brief-sub > summary:hover {
+	color: var(--color-text);
+}
+.brief-sub-label {
+	font-weight: 500;
+}
+.brief-sub-meta {
+	color: var(--color-text-faint);
+}
+.brief-sub-body {
+	margin-top: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-md);
+	background: var(--color-tint-subtle);
+	min-width: 0;
+}
+.brief-quoted {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+.brief-quoted > :first-child {
+	margin-top: 0;
+}
+.brief-quoted > :last-child {
+	margin-bottom: 0;
+}
+.brief-quoted :is(ul, ol) {
+	padding-left: var(--space-4);
+}
+.brief-instructions {
+	margin: 0;
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 /* Open: the text lines up with the label, at the size of a card, with the gaps between its blocks closed up. */
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > .body {
+.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > .body {
 	margin: 0;
 	padding: var(--space-0-5) 0 var(--space-4) var(--space-6);
 	border-top: 0;
@@ -925,39 +1064,35 @@ body[data-thread] .bar-agent-next {
 	font-size: var(--font-size-14);
 	line-height: 1.55;
 }
-.item.brief > details.card > .body {
-	padding-left: var(--space-5);
-	color: var(--color-text);
-}
 /* Only the body's own blocks, at no more weight than .body p: lists and quotes inside keep their own gaps. */
-:where(.item:is(.job, .brief, .capture, .ticker, .github, .plugin)) .body > :is(p, ul, ol, blockquote, table) {
+:where(.item:is(.job, .capture, .ticker, .github, .plugin)) .body > :is(p, ul, ol, blockquote, table) {
 	margin: 0.6em 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body > :first-child {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body > :first-child {
 	margin-top: 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body > :last-child {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body > :last-child {
 	margin-bottom: 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body :is(ul, ol) {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body :is(ul, ol) {
 	padding-left: 1.25em;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body li {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body li {
 	margin: 0.5em 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body :is(h1, h2, h3, h4, h5, h6) {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body :is(h1, h2, h3, h4, h5, h6) {
 	margin: 1.1em 0 0.4em;
 	font-size: var(--font-size-14);
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body hr {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body hr {
 	margin: 1em 0;
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a:not(.bare-link, .card-action, .share-live-link) {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body a:not(.bare-link, .card-action, .share-live-link) {
 	text-decoration-thickness: 1px;
 	text-underline-offset: 3px;
 }
 /* A long address stays one chip on one line, cut short (its whole address is its title), rather than wrapping. */
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a.bare-link {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body a.bare-link {
 	display: inline-block;
 	vertical-align: bottom;
 	white-space: nowrap;
@@ -972,7 +1107,7 @@ body[data-thread] .bar-agent-next {
 	position: relative;
 	padding-right: var(--space-5);
 }
-.item:is(.job, .brief, .capture, .ticker, .github, .plugin) .body a.bare-link::after {
+.item:is(.job, .capture, .ticker, .github, .plugin) .body a.bare-link::after {
 	position: absolute;
 	right: var(--space-1-5);
 	top: 0;
@@ -1102,11 +1237,9 @@ body[data-thread] .bar-agent-next {
 
 /* A finger needs 44px: the request's quiet line and a card's button keep their size, their target grows. */
 @media (pointer: coarse) {
-	.item.brief > details.card > summary {
+	.brief-disclosure > summary,
+	.brief-sub > summary {
 		min-height: var(--touch-target);
-	}
-	.item.brief {
-		margin-bottom: calc(-1 * var(--space-3));
 	}
 	.body a.card-action {
 		min-height: var(--touch-target);
@@ -1116,7 +1249,46 @@ body[data-thread] .bar-agent-next {
 /* On phones, hide the preview and place the date pill on a second row under the title so even long titles beside
    past-year dates (e.g. "Notes update asked for Inventory Platform") stay completely readable without crowding. */
 @media (max-width: 640px) {
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary {
+	.brief-disclosure,
+	.brief-rail {
+		max-width: none;
+	}
+	.brief-disclosure > summary {
+		display: grid;
+		grid-template-columns: auto auto minmax(0, 1fr);
+		align-items: center;
+		column-gap: var(--space-1-5);
+		row-gap: var(--space-1);
+		padding: var(--space-1-5) 0;
+	}
+	.brief-disclosure > summary > .brief-chevron {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	.brief-disclosure > summary > .card-icon {
+		grid-column: 2;
+		grid-row: 1;
+	}
+	.brief-disclosure > summary > .brief-title {
+		grid-column: 3;
+		grid-row: 1;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.brief-disclosure > summary > .card-when {
+		grid-column: 3;
+		grid-row: 2;
+		justify-self: start;
+		margin-left: 0;
+	}
+	.brief-peek {
+		display: none;
+	}
+	.brief-rail {
+		margin-left: var(--space-1);
+		padding-left: var(--space-3);
+	}
+	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary {
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr) auto;
 		align-items: center;
@@ -1124,21 +1296,21 @@ body[data-thread] .bar-agent-next {
 		row-gap: var(--space-1);
 		padding: var(--space-2) 0;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .card-icon {
+	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary > .card-icon {
 		grid-column: 1;
 		grid-row: 1;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .item-label {
+	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary > .item-label {
 		grid-column: 2;
 		grid-row: 1;
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary::after {
+	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary::after {
 		grid-column: 3;
 		grid-row: 1 / -1;
 	}
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card > summary > .card-when {
+	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary > .card-when {
 		grid-column: 2;
 		grid-row: 2;
 		justify-self: start;
@@ -1146,8 +1318,8 @@ body[data-thread] .bar-agent-next {
 	}
 	/* Open too: the rule that keeps an open card's preview as hidden room would put its whole line in the icon's
 	   column here, leaving the title none. */
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card .card-peek,
-	.item:is(.job, .brief, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
+	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card .card-peek,
+	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card[open] .card-peek {
 		display: none;
 	}
 	.card-run-range {
