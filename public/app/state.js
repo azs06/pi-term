@@ -897,6 +897,132 @@ export function notesRequestTitle(text) {
 	return `Notes update asked for ${notesRequestFor(text) ?? "a project"}`;
 }
 
+/** Pull a tagged XML block (`<tag>\n...\n</tag>`) out of a system prompt, restoring its escaped closing tag. */
+function extractPromptTag(raw, name) {
+	const re = new RegExp(`<${name}>\\r?\\n?([\\s\\S]*?)\\r?\\n?<\\/${name}>`);
+	const match = re.exec(raw);
+	if (!match) return { value: undefined, rest: raw };
+	const value = match[1].replaceAll(`</${name}_>`, `</${name}>`).trim();
+	const rest = `${raw.slice(0, match.index)}\n${raw.slice(match.index + match[0].length)}`;
+	return { value, rest };
+}
+
+/** Collapse a multi-line string to its first non-empty line for a collapsed card preview. */
+function firstProseLine(value) {
+	if (typeof value !== "string") return "";
+	for (const line of value.split(/\r?\n/)) {
+		const trimmed = line.replace(/\s+/g, " ").trim();
+		if (trimmed) return trimmed;
+	}
+	return "";
+}
+
+/**
+ * Structured view for a `kind: "brief"` system-request card (Rows.tsx BriefCard): splits the title into action verb
+ * and subject, strips raw XML tags (`<agent_purpose>`, `<agent_brief>`, `<agent_notes>`, `<project_notes>`,
+ * `<project_sessions>`), lifts the human-meaningful purpose/scope into the primary block, and tucks large previous
+ * briefs/notes and Main's LLM instructions into collapsible secondary sections. Falls back cleanly for legacy prompts.
+ * @param {string | undefined} title
+ * @param {string} text
+ * @param {string} [main]
+ * @returns {{
+ *   verb: string,
+ *   subject: string,
+ *   peek: string,
+ *   primary?: { label: string, text: string },
+ *   sections: { label: string, meta?: string, text: string, mono?: boolean }[],
+ *   fallback?: string,
+ * }}
+ */
+export function briefRequestView(title, text, main = mainLabel()) {
+	const fullTitle = String(title ?? "").trim();
+	const titleMatch = /^(Brief refresh asked for|Brief asked for|Notes update asked for)\s+(.+)$/.exec(fullTitle);
+	const verb = titleMatch ? titleMatch[1] : "";
+	const subject = titleMatch ? titleMatch[2] : fullTitle;
+	const raw = String(text ?? "").trim();
+	/** @type {{ label: string, meta?: string, text: string, mono?: boolean }[]} */
+	const sections = [];
+
+	// Case 1: Agent brief / brief refresh prompt (src/agent-do.ts requestBrief).
+	const purposeHit = extractPromptTag(raw, "agent_purpose");
+	if (purposeHit.value !== undefined) {
+		const briefMetaMatch = /^Its brief now,\s*(which the user wrote,\s*)?from ([^:,]+),\s*to replace:/m.exec(purposeHit.rest);
+		const briefHit = extractPromptTag(purposeHit.rest, "agent_brief");
+		const notesHit = extractPromptTag(briefHit.rest, "agent_notes");
+		if (briefHit.value) {
+			const byUser = Boolean(briefMetaMatch?.[1]);
+			const date = briefMetaMatch?.[2]?.trim();
+			const meta = byUser && date ? `by you · ${date}` : date ? `from ${date}` : "";
+			sections.push({ label: "Previous brief", ...(meta && { meta }), text: briefHit.value });
+		}
+		if (notesHit.value) {
+			sections.push({ label: "Agent's notes", text: notesHit.value });
+		}
+		const instructions = notesHit.rest
+			.replace(/^Write a brief for the agent[^\n]*\n?/m, "")
+			.replace(/^Its brief now,[^\n]*\n?/m, "")
+			.replace(/^Its own notes,[^\n]*\n?/m, "")
+			.replace(/\n{3,}/g, "\n\n")
+			.trim();
+		if (instructions) {
+			sections.push({ label: `Instructions sent to ${main}`, text: instructions, mono: true });
+		}
+		return {
+			verb,
+			subject,
+			peek: firstProseLine(purposeHit.value),
+			primary: { label: "Agent purpose", text: purposeHit.value },
+			sections,
+		};
+	}
+
+	// Case 2: Project notes update prompt (src/agent-do.ts requestProjectNotes).
+	const notesHit = extractPromptTag(raw, "project_notes");
+	const sessionsHit = extractPromptTag(notesHit.rest, "project_sessions");
+	const scopeMatch = /^(Bring your notes on the project [^\n]+? up to date\.)/.exec(sessionsHit.rest.trim());
+	if (notesHit.value !== undefined || sessionsHit.value !== undefined || scopeMatch) {
+		const notesMetaMatch = /^Its notes now,\s*(last edited by the user|written by the agent) on ([^.]+)\./m.exec(raw);
+		if (notesHit.value) {
+			const edited = notesMetaMatch?.[1] === "last edited by the user";
+			const date = notesMetaMatch?.[2]?.trim();
+			const meta = edited && date ? `edited by you · ${date}` : date ? `from ${date}` : "";
+			sections.push({ label: "Current notes", ...(meta && { meta }), text: notesHit.value });
+		}
+		if (sessionsHit.value) {
+			const count = sessionsHit.value.split(/\r?\n/).filter((line) => line.trim()).length;
+			sections.push({ label: "Coding sessions", meta: count === 1 ? "1 session" : `${count} sessions`, text: sessionsHit.value });
+		}
+		const scopeText = scopeMatch ? scopeMatch[1] : "";
+		const instructions = sessionsHit.rest
+			.replace(/^Bring your notes on the project [^\n]+? up to date\.\s*/, "")
+			.replace(/^Its notes now,[^\n]*\n?/m, "")
+			.replace(/^It has no notes yet\.\n?/m, "")
+			.replace(/^Its coding sessions,[^\n]*\n?/m, "")
+			.replace(/\n{3,}/g, "\n\n")
+			.trim();
+		if (instructions) {
+			sections.push({ label: `Instructions sent to ${main}`, text: instructions, mono: true });
+		}
+		const primary = scopeText ? { label: "Scope", text: scopeText } : undefined;
+		return {
+			verb,
+			subject,
+			peek: firstProseLine(scopeText || notesHit.value || raw),
+			...(primary && { primary }),
+			sections,
+		};
+	}
+
+	// Fallback for legacy or unexpected brief-kind entries.
+	return {
+		verb,
+		subject,
+		peek: firstProseLine(raw),
+		sections: [],
+		...(raw && { fallback: raw }),
+	};
+}
+
 /**
  * What the "Asked Main" card shows opened: the answer (Markdown, rendered like a reply), or a line while there is none.
  * @param {{ status?: string, result?: string, output?: string }} item
