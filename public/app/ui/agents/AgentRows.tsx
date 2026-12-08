@@ -113,7 +113,7 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 				onClick={(event) => {
 					event.preventDefault();
 					event.stopPropagation();
-					openAgentMenu(menu, event.currentTarget.getBoundingClientRect());
+					openAgentMenu(menu, event.currentTarget.getBoundingClientRect(), event.currentTarget);
 				}}
 			>
 				<Icon path={MORE_ICON} />

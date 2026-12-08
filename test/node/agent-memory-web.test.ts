@@ -5,6 +5,8 @@ import {
 	agentTextConflict,
 	agentToday,
 	askBody,
+	askGist,
+	askParts,
 	briefRequestTitle,
 	briefRequestView,
 	dollars,
@@ -153,7 +155,50 @@ describe("ask_main in an agent's chat", () => {
 	it("renders the answer as Markdown, like a reply", () => {
 		expect(askBody({ status: "done", result: "- **Dates:** none given." })).toEqual({ markdown: "- **Dates:** none given." });
 		expect(askBody({ status: "running", output: "" })).toEqual({ text: "Main's memory is looking…" });
+		expect(askBody({ status: "running", output: "" }, "Atlas")).toEqual({ text: "Atlas's memory is looking…" });
 		expect(askBody({ status: "done" })).toEqual({ text: "(no answer)" });
+		expect(askState({ status: "done" })).toBe("no answer");
+	});
+
+	it("extracts a clean prose gist and structured askParts for each state", () => {
+		expect(askGist("My memory has almost nothing on the Lisbon trip beyond its purpose. I found two messages.")).toBe("My memory has almost nothing on the Lisbon trip beyond its purpose.");
+		expect(askGist("## Lisbon\n\nNothing is recorded on **dates** or [hotels](https://example.com). Ask the user.")).toBe("Nothing is recorded on dates or hotels.");
+		expect(askGist("- **Dates:** none given.\n- **Budget:** none given.")).toBe("Dates: none given.");
+		expect(askGist("```txt\nignored\n```\nVersion 1.2 has no notes yet. Next line.")).toBe("Version 1.2 has no notes yet.");
+		expect(askGist("   ")).toBe("");
+
+		expect(askParts({ status: "running", question: "What do you know?\nMore detail" })).toEqual({
+			verb: "Asking",
+			target: "Main's memory",
+			state: "asking…",
+			preview: "What do you know?",
+			previewKind: "question",
+			answerVerb: "",
+		});
+		expect(askParts({ status: "done", question: "What do you know?", result: "My memory has nothing. Ask them." })).toEqual({
+			verb: "Asked",
+			target: "Main's memory",
+			state: "answered",
+			preview: "My memory has nothing.",
+			previewKind: "answer",
+			answerVerb: "answered",
+		});
+		expect(askParts({ status: "done", isError: true, question: "What?", result: "Timed out after 120 s.\nDetails" }, "Atlas")).toEqual({
+			verb: "Asked",
+			target: "Atlas's memory",
+			state: "no answer",
+			preview: "Timed out after 120 s.",
+			previewKind: "error",
+			answerVerb: "couldn't answer",
+		});
+		expect(askParts({ status: "done", question: "What?", result: "   " })).toEqual({
+			verb: "Asked",
+			target: "Main's memory",
+			state: "no answer",
+			preview: "",
+			previewKind: "empty",
+			answerVerb: "had no answer",
+		});
 	});
 });
 

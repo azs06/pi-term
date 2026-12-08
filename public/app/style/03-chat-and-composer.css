@@ -1024,7 +1024,175 @@
 	margin-top: var(--space-1);
 }
 
-/* An agent's question to Main's memory (Main.dc.html): a quiet bordered line, its answer under it when opened. */
+/*
+ * An agent's question to Main's memory (Rows.tsx Ask): a quiet left-ruled disclosure (matching AgentAsk and Trace).
+ * Collapsed: chevron, Main's tile, "Asked Main's memory · state", and a state-adaptive preview (question while asking,
+ * answer gist once settled, error line on failure). Expanded: preview hides, and along the 2px left rail sit the asking
+ * agent's turn (with its avatar) and Main's memory's reply.
+ */
+.item.ask {
+	padding: var(--space-1) 0;
+}
+.ask-disclosure {
+	max-width: min(100%, var(--size-640));
+	min-width: 0;
+}
+.ask-disclosure > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-width: 0;
+	min-height: var(--control-h-sm);
+	padding: var(--space-0-5) 0;
+	border-radius: var(--radius-md);
+	font: var(--type-label);
+	color: var(--color-text-muted);
+	cursor: pointer;
+	list-style: none;
+}
+.ask-disclosure > summary::-webkit-details-marker {
+	display: none;
+}
+.ask-disclosure > summary:hover .ask-verb {
+	color: var(--color-text);
+}
+.ask-disclosure > summary:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.ask-disclosure > summary > .icon {
+	flex: none;
+	color: var(--color-text-faint);
+	transition: transform var(--duration-base);
+}
+.ask-disclosure[open] > summary > .icon {
+	transform: rotate(90deg);
+}
+.agent-avatar.ask-tile {
+	flex: none;
+	width: var(--size-22);
+	height: var(--size-22);
+	border-radius: var(--radius-sm);
+	font-size: var(--font-size-11);
+}
+.ask-who {
+	flex: none;
+	font: var(--type-label);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.ask-verb {
+	transition: color var(--duration-base);
+}
+.ask-target {
+	font-weight: 600;
+	color: var(--color-text);
+}
+.item.ask:is([data-status="pending"], [data-status="running"]) .ask-verb {
+	color: var(--color-success);
+}
+.item.ask .ask-state {
+	font: var(--type-small);
+	white-space: nowrap;
+}
+.ask-preview {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.ask-preview[data-kind="answer"] {
+	color: var(--color-text);
+}
+.ask-disclosure[open] .ask-preview {
+	display: none;
+}
+.ask-rail {
+	max-width: min(100%, var(--size-640));
+	margin: var(--space-1) 0 var(--space-1-5) var(--space-1-5);
+	padding: var(--space-0-5) 0 var(--space-0-5) var(--space-4);
+	border-left: 2px solid var(--color-border-subtle);
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+}
+.item.ask[data-error="true"] .ask-rail {
+	border-left-color: var(--color-danger);
+}
+.ask-turn {
+	min-width: 0;
+}
+.ask-turn-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	margin-bottom: var(--space-1);
+}
+.agent-avatar.ask-asker-tile {
+	flex: none;
+	width: var(--size-20);
+	height: var(--size-20);
+	border-radius: var(--radius-xs);
+	font-size: var(--font-size-11);
+}
+.ask-turn-label {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.ask-turn-actor {
+	font-weight: 600;
+	color: var(--color-text);
+}
+.item.ask[data-error="true"] .ask-answer :is(.ask-turn-label, .ask-turn-actor) {
+	color: var(--color-danger);
+}
+.ask-prompt {
+	margin: 0;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.ask-rail .body {
+	font: var(--type-body);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.ask-rail .body.ask-empty {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.ask-rail .body > :first-child {
+	margin-top: 0;
+}
+.ask-rail .body > :last-child {
+	margin-bottom: 0;
+}
+@media (pointer: coarse) {
+	.ask-disclosure > summary {
+		min-height: var(--touch-target);
+	}
+}
+@media (max-width: 640px) {
+	.ask-disclosure,
+	.ask-rail {
+		max-width: none;
+	}
+}
+@media (max-width: 480px) {
+	.ask-preview {
+		display: none;
+	}
+	.ask-rail {
+		margin-left: var(--space-1);
+		padding-left: var(--space-3);
+	}
+}
+
+/* Shared bordered card for coding-session handoffs (Rows.tsx Session). */
 .ask-card {
 	display: inline-block;
 	max-width: 100%;
@@ -1036,29 +1204,11 @@
 	font: var(--type-small);
 	color: var(--color-text-muted);
 }
-.ask-card > summary {
-	display: flex;
-	align-items: center;
-	gap: var(--space-2);
-	cursor: pointer;
-	list-style: none;
-	min-width: 0;
-}
-.ask-card > summary::-webkit-details-marker {
-	display: none;
-}
-.ask-card[open] > summary .icon {
-	transform: rotate(90deg);
-}
 .ask-question {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-.ask-card[open] .ask-question {
-	white-space: normal;
-	overflow-wrap: anywhere;
 }
 /* Its state in grey once it is settled; in the accent only while it is still going (the accent means "working right
    now"): a question or a hand-off not yet answered, an agent still at work on Main's message. */
@@ -1072,17 +1222,6 @@
 }
 .item.ask[data-error="true"] .ask-state {
 	color: var(--color-danger);
-}
-.ask-card .body {
-	margin-top: var(--space-2);
-	color: var(--color-text);
-	overflow-wrap: anywhere;
-}
-.ask-card .body > :first-child {
-	margin-top: 0;
-}
-.ask-card .body > :last-child {
-	margin-bottom: 0;
 }
 /* Main handed coding work to a session: one line, its title and state, and Open to go to it. */
 .session-card {
