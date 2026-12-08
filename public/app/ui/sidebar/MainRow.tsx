@@ -127,7 +127,7 @@ export function MainRow() {
 				onClick={(event) => {
 					event.preventDefault();
 					event.stopPropagation();
-					openMainMenu(event.currentTarget.getBoundingClientRect());
+					openMainMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget);
 				}}
 			>
 				<Icon path={MORE_ICON} />

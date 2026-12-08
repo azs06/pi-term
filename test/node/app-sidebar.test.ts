@@ -100,6 +100,18 @@ it("defers drawer Escape while a popover menu or dialog is open", () => {
 	expect(hasOpenOverlay(fakeDoc)).toBe(true);
 });
 
+it("closes an open menu on a second click of its trigger and reopens on a third", () => {
+	closeMenu();
+	const trigger = { contains: (other: unknown) => other === trigger } as unknown as HTMLElement;
+	openMenu("main", pointRect(0, 0), { trigger });
+	expect(hasOpenOverlay()).toBe(true);
+	openMenu("main", pointRect(0, 0), { trigger });
+	expect(hasOpenOverlay()).toBe(false);
+	openMenu("main", pointRect(0, 0), { trigger });
+	expect(hasOpenOverlay()).toBe(true);
+	closeMenu();
+});
+
 it("derives live device states across Mac, Cloud, and connection transitions", () => {
 	const runners = [
 		{ runnerId: "mac", hostname: "MacBook-Pro", online: true, models: [] },
