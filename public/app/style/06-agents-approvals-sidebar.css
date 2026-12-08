@@ -1321,7 +1321,7 @@ a.setup-chip:hover {
 	background: transparent;
 }
 
-/* Footer: Devices status pill on the left, Settings button on the right (stacked vertically in the 56px rail). */
+/* Footer: Devices status pill on the left, Theme toggle + Settings on the right (stacked vertically in the 56px rail). */
 .sidebar-foot {
 	margin: var(--space-1-5) calc(-1 * var(--space-2)) 0;
 	padding: var(--space-2) var(--space-2) calc(10px + env(safe-area-inset-bottom));
@@ -1330,6 +1330,12 @@ a.setup-chip:hover {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-1-5);
+}
+.sidebar-foot-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-0-5);
+	flex: none;
 }
 .devices-pill {
 	display: inline-flex;
@@ -1397,6 +1403,25 @@ a.setup-chip:hover {
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 	white-space: nowrap;
+}
+.sidebar .sidebar-foot .sidebar-theme-btn {
+	flex: none;
+	width: var(--size-32);
+	height: var(--size-32);
+	min-height: var(--size-32);
+	padding: 0;
+	justify-content: center;
+	border-radius: var(--radius-sm);
+	color: var(--color-text-muted);
+}
+.sidebar .sidebar-foot .sidebar-theme-btn:hover {
+	color: var(--color-text);
+	background: var(--color-fill-hover);
+}
+.sidebar .sidebar-foot .sidebar-theme-btn .icon {
+	display: block;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
 }
 .sidebar .sidebar-foot .sidebar-settings-btn {
 	flex: none;
@@ -1560,13 +1585,22 @@ a.setup-chip:hover {
 		margin-right: 0;
 	}
 
-	/* Footer in rail: Devices icon (with one dot per device) stacked cleanly over Settings icon */
+	/* Footer in rail: Devices icon (with one dot per device), Theme toggle, and Settings stacked cleanly */
 	body:not([data-sidebar="open"]) .sidebar .sidebar-foot {
 		margin: var(--space-1) 0 0;
 		padding: var(--space-2) 0 var(--space-2);
 		flex-direction: column;
 		align-items: center;
 		gap: var(--space-1);
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-foot-actions {
+		display: contents;
+	}
+	body:not([data-sidebar="open"]) .sidebar .sidebar-foot .sidebar-theme-btn {
+		width: var(--size-36);
+		height: var(--size-32);
+		padding: 0;
+		justify-content: center;
 	}
 	body:not([data-sidebar="open"]) .sidebar .devices-pill {
 		width: var(--size-36);

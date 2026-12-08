@@ -121,19 +121,19 @@ it("derives live device states across Mac, Cloud, and connection transitions", (
 		{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online" },
 		{ id: "cloud", name: "Cloud", hostname: "cloud-1", state: "offline", label: "stopped" },
 	]);
-	// Disconnecting switches every runner to checking; with no local machine ever connected, it is cloud only (no phantom Mac).
+	// Disconnecting switches every runner to checking; with no local machine ever connected, it shows Cloud alone (no phantom Mac).
 	expect(deriveDevices(runners, false).map((d) => [d.id, d.state, d.label])).toEqual([
 		["mac", "unknown", "checking"],
 		["cloud", "unknown", "checking"],
 	]);
-	expect(deriveDevices([], true)).toEqual([{ id: "cloud", name: "Cloud", state: "offline", label: "cloud only" }]);
+	expect(deriveDevices([], true)).toEqual([{ id: "cloud", name: "Cloud", state: "offline", label: "stopped" }]);
 	expect(deriveDevices([], false)).toEqual([{ id: "cloud", name: "Cloud", state: "unknown", label: "checking" }]);
 });
 
 it("hides never-connected machines, marks previously-connected offline ones as disconnected, and drops redundant hostnames", () => {
 	// A pre-provisioned or newly paired machine that has never connected is hidden from the sidebar (stays in Settings → Machines).
 	const neverMac = [{ runnerId: "mac", hostname: "mac", online: false, models: [], primary: true, state: "never" as const }];
-	expect(deriveDevices(neverMac, true)).toEqual([{ id: "cloud", name: "Cloud", state: "offline", label: "cloud only" }]);
+	expect(deriveDevices(neverMac, true)).toEqual([{ id: "cloud", name: "Cloud", state: "offline", label: "stopped" }]);
 
 	// Once a machine has connected before, going offline shows "disconnected"; a second never-connected machine is omitted.
 	const runners = [
@@ -146,7 +146,7 @@ it("hides never-connected machines, marks previously-connected offline ones as d
 
 	// Redundant hostnames matching the machine's name or id (case-insensitively) are omitted from the subtitle.
 	expect(machineMetaLine({ id: "mac", name: "Mac", hostname: "mac", state: "offline", label: "disconnected" })).toBeUndefined();
-	expect(machineMetaLine({ id: "cloud", name: "Cloud", hostname: "cloud", state: "offline", label: "cloud only" })).toBeUndefined();
+	expect(machineMetaLine({ id: "cloud", name: "Cloud", hostname: "cloud", state: "offline", label: "stopped" })).toBeUndefined();
 	expect(machineMetaLine({ id: "mac", name: "Studio", hostname: "mac", state: "offline", label: "disconnected" })).toBeUndefined();
 	expect(machineMetaLine({ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "offline", label: "disconnected" })).toBe("MacBook-Pro");
 	expect(machineMetaLine({ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "disconnected", platform: "Linux", seen: "last seen 3h ago" })).toBe("Linux · last seen 3h ago · box.lan");

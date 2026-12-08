@@ -20,12 +20,14 @@ import { chatName } from "./chats.ts";
 import { Devices } from "./Devices.tsx";
 import { DrawerSwipe, drawerEls, PANEL_ICON, useDrawer } from "./drawer.tsx";
 import { MainRow } from "./MainRow.tsx";
+import { ThemeToggle } from "./ThemeToggle.tsx";
 
 type RailTip = { label: string; sub?: string; top: number };
 
 /**
  * The backdrop and the sidebar (#sidebar): Views (horizontal pill switcher, vertical icons in the rail), Agents (Main's
- * row, its threads and dedicated agents), Background runs, Projects, and a pinned footer with Machines (Devices.tsx) + Settings.
+ * row, its threads and dedicated agents), Background runs, Projects, and a pinned footer with Machines (Devices.tsx),
+ * Theme toggle (ThemeToggle.tsx) + Settings.
  * On a wide screen, collapsing shrinks it to a 56px icon rail; on a phone it slides away as a drawer.
  */
 export function Sidebar() {
@@ -121,7 +123,10 @@ export function Sidebar() {
 				<SidebarLists />
 				<div className="sidebar-foot">
 					<Devices />
-					<SettingsRow />
+					<div className="sidebar-foot-actions">
+						<ThemeToggle />
+						<SettingsRow />
+					</div>
 				</div>
 			</aside>
 			{rail && tip && (
