@@ -8,7 +8,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
-import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, type trashSession } from "../../state.js";
+import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, sizeLabel, type trashSession } from "../../state.js";
+import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
 import { current, notify } from "../../store/conversation.ts";
@@ -93,7 +94,7 @@ export function failed(error: unknown): void {
 /* ---------- The region's own state: what is typed or on its way, kept across pages and refreshes ---------- */
 
 type TrashSession = ReturnType<typeof trashSession>;
-export type Shown = { url: string; name: string; type: string; seq: number; revoke: boolean };
+export type Shown = { url: string; name: string; type: string; seq: number; revoke: boolean; onSave?: (content: string) => Promise<void> };
 
 /**
  * A file added to a New session's task. `file`: it uploaded, so the task names it and the session can save it into its
@@ -321,6 +322,21 @@ export async function projectFileBlob(id: string, path: string): Promise<Blob> {
 	const response = await fetch(projectFileUrl(id, path), { headers: authHeaders() });
 	if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error ?? `${path}: ${response.status}`);
 	return response.blob();
+}
+
+export async function saveProjectFile(id: string, path: string, content: string): Promise<void> {
+	const limit = listedProjects()?.limits.fileBytes ?? MAX_ATTACHMENT_BYTES;
+	const blob = new Blob([content], { type: "text/plain; charset=utf-8" });
+	if (blob.size > limit) throw new Error(`${path} is over ${sizeLabel(limit)}`);
+	const response = await fetch(projectFileUrl(id, path), {
+		method: "PUT",
+		headers: authHeaders({ "content-type": "application/octet-stream" }),
+		body: blob,
+	});
+	const result = (await response.json().catch(() => ({}))) as { error?: string };
+	if (!response.ok) throw new Error(result.error ?? `${path}: save failed (${response.status})`);
+	await queryClient.fetchQuery({ ...filesQuery(id), staleTime: 0 });
+	await refreshGit();
 }
 
 export async function downloadProjectFile(id: string, path: string): Promise<void> {

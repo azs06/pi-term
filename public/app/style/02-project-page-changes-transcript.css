@@ -84,7 +84,160 @@
 }
 .project-instructions-text {
 	margin: 0;
+	line-height: 1.6;
 	overflow-wrap: anywhere;
+}
+.project-instructions-text + .project-hint {
+	margin-top: var(--space-4);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-faint);
+	font: var(--type-caption);
+}
+.project-files-tree {
+	margin-inline: calc(-1 * var(--space-2));
+}
+/* Inline file viewer & Markdown editor directly inside the project Files card. */
+.project-file-inline {
+	margin-top: var(--space-4);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	box-shadow: var(--shadow-1);
+	overflow: hidden;
+}
+.project-file-inline-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	background: var(--color-tint-subtle);
+	border-bottom: 1px solid var(--color-border-faint);
+}
+.project-file-inline-title {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	color: var(--color-text-muted);
+}
+.project-file-inline-title > .icon {
+	flex: none;
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+}
+.project-file-inline-name {
+	font: var(--type-code);
+	font-weight: 500;
+	color: var(--color-text);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.project-file-inline-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	flex: none;
+}
+.project-file-inline-actions .icon-button {
+	min-width: 0;
+	min-height: 0;
+	width: var(--size-28);
+	height: var(--size-28);
+	border-radius: var(--radius-sm);
+	color: var(--color-text-muted);
+}
+.project-file-inline-actions .icon-button:hover {
+	background: var(--color-fill-hover);
+	color: var(--color-text);
+}
+.project-file-inline-actions .viewer-save {
+	min-height: var(--size-28);
+	padding: 0 var(--space-2);
+	font: var(--type-label-xs);
+}
+@media (max-width: 719px) {
+	.project-file-inline-actions .viewer-dirty {
+		display: none;
+	}
+}
+@media (pointer: coarse) {
+	.project-file-inline-actions .icon-button {
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
+	.project-file-inline-actions .viewer-save {
+		min-height: var(--touch-target);
+		padding: 0 var(--space-3);
+	}
+}
+.project-file-inline-body {
+	min-width: 0;
+}
+.project-file-inline-note {
+	margin: 0;
+	padding: var(--space-4) var(--space-4);
+}
+.project-file-inline-binary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-4);
+}
+.project-file-inline-binary > .file-note {
+	margin: 0;
+}
+.project-file-inline-body .file-read-bar {
+	margin: 0;
+	padding: var(--space-2) var(--space-4);
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border-faint);
+}
+.project-file-inline-body .file-code-wrap {
+	max-height: min(60vh, var(--size-520));
+	overflow: auto;
+	padding: 0;
+}
+.project-file-inline-body .file-code-table tr:first-child td {
+	padding-top: var(--space-2);
+}
+.project-file-inline-body .file-code-table tr:last-child td {
+	padding-bottom: var(--space-3);
+}
+.project-file-inline-body .file-source {
+	max-height: min(60vh, var(--size-520));
+	overflow: auto;
+	padding: var(--space-3) var(--space-4);
+}
+.project-file-inline-body .file-table {
+	max-height: min(60vh, var(--size-520));
+	padding: var(--space-2) var(--space-4) var(--space-3);
+}
+.project-file-inline-media {
+	display: grid;
+	place-items: center;
+	padding: var(--space-4);
+	background: var(--color-canvas);
+}
+.project-file-inline-media :is(img, video) {
+	max-width: 100%;
+	max-height: min(60vh, var(--size-520));
+	object-fit: contain;
+	border-radius: var(--radius-md);
+	box-shadow: var(--shadow-2);
+}
+.project-file-inline-media audio {
+	width: min(var(--size-480), 100%);
+}
+.project-file-inline-media iframe {
+	width: 100%;
+	min-height: var(--size-480);
+	border: 0;
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
 }
 /* The instructions and a new session's task grow with what is typed (no grip in the corner); past their cap they scroll. */
 .project-instructions {
@@ -104,9 +257,9 @@
 	font: var(--type-body);
 	color: var(--color-text);
 	box-sizing: border-box;
-	min-height: var(--size-40);
+	min-height: var(--control-h-md);
 	max-height: 40vh;
-	padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
+	padding: var(--space-1-5) var(--space-1) var(--space-1-5) var(--space-2);
 	border: 0;
 	border-radius: 0;
 	background: transparent;
@@ -114,27 +267,40 @@
 }
 .session-start.round {
 	flex: none;
-	width: var(--size-40);
-	height: var(--size-40);
+	width: var(--control-h-md);
+	height: var(--control-h-md);
+	box-shadow: var(--shadow-1), var(--shadow-highlight);
 }
 /* The task's files: + before the task, as tall as Start, and over them both the tray (the composer's) on a line of its
    own, inside the field's round corners. */
 .session-new {
-	/* A new session's task: one rounded field with Start inside at its end (the chat composer's arrow), as ChatGPT's
-	prompt box; the field ringed while it has the focus. It grows with what is typed, Start staying at its foot. */
+	/* A new session's task: one elevated field matching the chat composer, with Start inside at its end. */
 	display: flex;
 	align-items: flex-end;
-	gap: var(--space-1-5);
-	padding: var(--space-1-5);
+	gap: var(--space-2);
+	padding: var(--space-2);
 	border: 1px solid var(--color-border-strong);
-	border-radius: var(--radius-full);
-	background: var(--color-tint-subtle);
+	border-radius: var(--radius-xl);
+	background: var(--color-surface);
+	box-shadow: var(--shadow-1);
 	flex-wrap: wrap;
+	transition:
+		border-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
 }
 .session-add.round {
 	flex: none;
-	width: var(--size-40);
-	height: var(--size-40);
+	width: var(--control-h-md);
+	height: var(--control-h-md);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text-muted);
+	box-shadow: none;
+}
+.session-add.round:hover {
+	background: var(--color-fill-hover);
+	border-color: var(--color-border-hover);
+	color: var(--color-text);
 }
 .session-new .session-tray {
 	flex: 0 0 100%;
@@ -144,29 +310,35 @@
 .session-new .session-tray[hidden] {
 	display: none;
 }
-/* The new session's model (the composer's quiet pill, .model) before Start, as tall as Start so the two sit on one line
-   at the field's foot. It gives way first, to two fifths of the field at most: the task keeps the room (a phone puts
-   the model on a line of its own, below). */
+/* The new session's model (the composer's quiet pill, .model) before Start, matching the chat composer's model pill. */
 .session-new .session-model {
 	max-width: 40%;
 }
 /* The pill's own look over a page's selects' (a bordered field with a chevron of its own: .model draws its chevron). */
 .project-page .session-new .session-model select {
-	min-height: var(--size-40);
-	padding: 0 var(--space-6) 0 var(--space-2);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-6) 0 var(--space-3);
 	color: var(--color-text-muted);
-	background: transparent;
-	border: 0;
+	background: var(--color-tint-subtle);
+	border: 1px solid var(--color-border-faint);
 	border-radius: var(--radius-full);
 }
 .project-page .session-new .session-model select:hover {
-	background: var(--color-tint-hover);
+	background: var(--color-fill);
+	border-color: var(--color-border);
 	color: var(--color-text);
+}
+.project-card-actions .project-save {
+	min-height: max(var(--size-32), var(--control-h-sm));
+	padding: 0 var(--space-3);
+	font: var(--type-label-sm);
+	line-height: 1;
+	border-radius: var(--radius-md);
 }
 .project-edit-actions {
 	display: flex;
 	gap: var(--space-2);
-	margin-top: var(--space-2);
+	margin-top: var(--space-3);
 }
 .project-edit-actions button {
 	min-height: var(--control-h-md);
@@ -177,10 +349,11 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
-	margin-top: var(--space-1-5);
-	padding-top: var(--space-1-5);
-	border-top: 1px solid var(--color-border-subtle);
-	font: var(--type-small);
+	margin-top: var(--space-4);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-faint);
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 }
 /* The repo card: the sidebar's branch, changes and PRs, without the sidebar's indent. */
@@ -193,16 +366,16 @@
 .project-card .project-more {
 	margin: var(--space-0-5) 0 var(--space-1) var(--space-1-5);
 }
-/* The agent's notes being corrected: a field tall enough to read them in, in the reading face's measure. */
+/* The agent's notes being corrected: full card width, matching the inline file editor above it. */
 textarea.project-notes-field {
 	min-height: var(--size-280);
-	max-width: var(--measure-prose);
 }
 /* The agent's notes (a project's, an agent's) and an agent's brief, read as a reply is, cut when long (Show all). */
 .project-notes,
 .agent-markdown {
 	font: var(--type-body);
 	font-family: var(--font-sans);
+	line-height: 1.6;
 }
 .project-notes > :first-child,
 .agent-markdown > :first-child {
@@ -216,9 +389,8 @@ textarea.project-notes-field {
 .project-notes.body :is(h1, h2, h3, h4),
 .project-instructions-text.body :is(h1, h2, h3, h4),
 .agent-markdown :is(h1, h2, h3, h4) {
-	font: var(--type-label);
-	font-weight: 600;
-	margin: var(--space-3) 0 var(--space-1);
+	font: var(--type-title-3);
+	margin: var(--space-4) 0 var(--space-1-5);
 }
 .project-notes.clamped,
 .agent-markdown.clamped {
@@ -2032,10 +2204,14 @@ body[data-tab="agent"] .bar {
 	position: relative;
 	z-index: var(--z-sticky);
 	background: var(--color-bg);
-	transition: box-shadow var(--duration-base);
+	border-bottom: 1px solid var(--color-border-faint);
+	transition:
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
 }
 body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
-	box-shadow: 0 1px 0 var(--color-border-subtle), var(--shadow-edge-down);
+	border-bottom-color: var(--color-border-subtle);
+	box-shadow: var(--shadow-edge-down);
 }
 
 .log {
@@ -2112,7 +2288,7 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	padding-top: var(--space-4);
 }
 .report-card {
-	max-width: min(100%, var(--size-640));
+	max-width: 100%;
 	box-sizing: border-box;
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
@@ -2125,8 +2301,9 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	align-items: center;
 	gap: var(--space-2);
 	min-width: 0;
-	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-3);
-	border-bottom: 1px solid var(--color-border-subtle);
+	padding: var(--space-2) var(--space-4);
+	background: var(--color-tint-subtle);
+	border-bottom: 1px solid var(--color-border-faint);
 }
 .report-head .card-when {
 	margin-left: 0;

@@ -85,8 +85,10 @@ export type PluginsAnswer = { approvals: boolean; canStoreSecrets: boolean; publ
  */
 export type IntegrationNotice = { plugin: string | undefined; kind: "signed-in" | "cancelled" | "invalid-client" | "fault"; text: string };
 
-export type Grant = { kind: string; at: number | string };
+export type Grant = { kind: string; label?: string; at: number | string };
 export type BranchRules = { defaults: string[]; repos: { repo: string; protect: string[] }[] };
+export type GitPolicy = { autoGithubPush: boolean; protectDefaultBranch: boolean; allowTags: boolean; allowDeletes: boolean };
+export type CiRepository = { repo: string; workflows?: unknown[]; trees?: unknown[]; at: number };
 
 // Each is asked while Settings is open, and again on each opening (staleTime 0), as app.js's openSettings did.
 /** One commit on main and its Workers Build (src/deploy/status.ts DeployBuild). */
@@ -129,6 +131,19 @@ export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugi
 export const grantsQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.approvalGrants, queryFn: () => api<{ grants?: Grant[] }>("/approval-grants").catch(() => ({}) as { grants?: Grant[] }), enabled: open });
 export const branchRulesQuery = (open: boolean) => queryOptions({ queryKey: qk.branchRules, queryFn: () => api<BranchRules>("/branch-rules"), enabled: open });
+export const DEFAULT_GIT_POLICY: GitPolicy = { autoGithubPush: true, protectDefaultBranch: true, allowTags: false, allowDeletes: false };
+export const gitPolicyQuery = (open: boolean) =>
+	queryOptions({
+		queryKey: qk.gitPolicy,
+		queryFn: () => api<GitPolicy>("/git-policy").catch(() => DEFAULT_GIT_POLICY),
+		enabled: open,
+	});
+export const ciReposQuery = (open: boolean) =>
+	queryOptions({
+		queryKey: qk.githubCi,
+		queryFn: async () => (await api<{ repositories?: CiRepository[] }>("/github-ci").catch(() => ({ repositories: [] }))).repositories ?? [],
+		enabled: open,
+	});
 
 /** One of the user's devices, from GET /devices (src/agent-do.ts devicesRoute): whether it is on screen now (`viewing`), connected, and subscribed to alerts. */
 export type Device = { id: string; kind: "web" | "pwa" | "pt"; name: string | null; autoLabel: string; lastSeenAt: number; viewing: boolean; online: boolean; alerts: boolean };

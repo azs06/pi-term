@@ -126,8 +126,8 @@ const figureInWords = (text) => html("span", "usage-value", text);
  */
 export function drawChart(report, metric, picked, onPick, width = 640) {
 	const data = dayTotals(report, metric);
-	const height = 220;
-	const top = 10;
+	const height = 228;
+	const top = 12;
 	const bottom = 26;
 	const plotH = height - top - bottom;
 	const max = niceMax(Math.max(0, ...data.map((d) => d.total)));
@@ -143,7 +143,7 @@ export function drawChart(report, metric, picked, onPick, width = 640) {
 		chart.append(svg("text", { x: left - 8, y: y(value) + 4, class: "usage-axis", "text-anchor": "end" }, label(value)));
 	}
 	const slot = plotW / data.length;
-	const barW = Math.max(2, Math.min(28, slot * 0.72));
+	const barW = Math.max(3, Math.min(32, slot * 0.68));
 	// As many day labels as fit, about one per 80px, never fewer than two.
 	const every = Math.ceil(data.length / Math.max(2, Math.floor(plotW / 80)));
 	data.forEach((day, index) => {
@@ -152,7 +152,7 @@ export function drawChart(report, metric, picked, onPick, width = 640) {
 		const column = svg("g", { class: on ? "usage-day picked" : "usage-day", tabindex: 0, role: "button", "aria-pressed": String(on), "aria-label": `${dayLabel(day.day)}: ${format(metric)(day.total)}` });
 		column.append(svg("rect", { x: left + slot * index, y: top, width: slot, height: plotH, class: "usage-hit" }));
 		if (day.total > 0) {
-			const bar = svg("rect", { x, y: y(day.total), width: barW, height: Math.max(0.5, y(0) - y(day.total)), rx: Math.min(3, barW / 4), class: "usage-bar" });
+			const bar = svg("rect", { x, y: y(day.total), width: barW, height: Math.max(2, y(0) - y(day.total)), rx: Math.min(4, barW / 3), class: "usage-bar" });
 			bar.append(svg("title", {}, `${dayLabel(day.day)} · ${format(metric)(day.total)}`));
 			column.append(bar);
 		}
@@ -258,11 +258,25 @@ function figure(label, value, big = false) {
 	return box;
 }
 
+/** Empty-state card when the selected period has zero model calls. */
+function emptyCard(days) {
+	const box = html("div", "usage-empty");
+	const tile = html("span", "usage-empty-icon");
+	tile.setAttribute("aria-hidden", "true");
+	const icon = svg("svg", { class: "icon", viewBox: "0 0 20 20", width: 20, height: 20, "aria-hidden": "true" });
+	icon.append(svg("path", { d: "M4.5 16V10M10 16V4.5M15.5 16V7.5M3 16h14" }));
+	tile.append(icon);
+	box.append(
+		tile,
+		html("h2", "usage-empty-title", `No usage in the last ${days} days`),
+		html("p", "usage-empty-copy", "Spend, token counts, and daily model activity will appear here once you start chatting."),
+	);
+	return box;
+}
+
 /**
- * The whole view: the figures, the chart and its day, and the models in `lead`; the sources and where the counting
- * starts in `rail`. `state` is { days, metric, day } (a tap on a day sets `day`). The period and measure are the page
- * header's (UsagePage.tsx). `machineName` names a machine of the user's by its runner id, given only while several
- * are paired: then the rail also says which machine relayed how much (By machine), and the note says "your machines".
+ * The whole view: the KPI stat cards, chart and models in `lead`; By source / By machine breakdowns in `rail` (only
+ * when present so single-source and empty views span full width). `state` is { days, metric, day }.
  * @param {((runnerId: string) => string) | undefined} [machineName]
  */
 export function renderUsage(lead, rail, report, state, name = rawName, machineName) {
@@ -274,10 +288,10 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 	const amount = (m) => (byTokens ? used(m) : m.cost);
 
 	const figures = html("div", "usage-figures");
-	figures.append(figure(byTokens ? `Tokens in the last ${state.days} days` : `Spent in the last ${state.days} days`, byTokens ? tokens(tokensUsed) : usd(total.cost), true));
+	figures.append(figure(byTokens ? `Tokens (${state.days}d)` : `Spend (${state.days}d)`, byTokens ? tokens(tokensUsed) : usd(total.cost), true));
 	// Over the days the ledger covers, not the whole period: a 90-day view of a 10-day-old ledger isn't 1/9th as dear.
 	const counted = Math.max(1, report.countedDays ?? report.days.length);
-	figures.append(figure("Per day", byTokens ? tokens(Math.round(tokensUsed / counted)) : usd(total.cost / counted)));
+	figures.append(figure("Daily average", byTokens ? tokens(Math.round(tokensUsed / counted)) : usd(total.cost / counted)));
 	const busiest = busiestDay(report, state.metric);
 	if (busiest) {
 		// A day and an amount, both values: one face for the whole line, the mono, as the other figures.
@@ -289,23 +303,21 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 	kids.push(figures);
 
 	if (total.calls === 0) {
-		kids.push(html("p", "page-empty", "Nothing recorded in this period yet. Every answer the models give from now on is counted here."));
+		kids.push(emptyCard(state.days));
 	}
 	if (total.listCost > 0) {
 		const note = html("p", "usage-note");
-		const logins = machineName ? "your machines' own logins (your subscriptions)" : "your Mac's own login (your subscription)";
-		note.append(`Answers through ${logins} aren't billed per call, so they count `, figureInWords("$0"), " here. At API prices they'd have cost ", figureInWords(usd(total.listCost)), ".");
+		const logins = machineName ? "your machines' own logins" : "your Mac's own login";
+		note.append(`Answers via ${logins} aren't billed per call (`, figureInWords("$0"), " here · ≈ ", figureInWords(usd(total.listCost)), " at API rates).");
 		kids.push(note);
 	}
 
-	// The rail first: on a wide page it takes its column beside the lead (style.css), so the lead's width, which the chart
-	// is drawn at, is already the one it keeps.
+	// The rail first: on a wide page it takes its column beside the lead (style.css) only when there are breakdowns to
+	// show, so the lead's width (which the chart is drawn at) is already settled.
 	const side = [];
 	if (total.calls > 0 && report.sources.length > 1) {
 		// Tokens only where every source has them (older ledgers count calls and cost only): one column, one measure.
 		const sourceTokens = byTokens && report.sources.every((s) => s.input !== undefined);
-		// The models' table's columns (style.css .page-table), so Calls, Tokens and Spent stand where they stand there; a
-		// source has no price a call or share of its own, and its one measure goes under its own head.
 		const rows = report.sources.map((s) => [SOURCE_NAMES[s.source] ?? s.source, String(s.calls), sourceTokens ? tokens(used(s)) : "", "", sourceTokens ? "" : usd(s.cost), ""]);
 		side.push(section("By source", table("By source", [["Source"], ["Calls", true], [sourceTokens ? "Tokens" : "", true], ["", true, true], [sourceTokens ? "" : "Spent", true], ["", true, true]], rows)));
 	}
@@ -315,18 +327,20 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 		const rows = machines.map((m) => [machineName(m.machine), String(m.calls), tokens(used(m)), "", m.listCost > 0 ? `≈ ${usd(m.listCost)}` : usd(m.cost), ""]);
 		side.push(section("By machine", table("By machine", [["Machine"], ["Calls", true], ["Tokens", true], ["", true, true], ["≈ At API prices", true], ["", true, true]], rows)));
 	}
-	if (report.since !== null) {
-		const when = new Date(report.since);
-		side.push(html("p", "usage-footnote", `Counting from ${when.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}, the oldest answer on record (answers are kept about 13 months, longer than any view here reaches): this chat's earlier answers were read back from its history. Jobs, helpers and memory summaries are counted only from the day this view arrived, and tool costs (web searches, photo descriptions, voice notes, generated images) aren't counted.`));
-	}
 	rail.replaceChildren(...side);
 	rail.hidden = side.length === 0;
 
 	if (total.calls > 0) {
 		const chart = html("figure", "usage-figure-chart");
+		const range = report.days.length > 1 ? `${dayLabel(report.days[0])} – ${dayLabel(report.days[report.days.length - 1])}` : report.days.length === 1 ? dayLabel(report.days[0]) : "";
 		// The lead's width (640 while the page is hidden), so the axis keeps its size.
 		const width = lead.clientWidth > 0 ? Math.max(280, lead.clientWidth) : 640;
-		const draw = () => chart.replaceChildren(drawChart(report, state.metric, state.day, pick, width), dayDetail(report, state.day, state.metric, name));
+		const draw = () => {
+			const header = html("div", "usage-chart-head");
+			header.append(html("h2", "page-sec-head", byTokens ? "Daily tokens" : "Daily spend"));
+			if (range) header.append(html("span", "usage-chart-range", range));
+			chart.replaceChildren(header, drawChart(report, state.metric, state.day, pick, width), dayDetail(report, state.day, state.metric, name));
+		};
 		// A day picked is drawn again in place; a day picked from the keyboard keeps the focus.
 		const pick = (day) => {
 			const held = chart.contains(document.activeElement);
@@ -351,7 +365,12 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 		});
 		// What a call costs and each model's share are worked out from the other columns: a phone leaves them out.
 		const heads = [["Model"], ["Calls", true], ["Tokens", true], ["A call", true, true], [models.some((m) => m.cost === 0 && m.listCost > 0) ? "Spent (≈ at API prices)" : "Spent", true], [byTokens ? "Of tokens" : "Of spend", true, true]];
-		kids.push(section(`By model, last ${state.days} days`, table("By model", heads, rows)));
+		kids.push(section("Models", table("Models", heads, rows)));
+	}
+	if (report.since !== null) {
+		const when = new Date(report.since);
+		const sinceLabel = when.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+		kids.push(html("p", "usage-footnote", `Tracking since ${sinceLabel} · Excludes external tool fees`));
 	}
 	lead.replaceChildren(...kids);
 }

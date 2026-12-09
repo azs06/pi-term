@@ -56,14 +56,14 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 	return (
 		<section className="connectors" data-page="connectors" aria-labelledby="connectors-title">
 			<h2 id="connectors-title" className="settings-head">
-				Your MCP servers
+				MCP servers
 			</h2>
-			<p className="sheet-note">Servers that give the agent more tools: mail, calendars, issue trackers. A tool that changes something waits for your approval unless you say otherwise.</p>
+			<p className="sheet-note">External tool servers. Write actions ask for approval by default.</p>
 			<p id="connectors-note" className={`sheet-note connectors-warn${note?.ok === true ? " connectors-ok" : ""}`} hidden={note === undefined}>
 				{note?.text ?? ""}
 			</p>
 			<ul id="connectors-list" className="connectors-list settings-card">
-				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">No servers yet. Connect one with its URL, below.</li>}
+				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">No MCP servers connected yet.</li>}
 			</ul>
 			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />
 		</section>
@@ -246,7 +246,9 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 	return (
 		<details id="connector-add" className="connector-add settings-card" ref={add}>
 			<summary>
-				<Icon path={PLUS_ICON} size={16} />
+				<span className="setting-icon-tile setting-icon-add" aria-hidden="true">
+					<Icon path={PLUS_ICON} size={18} />
+				</span>
 				Connect a server
 			</summary>
 			<form id="connector-form" className="connector-form" noValidate ref={form} onSubmit={send}>

@@ -85,9 +85,12 @@
 	background: var(--color-accent-solid);
 	border-color: var(--color-accent-solid);
 	color: var(--color-on-accent);
+	box-shadow: var(--shadow-1), var(--shadow-highlight);
 }
 #send.primary:not(:disabled):hover {
 	background: var(--color-accent-solid-hover);
+	border-color: var(--color-accent-solid-hover);
+	box-shadow: var(--shadow-2), var(--shadow-highlight);
 }
 .body a {
 	color: var(--color-accent);
@@ -100,25 +103,28 @@
 	border-radius: var(--radius-md);
 }
 .agent-avatar:not([data-color]) {
-	background: var(--color-primary);
-	color: var(--color-on-primary);
+	background: var(--color-fill-hover);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+	color: var(--color-text);
 }
 /* The mic, filled as a primary until it records (it keeps its danger outline then). */
 #voice.primary:not(.recording) {
 	background: var(--color-primary);
 	border-color: var(--color-primary);
 	color: var(--color-on-primary);
+	box-shadow: var(--shadow-1), var(--shadow-highlight);
 }
 #voice.primary:not(.recording):hover {
 	background-color: var(--color-primary-hover);
 	border-color: var(--color-primary-hover);
+	box-shadow: var(--shadow-2), var(--shadow-highlight);
 }
 
 .project-chip,
 .temp-toggle,
 .round.add {
-	background: var(--color-bg);
-	border: 1px solid var(--color-border-strong);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
 	box-shadow: var(--shadow-1);
 }
 .project-chip:hover,
@@ -140,10 +146,12 @@
 	}
 }
 
-/* The chat: the user's turn is shadcn's Bubble; code and tool output sit inset on the muted fill. */
+/* The chat: the user's turn is a crisp rounded fill bubble; code and tool output sit inset on the muted fill. */
 .item.user .body {
 	overflow-wrap: anywhere;
 	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	border-radius: var(--radius-xl);
 	white-space: pre-wrap;
 	color: var(--color-text);
 	max-width: min(82%, var(--size-600));
@@ -174,15 +182,18 @@
 	border-color: transparent;
 	border-radius: var(--radius-full);
 }
-/* Its +: an outlined round icon on the composer's own surface, not a well of the page's colour. */
+/* Its +: a quiet filled circle on the composer's surface so it doesn't compete with the outer field border. */
 .composer .round.add {
-	background: transparent;
+	background: var(--color-fill);
 	box-shadow: none;
-	border: 1px solid var(--color-border-strong);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text-muted);
 }
 .composer .round.add:hover,
 .composer .round.add[aria-expanded="true"] {
-	background: var(--color-tint-hover);
+	background: var(--color-fill-hover);
+	border-color: var(--color-border-hover);
+	color: var(--color-text);
 }
 /* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
    Main's Deny is, not alarms. */
@@ -305,18 +316,19 @@ body:has(#mention-menu) .starters {
  * on the inset fill in ink, its keywords bold and its comments italic and grey.
  */
 .item.user .body {
-	border: 0;
-	border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+	border: 1px solid var(--color-border-faint);
+	border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
 }
 .item.assistant .body {
 	font-size: var(--font-size-16);
 	line-height: 1.62;
 }
 .body code {
-	font-size: 0.82em;
+	font-size: 0.825em;
 	background: var(--color-fill);
-	padding: 1px var(--space-1);
-	border-radius: var(--radius-xs);
+	border: 1px solid var(--color-border-faint);
+	padding: 1px var(--space-1-5);
+	border-radius: var(--radius-sm);
 }
 /* Bare external URLs (lib/markdown.ts enhance): quiet monospace chips keeping host + path identity without wrapping walls of URL. */
 .body a.bare-link {
@@ -592,11 +604,17 @@ body:has(#mention-menu) .starters {
 	font-size: var(--font-size-14);
 	list-style: none;
 	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	margin-left: calc(-1 * var(--space-2));
+	border-radius: var(--radius-md);
 	display: flex;
 	align-items: center;
 	gap: var(--space-1-5);
 	width: fit-content;
 	max-width: 100%;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 @media (pointer: coarse) {
 	.trace-fold > summary {
@@ -604,6 +622,7 @@ body:has(#mention-menu) .starters {
 	}
 }
 .trace-fold > summary:hover {
+	background: var(--color-tint-subtle);
 	color: var(--color-text);
 }
 .trace-fold > summary::-webkit-details-marker {
@@ -763,56 +782,55 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* Code: the inset fill, no edge, ink on it; a keyword bold, a comment italic and grey, everything else ink. */
+/* Code: a framed block on the inset fill with a hairline header and restrained syntax tokens (tokens.css --code-token-*). */
 .body pre,
 .body pre[data-code-block] {
 	background: var(--color-fill);
-	border: 0;
-	border-radius: var(--radius-md);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
 }
 .body pre code,
 .body .code-scroll > code {
 	font: var(--type-code);
 }
 .code-head {
-	border-bottom: 0;
-	padding: var(--space-1) var(--space-1) 0 var(--space-3);
-	min-height: var(--size-34);
+	border-bottom: 1px solid var(--color-border-faint);
+	padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+	min-height: var(--size-36);
 }
 .code-lang {
 	font: var(--type-code-sm);
 	color: var(--color-text-muted);
 }
 .body .code-scroll > code {
-	padding: var(--space-1-5) var(--space-3) var(--space-3);
+	padding: var(--space-3) var(--space-4);
 }
 .tok-keyword {
-	color: inherit;
-	font-weight: 600;
-}
-.tok-string,
-.tok-function,
-.tok-constant,
-.tok-link {
-	color: inherit;
+	color: var(--code-token-keyword);
+	font-weight: 500;
 }
 .tok-comment {
-	color: var(--color-text-muted);
+	color: var(--code-token-comment);
 	font-style: italic;
 }
 
-/* The composer: the page's colour, a control's edge, no shadow. While you type in it, every field's focus mark: two
-   pixels of --focus over its edge (focus on its own buttons rings those, not the box). Send is ink; while a task runs,
-   Stop is the outlined button in its place and Send, beside it, steers. */
+/* The composer: elevated card aligned optically to the 720px transcript column, 3:1 control edge, soft ambient shadow.
+   While you type in it, every field's focus mark: two pixels of --focus over its edge (focus on its own buttons rings
+   those, not the box). Send is cobalt; while a task runs, Stop is the outlined button in its place. */
 .composer {
 	border: 1px solid var(--color-border-strong);
-	border-radius: var(--radius-lg);
-	padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+	border-radius: var(--radius-xl);
+	padding: var(--space-3) var(--space-4) var(--space-2) var(--space-5);
+}
+.composer:hover {
+	border-color: var(--color-border-strong-hover);
 }
 .composer:has(textarea:focus-visible) {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: -1px;
 	border-color: var(--color-focus);
+	box-shadow: var(--shadow-3);
 }
 /* A temporary chat's composer is dashed: so is its mark, alone over the edge (two dash patterns would clash). */
 .composer.composer-temp:has(textarea:focus-visible) {
@@ -835,21 +853,29 @@ body:has(#mention-menu) .starters {
 .bar-agent-status {
 	display: inline-flex;
 	align-items: center;
-	gap: var(--space-1-5);
+	gap: var(--space-2);
+	padding: 3px var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
 	font: var(--type-code-sm);
 	font-variant-numeric: tabular-nums;
+}
+.bar-agent-status[hidden] {
+	display: none;
 }
 .bar-agent-status-text {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* Daily budget fill in ink, turning red only when over today's limit (never green: green is working only). */
+/* Daily budget fill in ink inside a crisp inset track, turning red only when over today's limit. */
 .bar-agent-meter {
-	width: var(--size-24);
-	height: var(--size-4);
+	width: var(--size-36);
+	height: var(--size-6);
 	border-radius: var(--radius-full);
-	background: var(--color-border-subtle);
+	background: var(--color-fill-active);
+	box-shadow: inset 0 0 0 1px var(--color-border-faint);
 	overflow: hidden;
 	flex: none;
 }
@@ -858,6 +884,7 @@ body:has(#mention-menu) .starters {
 	height: 100%;
 	border-radius: var(--radius-full);
 	background: var(--color-text);
+	transition: width var(--duration-moderate) var(--ease-standard);
 }
 .bar-agent-status[data-over] .bar-agent-meter-fill {
 	background: var(--color-danger-solid);
@@ -867,14 +894,15 @@ body:has(#mention-menu) .starters {
 		display: none;
 	}
 }
-/* Scheduled agent's next check in the desktop bar: quiet mono at the far end, staying visible while scrolled up. */
+/* Scheduled agent's next check in the desktop bar: quiet mono capsule at the far end, matching the status pill. */
 .bar-agent-next {
 	display: none;
+	min-height: var(--control-h-sm);
 	font: var(--type-code-sm);
 	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 	white-space: nowrap;
-	padding: var(--space-1) var(--space-2);
+	padding: 0 var(--space-3);
 	border-radius: var(--radius-full);
 	background: var(--color-fill);
 	border: 1px solid var(--color-border-subtle);
@@ -890,11 +918,6 @@ body[data-thread] .bar-agent-next {
 	body[data-tab="agent"]:not([data-thread]) .bar-agent-next:not([hidden]) {
 		display: inline-flex;
 		align-items: center;
-	}
-}
-@media (min-width: 641px) {
-	.bar-agent .agent-avatar {
-		display: none;
 	}
 }
 
@@ -982,21 +1005,39 @@ body[data-thread] .bar-agent-next {
 	margin: var(--space-2) 0 var(--space-1);
 }
 .brief-disclosure {
-	max-width: min(100%, var(--size-640));
+	max-width: 100%;
 	min-width: 0;
+	background: var(--color-tint-subtle);
+	border: 1px solid var(--color-border-faint);
+	border-radius: var(--radius-lg);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard);
+}
+.brief-disclosure:hover,
+.brief-disclosure[open] {
+	border-color: var(--color-border-subtle);
 }
 .brief-disclosure > summary {
 	display: flex;
 	align-items: center;
-	gap: var(--space-1-5);
+	gap: var(--space-2);
 	min-width: 0;
-	min-height: var(--control-h-sm);
-	padding: var(--space-0-5) 0;
-	border-radius: var(--radius-md);
-	font: var(--type-label);
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-3);
+	border-radius: var(--radius-lg);
+	font: var(--type-label-sm);
 	color: var(--color-text-muted);
 	cursor: pointer;
 	list-style: none;
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.brief-disclosure > summary:hover {
+	background: var(--color-tint-hover);
+}
+.brief-disclosure[open] > summary {
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+	border-bottom: 1px solid var(--color-border-faint);
 }
 .brief-disclosure > summary::-webkit-details-marker {
 	display: none;
@@ -1007,7 +1048,7 @@ body[data-thread] .bar-agent-next {
 .brief-disclosure > summary:focus-visible,
 .brief-sub > summary:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
-	outline-offset: var(--focus-ring-offset);
+	outline-offset: -1px;
 }
 .brief-disclosure > summary > .card-icon {
 	flex: none;
@@ -1016,7 +1057,7 @@ body[data-thread] .bar-agent-next {
 .brief-chevron {
 	flex: none;
 	color: var(--color-text-faint);
-	transition: transform var(--duration-base);
+	transition: transform var(--duration-base) var(--ease-standard);
 }
 .brief-disclosure[open] > summary > .brief-chevron,
 .brief-sub[open] > summary > .brief-chevron {
@@ -1028,7 +1069,7 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text-muted);
 }
 .brief-verb {
-	transition: color var(--duration-base);
+	transition: color var(--duration-base) var(--ease-standard);
 }
 .brief-subject {
 	font-weight: 600;
@@ -1047,8 +1088,8 @@ body[data-thread] .bar-agent-next {
 	display: none;
 }
 .brief-rail {
-	max-width: min(100%, var(--size-640));
-	margin: var(--space-2) 0 var(--space-1-5) var(--space-1-5);
+	max-width: 100%;
+	margin: var(--space-2) var(--space-3) var(--space-3) var(--space-4);
 	padding: var(--space-1) 0 var(--space-0-5) var(--space-4);
 	border-left: 2px solid var(--color-border-subtle);
 	display: grid;
@@ -1609,7 +1650,7 @@ body[data-thread] .bar-agent-next {
 	max-height: none;
 	padding: var(--space-2) var(--space-3);
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	color: var(--color-text);
 	font: var(--type-code-sm);
 }
@@ -1799,8 +1840,8 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text);
 	font: var(--type-body);
 }
-/* Files and Artifacts are full width: the bar runs gutter to gutter. */
-body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
+/* Full-width pages: the bar runs gutter to gutter. */
+body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="settings"], [data-tab="agent-page"]) .waitbar {
 	padding-inline: var(--page-x);
 }
 .waitbar > .status-dot,
@@ -1948,16 +1989,15 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		margin-right: var(--space-2);
 	}
 	/*
-	 * A column page (all but Files and Artifacts, which are full width): the title lines up with the column under it and
-	 * its actions end at the column's right edge. On a wide screen #sidebar-toggle is always hidden (the docked sidebar
-	 * or icon rail holds its own toggle), so both open and collapsed states keep --col-start.
+	 * Project keeps the reading column (--col-start); every other top-level page (Files, Today, Artifacts, Memory, Usage,
+	 * Settings, Agent settings) spans full width with --page-x edges.
 	 */
-	body:is([data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="project"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
+	body[data-tab="project"] .bar {
 		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
 	}
-	/* Full-width pages (Files, Artifacts): align the bar's title and actions to the page's --page-x edges. */
-	body:is([data-tab="files"], [data-tab="artifacts"]) .bar {
+	/* Full-width pages: align the bar's title and actions to --page-x. */
+	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
 		padding-left: var(--page-x);
 		padding-right: var(--page-x);
 	}
@@ -1965,9 +2005,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	body[data-tab="settings"] .bar .page-actions {
 		min-width: 0;
 	}
-	/* Settings → connector subpage: keep Back (<) directly before the column-aligned title. */
-	body:is([data-tab="settings"], [data-tab="agent-page"]) .bar:has(.page-back) {
-		padding-left: max(var(--gutter), var(--col-start) - 40px);
+	/* Agent and Settings subpages: keep Back (<) directly before the --page-x title. */
+	body:is([data-tab="agent-page"], [data-tab="settings"]) .bar:has(.page-back) {
+		padding-left: max(var(--gutter), var(--page-x) - var(--space-10));
 	}
 }
 .settings-sections {
@@ -2025,6 +2065,9 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 /* The header's one primary (Open in chat, an agent's Edit, Save, Create agent): solid ink control. */
 :is(.page-actions, .project-head) button.primary {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-3);
 	border: 1px solid var(--color-primary);
@@ -2143,7 +2186,7 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	color: var(--color-text);
 }
 :is(.page-view, .settings) :is(.settings-head, .page-sec-head) {
-	margin: 0 0 var(--space-2);
+	margin: 0 0 var(--space-3);
 	padding: 0;
 }
 @media (min-width: 960px) {
@@ -2229,10 +2272,26 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
-/* Usage, where a rail fits beside a 760px lead: the figures, the chart and the models on the left; by source and the
-   footnote beside them, the source table down to the columns it fills (Calls, and Tokens or Spent). */
+/* Memory: expands to full width (--page-x edges), matching Settings and Usage. */
+#memory.page-view {
+	padding-inline: var(--page-x);
+}
+#memory.page-solo > * {
+	max-width: none;
+	width: 100%;
+}
+
+/* Usage: expands to full width (--page-x edges), matching Settings; when By source / By machine breakdowns are present
+   at >= 1116px, they sit cleanly in the right rail beside the KPI cards, daily chart, and Models table. */
 #usage {
 	container: usage / inline-size;
+}
+#usage.page-view {
+	padding-inline: var(--page-x);
+}
+#usage .usage-column {
+	max-width: none;
+	width: 100%;
 }
 @container usage (min-width: 1116px) {
 	.usage-column:has(> #usage-rail:not([hidden])) {
@@ -2253,15 +2312,19 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	}
 }
 
-/* Settings: uses the shared 1200px column; on General, where a rail fits beside the lead (1116px, matching Today,
-   Usage and Project), This device and Deployment stay on the left while This browser and the status legend sit in a
-   300px right rail. Connectors and Approvals use the full column width while keeping forms at a comfortable measure. */
+/* Settings: expands to full width (--page-x edges), matching the top bar. On General at >= 1116px, This device,
+   Machines, Devices and Deployment expand on the left alongside the 300px right rail; Connectors and Git span full width. */
 #settings {
 	container: settings / inline-size;
+}
+#settings.page-view {
+	padding-inline: var(--page-x);
 }
 #settings .settings-body {
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-6);
+	max-width: none;
+	width: 100%;
 }
 @container settings (min-width: 1116px) {
 	.settings[data-page="general"] .settings-body {
@@ -2282,8 +2345,10 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 		gap: var(--space-3);
 	}
 }
-#settings .setup-steps {
-	max-width: var(--size-760);
+#settings .setup-steps,
+.settings .sheet-note,
+.settings .connector-form {
+	max-width: none;
 }
 .settings-sec-head {
 	display: flex;
@@ -2297,17 +2362,16 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 }
 
 /* Prose keeps a reading measure in the wide column; lists, tables and tiles use the width. */
-.page-view :is(.project-instructions-text, .project-notes, .memory-prose, .usage-note, .usage-footnote, .sheet-note, .today-side-note) {
+.page-view :is(.project-instructions-text, .project-notes, .sheet-note, .today-side-note) {
 	max-width: var(--measure-prose);
 }
 
-/* Artifacts (Artifacts.dc.html): the kinds as one segmented choice, then the tiles on the grid, three across on a
-   computer: a preview on the inset fill, then the name and what and when, under a rule. */
+/* Artifacts: full-width gallery with search/filter toolbar, crisp --radius-xl cards, and centered empty state. */
 #artifacts.page-view {
 	padding-inline: var(--page-x);
 }
 #artifacts .artifact-filter {
-	margin-bottom: var(--space-5);
+	margin-bottom: 0;
 }
 #artifacts .artifact-grid {
 	grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr));
@@ -2316,14 +2380,18 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	gap: var(--space-5);
 }
 #artifacts .artifact-card {
-	--preview-h: 140px;
+	--preview-h: 156px;
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 	background: var(--color-surface);
+	transition:
+		border-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard);
 }
 #artifacts .artifact-card:hover {
-	border-color: var(--color-border-strong);
+	border-color: var(--color-border-hover);
+	box-shadow: var(--shadow-2);
 }
 #artifacts .artifact-card:has(.artifact-card-link:focus-visible) {
 	outline: var(--focus-ring-width) solid var(--color-focus);
@@ -2333,13 +2401,13 @@ body:is([data-tab="artifacts"], [data-tab="files"]) .waitbar {
 	outline: none;
 }
 #artifacts .artifact-preview {
-	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
 	background: var(--color-fill);
-	border-bottom: 1px solid var(--color-border-subtle);
+	border-bottom: 1px solid var(--color-border-faint);
 }
 #artifacts .artifact-card .artifact-text {
 	gap: var(--space-0-5);
-	padding: var(--space-3) var(--space-10) var(--space-3) var(--space-3);
+	padding: var(--space-3) var(--size-72) var(--space-3) var(--space-4);
 }
 #artifacts .artifact-name {
 	font: var(--type-label);

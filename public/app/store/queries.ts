@@ -81,6 +81,10 @@ export const qk = {
 	usage: (days: number) => ["usage", days] as const,
 	memory: ["memory"] as const,
 	branchRules: ["branch-rules"] as const,
+	/** GET /git-policy: Git push security toggles (Settings' Git). */
+	gitPolicy: ["git-policy"] as const,
+	/** GET /github-ci: repositories approved for GitHub Actions CI & workflow inspection (Settings' Git). */
+	githubCi: ["github-ci"] as const,
 	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */
 	deploys: ["deploys"] as const,
 	approvalGrants: ["approval-grants"] as const,

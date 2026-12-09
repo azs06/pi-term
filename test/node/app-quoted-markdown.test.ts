@@ -7,6 +7,8 @@ import { app } from "../../public/app/store/app.ts";
 import { plainFirstLine, plainWords } from "../../public/app/lib/plain.ts";
 import { peek } from "../../public/app/ui/transcript/text.ts";
 import { receive } from "../../public/app/store/conversation.ts";
+import { CodeEditor } from "../../public/app/ui/common/CodeEditor.tsx";
+import { loadLanguage, mountCodeMirror } from "../../public/app/ui/common/codemirror.ts";
 import { enterEdit, linkEdit, MarkdownEditor, prefixEdit, wrapEdit } from "../../public/app/ui/common/MarkdownEditor.tsx";
 import { Row } from "../../public/app/ui/transcript/Rows.tsx";
 
@@ -265,5 +267,85 @@ describe("the Markdown field", () => {
 			field.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true }));
 		});
 		expect(field.value).toBe("make this bold");
+	});
+
+	it("opens in Preview with initialMode='preview' and uses icon Edit/Preview (or Source/Preview when readOnly) tabs", () => {
+		act(() => root.render(createElement(MarkdownEditor, { value: "# Hello\n\nWorld", initialMode: "preview", onChange() {} })));
+		const [editTab, previewTab] = [...host.querySelectorAll<HTMLButtonElement>(".md-editor-tab")];
+		expect(editTab?.getAttribute("aria-label")).toBe("Edit");
+		expect(editTab?.getAttribute("aria-selected")).toBe("false");
+		expect(previewTab?.getAttribute("aria-label")).toBe("Preview");
+		expect(previewTab?.getAttribute("aria-selected")).toBe("true");
+		expect(host.querySelector(".md-editor-preview h1")?.textContent).toBe("Hello");
+		expect(host.querySelector(".md-editor-tools")).toBeNull();
+
+		act(() => editTab?.click());
+		expect(editTab?.getAttribute("aria-selected")).toBe("true");
+		expect(host.querySelectorAll(".md-editor-tool").length).toBeGreaterThan(0);
+
+		act(() => root.render(createElement(MarkdownEditor, { value: "# Hello", initialMode: "preview", readOnly: true, onChange() {} })));
+		expect(host.querySelector(".md-editor-tab")?.getAttribute("aria-label")).toBe("Source");
+		expect(host.querySelector(".md-editor-tools")).toBeNull();
+	});
+});
+
+describe("CodeEditor", () => {
+	let host: HTMLDivElement;
+	let root: Root;
+
+	beforeEach(() => {
+		host = document.createElement("div");
+		document.body.appendChild(host);
+		root = createRoot(host);
+	});
+	afterEach(() => {
+		act(() => root.unmount());
+		host.remove();
+	});
+
+	it("mounts CodeMirror 6 cleanly, syncs edits and wrap/language updates, and resolves lazy language grammars", async () => {
+		const changes: string[] = [];
+		const handle = mountCodeMirror({
+			parent: host,
+			value: '{\n  "ok": true\n}',
+			name: "old-probe.json",
+			wrap: false,
+			editable: true,
+			ariaLabel: "old-probe.json",
+			onChange: (next) => changes.push(next),
+		});
+		expect(host.querySelector(".cm-editor")).not.toBeNull();
+		expect(host.querySelector(".cm-gutters")).not.toBeNull();
+		expect(host.querySelector(".cm-content")?.textContent).toContain('"ok": true');
+		handle.setValue('{\n  "ok": false\n}');
+		expect(host.querySelector(".cm-content")?.textContent).toContain('"ok": false');
+		expect(changes).toEqual([]);
+		handle.setWrap(true);
+		handle.setEditable(false);
+		expect(await loadLanguage("old-probe.json")).not.toEqual([]);
+		expect(await loadLanguage("app.tsx")).not.toEqual([]);
+		expect(await loadLanguage("plain.txt")).toEqual([]);
+		handle.destroy();
+		expect(host.querySelector(".cm-editor")).toBeNull();
+	});
+
+	it("opens CodeEditor in Edit mode by default with language metadata and toggles to Preview", async () => {
+		function Harness() {
+			const [value, setValue] = useState('{\n  "ok": true\n}');
+			return createElement(CodeEditor, { name: "old-probe.json", value, onChange: setValue });
+		}
+		await act(async () => {
+			root.render(createElement(Harness));
+			await Promise.resolve();
+		});
+		expect(host.querySelector(".code-editor-meta")?.textContent).toBe("JSON · 3 lines");
+		const [editTab, previewTab] = [...host.querySelectorAll<HTMLButtonElement>(".md-editor-tab")];
+		expect(editTab?.getAttribute("aria-selected")).toBe("true");
+		expect(host.querySelector(".cm-editor")).not.toBeNull();
+
+		act(() => previewTab?.click());
+		expect(previewTab?.getAttribute("aria-selected")).toBe("true");
+		expect(host.querySelector(".cm-editor")).toBeNull();
+		expect(host.querySelector(".file-code-table")).not.toBeNull();
 	});
 });

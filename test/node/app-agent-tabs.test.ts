@@ -173,7 +173,7 @@ describe("one Save for both tabs", () => {
 		expect(html).toContain("Model &amp; fallback");
 		expect(html).toContain("Brief &amp; memory");
 		expect(html).toContain("Tools &amp; permissions");
-		expect(html).toContain("Sending, posting or pushing asks first");
+		expect(html).toContain("Write actions require approval");
 		expect(html).toContain("agent-danger-footer");
 		expect(html).toContain("Delete agent");
 	});

@@ -7,7 +7,7 @@ import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
-import { EXTERNAL_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, TRASH_ICON } from "../common/icons.ts";
+import { ARTIFACTS_ICON, EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, PLUS_ICON, PROJECT_ICON_PATHS, SEARCH_ICON, TRASH_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
@@ -35,6 +35,12 @@ const ARTIFACT_KINDS: [Kind, string][] = [
 	["file", "Files"],
 ];
 
+const STARTERS: readonly { label: string; prompt: string; icon: string }[] = [
+	{ label: "Interactive dashboard", prompt: "Build an interactive dashboard page for ", icon: PROJECT_ICON_PATHS.chart },
+	{ label: "Mini web tool", prompt: "Build a small web app that ", icon: PROJECT_ICON_PATHS.code },
+	{ label: "Shareable report", prompt: "Create a clean shareable report page summarizing ", icon: FILE_ICON },
+];
+
 /** Open a link in a new tab, without handing the page to it (the ⋯ menu's Open rows). */
 function openTab(url: string): void {
 	window.open(url, "_blank", "noopener,noreferrer");
@@ -46,35 +52,104 @@ export function ArtifactsPage() {
 	const { data: artifacts = [] } = useQuery(galleryQuery);
 	/** The page's filter: all, app, page, or file. */
 	const [artifactKind, setArtifactKind] = useState<Kind>("all");
+	const [search, setSearch] = useState("");
+	const [publicOnly, setPublicOnly] = useState(false);
 	// Listed afresh each time the page shows (an ask already going is waited for, not asked again).
 	useEffect(() => {
 		if (shown) void queryClient.refetchQueries({ queryKey: qk.gallery }, { cancelRefetch: false });
 	}, [shown]);
 	useShownAgain("artifacts", () => void queryClient.refetchQueries({ queryKey: qk.gallery }, { cancelRefetch: false }));
-	const count = (kind: Kind) => (kind === "all" ? artifacts.length : artifacts.filter((item) => item.kind === kind).length);
-	const cards = artifacts.filter((item) => artifactKind === "all" || item.kind === artifactKind);
+	const hasPublic = artifacts.some((item) => Boolean(item.publicUrl));
+	const activePublicOnly = publicOnly && hasPublic;
+	const wanted = search.trim().toLowerCase();
+	const byVisibility = activePublicOnly ? artifacts.filter((item) => Boolean(item.publicUrl)) : artifacts;
+	const bySearch = wanted ? byVisibility.filter((item) => item.name.toLowerCase().includes(wanted)) : byVisibility;
+	const count = (kind: Kind) => (kind === "all" ? bySearch.length : bySearch.filter((item) => item.kind === kind).length);
+	const cards = bySearch.filter((item) => artifactKind === "all" || item.kind === artifactKind);
 	return (
 		<section id="artifacts" className="page-view" aria-label="Artifacts" hidden={!shown}>
-			<PageHead shown={shown} summary={artifacts.length ? galleryCount(artifacts) : undefined} />
-			{/* Nothing to filter yet: no "All 0" over an empty page. */}
-			<div id="artifacts-filter" className="artifact-filter" role="group" aria-label="Show" hidden={artifacts.length === 0}>
-				{shown &&
-					ARTIFACT_KINDS.filter(([kind]) => kind === "all" || count(kind) > 0).map(([kind, label]) => (
-						<button key={kind} type="button" aria-pressed={artifactKind === kind} onClick={() => setArtifactKind(kind)}>
-							{label} <span className="artifact-count">{count(kind)}</span>
+			<PageHead shown={shown} summary={artifacts.length ? galleryCount(artifacts) : undefined}>
+				{artifacts.length > 0 && (
+					<button type="button" className="primary" onClick={() => askMain("Make me a page that ")}>
+						<Icon path={PLUS_ICON} size={15} />
+						New page
+					</button>
+				)}
+			</PageHead>
+			{/* Unified search + kind filter + public toggle once there is at least one artifact. */}
+			{artifacts.length > 0 && (
+				<div className="artifact-toolbar">
+					<div className="artifact-search">
+						<Icon path={SEARCH_ICON} className="icon artifact-search-icon" />
+						<label className="visually-hidden" htmlFor="artifacts-search">
+							Search artifacts
+						</label>
+						<input
+							id="artifacts-search"
+							className="sheet-filter"
+							type="search"
+							placeholder="Search artifacts…"
+							value={search}
+							onChange={(event) => setSearch(event.target.value)}
+						/>
+					</div>
+					<div id="artifacts-filter" className="artifact-filter" role="group" aria-label="Show">
+						{shown &&
+							ARTIFACT_KINDS.filter(([kind]) => kind === "all" || artifacts.some((item) => item.kind === kind)).map(([kind, label]) => (
+								<button key={kind} type="button" aria-pressed={artifactKind === kind} onClick={() => setArtifactKind(kind)}>
+									{label} <span className="artifact-count">{count(kind)}</span>
+								</button>
+							))}
+					</div>
+					{hasPublic && (
+						<button type="button" className="artifact-vis-btn" aria-pressed={activePublicOnly} onClick={() => setPublicOnly((was) => !was)}>
+							<Icon path={GLOBE_ICON} size={14} />
+							<span>Public only</span>
+						</button>
+					)}
+				</div>
+			)}
+			<div id="artifacts-empty" className="artifact-empty" hidden={artifacts.length > 0}>
+				<span className="artifact-empty-icon" aria-hidden="true">
+					<Icon path={ARTIFACTS_ICON} size={20} />
+				</span>
+				<h2 className="artifact-empty-title">No artifacts yet</h2>
+				<p className="artifact-empty-copy">Pages, small apps, and shared files from {mainLabel()} appear here with links to open or share.</p>
+				<button type="button" className="primary artifact-empty-cta" onClick={() => askMain("Make me a page that ")}>
+					<Icon path={PLUS_ICON} size={15} />
+					New page
+				</button>
+				<div className="artifact-starters" role="group" aria-label="Starter ideas">
+					{STARTERS.map((starter) => (
+						<button key={starter.label} type="button" className="artifact-starter" onClick={() => askMain(starter.prompt)}>
+							<Icon path={starter.icon} size={14} />
+							<span>{starter.label}</span>
 						</button>
 					))}
+				</div>
 			</div>
-			<div id="artifacts-empty" className="page-empty" hidden={artifacts.length > 0}>
-				<p>Pages and small apps {mainLabel()} builds for you, and files it shares, are kept here, each with a link to open or share.</p>
-				<button type="button" className="ghost" onClick={() => askMain("Make me a page that ")}>
-					Ask for a page
-				</button>
-			</div>
-			{/* Drawn only while the page shows, as before: the sidebar's count is all a hidden page needs. */}
-			<ul id="artifacts-grid" className="artifact-grid">
-				{shown && cards.map((item) => <ArtifactCard key={item.kind === "file" ? `file:${item.id}` : `app:${item.name}`} item={item} />)}
-			</ul>
+			{artifacts.length > 0 && cards.length === 0 ? (
+				<div className="artifact-empty is-filtered">
+					<h2 className="artifact-empty-title">No matching artifacts</h2>
+					<p className="artifact-empty-copy">Try a different search term or clear your active filters.</p>
+					<button
+						type="button"
+						className="ghost"
+						onClick={() => {
+							setSearch("");
+							setArtifactKind("all");
+							setPublicOnly(false);
+						}}
+					>
+						Reset filters
+					</button>
+				</div>
+			) : (
+				/* Drawn only while the page shows, as before: the sidebar's count is all a hidden page needs. */
+				<ul id="artifacts-grid" className="artifact-grid">
+					{shown && cards.map((item) => <ArtifactCard key={item.kind === "file" ? `file:${item.id}` : `app:${item.name}`} item={item} />)}
+				</ul>
+			)}
 		</section>
 	);
 }
@@ -112,17 +187,35 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 					{badge.text}
 				</span>
 			)}
-			<button
-				type="button"
-				className="icon-button artifact-more"
-				aria-label={`More for ${item.name}`}
-				aria-haspopup="menu"
-				title="Open, copy link, make public or private, delete"
-				disabled={deleting}
-				onClick={(event) => openMenu(<ArtifactMenu item={item} setDeleting={setDeleting} />, event.currentTarget.getBoundingClientRect())}
-			>
-				<Icon path={MORE_ICON} />
-			</button>
+			<div className="artifact-card-actions">
+				<button
+					type="button"
+					className="icon-button artifact-copy"
+					aria-label={item.publicUrl ? `Copy public link for ${item.name}` : `Copy link for ${item.name}`}
+					title={item.publicUrl ? "Copy public link" : "Copy link"}
+					onClick={async () => {
+						try {
+							await navigator.clipboard.writeText(item.publicUrl ?? item.url);
+							toast("info", item.publicUrl ? "Public link copied." : "Link copied.");
+						} catch {
+							toast("error", "Could not copy the link.");
+						}
+					}}
+				>
+					<Icon path={LINK_ICON} size={15} />
+				</button>
+				<button
+					type="button"
+					className="icon-button artifact-more"
+					aria-label={`More for ${item.name}`}
+					aria-haspopup="menu"
+					title="Open, copy link, make public or private, delete"
+					disabled={deleting}
+					onClick={(event) => openMenu(<ArtifactMenu item={item} setDeleting={setDeleting} />, event.currentTarget.getBoundingClientRect())}
+				>
+					<Icon path={MORE_ICON} />
+				</button>
+			</div>
 		</li>
 	);
 });
