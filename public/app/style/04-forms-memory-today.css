@@ -94,9 +94,9 @@
 	}
 }
 /*
- * Memory (MemoryPage.tsx): the live context window carried into every turn — budget overview card, search + segmented
- * view switcher, compressed summaries (scannable bullets for dense semicolon recaps), and recent verbatim exchanges
- * with source badges, mono tool chips, timeline detail rail, and direct Correct / Forget actions.
+ * Memory (MemoryPage.tsx): the live context window carried into every turn — compact budget strip, search + segmented
+ * view switcher + Newest / Largest sort, a grouped Summaries list (folds after 5 on All), and Recent turn cards with
+ * source badges, KB weight bars, mono tool chips, an inset detail drawer, and direct Edit / Forget actions.
  */
 .memory-page > .memory-section {
 	margin-top: var(--space-6);
