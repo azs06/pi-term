@@ -196,6 +196,9 @@
 	display: inline-grid;
 	place-items: center;
 	flex: none;
+	/* The base button's 44px minimum would make the bar taller in Write than in Preview, moving the tabs. */
+	min-width: 0;
+	min-height: 0;
 	width: var(--size-28);
 	height: var(--size-28);
 	padding: 0;
