@@ -1638,6 +1638,16 @@
 	background: var(--color-surface);
 	border-color: var(--color-focus);
 }
+/* With no hover to reveal it (a phone), the name keeps the resting edge the purpose field has, so it reads as editable. */
+@media (hover: none) {
+	.agent-form input[type="text"].agent-hero-name {
+		margin: 0;
+		width: 100%;
+		padding: var(--space-1-5) var(--space-2);
+		background: var(--color-fill);
+		border-color: var(--color-border-strong);
+	}
+}
 .agent-form textarea.agent-hero-purpose {
 	min-height: calc(2.6lh + var(--size-14));
 	padding: var(--space-2) var(--space-3);

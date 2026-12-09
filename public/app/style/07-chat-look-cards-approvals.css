@@ -639,6 +639,29 @@ body:has(#mention-menu) .starters {
 .trace-fold > summary > span {
 	min-width: 0;
 }
+/* A summary long enough to wrap: its icon stays by the first line (Rows.tsx workIcon). */
+:is(.tool-group, .trace-fold) > summary {
+	align-items: flex-start;
+}
+:is(.tool-group, .trace-fold) > summary > :is(.work-icon, span) {
+	margin-block: calc((var(--control-h-sm) - 1lh) / 2);
+}
+:is(.tool-group, .trace-fold) > summary > .work-icon {
+	margin-block: calc((var(--control-h-sm) - var(--icon-size)) / 2);
+}
+/* Its chevron follows the last word, not the line's far end. */
+:is(.tool-group, .trace-fold) > summary::after {
+	display: none;
+}
+:is(.tool-group, .trace-fold) > summary > span::after {
+	content: "›";
+	display: inline-block;
+	margin-left: var(--space-1-5);
+	transition: transform var(--duration-base);
+}
+:is(.tool-group, .trace-fold)[open] > summary > span::after {
+	transform: rotate(90deg);
+}
 .trace-rail {
 	margin: var(--space-1) 0 var(--space-2) var(--space-0-5);
 	padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);

@@ -289,6 +289,14 @@ a.side-row > * {
 	background: var(--color-success-mark);
 	flex: none;
 }
+/* Devices' Show all (Settings → Devices, Devices.tsx DEVICES_SHOWN): a row of the list, in the muted ink of a link. */
+.device-more .setting-text {
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+}
+.device-more:hover .setting-text {
+	color: var(--color-text);
+}
 /* Inline keyboard shortcut keycap inside setting descriptions (e.g. Theme shortcut). */
 .setting-kbd {
 	display: inline-block;
@@ -300,6 +308,12 @@ a.side-row > * {
 	font: var(--type-code-sm);
 	color: var(--color-text-muted);
 	vertical-align: baseline;
+}
+/* A phone has no keyboard to press it on. */
+@media (hover: none) and (pointer: coarse) {
+	.setting-kbd {
+		display: none;
+	}
 }
 .setting-value {
 	font: var(--type-label);

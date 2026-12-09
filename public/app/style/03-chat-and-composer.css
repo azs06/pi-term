@@ -25,8 +25,8 @@
 	}
 }
 /*
- * Main's message to an agent (Rows.tsx AgentAsk): a quiet left-ruled disclosure (like Trace), lighter than the Report
- * card that answers it. Collapsed: chevron, agent tile, "Asked Name · state", single-line preview, and Open chat as a
+ * Main's message to an agent (Rows.tsx AgentAsk): a white card with a grey border, as a brief request is (Rows.tsx
+ * BriefCard), lighter than the Report card that answers it. Collapsed: chevron, agent tile, "Asked Name · state", single-line preview, and Open chat as a
  * sibling pill on the right. Expanded: preview hides so the first line isn't duplicated, and what Main sent (or why it
  * wasn't sent) sits along the 2px left rail.
  */
@@ -44,20 +44,16 @@
 	min-width: 0;
 	padding: var(--space-1) var(--space-3);
 	border-radius: var(--radius-lg);
-	background: var(--color-tint-subtle);
-	border: 1px solid var(--color-border-faint);
-	transition:
-		background-color var(--duration-fast) var(--ease-standard),
-		border-color var(--duration-fast) var(--ease-standard);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .item.agent-ask[data-open="true"] .agent-ask-bar {
 	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 	border-bottom-color: var(--color-border-faint);
-	border-color: var(--color-border-subtle);
 }
 .agent-ask-bar:hover {
 	background: var(--color-tint-hover);
-	border-color: var(--color-border-subtle);
 }
 .agent-ask-toggle {
 	appearance: none;
@@ -153,18 +149,18 @@
 .agent-ask-rail {
 	max-width: 100%;
 	margin: 0;
-	padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
-	background: var(--color-tint-subtle);
+	padding: var(--space-3);
+	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	border-left: 2px solid var(--color-border-subtle);
 	border-top: 0;
 	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 .agent-ask-rail[hidden] {
 	display: none;
 }
+/* Not sent: a red rule down the panel's left edge, the one rail these cards keep. */
 .item.agent-ask[data-error="true"] .agent-ask-rail {
-	border-left-color: var(--color-danger);
+	border-left: 2px solid var(--color-danger);
 }
 .agent-ask-sent {
 	font: var(--type-body);
@@ -1085,19 +1081,13 @@
 .item.ask + .item.ask {
 	padding-top: var(--space-0-5);
 }
+/* A white card with a grey border, as a brief request is (Rows.tsx BriefCard). */
 .ask-disclosure {
 	max-width: 100%;
 	min-width: 0;
-	background: var(--color-tint-subtle);
-	border: 1px solid var(--color-border-faint);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-lg);
-	transition:
-		background-color var(--duration-fast) var(--ease-standard),
-		border-color var(--duration-fast) var(--ease-standard);
-}
-.ask-disclosure:hover,
-.ask-disclosure[open] {
-	border-color: var(--color-border-subtle);
 }
 .ask-disclosure > summary {
 	display: flex;
@@ -1185,17 +1175,18 @@
 .ask-disclosure[open] .ask-preview {
 	display: none;
 }
+/* Inside the card's own border, as a brief request's sections are: no rail of its own. */
 .ask-rail {
 	max-width: 100%;
-	margin: var(--space-2) var(--space-3) var(--space-3) var(--space-4);
-	padding: var(--space-1) 0 var(--space-0-5) var(--space-4);
-	border-left: 2px solid var(--color-border-subtle);
+	padding: var(--space-3);
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-3);
 }
+/* Failed: a red rule down the answer's left edge, the one rail these cards keep. */
 .item.ask[data-error="true"] .ask-rail {
-	border-left-color: var(--color-danger);
+	border-left: 2px solid var(--color-danger);
+	border-bottom-left-radius: var(--radius-lg);
 }
 .ask-turn {
 	min-width: 0;
@@ -1260,10 +1251,6 @@
 @media (max-width: 480px) {
 	.ask-preview {
 		display: none;
-	}
-	.ask-rail {
-		margin-left: var(--space-1);
-		padding-left: var(--space-3);
 	}
 }
 
