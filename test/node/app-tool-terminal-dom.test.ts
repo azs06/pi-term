@@ -5,11 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../public/app/store/app.ts";
 import { resetBridge } from "../../public/app/store/conversation.ts";
 import type { ToolItem, ToolsItem, TranscriptItem } from "../../public/app/store/types.ts";
+import { HAMMER_ICON, PROMPT_ICON, SEARCH_ICON } from "../../public/app/ui/common/icons.ts";
 import { Row } from "../../public/app/ui/transcript/Rows.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
+
+/** The icon path a row or line draws (common/Icon.tsx: one <path> per icon). */
+const iconOf = (el: Element | null | undefined) => el?.querySelector("path")?.getAttribute("d");
 let root: Root;
 
 function setItems(items: TranscriptItem[]): void {
@@ -35,7 +39,7 @@ afterEach(() => {
 });
 
 describe("Terminal UI for tool calls, bash operations, and traces", () => {
-	it("renders tool bursts and traces inside .surface-graphite with $ for bash and › for other tools", () => {
+	it("renders tool bursts and traces inside .surface-graphite with each kind of call's icon", () => {
 		const tools: ToolsItem = {
 			kind: "tools",
 			id: "g1",
@@ -53,20 +57,23 @@ describe("Terminal UI for tool calls, bash operations, and traces", () => {
 			root.render(createElement("ol", null, createElement(Row, { id: "g1" })));
 		});
 
+		// A burst mixing kinds of call leads with the hammer.
+		expect(iconOf(host.querySelector(".tool-group > summary > .work-icon"))).toBe(HAMMER_ICON);
+
 		const list = host.querySelector<HTMLElement>(".tool-list");
 		expect(list?.classList.contains("surface-graphite")).toBe(true);
 
 		const rows = [...host.querySelectorAll<HTMLElement>(".item.tool")];
 		expect(rows).toHaveLength(3);
-		expect(rows[0].querySelector(".tool-prompt")?.textContent).toBe("›");
+		expect(iconOf(rows[0].querySelector(".tool-prompt"))).toBe(SEARCH_ICON);
 		expect(rows[0].querySelector(".tool-name")?.textContent).toBe("recall");
 		expect(rows[0].querySelector(".tool-state")?.textContent).toBe("done");
 
-		expect(rows[1].querySelector(".tool-prompt")?.textContent).toBe("$");
+		expect(iconOf(rows[1].querySelector(".tool-prompt"))).toBe(PROMPT_ICON);
 		expect(rows[1].querySelector(".shell-cursor")).not.toBeNull();
 		expect(rows[1].querySelector(".tool-state")?.textContent).toBe("running");
 
-		expect(rows[2].querySelector(".tool-prompt")?.textContent).toBe("$");
+		expect(iconOf(rows[2].querySelector(".tool-prompt"))).toBe(PROMPT_ICON);
 		expect(rows[2].dataset.state).toBe("failed");
 		expect(rows[2].querySelector(".tool-reason")?.textContent).toBe("exit 1: failed");
 	});
@@ -92,6 +99,6 @@ describe("Terminal UI for tool calls, bash operations, and traces", () => {
 
 		const soloRow = host.querySelector<HTMLElement>(".item.tool.tool-solo");
 		expect(soloRow?.classList.contains("surface-graphite")).toBe(true);
-		expect(soloRow?.querySelector(".tool-prompt")?.textContent).toBe("$");
+		expect(iconOf(soloRow?.querySelector(".tool-prompt"))).toBe(PROMPT_ICON);
 	});
 });

@@ -930,7 +930,7 @@ function firstProseLine(value) {
  *   subject: string,
  *   peek: string,
  *   primary?: { label: string, text: string },
- *   sections: { label: string, meta?: string, text: string, mono?: boolean }[],
+ *   sections: { label: string, meta?: string, text: string, instructions?: boolean }[],
  *   fallback?: string,
  * }}
  */
@@ -940,7 +940,7 @@ export function briefRequestView(title, text, main = mainLabel()) {
 	const verb = titleMatch ? titleMatch[1] : "";
 	const subject = titleMatch ? titleMatch[2] : fullTitle;
 	const raw = String(text ?? "").trim();
-	/** @type {{ label: string, meta?: string, text: string, mono?: boolean }[]} */
+	/** @type {{ label: string, meta?: string, text: string, instructions?: boolean }[]} */
 	const sections = [];
 
 	// Case 1: Agent brief / brief refresh prompt (src/agent-do.ts requestBrief).
@@ -965,7 +965,7 @@ export function briefRequestView(title, text, main = mainLabel()) {
 			.replace(/\n{3,}/g, "\n\n")
 			.trim();
 		if (instructions) {
-			sections.push({ label: `Instructions sent to ${main}`, text: instructions, mono: true });
+			sections.push({ label: `Instructions sent to ${main}`, text: instructions, instructions: true });
 		}
 		return {
 			verb,
@@ -1001,7 +1001,7 @@ export function briefRequestView(title, text, main = mainLabel()) {
 			.replace(/\n{3,}/g, "\n\n")
 			.trim();
 		if (instructions) {
-			sections.push({ label: `Instructions sent to ${main}`, text: instructions, mono: true });
+			sections.push({ label: `Instructions sent to ${main}`, text: instructions, instructions: true });
 		}
 		const primary = scopeText ? { label: "Scope", text: scopeText } : undefined;
 		return {
@@ -1619,6 +1619,8 @@ export function toolSummary(name, args, names) {
 }
 
 const plural = (n) => (n === 1 ? "" : "s");
+/** An agents call setting an agent's brief, counted apart from the tool's other actions (toolGroupSummary). */
+const BRIEF_CALL = "agents:set_brief";
 const howOften = (n) => (n === 1 ? "once" : `${n} times`);
 /** Each kind of call's phrase: done (past), and while the burst is still going (present). */
 const TOOL_PHRASES = [
@@ -1626,16 +1628,24 @@ const TOOL_PHRASES = [
 	[["read"], (n) => `read ${n} file${plural(n)}`, (n) => `reading ${n} file${plural(n)}`],
 	[["write", "edit"], (n) => `edited ${n} file${plural(n)}`, (n) => `editing ${n} file${plural(n)}`],
 	[["grep", "find", "ls"], (n) => `searched files ${howOften(n)}`, (n) => `searching files ${howOften(n)}`],
+	[["recall", "zoom"], (n) => `searched memory ${howOften(n)}`, (n) => `searching memory ${howOften(n)}`],
+	[[BRIEF_CALL], (n) => (n === 1 ? "briefed an agent" : `briefed ${n} agents`), (n) => (n === 1 ? "briefing an agent" : `briefing ${n} agents`)],
 	[["web_search"], (n) => `${n} web search${n === 1 ? "" : "es"}`, (n) => `${n} web search${n === 1 ? "" : "es"}`],
 	[["web_fetch"], (n) => `read ${n} web page${plural(n)}`, (n) => `reading ${n} web page${plural(n)}`],
 	[["helper"], (n) => `${n} helper${plural(n)}`, (n) => `${n} helper${plural(n)}`],
 	[["ask_main"], (n) => `asked ${mainLabel()} ${howOften(n)}`, (n) => `asking ${mainLabel()} ${howOften(n)}`],
 ];
 
-/** "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style; "Running 3 commands…" while it goes on. */
+/**
+ * "Ran 3 commands, read 2 files": a run of tool calls in a line, Amp style; "Running 3 commands…" while it goes on.
+ * An agents call that sets a brief counts as briefing one, not as "used agents".
+ */
 export function toolGroupSummary(tools, live = false) {
 	const counts = new Map();
-	for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
+	for (const tool of tools) {
+		const name = tool.name === "agents" && tool.args?.action === "set_brief" ? BRIEF_CALL : tool.name;
+		counts.set(name, (counts.get(name) ?? 0) + 1);
+	}
 	const parts = [];
 	for (const [names, past, present] of TOOL_PHRASES) {
 		const n = names.reduce((sum, name) => sum + (counts.get(name) ?? 0), 0);

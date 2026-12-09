@@ -64,6 +64,12 @@ export const RUN_NOW_ICON = "M5 5.2v9.6a.6.6 0 0 0 .9.5l7-4.8a.6.6 0 0 0 0-1l-7-
 export const PAUSE_ICON = "M7 5v10M13 5v10";
 export const CLOUD_ICON = "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z";
 export const DEVICE_ICON = "M3 5.5A1.5 1.5 0 0 1 4.5 4h11A1.5 1.5 0 0 1 17 5.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 12.5ZM2 16h16";
+/** The agent's work in the chat (Rows.tsx): thinking, a shell command's prompt, and a burst of mixed tool calls. */
+export const BRAIN_ICON =
+	"M10 4.5v11M10 4.5A2.4 2.4 0 0 0 5.6 3.6 2.4 2.4 0 0 0 4 6.8a2.6 2.6 0 0 0 0 4.4 2.4 2.4 0 0 0 1.6 3.4A2.4 2.4 0 0 0 10 15.5M10 4.5a2.4 2.4 0 0 1 4.4-.9A2.4 2.4 0 0 1 16 6.8a2.6 2.6 0 0 1 0 4.4 2.4 2.4 0 0 1-1.6 3.4A2.4 2.4 0 0 1 10 15.5M7.2 8.2A1.8 1.8 0 0 0 10 9.6M12.8 8.2A1.8 1.8 0 0 1 10 9.6";
+export const PROMPT_ICON = "M4 6l4 4-4 4M10 14.5h6";
+export const HAMMER_ICON =
+	"M12.5 10l-7 7a1.2 1.2 0 0 1-2.5-2.5l7-7M15 12.5l3.3-3.3M17.9 9.6l-1.6-1.6a1.7 1.7 0 0 1-.5-1.2v-1l-1.9-1.9a5 5 0 0 0-3.5-1.4H7.5l.8.7A5.2 5.2 0 0 1 10 7v1.3l1.7 1.7h1a1.7 1.7 0 0 1 1.2.5l1.6 1.6";
 export const TOOL_ICON = "M12.5 4.5a3 3 0 0 0-3.9 3.9L4.5 12.5a1.4 1.4 0 0 0 2 2l4.1-4.1a3 3 0 0 0 3.9-3.9l-1.9 1.9-1.6-.4-.4-1.6Z";
 export const LOCK_ICON = "M5.5 9h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1ZM7 9V6.5a3 3 0 0 1 6 0V9";
 export const VIEW_ICON = "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5ZM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z";

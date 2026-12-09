@@ -28,7 +28,23 @@ import type {
 import { useMainName, useMainTile } from "../agents/main.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
 import { Quoted } from "../common/Quoted.tsx";
-import { ASKED_ICON, BELL_ICON as BELL, CHEVRON_RIGHT_ICON, GITHUB_ICON, LINK_ICON, NOTE_ICON, REFRESH_ICON, REPEAT_ICON as REPEAT } from "../common/icons.ts";
+import {
+	ASKED_ICON,
+	BELL_ICON as BELL,
+	BRAIN_ICON,
+	CHEVRON_RIGHT_ICON,
+	GITHUB_ICON,
+	GLOBE_ICON,
+	HAMMER_ICON,
+	LINK_ICON,
+	NOTE_ICON,
+	PENCIL_ICON,
+	PROMPT_ICON,
+	REFRESH_ICON,
+	REPEAT_ICON as REPEAT,
+	SEARCH_ICON,
+	VIEW_ICON,
+} from "../common/icons.ts";
 import { cardWhen, runDigest, validTimestamp } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
@@ -391,6 +407,7 @@ function Trace({ ids }: { ids: string }) {
 		<li className="item trace" data-failed={String(Boolean(state))}>
 			<details className="trace-fold">
 				<summary>
+					<Icon path={workIcon(hasThinking, allTools)} size={16} className="icon work-icon" />
 					<span>
 						{words}
 						{state && (
@@ -427,8 +444,8 @@ function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
 		<li className="item thinking" data-row-id={String(item.id)} data-live={item.live ? "true" : undefined}>
 			<details>
 				<summary>
-					{/* The live dot, shown only while it is the newest row and still thinking (style.css). */}
-					<span className="live-mark" aria-hidden="true"></span>
+					{/* The brain turns green only while it is the newest row and still thinking (style.css). */}
+					<Icon path={BRAIN_ICON} size={16} className="icon work-icon" />
 					<span className="live-label">Thinking</span>
 				</summary>
 				<div className="body">
@@ -459,6 +476,7 @@ function Tools({ item }: { item: ToolsItem }) {
 		<li className="item tools" data-row-id={String(item.id)} data-failed={String(item.failed)}>
 			<details className="tool-group" ref={details}>
 				<summary>
+					<Icon path={workIcon(false, item.tools)} size={16} className="icon work-icon" />
 					<span>
 						{words}
 						{state && (
@@ -477,6 +495,37 @@ function Tools({ item }: { item: ToolsItem }) {
 			</details>
 		</li>
 	);
+}
+
+/** Each kind of call's mark, grouped as state.js toolGroupSummary counts them; any other tool takes the hammer. */
+const TOOL_ICONS: Record<string, string> = {
+	bash: PROMPT_ICON,
+	read: VIEW_ICON,
+	write: PENCIL_ICON,
+	edit: PENCIL_ICON,
+	grep: SEARCH_ICON,
+	find: SEARCH_ICON,
+	ls: SEARCH_ICON,
+	recall: SEARCH_ICON,
+	zoom: SEARCH_ICON,
+	web_search: GLOBE_ICON,
+	web_fetch: GLOBE_ICON,
+	message_agent: ASKED_ICON,
+};
+
+function toolIcon(name: string): string {
+	return TOOL_ICONS[name] ?? HAMMER_ICON;
+}
+
+/**
+ * The mark on a line of work: the brain for thoughts alone, a kind's own mark when every call in it is that kind
+ * (all commands, all reads), else the hammer for mixed work.
+ */
+function workIcon(hasThinking: boolean, tools: readonly { name: string }[]): string {
+	if (tools.length === 0) return BRAIN_ICON;
+	if (hasThinking) return HAMMER_ICON;
+	const icons = new Set(tools.map((tool) => toolIcon(tool.name)));
+	return icons.size === 1 ? [...icons][0]! : HAMMER_ICON;
 }
 
 /** Each state's node on the group's line: a ring while it starts or waits, a dot while it runs, a check, a cross. */
@@ -506,7 +555,6 @@ function Tool({ item, standalone = false }: { item: ToolItem; standalone?: boole
 	}, [open]);
 	// The block cursor's one place: the end of a shell command while it runs (not while it waits on you, or once done).
 	const shell = shellCursor(item.name, state);
-	const prompt = item.name === "bash" ? "$" : "›";
 	const command = toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined);
 	return (
 		<li className={standalone ? "item tool tool-solo surface-graphite" : "item tool"} data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state} data-shell={shell ? "running" : undefined}>
@@ -515,9 +563,7 @@ function Tool({ item, standalone = false }: { item: ToolItem; standalone?: boole
 			</svg>
 			<details className="tool-card" ref={details}>
 				<summary>
-					<span className="tool-prompt" aria-hidden="true">
-						{prompt}
-					</span>
+					<Icon path={toolIcon(item.name)} size={14} className="icon tool-prompt" />
 					<span className="tool-name">{item.name}</span>
 					{shell ? (
 						// The command and its cursor share the line's rest: a long command is cut short, the cursor kept after it.
@@ -657,8 +703,8 @@ function CardTime({ at }: { at?: number }) {
 }
 
 /**
- * pi-term's request to Main (agent brief / refresh, or project-notes update): a quiet left-ruled disclosure matching
- * AgentAsk and Trace. Collapsed: chevron, asked mark, title, muted single-line purpose/scope peek, and date pill on
+ * pi-term's request to Main (agent brief / refresh, or project-notes update): a white card with a grey border, ruled
+ * inside like AgentAsk and Trace. Collapsed: chevron, title, muted single-line purpose/scope peek, and date pill on
  * the right. Expanded: 2px left rail with the purpose/scope up front and large prior briefs/notes + LLM instructions
  * folded into secondary disclosures so system prompts never crowd the transcript.
  */
@@ -670,7 +716,6 @@ function BriefCard({ item, own = false }: { item: CardItem; own?: boolean }) {
 			<details className="brief-disclosure">
 				<summary>
 					<Icon path={CHEVRON_RIGHT} size={14} className="icon brief-chevron" />
-					<Icon path={ASKED_ICON} size={14} className="icon card-icon" />
 					<span className="brief-title">
 						{view.verb && <span className="brief-verb">{`${view.verb} `}</span>}
 						<span className="brief-subject">{view.subject}</span>
@@ -686,21 +731,59 @@ function BriefCard({ item, own = false }: { item: CardItem; own?: boolean }) {
 						</div>
 					)}
 					{view.sections.map((section) => (
-						<details key={section.label} className="brief-sub">
-							<summary>
-								<Icon path={CHEVRON_RIGHT} size={14} className="icon brief-chevron" />
-								<span className="brief-sub-label">{section.label}</span>
-								{section.meta && <span className="brief-sub-meta">{`· ${section.meta}`}</span>}
-							</summary>
-							<div className="brief-sub-body">
-								{section.mono ? <p className="brief-instructions">{section.text}</p> : <Quoted className="body brief-quoted" text={section.text} />}
-							</div>
-						</details>
+						<BriefSection key={section.label} section={section} />
 					))}
 					{view.fallback && <Quoted className="body brief-quoted" text={view.fallback} />}
 				</div>
 			</details>
 		</li>
+	);
+}
+
+/** A brief section's size beside its label: its words, as a fold says how much it holds. */
+function wordCount(text: string): string {
+	const n = text.split(/\s+/).filter(Boolean).length;
+	return `${n.toLocaleString("en")} word${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * One of a brief request's folded sections (a previous brief, the agent's notes, the instructions sent to Main): its
+ * label with its date and size, and opened, its text as Markdown, cut at about ten lines with a fade until Show all.
+ * The instructions also carry a Copy, which copies all of them however much is shown.
+ */
+function BriefSection({ section }: { section: ReturnType<typeof briefRequestView>["sections"][number] }) {
+	const [opened, setOpened] = useState(false);
+	const [all, setAll] = useState(false);
+	const [cut, setCut] = useState(false);
+	const text = useRef<HTMLDivElement>(null);
+	// Show all only where something is cut: measured once opened, and again whenever the box's size changes.
+	useLayoutEffect(() => {
+		const el = text.current;
+		if (!el || !opened || all) return;
+		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
+	}, [section.text, opened, all]);
+	const meta = [section.meta, wordCount(section.text)].filter(Boolean).join(" · ");
+	return (
+		<details className="brief-sub" onToggle={(event) => setOpened(event.currentTarget.open)}>
+			<summary>
+				<Icon path={CHEVRON_RIGHT} size={14} className="icon brief-chevron" />
+				<span className="brief-sub-label">{section.label}</span>
+				<span className="brief-sub-meta">{`· ${meta}`}</span>
+			</summary>
+			<div className="brief-sub-body">
+				{section.instructions && <TextCopy text={section.text} label="Copy instructions" />}
+				<Quoted ref={text} className={all ? "body brief-quoted" : `body brief-quoted brief-clamped${cut ? " cut" : ""}`} text={section.text} />
+				{(cut || all) && (
+					<button type="button" className="link-button brief-more" aria-expanded={all} onClick={() => setAll(!all)}>
+						{all ? "Show less" : "Show all"}
+					</button>
+				)}
+			</div>
+		</details>
 	);
 }
 
@@ -861,6 +944,40 @@ function MessageActions({ item, last }: { item: MenuItem; last: boolean }) {
 				</span>
 			)}
 		</div>
+	);
+}
+
+/**
+ * Copy for a block of text in a card (the instructions a brief request sent Main): the code blocks' Copy, on the block's
+ * top right, with "Copied" beside its check for a moment. When the browser won't copy, the text beside it is selected
+ * instead, so the reader's own copy takes it, and the button says so.
+ */
+function TextCopy({ text, label }: { text: string; label: string }) {
+	const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+	useEffect(() => {
+		if (state === "idle") return;
+		const timer = setTimeout(() => setState("idle"), COPIED_MS * (state === "copied" ? 1 : 2.5));
+		return () => clearTimeout(timer);
+	}, [state]);
+	const onClick = async (event: MouseEvent<HTMLButtonElement>) => {
+		const button = event.currentTarget;
+		const copied = await copyToClipboard(text);
+		const block = button.nextElementSibling;
+		if (!copied && block) {
+			const range = document.createRange();
+			range.selectNodeContents(block);
+			getSelection()?.removeAllRanges();
+			getSelection()?.addRange(range);
+		}
+		setState(copied ? "copied" : "failed");
+	};
+	return (
+		<button type="button" className="code-copy text-copy" title={label} aria-label={label} data-state={state === "idle" ? undefined : state} onClick={(event) => void onClick(event)}>
+			<Icon path={state === "copied" ? CHECK : COPY} size={16} />
+			<span className="code-copy-status" aria-live="polite">
+				{state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy, text selected" : ""}
+			</span>
+		</button>
 	);
 }
 

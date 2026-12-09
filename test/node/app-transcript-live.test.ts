@@ -327,7 +327,7 @@ it("summarizes merged turn traces and isolates failed counts for danger styling"
 			{ name: "codemode", status: "done" },
 			{ name: "project_notes", status: "done" },
 		]),
-	).toEqual({ words: "Thought · used codemode 2 times, used recall, used project_notes", state: "" });
+	).toEqual({ words: "Thought · searched memory once, used codemode 2 times, used project_notes", state: "" });
 	expect(
 		traceSummary(true, [
 			{ name: "bash", status: "done", isError: true },

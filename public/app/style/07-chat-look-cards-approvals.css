@@ -636,8 +636,31 @@ body:has(#mention-menu) .starters {
 .trace-fold[open] > summary::after {
 	transform: rotate(90deg);
 }
-.trace-fold > summary > span:first-child {
+.trace-fold > summary > span {
 	min-width: 0;
+}
+/* A summary long enough to wrap: its icon stays by the first line (Rows.tsx workIcon). */
+:is(.tool-group, .trace-fold) > summary {
+	align-items: flex-start;
+}
+:is(.tool-group, .trace-fold) > summary > :is(.work-icon, span) {
+	margin-block: calc((var(--control-h-sm) - 1lh) / 2);
+}
+:is(.tool-group, .trace-fold) > summary > .work-icon {
+	margin-block: calc((var(--control-h-sm) - var(--icon-size)) / 2);
+}
+/* Its chevron follows the last word, not the line's far end. */
+:is(.tool-group, .trace-fold) > summary::after {
+	display: none;
+}
+:is(.tool-group, .trace-fold) > summary > span::after {
+	content: "›";
+	display: inline-block;
+	margin-left: var(--space-1-5);
+	transition: transform var(--duration-base);
+}
+:is(.tool-group, .trace-fold)[open] > summary > span::after {
+	transform: rotate(90deg);
 }
 .trace-rail {
 	margin: var(--space-1) 0 var(--space-2) var(--space-0-5);
@@ -662,7 +685,8 @@ body:has(#mention-menu) .starters {
 
 /*
  * Tool calls, bash operations and programs: rendered inside a dark graphite terminal surface (.surface-graphite) with
- * monospace `$` / `›` prompts, right-aligned status, live blinking block cursor, and inset stdout when opened.
+ * each call's kind marked by its icon (Rows.tsx toolIcon), right-aligned status, live blinking block cursor, and inset
+ * stdout when opened.
  */
 .trace-tools,
 .tool-list {
@@ -711,10 +735,8 @@ body:has(#mention-menu) .starters {
 }
 .tool-prompt {
 	flex: none;
-	font: var(--type-code-sm);
-	font-weight: 600;
+	align-self: center;
 	color: var(--color-text-faint);
-	user-select: none;
 }
 .item.tool:is([data-state="running"], [data-state="starting"]) .tool-prompt {
 	color: var(--color-success);
@@ -749,7 +771,8 @@ body:has(#mention-menu) .starters {
 .tool-reason {
 	font: var(--type-code-sm);
 	color: var(--color-danger);
-	padding-left: var(--space-4);
+	/* Under the tool's name: past its 14px icon and the gap after it. */
+	padding-left: var(--size-22);
 }
 .tool-output {
 	margin: var(--space-1) var(--space-3) var(--space-2) var(--space-6);
@@ -995,28 +1018,22 @@ body[data-thread] .bar-agent-next {
 }
 
 /*
- * pi-term's request to Main (Rows.tsx BriefCard): a quiet left-ruled disclosure matching AgentAsk and Trace.
- * Collapsed: chevron, asked mark, title, muted purpose/scope peek, and date pill on the right. Expanded: 2px left rail
- * with the purpose/scope up front and large previous briefs/notes + LLM instructions in nested folds.
+ * pi-term's request to Main (Rows.tsx BriefCard): a white card with a grey border, ruled inside like AgentAsk and Trace.
+ * Collapsed: chevron, title, muted purpose/scope peek, and date pill on the right. Expanded: the purpose/scope up
+ * front, inside the card's own border, and large previous briefs/notes + LLM instructions in nested folds.
  */
 .item.brief {
 	border-left: 0;
 	padding: var(--space-1) 0;
-	margin: var(--space-2) 0 var(--space-1);
+	/* Room before the work line that follows (Main's tool calls answering it). */
+	margin: var(--space-2) 0 var(--space-3);
 }
 .brief-disclosure {
 	max-width: 100%;
 	min-width: 0;
-	background: var(--color-tint-subtle);
-	border: 1px solid var(--color-border-faint);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-lg);
-	transition:
-		background-color var(--duration-fast) var(--ease-standard),
-		border-color var(--duration-fast) var(--ease-standard);
-}
-.brief-disclosure:hover,
-.brief-disclosure[open] {
-	border-color: var(--color-border-subtle);
 }
 .brief-disclosure > summary {
 	display: flex;
@@ -1049,10 +1066,6 @@ body[data-thread] .bar-agent-next {
 .brief-sub > summary:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: -1px;
-}
-.brief-disclosure > summary > .card-icon {
-	flex: none;
-	color: var(--color-text-muted);
 }
 .brief-chevron {
 	flex: none;
@@ -1089,9 +1102,7 @@ body[data-thread] .bar-agent-next {
 }
 .brief-rail {
 	max-width: 100%;
-	margin: var(--space-2) var(--space-3) var(--space-3) var(--space-4);
-	padding: var(--space-1) 0 var(--space-0-5) var(--space-4);
-	border-left: 2px solid var(--color-border-subtle);
+	padding: var(--space-3);
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-3);
@@ -1145,6 +1156,8 @@ body[data-thread] .bar-agent-next {
 	border-radius: var(--radius-md);
 	background: var(--color-tint-subtle);
 	min-width: 0;
+	/* Holds the floated Copy when the text is shorter than it. */
+	display: flow-root;
 }
 .brief-quoted {
 	font: var(--type-small);
@@ -1160,12 +1173,22 @@ body[data-thread] .bar-agent-next {
 .brief-quoted :is(ul, ol) {
 	padding-left: var(--space-4);
 }
-.brief-instructions {
-	margin: 0;
-	font: var(--type-code-sm);
-	color: var(--color-text-muted);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+/* A long section cut at about ten lines (Rows.tsx BriefSection), fading at the foot only where something is cut. */
+.brief-clamped {
+	max-height: var(--size-200);
+	overflow: hidden;
+}
+.brief-clamped.cut {
+	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+	mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+}
+.brief-more {
+	margin-top: var(--space-1);
+}
+/* Copy instructions (Rows.tsx TextCopy): on the block's top right, the text wrapping round it. */
+.brief-sub-body > .text-copy {
+	float: right;
+	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5)) 0 var(--space-2);
 }
 
 /* Open: the text lines up with the label, at the size of a card, with the gaps between its blocks closed up. */
@@ -1368,38 +1391,30 @@ body[data-thread] .bar-agent-next {
 	}
 	.brief-disclosure > summary {
 		display: grid;
-		grid-template-columns: auto auto minmax(0, 1fr);
+		grid-template-columns: auto minmax(0, 1fr);
 		align-items: center;
 		column-gap: var(--space-1-5);
 		row-gap: var(--space-1);
-		padding: var(--space-1-5) 0;
+		padding: var(--space-2) var(--space-3);
 	}
 	.brief-disclosure > summary > .brief-chevron {
 		grid-column: 1;
 		grid-row: 1;
 	}
-	.brief-disclosure > summary > .card-icon {
-		grid-column: 2;
-		grid-row: 1;
-	}
 	.brief-disclosure > summary > .brief-title {
-		grid-column: 3;
+		grid-column: 2;
 		grid-row: 1;
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
 	.brief-disclosure > summary > .card-when {
-		grid-column: 3;
+		grid-column: 2;
 		grid-row: 2;
 		justify-self: start;
 		margin-left: 0;
 	}
 	.brief-peek {
 		display: none;
-	}
-	.brief-rail {
-		margin-left: var(--space-1);
-		padding-left: var(--space-3);
 	}
 	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary {
 		display: grid;
