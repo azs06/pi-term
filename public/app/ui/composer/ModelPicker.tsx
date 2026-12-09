@@ -46,7 +46,11 @@ const STRETCHES: Record<string, CanvasFontStretch> = { "62.5%": "extra-condensed
 export function fitModel(select: HTMLSelectElement | null): void {
 	if (!select) return;
 	const computed = getComputedStyle(select);
-	const padding = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.paddingRight) || 0);
+	const padding =
+		(parseFloat(computed.paddingLeft) || 0) +
+		(parseFloat(computed.paddingRight) || 0) +
+		(parseFloat(computed.borderLeftWidth) || 0) +
+		(parseFloat(computed.borderRightWidth) || 0);
 	const context = (canvas ??= document.createElement("canvas")).getContext("2d");
 	if (!context) return;
 	context.font = `${computed.fontWeight} ${computed.fontSize} ${computed.fontFamily}`;

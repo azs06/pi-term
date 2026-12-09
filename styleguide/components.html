@@ -176,7 +176,7 @@
 						<div class="segmented memory-view-tabs" role="group" aria-label="Memory view">
 							<button type="button" aria-pressed="false">All</button>
 							<button type="button" aria-pressed="true">Summaries <span class="memory-tab-count">6</span></button>
-							<button type="button" aria-pressed="false">Word for word <span class="memory-tab-count">14</span></button>
+							<button type="button" aria-pressed="false">Recent <span class="memory-tab-count">14</span></button>
 						</div>
 						<div class="memory-source-pills" role="group" aria-label="Filter by source" style="margin-top: var(--space-4)">
 							<button type="button" class="memory-source-pill" aria-pressed="false">All sources</button>
@@ -305,12 +305,63 @@
 		</section>
 
 		<section class="sg-section">
+			<h2>Chat header &amp; disclosures</h2>
+			<p>The chat's header pairs the agent's tile, name and chevron with a daily budget capsule; memory lookups fold onto a quiet hairline row and open along a left rail. <span style="font: var(--type-caption)">agents/BarAgent.tsx, transcript/Rows.tsx Ask</span></p>
+			<div class="sg-example" data-sg-id="chat-header-disclosures">
+				<div class="sg-stage sg-column">
+					<div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4)">
+						<span class="bar-agent" data-agent="" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false">
+							<span class="agent-avatar" data-color="blue" aria-hidden="true">T</span>
+							<span class="bar-agent-text">
+								<span class="bar-agent-head">
+									<span class="bar-agent-name">Trip helper</span>
+									<svg class="icon bar-agent-chevron" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M6 8l4 4 4-4"/></svg>
+								</span>
+								<span class="bar-agent-status">
+									<span class="bar-agent-meter" aria-hidden="true"><span class="bar-agent-meter-fill" style="width: 36%"></span></span>
+									<span class="bar-agent-status-text">$0.18 of $0.50</span>
+								</span>
+							</span>
+						</span>
+					</div>
+					<ol class="log" style="margin: var(--space-4) 0 0; max-width: none">
+						<li class="item ask" data-status="done">
+							<details class="ask-disclosure">
+								<summary>
+									<svg class="icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 5l5 5-5 5"/></svg>
+									<span class="agent-avatar agent-tile ask-tile" aria-hidden="true">M</span>
+									<span class="ask-who"><span class="ask-verb">Asked</span> <span class="ask-target">Main's memory</span></span>
+									<span class="ask-state">· answered</span>
+									<span class="ask-preview" data-kind="answer">My memory has almost nothing on the Lisbon trip beyond its initial brief…</span>
+								</summary>
+								<div class="ask-rail">
+									<div class="ask-turn">
+										<div class="ask-turn-head">
+											<span class="agent-avatar agent-tile ask-asker-tile" data-color="blue" aria-hidden="true">T</span>
+											<span class="ask-turn-label"><span class="ask-turn-actor">Trip helper</span> asked</span>
+										</div>
+										<p class="ask-prompt">What do you remember about the May Lisbon trip?</p>
+									</div>
+									<div class="ask-turn ask-answer">
+										<div class="ask-turn-head"><span class="ask-turn-label"><span class="ask-turn-actor">Main's memory</span> answered</span></div>
+										<div class="body"><p>Only the brief written on <code>2026-10-20</code>: plan a May trip covering places to see, bookings, and day plans.</p></div>
+									</div>
+								</div>
+							</details>
+						</li>
+					</ol>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
 			<h2>The context meter</h2>
-			<p>What the chat has cost, opened from the composer: a raised list over the chat, each line's cost on the right in tabular figures. <span style="font: var(--type-caption)">composer/Composer.tsx Meter</span></p>
+			<p>What the chat has cost, opened from the composer: an elevated composer with interactive meter and model pills and a raised spend list over it. <span style="font: var(--type-caption)">composer/Composer.tsx Meter</span></p>
 			<div class="sg-example" data-sg-id="context-meter">
 				<div class="sg-stage" style="padding-top: var(--size-200)">
 					<form class="composer" onsubmit="return false">
 						<div class="actions">
+							<button type="button" class="round add" aria-label="Add"><svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
 							<details class="meter" open>
 								<summary title="Last answer by Claude Sonnet 5.5">context 42k</summary>
 								<ul class="surface-raised">
@@ -320,6 +371,12 @@
 									<li><span>memory summaries</span><span>$0.02</span></li>
 								</ul>
 							</details>
+							<span class="actions-gap"></span>
+							<label class="model">
+								<span class="visually-hidden">Model</span>
+								<select aria-label="Model"><option>Claude Sonnet 5.5</option></select>
+							</label>
+							<button type="button" class="round primary" aria-label="Voice note"><svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3ZM5.5 9.5a4.5 4.5 0 0 0 9 0M10 14v3"/></svg></button>
 						</div>
 					</form>
 				</div>

@@ -657,6 +657,16 @@ describe("waiting for the user", () => {
 		expect(await grants()).toEqual([]);
 	});
 
+	it("allows pre-approving plain pushes via PUT /approval-grants and rejects unknown kinds", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("pre-approve-push"));
+		expect((await stub.fetch("https://agent/approval-grants", { method: "PUT", body: JSON.stringify({ kind: "other" }) })).status).toBe(400);
+		const put = await stub.fetch("https://agent/approval-grants", { method: "PUT", body: JSON.stringify({ kind: "push" }) });
+		expect(put.status).toBe(200);
+		expect(((await put.json()) as { grants: { kind: string }[] }).grants).toMatchObject([{ kind: "push" }]);
+		expect((await stub.fetch("https://agent/approval-grants?kind=push", { method: "DELETE" })).status).toBe(200);
+		expect(((await (await stub.fetch("https://agent/approval-grants")).json()) as { grants: unknown[] }).grants).toEqual([]);
+	});
+
 	it("blocks the call when the user denies it, and tells the agent", async () => {
 		await run("deny", false);
 		expect(text()).toContain("The user denied this (push code)");

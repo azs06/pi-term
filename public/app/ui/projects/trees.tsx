@@ -120,14 +120,14 @@ const filesUnder = (files: readonly TreeFile[], dir: string): number => {
  * the app's menu for it (`onMenu`, at the button); a folder has no ⋯. Each file's row ends with its `meta`, a folder's
  * with how many files are in it, kept whole while a long name is cut short. Made once (while mounted) and updated in place.
  */
-export function FilesTree({ files, onOpen, onMenu }: { files: readonly TreeFile[]; onOpen: (path: string) => void; onMenu: (path: string, at: Rect) => void }) {
+export function FilesTree({ files, selected, onOpen, onMenu }: { files: readonly TreeFile[]; selected?: string; onOpen: (path: string) => void; onMenu: (path: string, at: Rect) => void }) {
 	const mount = useRef<HTMLDivElement>(null);
 	const tree = useRef<FileTree | undefined>(undefined);
 	/** The files the tree shows now, as `path meta` lines. */
 	const shown = useRef("");
 	const signature = useMemo(() => files.map((file) => `${file.path}\t${file.meta}`).join("\n"), [files]);
-	const latest = useRef({ files, signature, onOpen, onMenu });
-	latest.current = { files, signature, onOpen, onMenu };
+	const latest = useRef({ files, selected, signature, onOpen, onMenu });
+	latest.current = { files, selected, signature, onOpen, onMenu };
 
 	const fit = () => {
 		const t = tree.current;
@@ -135,11 +135,16 @@ export function FilesTree({ files, onOpen, onMenu }: { files: readonly TreeFile[
 	};
 	const sync = () => {
 		const t = tree.current;
-		if (!t || latest.current.signature === shown.current) return;
-		shown.current = latest.current.signature;
-		// A reset draws every row again, so a file whose size or age changed (same path) gets its new line too.
-		t.resetPaths(latest.current.files.map((file) => file.path));
-		fit();
+		if (!t) return;
+		const { files: nextFiles, selected: current, signature: nextSig } = latest.current;
+		if (nextSig !== shown.current) {
+			shown.current = nextSig;
+			// A reset draws every row again, so a file whose size or age changed (same path) gets its new line too.
+			t.resetPaths(nextFiles.map((file) => file.path));
+			fit();
+		}
+		for (const path of t.getSelectedPaths()) if (path !== current) t.getItem(path)?.deselect();
+		if (current && !t.getItem(current)?.isSelected()) t.getItem(current)?.select();
 	};
 
 	useEffect(() => {
@@ -160,7 +165,7 @@ export function FilesTree({ files, onOpen, onMenu }: { files: readonly TreeFile[
 				paths: [],
 				flattenEmptyDirectories: true,
 				initialExpansion: "open",
-				density: "compact",
+				density: "default",
 				// The file types' icons in the text's grey, as Files has them: colour on a page says a state, never a kind.
 				icons: { colored: false },
 				renderRowDecoration: ({ item }) => {
@@ -186,8 +191,9 @@ export function FilesTree({ files, onOpen, onMenu }: { files: readonly TreeFile[
 				// The tree's own layout, not TREE_CSS's sideways scroll: a long name is cut short, so each row's line and ⋯ stay in
 				// view on a phone.
 				unsafeCSS: `
-[data-item-section="content"] { flex: 1 1 auto; min-width: 0; }
-[data-item-section="decoration"] { flex: none; color: var(--color-text-muted); font: var(--type-small); font-variant-numeric: tabular-nums; padding-left: var(--space-3); }
+[data-type="item"] { border-radius: var(--radius-md); padding-inline: var(--space-2); }
+[data-item-section="content"] { flex: 1 1 auto; min-width: 0; font: var(--type-code); color: var(--color-text); }
+[data-item-section="decoration"] { flex: none; color: var(--color-text-muted); font: var(--type-code-sm); font-variant-numeric: tabular-nums; padding-left: var(--space-3); }
 [data-item-type="folder"] [data-item-section="action"] { visibility: hidden; }
 :host:has([data-item-type="folder"][data-item-context-hover="true"]) [data-type="context-menu-trigger"] { visibility: hidden; }`,
 			});
@@ -204,7 +210,7 @@ export function FilesTree({ files, onOpen, onMenu }: { files: readonly TreeFile[
 			shown.current = "";
 		};
 	}, []);
-	useEffect(sync, [signature]);
+	useEffect(sync, [signature, selected]);
 
 	return <div className="changed-tree project-files-tree" ref={mount}></div>;
 }

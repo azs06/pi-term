@@ -112,28 +112,31 @@
 	flex-direction: column;
 	min-width: 0;
 	width: 100%;
-	border: 1px solid var(--color-border-strong);
-	border-radius: var(--radius-md);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
 	background: var(--color-surface);
-	transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+	box-shadow: var(--shadow-1);
+	overflow: hidden;
+	transition:
+		border-color var(--duration-fast) var(--ease-standard),
+		background-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
 }
 .agent-form .md-editor {
 	background: var(--color-fill);
 }
 @media (hover: hover) {
 	.md-editor:hover:not([data-disabled]) {
-		border-color: var(--color-text);
+		border-color: var(--color-border);
 	}
 }
 .md-editor:focus-within {
-	border-color: var(--color-focus);
+	border-color: var(--color-border-hover);
 	background: var(--color-surface);
+	box-shadow: var(--shadow-2);
 }
 .md-editor:has(> .md-editor-panel > [aria-invalid="true"]) {
 	border-color: var(--color-danger);
-}
-.md-editor:has(.project-notes-field) {
-	max-width: var(--measure-prose);
 }
 .md-editor-bar {
 	display: flex;
@@ -141,8 +144,9 @@
 	justify-content: space-between;
 	gap: var(--space-2);
 	min-width: 0;
-	padding: var(--space-1);
-	border-bottom: 1px solid var(--color-border-subtle);
+	padding: var(--space-2) var(--space-4);
+	background: var(--color-tint-subtle);
+	border-bottom: 1px solid var(--color-border-faint);
 }
 .md-editor-tabs {
 	display: inline-flex;
@@ -154,15 +158,22 @@
 	border: 1px solid var(--color-border-subtle);
 }
 .md-editor-tab {
-	min-height: var(--size-26);
-	padding: 0 var(--space-2);
+	display: inline-grid;
+	place-items: center;
+	min-width: 0;
+	min-height: 0;
+	width: var(--size-32);
+	height: var(--size-28);
+	padding: 0;
 	border: 0;
 	border-radius: calc(var(--radius-md) - 3px);
 	background: transparent;
-	font: var(--type-label-xs);
-	line-height: 1;
 	color: var(--color-text-muted);
 	cursor: pointer;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard);
 }
 .md-editor-tab:hover {
 	color: var(--color-text);
@@ -171,11 +182,12 @@
 	background: var(--color-control);
 	box-shadow: var(--shadow-control);
 	color: var(--color-text);
+	font-weight: 500;
 }
 .md-editor-tools {
 	display: flex;
 	align-items: center;
-	gap: 1px;
+	gap: var(--space-0-5);
 	min-width: 0;
 	overflow-x: auto;
 	scrollbar-width: none;
@@ -192,6 +204,9 @@
 	background: transparent;
 	color: var(--color-text-muted);
 	cursor: pointer;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 /* Inside the bar's scroll box, whose edge would clip an outline drawn outside the button. */
 .md-editor-tool:focus-visible {
@@ -199,6 +214,10 @@
 }
 .md-editor-tool:hover {
 	background: var(--color-fill-hover);
+	color: var(--color-text);
+}
+.md-editor-tool[aria-pressed="true"] {
+	background: var(--color-fill-active);
 	color: var(--color-text);
 }
 .md-editor-panel {
@@ -210,12 +229,12 @@
 	width: 100%;
 	max-width: none;
 	margin: 0;
-	padding: var(--space-2) var(--space-3);
+	padding: var(--space-4);
 	border: 0;
-	border-radius: 0 0 var(--radius-md) var(--radius-md);
+	border-radius: 0;
 	background: transparent;
 	font: var(--type-body);
-	line-height: 1.55;
+	line-height: 1.65;
 	color: var(--color-text);
 	tab-size: 4;
 	outline: none;
@@ -228,10 +247,10 @@
 	min-height: calc(5lh + var(--size-20));
 	max-height: 50vh;
 	overflow: auto;
-	padding: var(--space-2) var(--space-3);
+	padding: var(--space-4) var(--space-5);
 	font: var(--type-body);
 	font-family: var(--font-sans);
-	line-height: 1.55;
+	line-height: 1.65;
 }
 .md-editor-preview > :first-child {
 	margin-top: 0;
@@ -240,9 +259,8 @@
 	margin-bottom: 0;
 }
 .md-editor-preview :is(h1, h2, h3, h4) {
-	font: var(--type-label);
-	font-weight: 600;
-	margin: var(--space-3) 0 var(--space-1);
+	font: var(--type-title-3);
+	margin: var(--space-4) 0 var(--space-1-5);
 }
 .md-editor-empty {
 	margin: 0;
@@ -250,7 +268,9 @@
 }
 .md-editor-foot {
 	margin: 0;
-	padding: 0 var(--space-3) var(--space-1-5);
+	padding: var(--space-2) var(--space-4);
+	background: var(--color-tint-subtle);
+	border-top: 1px solid var(--color-border-faint);
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 }
@@ -260,14 +280,303 @@
 	border-radius: var(--radius-xs);
 	background: var(--color-fill);
 }
+/* Full-document MarkdownEditor inside the File Viewer sheet (.viewer-doc provides the outer elevation and frame). */
+.viewer-doc > .md-editor,
+.viewer-doc > .md-editor:hover:not([data-disabled]),
+.viewer-doc > .md-editor:focus-within {
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+}
+.viewer-doc > .md-editor > .md-editor-bar {
+	padding: var(--space-3) var(--doc-pad);
+}
+.viewer-doc > .md-editor > .md-editor-panel > textarea.md-editor-input {
+	min-height: min(var(--size-480), 65vh);
+	padding: var(--space-8) var(--doc-pad) var(--space-10);
+	font: var(--type-reading);
+	line-height: 1.7;
+	resize: none;
+	field-sizing: content;
+}
+.viewer-doc > .md-editor > .md-editor-panel > .md-editor-preview {
+	min-height: min(var(--size-480), 65vh);
+	max-height: none;
+	padding: var(--space-8) var(--doc-pad) var(--space-10);
+	font: var(--type-reading);
+	max-width: 72ch;
+}
+.viewer-doc > .md-editor > .md-editor-panel > .md-editor-preview h1 {
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	margin: var(--space-6) 0 var(--space-3);
+}
+.viewer-doc > .md-editor > .md-editor-panel > .md-editor-preview h2 {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	margin: var(--space-6) 0 var(--space-2);
+}
+.viewer-doc > .md-editor > .md-editor-panel > .md-editor-preview :is(h3, h4) {
+	font: var(--type-title-3);
+	margin: var(--space-4) 0 var(--space-1-5);
+}
+.viewer-doc > .md-editor > .md-editor-panel > .md-editor-preview > :first-child {
+	margin-top: 0;
+}
+.viewer-doc > .md-editor > .md-editor-foot {
+	padding: var(--space-2) var(--doc-pad);
+}
+/* Inline MarkdownEditor inside a project card's Files viewer (.project-file-inline provides the frame and file bar). */
+.project-file-inline-body > .md-editor,
+.project-file-inline-body > .md-editor:hover:not([data-disabled]),
+.project-file-inline-body > .md-editor:focus-within {
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+}
+.project-file-inline-body > .md-editor > .md-editor-bar {
+	padding: var(--space-2) var(--space-4);
+	background: var(--color-surface);
+}
+.project-file-inline-body > .md-editor > .md-editor-panel > textarea.md-editor-input {
+	min-height: var(--size-200);
+	max-height: 60vh;
+	padding: var(--space-4);
+	font: var(--type-body);
+	line-height: 1.65;
+	resize: none;
+	field-sizing: content;
+}
+.project-file-inline-body > .md-editor > .md-editor-panel > .md-editor-preview {
+	min-height: var(--size-160);
+	max-height: 60vh;
+	padding: var(--space-4) var(--space-5);
+	font: var(--type-body);
+	line-height: 1.65;
+	max-width: 72ch;
+}
+.project-file-inline-body > .md-editor > .md-editor-panel > .md-editor-preview h1 {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	margin: var(--space-4) 0 var(--space-2);
+}
+.project-file-inline-body > .md-editor > .md-editor-panel > .md-editor-preview h2 {
+	font: var(--type-title-3);
+	margin: var(--space-4) 0 var(--space-1-5);
+}
+.project-file-inline-body > .md-editor > .md-editor-panel > .md-editor-preview > :first-child {
+	margin-top: 0;
+}
+.project-file-inline-body > .md-editor > .md-editor-foot {
+	padding: var(--space-1-5) var(--space-4);
+}
+/* CodeEditor (common/CodeEditor.tsx): icon Edit/Preview toggle, synchronized gutter and live Shiki overlay. */
+.code-editor {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	width: 100%;
+	background: var(--color-surface);
+}
+.code-editor-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	min-width: 0;
+	padding: var(--space-2) var(--space-4);
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border-faint);
+}
+.viewer-doc > .code-editor > .code-editor-bar {
+	padding: var(--space-3) var(--doc-pad);
+	background: var(--color-tint-subtle);
+}
+.code-editor-bar-start,
+.code-editor-bar-end {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+}
+.code-editor-bar-end {
+	flex: none;
+	gap: var(--space-0-5);
+}
+.code-editor-meta {
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.code-editor-panel {
+	min-width: 0;
+}
+/* CodeMirror 6 surface themed exclusively with PiTerm design tokens. */
+.code-editor-cm {
+	min-width: 0;
+	background: var(--color-surface);
+}
+.code-editor-cm .cm-editor {
+	min-height: var(--size-200);
+	max-height: 60vh;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-code);
+	outline: none;
+}
+.viewer-doc > .code-editor .code-editor-cm .cm-editor {
+	min-height: min(var(--size-480), 65vh);
+	max-height: none;
+}
+.code-editor-cm .cm-scroller {
+	overflow: auto;
+	font: var(--type-code);
+	line-height: 1.65;
+}
+.code-editor-cm .cm-content {
+	padding: var(--space-3) 0;
+	caret-color: var(--color-text);
+}
+.code-editor-cm .cm-line {
+	padding: 0 var(--space-4) 0 var(--space-3);
+}
+.code-editor-cm .cm-gutters {
+	background: var(--color-canvas);
+	color: var(--color-text-muted);
+	border-right: 1px solid var(--color-border-faint);
+	font: var(--type-code);
+	font-variant-numeric: tabular-nums;
+	user-select: none;
+}
+.code-editor-cm .cm-lineNumbers .cm-gutterElement {
+	min-width: var(--size-40);
+	padding: 0 var(--space-2) 0 var(--space-3);
+}
+.code-editor-cm .cm-foldGutter .cm-gutterElement {
+	padding: 0 var(--space-1);
+	color: var(--color-text-faint);
+	cursor: pointer;
+}
+.code-editor-cm .cm-foldGutter .cm-gutterElement:hover {
+	color: var(--color-text);
+}
+.code-editor-cm .cm-activeLine {
+	background: var(--color-tint-subtle);
+}
+.code-editor-cm .cm-activeLineGutter {
+	background: var(--color-fill);
+	color: var(--color-text);
+}
+.code-editor-cm .cm-cursor,
+.code-editor-cm .cm-dropCursor {
+	border-left-color: var(--color-text);
+}
+.code-editor-cm .cm-selectionBackground,
+.code-editor-cm .cm-content ::selection {
+	background: var(--color-accent-bg);
+}
+.code-editor-cm .cm-selectionMatch {
+	background: var(--color-tint-hover);
+	border-radius: var(--radius-xs);
+}
+.code-editor-cm .cm-matchingBracket {
+	background: var(--color-accent-bg);
+	color: var(--color-text);
+	outline: 1px solid var(--color-accent-border);
+}
+.code-editor-cm .cm-panels {
+	background: var(--color-canvas);
+	color: var(--color-text);
+	border-color: var(--color-border-faint);
+}
+.code-editor-cm .cm-search {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-small);
+}
+.code-editor-cm .cm-textfield {
+	min-height: var(--size-28);
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-code-sm);
+}
+.code-editor-cm .cm-textfield:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.code-editor-cm .cm-button {
+	min-height: var(--size-28);
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-surface);
+	background-image: none;
+	color: var(--color-text);
+	font: var(--type-label-xs);
+	cursor: pointer;
+}
+.code-editor-cm .cm-button:hover {
+	background: var(--color-fill);
+	border-color: var(--color-border-hover);
+}
+.code-editor-cm .cm-panel.cm-search button[name="close"] {
+	color: var(--color-text-muted);
+	cursor: pointer;
+}
+.code-editor-cm .cm-panel.cm-search label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	color: var(--color-text-muted);
+	font: var(--type-caption);
+}
+.viewer-doc > .code-editor > .md-editor-foot {
+	padding: var(--space-2) var(--doc-pad);
+}
+.project-file-inline-body > .code-editor > .md-editor-foot {
+	padding: var(--space-1-5) var(--space-4);
+}
+@media (max-width: 719px) {
+	.viewer-doc > .code-editor > .code-editor-bar {
+		padding: var(--space-2) var(--gutter);
+	}
+	.viewer-doc > .code-editor > .md-editor-foot {
+		padding: var(--space-2) var(--gutter);
+	}
+}
+@media (max-width: 719px) {
+	.viewer-doc > .md-editor > .md-editor-bar {
+		padding: var(--space-2) var(--gutter);
+	}
+	.viewer-doc > .md-editor > .md-editor-panel > textarea.md-editor-input,
+	.viewer-doc > .md-editor > .md-editor-panel > .md-editor-preview {
+		min-height: 55vh;
+		padding: var(--space-5) var(--gutter) var(--space-8);
+	}
+	.viewer-doc > .md-editor > .md-editor-foot {
+		padding: var(--space-2) var(--gutter);
+	}
+}
 /* On a touch screen the buttons are a finger's size; those that don't fit the bar scroll sideways. */
 @media (pointer: coarse) {
 	.md-editor-tool {
-		width: var(--size-36);
-		height: var(--size-36);
+		width: var(--touch-target);
+		height: var(--touch-target);
 	}
 	.md-editor-tab {
-		min-height: var(--size-32);
+		width: var(--touch-target);
+		height: var(--touch-target);
 	}
 }
 

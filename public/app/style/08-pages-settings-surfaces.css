@@ -1,6 +1,7 @@
 /* A file's line (its table's size, or Markdown) beside Table / Source. */
 .file-read-bar > .file-note {
-	font: var(--type-small);
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 }
 /* A table (pt.css table.t): heads in the muted voice over a control's edge, rows on the page's rules, figures in the
@@ -22,11 +23,14 @@
 	font: var(--type-label-sm);
 	color: var(--color-text-muted);
 	background: var(--color-bg);
-	border-bottom: 1px solid var(--color-border-strong);
+	border-bottom: 1px solid var(--color-border);
 }
 .file-table td.num {
 	font: var(--type-small);
 	font-variant-numeric: tabular-nums;
+}
+.file-table tbody tr:hover td {
+	background: var(--color-tint-subtle);
 }
 .file-table tbody tr:last-child td {
 	border-bottom: 1px solid var(--color-border-subtle);
@@ -45,15 +49,21 @@
 
 /* Memory, Settings, Project, Today, Usage and Agent pages: crisp white cards on the soft page canvas. */
 :is(.memory-page, .settings) .settings-card {
+	--settings-pad-x: var(--space-6);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
-	padding: 0 var(--card-pad-x);
+	padding: 0 var(--settings-pad-x);
 	overflow: visible;
 }
+@media (max-width: 719px) {
+	:is(.memory-page, .settings) .settings-card {
+		--settings-pad-x: var(--space-4);
+	}
+}
 :is(.memory-page, .settings) .settings-card > :not([hidden]) {
-	border-top: 1px solid var(--color-border-subtle);
+	border-top: 1px solid var(--color-border-faint);
 }
 :is(.memory-page, .settings) .settings-card > :not([hidden]):first-child {
 	border-top: 0;
@@ -61,7 +71,14 @@
 :is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
 	border-bottom: 0;
 }
-/* Today sections as crisp cards on the canvas (nested day groups inside Recent stay flat inside Recent's card). */
+/* Today: expands to full width (--page-x edges) with crisp --radius-xl cards, matching Settings, Memory, and Usage. */
+#today.page-view {
+	padding-inline: var(--page-x);
+}
+#today .today-main {
+	max-width: none;
+	width: 100%;
+}
 .today-main,
 .today-schedule {
 	gap: var(--section-gap);
@@ -74,31 +91,30 @@
 	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 }
-/* Usage blocks as crisp cards on the canvas, with picked-bar stroke and scroll mask matching --card-bg. */
+/* Usage blocks as crisp --radius-xl cards on the canvas, matching Settings and Projects. */
 .usage-column,
 #usage-body,
 #usage-rail {
 	gap: var(--section-gap);
 }
-.usage-figures,
+.usage-figure,
+.usage-empty,
+.usage-figure-chart,
+.usage-section {
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+}
 .usage-figure-chart,
 .usage-section {
 	padding: var(--card-pad-y) var(--card-pad-x);
-	background: var(--color-surface);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
-	box-shadow: var(--shadow-1);
 }
 .usage-day.picked .usage-bar {
-	fill: var(--color-text);
-	stroke-width: 2px;
-	paint-order: stroke;
-	outline: var(--focus-ring-width) solid var(--color-text);
-	outline-offset: 1px;
-	stroke: var(--color-surface);
+	fill: var(--color-accent-solid);
 }
 /* Wider than the card all the same (a long model name, a narrow phone): a shadow at the edge with more beyond it,
    covered by one in the card's colour that scrolls with the table once that edge is reached (no script). */
@@ -106,7 +122,14 @@
 .file-table th {
 	background: var(--color-surface);
 }
-/* Agent page sections as crisp cards on the canvas. */
+/* Agent page: expands to full width (--page-x edges) with crisp --radius-xl cards, matching Settings and Usage. */
+#agent-page.page-view {
+	padding-inline: var(--page-x);
+}
+#agent-page .agent-form {
+	max-width: none;
+	width: 100%;
+}
 .agent-form {
 	gap: var(--section-gap);
 }
@@ -114,7 +137,7 @@
 	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 }
 .agent-form .agent-grant button.ghost {
@@ -130,16 +153,165 @@
 }
 .settings .settings-card > .setting {
 	min-height: 0;
-	padding: var(--space-3) 0;
+	padding: var(--space-4) 0;
 }
 .settings .settings-card > .sheet-note {
-	padding: var(--space-3) 0;
+	padding: var(--space-4) 0;
 }
 .settings .settings-card + .settings-card {
 	margin-top: var(--space-4);
 }
 .memory-page .memory-section {
 	margin-top: var(--space-6);
+}
+
+/* Artifacts toolbar, search field, Public-only toggle, and centered empty state card. */
+.artifact-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-3);
+	margin-bottom: var(--space-5);
+}
+.artifact-search {
+	position: relative;
+	flex: 1 1 var(--size-240);
+	min-width: var(--size-200);
+}
+.artifact-search-icon {
+	position: absolute;
+	left: var(--space-3);
+	top: 50%;
+	transform: translateY(-50%);
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	color: var(--color-text-muted);
+	pointer-events: none;
+}
+.artifact-search #artifacts-search {
+	width: 100%;
+	max-width: none;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3) 0 var(--space-8);
+	margin: 0;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+}
+.artifact-search #artifacts-search:focus-visible {
+	border-color: var(--color-focus);
+}
+.artifact-vis-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-label-sm);
+	box-shadow: var(--shadow-1);
+	cursor: pointer;
+	white-space: nowrap;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.artifact-vis-btn:hover {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+	}
+}
+.artifact-vis-btn[aria-pressed="true"] {
+	background: var(--color-success-bg);
+	border-color: var(--color-success-border);
+	color: var(--color-success);
+}
+.artifact-empty:not([hidden]) {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: var(--space-2);
+	padding: var(--space-10) var(--space-6);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+}
+.artifact-empty-icon {
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-44);
+	height: var(--size-44);
+	margin-bottom: var(--space-1);
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+}
+.artifact-empty-title {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	margin: 0;
+}
+.artifact-empty-copy {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	max-width: var(--size-420);
+}
+.artifact-empty-cta {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	margin-top: var(--space-2);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-4);
+}
+.artifact-starters {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-4);
+	padding-top: var(--space-4);
+	border-top: 1px solid var(--color-border-faint);
+	width: 100%;
+	max-width: var(--size-560);
+}
+.artifact-starter {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--size-32);
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+	font: var(--type-label-sm);
+	cursor: pointer;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.artifact-starter:hover {
+		background: var(--color-surface);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+		box-shadow: var(--shadow-1);
+	}
 }
 
 /* A project's page on a computer: crisp white cards on the soft canvas. */
@@ -155,19 +327,19 @@
 		gap: var(--section-gap);
 	}
 	.project-page .project-card {
-		padding: var(--card-pad-y) var(--card-pad-x);
+		padding: var(--space-5) var(--space-6);
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-xl);
 		box-shadow: var(--shadow-1);
 	}
 	.project-page .project-card-head {
 		min-height: 0;
-		margin: 0 0 var(--space-3);
+		margin: 0 0 var(--space-4);
 	}
 	.project-page #project-notes.project-card {
 		border-left: 1px solid var(--color-border-subtle);
-		padding: var(--card-pad-y) var(--card-pad-x);
+		padding: var(--space-5) var(--space-6);
 	}
 	/* Instructions' own Add or Edit is the section head's here; the phone's under its text is not drawn. */
 	.project-page .project-phone-edit {
@@ -249,7 +421,7 @@
 }
 .settings .connector > .setting {
 	min-height: 0;
-	padding-block: var(--space-3);
+	padding-block: var(--space-4);
 }
 .settings .theme-setting {
 	gap: var(--space-2) var(--space-4);
@@ -257,21 +429,60 @@
 /* Clickable card rows fill edge-to-edge on hover without clipping focus rings on the card. */
 .settings .settings-card > a.setting-link,
 .settings .settings-card > button.setting-link {
-	width: calc(100% + 2 * var(--card-pad-x));
-	margin-inline: calc(-1 * var(--card-pad-x));
-	padding-inline: var(--card-pad-x);
+	width: calc(100% + 2 * var(--settings-pad-x));
+	margin-inline: calc(-1 * var(--settings-pad-x));
+	padding-inline: var(--settings-pad-x);
 }
 .settings .settings-card > a.setting-link:first-child,
 .settings .settings-card > button.setting-link:first-child {
-	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
 }
 .settings .settings-card > a.setting-link:last-child,
 .settings .settings-card > button.setting-link:last-child {
-	border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+	border-radius: 0 0 calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px);
 }
 .settings .settings-card > a.setting-link:only-child,
 .settings .settings-card > button.setting-link:only-child {
-	border-radius: calc(var(--radius-lg) - 1px);
+	border-radius: calc(var(--radius-xl) - 1px);
+}
+.settings .connector-add.settings-card > summary {
+	width: calc(100% + 2 * var(--settings-pad-x));
+	margin-inline: calc(-1 * var(--settings-pad-x));
+	padding-inline: var(--settings-pad-x);
+	border-radius: calc(var(--radius-xl) - 1px);
+}
+.settings .connector-add.settings-card[open] > summary {
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+}
+/* Built-in connector rows live inside <li> (often beside an Add button): bleed the hover cleanly across the whole <li>. */
+.settings .integrations-list > li {
+	box-sizing: border-box;
+	width: calc(100% + 2 * var(--settings-pad-x));
+	margin-inline: calc(-1 * var(--settings-pad-x));
+	padding-inline: var(--settings-pad-x);
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.settings .integrations-list > li:first-child {
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+}
+.settings .integrations-list > li:last-child {
+	border-radius: 0 0 calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px);
+}
+.settings .integrations-list > li:only-child {
+	border-radius: calc(var(--radius-xl) - 1px);
+}
+@media (hover: hover) {
+	.settings .integrations-list > li:hover {
+		background: var(--color-tint-subtle);
+	}
+}
+.settings .integrations-list > li > .integration-row {
+	padding-block: var(--space-4);
+	border-radius: 0;
+	background: transparent;
+}
+.settings .integrations-list > li > .integration-row:hover {
+	background: transparent;
 }
 /* Deployment: tactile machined refresh button, clean live row without underline, emerald Live badge with dot, and hover ↗ reveal. */
 .settings .deploy-check {
@@ -1053,7 +1264,7 @@
 	}
 	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		gap: var(--space-2);
 		min-width: 0;
 	}
@@ -1064,6 +1275,7 @@
 	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-status {
 		flex: 0 1 auto;
 		min-width: 0;
+		padding: 1px var(--space-2);
 		font: var(--type-code-sm);
 		font-variant-numeric: tabular-nums;
 	}
@@ -1118,6 +1330,7 @@
 		}
 	}
 	.composer {
+		padding: var(--space-3) var(--space-3) var(--space-2);
 		margin-bottom: max(10px, env(safe-area-inset-bottom));
 	}
 
@@ -1458,10 +1671,10 @@
 	flex-direction: column;
 	justify-content: space-between;
 	gap: var(--space-2);
-	padding: var(--space-3) var(--space-4);
+	padding: var(--space-4);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 	min-width: 0;
 }
@@ -1474,8 +1687,7 @@
 	color: var(--color-text-muted);
 }
 .agent-metric-badge {
-	font: var(--type-code);
-	font-size: var(--font-size-11);
+	font: var(--type-label-xs);
 	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 	text-align: right;
@@ -1503,13 +1715,14 @@
 	display: flex;
 	align-items: baseline;
 	gap: var(--space-1-5);
-	font: var(--type-figure-sm);
+	font: var(--type-title-1);
 	font-variant-numeric: tabular-nums;
-	letter-spacing: var(--tracking-display);
+	letter-spacing: var(--tracking-title);
 	color: var(--color-text);
 }
 .agent-metric-val small {
-	font: var(--type-code-sm);
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 }
 .agent-metric-schedule {
@@ -1568,7 +1781,7 @@
 .agent-glance {
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 	overflow: hidden;
 }
@@ -1749,14 +1962,15 @@
 .project-icon-trigger {
 	display: inline-grid;
 	place-items: center;
-	width: var(--size-30);
-	height: var(--size-30);
+	width: var(--size-32);
+	height: var(--size-32);
 	min-height: 0;
 	padding: 0;
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-md);
 	background: var(--color-fill);
 	color: var(--color-text-muted);
+	box-shadow: var(--shadow-1);
 	cursor: pointer;
 	transition:
 		background-color var(--duration-base) var(--ease-standard),

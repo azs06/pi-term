@@ -8,9 +8,85 @@ import { sizeLabel } from "../../state.js";
 import { when } from "../pages/when.ts";
 import { local } from "./data.ts";
 
-export const FILE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", txt: "text/plain", md: "text/plain", markdown: "text/plain", csv: "text/plain", tsv: "text/plain", log: "text/plain" };
+export const FILE_TYPES: Record<string, string> = {
+	png: "image/png",
+	jpg: "image/jpeg",
+	jpeg: "image/jpeg",
+	gif: "image/gif",
+	webp: "image/webp",
+	avif: "image/avif",
+	svg: "image/svg+xml",
+	mp4: "video/mp4",
+	m4v: "video/mp4",
+	mov: "video/quicktime",
+	webm: "video/webm",
+	mp3: "audio/mpeg",
+	m4a: "audio/mp4",
+	aac: "audio/aac",
+	wav: "audio/wav",
+	ogg: "audio/ogg",
+	flac: "audio/flac",
+	pdf: "application/pdf",
+	txt: "text/plain",
+	md: "text/plain",
+	markdown: "text/plain",
+	csv: "text/plain",
+	tsv: "text/plain",
+	log: "text/plain",
+	json: "text/plain",
+	yaml: "text/plain",
+	yml: "text/plain",
+	toml: "text/plain",
+	xml: "text/plain",
+	css: "text/plain",
+	js: "text/plain",
+	ts: "text/plain",
+	tsx: "text/plain",
+	jsx: "text/plain",
+	py: "text/plain",
+	sh: "text/plain",
+	sql: "text/plain",
+	diff: "text/plain",
+	patch: "text/plain",
+};
 
 export type Kind = "image" | "video" | "audio" | "frame" | "text";
+
+/** Extensions that are always binary and should download instead of opening in a text/code editor. */
+const BINARY_EXTENSIONS = new Set([
+	"zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar",
+	"dmg", "pkg", "exe", "msi", "dll", "so", "dylib", "wasm", "bin", "iso", "ico",
+	"woff", "woff2", "ttf", "otf", "eot",
+	"doc", "docx", "xls", "xlsx", "ppt", "pptx",
+	"sqlite", "sqlite3", "db", "pyc", "class", "o", "a",
+]);
+
+/** Media and PDF extensions that open as native media/frames rather than text. */
+const NON_TEXT_MEDIA_TYPES: Record<string, string> = {
+	png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif",
+	mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+	mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac",
+	pdf: "application/pdf",
+};
+
+/**
+ * MIME type for opening a project folder file inline or in #viewer, or undefined for known binaries (which download).
+ * SVG, HTML, code, config and extensionless files open safely as text/plain in the code editor rather than executing.
+ */
+export function projectFileType(path: string): string | undefined {
+	const name = path.split("/").at(-1) ?? path;
+	const dot = name.lastIndexOf(".");
+	const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+	if (ext && NON_TEXT_MEDIA_TYPES[ext]) return NON_TEXT_MEDIA_TYPES[ext];
+	if (ext && BINARY_EXTENSIONS.has(ext)) return undefined;
+	return "text/plain";
+}
+
+/** Standard binary-file sniff (git-style): any NUL byte in the leading sample marks the blob as binary. */
+export function isBinaryBytes(bytes: Uint8Array): boolean {
+	for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0) return true;
+	return false;
+}
 
 /** How the viewer shows a type, or undefined for a file it leaves to the browser (a download). */
 export function viewerKind(type: string): Kind | undefined {
@@ -32,11 +108,11 @@ export function textMode(name: string): "markdown" | "table" | "text" {
 
 let seq = 0;
 
-/** Show `url` in the viewer. `revoke`: a blob URL of this page's, let go of when the viewer closes. */
-export function openViewer(url: string, name: string, type: string, { revoke = false } = {}): void {
+/** Show `url` in the viewer. `revoke`: a blob URL of this page's, let go of when the viewer closes. `onSave`: persist edits for editable Markdown files. */
+export function openViewer(url: string, name: string, type: string, { revoke = false, onSave }: { revoke?: boolean; onSave?: (content: string) => Promise<void> } = {}): void {
 	const was = local.getState().viewer;
 	if (was?.revoke && was.url !== url) URL.revokeObjectURL(was.url);
-	local.setState({ viewer: { url, name, type, seq: ++seq, revoke } });
+	local.setState({ viewer: { url, name, type, seq: ++seq, revoke, onSave } });
 }
 
 /** Any link to a shared file, on the Artifacts page or in the chat (/files/<id>/<name>, or its public /s/ link). */

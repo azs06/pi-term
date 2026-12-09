@@ -9,7 +9,7 @@ import { type SettingsSection, useRoute } from "../../store/route.ts";
 import { pluginsQuery } from "./types.ts";
 
 /** Each section's name: after "Settings" in a wider screen's header, the bar's title on a phone. */
-export const SECTION_NAMES: Record<SettingsSection, string> = { general: "General", connectors: "Connectors", approvals: "Approvals", token: "Access token", integration: "Connectors" };
+export const SECTION_NAMES: Record<SettingsSection, string> = { general: "General", connectors: "Connectors", approvals: "Git", token: "Access token", integration: "Connectors" };
 
 /** The section Settings last showed: kept while a page is drawn over it (a diff), which comes back to it on closing. */
 let last: { section: SettingsSection; plugin?: string } = { section: "general" };

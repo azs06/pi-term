@@ -51,18 +51,38 @@
 		height: var(--size-26);
 	}
 }
-/* The ⋯ button at the card's foot, beside the name and its line. */
-.artifact-card .artifact-more {
+/* Quick copy-link + ⋯ menu at the card's foot, beside the title and metadata. */
+.artifact-card-actions {
 	position: absolute;
-	right: var(--space-1);
-	top: calc(var(--preview-h) + var(--space-1-5));
+	right: var(--space-2);
+	top: calc(var(--preview-h) + var(--space-2));
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-0-5);
+}
+.artifact-card-actions > .icon-button {
+	min-width: var(--size-30);
+	min-height: var(--size-30);
+	width: var(--size-30);
+	height: var(--size-30);
+	color: var(--color-text-muted);
+}
+@media (hover: hover) {
+	.artifact-card-actions > .icon-button:hover {
+		color: var(--color-text);
+		background: var(--color-fill);
+	}
 }
 @media (pointer: coarse) {
-	.artifact-card .artifact-more {
+	.artifact-card-actions {
+		top: calc(var(--preview-h) + var(--space-0-5));
+		right: var(--space-0-5);
+	}
+	.artifact-card-actions > .icon-button {
 		min-width: var(--touch-target);
 		min-height: var(--touch-target);
-		top: calc(var(--preview-h) + 2px);
-		right: 0;
+		width: var(--touch-target);
+		height: var(--touch-target);
 	}
 }
 .message-menu .menu-row.danger,
@@ -148,22 +168,13 @@ a.side-row > * {
  */
 .settings-head {
 	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
 	color: var(--color-text);
-	margin: 0 0 var(--space-2);
+	margin: 0 0 var(--space-3);
 }
 /* A heading's explaining line sits with it, as a subtitle. */
 .settings-head + .sheet-note {
 	margin-top: calc(-1 * var(--space-1));
-}
-@media (max-width: 719px) {
-	/* The bar names the page already: Approvals' one heading would say it twice. */
-	.settings[data-page="approvals"] #grants-title {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-	}
 }
 .settings-card {
 	margin: 0;
@@ -205,9 +216,90 @@ a.side-row > * {
 	text-align: left;
 	background: transparent;
 	border: 0;
+	transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .setting-link:hover {
 	background: var(--color-tint-subtle);
+}
+.setting-chevron {
+	flex: none;
+	color: var(--color-text-faint);
+	transition:
+		transform var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.setting-link:hover .setting-chevron {
+		color: var(--color-text-muted);
+		transform: translateX(2px);
+	}
+}
+/* Framed icon tile for Settings rows (Machines, Devices, Add machine): consistent 36px rhythm and live emerald tint. */
+.setting-icon-tile {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-36);
+	height: var(--size-36);
+	border-radius: var(--radius-md);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.setting-icon-tile[data-online="true"] {
+	background: var(--color-success-bg);
+	border-color: var(--color-success-border);
+	color: var(--color-success);
+}
+.setting-icon-add {
+	background: var(--color-tint-subtle);
+	border: 1px dashed var(--color-border);
+	color: var(--color-text-muted);
+}
+@media (hover: hover) {
+	.setting-link:hover .setting-icon-add {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+	}
+}
+/* Compact live status badge on active Device / online Machine rows. */
+.setting-live-pill {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
+	color: var(--color-success);
+	font: var(--type-label-xs);
+	line-height: 1;
+	white-space: nowrap;
+}
+.setting-live-dot {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: var(--color-success-mark);
+	flex: none;
+}
+/* Inline keyboard shortcut keycap inside setting descriptions (e.g. Theme shortcut). */
+.setting-kbd {
+	display: inline-block;
+	margin-left: var(--space-1);
+	padding: 1px var(--space-1-5);
+	border-radius: var(--radius-xs);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	vertical-align: baseline;
 }
 .setting-value {
 	font: var(--type-label);
@@ -228,7 +320,7 @@ a.side-row > * {
 /* Settings → Devices: each device's kind, green while it is in use; its name on one line (a user agent's label can run
    long), and when it was seen. */
 .device-row .device-kind {
-	color: var(--color-text);
+	color: inherit;
 }
 .device-row[data-viewing="true"] .device-kind {
 	color: var(--color-success);
@@ -386,14 +478,15 @@ label.setting {
 	font: var(--type-label);
 	display: flex;
 	align-items: center;
-	min-height: var(--size-52);
+	min-height: var(--size-56);
 	box-sizing: border-box;
-	padding: var(--space-2) var(--space-3);
+	padding: var(--space-3);
 	color: var(--color-text);
 	border-radius: 0;
 	list-style: none;
 	justify-content: flex-start;
-	gap: var(--space-2);
+	gap: var(--space-3);
+	transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .connector-add > summary::-webkit-details-marker {
 	display: none;
@@ -500,18 +593,19 @@ label.setting {
 .integration-row .setting-text small {
 	white-space: normal;
 }
-/* Its tile: the name's first letter on a neutral tint of the text (as the agents' plain tiles), no outline. */
+/* Its tile: consistent 36px bordered rounded square matching .setting-icon-tile. */
 .integration-tile {
 	flex: none;
 	display: inline-grid;
 	place-items: center;
-	width: var(--size-32);
-	height: var(--size-32);
+	width: var(--size-36);
+	height: var(--size-36);
 	border-radius: var(--radius-md);
+	border: 1px solid var(--color-border-faint);
 	font: var(--type-title-3);
 	line-height: 1;
 	color: var(--color-text);
-	background: var(--color-tint-hover);
+	background: var(--color-fill);
 }
 .integration-head .integration-tile {
 	width: var(--size-40);
@@ -519,14 +613,16 @@ label.setting {
 	border-radius: var(--radius-lg);
 	font-size: var(--font-size-16);
 }
-/* "Set up" at a row's end: a small outlined button inside the row's own. */
+/* "Set up" at a row's end: machined pill control. */
 .integration-setup {
-	font: var(--type-button);
+	font: var(--type-label-sm);
 	line-height: 1;
 	flex: none;
-	padding: 3px var(--space-3);
-	border: 1px solid var(--color-border-subtle);
+	padding: var(--space-1-5) var(--space-3);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
 	border-radius: var(--radius-full);
+	box-shadow: var(--shadow-1);
 	color: var(--color-text);
 }
 .setting-value.integration-fault {
@@ -768,7 +864,108 @@ a.integration-out:hover {
 	accent-color: var(--color-text);
 }
 
-/* Settings → Approvals → Protected branches: each repo's name, then its patterns and their buttons on one line. */
+/* Settings → Git: stacked sections (Security & approvals, Protected branches, CI & workflow access). */
+.git-settings {
+	display: grid;
+	gap: var(--space-8);
+	min-width: 0;
+}
+.git-settings > section {
+	min-width: 0;
+}
+.setting-policy-pill {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+	white-space: nowrap;
+}
+.branch-defaults-row {
+	align-items: flex-start;
+}
+.branch-defaults-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.branch-defaults-reset {
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	font: var(--type-label-sm);
+}
+.branch-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+	margin-top: var(--space-2);
+}
+.branch-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding: var(--space-0-5) var(--space-1) var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-sm);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	color: var(--color-text);
+}
+.branch-chip > code {
+	font: var(--type-code-sm);
+	background: transparent;
+	padding: 0;
+}
+.branch-chip-remove {
+	display: inline-grid;
+	place-items: center;
+	min-width: 0;
+	min-height: 0;
+	width: var(--size-18);
+	height: var(--size-18);
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-full);
+	background: transparent;
+	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.branch-chip-remove:hover:not(:disabled) {
+		background: var(--color-tint-hover);
+		color: var(--color-text);
+	}
+}
+.branch-defaults-add {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin-top: var(--space-3);
+}
+.branch-defaults-add input {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-body);
+	color: var(--color-text);
+	background: transparent;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-2);
+}
+.branch-defaults-add button {
+	flex: none;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+}
+
+/* Settings → Git → Protected branches: each repo's name, then its patterns and their buttons on one line. */
 .branch-rules {
 	list-style: none;
 	margin: 0;
@@ -792,7 +989,8 @@ a.integration-out:hover {
 }
 .branch-rule-repo {
 	grid-column: 1 / -1;
-	font: var(--type-label);
+	font: var(--type-code);
+	font-weight: 500;
 	overflow-wrap: anywhere;
 }
 .branch-rule input {
@@ -857,11 +1055,74 @@ a.integration-out:hover {
 	display: grid;
 	place-items: center;
 }
+.sheet.viewer > .viewer-body:not([data-kind="text"]) {
+	background: var(--color-canvas);
+	padding: var(--space-6);
+}
 .viewer-actions {
 	display: flex;
-	gap: var(--space-1);
+	align-items: center;
+	gap: var(--space-2);
+}
+.viewer-dirty {
+	display: inline-flex;
+	align-items: center;
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-warning-bg);
+	border: 1px solid var(--color-warning-border-hover);
+	color: var(--color-warning-mark);
+	font: var(--type-label-xs);
+	white-space: nowrap;
+}
+.viewer-save {
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-3);
+	font: var(--type-label-sm);
+	white-space: nowrap;
+}
+.viewer-save-error {
+	margin: 0;
+	padding: var(--space-3) var(--doc-pad);
+	background: var(--color-danger-bg);
+	border-bottom: 1px solid var(--color-danger-border);
+	color: var(--color-danger);
+	font: var(--type-small);
+}
+.viewer-actions .icon-button {
+	width: var(--control-h-sm);
+	height: var(--control-h-sm);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	box-shadow: var(--shadow-1);
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
+}
+@media (hover: hover) {
+	.viewer-actions .icon-button:hover {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+		box-shadow: var(--shadow-2);
+	}
+}
+@media (pointer: coarse) {
+	.viewer-actions .icon-button {
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
+	.viewer-save {
+		min-height: var(--touch-target);
+	}
 }
 #viewer-title {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -872,79 +1133,125 @@ a.integration-out:hover {
 	max-width: 100%;
 	max-height: 100%;
 	object-fit: contain;
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-3);
 }
 .sheet.viewer > .viewer-body[data-kind="text"] {
 	place-items: stretch;
 }
 /*
- * A text file: a document on a sheet of its own, in a measure (a table's wider), on a faintly tinted field. One left edge
- * for the title in the bar, the file's line and switch, and the file: the bar's padding is the sheet's edge plus its
- * inset (--doc-pad). A table scrolls inside its own box (its header row stays), so the page around it holds still. On a
- * phone the sheet is the screen: no edge, the gutter's inset.
+ * A text file: an editorial document sheet on the canvas (tables wider), with a dedicated top toolbar band inside the
+ * sheet and the viewer's own bar aligned flush with the sheet's outer edges. A table scrolls inside its own box (its
+ * header row stays), so the page around it holds still. On a phone the sheet goes edge-to-edge.
  */
 .sheet.viewer:has(.viewer-text) {
 	--measure: 860px;
-	--doc-pad: 44px;
+	--doc-pad: var(--space-10);
 	padding: 0;
 }
 .sheet.viewer:has(.file-read[data-file="table"]) {
 	--measure: 1120px;
-	--doc-pad: 24px;
+	--doc-pad: var(--space-6);
 }
 .sheet.viewer:has(.viewer-text) > .panel-head {
 	margin: 0;
-	padding-left: max(var(--gutter), calc((100% - var(--measure)) / 2 + var(--doc-pad)));
-	padding-right: max(calc(var(--gutter) - 8px), calc((100% - var(--measure)) / 2 + var(--doc-pad) - 8px));
+	min-height: calc(var(--size-56) + env(safe-area-inset-top));
+	padding-top: calc(var(--space-2) + env(safe-area-inset-top));
+	padding-bottom: var(--space-2);
+	padding-inline: max(var(--gutter), calc((100% - var(--measure)) / 2));
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border-faint);
 }
 .viewer-text {
 	margin: 0;
-	padding: var(--space-6) max(var(--gutter), calc((100% - var(--measure)) / 2)) calc(32px + env(safe-area-inset-bottom));
+	padding: var(--space-8) max(var(--gutter), calc((100% - var(--measure)) / 2)) calc(48px + env(safe-area-inset-bottom));
 	overflow: auto;
 	display: flex;
 	flex-direction: column;
-	background: var(--color-tint-subtle);
+	background: var(--color-canvas);
 }
 .viewer-doc {
 	flex: none;
 	display: flex;
 	flex-direction: column;
-	padding: var(--space-6) var(--doc-pad) var(--space-10);
+	padding: 0;
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-lg);
-	box-shadow: var(--shadow-1);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-2);
+	overflow: hidden;
+}
+.viewer-doc:has(.file-doc) {
+	min-height: min(var(--size-480), 65vh);
 }
 /* A table (not its Source) fits the screen's height and scrolls inside. */
 .viewer-doc:has(> .file-read[data-mode="table"]) {
 	flex: 0 1 auto;
 	min-height: 0;
-	padding: var(--space-5) var(--doc-pad) var(--doc-pad);
+	padding: 0;
 }
 .viewer-doc > .file-read {
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
 }
+.viewer-doc .file-read-bar {
+	margin: 0;
+	padding: var(--space-3) var(--doc-pad);
+	background: var(--color-tint-subtle);
+	border-bottom: 1px solid var(--color-border-faint);
+}
+.viewer-doc .file-doc {
+	padding: var(--space-8) var(--doc-pad) var(--space-10);
+}
+.viewer-doc .file-code-wrap {
+	padding: 0;
+}
+.viewer-doc .file-code-table tr:first-child td {
+	padding-top: var(--space-3);
+}
+.viewer-doc .file-code-table tr:last-child td {
+	padding-bottom: var(--space-4);
+}
+.viewer-doc .file-source {
+	padding: var(--space-5) var(--doc-pad) var(--space-8);
+}
+.viewer-doc > .file-note {
+	margin: 0;
+	padding: var(--space-6) var(--doc-pad);
+}
 .viewer-doc .file-table {
-	border-radius: var(--radius-md);
+	padding: var(--space-2) var(--doc-pad) var(--space-5);
+	border-radius: 0;
 }
 @media (max-width: 719px) {
 	.sheet.viewer:has(.viewer-text) {
-		--doc-pad: 0px;
+		--doc-pad: var(--gutter);
 	}
 	.sheet.viewer:has(.file-read[data-file="table"]) {
-		--doc-pad: 0px;
+		--doc-pad: var(--gutter);
+	}
+	.sheet.viewer:has(.viewer-text) > .panel-head {
+		padding-inline: var(--gutter);
 	}
 	.viewer-text {
-		padding-top: var(--space-4);
-		background: none;
+		padding: 0 0 calc(24px + env(safe-area-inset-bottom));
+		background: var(--color-bg);
 	}
 	.viewer-doc,
 	.viewer-doc:has(> .file-read[data-mode="table"]) {
+		min-height: 0;
 		padding: 0;
-		background: none;
+		background: var(--color-bg);
 		border: 0;
+		border-radius: 0;
 		box-shadow: none;
+	}
+	.viewer-doc .file-read-bar {
+		padding: var(--space-2) var(--gutter);
+	}
+	.viewer-doc .file-doc {
+		padding: var(--space-5) var(--gutter) var(--space-8);
 	}
 }
 /* A text file, read (FileText.tsx): its line (Markdown, or the table's size) and the Rendered or Table / Source switch; then the file. */
@@ -970,9 +1277,14 @@ a.integration-out:hover {
 	margin: 0 0 var(--space-2);
 }
 .file-doc {
-	font: var(--type-body);
-	font-size: var(--font-size-16);
+	font: var(--type-reading);
 	max-width: 72ch;
+}
+.file-doc > :first-child {
+	margin-top: 0;
+}
+.file-doc > :last-child {
+	margin-bottom: 0;
 }
 /* An image in a rendered file that won't load: a quiet line with its alt text, not the browser's broken mark. */
 .file-image-missing {
@@ -1061,40 +1373,89 @@ a.integration-out:hover {
 	flex-direction: column;
 	gap: var(--space-5);
 }
-/* The figures: the first large, the rest beside it, wrapping on a phone. */
+/* KPI stat strip: equal-width metric cards spanning full width, wrapping cleanly on narrow screens. */
 .usage-figures {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: var(--space-3) var(--space-10);
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(var(--size-200), 1fr));
+	gap: var(--space-4);
 }
 .usage-figure {
 	display: flex;
 	flex-direction: column;
+	justify-content: space-between;
+	gap: var(--space-2);
 	min-width: 0;
+	padding: var(--space-4) var(--space-5);
 }
 .usage-figure-label {
-	font: var(--type-small);
+	font: var(--type-label-sm);
 	color: var(--color-text-muted);
 }
 .usage-figure-value {
-	font: var(--type-figure-sm);
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	font-variant-numeric: tabular-nums;
 }
 .usage-figure-value .mono {
-	font: var(--type-figure-sm);
+	font: var(--type-title-1);
 	font-variant-numeric: tabular-nums;
 }
 .usage-figure:not(.big) > .usage-figure-value:not(:has(*)) {
-	font: var(--type-figure-sm);
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
 	font-variant-numeric: tabular-nums;
 }
 .usage-figure.big .usage-figure-value {
 	font: var(--type-figure);
+	font-family: var(--font-sans);
+	font-weight: 600;
+	letter-spacing: var(--tracking-title);
 	font-variant-numeric: tabular-nums;
 }
-.usage-note,
-.usage-footnote {
+/* Empty state card when the selected period has zero recorded calls. */
+.usage-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: var(--space-2);
+	padding: var(--space-10) var(--space-6);
+}
+.usage-empty-icon {
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-40);
+	height: var(--size-40);
+	margin-bottom: var(--space-1);
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+}
+.usage-empty-title {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	margin: 0;
+}
+.usage-empty-copy {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	max-width: var(--size-420);
+}
+.usage-note {
 	font: var(--type-small);
+	color: var(--color-text-muted);
+	margin: 0;
+	padding: var(--space-3) var(--space-4);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+}
+.usage-footnote {
+	font: var(--type-caption);
 	color: var(--color-text-muted);
 	margin: 0;
 }
@@ -1102,8 +1463,23 @@ a.integration-out:hover {
 .usage-figure-chart {
 	display: flex;
 	flex-direction: column;
-	gap: var(--space-2);
+	gap: var(--space-3);
 	margin: 0;
+}
+.usage-chart-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.usage-chart-head > .page-sec-head {
+	margin: 0;
+}
+.usage-chart-range {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 .usage-chart {
 	display: block;
@@ -1136,10 +1512,11 @@ a.integration-out:hover {
 	outline: none;
 }
 .usage-bar {
-	fill: var(--color-chart-1);
+	fill: var(--color-chart-3);
+	transition: fill var(--duration-fast) var(--ease-standard);
 }
 .usage-day:hover .usage-bar {
-	fill: var(--color-text);
+	fill: var(--color-chart-1);
 }
 .usage-day:focus-visible .usage-hit {
 	fill: none;
@@ -1150,7 +1527,9 @@ a.integration-out:hover {
 .usage-detail {
 	display: flex;
 	flex-direction: column;
-	gap: var(--space-1-5);
+	gap: var(--space-2);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-faint);
 }
 .usage-detail-head {
 	font: var(--type-body);
@@ -1217,9 +1596,12 @@ a.integration-out:hover {
 	border-bottom: 1px solid var(--color-border-strong);
 }
 .page-table td {
-	padding: var(--space-2) var(--space-3) var(--space-2) 0;
-	border-bottom: 1px solid var(--color-border-subtle);
-	vertical-align: top;
+	padding: var(--space-3) var(--space-3) var(--space-3) 0;
+	border-bottom: 1px solid var(--color-border-faint);
+	vertical-align: middle;
+}
+.page-table tbody tr:last-child td {
+	border-bottom: 0;
 }
 .page-table :is(th, td):last-child {
 	padding-right: 0;
@@ -1248,7 +1630,8 @@ a.integration-out:hover {
 }
 @media (max-width: 640px) {
 	.usage-figures {
-		gap: var(--space-2) var(--space-6);
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-3);
 	}
 	/* A phone leaves out the columns worked out from the others (a call's price, a model's share; usage.js), so the
 	   tables fit its width; the rest keep their measure. */
@@ -1262,7 +1645,7 @@ a.integration-out:hover {
 		padding-right: 0;
 	}
 	.usage-figure.big {
-		flex-basis: 100%;
+		grid-column: 1 / -1;
 	}
 }
 
@@ -1617,12 +2000,22 @@ body[data-thread] .chat-status {
 .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
 	visibility: visible;
 }
-/* On an agent's chat (or Main's own), its name in the bar opens its menu: no grey fill on hover, a down chevron shows instead. */
+/* On an agent's chat (or Main's own), its name in the bar opens its menu: subtle hover tint and a quiet chevron affordance. */
 .bar-agent[role="button"] {
 	cursor: pointer;
 	border-radius: var(--radius-md);
-	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5));
-	padding: var(--space-1) var(--space-1-5);
+	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
+	padding: var(--space-1) var(--space-2);
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+@media (pointer: coarse) {
+	.bar-agent[role="button"] {
+		min-height: var(--touch-target);
+	}
+}
+.bar-agent[role="button"]:hover,
+.bar-agent[role="button"][aria-expanded="true"] {
+	background: var(--color-tint-subtle);
 }
 .bar-agent[role="button"]:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
@@ -1631,19 +2024,23 @@ body[data-thread] .chat-status {
 .bar-agent-head {
 	display: inline-flex;
 	align-items: center;
-	gap: var(--space-1);
+	gap: var(--space-1-5);
 	min-width: 0;
 }
 .bar-agent-chevron {
 	flex: none;
-	color: var(--color-text-muted);
-	opacity: 0;
-	transition: opacity var(--duration-fast);
+	color: var(--color-text-faint);
+	transition:
+		color var(--duration-fast) var(--ease-standard),
+		transform var(--duration-base) var(--ease-standard);
 }
 .bar-agent[role="button"]:hover .bar-agent-chevron,
 .bar-agent[role="button"]:focus-visible .bar-agent-chevron,
 .bar-agent[role="button"][aria-expanded="true"] .bar-agent-chevron {
-	opacity: 1;
+	color: var(--color-text);
+}
+.bar-agent[role="button"][aria-expanded="true"] .bar-agent-chevron {
+	transform: rotate(180deg);
 }
 .agent-row {
 	flex: 1;
@@ -1780,7 +2177,7 @@ body[data-thread] .chat-status {
 
 /* The bar: the agent the chat is with (its tile and name); only on the chat. */
 .bar-agent {
-	display: flex;
+	display: inline-flex;
 	align-items: center;
 	gap: var(--space-2);
 	flex: 0 1 auto;
@@ -1788,10 +2185,12 @@ body[data-thread] .chat-status {
 	padding-left: var(--space-1);
 }
 .bar-agent .agent-avatar {
-	width: var(--size-26);
-	height: var(--size-26);
-	border-radius: var(--radius-sm);
-	font-size: var(--font-size-12);
+	width: var(--size-28);
+	height: var(--size-28);
+	border-radius: var(--radius-md);
+	font: var(--type-label-sm);
+	font-weight: 600;
+	line-height: 1;
 }
 .bar-agent-name {
 	font: var(--type-title-2);

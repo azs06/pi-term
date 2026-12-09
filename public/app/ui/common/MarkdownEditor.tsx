@@ -6,10 +6,11 @@
  * Every edit goes through the browser's own insertText, so it is one step of the field's undo, and it fires the input
  * event React's onChange answers: the field stays the caller's controlled textarea, its value and handlers as they were.
  */
-import { type KeyboardEvent, type Ref, type TextareaHTMLAttributes, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type Ref, type TextareaHTMLAttributes, useEffect, useId, useRef, useState } from "react";
 import { notesMarkdown } from "../../lib/markdown.ts";
+import { enhanceCodeBlocks } from "../transcript/codeBlocks.ts";
 import { Icon } from "./Icon.tsx";
-import { LINK_ICON } from "./icons.ts";
+import { LINK_ICON, PENCIL_ICON, VIEW_ICON } from "./icons.ts";
 
 const BOLD_ICON = "M6.5 4h4.25a3 3 0 0 1 0 6H6.5zM6.5 10h5a3 3 0 0 1 0 6h-5z";
 const ITALIC_ICON = "M9 4h6M5 16h6M12 4 8 16";
@@ -156,15 +157,18 @@ const SHORTCUTS: Record<string, Tool | undefined> = { b: TOOLS[0], i: TOOLS[1], 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & {
 	value: string;
 	ref?: Ref<HTMLTextAreaElement>;
+	/** Starting tab: Write by default (fields), or Preview (viewing a Markdown file). */
+	initialMode?: "write" | "preview";
 	/** What Preview shows with nothing written. */
 	emptyPreview?: string;
 	/** The text as its page draws it once saved (notes by default). */
 	render?: (text: string) => string;
 };
 
-export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview = "Nothing to preview yet.", render = notesMarkdown, disabled, readOnly, ...field }: Props) {
+export function MarkdownEditor({ value, ref, className, onKeyDown, initialMode = "write", emptyPreview = "Nothing to preview yet.", render = notesMarkdown, disabled, readOnly, ...field }: Props) {
 	const own = useRef<HTMLTextAreaElement | null>(null);
-	const [picked, setMode] = useState<"write" | "preview">("write");
+	const previewRef = useRef<HTMLDivElement | null>(null);
+	const [picked, setMode] = useState<"write" | "preview">(initialMode);
 	// The toolbar's one Tab stop: the button last moved to.
 	const [toolAt, setToolAt] = useState(0);
 	// A field found wrong (Save refused it) shows its text, and Preview waits until it is put right: every focus sent to
@@ -173,6 +177,24 @@ export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview 
 	const mode = invalid ? "write" : picked;
 	const id = useId();
 	const editable = !disabled && !readOnly;
+	const previewHtml = mode === "preview" && value.trim() ? render(value) : "";
+	useEffect(() => {
+		const el = previewRef.current;
+		if (!el || !previewHtml) return;
+		const missing = (img: HTMLImageElement) => {
+			const note = document.createElement("span");
+			note.className = "file-image-missing";
+			note.textContent = img.alt.trim() ? `Image: ${img.alt.trim()}` : "Image not found";
+			img.replaceWith(note);
+		};
+		const failed = (event: Event) => {
+			if (event.target instanceof HTMLImageElement) missing(event.target);
+		};
+		el.addEventListener("error", failed, true);
+		enhanceCodeBlocks(el);
+		for (const img of el.querySelectorAll("img")) if (img.complete && img.naturalWidth === 0) missing(img);
+		return () => el.removeEventListener("error", failed, true);
+	}, [previewHtml]);
 	const run = (tool: Tool) => {
 		const el = own.current;
 		if (!el || !editable) return;
@@ -214,17 +236,40 @@ export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview 
 				<div
 					className="md-editor-tabs"
 					role="tablist"
-					aria-label="Write or preview"
+					aria-label={readOnly ? "Source or preview" : "Edit or preview"}
 					onKeyDown={(event) => {
 						const tab = roving(event);
 						if (tab) setMode(tab.id.endsWith("-preview") ? "preview" : "write");
 					}}
 				>
-					<button type="button" role="tab" id={`${id}-write`} aria-selected={mode === "write"} aria-controls={`${id}-panel`} tabIndex={mode === "write" ? 0 : -1} className="md-editor-tab" onClick={() => show("write")}>
-						Write
+					<button
+						type="button"
+						role="tab"
+						id={`${id}-write`}
+						aria-selected={mode === "write"}
+						aria-controls={`${id}-panel`}
+						aria-label={readOnly ? "Source" : "Edit"}
+						title={readOnly ? "Source" : "Edit"}
+						tabIndex={mode === "write" ? 0 : -1}
+						className="md-editor-tab"
+						onClick={() => show("write")}
+					>
+						<Icon path={readOnly ? CODE_ICON : PENCIL_ICON} size={16} />
 					</button>
-					<button type="button" role="tab" id={`${id}-preview`} aria-selected={mode === "preview"} aria-controls={`${id}-panel`} tabIndex={mode === "preview" ? 0 : -1} disabled={invalid} title={invalid ? "Fix what's wrong first" : undefined} className="md-editor-tab" onClick={() => show("preview")}>
-						Preview
+					<button
+						type="button"
+						role="tab"
+						id={`${id}-preview`}
+						aria-selected={mode === "preview"}
+						aria-controls={`${id}-panel`}
+						aria-label="Preview"
+						title={invalid ? "Fix what's wrong first" : "Preview"}
+						tabIndex={mode === "preview" ? 0 : -1}
+						disabled={invalid}
+						className="md-editor-tab"
+						onClick={() => show("preview")}
+					>
+						<Icon path={VIEW_ICON} size={16} />
 					</button>
 				</div>
 				{mode === "write" && editable && (
@@ -271,7 +316,7 @@ export function MarkdownEditor({ value, ref, className, onKeyDown, emptyPreview 
 					onKeyDown={keys}
 				/>
 				{mode === "preview" &&
-					(value.trim() ? <div className="body md-editor-preview" dangerouslySetInnerHTML={{ __html: render(value) }} /> : <p className="md-editor-preview md-editor-empty">{emptyPreview}</p>)}
+					(previewHtml ? <div ref={previewRef} className="body md-editor-preview" dangerouslySetInnerHTML={{ __html: previewHtml }} /> : <p className="md-editor-preview md-editor-empty">{emptyPreview}</p>)}
 			</div>
 			{mode === "write" && editable && (
 				<p className="md-editor-foot" aria-hidden="true">

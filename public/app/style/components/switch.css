@@ -3,13 +3,15 @@
 	.switch {
 		flex: none;
 		margin: 0;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-full);
 		cursor: pointer;
 		appearance: none;
 		position: relative;
 		width: var(--size-44);
 		height: var(--size-26);
-		transition: background var(--duration-base) var(--ease-standard);
+		transition:
+			background-color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard);
 		background: var(--color-border-strong);
 	}
 	.switch:disabled {

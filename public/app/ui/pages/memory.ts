@@ -213,6 +213,20 @@ const encoder = new TextEncoder();
 /** UTF-8 byte length of a string, matching the server's view budget calculation. */
 export const byteSize = (text: string): number => encoder.encode(text).byteLength;
 
+/** Approximate UTF-8 bytes held by all messages and tool calls inside a recent turn. */
+export function groupBytes(group: Group): number {
+	let total = 0;
+	for (const item of group.items) {
+		if (item.type === "tool") {
+			total += byteSize(item.call.text) + 6;
+			if (item.result) total += byteSize(item.result.text) + 6;
+		} else {
+			total += byteSize(item.message.text) + 6;
+		}
+	}
+	return total;
+}
+
 /** Format bytes as KB: whole KB by default ("15 KB"), or one decimal place when `precise` ("3.2 KB", "0 KB"). */
 export function formatKB(value: number, precise = false): string {
 	if (value <= 0) return "0 KB";

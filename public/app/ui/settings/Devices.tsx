@@ -60,16 +60,23 @@ export function DevicesSection({ open }: { open: boolean }) {
 			<div id="devices-list" className="settings-card device-list" hidden={devices.length === 0}>
 				{devices.map((device) => (
 					<button key={device.id} type="button" className="setting setting-link device-row" data-device={device.id} data-viewing={device.viewing} onClick={() => setPicked(device.id)}>
-						<Icon path={kindOf(device).icon} size={20} className="icon device-kind" />
+						<span className="setting-icon-tile" data-online={device.viewing ? "true" : undefined} aria-hidden="true">
+							<Icon path={kindOf(device).icon} size={18} className="icon device-kind" />
+						</span>
 						<span className="setting-text">
 							<span className="device-name">{deviceName(device)}</span>
 							<small>{deviceAbout(device, now)}</small>
 						</span>
-						<Icon path={CHEVRON_RIGHT_ICON} size={16} />
+						{device.viewing && (
+							<span className="setting-live-pill">
+								<span className="setting-live-dot" aria-hidden="true" />
+								Active
+							</span>
+						)}
+						<Icon path={CHEVRON_RIGHT_ICON} size={16} className="icon setting-chevron" />
 					</button>
 				))}
 			</div>
-			<p className="sheet-note device-note">Alerts go to the devices you aren't looking at. A chat's answer comes only while none of them shows that chat.</p>
 			{/* Settings leaving (Back, or the URL) takes the sheet with it. */}
 			<DeviceSheet device={onSettings ? shown : undefined} onClose={() => setPicked(undefined)} />
 		</section>

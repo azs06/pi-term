@@ -78,10 +78,10 @@ export function IntegrationsGroup() {
 	return (
 		<section id="integrations-group" className="integrations" data-page="connectors" aria-labelledby="integrations-title" hidden={!view.group}>
 			<h2 id="integrations-title" className="settings-head">
-				Built in
+				Integrations
 			</h2>
 			<p id="integrations-intro" className="sheet-note" hidden={!view.intro}>
-				Ask {mainLabel()} things like “any new X mentions?”. {mainLabel()} uses what you add itself, or hands it to a scout if you choose one. What it reads makes the rest of that turn ask before anything goes out, and every post asks you first.
+				Native services available to {mainLabel()} and scouts. Outgoing posts always ask first.
 			</p>
 			<p id="integrations-note" className="sheet-note connectors-warn" hidden={note === undefined}>
 				{note ?? ""}

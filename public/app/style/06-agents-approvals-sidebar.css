@@ -1,6 +1,8 @@
-/* The bar on an agent's chat: its name, and its day under it ("Paused", "$0.12 of $0.50"). */
+/* The bar on an agent's chat: its name beside a compact status/budget capsule ("Paused", "$0.12 of $0.50"). */
 .bar-agent-text {
-	display: grid;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-3);
 	min-width: 0;
 }
 .bar-agent-status {
@@ -10,7 +12,7 @@
 	text-overflow: ellipsis;
 }
 @media (max-width: 640px) {
-	/* A phone's bar names the agent, as the ChatGPT and Claude apps do: no tile, the day under the name (Phone.dc.html). */
+	/* A phone's bar names the agent, as the ChatGPT and Claude apps do: no tile, the day beside the name (Phone.dc.html). */
 	.bar-agent[data-agent] .agent-avatar {
 		display: none;
 	}
@@ -19,8 +21,10 @@
 		max-width: 40vw;
 	}
 }
-/* Over today's limit, the spend says so in the danger color. */
+/* Over today's limit, the spend capsule shifts to the danger role. */
 .bar-agent-status[data-over] {
+	background: var(--color-danger-bg);
+	border-color: var(--color-danger-border);
 	color: var(--color-danger);
 }
 /* A scheduled agent's next check, after its chat: as quiet as a notice between its messages. */
@@ -687,7 +691,6 @@ a.setup-chip:hover {
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
-	padding-right: var(--space-2);
 }
 .integrations-list > li.integration-unadded > .integration-row {
 	flex: 1;
@@ -695,8 +698,23 @@ a.setup-chip:hover {
 	padding-right: 0;
 }
 .integration-add {
+	flex: none;
 	min-width: var(--control-h-md);
 	min-height: var(--control-h-md);
+	border: 1px solid transparent;
+	border-radius: var(--radius-md);
+	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.integration-add:hover:not(:disabled) {
+		background: var(--color-fill);
+		border-color: var(--color-border);
+		color: var(--color-text);
+	}
 }
 
 /* A long chat opens on its newest rows; this brings in the earlier ones (ChatView's useTail). */
@@ -772,9 +790,10 @@ a.setup-chip:hover {
 /* Paused: the pause mark of a player, two upright bars in the same neutral ink, so it is told from every dot by its
    shape. Proportional stops keep the two bars symmetrical at any size. */
 .status-dot[data-tone="idle"] {
+	width: var(--size-6);
 	height: var(--size-10);
 	border-radius: 0;
-	background: linear-gradient(to right, var(--dot-idle, var(--color-text-muted)) 0 37.5%, transparent 37.5% 62.5%, var(--dot-idle, var(--color-text-muted)) 62.5% 100%);
+	background: linear-gradient(to right, var(--dot-idle, var(--color-text-muted)) 0 33%, transparent 33% 67%, var(--dot-idle, var(--color-text-muted)) 67% 100%);
 	box-shadow: none;
 }
 /* Stopped (over today's limit, or a card its agent stopped waiting on): the same ring, its left half filled, so it is
@@ -817,14 +836,18 @@ a.setup-chip:hover {
 .sidebar .brand-mark {
 	width: var(--size-26);
 	height: var(--size-26);
+	box-shadow: var(--shadow-1);
 }
 .sidebar #sidebar-close {
 	min-width: var(--size-32);
 	min-height: var(--size-32);
 	width: var(--size-32);
 	height: var(--size-32);
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 .sidebar #sidebar-close:hover {
 	color: var(--color-text);
@@ -904,18 +927,21 @@ a.setup-chip:hover {
 .sidebar .sidebar-nav {
 	display: flex;
 	align-items: center;
-	gap: 3px;
+	gap: var(--space-0-5);
 	width: 100%;
 	min-width: 0;
-	padding: var(--space-0-5) 0;
+	padding: 3px;
+	border-radius: var(--radius-lg);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
 }
 .sidebar .sidebar-nav .nav-row.view-pill {
 	position: relative;
 	flex: 0 0 auto;
 	width: auto;
 	min-width: var(--size-30);
-	min-height: var(--size-34);
-	height: var(--size-34);
+	min-height: var(--size-30);
+	height: var(--size-30);
 	padding: 0 var(--space-1-5);
 	gap: var(--space-1);
 	justify-content: center;
@@ -925,6 +951,10 @@ a.setup-chip:hover {
 	font: var(--type-label-sm);
 	line-height: 1;
 	background: transparent;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard);
 }
 /* When no view is active (chatting with an agent or viewing a project), spread the five view icons evenly. */
 .sidebar .sidebar-nav:not(:has(.view-pill[aria-current="page"])) .view-pill {
@@ -945,7 +975,7 @@ a.setup-chip:hover {
 	white-space: nowrap;
 }
 .sidebar .sidebar-nav .view-pill:hover {
-	background: var(--color-tint-subtle);
+	background: var(--color-tint-hover);
 	color: var(--color-text);
 }
 .sidebar .sidebar-nav .view-pill[aria-current="page"] {
@@ -1084,9 +1114,12 @@ a.setup-chip:hover {
 /* Agents: avatar tile, 2-line name + preview, and right-aligned time/status column. */
 .sidebar .agent-item {
 	border-radius: var(--radius-md);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard);
 }
 .sidebar .agent-row {
-	min-height: var(--size-44);
+	min-height: var(--size-48);
 	padding: var(--space-1-5) var(--space-2);
 	gap: var(--space-2);
 	border-radius: var(--radius-md);
@@ -1201,13 +1234,18 @@ a.setup-chip:hover {
 	min-height: var(--size-26);
 	margin: 0;
 	border-radius: var(--radius-sm);
-	background: var(--color-fill-hover);
+	background: var(--color-raised);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 .sidebar .agent-item:has(.agent-row[aria-current="page"]) :is(.agent-row-more, .agent-new-thread) {
-	background: var(--color-fill-active);
+	background: var(--color-fill);
 }
 .sidebar :is(.agent-row-more, .agent-new-thread):hover {
+	background: var(--color-fill-hover);
 	color: var(--color-text);
 }
 .sidebar .agent-item[data-agent="main"] .agent-new-thread:not([hidden]) ~ .agent-row-more {
@@ -1252,25 +1290,31 @@ a.setup-chip:hover {
 
 /* Projects & Background runs */
 .sidebar :is(a.side-row, .git-repo summary) {
-	min-height: var(--size-34);
+	min-height: var(--size-36);
 	padding: var(--space-1) var(--space-2);
 	gap: var(--space-2);
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard);
 }
 .sidebar .git-icon {
 	position: relative;
 	display: inline-grid;
 	place-items: center;
 	flex: none;
-	width: var(--icon-size-md);
-	height: var(--icon-size-md);
+	width: var(--size-24);
+	height: var(--size-24);
+	border-radius: var(--radius-sm);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
 	color: var(--color-text-muted);
 	margin-right: 0;
 }
 .sidebar .git-icon .icon {
-	width: var(--icon-size-md);
-	height: var(--icon-size-md);
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
 }
 .project-rail-dot {
 	display: none;
@@ -1315,6 +1359,10 @@ a.setup-chip:hover {
 	font-variant-numeric: tabular-nums;
 }
 .sidebar .project-open {
+	padding: 1px var(--space-1-5);
+	border-radius: var(--radius-full);
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
 	color: var(--color-success);
 }
 .sidebar .git-leader {
@@ -1345,12 +1393,15 @@ a.setup-chip:hover {
 	min-height: var(--size-32);
 	padding: var(--space-1) var(--space-2);
 	border: 0;
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	background: transparent;
 	color: var(--color-text-muted);
 	font: var(--type-label-xs);
 	cursor: pointer;
 	text-align: left;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 .devices-pill:hover {
 	background: var(--color-fill-hover);
@@ -1411,8 +1462,11 @@ a.setup-chip:hover {
 	min-height: var(--size-32);
 	padding: 0;
 	justify-content: center;
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 .sidebar .sidebar-foot .sidebar-theme-btn:hover {
 	color: var(--color-text);
@@ -1429,9 +1483,12 @@ a.setup-chip:hover {
 	min-height: var(--size-32);
 	padding: var(--space-1) var(--space-2);
 	gap: var(--space-1-5);
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	color: var(--color-text-muted);
 	font: var(--type-label-xs);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 .sidebar .sidebar-foot .sidebar-settings-btn:hover {
 	color: var(--color-text);
@@ -1481,6 +1538,9 @@ a.setup-chip:hover {
 		gap: 3px;
 		padding: 0;
 		width: 100%;
+		background: transparent;
+		border-color: transparent;
+		border-radius: 0;
 	}
 	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill {
 		flex: none;
@@ -1574,6 +1634,10 @@ a.setup-chip:hover {
 		justify-content: center;
 		gap: 0;
 		border-radius: var(--radius-md);
+	}
+	body:not([data-sidebar="open"]) .sidebar .git-icon {
+		background: transparent;
+		border-color: transparent;
 	}
 	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task, .sidebar-empty) {
 		display: none;

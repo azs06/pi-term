@@ -7,7 +7,7 @@ import { FOLDER_ICON, GITHUB_ICON, projectIcon } from "../../public/app/ui/commo
 import { PROJECT_ICON_PATHS } from "../../public/app/ui/common/icons.ts";
 import { updateProjectAppearance } from "../../public/app/ui/projects/ProjectIconPicker.tsx";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
-import { fileFacts, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
+import { fileFacts, isBinaryBytes, projectFileType, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
 
 /** fetch answering each call with the next of `answers` (an Error is thrown, as fetch's TypeError offline). */
 function answering(...answers: (object | Error | [number, object])[]) {
@@ -101,6 +101,13 @@ it("shows Markdown, CSV and TSV in the viewer by their names, since the server s
 	expect(viewerKind("text/html; charset=utf-8")).toBeUndefined();
 	expect(viewerKind("application/zip")).toBeUndefined();
 	expect(["notes.md", "README.MARKDOWN", "budget.csv", "data.tsv", "log.txt", "page.html"].map(textMode)).toEqual(["markdown", "markdown", "table", "table", "text", "text"]);
+	expect(projectFileType("old-probe.json")).toBe("text/plain");
+	expect(projectFileType("Dockerfile")).toBe("text/plain");
+	expect(projectFileType("icon.svg")).toBe("text/plain");
+	expect(projectFileType("photo.png")).toBe("image/png");
+	expect(projectFileType("archive.zip")).toBeUndefined();
+	expect(isBinaryBytes(new TextEncoder().encode('{"ok":true}'))).toBe(false);
+	expect(isBinaryBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0a]))).toBe(true);
 });
 
 it("reads a porcelain code as the tree's git status", () => {

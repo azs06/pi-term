@@ -134,7 +134,7 @@ export interface Env {
  * the run's git key the forwarder passed on (src/runner/git-run.ts): whose approvals apply, if any.
  */
 type GitHubLender = {
-	githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }>;
+	githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]>; branchDefaults?: string[]; gitPolicy?: { autoGithubPush: boolean; protectDefaultBranch: boolean; allowTags: boolean; allowDeletes: boolean } } | { error: string; status: number }>;
 	githubCiApproval(runnerId: string, runnerToken: string, repo: string, review: CiReview, run?: string): Promise<CiRequest>;
 	githubPushed(runnerId: string, runnerToken: string, repo: string, branches: string[]): Promise<void>;
 };
@@ -152,7 +152,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/main"]);
+const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/main"]);
 
 /**
  * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths
@@ -221,7 +221,12 @@ export default {
 				fetch,
 				checkedCi,
 				async (repo, review) => (covers(grants.get(repo), review) ? "granted" : stub.githubCiApproval(runnerId, runnerToken ?? "", repo, review, run)),
-				{ protect: (repo) => lent.branchRules[repo], onPushed: (repo, branches) => stub.githubPushed(runnerId, runnerToken ?? "", repo, branches) },
+				{
+					protect: (repo) => lent.branchRules[repo],
+					defaults: lent.branchDefaults,
+					policy: lent.gitPolicy,
+					onPushed: (repo, branches) => stub.githubPushed(runnerId, runnerToken ?? "", repo, branches),
+				},
 			);
 		}
 

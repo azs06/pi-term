@@ -11,6 +11,25 @@
 /** Branches the agent may not push in a repo the user has not set rules for (besides its default branch, always). */
 export const DEFAULT_PROTECTED: readonly string[] = ["main", "master", "dev", "develop", "release/*"];
 
+/** Git push security policy configurable in Settings → Git (defaults match PiTerm's original guardrails). */
+export type GitPolicy = {
+	/** Plain pushes to non-protected GitHub branches run without asking (default: true). */
+	readonly autoGithubPush: boolean;
+	/** Always protect each repository's default branch regardless of pattern lists (default: true). */
+	readonly protectDefaultBranch: boolean;
+	/** Allow pushing Git tags (`refs/tags/*`) through the GitHub proxy (default: false). */
+	readonly allowTags: boolean;
+	/** Allow deleting non-protected branches on GitHub (default: false). */
+	readonly allowDeletes: boolean;
+};
+
+export const DEFAULT_GIT_POLICY: GitPolicy = {
+	autoGithubPush: true,
+	protectDefaultBranch: true,
+	allowTags: false,
+	allowDeletes: false,
+};
+
 /** A fetch request (wants and haves, uncompressed) larger than this is refused; it is held so a redirect can resend it. */
 export const MAX_FETCH_REQUEST_BYTES = 16 * 1024 * 1024;
 
@@ -74,24 +93,42 @@ function globRegex(pattern: string): RegExp {
 }
 
 /** Why branch `name` is protected (its default branch, or the rule that names it), or undefined when the agent may push it. */
-export function protectedBy(name: string, defaultBranch: string, patterns: readonly string[]): string | undefined {
-	if (name === defaultBranch) return "the default branch";
+export function protectedBy(name: string, defaultBranch: string, patterns: readonly string[], protectDefaultBranch = true): string | undefined {
+	if (protectDefaultBranch && name === defaultBranch) return "the default branch";
 	const rule = patterns.find((pattern) => globRegex(pattern).test(name));
 	return rule === undefined ? undefined : `rule ${rule}`;
 }
 
 const HEADS = "refs/heads/";
+const TAGS = "refs/tags/";
 const ZERO_ID = /^0+$/;
 
 /**
- * Why the agent may not make this update, or undefined when it may. Without `rules` only what is never allowed is
- * checked (tags, other refs, deletes); with them, the protected branches too.
+ * Why the agent may not make this update, or undefined when it may. Without `rules` only what is never allowed by
+ * default is checked (tags, other refs, deletes); with them, the protected branches and policy overrides too.
  */
-export function refusal(update: RefUpdate, rules?: { readonly defaultBranch: string; readonly patterns: readonly string[] }): string | undefined {
-	if (!update.ref.startsWith(HEADS) || update.ref.length === HEADS.length) return "PiTerm never pushes tags or other refs";
-	if (ZERO_ID.test(update.newId)) return "PiTerm never deletes branches";
+export function refusal(
+	update: RefUpdate,
+	rules?: {
+		readonly defaultBranch?: string;
+		readonly patterns?: readonly string[];
+		readonly protectDefaultBranch?: boolean;
+		readonly allowTags?: boolean;
+		readonly allowDeletes?: boolean;
+	},
+): string | undefined {
+	const isHead = update.ref.startsWith(HEADS) && update.ref.length > HEADS.length;
+	const isTag = update.ref.startsWith(TAGS) && update.ref.length > TAGS.length;
+	if (isTag) {
+		if (rules?.allowTags !== true) return "PiTerm never pushes tags or other refs";
+		if (ZERO_ID.test(update.newId) && rules?.allowDeletes !== true) return "PiTerm never deletes branches";
+		return undefined;
+	}
+	if (!isHead) return "PiTerm never pushes tags or other refs";
+	const isDelete = ZERO_ID.test(update.newId);
+	if (isDelete && rules?.allowDeletes !== true) return "PiTerm never deletes branches";
 	const name = update.ref.slice(HEADS.length);
-	const why = rules === undefined ? undefined : protectedBy(name, rules.defaultBranch, rules.patterns);
+	const why = rules?.defaultBranch === undefined || rules?.patterns === undefined ? undefined : protectedBy(name, rules.defaultBranch, rules.patterns, rules.protectDefaultBranch ?? true);
 	return why === undefined ? undefined : `PiTerm: ${name} is protected (${why}); push a new branch and open a pull request`;
 }
 
@@ -344,8 +381,12 @@ async function repository(route: GitRoute, token: string, fetcher: typeof fetch)
 
 /** What a push is checked against, and who hears about the branches it pushed. */
 export type BranchRules = {
-	/** The protected patterns the user saved for a repo (owner/name, lowercase); undefined for `DEFAULT_PROTECTED`. */
+	/** The protected patterns the user saved for a repo (owner/name, lowercase); undefined for `defaults` / `DEFAULT_PROTECTED`. */
 	readonly protect?: (repo: string) => readonly string[] | undefined;
+	/** Global default protected branch patterns (falls back to `DEFAULT_PROTECTED`). */
+	readonly defaults?: readonly string[];
+	/** Git push security policy (falls back to `DEFAULT_GIT_POLICY`). */
+	readonly policy?: Partial<GitPolicy>;
 	/** GitHub took a push: the repo (owner/name, as GitHub names it) and the branches it created or updated. */
 	readonly onPushed?: (repo: string, branches: string[]) => Promise<void>;
 };
@@ -406,8 +447,9 @@ export async function proxyGit(
 		if (bytes === undefined) return textError(413, `PiTerm: pushes are limited to ${MAX_PUSH_BYTES / 1024 / 1024} MB`);
 		const parsed = readCommands(bytes);
 		if ("error" in parsed) return textError(400, `PiTerm: ${parsed.error}`);
-		// Tags, other refs and deletes, before asking GitHub anything; one bad update refuses the whole push.
-		if (parsed.commands.some((command) => refusal(command) !== undefined)) return refusedPush(parsed, (command) => refusal(command));
+		// Tags, other refs and deletes (honoring policy overrides), before asking GitHub anything; one bad update refuses the whole push.
+		const prePolicy = { allowTags: branches.policy?.allowTags ?? DEFAULT_GIT_POLICY.allowTags, allowDeletes: branches.policy?.allowDeletes ?? DEFAULT_GIT_POLICY.allowDeletes };
+		if (parsed.commands.some((command) => refusal(command, prePolicy) !== undefined)) return refusedPush(parsed, (command) => refusal(command, prePolicy));
 		push = parsed;
 		body = bytes;
 	} else if (route.path === "git-upload-pack") {
@@ -433,8 +475,14 @@ export async function proxyGit(
 		if (push !== undefined) {
 			const repo = await repository(target, lent, fetcher);
 			if (typeof repo === "string") return refusedPush(push, () => repo);
-			const patterns = branches.protect?.(repo.fullName.toLowerCase()) ?? branches.protect?.(`${target.owner}/${target.repo}`.toLowerCase()) ?? DEFAULT_PROTECTED;
-			const rules = { defaultBranch: repo.defaultBranch, patterns };
+			const patterns = branches.protect?.(repo.fullName.toLowerCase()) ?? branches.protect?.(`${target.owner}/${target.repo}`.toLowerCase()) ?? branches.defaults ?? DEFAULT_PROTECTED;
+			const rules = {
+				defaultBranch: repo.defaultBranch,
+				patterns,
+				protectDefaultBranch: branches.policy?.protectDefaultBranch ?? DEFAULT_GIT_POLICY.protectDefaultBranch,
+				allowTags: branches.policy?.allowTags ?? DEFAULT_GIT_POLICY.allowTags,
+				allowDeletes: branches.policy?.allowDeletes ?? DEFAULT_GIT_POLICY.allowDeletes,
+			};
 			if (push.commands.some((command) => refusal(command, rules) !== undefined)) return refusedPush(push, (command) => refusal(command, rules));
 			const ci = await ciRefusal(target, lent, cleared, fetcher, approveCi);
 			if (ci !== undefined) return refusedPush(push, () => ci);

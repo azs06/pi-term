@@ -188,6 +188,8 @@ body[data-tab="agent-page"] .bar {
 @media (min-width: 960px) {
 	.bar {
 		display: flex;
+		min-height: var(--size-56);
+		padding: var(--space-2) var(--gutter);
 	}
 	.bar-end {
 		margin-left: auto;
@@ -329,16 +331,19 @@ body[data-tab="agent-page"] {
 	background: transparent;
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-full);
-	min-height: 0;
+	min-height: var(--control-h-sm);
 	min-width: 0;
 	max-width: 100%;
 	flex-shrink: 1;
 	overflow: hidden;
-	padding: var(--space-1) var(--space-2);
+	padding: 0 var(--space-3);
 	/* Its name's column may be 0 wide, so the least the bar's side keeps for it is the folder (.bar's min-content
 	   sides): the name gives way to the agent, and shows whole (up to 10em) when there is room. */
 	display: inline-grid;
 	grid-template-columns: auto minmax(0, max-content);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard);
 }
 @media (max-width: 480px) {
 	.project-chip {
@@ -380,15 +385,20 @@ body[data-tab="agent-page"] {
 	min-height: var(--control-h-sm);
 	overflow: hidden;
 	color: var(--color-text-muted);
-	background: transparent;
-	border: 0;
+	background: var(--color-tint-subtle);
+	border: 1px solid var(--color-border-faint);
 	border-radius: var(--radius-full);
-	padding: 0 var(--space-6) 0 var(--space-2);
+	padding: 0 var(--space-6) 0 var(--space-3);
 	text-overflow: ellipsis;
 	cursor: pointer;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
 .model select:hover {
-	background: var(--color-tint-hover);
+	background: var(--color-fill);
+	border-color: var(--color-border);
 	color: var(--color-text);
 }
 .model::after {
@@ -418,10 +428,10 @@ body[data-tab="agent-page"] {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1-5);
-	padding: 3px var(--space-2) 3px var(--space-2);
+	padding: var(--space-1) var(--space-2);
 	border-radius: var(--radius-full);
-	font: var(--type-code-sm);
-	font-weight: 500;
+	font: var(--type-label-xs);
+	line-height: 1;
 	white-space: nowrap;
 	max-width: 100%;
 	overflow: hidden;
@@ -493,8 +503,8 @@ body[data-tab="agent-page"] {
 	width: 100%;
 	height: var(--control-h-sm);
 	padding: 0 var(--space-6) 0 var(--space-8);
-	border: 1px solid var(--color-border-strong);
-	border-radius: var(--radius-md);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
 	background: var(--color-surface);
 	color: var(--color-text);
 	font: var(--type-input);
@@ -997,30 +1007,22 @@ body[data-tab="agent-page"] {
 .files-alone-stage {
 	flex: 1;
 	min-height: 0;
-	display: grid;
-	place-items: center;
-	padding: var(--space-6);
+	padding: var(--page-top) var(--page-x) var(--space-10);
 }
 .files-alone-card {
 	width: 100%;
-	max-width: var(--size-400);
-	padding: var(--space-6);
-	border-radius: var(--radius-lg);
+	padding: var(--space-10) var(--space-6);
+	border-radius: var(--radius-xl);
 	border: 1px solid var(--color-border-subtle);
 	background: var(--color-surface);
 	box-shadow: var(--shadow-1);
 	display: flex;
 	flex-direction: column;
+	align-items: center;
+	text-align: center;
 	gap: var(--space-2);
 }
-.files-alone-top {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-3);
-}
-.empty-state-icon,
-.files-alone-icon {
+.empty-state-icon {
 	width: var(--size-40);
 	height: var(--size-40);
 	border-radius: var(--radius-md);
@@ -1030,20 +1032,38 @@ body[data-tab="agent-page"] {
 	display: grid;
 	place-items: center;
 }
+.files-alone-icon {
+	width: var(--size-44);
+	height: var(--size-44);
+	margin-bottom: var(--space-1);
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+	display: inline-grid;
+	place-items: center;
+}
 .empty-state-title,
 .files-alone-title {
 	margin: 0;
 	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
 	color: var(--color-text);
 }
-.empty-state-body,
-.files-alone-copy {
+.empty-state-body {
 	margin: 0;
 	font: var(--type-body);
 	color: var(--color-text-muted);
 	max-width: 42ch;
 }
+.files-alone-copy {
+	margin: 0;
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	max-width: var(--size-480);
+}
 .files-alone-code {
+	margin-top: var(--space-1);
 	padding: var(--space-2) var(--space-3);
 	border-radius: var(--radius-md);
 	border: 1px solid var(--color-border-subtle);
@@ -1051,6 +1071,7 @@ body[data-tab="agent-page"] {
 	color: var(--color-text);
 	font: var(--type-code);
 	overflow-x: auto;
+	max-width: 100%;
 }
 .files-inline-code {
 	padding: 1px var(--space-1);
@@ -1064,12 +1085,51 @@ body[data-tab="agent-page"] {
 .files-alone-actions {
 	display: flex;
 	align-items: center;
+	justify-content: center;
 	gap: var(--space-2);
-	margin-top: var(--space-1);
+	margin-top: var(--space-2);
 	flex-wrap: wrap;
 }
-.empty-state-actions {
+.files-alone-actions button {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-4);
+}
+.files-alone-machines {
+	display: flex;
+	align-items: center;
 	justify-content: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-4);
+	padding-top: var(--space-4);
+	border-top: 1px solid var(--color-border-faint);
+	width: 100%;
+	max-width: var(--size-560);
+}
+.files-alone-machine {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--size-32);
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	color: var(--color-text);
+	font: var(--type-label-sm);
+}
+.files-alone-machine svg {
+	color: var(--color-text-muted);
+	flex: none;
+}
+.files-alone-state {
+	color: var(--color-text-muted);
+	font-weight: 400;
+	padding-left: var(--space-1-5);
+	border-left: 1px solid var(--color-border-subtle);
 }
 
 /* Inline media stage */
@@ -1112,17 +1172,24 @@ body[data-tab="agent-page"] {
 	tab-size: 2;
 }
 .file-code-table tr:hover td {
+	background: var(--color-tint-subtle);
+}
+.file-code-table tr:hover td.file-code-ln {
 	background: var(--color-fill);
 }
 .file-code-ln {
+	position: sticky;
+	left: 0;
+	z-index: var(--z-raised);
 	width: 1%;
 	min-width: var(--size-48);
 	padding: 0 var(--space-3) 0 var(--space-3);
 	text-align: right;
 	vertical-align: top;
 	color: var(--color-text-muted);
+	background: var(--color-canvas);
 	user-select: none;
-	border-right: 1px solid var(--color-border-subtle);
+	border-right: 1px solid var(--color-border-faint);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
@@ -1159,7 +1226,7 @@ body[data-tab="agent-page"] {
 	.files-shell {
 		grid-template-columns: minmax(var(--size-240), var(--size-280)) minmax(0, 1fr);
 		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-xl);
 		box-shadow: var(--shadow-1);
 	}
 	.files-panel[data-view] .files-content,
@@ -1614,15 +1681,27 @@ a.side-row.session-link[aria-current="page"] {
 	align-items: center;
 	gap: var(--space-1-5) var(--space-2);
 	margin: 0;
-	font: var(--type-body);
+	font: var(--type-small);
 	color: var(--color-text-muted);
 	overflow-wrap: anywhere;
 }
-/* The dot after each fact that another fact follows, never trailing into the status badges. */
-.project-fact:has(+ .project-fact)::after {
+/* The lead fact (Folder or repo) sits in a quiet pill; later facts keep a subtle dot between them. */
+.project-fact:first-child {
+	display: inline-flex;
+	align-items: center;
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	box-shadow: var(--shadow-1);
+	font: var(--type-label-xs);
+	color: var(--color-text);
+}
+/* The dot after each fact that another fact follows, never trailing after the lead pill or into the status badges. */
+.project-fact:not(:first-child):has(+ .project-fact)::after {
 	content: "·";
 	margin-left: var(--space-2);
-	color: var(--color-text-muted);
+	color: var(--color-text-faint);
 }
 .project-badges {
 	display: inline-flex;
@@ -1826,10 +1905,11 @@ a.side-row.session-link[aria-current="page"] {
 .project-deploy-live {
 	margin-left: var(--space-1-5);
 	padding: 0 var(--space-1-5);
-	border: 1px solid var(--color-border-strong);
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
 	border-radius: var(--radius-full);
 	font: var(--type-label-xs);
-	color: var(--color-text);
+	color: var(--color-success);
 	vertical-align: 1px;
 	white-space: nowrap;
 }
@@ -1908,14 +1988,18 @@ a.side-row.session-link[aria-current="page"] {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1-5);
-	font: var(--type-body);
-	font-weight: 500;
-	color: var(--color-text);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+	border-radius: var(--radius-full);
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
+	font: var(--type-label-sm);
+	color: var(--color-success);
 	white-space: nowrap;
 }
 .project-open-words .icon {
-	width: var(--icon-size-lg);
-	height: var(--icon-size-lg);
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
 	stroke-width: 2;
 }
 /* The page's ⋯ (and the phone bar's): a solid, outlined button; dot weight comes from .icon.icon-dots. */
@@ -1956,7 +2040,7 @@ a.side-row.session-link[aria-current="page"] {
 	list-style: none;
 }
 .session-list > li + li {
-	border-top: 1px solid var(--color-border-subtle);
+	border-top: 1px solid var(--color-border-faint);
 }
 /* A row: the session's link across it (its title, then its age), and its PR's link over it in the middle column. The
    row's columns are the item's (subgrid), so the PR's width is the room the row leaves it. */
@@ -2144,7 +2228,7 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text);
 }
 .session-when {
-	font: var(--type-small);
+	font: var(--type-code-sm);
 	color: var(--color-text-muted);
 	min-width: 7ch;
 	text-align: right;
@@ -2194,6 +2278,7 @@ a.side-row.session-link[aria-current="page"] {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: -1px;
 	border-color: var(--color-focus);
+	box-shadow: var(--shadow-2);
 }
 .project-page .session-new .session-task:focus-visible {
 	outline: none;
@@ -2204,17 +2289,27 @@ a.side-row.session-link[aria-current="page"] {
 	justify-content: space-between;
 	gap: var(--space-3);
 	min-height: var(--size-36);
-	margin-bottom: var(--space-1-5);
+	padding-bottom: var(--space-3);
+	margin-bottom: var(--space-4);
+	border-bottom: 1px solid var(--color-border-faint);
 }
 /* A card's name a step under the page's title, so the title leads and the cards' contents carry the page. */
 .project-card-head h2 {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
 	font: var(--type-title-2);
 	margin: 0;
 }
 .project-card-count,
 .project-card-note {
-	margin-left: var(--space-2);
-	font: var(--type-small);
+	margin-left: 0;
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	font: var(--type-code-sm);
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 }
