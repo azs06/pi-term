@@ -11,17 +11,20 @@ import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
-import { severalMachines, sizeLabel } from "../../state.js";
+import { machineLabel, settingsHash, sizeLabel } from "../../state.js";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
+import { goTo } from "../../store/route.ts";
 import { FOLDER_ICON, Icon } from "../common/Icon.tsx";
 import {
 	BACK_ICON,
 	CHEVRON_DOWN_ICON as CHEVRON_DOWN,
 	CHEVRON_RIGHT_ICON as CHEVRON_RIGHT,
+	CLOUD_ICON,
 	DEVICE_ICON,
 	EXTERNAL_ICON,
 	FILE_ICON,
 	IMAGE_ICON,
+	REFRESH_ICON,
 	SEARCH_ICON,
 	WRAP_ICON,
 } from "../common/icons.ts";
@@ -228,7 +231,7 @@ export function FilesPanel() {
 										<span className="files-rail-foot-path" title={activeRoot.path}>
 											{activeRoot.path}
 										</span>
-										<span className="files-access-pill">{accessLabel(activeRoot.access)}</span>
+										<span className="tag tag-fill tag-quiet files-access-pill">{accessLabel(activeRoot.access)}</span>
 									</div>
 									{activeRoot.note && <p className="files-rail-foot-note">{activeRoot.note}</p>}
 								</div>
@@ -249,19 +252,23 @@ export function FilesPanel() {
 	);
 }
 
-/* ---------- Centered compact card for loading / offline / no-folders states ---------- */
+/* ---------- Full-width centered card for loading / offline / no-folders states ---------- */
+
+const isOfflineError = (error?: string) => !error || /no machine|offline|asleep|not running|unreachable/i.test(error);
 
 function AloneState({ status, machine, error }: { status: string; machine?: string; error?: string }) {
-	const several = useApp((s) => severalMachines(s.conv.runners));
+	const runners = useApp((s) => s.conv.runners);
+	const openSettings = () => goTo(settingsHash("general"));
+
 	if (status === "loading" || status === "idle") {
 		return (
 			<div className="files-alone-stage">
 				<div className="files-alone-card">
-					<div className="files-alone-icon">
-						<Icon path={FOLDER_ICON} />
-					</div>
-					<h2 className="files-alone-title">Listing folders…</h2>
-					<p className="files-alone-copy">Connecting to your machine to read its accessible folders.</p>
+					<span className="files-alone-icon" aria-hidden="true">
+						<Icon path={FOLDER_ICON} size={20} />
+					</span>
+					<h2 className="files-alone-title">Loading folders…</h2>
+					<p className="files-alone-copy">Connecting to your machine to list accessible directories.</p>
 				</div>
 			</div>
 		);
@@ -270,50 +277,62 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 		return (
 			<div className="files-alone-stage">
 				<div className="files-alone-card">
-					<div className="files-alone-top">
-						<div className="files-alone-icon">
-							<Icon path={FOLDER_ICON} />
-						</div>
-						{machine && (
-							<span className="files-machine-badge is-live">
-								<span className="files-machine-dot" aria-hidden="true" />
-								<span>{machine}</span>
-							</span>
-						)}
-					</div>
+					<span className="files-alone-icon" aria-hidden="true">
+						<Icon path={FOLDER_ICON} size={20} />
+					</span>
 					<h2 className="files-alone-title">No folders shared yet</h2>
-					<p className="files-alone-copy">Add one or more directories to your runner's folder access list to browse them here.</p>
+					<p className="files-alone-copy">
+						{machine ? `${machine} has no folders exposed yet. ` : ""}Add directories to your runner's folder access list to browse them here.
+					</p>
 					<code className="files-alone-code">~/.config/pi-term/access.jsonc → folders</code>
 					<div className="files-alone-actions">
-						<button type="button" className="action-pill" onClick={() => void loadTree()}>
+						<button type="button" className="primary" onClick={() => void loadTree()}>
+							<Icon path={REFRESH_ICON} size={15} />
 							Refresh
+						</button>
+						<button type="button" className="ghost" onClick={openSettings}>
+							Manage machines
 						</button>
 					</div>
 				</div>
 			</div>
 		);
 	}
+	const offline = isOfflineError(error);
 	return (
 		<div className="files-alone-stage">
 			<div className="files-alone-card">
-				<div className="files-alone-top">
-					<div className="files-alone-icon">
-						<Icon path={DEVICE_ICON} />
-					</div>
-					<span className="files-machine-badge is-off">
-						<span className="files-machine-dot" aria-hidden="true" />
-						<span>Offline</span>
-					</span>
-				</div>
-				<h2 className="files-alone-title">No machine connected</h2>
+				<span className="files-alone-icon" aria-hidden="true">
+					<Icon path={DEVICE_ICON} size={20} />
+				</span>
+				<h2 className="files-alone-title">{offline ? "No machine connected" : "Could not load folders"}</h2>
 				<p className="files-alone-copy">
-					{error ? `Could not list folders: ${error}.` : `Files streams directly from ${several ? "one of your machines" : "your Mac runner"} (or cloud box) and refreshes automatically as soon as it reconnects.`}
+					{offline ? "Start your local runner or wake the cloud machine to browse files." : error}
 				</p>
 				<div className="files-alone-actions">
 					<button type="button" className="primary" onClick={() => void loadTree()}>
+						<Icon path={REFRESH_ICON} size={15} />
 						Check again
 					</button>
+					<button type="button" className="ghost" onClick={openSettings}>
+						Manage machines
+					</button>
 				</div>
+				{offline && runners.length > 0 && (
+					<div className="files-alone-machines" aria-label="Configured machines">
+						{runners.map((runner) => {
+							const isCloud = runner.runnerId === "cloud";
+							const label = machineLabel([...runners], runner.runnerId);
+							return (
+								<span key={runner.runnerId} className="files-alone-machine">
+									<Icon path={isCloud ? CLOUD_ICON : DEVICE_ICON} size={14} />
+									<span>{label}</span>
+									<span className="files-alone-state">{runner.online ? "Online" : isCloud ? "Asleep" : "Offline"}</span>
+								</span>
+							);
+						})}
+					</div>
+				)}
 			</div>
 		</div>
 	);
@@ -590,13 +609,13 @@ function DirectoryView({
 
 			<div id="files-body" className="files-body files-dir-body">
 				{dir?.status === "error" ? (
-					<div className="files-empty-inner">
-						<div className="files-alone-icon">
+					<div className="empty-state files-empty-inner">
+						<div className="empty-state-icon">
 							<Icon path={FOLDER_ICON} />
 						</div>
-						<h2 className="files-alone-title">Could not open folder</h2>
-						<p className="files-alone-copy">{dir.error}</p>
-						<div className="files-alone-actions">
+						<h2 className="empty-state-title">Could not open folder</h2>
+						<p className="empty-state-body">{dir.error}</p>
+						<div className="empty-state-actions">
 							{parent && (
 								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
 									Back to parent
@@ -608,15 +627,15 @@ function DirectoryView({
 						</div>
 					</div>
 				) : dir?.status === "ready" && entries.length === 0 ? (
-					<div className="files-empty-inner">
-						<div className="files-alone-icon">
+					<div className="empty-state files-empty-inner">
+						<div className="empty-state-icon">
 							<Icon path={FOLDER_ICON} />
 						</div>
-						<h2 className="files-alone-title">This folder is empty</h2>
-						<p className="files-alone-copy">
+						<h2 className="empty-state-title">This folder is empty</h2>
+						<p className="empty-state-body">
 							No visible files in <code className="files-inline-code">{path}</code>. Hidden dotfiles are excluded from the browser.
 						</p>
-						<div className="files-alone-actions">
+						<div className="empty-state-actions">
 							{parent && (
 								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
 									Back to {crumbs.segments.at(-2)?.label ?? "parent"}
@@ -866,11 +885,13 @@ function MediaStage({ path, media }: { path: string; media: "image" | "video" | 
 	const [failed, setFailed] = useState(false);
 	if (failed) {
 		return (
-			<div className="files-empty-inner">
-				<p className="files-alone-copy">Could not preview this file inline.</p>
-				<a className="action-pill" href={url} target="_blank" rel="noopener">
-					Open raw
-				</a>
+			<div className="empty-state files-empty-inner">
+				<p className="empty-state-body">Could not preview this file inline.</p>
+				<div className="empty-state-actions">
+					<a className="action-pill" href={url} target="_blank" rel="noopener">
+						Open raw
+					</a>
+				</div>
 			</div>
 		);
 	}

@@ -20,7 +20,7 @@ export function UpdateNotice() {
 		if (update !== undefined) el.showPopover?.();
 	}, [update]);
 	return (
-		<div id="update-notice" className="toast update-notice" role="status" aria-live="polite" popover="manual" hidden={update === undefined} ref={ref}>
+		<div id="update-notice" className="toast update-notice surface-raised" role="status" aria-live="polite" popover="manual" hidden={update === undefined} ref={ref}>
 			<span>A new version of PiTerm is ready.</span>
 			<button type="button" className="primary update-reload" onClick={() => location.reload()}>
 				Reload

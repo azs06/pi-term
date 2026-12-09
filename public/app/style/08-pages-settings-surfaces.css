@@ -1,0 +1,2236 @@
+/* A file's line (its table's size, or Markdown) beside Table / Source. */
+.file-read-bar > .file-note {
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+/* A table (pt.css table.t): heads in the muted voice over a control's edge, rows on the page's rules, figures in the
+   mono at the right; it scrolls inside its box when it is wider or longer than the page. */
+.file-table {
+	border: 0;
+	border-radius: 0;
+}
+.file-table table {
+	font: var(--type-body);
+}
+.file-table :is(th, td) {
+	padding: var(--space-2) var(--space-4) var(--space-2) 0;
+}
+.file-table :is(th, td):last-child {
+	padding-right: 0;
+}
+.file-table th {
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+	background: var(--color-bg);
+	border-bottom: 1px solid var(--color-border);
+}
+.file-table td.num {
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+}
+.file-table tbody tr:hover td {
+	background: var(--color-tint-subtle);
+}
+.file-table tbody tr:last-child td {
+	border-bottom: 1px solid var(--color-border-subtle);
+}
+/* Wider than the page (a phone): the edge with more beyond it fades out, so a cut column reads as "scroll for more"
+   (FileText.tsx sets data-more-right / data-more-left as it scrolls). */
+.file-table[data-more-right] {
+	mask-image: linear-gradient(to left, transparent, #000 40px);
+}
+.file-table[data-more-left] {
+	mask-image: linear-gradient(to right, transparent, #000 40px);
+}
+.file-table[data-more-left][data-more-right] {
+	mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+
+/* Memory, Settings, Project, Today, Usage and Agent pages: crisp white cards on the soft page canvas. */
+:is(.memory-page, .settings) .settings-card {
+	--settings-pad-x: var(--space-6);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+	padding: 0 var(--settings-pad-x);
+	overflow: visible;
+}
+@media (max-width: 719px) {
+	:is(.memory-page, .settings) .settings-card {
+		--settings-pad-x: var(--space-4);
+	}
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]) {
+	border-top: 1px solid var(--color-border-faint);
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]):first-child {
+	border-top: 0;
+}
+:is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
+	border-bottom: 0;
+}
+/* Today: expands to full width (--page-x edges) with crisp --radius-xl cards, matching Settings, Memory, and Usage. */
+#today.page-view {
+	padding-inline: var(--page-x);
+}
+#today .today-main {
+	max-width: none;
+	width: 100%;
+}
+.today-main,
+.today-schedule {
+	gap: var(--section-gap);
+}
+.today-next,
+.today-schedule > .today-day,
+.today-attention,
+.today-recent,
+.today-side {
+	padding: var(--card-pad-y) var(--card-pad-x);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+}
+/* Usage blocks as crisp --radius-xl cards on the canvas, matching Settings and Projects. */
+.usage-column,
+#usage-body,
+#usage-rail {
+	gap: var(--section-gap);
+}
+.usage-figure,
+.usage-empty,
+.usage-figure-chart,
+.usage-section {
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+}
+.usage-figure-chart,
+.usage-section {
+	padding: var(--card-pad-y) var(--card-pad-x);
+}
+.usage-day.picked .usage-bar {
+	fill: var(--color-accent-solid);
+}
+/* Wider than the card all the same (a long model name, a narrow phone): a shadow at the edge with more beyond it,
+   covered by one in the card's colour that scrolls with the table once that edge is reached (no script). */
+.file-table,
+.file-table th {
+	background: var(--color-surface);
+}
+/* Agent page: expands to full width (--page-x edges) with crisp --radius-xl cards, matching Settings and Usage. */
+#agent-page.page-view {
+	padding-inline: var(--page-x);
+}
+#agent-page .agent-form {
+	max-width: none;
+	width: 100%;
+}
+.agent-form {
+	gap: var(--section-gap);
+}
+.agent-sec {
+	padding: var(--card-pad-y) var(--card-pad-x);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+}
+.agent-form .agent-grant button.ghost {
+	min-height: max(var(--size-32), var(--control-h-sm));
+	padding: 0 var(--space-3);
+	font: var(--type-label-sm);
+	line-height: 1;
+}
+@media (max-width: 640px) {
+	.agent-form .agent-grant button.ghost {
+		min-height: var(--touch-target);
+	}
+}
+.settings .settings-card > .setting {
+	min-height: 0;
+	padding: var(--space-4) 0;
+}
+.settings .settings-card > .sheet-note {
+	padding: var(--space-4) 0;
+}
+.settings .settings-card + .settings-card {
+	margin-top: var(--space-4);
+}
+.memory-page .memory-section {
+	margin-top: var(--space-6);
+}
+
+/* Artifacts toolbar, search field, Public-only toggle, and centered empty state card. */
+.artifact-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-3);
+	margin-bottom: var(--space-5);
+}
+.artifact-search {
+	position: relative;
+	flex: 1 1 var(--size-240);
+	min-width: var(--size-200);
+}
+.artifact-search-icon {
+	position: absolute;
+	left: var(--space-3);
+	top: 50%;
+	transform: translateY(-50%);
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	color: var(--color-text-muted);
+	pointer-events: none;
+}
+.artifact-search #artifacts-search {
+	width: 100%;
+	max-width: none;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3) 0 var(--space-8);
+	margin: 0;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+}
+.artifact-search #artifacts-search:focus-visible {
+	border-color: var(--color-focus);
+}
+.artifact-vis-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-label-sm);
+	box-shadow: var(--shadow-1);
+	cursor: pointer;
+	white-space: nowrap;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.artifact-vis-btn:hover {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+	}
+}
+.artifact-vis-btn[aria-pressed="true"] {
+	background: var(--color-success-bg);
+	border-color: var(--color-success-border);
+	color: var(--color-success);
+}
+.artifact-empty:not([hidden]) {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: var(--space-2);
+	padding: var(--space-10) var(--space-6);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+}
+.artifact-empty-icon {
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-44);
+	height: var(--size-44);
+	margin-bottom: var(--space-1);
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+}
+.artifact-empty-title {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	margin: 0;
+}
+.artifact-empty-copy {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	max-width: var(--size-420);
+}
+.artifact-empty-cta {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	margin-top: var(--space-2);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-4);
+}
+.artifact-starters {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-4);
+	padding-top: var(--space-4);
+	border-top: 1px solid var(--color-border-faint);
+	width: 100%;
+	max-width: var(--size-560);
+}
+.artifact-starter {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--size-32);
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+	font: var(--type-label-sm);
+	cursor: pointer;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.artifact-starter:hover {
+		background: var(--color-surface);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+		box-shadow: var(--shadow-1);
+	}
+}
+
+/* A project's page on a computer: crisp white cards on the soft canvas. */
+@media (min-width: 720px) {
+	.project-grid {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		max-width: var(--page-lead);
+		gap: var(--section-gap);
+	}
+	.project-grid:has(> .project-side) > .project-col {
+		gap: var(--section-gap);
+	}
+	.project-page .project-card {
+		padding: var(--space-5) var(--space-6);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-xl);
+		box-shadow: var(--shadow-1);
+	}
+	.project-page .project-card-head {
+		min-height: 0;
+		margin: 0 0 var(--space-4);
+	}
+	.project-page #project-notes.project-card {
+		border-left: 1px solid var(--color-border-subtle);
+		padding: var(--space-5) var(--space-6);
+	}
+	/* Instructions' own Add or Edit is the section head's here; the phone's under its text is not drawn. */
+	.project-page .project-phone-edit {
+		display: none;
+	}
+}
+
+/*
+ * A project's page on a phone, kept short: the repo and its cloud copy (a folder's cloud copy alone; the rest is in the
+ * rows below), a new session's task, the sessions as flat rows of two lines (not a card), then one card of rows that
+ * unfold in place: Instructions, Files or Repository, the notes, Recently deleted.
+ */
+@media (max-width: 719px) {
+	.project-fact[data-phone="hidden"] {
+		display: none;
+	}
+	/* One fact left on its line: no dot after it. */
+	.project-facts-line .project-fact::after {
+		content: none;
+	}
+	/* A folder's line has nothing left on a phone unless an active status badge is showing. */
+	.project-facts-line:not(.project-machine):not(:has(> .project-fact:not([data-phone="hidden"]), > .project-badges)) {
+		display: none;
+	}
+	.project-head {
+		margin-bottom: var(--space-4);
+	}
+	.project-page #project-sessions.project-card {
+		padding: var(--space-3) var(--space-4);
+		margin-bottom: var(--space-4);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-1);
+	}
+	.project-page .project-fold,
+	.project-page .project-trash-row {
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+	}
+	#project-sessions .project-card-head {
+		min-height: 0;
+		margin-bottom: var(--space-2);
+	}
+	.session-list {
+		margin-top: var(--space-1-5);
+	}
+	.session-row {
+		margin: 0;
+		padding-inline: 0;
+		border-radius: 0;
+	}
+	.session-title {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.session-pr .pr-icon {
+		width: var(--icon-size-sm);
+		height: var(--icon-size-sm);
+	}
+	.project-phone-edit {
+		margin-top: var(--space-2);
+	}
+	/* The notes' Edit and Ask Main to update, side by side under them. */
+	.project-phone-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+}
+
+/* Settings' other rows (built-in connectors, MCP servers, forms, branch rules) in line with the card's 18px edge. */
+.settings :is(.integration-row, .connector-add > summary, .connector > .setting, .connector > .sheet-note, .connector > .connector-tools, .connector-empty, .connector-form, .branch-rule) {
+	padding-left: 0;
+	padding-right: 0;
+}
+.settings .connector > .setting {
+	min-height: 0;
+	padding-block: var(--space-4);
+}
+.settings .theme-setting {
+	gap: var(--space-2) var(--space-4);
+}
+/* Clickable card rows fill edge-to-edge on hover without clipping focus rings on the card. */
+.settings .settings-card > a.setting-link,
+.settings .settings-card > button.setting-link {
+	width: calc(100% + 2 * var(--settings-pad-x));
+	margin-inline: calc(-1 * var(--settings-pad-x));
+	padding-inline: var(--settings-pad-x);
+}
+.settings .settings-card > a.setting-link:first-child,
+.settings .settings-card > button.setting-link:first-child {
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+}
+.settings .settings-card > a.setting-link:last-child,
+.settings .settings-card > button.setting-link:last-child {
+	border-radius: 0 0 calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px);
+}
+.settings .settings-card > a.setting-link:only-child,
+.settings .settings-card > button.setting-link:only-child {
+	border-radius: calc(var(--radius-xl) - 1px);
+}
+.settings .connector-add.settings-card > summary {
+	width: calc(100% + 2 * var(--settings-pad-x));
+	margin-inline: calc(-1 * var(--settings-pad-x));
+	padding-inline: var(--settings-pad-x);
+	border-radius: calc(var(--radius-xl) - 1px);
+}
+.settings .connector-add.settings-card[open] > summary {
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+}
+/* Built-in connector rows live inside <li> (often beside an Add button): bleed the hover cleanly across the whole <li>. */
+.settings .integrations-list > li {
+	box-sizing: border-box;
+	width: calc(100% + 2 * var(--settings-pad-x));
+	margin-inline: calc(-1 * var(--settings-pad-x));
+	padding-inline: var(--settings-pad-x);
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.settings .integrations-list > li:first-child {
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+}
+.settings .integrations-list > li:last-child {
+	border-radius: 0 0 calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px);
+}
+.settings .integrations-list > li:only-child {
+	border-radius: calc(var(--radius-xl) - 1px);
+}
+@media (hover: hover) {
+	.settings .integrations-list > li:hover {
+		background: var(--color-tint-subtle);
+	}
+}
+.settings .integrations-list > li > .integration-row {
+	padding-block: var(--space-4);
+	border-radius: 0;
+	background: transparent;
+}
+.settings .integrations-list > li > .integration-row:hover {
+	background: transparent;
+}
+/* Deployment: tactile machined refresh button, clean live row without underline, emerald Live badge with dot, and hover ↗ reveal. */
+.settings .deploy-check {
+	min-width: var(--size-32);
+	min-height: var(--size-32);
+	width: var(--size-32);
+	height: var(--size-32);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	box-shadow: var(--shadow-1);
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard);
+}
+.settings .deploy-check .icon {
+	transition: transform var(--duration-moderate) var(--ease-standard);
+}
+@media (hover: hover) {
+	.settings .deploy-check:hover:not(:disabled) {
+		color: var(--color-text);
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		box-shadow: var(--shadow-2);
+	}
+}
+.settings .deploy-check:active:not(:disabled) {
+	box-shadow: none;
+}
+@media (pointer: coarse) {
+	.settings .deploy-check {
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
+}
+.settings .deploy-live {
+	padding-block: var(--space-4);
+}
+.settings .deploy-live .deploy-title {
+	font-weight: 600;
+}
+.settings .deploy-title {
+	display: -webkit-box;
+	-webkit-line-clamp: 1;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+@media (max-width: 640px) {
+	.settings .deploy-title {
+		-webkit-line-clamp: 2;
+	}
+}
+.settings .deploy-meta .mono {
+	font: semi-condensed 400 0.92em/1 var(--font-mono);
+}
+.settings .deploy-error {
+	color: var(--color-danger);
+}
+.settings .deploy-row-end {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-2);
+}
+.settings .deploy-out {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+	color: var(--color-text-muted);
+	opacity: 0;
+	transition:
+		opacity var(--duration-base) var(--ease-standard),
+		transform var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard);
+}
+.settings a.setting-link:hover .deploy-out,
+.settings a.setting-link:focus-visible .deploy-out {
+	opacity: 1;
+	color: var(--color-text);
+}
+@media (hover: none) {
+	.settings .deploy-out {
+		opacity: 1;
+		color: var(--color-text-faint);
+	}
+}
+.settings .deploy-live-pill {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-1-5);
+	height: var(--size-24);
+	padding: 0 var(--space-2) 0 var(--space-2);
+	border: 1px solid var(--color-success-border);
+	border-radius: var(--radius-full);
+	background: var(--color-success-bg);
+	color: var(--color-success);
+	font: var(--type-label-xs);
+	line-height: 1;
+	white-space: nowrap;
+}
+.settings .deploy-live-dot {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: var(--color-success-mark);
+	box-shadow: 0 0 0 2px var(--color-success-halo);
+	flex: none;
+}
+.settings .deploy-live-pill[data-guessed] {
+	padding-inline: var(--space-2);
+	border-color: var(--color-border);
+	background: transparent;
+	color: var(--color-text-muted);
+}
+.settings .deploy-state {
+	font: var(--type-label-sm);
+	white-space: nowrap;
+}
+.settings .deploy-state-muted {
+	padding: 3px var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+}
+.settings .deploy-state-fail {
+	color: var(--color-danger);
+}
+/* Settings' legend of the status dot: carded in a two-column grid (one column on phone), each dot aligned beside its
+   name and explanation, with Ready keeping its empty column visibly dot-less. */
+.dot-legend {
+	list-style: none;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-3) var(--space-6);
+	margin: 0;
+	padding: var(--space-4) 0;
+}
+.dot-legend li {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	min-width: 0;
+}
+/* The shared dot (.status-dot: its size, and its ink edge on the page), as the sidebar draws it; Ready's place keeps
+   the column. */
+.dot-legend :is(.status-dot, .dot-legend-none) {
+	flex: none;
+	margin-top: var(--space-1-5);
+}
+.dot-legend-none {
+	width: var(--size-8);
+	height: var(--size-8);
+}
+.dot-legend-text {
+	display: grid;
+	gap: var(--space-0-5);
+	min-width: 0;
+}
+.dot-legend-name {
+	font: var(--type-label);
+	color: var(--color-text);
+}
+.dot-legend small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+@media (max-width: 640px) {
+	.dot-legend {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-3);
+	}
+}
+/* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
+.project-page .session-new,
+.settings .connector-add :is(input, textarea, select) {
+	border-color: var(--color-border-strong);
+}
+.settings button.danger:not(.menu-row) {
+	border-color: var(--color-danger);
+	background: var(--color-surface);
+	color: var(--color-danger);
+	box-shadow: var(--shadow-1);
+}
+@media (hover: hover) {
+	.settings button.danger:not(.menu-row):hover:not(:disabled) {
+		background: var(--color-danger-bg);
+		border-color: var(--color-danger);
+		color: var(--color-danger);
+		box-shadow: var(--shadow-2);
+	}
+}
+/* Tactile button & row micro-motion gated cleanly under prefers-reduced-motion: no-preference so color/border feedback works for everyone. */
+@media (prefers-reduced-motion: no-preference) {
+	@media (hover: hover) {
+		button:where(.ghost, .danger:not(.menu-row)):hover:not(:disabled),
+		.changes-chip:hover,
+		.starter:hover,
+		.memory-act-forget:hover:not(:disabled),
+		.branch-rule button:not(.primary):hover:not(:disabled),
+		.show-earlier:hover:not(:disabled),
+		.bar .tree-refresh:hover,
+		:is(.page-actions, .project-page) .project-head-more:hover,
+		.settings .deploy-check:hover:not(:disabled),
+		.settings button.danger:not(.menu-row):hover:not(:disabled) {
+			transform: translateY(-1px);
+		}
+		button:where(.primary:not(.round)):hover:not(:disabled),
+		.chat-delete .danger-button:hover:not(:disabled) {
+			transform: translateY(-0.5px);
+		}
+		button:where(.ghost:hover:not(:disabled)) .icon-plus {
+			transform: scale(1.12);
+		}
+		button:where(.ghost:hover:not(:disabled)) .icon-spin,
+		.settings .deploy-check:hover:not(:disabled) .icon-spin {
+			transform: rotate(45deg);
+		}
+	}
+	button:where(.ghost, .danger:not(.menu-row)):active:not(:disabled),
+	button:where(.primary:not(.round)):active:not(:disabled),
+	.changes-chip:active,
+	.starter:active,
+	.memory-act-forget:active:not(:disabled),
+	.chat-delete .danger-button:active:not(:disabled),
+	.show-earlier:active:not(:disabled),
+	.bar .tree-refresh:active,
+	:is(.page-actions, .project-page) .project-head-more:active,
+	.settings .deploy-check:active:not(:disabled) {
+		transform: translateY(0.5px);
+	}
+	.settings .deploy-out {
+		transform: translate(-2px, 2px);
+	}
+	.settings a.setting-link:hover .deploy-out,
+	.settings a.setting-link:focus-visible .deploy-out {
+		transform: translate(0, 0);
+	}
+}
+/* A row that is itself a button (a phone's Connectors, Approvals): divider rules come from the card, not a control edge. */
+.settings .settings-card > button.setting:not([hidden]) {
+	border: 0;
+	border-top: 1px solid var(--color-border-subtle);
+	box-shadow: none;
+}
+.settings .settings-card > button.setting:not([hidden]):first-child {
+	border-top: 0;
+}
+/* A machine's value inside a line of words (a branch, a PR's number, a size): the mono, a step smaller. */
+.project-page :is(.session-pr, .project-file small) .mono {
+	font: semi-condensed 400 0.92em/1 var(--font-mono);
+}
+
+/* ==========================================================================================================================
+   Agent faces (ui/common/faces.ts, Avatar in ui/common/Icon.tsx): an agent may wear one of twelve illustrated characters
+   instead of its letter tile. Only the tile itself and its inner SVG feature motion are styled here; where it sits stays
+   its place's.
+   ========================================================================================================================== */
+/* The face is its own tile: drawn on a 64-grid square whose corners are 23% round, at whatever size its place gives. */
+.agent-avatar.agent-face {
+	padding: 0;
+	overflow: hidden;
+	background: none;
+	border-radius: 23%;
+}
+.agent-face > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+/*
+ * Subtle per-feature face animations: keep the rounded tile and silhouette anchored while animating semantic SVG groups
+ * (f-eyes, f-top, f-body, f-dot-1, f-dot-2, f-spark, f-z, f-light). Roster thumbnails, @-mentions and historical cards
+ * stay still; compact sidebar rows only animate active states (working, turn, and a one-shot transition into failed);
+ * larger surfaces (chat header, empty chat, page hero, picker preview) also blink gently when ready and breathe asleep.
+ */
+@media (prefers-reduced-motion: no-preference) {
+	:is(.agent-face, .face-state-art) :is(.f-eyes, .f-brows, .f-top, .f-body, .f-mouth, .f-dot-1, .f-dot-2, .f-dot-3, .f-spark, .f-z, .f-light) {
+		transform-box: fill-box;
+		transform-origin: center;
+	}
+
+	/* Working: staggered thought dots / LED loader dots / sparks / spores pulse softly; antenna/visor light glows gently. */
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-1 {
+		animation: face-dot var(--face-dot) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-2 {
+		animation: face-dot var(--face-dot) var(--ease-loop) calc(var(--face-phase, 0s) + var(--face-dot-stagger)) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-dot-3 {
+		animation: face-dot var(--face-dot) var(--ease-loop) calc(var(--face-phase, 0s) + 2 * var(--face-dot-stagger)) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="working"] .f-light {
+		animation: face-glow var(--face-glow) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+
+	/* Your turn: gentle attentive perk on ears/antenna/cap + soft spark pulse. */
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-top {
+		animation: face-perk var(--face-perk) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+	:is(.agent-face:not(.mention-avatar):not(.approval-tile):not(.report-tile):not(.agent-ask-tile):not(.agent-proposal-tile):not(.turn-face), .face-state-art)[data-expression="turn"] .f-spark {
+		animation: face-spark var(--face-spark) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+
+	/* Failed: one-shot sympathetic wince only on a live transition into failed (gated by Avatar's data-enter). */
+	.agent-face[data-enter="failed"] .f-eyes {
+		animation: face-fail-wince var(--face-wince) var(--ease-decelerate) 1;
+	}
+	.agent-face[data-enter="failed"] :is(.f-top, .f-brows) {
+		animation: face-fail-dip var(--face-wince) var(--ease-decelerate) 1;
+	}
+
+	/* Larger / featured surfaces: occasional ready & turn blink, slow working gaze drift, cozy asleep breath + Z drift. */
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="ready"] .f-eyes {
+		animation: face-blink var(--face-blink) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="turn"] .f-eyes {
+		animation: face-blink var(--face-blink-fast) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="working"] .f-eyes {
+		animation: face-think-drift var(--face-drift) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="asleep"] .f-body {
+		animation: face-breathe var(--face-breathe) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+	:is(.empty-face, .page-face, .agent-tile-hero, #bar-agent-avatar, .face-state-art)[data-expression="asleep"] .f-z {
+		animation: face-z-drift var(--face-drift) var(--ease-loop) var(--face-phase, 0s) infinite;
+	}
+}
+
+@keyframes face-blink {
+	0%, 92%, 100% { transform: scaleY(1); }
+	95.5% { transform: scaleY(0.12); }
+}
+@keyframes face-dot {
+	0%, 100% { transform: translateY(0) scale(1); opacity: 0.95; }
+	50% { transform: translateY(-1.5px) scale(1.12); opacity: 0.55; }
+}
+@keyframes face-glow {
+	0%, 100% { opacity: 1; transform: scale(1); }
+	50% { opacity: 0.72; transform: scale(1.08); }
+}
+@keyframes face-think-drift {
+	0%, 100% { transform: translate(0, 0); }
+	50% { transform: translate(0.9px, -0.7px); }
+}
+@keyframes face-perk {
+	0%, 82%, 100% { transform: translateY(0); }
+	89% { transform: translateY(-1.8px); }
+	95% { transform: translateY(0); }
+}
+@keyframes face-spark {
+	0%, 100% { transform: scale(1); opacity: 1; }
+	50% { transform: scale(0.76); opacity: 0.55; }
+}
+@keyframes face-fail-wince {
+	0% { transform: scaleY(1) translateY(0); }
+	35% { transform: scaleY(0.55) translateY(1.2px); }
+	70% { transform: scaleY(0.92) translateY(0.4px); }
+	100% { transform: scaleY(1) translateY(0); }
+}
+@keyframes face-fail-dip {
+	0% { transform: translateY(0); }
+	40% { transform: translateY(1.8px); }
+	100% { transform: translateY(0); }
+}
+@keyframes face-breathe {
+	0%, 100% { transform: scale(1); }
+	50% { transform: scale(1.03, 0.975); }
+}
+@keyframes face-z-drift {
+	0%, 100% { transform: translate(0, 0); opacity: 0.95; }
+	55% { transform: translate(0.8px, -2px); opacity: 0.45; }
+}
+/*
+ * An emoji on its tile: drawn in the system's emoji font, about six tenths of the tile at every size (the sidebar's
+ * 30px, the header's 26px, the form's, the empty chat's large one), on a quiet tile when it has no colour of its own.
+ */
+.agent-avatar[data-emoji] {
+	font-family: var(--font-emoji);
+	font-weight: 400;
+	font-size: var(--font-size-20);
+	line-height: 1;
+}
+.agent-avatar[data-emoji]:not([data-color]) {
+	background: var(--color-fill);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+}
+.sidebar .agent-avatar[data-emoji] {
+	font-size: var(--glyph-size-18);
+}
+.sidebar .agent-avatar[data-emoji]:not([data-color]) {
+	background: var(--color-fill-hover);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+}
+:is(.bar-agent, .page-lead-slot) .agent-avatar[data-emoji],
+.agent-avatar.turn-face[data-emoji],
+.agent-avatar.waitbar-face[data-emoji],
+.agent-avatar.approval-tile[data-emoji] {
+	font-size: var(--glyph-size-15);
+}
+.agent-form .agent-tile[data-emoji] {
+	font-size: var(--glyph-size-24);
+}
+.agent-avatar.empty-face[data-emoji] {
+	font-size: var(--glyph-size-38);
+}
+/* An emoji shows where a face shows in a wide screen's chat header (a letter tile doesn't). */
+@media (min-width: 641px) {
+	.bar-agent .agent-avatar[data-emoji] {
+		display: grid;
+		flex: none;
+	}
+}
+/* Where a face shows beyond the sidebar rows (which size it already): a wide screen's chat header shows a face where it
+   shows no letter tile, an agent's or Main's (a phone's bar keeps to the name, as the ChatGPT and Claude apps do: its
+   drawer and the chat's empty screen show the face); the empty screen of an agent's chat puts it over its question, and
+   Main's face takes the mark's place on Main's; an approval card's graphite header puts it beside who is asking. */
+@media (min-width: 641px) {
+	.bar-agent .agent-avatar.agent-face {
+		display: block;
+		flex: none;
+		width: var(--size-26);
+		height: var(--size-26);
+	}
+}
+.agent-avatar.empty-face {
+	width: var(--size-64);
+	height: var(--size-64);
+	margin: 0 auto var(--space-4);
+}
+.agent-avatar.turn-face {
+	border-radius: var(--radius-sm);
+	flex: none;
+	width: var(--size-26);
+	height: var(--size-26);
+}
+/*
+ * The avatar picker (agents/AvatarPicker.tsx): the tile beside the name is a button; it opens a popover anchored to it
+ * (a bottom sheet on a phone, as the confirm sheet is) with three tabs, Faces, Letter and Emoji. The faces are the
+ * twelve as buttons (six across on desktop, four across on phones), the one worn with an ink ring (never amber:
+ * selection is ink), then how it looks in each state on the page's own surface (its dots the page's, 3:1 on it).
+ */
+.avatar-anchor {
+	position: relative;
+	align-self: center;
+}
+.agent-head .avatar-anchor {
+	grid-column: 1;
+	grid-row: 2;
+}
+.avatar-button {
+	display: grid;
+	place-items: center;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: none;
+	cursor: pointer;
+}
+.avatar-button:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-text);
+	outline-offset: var(--focus-ring-offset);
+}
+.avatar-button[data-invalid] .agent-tile {
+	outline: var(--focus-ring-width) solid var(--color-danger);
+	outline-offset: var(--focus-ring-offset);
+}
+.avatar-pop {
+	position: absolute;
+	top: calc(100% + var(--space-2));
+	left: 0;
+	z-index: calc(var(--z-sticky) + 1);
+	display: grid;
+	gap: var(--space-3);
+	width: min(var(--size-560), calc(100vw - var(--size-48)));
+	max-height: min(70vh, var(--size-640));
+	overflow-y: auto;
+	padding: var(--space-3);
+	border: 1px solid var(--color-border-overlay);
+	border-radius: var(--radius-lg);
+	background: var(--color-bg);
+	box-shadow: var(--shadow-4);
+}
+.avatar-scrim {
+	display: none;
+}
+.avatar-pop-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.avatar-done {
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-3);
+}
+.avatar-tab {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+.avatar-letters {
+	max-width: 8em;
+}
+.avatar-emoji {
+	display: grid;
+	grid-template-columns: repeat(8, minmax(0, 1fr));
+	gap: var(--space-1-5);
+}
+.avatar-emoji-pick {
+	display: grid;
+	place-items: center;
+	aspect-ratio: 1;
+	min-height: 0;
+	padding: 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-bg);
+	font: 400 var(--glyph-size-22)/1 var(--font-emoji);
+	cursor: pointer;
+}
+.avatar-emoji-pick:hover {
+	border-color: var(--color-text);
+}
+.avatar-emoji-pick[aria-pressed="true"] {
+	border: 2px solid var(--color-text);
+}
+.face-note,
+.face-quiet {
+	margin: 0;
+	color: var(--color-text-muted);
+	font: var(--type-body);
+}
+.face-picks {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: var(--space-2);
+}
+.face-pick {
+	display: grid;
+	place-items: center;
+	aspect-ratio: 1;
+	min-height: 0;
+	padding: var(--space-1-5);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-lg);
+	background: var(--color-bg);
+	cursor: pointer;
+}
+.face-pick:hover {
+	border-color: var(--color-text);
+}
+.face-pick[aria-pressed="true"] {
+	padding: var(--space-1);
+	border: 2px solid var(--color-text);
+}
+.face-pick > svg,
+.face-state-art > svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+.face-pick > svg {
+	max-width: var(--size-56);
+	max-height: var(--size-56);
+}
+.face-preview {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--space-2);
+}
+.face-preview[data-count="5"] {
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: var(--space-1-5);
+}
+.face-preview[data-count="5"] .face-state {
+	padding: var(--space-2);
+}
+.face-preview[data-count="5"] .face-state-art {
+	width: var(--size-38);
+	height: var(--size-38);
+}
+.face-preview[data-count="5"] .face-state-word {
+	font-size: var(--font-size-12);
+	gap: var(--space-1);
+}
+.face-preview[data-count="5"] .face-state small {
+	font-size: var(--font-size-11);
+}
+/* Each state on the page's surface, in light and in dark, its words in the page's ink. */
+.face-state {
+	display: grid;
+	align-content: start;
+	gap: var(--space-1-5);
+	min-width: 0;
+	padding: var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-fill);
+	color: var(--color-text);
+}
+.face-state-art {
+	display: block;
+	width: var(--size-44);
+	height: var(--size-44);
+	border-radius: 23%;
+	overflow: hidden;
+}
+.face-state-copy {
+	display: grid;
+	gap: 3px;
+	min-width: 0;
+}
+.face-state-word {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	font: var(--type-label);
+}
+.face-state small {
+	color: var(--color-text-muted);
+	font: var(--type-caption);
+}
+@media (max-width: 640px) {
+	/* The picker as a bottom sheet over a scrim, flat to the screen's foot, as the confirm sheet is. */
+	.avatar-scrim {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: calc(var(--z-dialog) - 1);
+		background: var(--color-scrim);
+	}
+	.avatar-pop {
+		position: fixed;
+		inset: auto 0 0;
+		z-index: var(--z-dialog);
+		width: 100%;
+		max-height: calc(100dvh - var(--size-48));
+		padding: var(--space-5) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+		border: 0;
+		border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+		box-shadow: none;
+		box-sizing: border-box;
+	}
+	.avatar-button {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+	.avatar-done {
+		min-height: var(--touch-target);
+	}
+	.avatar-kinds > button {
+		min-height: var(--touch-target);
+	}
+	/* Four to a row, three even rows of the twelve. */
+	.face-picks {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: var(--space-2);
+	}
+	.face-pick {
+		padding: var(--space-2);
+	}
+	.face-pick[aria-pressed="true"] {
+		padding: var(--space-1-5);
+	}
+	/* Compact horizontal state rows on phones so five (or three) states never leave an orphan card. */
+	.face-preview,
+	.face-preview[data-count="5"] {
+		grid-template-columns: 1fr;
+		gap: var(--space-2);
+	}
+	.face-state,
+	.face-preview[data-count="5"] .face-state {
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-2);
+	}
+	.face-state-art,
+	.face-preview[data-count="5"] .face-state-art {
+		width: var(--size-40);
+		height: var(--size-40);
+	}
+	.avatar-emoji {
+		grid-template-columns: repeat(6, minmax(0, 1fr));
+	}
+}
+
+/*
+ * ---------- The phone (up to 640px wide): the redesign's phone screens ----------
+ * Everything here is inside the phone query, so the desktop look is untouched. 640px is where the bar's pieces already
+ * take their phone form (the temporary toggle as a round icon, the agent's tile gone).
+ */
+.bar-new-chat {
+	display: none;
+}
+@media (max-width: 640px) {
+	/*
+	 * The top bar is the page's header, as on a computer: the page's surface and ink, a rule under it, in light and in
+	 * dark (only the drawer stays graphite). The menu, or Back on a step below a page, the title, and the chat's or
+	 * page's own action at the right end. Everything in it reads on the page's tokens (its dots carry the page's ink
+	 * edge). A full-screen page over the chat (a file, the recently deleted files) carries the same bar.
+	 */
+	body[data-tab] .bar {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		gap: var(--space-1);
+		min-height: calc(var(--size-56) + env(safe-area-inset-top));
+		padding: calc(6px + env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) var(--space-1-5) max(6px, env(safe-area-inset-left));
+		background: var(--color-bg);
+		border-bottom: 0;
+		box-shadow: 0 1px 0 var(--color-border-subtle);
+	}
+	/* One leading control, as the ChatGPT and Claude apps have: Back on a step below a page (it leads up to the page,
+	   which has the menu), the menu everywhere else. A swipe from the edge still opens the drawer anywhere. */
+	.bar-start:has(> .page-back) > #sidebar-toggle {
+		display: none;
+	}
+	.bar-start,
+	.bar-end {
+		margin: 0;
+	}
+	/* Icons in the bar's ink, not muted: they are its controls. 44px each (a finger's). */
+	.bar .icon-button,
+	.bar .temp-toggle:not([aria-pressed="true"]) {
+		color: var(--color-text);
+	}
+	.bar .icon-button {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+	/* The pressed Temporary: a 36px disc inside its 44px target, clear of the bar's edge, not a 44px pale disc against
+	   it. */
+	.bar .temp-toggle[aria-pressed="true"] {
+		padding: var(--space-1);
+		border-color: transparent;
+		background-clip: content-box;
+		box-shadow: none;
+	}
+	.bar .project-chip {
+		border-color: var(--color-border-strong);
+	}
+	.bar-new-chat {
+		display: inline-grid;
+	}
+	/* A page's name: on the left after the menu, at the bar's title size. */
+	.bar .view-title {
+		font: var(--type-title-1);
+		letter-spacing: var(--tracking-title);
+		padding-left: var(--space-1);
+	}
+
+	/*
+	 * On the chat the title is the agent's name with its day beside it (the model picker is in the composer). The name
+	 * opens the agent's menu on a tap, as it does on a computer.
+	 */
+	body[data-tab="agent"]:not([data-thread]) .bar-center {
+		flex-direction: column;
+		align-items: flex-start;
+		justify-content: center;
+		gap: 0;
+		padding-left: var(--space-1);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent {
+		max-width: 100%;
+		padding-left: 0;
+	}
+	/* An agent's name is a button (its focus ring needs the room): its padding keeps the words in line with the day's. */
+	body[data-tab="agent"]:not([data-thread]) .bar-agent[data-agent] {
+		padding-left: var(--space-1-5);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent[role="button"] {
+		min-height: var(--touch-target);
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent-text {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-name {
+		font: var(--type-title-2);
+		max-width: none;
+	}
+	body[data-tab="agent"]:not([data-thread]) .bar-agent .bar-agent-status {
+		flex: 0 1 auto;
+		min-width: 0;
+		padding: 1px var(--space-2);
+		font: var(--type-code-sm);
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* A page over the chat: the same bar, its title at the bar's size, its Back and Close 44px. */
+	.sheet.page > .panel-head {
+		min-height: calc(var(--size-56) + env(safe-area-inset-top));
+		padding-top: calc(6px + env(safe-area-inset-top));
+		padding-bottom: var(--space-1-5);
+		padding-right: max(6px, env(safe-area-inset-right));
+		background: var(--color-bg);
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.sheet.page > .panel-head h2 {
+		font: var(--type-title-1);
+		letter-spacing: var(--tracking-title);
+		color: var(--color-text);
+	}
+	.sheet.page > .panel-head .icon-button {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		color: var(--color-text);
+	}
+
+	/*
+	 * The chat's foot: an approval card grows to the request it shows until it and the composer take about 70% of the
+	 * screen, so what is approved is read whole in most cases and a little of the chat stays in view above; beyond that
+	 * the request scrolls in its box, its foot fading, with Show all under it (see the approval card above). With the
+	 * keyboard up the strip keeps room for a few lines of the request rather than shrinking it away. The composer sits
+	 * just clear of the home indicator, not a full gap above it.
+	 */
+	.approvals {
+		/* Never so tall that the composer leaves the screen: the bar and the composer keep about 200px. */
+		max-height: min(max(calc(70dvh - var(--size-120)), var(--size-280)), calc(100dvh - var(--size-200)));
+	}
+	.approvals:not(.approvals-docked):has(.approval-room[data-all]) {
+		max-height: calc(100dvh - var(--size-200));
+	}
+	/* A short screen (a small phone, the keyboard up): the card's fixed parts close up so the request keeps a few lines;
+	   its choices stay full touch targets. */
+	@media (max-height: 600px) {
+		.approval {
+			gap: var(--space-2);
+			padding-top: var(--space-2);
+		}
+		.approval > .approval-foot {
+			gap: var(--space-1-5);
+			padding-bottom: var(--space-2);
+		}
+		.approval-foot > .approval-actions button {
+			min-height: var(--size-38);
+		}
+	}
+	.composer {
+		padding: var(--space-3) var(--space-3) var(--space-2);
+		margin-bottom: max(10px, env(safe-area-inset-bottom));
+	}
+
+	/* A new chat (Empty.dc.html): PiTerm's tile, "Your turn" in words (no dot: amber is an agent waiting on you), what
+	   happens next, then the app's own starters as a row of outlined buttons that wraps; the composer under them, ready. */
+	.empty {
+		max-width: none;
+		margin: 12dvh 0 0;
+		padding: 0 var(--space-1);
+		text-align: left;
+	}
+	/* An agent's face stands where Main's mark does: at the start of the left-aligned lines, the mark's size. */
+	.brand-mark.empty-mark,
+	.agent-avatar.empty-face {
+		width: var(--size-48);
+		height: var(--size-48);
+		margin: 0 0 var(--space-5);
+	}
+	.empty-title {
+		font: var(--type-display);
+	letter-spacing: var(--tracking-display);
+		letter-spacing: var(--tracking-title);
+		margin: 0 0 var(--space-2);
+	}
+	#empty-text {
+		font: var(--type-reading);
+		color: var(--color-text-muted);
+		margin: 0;
+	}
+	.starters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		max-width: none;
+		margin: var(--space-6) 0 0;
+	}
+	.starter {
+		width: auto;
+		min-height: var(--touch-target);
+		padding: 0 var(--space-3);
+		font: var(--type-label);
+		border-color: var(--color-border-strong);
+		border-radius: var(--radius-md);
+	}
+
+	/*
+	 * Every destructive confirm (common/ConfirmDialog.tsx, an agent's or a chat's delete, ending a temporary chat: the
+	 * dialogs that share .chat-delete) as one bottom sheet (PhoneConfirm.dc.html), as a phone's action sheet is: flat to the screen's foot and clear of the home indicator, the question, what is lost, then the red action over
+	 * the way out, each the sheet's full width. Escape, the way out, or a tap on the scrim above it cancels; focus stays in
+	 * it (a modal dialog). No grab handle: the sheet has no drag.
+	 */
+	dialog.chat-delete {
+		inset: auto 0 0;
+		width: 100%;
+		max-width: none;
+		max-height: calc(100dvh - var(--size-48));
+		margin: 0;
+		overflow-y: auto;
+		padding: var(--space-5) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+		border: 0;
+		border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+		background: var(--color-bg);
+		box-shadow: inset 0 1px 0 var(--color-border-overlay), var(--shadow-up);
+	}
+	.chat-delete .token-title {
+		font: var(--type-title-1);
+		letter-spacing: var(--tracking-title);
+		font-variation-settings: normal;
+		margin: 0 0 var(--space-1-5);
+	}
+	.chat-delete p:not(.token-title) {
+		font: var(--type-body);
+	}
+	.chat-delete .chat-delete-actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+		gap: var(--space-2);
+		margin-top: var(--space-5);
+	}
+	.chat-delete .chat-delete-actions button {
+		min-height: var(--size-48);
+		font: var(--type-button);
+		line-height: 1;
+	}
+	.chat-delete .chat-delete-actions .ghost {
+		background: var(--color-bg);
+		border: 1px solid var(--color-border-strong);
+		color: var(--color-text);
+	}
+	/* One rule for a destructive act: the dialog that confirms it carries the one filled red button, as on a computer;
+	   the entry point that opened it (a page's Delete, Revoke, Forget) is outlined in red. */
+	.chat-delete .danger-button {
+		background: var(--color-danger-solid);
+		border: 1px solid var(--color-danger-solid);
+		color: var(--color-on-danger);
+		font-weight: 600;
+	}
+}
+
+/*
+ * What floats (a menu, the @ picker, a dialog, the phone's confirming sheet, the Save bar, a toast) is .surface-raised
+ * (tokens.css): in dark a step lighter than the page, so it shows where a shadow alone doesn't; an overlay edge and a
+ * deep shadow, the same rule in both themes.
+ */
+:is(.message-menu, .mention-menu, .token, .save-pill) {
+	border-color: var(--color-border-overlay);
+}
+:is(.message-menu, .save-pill) {
+	box-shadow: var(--shadow-3);
+}
+.token:not(.chat-delete) {
+	box-shadow: var(--shadow-4);
+}
+@media (min-width: 720px) {
+	:is(.sheet.modal[open], dialog.chat-delete) {
+		border-color: var(--color-border-overlay);
+		box-shadow: var(--shadow-4);
+	}
+}
+/* The phone's confirming sheet and bottom Save bar: an edge along the top, a shadow upward. */
+@media (max-width: 640px) {
+	.save-pill {
+		box-shadow: var(--shadow-up);
+	}
+}
+
+/*
+ * Agent page redesign (Identity Hero + Bento Today + Setup at a glance):
+ * Clean underline tabs, unified avatar/name/purpose hero, 3-up Today telemetry cards, clickable Configure summary rows,
+ * softer inset inputs with 3:1 control edges, and a quiet inline delete footer.
+ */
+.agent-head-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-width: 0;
+	max-width: 100%;
+	padding: 3px var(--space-2);
+	border-radius: var(--radius-full);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+	color: var(--color-text);
+	font: var(--type-label-xs);
+}
+.agent-head-pill-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* Green is reserved strictly for actively working agents; idle scheduled stays neutral with a hollow dot. */
+.agent-head-pill[data-tone="working"] {
+	background: var(--color-success-bg);
+	border-color: var(--color-success-border);
+	color: var(--color-success);
+}
+.agent-head-pill[data-tone="failed"] {
+	background: var(--color-danger-bg);
+	border-color: var(--color-danger-border);
+	color: var(--color-danger);
+}
+.agent-scheduled-dot {
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	border: 1.5px solid currentColor;
+	background: transparent;
+	box-sizing: border-box;
+	flex: none;
+}
+
+/* Soft inset fills across the agent form while keeping the 3:1 --edge control border. */
+.agent-form input[type="text"],
+.agent-form input[type="time"],
+.agent-form textarea,
+.agent-form select {
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-strong);
+	transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.agent-form input[type="text"]:hover:not(:disabled),
+	.agent-form input[type="time"]:hover:not(:disabled),
+	.agent-form textarea:hover:not(:disabled),
+	.agent-form select:hover:not(:disabled) {
+		border-color: var(--color-border-strong-hover);
+	}
+}
+.agent-form input[type="text"]:focus,
+.agent-form input[type="time"]:focus,
+.agent-form textarea:focus,
+.agent-form select:focus {
+	background: var(--color-surface);
+	border-color: var(--color-focus);
+}
+
+/* Scroll margin and programmatic focus target styling for Configure section jumps. */
+.agent-sec,
+#agent-sec-schedule {
+	scroll-margin-top: var(--space-5);
+}
+.agent-sec > .agent-section[tabindex="-1"]:focus:not(:focus-visible),
+#agent-sec-schedule > legend[tabindex="-1"]:focus:not(:focus-visible) {
+	outline: none;
+}
+.agent-sec > .agent-section[tabindex="-1"]:focus-visible,
+#agent-sec-schedule > legend[tabindex="-1"]:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--space-1);
+	border-radius: var(--radius-xs);
+}
+
+/* Unified Identity Hero card. */
+.agent-hero-card {
+	padding: var(--card-pad-y) var(--card-pad-x);
+}
+.agent-hero {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-4);
+	min-width: 0;
+}
+.agent-hero > .avatar-anchor {
+	align-self: flex-start;
+	flex: none;
+}
+.avatar-button-hero {
+	position: relative;
+	border-radius: var(--radius-lg);
+}
+.agent-form .agent-tile.agent-tile-hero {
+	width: var(--size-56);
+	height: var(--size-56);
+	min-height: var(--size-56);
+	border-radius: var(--radius-lg);
+	font-size: var(--glyph-size-24);
+}
+.agent-form .agent-tile.agent-tile-hero[data-emoji] {
+	font-size: var(--glyph-size-30);
+}
+@media (hover: hover) {
+	.avatar-button-hero:hover .agent-tile-hero {
+		filter: brightness(1.06);
+	}
+}
+.avatar-edit-badge {
+	position: absolute;
+	right: calc(-1 * var(--space-1));
+	bottom: calc(-1 * var(--space-1));
+	width: var(--size-22);
+	height: var(--size-22);
+	border-radius: var(--radius-full);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-strong);
+	color: var(--color-text);
+	display: grid;
+	place-items: center;
+	box-shadow: var(--shadow-1);
+	pointer-events: none;
+}
+.avatar-edit-badge .icon {
+	width: var(--icon-size-xs);
+	height: var(--icon-size-xs);
+}
+.agent-hero-body {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: var(--space-2);
+}
+.agent-hero-name-wrap,
+.agent-hero-purpose-wrap {
+	display: grid;
+	gap: var(--space-1);
+	min-width: 0;
+}
+.agent-form input[type="text"].agent-hero-name {
+	font: var(--type-input);
+	padding: var(--space-1) var(--space-2);
+	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
+	width: calc(100% + var(--size-16));
+	min-height: var(--control-h-md);
+	background: transparent;
+	border-color: transparent;
+	border-radius: var(--radius-md);
+}
+/* On New agent (empty placeholder field), keep a resting 3:1 edge so the name input reads immediately as a field. */
+.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name {
+	margin: 0;
+	width: 100%;
+	padding: var(--space-1-5) var(--space-2);
+	background: var(--color-fill);
+	border-color: var(--color-border-strong);
+}
+@media (hover: hover) {
+	.agent-form input[type="text"].agent-hero-name:hover:not(:disabled) {
+		background: var(--color-fill);
+		border-color: var(--color-border-subtle);
+	}
+	.agent-page[data-mode="new"] .agent-form input[type="text"].agent-hero-name:hover:not(:disabled) {
+		border-color: var(--color-text);
+	}
+}
+.agent-form input[type="text"].agent-hero-name:focus {
+	background: var(--color-surface);
+	border-color: var(--color-focus);
+}
+/* With no hover to reveal it (a phone), the name keeps the resting edge the purpose field has, so it reads as editable. */
+@media (hover: none) {
+	.agent-form input[type="text"].agent-hero-name {
+		margin: 0;
+		width: 100%;
+		padding: var(--space-1-5) var(--space-2);
+		background: var(--color-fill);
+		border-color: var(--color-border-strong);
+	}
+}
+.agent-form textarea.agent-hero-purpose {
+	min-height: calc(2.6lh + var(--size-14));
+	padding: var(--space-2) var(--space-3);
+}
+.agent-hero-count {
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+
+/* Overview section groups (Today bento + Setup at a glance). */
+.agent-group {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+}
+.agent-eyebrow {
+	margin: 0 0 0 var(--space-0-5);
+	font: var(--type-title-2);
+	color: var(--color-text);
+}
+
+/* Bento Today metrics: adapts cleanly to column width (not just viewport width). */
+.agent-bento {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(var(--size-200), 1fr));
+	gap: var(--space-3);
+}
+.agent-metric {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-4);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+	min-width: 0;
+}
+.agent-metric-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.agent-metric-badge {
+	font: var(--type-label-xs);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+	text-align: right;
+}
+.agent-metric-badge[data-tone="danger"] {
+	color: var(--color-danger);
+	font-weight: 600;
+}
+.agent-metric-edit {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-0-5);
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+	margin-inline: 0;
+	padding: var(--space-0-5) var(--space-1);
+	min-height: 0;
+}
+@media (hover: hover) {
+	.agent-metric-edit:hover {
+		color: var(--color-text);
+	}
+}
+.agent-metric-val {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-1-5);
+	font: var(--type-title-1);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+}
+.agent-metric-val small {
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-text-muted);
+}
+.agent-metric-schedule {
+	font: var(--type-title-3);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.agent-metric-foot {
+	display: grid;
+	gap: var(--space-0-5);
+	font: var(--type-code);
+	font-size: var(--font-size-11);
+	line-height: 1.4;
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+.agent-meter {
+	height: var(--size-6);
+	border-radius: var(--radius-full);
+	background: var(--color-tint-active);
+	overflow: hidden;
+}
+.agent-meter-fill {
+	height: 100%;
+	border-radius: var(--radius-full);
+	background: var(--color-text);
+	transition: width var(--duration-moderate) var(--ease-standard);
+}
+.agent-meter-fill[data-tone="ok"] {
+	background: var(--color-success-mark);
+}
+.agent-meter-fill[data-tone="warn"] {
+	background: var(--color-warning-solid);
+}
+.agent-meter-fill[data-tone="danger"] {
+	background: var(--color-danger-solid);
+}
+.agent-pips {
+	display: flex;
+	gap: var(--space-1);
+}
+.agent-pip {
+	flex: 1;
+	height: var(--size-6);
+	border-radius: var(--radius-full);
+	background: var(--color-tint-active);
+}
+.agent-pip.on {
+	background: var(--color-text);
+}
+.agent-pip.on.danger {
+	background: var(--color-danger-solid);
+}
+
+/* Setup at a glance: clickable inset rows into Configure. */
+.agent-glance {
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-1);
+	overflow: hidden;
+}
+.agent-glance-row {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	width: 100%;
+	padding: var(--space-3) var(--card-pad-x);
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--color-text);
+	text-align: left;
+	font: var(--type-body);
+	cursor: pointer;
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.agent-glance-row + .agent-glance-row {
+	border-top: 1px solid var(--color-border-subtle);
+}
+@media (hover: hover) {
+	.agent-glance-row:hover {
+		background: var(--color-fill);
+	}
+}
+.agent-glance-row:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: -2px;
+}
+.agent-glance-text {
+	display: grid;
+	gap: var(--space-0-5);
+	min-width: 0;
+}
+.agent-glance-key {
+	font: var(--type-label);
+	color: var(--color-text);
+}
+.agent-glance-text small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.agent-glance-val {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 50%;
+	color: var(--color-text-muted);
+	font: var(--type-small);
+}
+.agent-glance-mono {
+	flex: 0 1 auto;
+	min-width: 0;
+	font: var(--type-code);
+	color: var(--color-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.agent-glance-chips {
+	display: inline-flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--space-1);
+	min-width: 0;
+}
+/* An agent's tool at a glance: a tag (.tag .tag-wide .tag-fill), cut short with an ellipsis. */
+.agent-glance-chip {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.agent-glance-chev {
+	flex: none;
+	color: var(--color-text-muted);
+}
+
+/* Quiet inline Danger footer at the bottom of Overview. */
+.agent-danger-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-4);
+	padding: var(--space-3) var(--space-1) var(--space-1);
+	border-top: 1px solid var(--color-border-subtle);
+}
+.agent-danger-copy {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.agent-danger-footer .agent-delete-button {
+	flex: none;
+}
+
+/* Responsive adjustments for phones (matches style.css 640px phone breakpoint). */
+@media (max-width: 640px) {
+	.agent-hero {
+		gap: var(--space-3);
+	}
+	.agent-form .agent-tile.agent-tile-hero {
+		width: var(--size-48);
+		height: var(--size-48);
+		min-height: var(--size-48);
+		border-radius: var(--radius-lg);
+		font-size: var(--font-size-20);
+	}
+	.agent-form .agent-tile.agent-tile-hero[data-emoji] {
+		font-size: var(--glyph-size-26);
+	}
+	.agent-glance-row {
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-3);
+	}
+	.agent-glance-val {
+		max-width: 100%;
+		margin-left: auto;
+	}
+	.agent-danger-footer {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-2);
+	}
+}
+@media (pointer: coarse) {
+	.agent-metric-edit,
+	.agent-form input[type="text"].agent-hero-name {
+		min-height: var(--touch-target);
+	}
+	.agent-glance-row {
+		min-height: var(--size-52);
+	}
+}
+
+/* ---------- Project custom icons, colours & picker ---------- */
+.project-glyph {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: var(--icon-size, var(--icon-size-md));
+	height: var(--icon-size, var(--icon-size-md));
+	color: inherit;
+}
+.project-glyph .icon {
+	display: block;
+	width: var(--icon-size, var(--icon-size-md));
+	height: var(--icon-size, var(--icon-size-md));
+}
+.project-glyph-emoji {
+	font: 400 calc(var(--icon-size, var(--icon-size-md)) * 0.92)/1 var(--font-emoji);
+	text-align: center;
+}
+:is(.project-glyph, .project-icon-choice, .project-icon-trigger)[data-project-color="blue"] {
+	color: var(--color-accent);
+}
+:is(.project-glyph, .project-icon-choice, .project-icon-trigger)[data-project-color="green"] {
+	color: var(--color-success);
+}
+:is(.project-glyph, .project-icon-choice, .project-icon-trigger)[data-project-color="amber"] {
+	color: var(--color-warning);
+}
+:is(.project-glyph, .project-icon-choice, .project-icon-trigger)[data-project-color="red"] {
+	color: var(--color-danger);
+}
+:is(.project-glyph, .project-icon-choice, .project-icon-trigger)[data-project-color="purple"] {
+	color: var(--color-merged);
+}
+
+.project-icon-anchor {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+.project-icon-trigger {
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-32);
+	height: var(--size-32);
+	min-height: 0;
+	padding: 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+	box-shadow: var(--shadow-1);
+	cursor: pointer;
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard);
+}
+.project-icon-trigger[data-project-color="blue"] {
+	background: var(--color-accent-bg);
+	border-color: var(--color-accent-border);
+}
+.project-icon-trigger[data-project-color="green"] {
+	background: var(--color-success-bg);
+	border-color: var(--color-success-border);
+}
+.project-icon-trigger[data-project-color="amber"] {
+	background: var(--color-warning-bg);
+	border-color: var(--color-warning-border);
+}
+.project-icon-trigger[data-project-color="red"] {
+	background: var(--color-danger-bg);
+	border-color: var(--color-danger-border);
+}
+.project-icon-trigger[data-project-color="purple"] {
+	background: var(--color-merged-bg);
+	border-color: var(--color-merged-border);
+}
+@media (hover: hover) {
+	.project-icon-trigger:hover {
+		border-color: var(--color-border-strong);
+		background: var(--color-fill-hover);
+		color: var(--color-text);
+	}
+	.project-icon-trigger[data-project-color="blue"]:hover {
+		background: var(--color-accent-bg-hover);
+		border-color: var(--color-accent-border-hover);
+		color: var(--color-accent);
+	}
+	.project-icon-trigger[data-project-color="green"]:hover {
+		background: var(--color-success-bg-hover);
+		border-color: var(--color-success-border-hover);
+		color: var(--color-success);
+	}
+	.project-icon-trigger[data-project-color="amber"]:hover {
+		background: var(--color-warning-bg-hover);
+		border-color: var(--color-warning-border-hover);
+		color: var(--color-warning);
+	}
+	.project-icon-trigger[data-project-color="red"]:hover {
+		background: var(--color-danger-bg-hover);
+		border-color: var(--color-danger-border-hover);
+		color: var(--color-danger);
+	}
+	.project-icon-trigger[data-project-color="purple"]:hover {
+		background: var(--color-merged-bg-hover);
+		border-color: var(--color-merged-border-hover);
+		color: var(--color-merged);
+	}
+}
+.project-icon-trigger:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.project-icon-scrim {
+	display: none;
+}
+.project-icon-pop {
+	position: absolute;
+	top: calc(100% + var(--space-2));
+	left: 0;
+	z-index: var(--z-popover);
+	display: grid;
+	gap: var(--space-3);
+	width: min(var(--size-320), calc(100vw - var(--size-32)));
+	padding: var(--space-3);
+	border: 1px solid var(--color-border-overlay);
+	border-radius: var(--radius-lg);
+	background: var(--color-bg);
+	box-shadow: var(--shadow-4);
+}
+.project-icon-pop-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+.project-icon-pop-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+.project-icon-reset {
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+}
+.project-icon-tab {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+.project-color-swatches {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+}
+.project-color-swatch {
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-28);
+	height: var(--size-28);
+	min-height: 0;
+	padding: 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	background: var(--color-surface);
+	cursor: pointer;
+	transition:
+		border-color var(--duration-fast) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard);
+}
+.project-color-swatch:hover {
+	border-color: var(--color-border-strong);
+}
+.project-color-swatch[aria-checked="true"] {
+	border-color: var(--color-text);
+	box-shadow: 0 0 0 1px var(--color-text);
+}
+.project-color-dot {
+	width: var(--size-14);
+	height: var(--size-14);
+	border-radius: var(--radius-full);
+	background: var(--color-text-muted);
+}
+.project-color-swatch[data-project-color="blue"] .project-color-dot {
+	background: var(--color-accent-solid);
+}
+.project-color-swatch[data-project-color="green"] .project-color-dot {
+	background: var(--color-success-solid);
+}
+.project-color-swatch[data-project-color="amber"] .project-color-dot {
+	background: var(--color-warning-solid);
+}
+.project-color-swatch[data-project-color="red"] .project-color-dot {
+	background: var(--color-danger-solid);
+}
+.project-color-swatch[data-project-color="purple"] .project-color-dot {
+	background: var(--color-merged-solid);
+}
+.project-icon-grid {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: var(--space-1-5);
+}
+.project-icon-choice {
+	display: inline-grid;
+	place-items: center;
+	aspect-ratio: 1;
+	min-height: var(--size-34);
+	padding: 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	cursor: pointer;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard);
+}
+.project-icon-choice:hover {
+	background: var(--color-fill-hover);
+	border-color: var(--color-border-strong);
+}
+.project-icon-choice[aria-pressed="true"] {
+	border-color: var(--color-text);
+	background: var(--color-fill-active);
+	box-shadow: inset 0 0 0 1px var(--color-text);
+}
+.project-emoji-grid {
+	display: grid;
+	grid-template-columns: repeat(8, minmax(0, 1fr));
+	gap: var(--space-1);
+}
+.project-emoji-choice {
+	display: inline-grid;
+	place-items: center;
+	aspect-ratio: 1;
+	min-height: var(--size-32);
+	padding: 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	font: 400 var(--glyph-size-18)/1 var(--font-emoji);
+	cursor: pointer;
+}
+.project-emoji-choice:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-fill-hover);
+}
+.project-emoji-choice[aria-pressed="true"] {
+	border-color: var(--color-text);
+	background: var(--color-fill-active);
+	box-shadow: inset 0 0 0 1px var(--color-text);
+}
+.project-emoji-field {
+	display: grid;
+	gap: var(--space-1);
+}
+.project-emoji-label {
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+}
+.project-emoji-input {
+	max-width: var(--size-120);
+}
+.project-sheet-appearance {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+}
+.project-sheet-appearance-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+.project-sheet-appearance-label {
+	font: var(--type-label-sm);
+	color: var(--color-text);
+}
+@media (max-width: 640px) {
+	.project-icon-scrim {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: calc(var(--z-dialog) - 1);
+		background: var(--color-scrim);
+	}
+	.project-icon-pop {
+		position: fixed;
+		top: auto;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		z-index: var(--z-dialog);
+		width: auto;
+		max-height: 75dvh;
+		overflow-y: auto;
+		padding: var(--space-4) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+		border: 0;
+		border-top: 1px solid var(--color-border-overlay);
+		border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+	}
+}

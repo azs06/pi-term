@@ -1,8 +1,7 @@
 /*
- * #memory: the live context window the agent carries into every turn (src/memory/), in the person's terms.
- * Leads with a budget overview (summaries vs. word-for-word against the auto-compaction ceiling), then a search and
- * view switcher over compressed summaries and recent verbatim exchanges. Correct and Forget sit right on each entry:
- * Correct rewrites its line and rebuilds summaries above it; Forget previews what goes and erases it everywhere.
+ * #memory: the live context window the agent carries into every turn (src/memory/).
+ * Compact budget strip at top, unified search + filter + sort toolbar, scannable grouped Summaries list (with smart
+ * fold on All so Recent turns stay visible), and individual expandable Recent turn cards with inline KB weight bars.
  */
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -14,13 +13,15 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
 import { Quoted } from "../common/Quoted.tsx";
-import { CHEVRON_RIGHT_ICON as CHEVRON_ICON, MORE_ICON, PENCIL_ICON, SEARCH_ICON, TOOL_ICON, TRASH_ICON } from "../common/icons.ts";
+import { CHEVRON_RIGHT_ICON as CHEVRON_ICON, COMPACT_ICON, MORE_ICON, PENCIL_ICON, SEARCH_ICON, TOOL_ICON, TRASH_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
 import {
 	buildMemory,
+	byteSize,
 	formatKB,
 	type Group,
+	groupBytes,
 	groupMatches,
 	groupSummaryParts,
 	type Item,
@@ -44,9 +45,14 @@ type ForgetPlan = { messages: number; first?: number; last?: number; repeating?:
 
 type ViewTab = "all" | "summaries" | "recent";
 type SourceFilter = "all" | SourceKind;
+type SortMode = "newest" | "largest";
 
 const DEFAULT_BUDGET = 32_000;
 const DEFAULT_FLOOR = 24_000;
+/** Summaries shown on the All tab before folding behind "Show all N". */
+const INITIAL_SUMMARIES = 5;
+/** Compact icon for the Newest / Largest sort button. */
+const SORT_ICON = "M4 6h12M6 10h8M8 14h4";
 
 const SOURCE_LABELS: readonly [SourceKind, string][] = [
 	["you", "You"],
@@ -80,11 +86,19 @@ export function MemoryPage() {
 	const [filter, setFilter] = useState("");
 	const [viewTab, setViewTab] = useState<ViewTab>("all");
 	const [source, setSource] = useState<SourceFilter>("all");
+	const [sort, setSort] = useState<SortMode>("newest");
+	const [allSummaries, setAllSummaries] = useState(false);
 	const compact = useRef<HTMLButtonElement>(null);
 
 	const memory = useMemo(() => buildMemory(data ? (parseMemoryView(data.view) as MemoryLine[]) : []), [data]);
 	const wanted = filter.trim().toLowerCase();
-	const summaries = useMemo(() => memory.summaries.filter((summary) => matches(summary.text, wanted)), [memory.summaries, wanted]);
+
+	const summaries = useMemo(() => {
+		const filtered = memory.summaries.filter((summary) => matches(summary.text, wanted));
+		if (sort === "largest") return [...filtered].sort((a, b) => byteSize(b.line.text) - byteSize(a.line.text));
+		return filtered;
+	}, [memory.summaries, wanted, sort]);
+
 	const matchedGroups = useMemo(() => memory.groups.filter((group) => groupMatches(group, wanted)), [memory.groups, wanted]);
 
 	const sourceCounts = useMemo(() => {
@@ -96,10 +110,17 @@ export function MemoryPage() {
 	const availableSources = useMemo(() => SOURCE_LABELS.filter(([kind]) => sourceCounts[kind] > 0), [sourceCounts]);
 	// If the chosen source disappears after a search or compaction, fall back cleanly to all sources.
 	const activeSource: SourceFilter = source !== "all" && sourceCounts[source] === 0 ? "all" : source;
-	const groups = useMemo(
-		() => (activeSource === "all" ? matchedGroups : matchedGroups.filter((group) => sourceKind(group) === activeSource)).slice(0, MOST_GROUPS),
-		[matchedGroups, activeSource],
-	);
+
+	const groups = useMemo(() => {
+		const scoped = activeSource === "all" ? matchedGroups : matchedGroups.filter((group) => sourceKind(group) === activeSource);
+		const ordered = sort === "largest" ? [...scoped].sort((a, b) => groupBytes(b) - groupBytes(a)) : scoped;
+		return ordered.slice(0, MOST_GROUPS);
+	}, [matchedGroups, activeSource, sort]);
+
+	const maxTurnBytes = useMemo(() => Math.max(1, ...groups.map(groupBytes)), [groups]);
+
+	const foldSummaries = viewTab === "all" && wanted === "" && !allSummaries && summaries.length > INITIAL_SUMMARIES;
+	const shownSummaries = foldSummaries ? summaries.slice(0, INITIAL_SUMMARIES) : summaries;
 
 	const empty = data !== undefined && memory.summaries.length === 0 && memory.groups.length === 0;
 	const budget = data?.budget ?? DEFAULT_BUDGET;
@@ -124,7 +145,7 @@ export function MemoryPage() {
 						type="button"
 						id="memory-compact"
 						className="primary"
-						title="Fold what the agent remembers into fewer, shorter lines now, instead of waiting until it grows past its budget: every message after sends less"
+						title="Summarize older turns now to free context space"
 						ref={compact}
 						onClick={() => void compactMemory(compact.current)}
 					>
@@ -134,18 +155,22 @@ export function MemoryPage() {
 			</PageHead>
 
 			{empty ? (
-				<div className="memory-empty-card">
-					<p className="memory-empty-title">Nothing remembered yet</p>
-					<p className="page-empty">
-						What you tell {mainLabel()}, and what it does for you, is kept here as its active context: word for word at first, then folded into short summaries as it grows toward {formatKB(budget)}.
-					</p>
+				<div className="memory-empty-card is-page">
+					<span className="setting-icon-tile" aria-hidden="true">
+						<Icon path={COMPACT_ICON} size={18} />
+					</span>
+					<div className="memory-empty-text">
+						<h2 className="memory-empty-title">No memory yet</h2>
+						<p className="memory-empty-copy">Context from your chats with {mainLabel()} appears here and summarizes automatically past {formatKB(budget)}.</p>
+					</div>
 				</div>
 			) : data ? (
 				<>
-					<BudgetOverview
+					<BudgetStrip
 						bytes={data.bytes}
 						budget={budget}
 						floor={floor}
+						messages={data.messages}
 						summaryBytes={memory.summaryBytes}
 						verbatimBytes={memory.verbatimBytes}
 						unbuilt={unbuilt}
@@ -155,13 +180,13 @@ export function MemoryPage() {
 						<div className="memory-search">
 							<Icon path={SEARCH_ICON} className="icon memory-search-icon" />
 							<label className="visually-hidden" htmlFor="memory-filter">
-								Filter memory
+								Search memory
 							</label>
 							<input
 								id="memory-filter"
 								className="sheet-filter"
 								type="search"
-								placeholder="Search summaries and recent messages…"
+								placeholder="Search memory…"
 								value={filter}
 								onChange={(event) => setFilter(event.target.value)}
 							/>
@@ -174,32 +199,62 @@ export function MemoryPage() {
 								Summaries <span className="memory-tab-count">{summaries.length}</span>
 							</button>
 							<button type="button" aria-pressed={viewTab === "recent"} onClick={() => setViewTab("recent")}>
-								Word for word <span className="memory-tab-count">{matchedGroups.length}</span>
+								Recent <span className="memory-tab-count">{matchedGroups.length}</span>
 							</button>
 						</div>
+						<button
+							type="button"
+							className="memory-sort-btn"
+							aria-pressed={sort === "largest"}
+							title={sort === "newest" ? "Sort by largest context weight" : "Sort by newest first"}
+							onClick={() => setSort((was) => (was === "newest" ? "largest" : "newest"))}
+						>
+							<Icon path={SORT_ICON} size={14} />
+							<span>{sort === "largest" ? "Largest" : "Newest"}</span>
+						</button>
 					</div>
 
 					{viewTab !== "recent" && (
 						<section className="memory-section" aria-labelledby="memory-summaries-title">
 							<div className="memory-section-head">
 								<h2 id="memory-summaries-title" className="settings-head">
-									Compressed memory
+									Summaries
 								</h2>
-								<span className="memory-section-sub">Distilled from older history · newest first</span>
+								{summaries.length > 0 && (
+									<span className="memory-section-sub">
+										{summaries.length} {summaries.length === 1 ? "entry" : "entries"}
+									</span>
+								)}
 							</div>
 							{summaries.length ? (
-								<ol className="settings-card memory-summaries">
-									{summaries.map((summary) => (
-										<SummaryRow key={`${dataUpdatedAt}:${summary.line.id}+${summary.line.n}`} summary={summary} />
-									))}
-								</ol>
+								<div className="memory-sum-card">
+									<ol className="memory-sum-list">
+										{shownSummaries.map((summary) => (
+											<SummaryRow key={`${dataUpdatedAt}:${summary.line.id}+${summary.line.n}`} summary={summary} />
+										))}
+									</ol>
+									{viewTab === "all" && wanted === "" && summaries.length > INITIAL_SUMMARIES && (
+										<div className="memory-sum-foot">
+											<span>{allSummaries ? `Showing all ${summaries.length} summaries` : `Showing ${INITIAL_SUMMARIES} of ${summaries.length} summaries`}</span>
+											<button type="button" className="text-button" aria-expanded={allSummaries} onClick={() => setAllSummaries((was) => !was)}>
+												{allSummaries ? "Show fewer" : `Show all ${summaries.length}`}
+											</button>
+										</div>
+									)}
+								</div>
 							) : (
-								<div className="memory-empty-card is-quiet">
-									<p className="page-empty">
-										{wanted
-											? "No summary matches your search."
-											: `Nothing summarized yet. Recent exchanges are kept word for word below; as memory grows past ${formatKB(budget)}, the oldest lines fold into summaries here.`}
-									</p>
+								<div className="memory-empty-card">
+									<span className="setting-icon-tile" aria-hidden="true">
+										<Icon path={COMPACT_ICON} size={18} />
+									</span>
+									<div className="memory-empty-text">
+										<span className="memory-empty-title">{wanted ? "No matching summaries" : "No summaries yet"}</span>
+										<p className="memory-empty-copy">
+											{wanted
+												? "Try a different search term or switch to Recent."
+												: `Older turns summarize automatically once context exceeds ${formatKB(budget)}.`}
+										</p>
+									</div>
 								</div>
 							)}
 						</section>
@@ -209,9 +264,13 @@ export function MemoryPage() {
 						<section className="memory-section" aria-labelledby="memory-recent-title">
 							<div className="memory-section-head">
 								<h2 id="memory-recent-title" className="settings-head">
-									Recent · Word for word
+									Recent turns
 								</h2>
-								<span className="memory-section-sub">Kept verbatim until compacted · newest first</span>
+								{groups.length > 0 && (
+									<span className="memory-section-sub">
+										{groups.length} {groups.length === 1 ? "turn" : "turns"}
+									</span>
+								)}
 							</div>
 							{availableSources.length > 1 && (
 								<div className="memory-source-pills" role="group" aria-label="Filter by source">
@@ -226,14 +285,17 @@ export function MemoryPage() {
 								</div>
 							)}
 							{groups.length ? (
-								<ol className="settings-card memory-groups">
+								<ol className="memory-turns">
 									{groups.map((group) => (
-										<GroupRow key={`${dataUpdatedAt}:${group.key}`} group={group} startOpen={wanted !== ""} />
+										<GroupRow key={`${dataUpdatedAt}:${group.key}`} group={group} maxBytes={maxTurnBytes} startOpen={wanted !== ""} />
 									))}
 								</ol>
 							) : (
-								<div className="memory-empty-card is-quiet">
-									<p className="page-empty">{wanted ? "No recent message matches your search." : "None right now: every message is folded into a summary above."}</p>
+								<div className="memory-empty-card">
+									<div className="memory-empty-text">
+										<span className="memory-empty-title">{wanted ? "No matching turns" : "All turns summarized"}</span>
+										<p className="memory-empty-copy">{wanted ? "Try a different search term." : "Recent turns have been folded into summaries above."}</p>
+									</div>
 								</div>
 							)}
 						</section>
@@ -244,12 +306,13 @@ export function MemoryPage() {
 	);
 }
 
-/* ---------- Context budget overview ---------- */
+/* ---------- Compact Context Budget Strip ---------- */
 
-function BudgetOverview({
+function BudgetStrip({
 	bytes,
 	budget,
 	floor,
+	messages,
 	summaryBytes,
 	verbatimBytes,
 	unbuilt,
@@ -257,6 +320,7 @@ function BudgetOverview({
 	bytes: number;
 	budget: number;
 	floor: number;
+	messages: number;
 	summaryBytes: number;
 	verbatimBytes: number;
 	unbuilt: number;
@@ -273,24 +337,22 @@ function BudgetOverview({
 	const rawWidth = rawBytes > 0 ? Math.max(1.5, (rawBytes / denom) * 100) : 0;
 
 	return (
-		<section className="memory-overview" aria-label="Active context budget">
-			<div className="memory-overview-top">
-				<p className="memory-overview-copy">
-					<strong>Active context carried into every turn.</strong> Older history folds into short summaries; recent exchanges stay word for word. Correct anything inaccurate or forget it permanently.
-				</p>
-				<div className={over ? "memory-budget-figure is-over" : "memory-budget-figure"}>
-					<div className="memory-budget-main">
-						<strong>{formatKB(bytes)}</strong>
-						<span> / {formatKB(budget)}</span>
-					</div>
-					<div className="memory-budget-sub">{over ? "Over budget · folding" : `${pct}% of budget`}</div>
+		<section className="memory-budget-card" aria-label="Context budget">
+			<div className="memory-budget-row">
+				<div className={over ? "memory-budget-inline is-over" : "memory-budget-inline"}>
+					<strong>{formatKB(bytes)}</strong>
+					<span>/ {formatKB(budget)}</span>
+					<span className="memory-budget-pct">{over ? "Over budget" : `${pct}%`}</span>
 				</div>
+				<span className="memory-mono memory-meter-hint">
+					{unbuilt > 0 ? `Summarizing ${unbuilt} ${unbuilt === 1 ? "line" : "lines"}…` : `Compacts at ${formatKB(budget)} → ${formatKB(floor)}`}
+				</span>
 			</div>
-			<div className="memory-meter" role="img" aria-label={`${formatKB(bytes)} of ${formatKB(budget)} used: ${formatKB(sumBytes, true)} summaries, ${formatKB(rawBytes, true)} word for word`}>
+			<div className="memory-meter" role="img" aria-label={`${formatKB(bytes)} of ${formatKB(budget)} used: ${formatKB(sumBytes, true)} summaries, ${formatKB(rawBytes, true)} recent`}>
 				{sumWidth > 0 && <span className="memory-meter-seg is-summary" style={{ width: `${Math.min(100, sumWidth)}%` }} title={`Summaries: ${formatKB(sumBytes, true)}`} />}
-				{rawWidth > 0 && <span className="memory-meter-seg is-verbatim" style={{ width: `${Math.min(100 - sumWidth, rawWidth)}%` }} title={`Word for word: ${formatKB(rawBytes, true)}`} />}
+				{rawWidth > 0 && <span className="memory-meter-seg is-verbatim" style={{ width: `${Math.min(100 - sumWidth, rawWidth)}%` }} title={`Recent: ${formatKB(rawBytes, true)}`} />}
 			</div>
-			<div className="memory-meter-legend">
+			<div className="memory-budget-foot">
 				<div className="memory-legend-items">
 					<span className="memory-legend-item">
 						<span className="memory-dot is-summary" aria-hidden="true" />
@@ -298,28 +360,21 @@ function BudgetOverview({
 					</span>
 					<span className="memory-legend-item">
 						<span className="memory-dot is-verbatim" aria-hidden="true" />
-						Word for word <span className="memory-mono">{formatKB(rawBytes, true)}</span>
+						Recent <span className="memory-mono">{formatKB(rawBytes, true)}</span>
 					</span>
 					<span className="memory-legend-item">
 						<span className="memory-dot is-headroom" aria-hidden="true" />
-						Headroom <span className="memory-mono">{formatKB(headroom, true)}</span>
+						Available <span className="memory-mono">{formatKB(headroom, true)}</span>
 					</span>
 				</div>
-				<span className="memory-mono memory-meter-hint">
-					{unbuilt > 0 ? `Summarizing ${unbuilt} ${unbuilt === 1 ? "line" : "lines"}…` : `Auto-compacts at ${formatKB(budget)} → ${formatKB(floor)}`}
-				</span>
+				<span className="memory-budget-msgs">{`${messageCount(messages)} in active context`}</span>
 			</div>
 		</section>
 	);
 }
 
-/* ---------- What Correct and Forget act on ---------- */
+/* ---------- What Edit and Forget act on ---------- */
 
-/**
- * An entry's line (Correct writes over it) and its messages (Forget erases them). A word-for-word message is edited as
- * its words and saved with its kind in front again, so the agent still reads whose they are; a message that shares its
- * line with others is corrected as that whole line, and forgotten alone.
- */
 type Target = { line: MemoryLine; edit: string; prefix: string; forget: { id: number; n: number }; noun: string };
 
 function summaryTarget(summary: Summary): Target {
@@ -334,7 +389,7 @@ function messageTarget(item: Message): Target {
 
 type Mode = { kind: "view" } | { kind: "correct"; target: Target } | { kind: "forgetting" };
 
-/** An entry's state while it is corrected or forgotten, its dry-run Forget flow, and the ⋯ menu for multi-target rows. */
+/** An entry's state while it is edited or forgotten, its dry-run Forget flow, and the ⋯ menu for multi-target rows. */
 function useEntry(): {
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -349,7 +404,6 @@ function useEntry(): {
 			const day = (at?: number) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "?");
 			const span = plan.first === plan.last ? day(plan.first) : `${day(plan.first)} – ${day(plan.last)}`;
 			const what = `Erase ${messageCount(plan.messages)} (${span})${plan.repeating ? `, plus ${plan.repeating} later ${plan.repeating === 1 ? "copy" : "copies"} of the same text` : ""}, from the chat and from memory. This can't be undone; text already sent to a model provider can't be recalled.${plan.inInstructions ? " Some of it is also in your standing instructions (USER.md), which stay as they are." : ""}`;
-			// Confirmed as the app's other deletes are: a dialog with what goes, Cancel and a red Forget.
 			askToConfirm({
 				title: `Forget this ${target.noun}?`,
 				body: what,
@@ -375,7 +429,7 @@ function useEntry(): {
 					<MenuRow
 						key={`c:${row.label}`}
 						icon={PENCIL_ICON}
-						label={rows.length > 1 ? `Correct ${row.label}` : "Correct"}
+						label={rows.length > 1 ? `Edit ${row.label}` : "Edit"}
 						onClick={() => {
 							closeMenu();
 							setMode({ kind: "correct", target: row.target });
@@ -402,14 +456,26 @@ function useEntry(): {
 	return { mode, setMode, askForget, menu };
 }
 
-/** Direct Correct and Forget buttons so editing and erasing are immediately discoverable. */
-function EntryActions({ target, canCorrect = true, onCorrect, onForget }: { target: Target; canCorrect?: boolean; onCorrect: () => void; onForget: () => void }) {
+/** Edit and Forget controls; `quiet` renders borderless inline actions for dense summary lists. */
+function EntryActions({
+	target,
+	canCorrect = true,
+	quiet = false,
+	onCorrect,
+	onForget,
+}: {
+	target: Target;
+	canCorrect?: boolean;
+	quiet?: boolean;
+	onCorrect: () => void;
+	onForget: () => void;
+}) {
 	return (
-		<div className="memory-entry-actions">
+		<div className={quiet ? "memory-entry-actions is-quiet" : "memory-entry-actions"}>
 			{canCorrect && (
-				<button type="button" className="action-pill memory-act-correct" aria-label={`Correct this ${target.noun}`} onClick={onCorrect}>
-					<Icon path={PENCIL_ICON} />
-					<span>Correct</span>
+				<button type="button" className="action-pill memory-act-correct" aria-label={`Edit this ${target.noun}`} onClick={onCorrect}>
+					{!quiet && <Icon path={PENCIL_ICON} />}
+					<span>Edit</span>
 				</button>
 			)}
 			<button type="button" className="memory-act-forget" aria-label={`Forget this ${target.noun}`} onClick={onForget}>
@@ -422,51 +488,52 @@ function EntryActions({ target, canCorrect = true, onCorrect, onForget }: { targ
 /** The ⋯ button for tool rows, which have two targets (the call and its result). */
 function MoreButton({ label, onOpen }: { label: string; onOpen: (button: HTMLElement) => void }) {
 	return (
-		<button type="button" className="icon-button memory-entry-more" aria-label={label} aria-haspopup="menu" title="Correct, forget" onClick={(event) => onOpen(event.currentTarget)}>
+		<button type="button" className="icon-button memory-entry-more" aria-label={label} aria-haspopup="menu" title="Edit, forget" onClick={(event) => onOpen(event.currentTarget)}>
 			<Icon path={MORE_ICON} />
 		</button>
 	);
 }
 
-/** Under an entry while it is corrected or forgotten: the editor, or the restart notice. */
+/** Under an entry while it is edited or forgotten: the editor, or the restart notice. */
 function EntryPanel({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => void }) {
 	if (mode.kind === "correct") return <Editor target={mode.target} onDone={() => setMode({ kind: "view" })} />;
-	if (mode.kind === "forgetting") return <p className="memory-note">Forgetting. PiTerm restarts for a moment once it is idle.</p>;
+	if (mode.kind === "forgetting") return <p className="memory-note">Removing from memory…</p>;
 	return null;
 }
 
-/* ---------- Compressed memory ---------- */
+/* ---------- Summaries (scannable grouped list) ---------- */
 
 const SummaryRow = memo(function SummaryRow({ summary }: { summary: Summary }) {
 	const { mode, setMode, askForget } = useEntry();
 	const pending = summary.state === "pending";
+	const isNote = summary.state === "note";
 	const target = summaryTarget(summary);
 	const clauses = useMemo(() => (pending ? undefined : summaryClauses(summary.text)), [pending, summary.text]);
-	const badgeLabel = summary.state === "note" ? "Standing note" : pending ? "Summarizing" : "Summary";
-	const badgeDetail = summary.state === "note" ? "Before this chat" : messageCount(summary.line.n);
+	const sizeLabel = useMemo(() => formatKB(byteSize(summary.line.text), true), [summary.line.text]);
+	const badgeText = isNote ? "Standing note" : pending ? "Summarizing" : messageCount(summary.line.n);
+	const badgeClass = isNote ? "memory-sum-badge is-note" : pending ? "memory-sum-badge is-pending" : "memory-sum-badge";
 	return (
-		<li className="memory-entry" title={`Line ${summary.line.id}+${summary.line.n}`}>
-			<div className="memory-entry-main">
-				<div className="memory-entry-head" hidden={mode.kind === "correct"}>
-					<span className={pending ? "memory-span-badge is-pending" : "memory-span-badge"}>
-						<span>{badgeLabel}</span>
-						<span className="memory-mono">{badgeDetail}</span>
-					</span>
-					<EntryActions
-						target={target}
-						canCorrect={!pending}
-						onCorrect={() => setMode({ kind: "correct", target })}
-						onForget={() => void askForget(target)}
-					/>
-				</div>
-				{mode.kind === "correct" ? null : pending ? (
-					<p className="memory-prose is-pending">Its summary is still being written; the messages it stands for are kept until then.</p>
-				) : clauses ? (
-					<SummaryFacts clauses={clauses} />
-				) : (
-					<Clamped className="memory-prose" text={summary.text} lines={6} />
-				)}
+		<li className="memory-sum-row" title={`Line ${summary.line.id}+${summary.line.n}`}>
+			<div className="memory-sum-top" hidden={mode.kind === "correct"}>
+				<span className="memory-sum-meta">
+					<span className={badgeClass}>{badgeText}</span>
+					<span className="memory-mono">{sizeLabel}</span>
+				</span>
+				<EntryActions
+					target={target}
+					canCorrect={!pending}
+					quiet
+					onCorrect={() => setMode({ kind: "correct", target })}
+					onForget={() => void askForget(target)}
+				/>
 			</div>
+			{mode.kind === "correct" ? null : pending ? (
+				<p className="memory-prose is-pending">Summarizing…</p>
+			) : clauses ? (
+				<SummaryFacts clauses={clauses} />
+			) : (
+				<Clamped className="memory-prose" text={summary.text} lines={4} />
+			)}
 			<EntryPanel mode={mode} setMode={setMode} />
 		</li>
 	);
@@ -496,38 +563,49 @@ function SummaryFacts({ clauses }: { clauses: readonly string[] }) {
 	);
 }
 
-/* ---------- Recent · Word for word ---------- */
+/* ---------- Recent turns (clean individual cards, no timeline rail) ---------- */
 
-const GroupRow = memo(function GroupRow({ group, startOpen }: { group: Group; startOpen: boolean }) {
+const GroupRow = memo(function GroupRow({ group, maxBytes, startOpen }: { group: Group; maxBytes: number; startOpen: boolean }) {
 	const [open, setOpen] = useState(startOpen);
 	useEffect(() => setOpen(startOpen), [startOpen]);
 	const id = `memory-group-${group.key}`;
 	const badge = sourceBadge(group);
 	const { tools, rest } = useMemo(() => groupSummaryParts(group), [group]);
+	const bytes = useMemo(() => groupBytes(group), [group]);
+	const sizeLabel = useMemo(() => formatKB(bytes, true), [bytes]);
+	const weightPct = Math.max(8, Math.min(100, Math.round((bytes / maxBytes) * 100)));
 	return (
-		<li className="memory-group" data-open={open}>
-			<button type="button" className="memory-group-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen((was) => !was)}>
-				<Icon path={CHEVRON_ICON} className="icon memory-chevron" />
-				<span className="memory-group-body">
-					<span className="memory-group-top">
-						<span className={badge.kind === "you" ? "memory-src is-you" : "memory-src"}>{badge.label}</span>
-						<span className="memory-group-label">{group.label}</span>
+		<li className="memory-turn-card" data-open={open}>
+			<button type="button" className="memory-turn-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen((was) => !was)}>
+				<span className="memory-turn-body">
+					<span className="memory-turn-top">
+						<span className="memory-turn-lead">
+							<span className={badge.kind === "you" ? "memory-src is-you" : "memory-src"}>{badge.label}</span>
+							<span className="memory-group-label">{group.label}</span>
+						</span>
+						<span className="memory-turn-right">
+							<span className="memory-weight-bar" aria-hidden="true">
+								<span className="memory-weight-fill" style={{ width: `${weightPct}%` }} />
+							</span>
+							<span className="memory-mono memory-turn-size">{sizeLabel}</span>
+							<Icon path={CHEVRON_ICON} className="icon memory-chevron" />
+						</span>
 					</span>
 					{(tools.length > 0 || rest) && (
 						<span className="memory-group-meta">
 							{tools.map((tool) => (
-								<span key={tool} className="memory-tool-chip">
+								<span key={tool} className="tag tag-code tag-fill memory-tool-chip">
 									{tool}
 								</span>
 							))}
-							{rest && <span className="memory-group-rest">{rest}</span>}
+							{rest && <span className="memory-group-rest">· {rest}</span>}
 						</span>
 					)}
 				</span>
 			</button>
 			{open && (
-				<div id={id} className="memory-items-wrap">
-					<ol className="memory-items">
+				<div id={id} className="memory-turn-drawer">
+					<ol className="memory-turn-items">
 						{group.items.map((item) => (
 							<ItemRow key={item.type === "tool" ? `t${item.call.id}` : `m${item.message.id}`} item={item} />
 						))}
@@ -547,7 +625,7 @@ function MessageRow({ item }: { item: Message }) {
 	const { label, body } = labelOf(item);
 	const target = messageTarget(item);
 	return (
-		<li className="memory-item" title={`Message ${item.id}`}>
+		<li className="memory-msg-box" title={`Message ${item.id}`}>
 			<div className="memory-item-main">
 				<div className="memory-item-body">
 					<span className="memory-role">{label}</span>
@@ -580,7 +658,7 @@ function ToolRow({ item }: { item: ToolItem }) {
 	const { mode, setMode, menu } = useEntry();
 	const rows = [{ label: "the call", target: messageTarget(item.call) }, ...(item.result ? [{ label: "the result", target: messageTarget(item.result) }] : [])];
 	return (
-		<li className="memory-item memory-tool" title={`Message ${item.call.id}${item.result ? ` and ${item.result.id}` : ""}`}>
+		<li className="memory-tool-box" title={`Message ${item.call.id}${item.result ? ` and ${item.result.id}` : ""}`}>
 			<div className="memory-item-main">
 				<button type="button" className="memory-tool-head" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
 					<Icon path={TOOL_ICON} className="icon memory-tool-icon" />
@@ -608,7 +686,6 @@ function Clamped({ text, lines, className }: { text: string; lines: number; clas
 	const ref = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const [cut, setCut] = useState(false);
-	// Measured once drawn and whenever its size changes (a page shown after being hidden, a wider window).
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el || open) return;
@@ -620,7 +697,6 @@ function Clamped({ text, lines, className }: { text: string; lines: number; clas
 	}, [text, open]);
 	return (
 		<div className="memory-clamp">
-			{/* Its Markdown drawn (a reply's bold and lists), never shown as `**` and `- `. */}
 			<Quoted ref={ref} className={`body ${className}`} text={text} data-clamped={open ? undefined : "true"} data-cut={!open && cut ? "true" : undefined} style={{ "--lines": lines } as CSSProperties} />
 			{(cut || open) && (
 				<button type="button" className="text-button memory-show" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
@@ -631,15 +707,13 @@ function Clamped({ text, lines, className }: { text: string; lines: number; clas
 	);
 }
 
-/* ---------- Correcting and forgetting ---------- */
+/* ---------- Editing and forgetting ---------- */
 
-/** The line in a box that grows with it, then Save and Cancel, as a project's instructions are edited. */
 function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 	const [value, setValue] = useState(target.edit);
 	const [busy, setBusy] = useState(false);
 	const [failed, setFailed] = useState<string>();
 	const box = useRef<HTMLTextAreaElement>(null);
-	// As tall as its text (whole lines, never one cut in half), up to the cap style.css sets; then it scrolls.
 	useLayoutEffect(() => {
 		const el = box.current;
 		if (!el) return;
@@ -658,7 +732,6 @@ function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 			setBusy(false);
 		}
 	};
-	// Esc puts the entry back rather than closing the page; Cmd/Ctrl+Enter saves.
 	const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.key === "Escape") {
 			event.preventDefault();
@@ -673,7 +746,7 @@ function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 	return (
 		<div className="memory-editor">
 			<label className="memory-kind" htmlFor={`memory-edit-${target.line.id}-${target.line.n}`}>
-				{shared ? `Correct the line this message shares with ${target.line.n - 1} other${target.line.n === 2 ? "" : "s"}` : `Correct this ${target.noun}`}
+				{shared ? `Edit the line this message shares with ${target.line.n - 1} other${target.line.n === 2 ? "" : "s"}` : `Edit this ${target.noun}`}
 			</label>
 			<textarea id={`memory-edit-${target.line.id}-${target.line.n}`} ref={box} rows={2} value={value} autoFocus disabled={busy} onChange={(event) => setValue(event.target.value)} onKeyDown={keys} />
 			{failed && (
@@ -689,7 +762,7 @@ function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 					Cancel
 				</button>
 			</div>
-			<p className="memory-note">The agent reads your words in its place from now on; the summaries above it are written again from them.</p>
+			<p className="memory-note">Saved text replaces this entry and updates summaries above it.</p>
 		</div>
 	);
 }
@@ -700,8 +773,6 @@ export async function compactMemory(button?: HTMLButtonElement | null): Promise<
 	try {
 		const { before, after } = await memoryApi<{ before: number; after: number }>("/memory/compact", {});
 		const kb = (n: number) => `${Math.max(1, Math.round(n / 1024))} KB`;
-		// Only summarized lines merge: right after a burst of messages there may be nothing to fold yet. The context meter
-		// counts the last answer, so it shows the saving from the next one.
 		toast("info", after < before ? `Memory compacted: ${kb(before)} → ${kb(after)}.` : "Nothing to compact yet: the recent lines are still being summarized.");
 		if (app.getState().ui.tab === "memory") await queryClient.refetchQueries({ queryKey: qk.memory });
 	} catch (error) {

@@ -504,6 +504,32 @@ describe("git through the Worker", () => {
 			expect((await client("/branch-rules?repo=me/repo", { method: "DELETE" })).status).toBe(200);
 			expect(await push("feature/login")).toBe(accepted("feature/login"));
 			expect(await push("dev")).toContain("dev is protected (rule dev)");
+
+			// Global default patterns can be edited and reset back to built-in defaults.
+			const customDefaults = await client("/branch-rules", { method: "PUT", body: JSON.stringify({ defaults: ["staging", "prod/*"] }) });
+			expect(customDefaults.status).toBe(200);
+			expect(await customDefaults.json()).toEqual({ defaults: ["staging", "prod/*"], repos: [] });
+			expect(await push("staging")).toContain("staging is protected (rule staging)");
+			expect(await push("dev")).toBe(accepted("dev"));
+			const resetDefaults = await client("/branch-rules?defaults=1", { method: "DELETE" });
+			expect(resetDefaults.status).toBe(200);
+			expect(await resetDefaults.json()).toEqual({ defaults: ["main", "master", "dev", "develop", "release/*"], repos: [] });
+
+			// Git push security policy defaults and overrides (protectDefaultBranch, allowTags, allowDeletes, autoGithubPush).
+			expect(await (await client("/git-policy")).json()).toEqual({ autoGithubPush: true, protectDefaultBranch: true, allowTags: false, allowDeletes: false });
+			expect((await client("/git-policy", { method: "PUT", body: JSON.stringify({ allowTags: "yes" }) })).status).toBe(400);
+			const updatedPolicy = await client("/git-policy", { method: "PUT", body: JSON.stringify({ allowTags: true, allowDeletes: true, protectDefaultBranch: false, autoGithubPush: false }) });
+			expect(updatedPolicy.status).toBe(200);
+			expect(await updatedPolicy.json()).toEqual({ autoGithubPush: false, protectDefaultBranch: false, allowTags: true, allowDeletes: true });
+			const pushRaw = async (line: string) => (await worker.fetch(new Request(`https://agent/runner/github/me/repo.git/git-receive-pack?agent=${name}&runner=mac`, {
+				method: "POST", headers: { authorization: `Bearer ${token}` },
+				body: `${pkt(`${line}\0report-status\n`)}0000PACK`,
+			}), testEnv)).text();
+			expect(await pushRaw(`${ZERO} ${SHA} refs/tags/v1.0.0`)).toContain("unpack ok");
+			expect(await pushRaw(`${SHA} ${ZERO} refs/heads/feature/old`)).toBe(accepted("feature/old"));
+			expect(await (await client("/git-policy", { method: "DELETE" })).json()).toEqual({ autoGithubPush: true, protectDefaultBranch: true, allowTags: false, allowDeletes: false });
+			expect(await pushRaw(`${ZERO} ${SHA} refs/tags/v1.0.0`)).toContain("PiTerm never pushes tags or other refs");
+			expect(await pushRaw(`${SHA} ${ZERO} refs/heads/feature/old`)).toContain("PiTerm never deletes branches");
 		} finally {
 			fetcher.mockRestore();
 		}

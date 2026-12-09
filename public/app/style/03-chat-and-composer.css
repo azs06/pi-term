@@ -1,0 +1,2198 @@
+/* On a phone it fills the column, as an agent's message did; the time and Open chat go under the name. */
+@media (max-width: 640px) {
+	.report-card {
+		max-width: none;
+	}
+	.report-head {
+		display: grid;
+		grid-template-columns: var(--size-28) minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
+	}
+	.report-tile {
+		grid-row: 1 / span 2;
+	}
+	.report-meta {
+		grid-column: 2;
+		margin-left: 0;
+		justify-self: start;
+	}
+	.report-body {
+		padding-inline: var(--space-3);
+	}
+	.report-sources {
+		padding-inline: var(--space-3);
+	}
+}
+/*
+ * Main's message to an agent (Rows.tsx AgentAsk): a white card with a grey border, as a brief request is (Rows.tsx
+ * BriefCard), lighter than the Report card that answers it. Collapsed: chevron, agent tile, "Asked Name · state", single-line preview, and Open chat as a
+ * sibling pill on the right. Expanded: preview hides so the first line isn't duplicated, and what Main sent (or why it
+ * wasn't sent) sits along the 2px left rail.
+ */
+.item.agent-ask {
+	padding: var(--space-1) 0;
+}
+.item.agent-ask + .item.agent-ask {
+	padding-top: var(--space-0-5);
+}
+.agent-ask-bar {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	max-width: 100%;
+	min-width: 0;
+	padding: var(--space-1) var(--space-3);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.item.agent-ask[data-open="true"] .agent-ask-bar {
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+	border-bottom-color: var(--color-border-faint);
+}
+.agent-ask-bar:hover {
+	background: var(--color-tint-hover);
+}
+.agent-ask-toggle {
+	appearance: none;
+	border: 0;
+	background: none;
+	padding: var(--space-0-5) 0;
+	margin: 0;
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: var(--control-h-sm);
+	border-radius: var(--radius-md);
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+	text-align: left;
+	cursor: pointer;
+}
+.agent-ask-toggle:disabled {
+	cursor: default;
+}
+.agent-ask-toggle:hover:not(:disabled) .agent-ask-verb {
+	color: var(--color-text);
+}
+.agent-ask-toggle:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.agent-ask-toggle > .icon {
+	flex: none;
+	color: var(--color-text-faint);
+	transition:
+		transform var(--duration-base) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.agent-ask-toggle:hover:not(:disabled) > .icon {
+	color: var(--color-text-muted);
+}
+.agent-ask-toggle[aria-expanded="true"] > .icon {
+	transform: rotate(90deg);
+}
+.agent-avatar.agent-ask-tile {
+	flex: none;
+	width: var(--size-22);
+	height: var(--size-22);
+	border-radius: var(--radius-sm);
+	font-size: var(--font-size-11);
+}
+.agent-ask-who {
+	flex: none;
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.agent-ask-verb {
+	transition: color var(--duration-base) var(--ease-standard);
+}
+.agent-ask-name {
+	font-weight: 600;
+	color: var(--color-text);
+}
+.item.agent-ask .ask-state {
+	flex: none;
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.item.agent-ask .ask-state:empty {
+	display: none;
+}
+.item.agent-ask:is([data-status="pending"], [data-status="running"]) .agent-ask-verb {
+	color: var(--color-success);
+}
+.item.agent-ask[data-error="true"] .ask-state {
+	color: var(--color-danger);
+}
+.agent-ask-preview {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.item.agent-ask[data-open="true"] .agent-ask-preview {
+	display: none;
+}
+.agent-ask-open {
+	margin-left: auto;
+}
+.agent-ask-rail {
+	max-width: 100%;
+	margin: 0;
+	padding: var(--space-3);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-top: 0;
+	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.agent-ask-rail[hidden] {
+	display: none;
+}
+/* Not sent: a red rule down the panel's left edge, the one rail these cards keep. */
+.item.agent-ask[data-error="true"] .agent-ask-rail {
+	border-left: 2px solid var(--color-danger);
+}
+.agent-ask-sent {
+	font: var(--type-body);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.agent-ask-sent > :first-child {
+	margin-top: 0;
+}
+.agent-ask-sent > :last-child {
+	margin-bottom: 0;
+}
+.item.agent-ask .ask-why {
+	margin: 0;
+	font: var(--type-body);
+	color: var(--color-text);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+	.agent-ask-toggle {
+		min-height: var(--touch-target);
+	}
+}
+@media (max-width: 640px) {
+	.agent-ask-bar,
+	.agent-ask-rail {
+		max-width: none;
+	}
+	.agent-ask-bar {
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-2);
+	}
+}
+/* A phone: no room for the preview beside the question's buttons. */
+@media (max-width: 480px) {
+	.agent-ask-preview {
+		display: none;
+	}
+}
+
+.item.assistant .body {
+	font-family: var(--font-sans);
+}
+.body > :first-child {
+	margin-top: 0;
+}
+.body > :last-child {
+	margin-bottom: 0;
+}
+
+/* Reactions under a message: the agent's on the user's (right, like the bubble), the user's on a reply. */
+.reactions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+	margin-top: var(--space-1-5);
+}
+.item.user .reactions {
+	justify-content: flex-end;
+}
+/*
+ * A message's actions (Rows.tsx MessageActions): small icon buttons after its reactions, Copy and React under a reply,
+ * Copy and Edit under the user's own. With a mouse the row keeps its room under every message (so nothing moves when it
+ * shows) and the buttons show on hover or keyboard focus within; always under the last reply. A phone shows them only
+ * under the last reply, with no room kept under the rest: the long-press menu has them there.
+ */
+.message-actions {
+	min-height: var(--size-32);
+	margin-top: var(--space-1);
+}
+.item:has(> .message-actions) {
+	padding-bottom: var(--space-0-5);
+}
+.message-buttons {
+	display: flex;
+	align-items: center;
+	gap: var(--space-0-5);
+	opacity: 0;
+	transition: opacity var(--duration-fast);
+	/* The first icon in line with the reply's text (the last with the bubble's edge), its hit area reaching past it. */
+	--action-inset: -6px;
+}
+.item.assistant .message-buttons:first-child {
+	margin-left: var(--action-inset);
+}
+.item.user .message-buttons:last-child {
+	margin-right: var(--action-inset);
+}
+.item:hover .message-buttons,
+.message-actions:focus-within .message-buttons,
+.message-actions[data-last] .message-buttons {
+	opacity: 1;
+}
+.message-action {
+	display: inline-grid;
+	grid-auto-flow: column;
+	place-items: center;
+	gap: var(--space-1);
+	min-width: var(--size-30);
+	height: var(--size-30);
+	min-height: 0;
+	padding: 0 var(--space-1-5);
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.message-action .icon {
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+}
+.message-action:hover {
+	color: var(--color-text);
+	background: var(--color-fill);
+}
+.message-action:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: 1px;
+}
+/* "Copied" (or why not) beside the check, as a code block's Copy says it. */
+.message-copy-status {
+	font: var(--type-label-xs);
+}
+.message-copy-status:empty {
+	display: none;
+}
+.message-copy[data-state="copied"] {
+	color: var(--color-success);
+}
+.message-copy[data-state="failed"] {
+	color: var(--color-danger);
+}
+@media (pointer: coarse) {
+	.message-actions:not([data-last]) .message-buttons {
+		display: none;
+	}
+	.message-actions:not([data-last]):not(:has(.reaction)) {
+		display: none;
+	}
+	/* (:has() can't hold another :has(), so "no reaction" is said outside it.) */
+	.item:has(> .message-actions:not([data-last])):not(:has(> .message-actions .reaction)) {
+		padding-bottom: var(--space-2);
+	}
+	/* With no action rows to hold turns apart, the turns keep their own gap: about 36px from your bubble to what answers
+	   it and from a reply to your next bubble (a computer's rows make it about 50). Two of yours in a row sit closer. */
+	.item.user {
+		padding-top: var(--space-6);
+	}
+	.item.user:has(> .message-actions):not(:has(> .message-actions .reaction)) {
+		padding-bottom: var(--space-6);
+	}
+	.item.user + .item.user {
+		padding-top: var(--space-1-5);
+	}
+	/* A burst's line is a 44px target with its words in the middle: its own room counts toward the gap. */
+	.item.user + .item.tools {
+		padding-top: var(--space-0-5);
+	}
+	.message-action {
+		min-width: var(--touch-target);
+		height: var(--touch-target);
+	}
+	.message-buttons {
+		--action-inset: -12px;
+	}
+}
+.reaction {
+	display: inline-grid;
+	place-items: center;
+	min-width: var(--size-32);
+	min-height: var(--size-28);
+	padding: 0 var(--space-1-5);
+	font: var(--type-body);
+	line-height: 1;
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+}
+.reaction[data-mine="true"] {
+	background: var(--color-fill-active);
+	border-color: var(--color-border-strong);
+}
+.reactions button.reaction:hover {
+	border-color: var(--color-text-muted);
+}
+.message-menu {
+	position: fixed;
+	/* Over the popover defaults (centered, inset on every side). */
+	inset: auto;
+	margin: 0;
+	padding: var(--space-1);
+	min-width: var(--size-200);
+	max-width: calc(100vw - 2 * var(--gutter));
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-3);
+}
+/*
+ * A long-pressed message (Menu.tsx MenuHost): the page dims under the menu, as a phone's sheets do, except the message,
+ * left clear in a hole the shade is drawn around (its box's shadow). Over the bars and the composer; the menu itself is
+ * in the top layer, over it. The scrim takes the tap that closes the menu.
+ */
+.menu-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: calc(var(--z-popover) - 1);
+	overflow: hidden;
+	-webkit-tap-highlight-color: transparent;
+	animation: scrim-in var(--duration-base) var(--ease-decelerate);
+}
+@keyframes scrim-in {
+	from {
+		opacity: 0;
+	}
+}
+.menu-spot {
+	position: absolute;
+	box-shadow: 0 0 0 200vmax var(--color-scrim);
+}
+.menu-emojis {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-0-5);
+	padding-bottom: var(--space-1);
+	border-bottom: 1px solid var(--color-border-subtle);
+	margin-bottom: var(--space-1);
+}
+.menu-emojis.more {
+	max-width: var(--size-320);
+}
+.message-menu button {
+	border: 0;
+	min-height: var(--size-40);
+}
+.message-menu .menu-emoji,
+.message-menu .menu-more {
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-40);
+	padding: 0;
+	font: 400 var(--glyph-size-22)/1 var(--font-sans);
+	color: var(--color-text-muted);
+}
+.message-menu .menu-emoji[aria-pressed="true"] {
+	background: var(--color-fill-active);
+}
+.message-menu .menu-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	width: 100%;
+	padding: 0 var(--space-2);
+	text-align: left;
+}
+.message-menu button:hover,
+.message-menu button:focus-visible {
+	background: var(--color-tint-active);
+	color: var(--color-text);
+}
+/* A rule between a menu's groups of rows (an agent's: pin and unread, then its profile, then delete). */
+.message-menu .menu-separator {
+	margin: var(--space-1) var(--space-1-5);
+	border: 0;
+	border-top: 1px solid var(--color-border-subtle);
+}
+/* The composer's + menu: the message menu's look, rows a thumb can hit, opening upward from the + button. */
+.add-menu {
+	width: var(--size-240);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	box-shadow: var(--shadow-3-up);
+}
+.add-menu .menu-row {
+	font: var(--type-body);
+	gap: var(--space-3);
+	min-height: var(--size-44);
+}
+.add-menu .menu-row .icon {
+	color: var(--color-text-muted);
+}
+.menu-rule {
+	height: 1px;
+	margin: var(--space-1) var(--space-2);
+	border: 0;
+	background: var(--color-border-subtle);
+}
+
+.body {
+	overflow-wrap: anywhere;
+}
+
+.body a {
+	text-underline-offset: 3px;
+}
+
+/* Inline code: a word set in the mono face on a crisp hairline chip, optically sized to prose; a chip that
+   wraps keeps its padding and corners on each line. */
+.body code {
+	font: semi-condensed 0.825em/1.45 var(--font-mono);
+	padding: 1px var(--space-1-5);
+	border: 1px solid var(--color-border-faint);
+	border-radius: var(--radius-sm);
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
+}
+
+.body pre {
+	background: var(--color-surface);
+	margin: 1em 0;
+	padding: var(--space-3) var(--space-4);
+	border-radius: var(--radius-lg);
+	overflow-x: auto;
+	line-height: 1.6;
+}
+
+.body pre code {
+	padding: 0;
+	border: 0;
+	font-size: var(--font-size-13);
+	line-height: inherit;
+	border-radius: 0;
+	/* Go and Makefiles indent with tabs: 4 columns, not the browser's 8. */
+	tab-size: 4;
+	background: none;
+}
+
+/*
+ * A reply's code block once the transcript has finished it (ui/transcript/codeBlocks.ts): a slim header, its language on
+ * the left and a copy button on the right, over the code, which scrolls sideways on its own so the header stays put.
+ * Its colours are Shiki's CSS-variables theme (ui/transcript/highlight.ts), restrained: keywords, strings, names and
+ * constants take a muted hue each, comments the muted text, the rest the text's colour: --code-token-* (tokens.css),
+ * which every surface re-declares.
+ */
+.body pre[data-code-block] {
+	padding: 0;
+	/* The code scrolls, not the block, so the copy button's reach (below) isn't clipped. */
+	overflow: visible;
+	/* The copy button's z-index orders it within the block, never over the bars the chat scrolls under. */
+	isolation: isolate;
+	line-height: 1.55;
+}
+.code-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	white-space: normal;
+	-webkit-user-select: none;
+	user-select: none;
+}
+.code-lang {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.code-copy {
+	position: relative;
+	/* Above the code's box, which a fade makes a layer of its own: the button's reach (below) stays the button's. */
+	z-index: var(--z-raised);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	flex: none;
+	min-width: var(--size-28);
+	min-height: var(--size-28);
+	padding: 0 var(--space-1-5);
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-text-muted);
+	font: var(--type-small);
+	cursor: pointer;
+}
+.code-copy .icon {
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+}
+.code-copy:hover {
+	color: var(--color-text);
+	background: var(--color-tint-hover);
+}
+/* Close to the block's edge, the focus ring is drawn inward. */
+.code-copy:focus-visible {
+	outline-offset: -2px;
+}
+.code-copy[data-state="copied"] {
+	color: var(--color-text);
+}
+.code-copy-status:empty {
+	display: none;
+}
+/* Wrap and Copy, together at the header's end. Wrap pressed keeps a quiet fill, so it reads as on. */
+.code-tools {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-0-5);
+	flex: none;
+}
+.code-wrap[aria-pressed="true"] {
+	color: var(--color-text);
+	background: var(--color-tint-active);
+}
+/* Wrapped, a long line turns back at the box's edge: nothing to scroll to, so no edge fade or shadow (codeBlocks.ts
+   measures again as the code's size changes). */
+:root[data-code-wrap] .body .code-scroll > code {
+	display: block;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+/* The box the code scrolls in. The code is an inline-block at least as wide as it, so its own padding goes with a
+   long line to the end of the scroll; a box that can scroll further fades at that side (codeBlocks.ts sets which). */
+.code-scroll {
+	--code-fade: 48px;
+	overflow-x: auto;
+	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+/* The fade alone only dims glyphs (a short line at the edge shows nothing): an edge shadow on the side there is more to
+   scroll to says so on every line, in light and dark. Under the header, over the code's box, never in the way of a tap. */
+.body pre[data-code-block]:has(> .code-scroll[data-overflow]) {
+	position: relative;
+}
+.body pre[data-code-block]:has(> .code-scroll[data-overflow])::after,
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
+	content: "";
+	position: absolute;
+	top: var(--size-36);
+	bottom: 0;
+	right: 0;
+	width: var(--size-20);
+	pointer-events: none;
+	background: linear-gradient(to left, var(--color-scroll-shade), transparent);
+	border-radius: 0 0 var(--radius-lg) 0;
+}
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="start"])::after,
+.body pre[data-code-block]:has(> .code-scroll[data-overflow="both"])::before {
+	right: auto;
+	left: 0;
+	background: linear-gradient(to right, var(--color-scroll-shade), transparent);
+	border-radius: 0 0 0 var(--radius-lg);
+}
+.code-scroll[data-overflow="end"] {
+	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--code-fade)), transparent);
+	mask-image: linear-gradient(to right, #000 calc(100% - var(--code-fade)), transparent);
+}
+.code-scroll[data-overflow="start"] {
+	-webkit-mask-image: linear-gradient(to left, #000 calc(100% - var(--code-fade)), transparent);
+	mask-image: linear-gradient(to left, #000 calc(100% - var(--code-fade)), transparent);
+}
+.code-scroll[data-overflow="both"] {
+	-webkit-mask-image: linear-gradient(to right, transparent, #000 var(--code-fade), #000 calc(100% - var(--code-fade)), transparent);
+	mask-image: linear-gradient(to right, transparent, #000 var(--code-fade), #000 calc(100% - var(--code-fade)), transparent);
+}
+.body .code-scroll > code {
+	display: inline-block;
+	vertical-align: top;
+	min-width: 100%;
+	line-height: inherit;
+}
+.tok-string {
+	color: var(--code-token-string);
+}
+.tok-function {
+	color: var(--code-token-function);
+}
+.tok-constant,
+.tok-link {
+	color: var(--code-token-constant);
+}
+/* A thumb's target: the button's hit area reaches 44px, past its drawn edge. Side by side, Wrap and Copy are 36px wide
+   with 8px between, so their reaches meet and never overlap. */
+@media (pointer: coarse) {
+	.code-copy::after {
+		content: "";
+		position: absolute;
+		inset: calc(-1 * var(--space-2));
+	}
+	.code-tools {
+		gap: var(--space-2);
+	}
+	.code-tools > .code-copy {
+		min-width: var(--size-36);
+		justify-content: center;
+	}
+	.code-tools > .code-copy::after {
+		inset: calc(-1 * var(--space-2)) calc(-1 * var(--space-1));
+	}
+}
+
+.body img,
+.body video {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	border-radius: var(--radius-md);
+}
+
+.body audio {
+	display: block;
+	width: 100%;
+	max-width: var(--size-480);
+}
+
+.body .image-missing {
+	display: block;
+	font-size: 0.9em;
+	color: var(--color-text-muted);
+}
+
+/*
+ * A table is a framed block as wide as its content: rules between rows only, the header quieter than the cells. Wider
+ * than the screen, it scrolls sideways inside its frame.
+ */
+.body table {
+	border-collapse: collapse;
+	display: block;
+	width: fit-content;
+	max-width: 100%;
+	box-sizing: border-box;
+	overflow-x: auto;
+	margin: 1em 0;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+	font-size: 0.9em;
+	line-height: 1.45;
+}
+
+.body th,
+.body td {
+	border: 0;
+	border-top: 1px solid var(--color-border-subtle);
+	padding: var(--space-2) var(--space-3);
+	text-align: left;
+	vertical-align: top;
+	/* Words stay whole in a cell (the body's "anywhere" would let a column shrink to a letter) and each column keeps
+	   some width: a table wider than the screen scrolls sideways instead. */
+	overflow-wrap: break-word;
+	min-width: 6em;
+}
+.body th {
+	border-top: 0;
+	font-weight: 500;
+	color: var(--color-text-muted);
+	background: var(--color-tint-subtle);
+}
+
+/*
+ * A reply's own type: headings step down from the page's, lists keep a filled bullet (the transcript is itself a list,
+ * so the browser would draw a nested list's hollow one), a quote has an edge, and blocks keep the same gap.
+ */
+.body :is(h1, h2, h3, h4, h5, h6) {
+	margin: 1.5em 0 0.5em;
+	font-weight: 600;
+	line-height: 1.3;
+	letter-spacing: var(--tracking-title);
+	text-wrap: balance;
+}
+.body h1 {
+	font-size: 1.35em;
+}
+.body h2 {
+	font-size: 1.2em;
+}
+.body h3 {
+	font-size: 1.06em;
+}
+.body :is(h4, h5, h6) {
+	font-size: 1em;
+}
+.body p {
+	margin: 0.8em 0;
+}
+.body :is(ul, ol) {
+	margin: 0.8em 0;
+	padding-left: 1.5em;
+}
+.body ul {
+	list-style: disc;
+}
+.body ul ul {
+	list-style: circle;
+}
+.body li {
+	margin: 0.3em 0;
+	padding-left: 0.2em;
+}
+.body li::marker {
+	color: var(--color-text-muted);
+}
+.body li > :is(ul, ol) {
+	margin: 0.3em 0;
+}
+.body li > p {
+	margin: 0.3em 0;
+}
+/* A task list's rows carry a checkbox, not a bullet. */
+.body li:has(> input[type="checkbox"]) {
+	list-style: none;
+	margin-left: -1.3em;
+}
+.body blockquote {
+	margin: 1em 0;
+	padding: var(--space-2) var(--space-4);
+	border-left: 3px solid var(--color-border-hover);
+	border-radius: 0 var(--radius-md) var(--radius-md) 0;
+	background: var(--color-tint-subtle);
+	color: var(--color-text-muted);
+}
+.body blockquote > :first-child {
+	margin-top: 0;
+}
+.body blockquote > :last-child {
+	margin-bottom: 0;
+}
+.body hr {
+	margin: 1.6em 0;
+	border: 0;
+	border-top: 1px solid var(--color-border-subtle);
+}
+
+/*
+ * Quoted Markdown (common/Quoted.tsx: a report, an agent's message, a thought, a card's or a memory's text): a reply's
+ * type in the room of a card or a bubble, so its blocks sit closer and its headings stay near the text's size.
+ */
+.quoted > :first-child {
+	margin-top: 0;
+}
+.quoted > :last-child {
+	margin-bottom: 0;
+}
+.quoted :is(p, ul, ol, blockquote, pre, table) {
+	margin-block: 0.6em;
+}
+.quoted :is(ul, ol) {
+	padding-left: 1.3em;
+}
+.quoted li {
+	margin-block: 0.25em;
+}
+.quoted :is(h1, h2, h3, h4, h5, h6) {
+	margin: 1em 0 0.35em;
+	font-size: 1em;
+}
+.quoted h1 {
+	font-size: 1.15em;
+}
+.quoted h2 {
+	font-size: 1.07em;
+}
+.quoted strong {
+	font-weight: 600;
+}
+.quoted hr {
+	margin: 1em 0;
+}
+
+/* Its summary line is its own height (44px on a touch screen): no row padding on top of it. */
+.item.thinking {
+	padding: var(--space-0-5) 0;
+}
+/* Thinking and the burst of calls it led to read as one run of work lines: no row padding between them. */
+.item.thinking + .item.tools {
+	padding-top: 0;
+}
+.item.thinking details {
+	color: var(--color-text-muted);
+	font-size: var(--font-size-14);
+}
+
+/* "Thinking ›" in the muted line a burst of tool calls uses, its brain before it; while it thinks, the line is in ink
+   and the brain green, as the tail's "Working" (.item.working) dot. Settled, in a past turn, it is quiet again. */
+.item.thinking summary {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	margin-left: calc(-1 * var(--space-2));
+	border-radius: var(--radius-md);
+	font-size: var(--font-size-14);
+	cursor: pointer;
+	list-style: none;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.item.thinking[data-live="true"]:has(+ .item.working) summary {
+	font-weight: 500;
+	color: var(--color-text);
+}
+.item.thinking[data-live="true"]:has(+ .item.working) summary .work-icon {
+	color: var(--color-success-solid);
+}
+.item.thinking summary:hover {
+	background: var(--color-tint-subtle);
+	color: var(--color-text);
+}
+@media (pointer: coarse) {
+	.item.thinking summary {
+		min-height: var(--touch-target);
+	}
+}
+
+.item.thinking summary::-webkit-details-marker {
+	display: none;
+}
+
+.item.thinking summary::after {
+	content: "›";
+	margin-left: calc(-1 * var(--space-0-5));
+	transition: transform var(--duration-base);
+}
+.item.thinking details[open] summary::after {
+	transform: rotate(90deg);
+}
+/* Live only while it is the newest row (the tail follows it); a message that thinks and then writes hands the live mark
+   to the dot at the end of its words. */
+.item.thinking .body {
+	margin-top: var(--space-2);
+	font-style: italic;
+}
+/* A finished turn's thoughts, held in its one fold: each where it came, a hairline between them. */
+.thinking-part {
+	margin: 0;
+}
+.thinking-part + .thinking-part {
+	margin-top: var(--space-2);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border-subtle);
+}
+
+/* Tool calls: a node on the group's line, then the command and what the Mac printed. */
+/*
+ * Each call's node, on the page's colour so the group's line breaks around it (Rows.tsx NODES). A call still going
+ * carries the accent, still (the chat's tail is the one thing that moves): starting, an accent ring; running, an accent
+ * dot. Waiting on the user's approval, a grey ring: it is not working. Done, a grey check; failed, a red cross.
+ */
+.tool-node {
+	border-radius: 50%;
+	stroke: var(--color-text-muted);
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	position: absolute;
+	left: calc(-1 * var(--size-22) - 0.5px);
+	/* Centred on the call's first line (14px code at 1.6). */
+	top: calc(var(--space-4) - 1px);
+	width: var(--size-12);
+	height: var(--size-12);
+	background: var(--color-bg);
+	fill: none;
+}
+.item.tool[data-state="starting"] .tool-node {
+	stroke: var(--color-success);
+}
+.item.tool[data-state="running"] .tool-node {
+	fill: var(--color-success-solid);
+	stroke: none;
+}
+.item.tool[data-state="failed"] .tool-node {
+	stroke: var(--color-danger);
+	stroke-width: 1.75;
+}
+
+.tool-card summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	cursor: pointer;
+	list-style: none;
+	min-width: 0;
+}
+/* A failure's reason, from its result, under the call, wrapping to three lines; the output stays folded under it. */
+.tool-reason {
+	flex: 1 1 100%;
+	min-width: 0;
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow-wrap: anywhere;
+	color: var(--color-text-muted);
+}
+
+.tool-card summary::-webkit-details-marker {
+	display: none;
+}
+
+/* A call's line reads as code at the chat's secondary size: the tool's name in ink, its state in words beside it, what
+   it was given in grey after them. */
+.tool-name {
+	flex: none;
+	color: var(--color-text);
+}
+
+.tool-cmd {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	/* Basis 0: it takes what is left of the call's line (cut short), never a line of its own. */
+	flex: 1 1 0;
+	min-width: 0;
+	color: var(--color-text-muted);
+}
+
+/* The state in words, in the interface's type (the call itself is the code), right after the name it belongs to. */
+.tool-state {
+	flex: none;
+	color: var(--color-text-muted);
+}
+.tool-list > .item.tool > .tool-node {
+	top: var(--space-2);
+}
+
+.item.tool:is([data-state="running"], [data-state="starting"]) .tool-state {
+	color: var(--color-success);
+}
+/*
+ * The block cursor: PiTerm's one, at the end of a shell command's line while it runs (Rows.tsx, live.ts shellCursor).
+ * The command takes only its own width, so the cursor follows its last character; a long one is still cut short, the
+ * cursor kept. It blinks; under reduced motion it stands still (the page-wide rule).
+ */
+.tool-shell {
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+}
+.tool-shell .tool-cmd {
+	flex: 0 1 auto;
+	color: var(--color-text);
+}
+.shell-cursor {
+	flex: none;
+	width: 0.55em;
+	height: 1.15em;
+	font-size: var(--font-size-14);
+	background: var(--color-success-mark);
+	animation: shell-blink var(--duration-blink) steps(1) infinite;
+}
+@keyframes shell-blink {
+	50% {
+		opacity: 0;
+	}
+}
+.item.tool[data-state="failed"] .tool-state {
+	color: var(--color-danger);
+}
+
+/* What the call printed: capped, scrolling inside, and faded at the cut while there is more below (Rows.tsx data-more). */
+.tool-output {
+	margin: var(--space-2) 0 0;
+	overflow: auto;
+	white-space: pre-wrap;
+	padding: var(--space-2) var(--space-3);
+	max-height: min(var(--size-320), 45vh);
+	overscroll-behavior: contain;
+	overflow-wrap: anywhere;
+	color: var(--color-text-muted);
+}
+.tool-output[data-more] {
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+/* pi-term's notes on a result (ToolOutput.tsx): each a paragraph in the interface's type under a quiet label; the tool's
+   own text between them stays in the code type. */
+.tool-notes {
+	display: grid;
+	gap: var(--space-2);
+}
+.tool-note {
+	display: block;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	white-space: pre-wrap;
+}
+/* "Note to the agent": its own line over the note, muted, so the note reads as addressed to the agent, not to you. */
+.tool-level {
+	display: block;
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+	margin-bottom: var(--space-0-5);
+}
+.tool-text {
+	display: block;
+}
+.tool-raw {
+	font: var(--type-small);
+	margin-top: var(--space-1);
+}
+/* Where the call ran ("Ran on Work laptop"), under its output: quiet, as the notes are. */
+.tool-ran-on {
+	display: block;
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+	margin-top: var(--space-1);
+}
+
+/*
+ * An agent's question to Main's memory (Rows.tsx Ask): a quiet left-ruled disclosure (matching AgentAsk and Trace).
+ * Collapsed: chevron, Main's tile, "Asked Main's memory · state", and a state-adaptive preview (question while asking,
+ * answer gist once settled, error line on failure). Expanded: preview hides, and along the 2px left rail sit the asking
+ * agent's turn (with its avatar) and Main's memory's reply.
+ */
+.item.ask {
+	padding: var(--space-1) 0;
+}
+.item.ask + .item.ask {
+	padding-top: var(--space-0-5);
+}
+/* A white card with a grey border, as a brief request is (Rows.tsx BriefCard). */
+.ask-disclosure {
+	max-width: 100%;
+	min-width: 0;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+}
+.ask-disclosure > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-width: 0;
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-3);
+	border-radius: var(--radius-lg);
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+	cursor: pointer;
+	list-style: none;
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.ask-disclosure > summary:hover {
+	background: var(--color-tint-hover);
+}
+.ask-disclosure[open] > summary {
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+	border-bottom: 1px solid var(--color-border-faint);
+}
+.ask-disclosure > summary::-webkit-details-marker {
+	display: none;
+}
+.ask-disclosure > summary:hover .ask-verb {
+	color: var(--color-text);
+}
+.ask-disclosure > summary:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: -1px;
+}
+.ask-disclosure > summary > .icon {
+	flex: none;
+	color: var(--color-text-faint);
+	transition:
+		transform var(--duration-base) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.ask-disclosure > summary:hover > .icon {
+	color: var(--color-text-muted);
+}
+.ask-disclosure[open] > summary > .icon {
+	transform: rotate(90deg);
+}
+.agent-avatar.ask-tile {
+	flex: none;
+	width: var(--size-22);
+	height: var(--size-22);
+	border-radius: var(--radius-sm);
+	font-size: var(--font-size-11);
+}
+.ask-who {
+	flex: none;
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.ask-verb {
+	transition: color var(--duration-base) var(--ease-standard);
+}
+.ask-target {
+	font-weight: 600;
+	color: var(--color-text);
+}
+.item.ask:is([data-status="pending"], [data-status="running"]) .ask-verb {
+	color: var(--color-success);
+}
+.item.ask .ask-state {
+	font: var(--type-code-sm);
+	white-space: nowrap;
+}
+.ask-preview {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.ask-preview[data-kind="answer"] {
+	color: var(--color-text-muted);
+}
+.ask-disclosure[open] .ask-preview {
+	display: none;
+}
+/* Inside the card's own border, as a brief request's sections are: no rail of its own. */
+.ask-rail {
+	max-width: 100%;
+	padding: var(--space-3);
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+}
+/* Failed: a red rule down the answer's left edge, the one rail these cards keep. */
+.item.ask[data-error="true"] .ask-rail {
+	border-left: 2px solid var(--color-danger);
+	border-bottom-left-radius: var(--radius-lg);
+}
+.ask-turn {
+	min-width: 0;
+}
+.ask-turn-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	margin-bottom: var(--space-1);
+}
+.agent-avatar.ask-asker-tile {
+	flex: none;
+	width: var(--size-20);
+	height: var(--size-20);
+	border-radius: var(--radius-xs);
+	font-size: var(--font-size-11);
+}
+.ask-turn-label {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.ask-turn-actor {
+	font-weight: 600;
+	color: var(--color-text);
+}
+.item.ask[data-error="true"] .ask-answer :is(.ask-turn-label, .ask-turn-actor) {
+	color: var(--color-danger);
+}
+.ask-prompt {
+	margin: 0;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.ask-rail .body {
+	font: var(--type-body);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.ask-rail .body.ask-empty {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.ask-rail .body > :first-child {
+	margin-top: 0;
+}
+.ask-rail .body > :last-child {
+	margin-bottom: 0;
+}
+@media (pointer: coarse) {
+	.ask-disclosure > summary {
+		min-height: var(--touch-target);
+	}
+}
+@media (max-width: 640px) {
+	.ask-disclosure,
+	.ask-rail {
+		max-width: none;
+	}
+}
+@media (max-width: 480px) {
+	.ask-preview {
+		display: none;
+	}
+}
+
+/* Shared bordered card for coding-session handoffs (Rows.tsx Session). */
+.ask-card {
+	display: inline-block;
+	max-width: 100%;
+	box-sizing: border-box;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	transition:
+		border-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-fast) var(--ease-standard);
+}
+.ask-question {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* Its state in grey once it is settled; in the accent only while it is still going (the accent means "working right
+   now"): a question or a hand-off not yet answered, an agent still at work on Main's message. */
+.ask-state {
+	flex: none;
+	color: var(--color-text-muted);
+}
+.item:is(.ask, .session, .agent-ask):is([data-status="pending"], [data-status="running"]) .ask-state,
+.item.agent-ask[data-working="true"] .ask-state {
+	color: var(--color-success);
+}
+.item.ask[data-error="true"] .ask-state {
+	color: var(--color-danger);
+}
+/* Main handed coding work to a session: one line, its title and state, and Open to go to it. */
+.session-card {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	/* Why a start failed can be long: it wraps under the title rather than pushing Open off the card. */
+	flex-wrap: wrap;
+}
+.item.session[data-error="true"] .ask-state {
+	color: var(--color-danger);
+}
+.session-card .ask-state {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+/* A card whose Open link is there opens when tapped anywhere on it (Rows.tsx openOnTap). */
+.session-card[data-openable],
+.report-head[data-openable] {
+	cursor: pointer;
+}
+.session-open {
+	flex: none;
+	margin-left: auto;
+	padding-left: var(--space-2);
+	color: var(--color-text);
+	font-weight: 600;
+	text-decoration: none;
+}
+
+/* A divider: muted words centered on a rule (Amp's "Worked for…"). A burst of tool calls is a line of work, on the
+   reply's left edge with Thinking and Working (.tool-group). */
+.item.divider {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	font-size: var(--font-size-14);
+	color: var(--color-text-muted);
+	padding: var(--space-3) 0;
+}
+.item.divider::before,
+.item.divider::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--color-border-subtle);
+}
+
+/* A failed reply (Rows.tsx ErrorRow): red only in the failed dot. The label in ink, the error itself muted; a long one
+   folds to its first clause like a finished run of tools (.trace-fold), the whole on a rail inside. */
+.error-line {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-32);
+}
+.error-label {
+	font: var(--type-label);
+	color: var(--color-text);
+}
+.error-fold > summary {
+	gap: var(--space-2);
+}
+.error-fold > summary > .error-head {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.error-text {
+	font: var(--type-code);
+	color: var(--color-text-muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.error-fold > .error-text {
+	margin-block: var(--space-1) var(--space-2);
+	margin-inline-start: var(--space-0-5);
+	padding-block: var(--space-0-5);
+	padding-inline-start: var(--space-3);
+	border-inline-start: 2px solid var(--color-border-subtle);
+}
+
+/* A scheduled job's report: pi-term speaking on its own, set off with a rule in the live color. */
+.item.job {
+	border-left: 2px solid var(--color-success);
+	padding-left: var(--space-3);
+}
+
+.item.job .item-label,
+.item.capture .item-label,
+.item.github .item-label {
+	color: var(--color-success);
+	text-transform: none;
+	letter-spacing: 0;
+}
+
+/* Folded, a card is its label and the first line of its text; open, the whole text under the label. */
+.item .card > summary {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+	cursor: pointer;
+	list-style: none;
+}
+.item .card > summary::-webkit-details-marker {
+	display: none;
+}
+.item .card > summary::after {
+	content: "+";
+	margin-left: auto;
+	color: var(--color-text-muted);
+}
+.item .card[open] > summary::after {
+	content: "−";
+}
+.item .card .item-label {
+	/* Folded, a long title (a GitHub event's) is cut short too, rather than pushing the line past the screen's edge. The
+	   first line of text gets only the room left over. */
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	margin-bottom: 0;
+}
+.item .card[open] .item-label {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.card-peek {
+	flex: 1 1 0;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.item .card[open] .card-peek {
+	display: none;
+}
+.item .card .body {
+	margin-top: var(--space-1-5);
+}
+
+.item.github {
+	border-left: 2px solid var(--color-text-muted);
+	padding-left: var(--space-3);
+}
+
+
+.empty {
+	max-width: var(--size-520);
+	margin: 18vh auto 0;
+	text-align: center;
+	color: var(--color-text-muted);
+}
+
+.empty-title {
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	margin: 0 0 var(--space-2);
+}
+/* Main's empty chat: the mark over its first words. */
+.brand-mark.empty-mark {
+	display: block;
+	width: var(--size-40);
+	height: var(--size-40);
+	margin: 0 auto var(--space-4);
+}
+
+/* Things to ask, under the empty chat's words: two columns of quiet buttons, one on a phone. */
+.starters {
+	list-style: none;
+	margin: var(--space-6) auto 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-2);
+	max-width: var(--size-520);
+}
+@media (max-width: 480px) {
+	.starters {
+		grid-template-columns: minmax(0, 1fr);
+		max-width: var(--size-320);
+	}
+}
+.starter {
+	width: 100%;
+	min-height: var(--size-44);
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-body);
+	color: var(--color-text);
+	text-align: left;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+	cursor: pointer;
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.starter:hover {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		box-shadow: var(--shadow-2);
+	}
+}
+.starter:active {
+	box-shadow: none;
+}
+
+/*
+ * A burst of tool calls: "Ran 3 commands ›" on the reply's left edge, the line "Thinking ›" and "Working" share, at any
+ * width; open, the calls hang off it on their rail. A failure colours only its "2 failed": the words stay grey.
+ */
+.tool-group > summary {
+	cursor: pointer;
+	color: var(--color-text-muted);
+	font-size: var(--font-size-14);
+	list-style: none;
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	margin-left: calc(-1 * var(--space-2));
+	border-radius: var(--radius-md);
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	width: fit-content;
+	max-width: 100%;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (pointer: coarse) {
+	.tool-group > summary {
+		min-height: var(--touch-target);
+	}
+}
+.tool-group > summary:hover {
+	background: var(--color-tint-subtle);
+	color: var(--color-text);
+}
+.tool-group > summary::-webkit-details-marker {
+	display: none;
+}
+.tool-group > summary::after {
+	content: "›";
+	flex: none;
+	transition: transform var(--duration-base);
+}
+.tool-group[open] > summary::after {
+	transform: rotate(90deg);
+}
+.tool-group > summary > span {
+	min-width: 0;
+}
+/* The mark leading a line of work (Rows.tsx workIcon): brain, a kind's own mark, or the hammer. Faint, as the line's
+   chevron; in the line's ink on hover. */
+.work-icon {
+	flex: none;
+	color: var(--color-text-faint);
+	transition: color var(--duration-fast) var(--ease-standard);
+}
+:is(.item.thinking summary, .tool-group > summary, .trace-fold > summary):hover .work-icon {
+	color: currentColor;
+}
+.tool-group-failed {
+	color: var(--color-danger);
+}
+.tool-list {
+	display: grid;
+	/* An auto column grows to the longest nowrap command and scrolls the whole transcript sideways. */
+	grid-template-columns: minmax(0, 1fr);
+	list-style: none;
+}
+
+/* The chat's primary surface: the input first, roomy, aligned to the transcript measure; its controls in one row under it. */
+.composer {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-1-5);
+	margin: var(--space-2) auto calc(16px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	max-width: var(--size-760);
+	width: calc(100% - 2 * var(--gutter));
+	/* What the "@" picker (.mention-menu) opens over and is as wide as. */
+	position: relative;
+	background: var(--color-surface);
+	box-shadow: var(--shadow-2);
+	transition:
+		border-color var(--duration-fast) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
+}
+
+/* The context meter: a quiet interactive pill beside the +, whose spend breakdown opens over the composer. */
+.meter {
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+	min-width: 0;
+}
+.meter summary {
+	display: flex;
+	align-items: center;
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	background: var(--color-tint-subtle);
+	border: 1px solid var(--color-border-faint);
+	border-radius: var(--radius-full);
+	cursor: pointer;
+	list-style: none;
+	width: fit-content;
+	max-width: 100%;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.meter summary:hover,
+.meter[open] summary {
+	color: var(--color-text);
+	background: var(--color-fill);
+	border-color: var(--color-border);
+}
+.meter summary::-webkit-details-marker {
+	display: none;
+}
+.meter ul {
+	position: absolute;
+	z-index: calc(var(--z-popover) - 2);
+	left: 0;
+	bottom: calc(100% + var(--space-2));
+	box-sizing: border-box;
+	width: min(var(--size-480), 100%);
+	list-style: none;
+	margin: 0;
+	padding: var(--space-3);
+	display: grid;
+	gap: var(--space-1-5);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-overlay);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-3-up);
+}
+.meter li:first-child {
+	padding-bottom: var(--space-1-5);
+	border-bottom: 1px solid var(--color-border-faint);
+	font-weight: 500;
+}
+.meter li span:first-child {
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+/* Two columns: what, then its cost right-aligned in tabular figures; a long model name wraps in its own column. */
+.meter li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: baseline;
+	column-gap: var(--space-4);
+}
+.meter li span:last-child {
+	text-align: right;
+}
+
+/*
+ * The chat's tail while it is busy (ChatView's Working): the live line under the newest row, on the reply's left edge,
+ * from the send to the run's end: the green status dot beside "Working", or "Writing" while a reply streams in. Thinking
+ * that is going says it on its own row, with the same dot, and the line steps aside. Waiting on an approval it is not
+ * working: the line goes, and the approval card's header says it is your turn; nothing green anywhere. Nothing here
+ * moves: the one thing that blinks is a running shell command's cursor.
+ */
+.item.working {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-32);
+	font: var(--type-label);
+	color: var(--color-text);
+}
+.live-mark {
+	flex: none;
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	background: var(--color-success-mark);
+}
+.item.thinking[data-live="true"] + .item.working {
+	display: none;
+}
+
+/* Photos waiting to be sent, and photos in the user's messages. */
+.tray {
+	grid-column: 1 / -1;
+	display: flex;
+	gap: var(--space-2);
+	overflow-x: auto;
+	padding-top: var(--space-1-5);
+}
+.tray figure {
+	position: relative;
+	margin: 0;
+	flex: none;
+}
+.tray img,
+.item .photos img {
+	width: var(--size-72);
+	height: var(--size-72);
+	object-fit: cover;
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--color-border-subtle);
+	display: block;
+}
+.tray button {
+	position: absolute;
+	top: calc(-1 * var(--space-1-5));
+	right: calc(-1 * var(--space-1-5));
+	z-index: var(--z-raised);
+	width: var(--size-24);
+	height: var(--size-24);
+	border-radius: var(--radius-md);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-title-3);
+	line-height: 1;
+	padding: 0;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+@media (pointer: coarse) {
+	.tray {
+		padding-top: var(--space-4);
+		padding-right: var(--space-4);
+		margin-top: calc(-1 * var(--space-2));
+		gap: var(--space-4);
+	}
+	.tray button::after {
+		content: "";
+		position: absolute;
+		inset: calc(-1 * var(--size-10));
+	}
+}
+.tray .file-chip {
+	font: var(--type-code);
+	display: flex;
+	align-items: center;
+	max-width: var(--size-240);
+	height: var(--size-40);
+	padding: 0 var(--space-4) 0 var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+}
+.tray .file-chip span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/*
+ * A newer draft from another device (Composer.tsx DraftOffer), over the input: a pill as the changes chip is, naming the
+ * device and starting the draft's words, which give way first on a narrow screen; × beside it.
+ */
+.draft-offer {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	min-width: 0;
+}
+.draft-offer-take {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	flex: 0 1 auto;
+	min-width: 0;
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-3) 0 var(--space-2);
+	font: var(--type-label-sm);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-full);
+	box-shadow: var(--shadow-1);
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
+}
+.draft-offer-take .icon {
+	flex: none;
+	color: var(--color-text);
+}
+/* A long device name (up to 60 characters) gives way too, once the words have. */
+.draft-offer-label {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.draft-offer-preview {
+	flex: 0 1000 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 400;
+	color: var(--color-text-muted);
+}
+.draft-offer-preview:empty {
+	display: none;
+}
+@media (hover: hover) {
+	.draft-offer-take:hover {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		box-shadow: var(--shadow-2);
+	}
+}
+.draft-offer-take:active {
+	box-shadow: none;
+}
+.draft-offer-dismiss {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: var(--size-32);
+	height: var(--size-32);
+	min-height: 0;
+	padding: 0;
+	border-color: transparent;
+	border-radius: 50%;
+	color: var(--color-text-muted);
+}
+@media (hover: hover) {
+	.draft-offer-dismiss:hover {
+		color: var(--color-text);
+		background: var(--color-tint-hover);
+	}
+}
+@media (pointer: coarse) {
+	.draft-offer-dismiss {
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
+}
+.item .photos {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+.item .photos img {
+	width: var(--size-120);
+	height: var(--size-120);
+}
+
+.mention-menu {
+	overflow-y: auto;
+	padding: var(--space-1);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	position: absolute;
+	left: 0;
+	right: 0;
+	z-index: calc(var(--z-popover) - 2);
+	max-height: min(var(--size-360), 45vh);
+	overscroll-behavior: contain;
+	color: var(--color-text);
+	bottom: calc(100% + var(--size-10));
+}
+.mention-section {
+	padding: var(--space-2) var(--space-2) var(--space-0-5);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.mention-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-40);
+	padding: var(--space-1) var(--space-2);
+	border-radius: var(--radius-md);
+	cursor: pointer;
+}
+/* The row the arrows are on: picked, in the one picked look (--sel-*), its muted words and ring in the picked ink. */
+.mention-row[aria-selected="true"] {
+	--color-text-muted: var(--color-on-selected);
+	--dot-idle: var(--color-on-selected);
+	--color-mark-edge: var(--color-mark-edge-selected);
+	background: var(--color-selected);
+	color: var(--color-on-selected);
+	box-shadow: inset 0 0 0 1px var(--color-selected-edge);
+}
+.mention-row .icon {
+	flex: none;
+	color: var(--color-text-muted);
+}
+.mention-avatar.agent-avatar {
+	width: var(--size-22);
+	height: var(--size-22);
+	border-radius: var(--radius-sm);
+	font-size: var(--font-size-11);
+}
+.mention-label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-body);
+}
+.mention-detail {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	flex: none;
+	max-width: 40%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+/* A tag in a sent message, as typed. */
+.mention {
+	color: var(--color-text);
+	font-weight: 600;
+}
+/* Over a message tagging this agent from another chat: where it was tagged. */
+.item.user .via-label {
+	margin-bottom: var(--space-1);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+
+.composer textarea {
+	background: transparent;
+	border: 0;
+	min-height: calc(1.45em + var(--size-10));
+}
+
+.actions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding-top: var(--space-0-5);
+}
+.actions-gap {
+	flex: 1;
+}
+.round .icon {
+	stroke-width: 1.75;
+	width: var(--icon-size-lg);
+	height: var(--icon-size-lg);
+}
+/* +: outlined; tinted, and a cross, while its menu is open. */
+.add[aria-expanded="true"] {
+	background: var(--color-tint-hover);
+}
+.add[aria-expanded="true"] .icon-open,
+.add:not([aria-expanded="true"]) .icon-close {
+	display: none;
+}
+/* The microphone: the filled button while there is nothing to send (primary, from app.js), else a bare icon. While
+   recording it shows the time beside it, in the danger color. */
+#voice {
+	grid-auto-flow: column;
+	gap: var(--space-1-5);
+	width: auto;
+	min-width: var(--control-h-md);
+	border-color: transparent;
+	color: var(--color-text-muted);
+}
+#voice:hover {
+	color: var(--color-text);
+}
+#voice.primary {
+	color: var(--color-bg);
+	border-color: var(--color-text);
+}
+#voice.recording {
+	padding: 0 var(--space-3);
+	border-radius: var(--radius-full);
+	background: transparent;
+	color: var(--color-danger);
+	border-color: var(--color-danger);
+}
+.voice-label:empty {
+	display: none;
+}
+/* A finger needs 44px: the bar's and the composer's buttons, and the model picker, grow to it on a touch screen. */
+@media (pointer: coarse) {
+	#voice {
+		min-width: var(--touch-target);
+	}
+	.meter summary {
+		min-height: var(--touch-target);
+	}
+	.bar .icon-button,
+	#sidebar-close {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+	.model select {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+}
+.voice-label {
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+}
+
+
+button:where(.ghost) .icon {
+	transition:
+		transform var(--duration-moderate) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard);
+}
+/* A disabled button shows no pointer (where it was before the components layer: the page rules after it still win). */
+button:disabled {
+	cursor: default;
+}
+
+/*
+ * Pages over the chat (Memory, Artifacts and Settings, opened from the sidebar). Dressed like the Files tree: rows on the page
+ * background, 14px text, muted mono for the details, borderless text buttons, and small corners.
+ */
+.sheet {
+	width: min(var(--size-680), 100vw);
+	max-width: 100vw;
+	max-height: 100dvh;
+	margin: auto auto 0;
+	padding: 0 calc(var(--gutter) - 8px) calc(20px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	background: var(--color-bg);
+	color: var(--color-text);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.sheet::backdrop {
+	background: var(--color-scrim);
+}
+/* A dialog takes focus itself on opening (so Tab starts inside it): the box is not a control, so no ring around it all. */
+.sheet:focus-visible,
+.token:focus-visible {
+	outline: none;
+}
+/* A sheet that opens as a page of its own: the whole screen, its content in a reading column in the middle. */
+.sheet.page {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+}
+/* The title bar spans the screen, its title and close button in line with the column's edges. */
+.sheet.page .panel-head {
+	padding-top: calc(8px + env(safe-area-inset-top));
+	padding-inline: max(var(--gutter), calc(var(--gutter) - 8px + (100% - 760px) / 2));
+}
+.sheet.page > :not(.panel-head) {
+	max-width: var(--size-760);
+	margin-inline: auto;
+}
+/* The title bar: the panel's name, and a close button at the far end. */
+.panel-head {
+	position: sticky;
+	top: 0;
+	z-index: var(--z-raised);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	margin: 0 calc(8px - var(--gutter)) var(--space-2);
+	padding: var(--space-2) calc(var(--gutter) - 8px) var(--space-2) var(--gutter);
+	background: var(--color-bg);
+	border-bottom: 1px solid var(--color-border-subtle);
+}
+/* The title on the left in every sheet, beside Back when there is one (not pushed to the middle by it). */
+.panel-head h2 {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	margin: 0;
+}
+/* A sheet's Back, Edit and Close, and Settings' check-again: a finger's 44px on a touch screen. */
+@media (pointer: coarse) {
+	.panel-head .icon-button,
+	.deploy-check {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+	}
+}
+/* A page's or section's explaining line: flush with the cards' edge, as the section's heading is, with room under it. */
+.sheet-note {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	padding: 0 0 var(--space-2);
+}
+/*
+ * One height for every field and every outlined or filled button on the pages, in Settings and the sheets: 36px with a
+ * mouse (shadcn's h-9), a finger's 44px on a touch screen. Each region's rules set it (min-height: var(--control-h-md));
+ * text buttons inside a row are a step lower with a mouse (--control-h-row).
+ */
+
+/*
+ * The form controls, drawn by the app rather than the browser (whose dark checkboxes and radios were solid grey discs,
+ * and whose select had its own chevron): a box, a circle and a select in the inputs' edge and corner, filled with the
+ * primary (ink) when chosen. Wherever they are, not only inside a page, a sheet or a dialog: `:root` keeps the
+ * specificity the old `:is(.page-view, .sheet, .token)` gave them, so the rules they used to win or lose against
+ * still decide. A control with its own look (the composer, the bar's model picker) sets it with its own class.
+ */
+:root :is(input[type="checkbox"]:not(.switch), input[type="radio"]) {
+	appearance: none;
+	position: relative;
+	flex: none;
+	display: inline-grid;
+	place-content: center;
+	width: var(--size-18);
+	height: var(--size-18);
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	background: var(--color-bg);
+	/* A control's edge: 3:1 against the page. */
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-xs);
+	cursor: pointer;
+}
+:root input[type="radio"]:not(.switch) {
+	border-radius: 50%;
+}
+/* The Theme picker's radios stay hidden inside its tiles, which show the choice. */
+.settings .theme-option > input[type="radio"] {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
+}
+:root input[type="checkbox"]:not(.switch):checked {
+	background: var(--color-primary);
+	border-color: var(--color-primary);
+}
+/* The tick, in the color that reads on the primary. */
+:root input[type="checkbox"]:not(.switch):checked::before {
+	content: "";
+	width: var(--size-12);
+	height: var(--size-12);
+	background: var(--color-on-primary);
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 10.5l3.5 3.5 7.5-8'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* A radio chosen: its ring in the primary, a dot in its middle. */
+:root input[type="radio"]:checked {
+	border-color: var(--color-primary);
+}
+:root input[type="radio"]:checked::before {
+	content: "";
+	width: var(--size-8);
+	height: var(--size-8);
+	border-radius: 50%;
+	background: var(--color-primary);
+}
+:root :is(input[type="checkbox"]:not(.switch), input[type="radio"]):disabled {
+	border-color: var(--color-disabled-border);
+	cursor: not-allowed;
+}
+:root input[type="radio"]:checked:disabled {
+	border-color: var(--color-disabled-text);
+}
+:root input[type="radio"]:checked:disabled::before {
+	background: var(--color-disabled-text);
+}
+:root input[type="checkbox"]:not(.switch):checked:disabled {
+	border-color: var(--color-disabled-text);
+	background-color: var(--color-disabled-fill);
+}
+:root :is(input:not(.switch, [type="checkbox"], [type="radio"]), select, textarea):disabled {
+	background: var(--color-disabled-fill);
+	color: var(--color-disabled-text);
+	cursor: not-allowed;
+}

@@ -1,0 +1,155 @@
+@layer components {
+	.icon-button {
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+		min-width: var(--size-40);
+		min-height: var(--size-40);
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		color: var(--color-text-muted);
+	}
+	.icon-button:hover {
+		color: var(--color-text);
+		background: var(--color-tint-hover);
+	}
+	/* +, the microphone, Queue, Stop and Send: one size, round, one stroke; only their colors differ. */
+	.round {
+		display: inline-grid;
+		flex: none;
+		place-items: center;
+		width: var(--control-h-md);
+		height: var(--control-h-md);
+		min-height: 0;
+		padding: 0;
+		border-radius: 50%;
+		transition:
+			background-color var(--duration-fast) var(--ease-standard),
+			border-color var(--duration-fast) var(--ease-standard),
+			color var(--duration-fast) var(--ease-standard),
+			box-shadow var(--duration-fast) var(--ease-standard);
+	}
+	button:where(.ghost) {
+		min-height: var(--control-h-md);
+		padding: 0 var(--space-3);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		color: var(--color-text);
+		font: var(--type-button);
+		line-height: 1;
+		box-shadow: var(--shadow-1);
+		transition:
+			background-color var(--duration-base) var(--ease-standard),
+			border-color var(--duration-base) var(--ease-standard),
+			color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard),
+			transform var(--duration-fast) var(--ease-standard);
+	}
+	@media (hover: hover) {
+		button:where(.ghost:hover:not(:disabled)) {
+			background: var(--color-fill);
+			border-color: var(--color-border-hover);
+			box-shadow: var(--shadow-2);
+		}
+	}
+	button:where(.ghost:active:not(:disabled)) {
+		box-shadow: none;
+	}
+	button:where(.danger:not(.menu-row)) {
+		min-height: var(--control-h-md);
+		padding: 0 var(--space-3);
+		border: 1px solid var(--color-danger);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+		color: var(--color-danger);
+		font: var(--type-button);
+		line-height: 1;
+		box-shadow: var(--shadow-1);
+		transition:
+			background-color var(--duration-base) var(--ease-standard),
+			border-color var(--duration-base) var(--ease-standard),
+			color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard),
+			transform var(--duration-fast) var(--ease-standard);
+	}
+	@media (hover: hover) {
+		button:where(.danger:not(.menu-row)):hover:not(:disabled) {
+			background: var(--color-danger-bg);
+			border-color: var(--color-danger);
+			color: var(--color-danger);
+			box-shadow: var(--shadow-2);
+		}
+	}
+	button:where(.danger:not(.menu-row)):active:not(:disabled) {
+		box-shadow: none;
+	}
+	button:where(.primary) {
+		border: 1px solid var(--color-primary);
+	}
+	button:where(.primary:not(.round)) {
+		min-height: var(--control-h-md);
+		padding: 0 var(--space-3);
+		font: var(--type-button);
+		line-height: 1;
+		box-shadow: var(--shadow-1), var(--shadow-highlight);
+		transition:
+			background-color var(--duration-base) var(--ease-standard),
+			border-color var(--duration-base) var(--ease-standard),
+			box-shadow var(--duration-base) var(--ease-standard),
+			transform var(--duration-fast) var(--ease-standard);
+	}
+	button.danger {
+		color: var(--color-danger);
+		border-color: var(--color-danger);
+	}
+	@media (hover: hover) {
+		button.danger:not(.menu-row):hover:not(:disabled) {
+			color: var(--color-danger);
+			border-color: var(--color-danger);
+			background: var(--color-danger-bg);
+		}
+	}
+	/* Primary: filled with --color-primary (the composer's Stop too, while a task runs). */
+	button.primary {
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
+	}
+	/* Busy (aria-busy: a project's Start while it starts, the Save pill while it saves): a turning ring after its words,
+	   so it doesn't read as merely disabled. Reduced motion stops the ring (tokens.css), which then stays as a still
+	   mark. Not on round or icon buttons (whose icon is their words), nor on a tray button (whose ::after is its touch
+	   hit area). */
+	button:is(.primary, .ghost, .danger, .save-pill-save):not(.round, .icon-button, .tray button)[aria-busy="true"]::after {
+		content: "";
+		display: inline-block;
+		flex: none;
+		box-sizing: border-box;
+		width: var(--size-12);
+		height: var(--size-12);
+		margin-left: var(--space-1-5);
+		vertical-align: -1px;
+		border: 1.5px solid currentColor;
+		border-right-color: transparent;
+		border-radius: 50%;
+		animation: busy-turn var(--duration-spin) linear infinite;
+	}
+	@keyframes busy-turn {
+		to {
+			rotate: 1turn;
+		}
+	}
+	button.primary:hover:not(:disabled) {
+		background-color: var(--color-primary-hover);
+		border-color: var(--color-primary-hover);
+	}
+	@media (hover: hover) {
+		button:where(.primary:not(.round)):hover:not(:disabled) {
+			box-shadow: var(--shadow-2), var(--shadow-highlight);
+		}
+	}
+	button:where(.primary:not(.round)):active:not(:disabled) {
+		box-shadow: none;
+	}
+}

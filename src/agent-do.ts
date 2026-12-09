@@ -1418,6 +1418,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
+				autoGithubPush: () => this.branches.policy().autoGithubPush,
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
 				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
@@ -2692,11 +2693,17 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json({ revoked: true });
 				}
 			}
-			// The branches the agent may not push, per repo (src/github/branches.ts); a repo without its own uses the defaults.
+			// The branches the agent may not push, global defaults and per repo (src/github/branches.ts).
 			if (url.pathname === "/branch-rules") {
 				if (request.method === "GET") return Response.json(this.branches.view());
 				if (request.method === "PUT") {
-					const body = (await request.json().catch(() => ({}))) as { repo?: unknown; protect?: unknown };
+					const body = (await request.json().catch(() => ({}))) as { repo?: unknown; protect?: unknown; defaults?: unknown };
+					if (body.defaults !== undefined && body.repo === undefined) {
+						const defaults = validPatterns(body.defaults);
+						if (typeof defaults === "string") return Response.json({ error: defaults }, { status: 400 });
+						this.branches.setDefaults(defaults);
+						return Response.json(this.branches.view());
+					}
 					const repo = repoKey(body.repo);
 					if (repo === undefined) return Response.json({ error: "repo must be owner/name" }, { status: 400 });
 					const protect = validPatterns(body.protect);
@@ -2705,15 +2712,41 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json(this.branches.view());
 				}
 				if (request.method === "DELETE") {
+					if (url.searchParams.get("defaults") === "1") {
+						this.branches.resetDefaults();
+						return Response.json(this.branches.view());
+					}
 					const repo = repoKey(url.searchParams.get("repo"));
 					if (repo === undefined) return Response.json({ error: "repo is required (owner/name)" }, { status: 400 });
 					this.branches.clearRules(repo);
 					return Response.json(this.branches.view());
 				}
 			}
+			// Git push security policy (src/github/branches.ts): editable in Settings → Git with safe defaults.
+			if (url.pathname === "/git-policy") {
+				if (request.method === "GET") return Response.json(this.branches.policy());
+				if (request.method === "PUT") {
+					const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+					const keys = ["autoGithubPush", "protectDefaultBranch", "allowTags", "allowDeletes"] as const;
+					const patch: Record<string, boolean> = {};
+					for (const key of keys) {
+						if (body[key] === undefined) continue;
+						if (typeof body[key] !== "boolean") return Response.json({ error: `${key} must be a boolean` }, { status: 400 });
+						patch[key] = body[key];
+					}
+					return Response.json(this.branches.setPolicy(patch));
+				}
+				if (request.method === "DELETE") return Response.json(this.branches.resetPolicy());
+			}
 			// Main's grants; an agent's own are `/agents/<id>/grants` (agentsRoute).
 			if (url.pathname === "/approval-grants") {
 				if (request.method === "GET") return Response.json({ grants: this.approvals.grants() });
+				if (request.method === "PUT") {
+					const body = (await request.json().catch(() => ({}))) as { kind?: unknown };
+					if (body.kind !== "push") return Response.json({ error: "unsupported grant kind" }, { status: 400 });
+					this.approvals.allowGrant("push", "Plain pushes");
+					return Response.json({ grants: this.approvals.grants() });
+				}
 				if (request.method === "DELETE") {
 					this.approvals.revokeGrant(url.searchParams.get("kind") ?? "");
 					return Response.json({ revoked: true });
@@ -4090,7 +4123,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * The App's installation token for `account`'s repos, for the Worker to add to a runner's git traffic
 	 * (src/github/git-proxy.ts). Only a runner with a valid credential gets it; the token goes no further than the Worker.
 	 */
-	async githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]> } | { error: string; status: number }> {
+	async githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]>; branchDefaults: string[]; gitPolicy: { autoGithubPush: boolean; protectDefaultBranch: boolean; allowTags: boolean; allowDeletes: boolean } } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
 		if (!this.tokens.caps(runnerId).github) return { error: "this machine is not allowed to use GitHub through pi-term (it is restricted)", status: 403 };
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
@@ -4098,7 +4131,7 @@ export class AgentDO extends DurableObject<Env> {
 			// The repository approvals of the run that pushes (its git key); with no live key, nobody's.
 			const owner = await this.gitRunScope(runnerId, run);
 			const ciGrants = owner === undefined ? [] : this.approvals.ciRepositories(owner.scope);
-			return { token: await this.github.installationToken(account), ciGrants, branchRules: this.branches.rules() };
+			return { token: await this.github.installationToken(account), ciGrants, branchRules: this.branches.rules(), branchDefaults: this.branches.defaults(), gitPolicy: this.branches.policy() };
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error), status: 502 };
 		}

@@ -1,0 +1,2387 @@
+/* A PDF: an upright page, its top right corner folded over. */
+.tile-sheet {
+	position: relative;
+	display: grid;
+	align-content: start;
+	gap: var(--space-1-5);
+	box-sizing: border-box;
+	width: var(--size-72);
+	height: var(--size-96);
+	padding: var(--space-6) var(--space-3) var(--space-2);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xs);
+	clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+}
+.tile-sheet::after {
+	content: "";
+	position: absolute;
+	top: -1px;
+	right: -1px;
+	width: var(--size-18);
+	height: var(--size-18);
+	background: var(--color-fill-active);
+	border-bottom-left-radius: var(--radius-xs);
+}
+.tile-kind {
+	position: absolute;
+	left: var(--space-3);
+	bottom: var(--space-2);
+	font: var(--type-badge);
+	line-height: 1;
+	color: var(--color-text-muted);
+}
+.tile-file {
+	display: grid;
+	justify-items: center;
+	gap: var(--space-1-5);
+}
+.tile-ext {
+	font: var(--type-small);
+	font-family: var(--font-mono);
+	font-stretch: 85%;
+	color: var(--color-text-muted);
+}
+@media (max-width: 640px) {
+	.artifact-preview > :is(.preview-md, .preview-table, .preview-code, .tile-window) {
+		margin: 0 var(--space-3);
+		height: calc(100% - var(--size-36));
+	}
+	.tile-picture {
+		height: var(--size-26);
+	}
+}
+/* Quick copy-link + ⋯ menu at the card's foot, beside the title and metadata. */
+.artifact-card-actions {
+	position: absolute;
+	right: var(--space-2);
+	top: calc(var(--preview-h) + var(--space-2));
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-0-5);
+}
+.artifact-card-actions > .icon-button {
+	min-width: var(--size-30);
+	min-height: var(--size-30);
+	width: var(--size-30);
+	height: var(--size-30);
+	color: var(--color-text-muted);
+}
+@media (hover: hover) {
+	.artifact-card-actions > .icon-button:hover {
+		color: var(--color-text);
+		background: var(--color-fill);
+	}
+}
+@media (pointer: coarse) {
+	.artifact-card-actions {
+		top: calc(var(--preview-h) + var(--space-0-5));
+		right: var(--space-0-5);
+	}
+	.artifact-card-actions > .icon-button {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
+}
+.message-menu .menu-row.danger,
+.message-menu .menu-row.danger:hover {
+	color: var(--color-danger);
+}
+a.side-row > * {
+	white-space: nowrap;
+}
+/* A project's or session's state gives way last, cut short once the rule is gone and the name is at its least, rather
+   than pushing the row past the sidebar's edge (a short name, as "pi-term", doesn't give way at all). */
+:is(.git-repo summary, a.side-row) > :last-child {
+	flex-shrink: 0.001;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Settings: one row per setting, its name on the left and its control at the far edge (the Memory sheet's rows). */
+.setting {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	min-height: var(--size-44);
+	padding: var(--space-1-5) var(--space-2);
+	border-radius: var(--radius-md);
+}
+.setting-text {
+	font: var(--type-label);
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: var(--space-0-5);
+}
+.setting-text small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.setting > button {
+	font: var(--type-button);
+	flex: none;
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-3);
+	border-radius: var(--radius-md);
+}
+/* A destructive one (Remove, Sign out, Forget): the outline in red words, its edge a tint of them; the dialog it opens
+   asks before anything goes. */
+.setting > button.danger {
+	color: var(--color-danger);
+	border-color: var(--color-danger);
+}
+@media (hover: hover) {
+	.setting > button.danger:hover:not(:disabled) {
+		color: var(--color-danger);
+		border-color: var(--color-danger);
+		background: var(--color-danger-bg);
+	}
+}
+/*
+ * Settings: a page in the chat's place, one section at a time in one column. On a phone General's Agent rows open the
+ * others, with Back in the bar; a wider screen picks them in the page header.
+ */
+.settings-body {
+	display: grid;
+	gap: var(--space-8);
+}
+.settings-body > section,
+.settings-general-main,
+.settings-general-rail,
+.settings-general-main > section,
+.settings-general-rail > section {
+	min-width: 0;
+}
+.settings-general-main,
+.settings-general-rail {
+	display: grid;
+	gap: var(--space-6);
+	align-content: start;
+}
+/*
+ * A section's name over its card, on every page that has sections (Settings, Today, Usage): the section size of the
+ * type scale, flush with the card's edge as the page's column is, so headings, notes and cards share one left edge.
+ */
+.settings-head {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	margin: 0 0 var(--space-3);
+}
+/* A heading's explaining line sits with it, as a subtitle. */
+.settings-head + .sheet-note {
+	margin-top: calc(-1 * var(--space-1));
+}
+.settings-card {
+	margin: 0;
+	padding: 0;
+	background: var(--color-surface);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+.settings-card > :not([hidden]) ~ :not([hidden]) {
+	border-top: 1px solid var(--color-border-subtle);
+}
+.settings-card + .settings-card {
+	margin-top: var(--space-2);
+}
+.settings-card > .setting {
+	min-height: var(--size-52);
+	padding: var(--space-2) var(--space-3);
+	border-radius: 0;
+}
+.settings-card > .sheet-note {
+	padding: var(--space-3) var(--space-3);
+}
+/* One section at a time (the URL names it, SettingsPage sets it): the token sits on General, or on a phone on its own
+   page from the Agent rows. Each stays drawn while hidden, so what was typed in one is kept on coming back to it. */
+.settings[data-page="general"] .settings-body > :not([data-page~="general"]),
+.settings[data-page="general"] .settings-general-rail > :not([data-page~="general"]),
+.settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
+.settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
+.settings[data-page="integration"] .settings-body > :not([data-page="integration"]),
+.settings[data-page="token"] .settings-body > :not([data-page~="token"]),
+.settings[data-page="token"] .settings-general-rail > :not([data-page~="token"]) {
+	display: none;
+}
+/* A row that opens a page: its name, what it holds, and a chevron. */
+.setting-link {
+	font: inherit;
+	width: 100%;
+	color: var(--color-text);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.setting-link:hover {
+	background: var(--color-tint-subtle);
+}
+.setting-chevron {
+	flex: none;
+	color: var(--color-text-faint);
+	transition:
+		transform var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.setting-link:hover .setting-chevron {
+		color: var(--color-text-muted);
+		transform: translateX(2px);
+	}
+}
+/* Framed icon tile for Settings rows (Machines, Devices, Add machine): consistent 36px rhythm and live emerald tint. */
+.setting-icon-tile {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-36);
+	height: var(--size-36);
+	border-radius: var(--radius-md);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.setting-icon-tile[data-online="true"] {
+	background: var(--color-success-bg);
+	border-color: var(--color-success-border);
+	color: var(--color-success);
+}
+.setting-icon-add {
+	background: var(--color-tint-subtle);
+	border: 1px dashed var(--color-border);
+	color: var(--color-text-muted);
+}
+@media (hover: hover) {
+	.setting-link:hover .setting-icon-add {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+	}
+}
+/* Compact live status badge on active Device / online Machine rows. */
+.setting-live-pill {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
+	color: var(--color-success);
+	font: var(--type-label-xs);
+	line-height: 1;
+	white-space: nowrap;
+}
+.setting-live-dot {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: 50%;
+	background: var(--color-success-mark);
+	flex: none;
+}
+/* Devices' Show all (Settings → Devices, Devices.tsx DEVICES_SHOWN): a row of the list, in the muted ink of a link. */
+.device-more .setting-text {
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+}
+.device-more:hover .setting-text {
+	color: var(--color-text);
+}
+/* Inline keyboard shortcut keycap inside setting descriptions (e.g. Theme shortcut). */
+.setting-kbd {
+	display: inline-block;
+	margin-left: var(--space-1);
+	padding: 1px var(--space-1-5);
+	border-radius: var(--radius-xs);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	vertical-align: baseline;
+}
+/* A phone has no keyboard to press it on. */
+@media (hover: none) and (pointer: coarse) {
+	.setting-kbd {
+		display: none;
+	}
+}
+.setting-value {
+	font: var(--type-label);
+	color: var(--color-text-muted);
+}
+.setting-link .icon {
+	flex: none;
+	color: var(--color-text-muted);
+}
+/* A row whose action can't be taken now (a device's test with its alerts off): no hover, as a row that does nothing. */
+.setting-link:disabled:hover {
+	background: transparent;
+}
+/* A row that takes something away (Remove a device): its words in red, as a destructive button's. */
+.setting-link.setting-danger {
+	color: var(--color-danger);
+}
+/* Settings → Devices: each device's kind, green while it is in use; its name on one line (a user agent's label can run
+   long), and when it was seen. */
+.device-row .device-kind {
+	color: inherit;
+}
+.device-row[data-viewing="true"] .device-kind {
+	color: var(--color-success);
+}
+.device-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.device-list + .device-note {
+	padding-top: var(--space-2);
+}
+/* A device's sheet sits inside Settings, whose forms run flush with their card's edge: its rename form is a card of its
+   own, so it keeps the card's padding (over the rule for those, later in this file). On a phone, the page's 16px
+   gutter, as Add project's. */
+.settings .device-sheet form.connector-form {
+	padding: var(--space-3) var(--card-pad-x);
+}
+@media (max-width: 719px) {
+	.device-sheet > .modal-body {
+		margin-inline: var(--space-2);
+	}
+}
+/* Deployment (Settings, General): a build's state, a dot before its word; the live row's check-again button. */
+.deploy-state {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-1-5);
+}
+/* A build or live row is a link to it: never underlined, as the other settings rows aren't. Its state's mark (StatusIcon)
+   as a project's Deploys list has it: amber while it builds, a green tick deployed, a red cross failed, the words red too. */
+.deploy-live,
+.deploy-build {
+	text-decoration: none;
+	transition: background-color var(--duration-base) var(--ease-standard);
+}
+.deploy-build[data-state="failed"] .deploy-state {
+	color: var(--color-danger);
+}
+.deploy-check {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	min-width: var(--size-40);
+	min-height: var(--size-40);
+	padding: 0;
+	color: var(--color-text-muted);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-md);
+}
+.deploy-check:hover:not(:disabled) {
+	color: var(--color-text);
+	background: var(--color-tint-subtle);
+}
+/* Theme: System, Light and Dark side by side, the chosen one tinted. */
+.theme-setting {
+	flex-direction: column;
+	align-items: stretch;
+}
+label.setting {
+	cursor: pointer;
+}
+@media (min-width: 720px) {
+	/* Theme: the name on the left, the three choices on a tray at the far edge. */
+	.theme-setting {
+		flex-direction: row;
+		align-items: center;
+	}
+}
+/* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
+.connectors-warn,
+.setting-text small.connector-expired,
+.setting-text small.setting-blocked {
+	color: var(--color-danger);
+}
+.connectors-warn.connectors-ok {
+	color: var(--color-text);
+}
+.connectors-list,
+.connector-tool-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+/* Before the list loads, or when it can't: no empty card. */
+.connectors-list:empty {
+	display: none;
+}
+.connector-empty {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	padding: var(--space-3) var(--space-4);
+}
+/* A server's row in line with every card's rows. */
+.connector > .setting {
+	min-height: var(--size-52);
+	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+}
+/* A phone: its buttons (Refresh, Sign out, Remove) go under its name, not into it. */
+@media (max-width: 480px) {
+	.connector > .setting {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.connector > .setting > .setting-text {
+		flex-basis: 100%;
+	}
+}
+.connector > .sheet-note {
+	padding: 0 var(--space-3) var(--space-3);
+}
+.connector > .connector-tools {
+	padding: 0 var(--space-1-5) var(--space-1-5);
+}
+/* One fact a line (where, then whether it is signed in), wrapped rather than cut. */
+.connector > .setting .setting-text small {
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+/* A connector's tools, folded: a muted line with the chevron the other folds use (not the browser's triangle). */
+.connector-tools > summary,
+.connector-add > summary {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	padding: var(--space-1-5) var(--space-2);
+	border-radius: var(--radius-md);
+	cursor: pointer;
+}
+.connector-tools > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-height: var(--control-h-sm);
+	list-style: none;
+}
+.connector-tools > summary::-webkit-details-marker {
+	display: none;
+}
+.connector-tools > summary::before {
+	content: "";
+	flex: none;
+	width: var(--size-12);
+	height: var(--size-12);
+	background: currentColor;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5l5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat;
+	transition: transform var(--duration-base) var(--ease-standard);
+}
+.connector-tools[open] > summary::before {
+	transform: rotate(90deg);
+}
+/* Add a connector: a row of its card, a chevron at its far end that turns down while the form is open. */
+.connector-add > summary {
+	font: var(--type-label);
+	display: flex;
+	align-items: center;
+	min-height: var(--size-56);
+	box-sizing: border-box;
+	padding: var(--space-3);
+	color: var(--color-text);
+	border-radius: 0;
+	list-style: none;
+	justify-content: flex-start;
+	gap: var(--space-3);
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.connector-add > summary::-webkit-details-marker {
+	display: none;
+}
+.connector-add > summary > .icon {
+	flex: none;
+	color: var(--color-text-muted);
+}
+.connector-add > summary::after {
+	margin-left: auto;
+	content: "";
+	width: var(--size-16);
+	height: var(--size-16);
+	background: var(--color-text-muted);
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5l5 5-5 5'/%3E%3C/svg%3E") center / contain no-repeat;
+	transition: transform var(--duration-base) var(--ease-standard);
+}
+.connector-add[open] > summary::after {
+	transform: rotate(90deg);
+}
+/* Only under a pointer that hovers: a tap would leave an opened form's row filled grey. */
+@media (hover: hover) {
+	.connector-tools > summary:hover,
+	.connector-add > summary:hover {
+		background: var(--color-tint-active);
+	}
+}
+.connector-tool {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-1-5) var(--space-2) var(--space-1-5) var(--space-5);
+	cursor: pointer;
+}
+.connector-tool .setting-text small {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.connector-ask {
+	font: var(--type-small);
+	flex: none;
+	color: var(--color-text-muted);
+}
+.connector-tool input {
+	flex: none;
+	width: var(--size-18);
+	height: var(--size-18);
+	margin: 0;
+	accent-color: var(--color-text);
+}
+/* The add forms (a connector, a repo's branches): in line with the card's rows, fields at the one control height. */
+.connector-form {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-3);
+	max-width: var(--size-640);
+}
+.connector-form label {
+	font: var(--type-label);
+	display: grid;
+	gap: var(--space-1-5);
+}
+.connector-form input {
+	font: var(--type-body);
+	color: var(--color-text);
+	background: transparent;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-2);
+	min-width: 0;
+}
+.connector-form button {
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+}
+.connector-form small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+.connector-error {
+	font: var(--type-body);
+	color: var(--color-danger);
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.connector-form button[type="submit"] {
+	justify-self: start;
+}
+
+/*
+ * Settings → Connectors, built in: a row per integration (its tile, name, a line on what it does, where it stands),
+ * opening a page of its own: the setup checklist until it is signed in, then its cards.
+ */
+/* In line with every card's rows (it sits in a list item, so .settings-card > .setting doesn't reach it). */
+.integration-row {
+	gap: var(--space-3);
+	min-height: var(--size-52);
+	padding: var(--space-2) var(--space-3);
+}
+.integration-row .setting-text small {
+	white-space: normal;
+}
+/* Its tile: consistent 36px bordered rounded square matching .setting-icon-tile. */
+.integration-tile {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-36);
+	height: var(--size-36);
+	border-radius: var(--radius-md);
+	border: 1px solid var(--color-border-faint);
+	font: var(--type-title-3);
+	line-height: 1;
+	color: var(--color-text);
+	background: var(--color-fill);
+}
+.integration-head .integration-tile {
+	width: var(--size-40);
+	height: var(--size-40);
+	border-radius: var(--radius-lg);
+	font-size: var(--font-size-16);
+}
+/* "Set up" at a row's end: machined pill control. */
+.integration-setup {
+	font: var(--type-label-sm);
+	line-height: 1;
+	flex: none;
+	padding: var(--space-1-5) var(--space-3);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-full);
+	box-shadow: var(--shadow-1);
+	color: var(--color-text);
+}
+.setting-value.integration-fault {
+	color: var(--color-danger);
+}
+/* Its cards 10px apart, as every stack of cards in Settings (the grid's gap, not the gap and a card's margin too). */
+.integration-page {
+	display: grid;
+	gap: var(--space-2);
+}
+.integration-page > .settings-card + .settings-card {
+	margin-top: 0;
+}
+/* Its outlined and filled buttons (Copy, Check again, Save, Sign in) at the one control height. */
+.integration-page button:not(.icon-button, .integration-row, .integration-add, .switch, .segmented > button, .setting > button, .code-copy) {
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+}
+.integration-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	margin-bottom: var(--space-1);
+}
+.integration-head > p {
+	font: var(--type-body);
+	margin: 0;
+	color: var(--color-text-muted);
+}
+.integration .setting-text small {
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+.integration .setting > input:not(.switch),
+.integration .setting > select,
+.integration .connector-tool select {
+	font: var(--type-body);
+	flex: 0 1 var(--size-200);
+	min-width: 0;
+	color: var(--color-text);
+	background: var(--color-input);
+	border: 1px solid var(--color-border-strong);
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-2);
+}
+.integration .setting > select,
+.integration .connector-tool select {
+	flex: none;
+}
+.settings-card > .connector-tools {
+	padding: var(--space-1-5);
+}
+/* What its last sign-in came to: plain for a cancel, the accent for done, red only for a fault. */
+.integration-notice {
+	font: var(--type-body);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.integration-notice.ok {
+	color: var(--color-text);
+}
+.integration-notice.fault {
+	color: var(--color-danger);
+}
+.integration-line .setting-text {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+.integration-line.fault .setting-text {
+	color: var(--color-danger);
+}
+.integration-line.warn .setting-text,
+.integration-warn {
+	color: var(--color-text);
+}
+.integration-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+.settings-card > .integration-actions {
+	justify-content: flex-end;
+}
+.integration-hint {
+	color: var(--color-text-muted);
+}
+/* A link out to the provider's console: the one accent links take, and the external-link mark after it. */
+a.integration-out {
+	font: var(--type-label);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	color: var(--color-accent);
+	text-decoration: underline;
+	text-decoration-color: var(--color-underline);
+	text-underline-offset: 3px;
+}
+.integration-warn a {
+	color: inherit;
+	font-weight: 600;
+}
+a.integration-out:hover {
+	text-decoration-color: currentColor;
+}
+/* The checklist: a numbered step a card, its mark a tick once the server says it is done. */
+.setup-steps {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--space-2);
+}
+.setup-step {
+	display: flex;
+	gap: var(--space-3);
+	padding: var(--space-3);
+	background: var(--color-surface);
+	border-radius: var(--radius-lg);
+}
+.setup-mark {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-24);
+	height: var(--size-24);
+	border-radius: 50%;
+	font: var(--type-label);
+	color: var(--color-text-muted);
+	border: 1px solid var(--color-border-subtle);
+}
+.setup-step.done .setup-mark {
+	color: var(--color-bg);
+	background: var(--color-text);
+	border-color: var(--color-text);
+}
+.setup-body {
+	display: grid;
+	gap: var(--space-2);
+	justify-items: start;
+	min-width: 0;
+	flex: 1;
+}
+.setup-body > h3 {
+	font: var(--type-label);
+	margin: var(--space-0-5) 0 0;
+}
+.setup-step.done .setup-body > h3 {
+	color: var(--color-text-muted);
+}
+.setup-body > p {
+	font: var(--type-small);
+	margin: 0;
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+.setup-body > p.integration-warn {
+	color: var(--color-text);
+}
+.copy-row {
+	display: grid;
+	justify-self: stretch;
+	min-width: 0;
+	margin: var(--space-0-5) 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-fill);
+	color: var(--color-text);
+}
+.copy-row > .code-head {
+	min-height: var(--size-34);
+}
+.copy-row > code {
+	font: var(--type-code);
+	padding: var(--space-2) var(--space-3) var(--space-3);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	user-select: all;
+}
+/* A finger's 44px for Copy on a touch screen (the header grows with it). */
+@media (pointer: coarse) {
+	.copy-row .code-copy {
+		min-height: var(--touch-target);
+		padding: 0 var(--space-2);
+	}
+}
+/* Inside a sentence's row (an integration's warning line): set apart from the words above it. */
+.setting-text > .copy-row {
+	margin-top: var(--space-2);
+}
+.setup-keys {
+	display: grid;
+	gap: var(--space-2);
+	justify-self: stretch;
+}
+.setup-keys label {
+	font: var(--type-label);
+	display: grid;
+	gap: var(--space-1);
+}
+.setup-keys label small {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	margin-left: var(--space-2);
+}
+.setup-keys input {
+	font: var(--type-body);
+	color: var(--color-text);
+	background: var(--color-input);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-2);
+	min-width: 0;
+}
+.setup-keys button {
+	justify-self: start;
+}
+.setup-check {
+	font: var(--type-body);
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	cursor: pointer;
+}
+.setup-check input {
+	flex: none;
+	width: var(--size-18);
+	height: var(--size-18);
+	margin: 1px 0 0;
+	accent-color: var(--color-text);
+}
+
+/* Settings → Git: stacked sections (Security & approvals, Protected branches, CI & workflow access). */
+.git-settings {
+	display: grid;
+	gap: var(--space-8);
+	min-width: 0;
+}
+.git-settings > section {
+	min-width: 0;
+}
+.setting-policy-pill {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+	white-space: nowrap;
+}
+.branch-defaults-row {
+	align-items: flex-start;
+}
+.branch-defaults-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.branch-defaults-reset {
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	font: var(--type-label-sm);
+}
+.branch-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1-5);
+	margin-top: var(--space-2);
+}
+.branch-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding: var(--space-0-5) var(--space-1) var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-sm);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-faint);
+	color: var(--color-text);
+}
+.branch-chip > code {
+	font: var(--type-code-sm);
+	background: transparent;
+	padding: 0;
+}
+.branch-chip-remove {
+	display: inline-grid;
+	place-items: center;
+	min-width: 0;
+	min-height: 0;
+	width: var(--size-18);
+	height: var(--size-18);
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-full);
+	background: transparent;
+	color: var(--color-text-muted);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+	.branch-chip-remove:hover:not(:disabled) {
+		background: var(--color-tint-hover);
+		color: var(--color-text);
+	}
+}
+.branch-defaults-add {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin-top: var(--space-3);
+}
+.branch-defaults-add input {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-body);
+	color: var(--color-text);
+	background: transparent;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-2);
+}
+.branch-defaults-add button {
+	flex: none;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+}
+
+/* Settings → Git → Protected branches: each repo's name, then its patterns and their buttons on one line. */
+.branch-rules {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--space-1);
+}
+/* In its Settings card, under the defaults: no rule line until a repo is listed. */
+.settings-card > .branch-rules {
+	padding: var(--space-1-5) 0;
+}
+.settings-card > .branch-rules:empty {
+	display: none;
+}
+.branch-rule {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: var(--space-1-5) var(--space-2);
+	padding: var(--space-1-5) var(--space-3);
+}
+.branch-rule-repo {
+	grid-column: 1 / -1;
+	font: var(--type-code);
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+.branch-rule input {
+	font: var(--type-body);
+	color: var(--color-text);
+	background: transparent;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+	min-height: var(--control-h-md);
+	padding: var(--space-1-5) var(--space-2);
+	min-width: 0;
+}
+.branch-rule button {
+	font: var(--type-button);
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-2);
+	border: 0;
+	border-radius: var(--radius-md);
+}
+/* Save sends what was typed, so it is the forms' filled button (Connect's too); Reset is the pages' outline button. */
+.branch-rule button.primary {
+	padding: 0 var(--space-3);
+}
+.branch-rule button:not(.primary) {
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	background: var(--color-surface);
+	color: var(--color-text);
+	box-shadow: var(--shadow-1);
+}
+@media (hover: hover) {
+	.branch-rule button:not(.primary):hover:not(:disabled) {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		box-shadow: var(--shadow-2);
+	}
+}
+.branch-rule .connector-error {
+	grid-column: 1 / -1;
+}
+/* A phone: the buttons go under the patterns. */
+@media (max-width: 480px) {
+	.branch-rule {
+		grid-template-columns: auto auto 1fr;
+	}
+	.branch-rule input {
+		grid-column: 1 / -1;
+	}
+}
+
+/* A shared file, shown in the app: the whole screen under the title bar, the file fitted inside it (only while open: a
+   closed dialog must stay display: none). */
+.sheet.viewer[open] {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	overflow: hidden;
+}
+.sheet.viewer > .viewer-body {
+	max-width: none;
+	width: 100%;
+	min-height: 0;
+	display: grid;
+	place-items: center;
+}
+.sheet.viewer > .viewer-body:not([data-kind="text"]) {
+	background: var(--color-canvas);
+	padding: var(--space-6);
+}
+.viewer-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+.viewer-dirty {
+	display: inline-flex;
+	align-items: center;
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-warning-bg);
+	border: 1px solid var(--color-warning-border-hover);
+	color: var(--color-warning-mark);
+	font: var(--type-label-xs);
+	white-space: nowrap;
+}
+.viewer-save {
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-3);
+	font: var(--type-label-sm);
+	white-space: nowrap;
+}
+.viewer-save-error {
+	margin: 0;
+	padding: var(--space-3) var(--doc-pad);
+	background: var(--color-danger-bg);
+	border-bottom: 1px solid var(--color-danger-border);
+	color: var(--color-danger);
+	font: var(--type-small);
+}
+.viewer-actions .icon-button {
+	width: var(--control-h-sm);
+	height: var(--control-h-sm);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	box-shadow: var(--shadow-1);
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		border-color var(--duration-base) var(--ease-standard),
+		color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard);
+}
+@media (hover: hover) {
+	.viewer-actions .icon-button:hover {
+		background: var(--color-fill);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+		box-shadow: var(--shadow-2);
+	}
+}
+@media (pointer: coarse) {
+	.viewer-actions .icon-button {
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
+	.viewer-save {
+		min-height: var(--touch-target);
+	}
+}
+#viewer-title {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.viewer-body img,
+.viewer-body video {
+	max-width: 100%;
+	max-height: 100%;
+	object-fit: contain;
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-3);
+}
+.sheet.viewer > .viewer-body[data-kind="text"] {
+	place-items: stretch;
+}
+/*
+ * A text file: an editorial document sheet on the canvas (tables wider), with a dedicated top toolbar band inside the
+ * sheet and the viewer's own bar aligned flush with the sheet's outer edges. A table scrolls inside its own box (its
+ * header row stays), so the page around it holds still. On a phone the sheet goes edge-to-edge.
+ */
+.sheet.viewer:has(.viewer-text) {
+	--measure: 860px;
+	--doc-pad: var(--space-10);
+	padding: 0;
+}
+.sheet.viewer:has(.file-read[data-file="table"]) {
+	--measure: 1120px;
+	--doc-pad: var(--space-6);
+}
+.sheet.viewer:has(.viewer-text) > .panel-head {
+	margin: 0;
+	min-height: calc(var(--size-56) + env(safe-area-inset-top));
+	padding-top: calc(var(--space-2) + env(safe-area-inset-top));
+	padding-bottom: var(--space-2);
+	padding-inline: max(var(--gutter), calc((100% - var(--measure)) / 2));
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border-faint);
+}
+.viewer-text {
+	margin: 0;
+	padding: var(--space-8) max(var(--gutter), calc((100% - var(--measure)) / 2)) calc(48px + env(safe-area-inset-bottom));
+	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	background: var(--color-canvas);
+}
+.viewer-doc {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-2);
+	overflow: hidden;
+}
+.viewer-doc:has(.file-doc) {
+	min-height: min(var(--size-480), 65vh);
+}
+/* A table (not its Source) fits the screen's height and scrolls inside. */
+.viewer-doc:has(> .file-read[data-mode="table"]) {
+	flex: 0 1 auto;
+	min-height: 0;
+	padding: 0;
+}
+.viewer-doc > .file-read {
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+.viewer-doc .file-read-bar {
+	margin: 0;
+	padding: var(--space-3) var(--doc-pad);
+	background: var(--color-tint-subtle);
+	border-bottom: 1px solid var(--color-border-faint);
+}
+.viewer-doc .file-doc {
+	padding: var(--space-8) var(--doc-pad) var(--space-10);
+}
+.viewer-doc .file-code-wrap {
+	padding: 0;
+}
+.viewer-doc .file-code-table tr:first-child td {
+	padding-top: var(--space-3);
+}
+.viewer-doc .file-code-table tr:last-child td {
+	padding-bottom: var(--space-4);
+}
+.viewer-doc .file-source {
+	padding: var(--space-5) var(--doc-pad) var(--space-8);
+}
+.viewer-doc > .file-note {
+	margin: 0;
+	padding: var(--space-6) var(--doc-pad);
+}
+.viewer-doc .file-table {
+	padding: var(--space-2) var(--doc-pad) var(--space-5);
+	border-radius: 0;
+}
+@media (max-width: 719px) {
+	.sheet.viewer:has(.viewer-text) {
+		--doc-pad: var(--gutter);
+	}
+	.sheet.viewer:has(.file-read[data-file="table"]) {
+		--doc-pad: var(--gutter);
+	}
+	.sheet.viewer:has(.viewer-text) > .panel-head {
+		padding-inline: var(--gutter);
+	}
+	.viewer-text {
+		padding: 0 0 calc(24px + env(safe-area-inset-bottom));
+		background: var(--color-bg);
+	}
+	.viewer-doc,
+	.viewer-doc:has(> .file-read[data-mode="table"]) {
+		min-height: 0;
+		padding: 0;
+		background: var(--color-bg);
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	.viewer-doc .file-read-bar {
+		padding: var(--space-2) var(--gutter);
+	}
+	.viewer-doc .file-doc {
+		padding: var(--space-5) var(--gutter) var(--space-8);
+	}
+}
+/* A text file, read (FileText.tsx): its line (Markdown, or the table's size) and the Rendered or Table / Source switch; then the file. */
+.file-read-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	margin-bottom: var(--space-4);
+}
+.file-read-bar > .file-note {
+	margin: 0;
+}
+.file-source {
+	margin: 0;
+	font: var(--type-code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.file-note {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	margin: 0 0 var(--space-2);
+}
+.file-doc {
+	font: var(--type-reading);
+	max-width: 72ch;
+}
+.file-doc > :first-child {
+	margin-top: 0;
+}
+.file-doc > :last-child {
+	margin-bottom: 0;
+}
+/* An image in a rendered file that won't load: a quiet line with its alt text, not the browser's broken mark. */
+.file-image-missing {
+	display: inline-block;
+	padding: var(--space-1-5) var(--space-2);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	border: 1px dashed var(--color-border-subtle);
+	border-radius: var(--radius-md);
+}
+.file-table {
+	overflow: auto;
+	min-height: 0;
+	overscroll-behavior: contain;
+	background: var(--color-bg);
+}
+.files-body .file-table {
+	max-height: min(70vh, var(--size-720));
+}
+.file-table:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.file-table table {
+	border-collapse: separate;
+	border-spacing: 0;
+	min-width: 100%;
+	color: var(--color-text);
+}
+.file-table :is(th, td) {
+	text-align: left;
+	vertical-align: top;
+	border-bottom: 1px solid var(--color-border-subtle);
+}
+.file-table th {
+	font-weight: 600;
+	white-space: nowrap;
+	position: sticky;
+	top: 0;
+	z-index: var(--z-raised);
+}
+/* A short value stays on one line (a date, a name); a long one or one with line breaks wraps in a column of its own. */
+.file-table td {
+	white-space: nowrap;
+}
+.file-table td.wrap {
+	white-space: pre-line;
+	min-width: 24ch;
+	max-width: 44ch;
+}
+.file-table .num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.viewer-body audio {
+	width: min(var(--size-480), 100%);
+}
+.viewer-body iframe {
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: #fff;
+}
+
+/*
+ * Usage (Usage.dc.html): the figures, a bar a day in ink (the day picked in full ink, ringed) with that day under it,
+ * then a table per model, then the sources and the footnote, all in the one column. The page's palette only: ink,
+ * muted, and nothing else on the chart.
+ */
+.usage-column {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-6);
+}
+#usage-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-6);
+}
+#usage-status:empty {
+	display: none;
+}
+#usage-rail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-5);
+}
+/* KPI stat strip: equal-width metric cards spanning full width, wrapping cleanly on narrow screens. */
+.usage-figures {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(var(--size-200), 1fr));
+	gap: var(--space-4);
+}
+.usage-figure {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: var(--space-2);
+	min-width: 0;
+	padding: var(--space-4) var(--space-5);
+}
+.usage-figure-label {
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+}
+.usage-figure-value {
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	font-variant-numeric: tabular-nums;
+}
+.usage-figure-value .mono {
+	font: var(--type-title-1);
+	font-variant-numeric: tabular-nums;
+}
+.usage-figure:not(.big) > .usage-figure-value:not(:has(*)) {
+	font: var(--type-title-1);
+	letter-spacing: var(--tracking-title);
+	font-variant-numeric: tabular-nums;
+}
+.usage-figure.big .usage-figure-value {
+	font: var(--type-figure);
+	font-family: var(--font-sans);
+	font-weight: 600;
+	letter-spacing: var(--tracking-title);
+	font-variant-numeric: tabular-nums;
+}
+/* Empty state card when the selected period has zero recorded calls. */
+.usage-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: var(--space-2);
+	padding: var(--space-10) var(--space-6);
+}
+.usage-empty-icon {
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-40);
+	height: var(--size-40);
+	margin-bottom: var(--space-1);
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+}
+.usage-empty-title {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
+	color: var(--color-text);
+	margin: 0;
+}
+.usage-empty-copy {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	max-width: var(--size-420);
+}
+.usage-note {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	margin: 0;
+	padding: var(--space-3) var(--space-4);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+}
+.usage-footnote {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+	margin: 0;
+}
+/* The chart: ink bars on the page's rules, the axis in the mono. */
+.usage-figure-chart {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	margin: 0;
+}
+.usage-chart-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.usage-chart-head > .page-sec-head {
+	margin: 0;
+}
+.usage-chart-range {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.usage-chart {
+	display: block;
+	width: 100%;
+	height: auto;
+	overflow: visible;
+}
+.usage-grid {
+	stroke: var(--color-chart-grid);
+	stroke-width: 1;
+}
+.usage-base {
+	stroke: var(--color-border-strong);
+	stroke-width: 1;
+}
+.usage-axis {
+	font: var(--type-caption);
+	font-variant-numeric: tabular-nums;
+	fill: var(--color-text-muted);
+}
+.usage-axis.picked {
+	fill: var(--color-text);
+	font-weight: 600;
+}
+.usage-hit {
+	fill: transparent;
+}
+.usage-day {
+	cursor: pointer;
+	outline: none;
+}
+.usage-bar {
+	fill: var(--color-chart-3);
+	transition: fill var(--duration-fast) var(--ease-standard);
+}
+.usage-day:hover .usage-bar {
+	fill: var(--color-chart-1);
+}
+.usage-day:focus-visible .usage-hit {
+	fill: none;
+	stroke: var(--color-focus);
+	stroke-width: 2px;
+}
+/* The day picked: a sentence, then each model's part of it. */
+.usage-detail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border-faint);
+}
+.usage-detail-head {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+}
+.usage-detail-head,
+.usage-note {
+	font-variant-numeric: tabular-nums;
+}
+:is(.usage-detail-head, .usage-note) .usage-value {
+	color: var(--color-text);
+	font-weight: 500;
+}
+/* Across the lead, its amounts at the same right edge as the table's under it. */
+.usage-detail-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.usage-detail-list li {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--space-4);
+	padding: var(--space-1-5) 0;
+	border-top: 1px solid var(--color-border-subtle);
+	font: var(--type-body);
+}
+.usage-detail-list .mono {
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+/* The tables (table.t): heads in the muted voice over a control's edge, figures right-aligned in the mono. */
+.usage-table {
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	background:
+	linear-gradient(to right, var(--color-surface) 50%, transparent) left / 32px 100% no-repeat local,
+	linear-gradient(to left, var(--color-surface) 50%, transparent) right / 32px 100% no-repeat local,
+	linear-gradient(to right, var(--color-scroll-shade), transparent) left / 14px 100% no-repeat scroll,
+	linear-gradient(to left, var(--color-scroll-shade), transparent) right / 14px 100% no-repeat scroll;
+}
+.usage-table:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.page-table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+	font: var(--type-body);
+}
+.page-table :is(th, td).n {
+	width: 14%;
+	text-align: right;
+}
+.page-table th {
+	font: var(--type-label-xs);
+	color: var(--color-text-muted);
+	text-align: left;
+	vertical-align: bottom;
+	padding: var(--space-2) var(--space-3) var(--space-2) 0;
+	border-bottom: 1px solid var(--color-border-strong);
+}
+.page-table td {
+	padding: var(--space-3) var(--space-3) var(--space-3) 0;
+	border-bottom: 1px solid var(--color-border-faint);
+	vertical-align: middle;
+}
+.page-table tbody tr:last-child td {
+	border-bottom: 0;
+}
+.page-table :is(th, td):last-child {
+	padding-right: 0;
+}
+.page-table td.mono {
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.usage-model {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-0-5);
+	min-width: 12ch;
+}
+#usage-body .usage-table .page-table {
+	min-width: var(--size-520);
+}
+.usage-model-id.mono {
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+.usage-section {
+	min-width: 0;
+}
+@media (max-width: 640px) {
+	.usage-figures {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-3);
+	}
+	/* A phone leaves out the columns worked out from the others (a call's price, a model's share; usage.js), so the
+	   tables fit its width; the rest keep their measure. */
+	#usage-body .usage-table .page-table {
+		min-width: 0;
+	}
+	.page-table .aside {
+		display: none;
+	}
+	.page-table :is(th, td):has(+ .aside:last-child) {
+		padding-right: 0;
+	}
+	.usage-figure.big {
+		grid-column: 1 / -1;
+	}
+}
+
+/*
+ * Chats (docs/threads.md §5): the threads under the views, as ChatGPT and Claude list them. A search field, then the
+ * chats in groups by when (small muted labels), each a row with its name, a dot while it works, and a ⋯ menu that
+ * shows on hover (always on a touch screen). The chat on screen is tinted like the view rows.
+ */
+.chat-search {
+	font: var(--type-body);
+	width: 100%;
+	min-height: var(--control-h-md);
+	margin: 0 0 var(--space-1);
+	padding: var(--space-1-5) var(--space-2);
+	color: var(--color-text);
+	background: var(--color-bg);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-md);
+}
+.chat-search::placeholder {
+	color: var(--color-placeholder);
+}
+.chat-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1px;
+	min-width: 0;
+}
+.chat-empty {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	margin: 0;
+	padding: var(--space-1-5) var(--space-2);
+}
+.chat-row {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	border-radius: var(--radius-md);
+}
+.chat-row:hover,
+.chat-row:focus-within {
+	background: var(--color-tint-hover);
+}
+.chat-row:has(.chat-link[aria-current="page"]) {
+	background: var(--color-raised);
+	box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1);
+}
+.chat-link {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-40);
+	padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+	color: var(--color-text);
+	text-decoration: none;
+	font: var(--type-body);
+	border-radius: var(--radius-md);
+}
+.chat-text {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+}
+.chat-name,
+.chat-snippet {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.chat-snippet {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+/* Its run's state: the status dot (its words are for a screen reader and the hover). */
+.chat-run {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+}
+.chat-more {
+	min-width: var(--size-32);
+	min-height: var(--control-h-sm);
+	margin-right: var(--space-1);
+	opacity: 0;
+}
+.chat-row:hover .chat-more,
+.chat-row:focus-within .chat-more,
+.chat-row:has(.chat-link[aria-current="page"]) .chat-more {
+	opacity: 1;
+}
+@media (pointer: coarse) {
+	.chat-more {
+		opacity: 1;
+	}
+}
+.chat-rename {
+	font: var(--type-body);
+	width: 100%;
+	min-height: var(--size-40);
+	padding: var(--space-1) var(--space-2);
+	color: var(--color-text);
+	background: var(--color-bg);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+}
+@media (min-width: 960px) and (pointer: fine) {
+	.chat-link,
+	.chat-rename {
+		font: var(--type-label);
+		min-height: var(--size-34);
+	}
+}
+
+/* A coding session's name being renamed in the bar: the title's own type, in a field as wide as the bar allows. */
+.chat-title-field {
+	font: inherit;
+	color: var(--color-text);
+	width: min(100%, var(--size-520));
+	min-height: var(--control-h-sm);
+	padding: var(--space-0-5) var(--space-2);
+	margin: -3px 0;
+	background: var(--color-input);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+}
+
+/* The thread on screen, named in the bar after the agent: muted, cut to fit. On a phone, under it. */
+.chat-title {
+	font: var(--type-body);
+	color: var(--color-text-muted);
+	margin: 0;
+	min-width: 0;
+	max-width: 40vw;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+@media (max-width: 959px) {
+	/* The agent on one line, the thread's title centered under it. */
+	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) {
+		flex-wrap: wrap;
+		justify-content: center;
+		row-gap: 0;
+	}
+	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) .chat-title {
+		flex-basis: 100%;
+		max-width: 100%;
+		text-align: center;
+	}
+	.chat-title {
+		font: var(--type-small);
+		max-width: 60vw;
+		margin-top: calc(-1 * var(--space-0-5));
+	}
+}
+
+/*
+ * The bare header on a thread or a coding session (state.js threadHeader, sidebar/Bar.tsx useBareHeader), as Claude
+ * Code's mobile app has it: Back, the chat's name over a small line, and ⋯ for the rest (ChatMore). On a session the
+ * line is its branch and PR (ChatStatus); the model picker is in the composer. Nothing of the main chat's bar comes with it: Main's tile and day, the project chip (Open
+ * project is in ⋯), the temporary chat's toggle. The connection chip stays: it says the page is off the line. On a
+ * computer the menu stays too, to close or open the docked sidebar; on a phone Back takes its place, and a swipe still
+ * opens the drawer.
+ */
+.bar .chat-more-bar,
+.chat-status {
+	display: none;
+}
+body[data-thread] .bar .chat-back,
+body[data-thread] .bar .chat-more-bar {
+	display: inline-grid;
+}
+body[data-thread] .bar .bar-agent,
+body[data-thread] .bar .project-chip,
+body[data-thread] .bar .temp-toggle,
+body[data-thread] .bar .agent-more,
+body[data-thread] .bar .bar-project-more,
+body[data-thread] .bar .view-title {
+	display: none;
+}
+body[data-thread] .bar {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+/* The name on top, the line under it: from the left edge after Back on a computer; on a phone centred, as a thread's
+   title already is there (the rule on .bar-center:has(.chat-title) above). */
+body[data-thread][data-tab="agent"] .bar-center {
+	flex-wrap: wrap;
+	justify-content: flex-start;
+	column-gap: var(--space-1-5);
+	row-gap: 0;
+}
+body[data-thread][data-tab="agent"] .bar-center .chat-title {
+	/* First, over the line. */
+	order: -1;
+	flex: 1 0 100%;
+	max-width: 100%;
+	margin: 0;
+	text-align: left;
+	font: var(--type-title-2);
+	color: var(--color-text);
+}
+body[data-thread] .chat-status {
+	display: block;
+	/* Cut short with an ellipsis rather than wrapped to a third line. */
+	flex: 1 1 0;
+	min-width: 0;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.chat-status a {
+	color: inherit;
+}
+@media (max-width: 959px) {
+	body[data-thread] .bar #sidebar-toggle {
+		display: none;
+	}
+}
+
+/* An approval asked in a thread names it, above its question. */
+.approval-chat {
+	display: block;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	margin-bottom: var(--space-0-5);
+}
+
+/* Delete a chat: the token dialog's card, with Cancel and a red Delete. */
+.chat-delete p {
+	margin: 0 0 var(--space-2);
+}
+.chat-delete-note {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.chat-delete-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+	margin-top: var(--space-4);
+}
+.chat-delete .chat-delete-actions .ghost {
+	background: var(--color-surface);
+	border-color: var(--color-border);
+	box-shadow: var(--shadow-1);
+}
+.chat-delete .danger-button {
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-3);
+	background: var(--color-danger-solid);
+	border-color: var(--color-danger-solid);
+	color: var(--color-on-danger);
+	font-weight: 600;
+	box-shadow: var(--shadow-1), var(--shadow-highlight);
+	transition:
+		background-color var(--duration-base) var(--ease-standard),
+		box-shadow var(--duration-base) var(--ease-standard),
+		transform var(--duration-fast) var(--ease-standard),
+		opacity var(--duration-base) var(--ease-standard);
+}
+@media (hover: hover) {
+	.chat-delete .danger-button:hover:not(:disabled) {
+		background: var(--color-danger-solid-hover);
+		box-shadow: var(--shadow-2), var(--shadow-highlight);
+	}
+}
+.chat-delete .danger-button:active:not(:disabled) {
+	box-shadow: none;
+}
+
+/*
+ * Agents (docs/threads.md §17): a messenger's list of conversations. The group's heading is a view row with a chevron;
+ * under it, each agent's row is an avatar tile, its name and when it last spoke, then the last thing said, a dot while
+ * it works and a count of replies not yet seen. The tile inverts the page (ink on paper, paper on ink), so it reads in
+ * every style, light and dark; the accent stays for "working right now".
+ */
+.agents {
+	gap: var(--space-0-5);
+}
+.agents-chevron {
+	color: var(--color-text-muted);
+	transition: transform var(--duration-base) var(--ease-standard);
+}
+.agents-toggle[aria-expanded="false"] .agents-chevron {
+	transform: rotate(-90deg);
+}
+/* The heading and New agent's compact + beside it. */
+.agents-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-0-5);
+	min-width: 0;
+}
+.agents-head .agents-toggle {
+	flex: 1;
+	min-width: 0;
+}
+.agent-add {
+	position: relative;
+	min-width: var(--size-36);
+	min-height: var(--size-36);
+}
+/* A thumb's target: the hit area reaches 44px past the drawn button, leftward (the sidebar's scroll box clips
+   at its right edge). */
+@media (pointer: coarse) {
+	.agent-add::after {
+		content: "";
+		position: absolute;
+		inset: calc(-1 * var(--space-1)) 0 calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
+	}
+}
+.agent-add[hidden] {
+	display: none;
+}
+.agent-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-0-5);
+	min-width: 0;
+}
+.agent-list[hidden] {
+	display: none;
+}
+.agent-item {
+	position: relative;
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	border-radius: var(--radius-md);
+}
+.agent-item:hover,
+.agent-item:has(.agent-row:focus-visible) {
+	background: var(--color-tint-hover);
+}
+.agent-item:has(.agent-row[aria-current="page"]) {
+	background: var(--color-tint-active);
+}
+/* An agent's ⋯ on its row: on hover or focus, and on the row of the chat on screen (a touch screen has no hover). */
+.agent-row-more {
+	min-width: var(--size-32);
+	min-height: var(--size-32);
+	margin-right: var(--space-1-5);
+	visibility: hidden;
+}
+.agent-item:hover .agent-row-more,
+.agent-item:focus-within .agent-row-more,
+.agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
+	visibility: visible;
+}
+/* On an agent's chat (or Main's own), its name in the bar opens its menu: subtle hover tint and a quiet chevron affordance. */
+.bar-agent[role="button"] {
+	cursor: pointer;
+	border-radius: var(--radius-md);
+	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
+	padding: var(--space-1) var(--space-2);
+	transition: background-color var(--duration-fast) var(--ease-standard);
+}
+@media (pointer: coarse) {
+	.bar-agent[role="button"] {
+		min-height: var(--touch-target);
+	}
+}
+.bar-agent[role="button"]:hover,
+.bar-agent[role="button"][aria-expanded="true"] {
+	background: var(--color-tint-subtle);
+}
+.bar-agent[role="button"]:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: var(--focus-ring-offset);
+}
+.bar-agent-head {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	min-width: 0;
+}
+.bar-agent-chevron {
+	flex: none;
+	color: var(--color-text-faint);
+	transition:
+		color var(--duration-fast) var(--ease-standard),
+		transform var(--duration-base) var(--ease-standard);
+}
+.bar-agent[role="button"]:hover .bar-agent-chevron,
+.bar-agent[role="button"]:focus-visible .bar-agent-chevron,
+.bar-agent[role="button"][aria-expanded="true"] .bar-agent-chevron {
+	color: var(--color-text);
+}
+.bar-agent[role="button"][aria-expanded="true"] .bar-agent-chevron {
+	transform: rotate(180deg);
+}
+.agent-row {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-56);
+	padding: var(--space-2) var(--space-2);
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-text);
+	text-align: left;
+	font: inherit;
+}
+.agent-avatar {
+	display: grid;
+	place-items: center;
+	width: var(--size-34);
+	height: var(--size-34);
+	font: var(--type-title-3);
+	line-height: 1;
+	flex: none;
+	background: var(--color-text);
+	color: var(--color-bg);
+}
+.agent-text {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: var(--space-0-5);
+}
+.agent-name {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-title-2);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.agent-time {
+	flex: none;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+.agent-preview {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.agent-unread {
+	flex: none;
+	min-width: var(--size-18);
+	height: var(--size-18);
+	padding: 0 var(--space-1);
+	border-radius: var(--radius-full);
+	/* Red, as a messenger's count (Messenger.dc.html). */
+	background: var(--color-danger-solid);
+	color: var(--color-bg);
+	font: var(--type-badge);
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.agent-unread[hidden] {
+	display: none;
+}
+/* Experimental: a new chat with Main, at its row's far edge; the row's time and preview make room for it. */
+.agent-new-thread {
+	min-width: var(--size-32);
+	min-height: var(--size-32);
+	margin-right: var(--space-1-5);
+}
+.agent-new-thread[hidden] {
+	display: none;
+}
+@media (min-width: 960px) and (pointer: fine) {
+	.agent-row {
+		min-height: var(--size-48);
+		padding: var(--space-1-5) var(--space-2);
+	}
+	.agent-avatar {
+		width: var(--size-30);
+		height: var(--size-30);
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-13);
+	}
+	.agent-name {
+		font: var(--type-title-3);
+	}
+	.agent-preview {
+		font-size: var(--font-size-12);
+	}
+}
+
+/* Experimental: Main's threads, nested under its row on a rule (Main.dc.html's option A). */
+.agent-threads {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-0-5);
+	min-width: 0;
+	margin: var(--space-0-5) 0 var(--space-1) var(--space-6);
+	padding-left: var(--space-2);
+	border-left: 1px solid var(--color-border-subtle);
+}
+.agent-threads[hidden] {
+	display: none;
+}
+.chat-row-main .chat-text {
+	color: var(--color-text-muted);
+}
+.chat-row-main:has(.chat-link[aria-current="page"]) .chat-text {
+	color: var(--color-text);
+}
+.chat-all {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	border: 0;
+	background: transparent;
+	text-align: left;
+	border-radius: var(--radius-md);
+}
+.chat-all:hover {
+	color: var(--color-text);
+	background: var(--color-tint-hover);
+}
+
+/* The bar: the agent the chat is with (its tile and name); only on the chat. */
+.bar-agent {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: 0 1 auto;
+	min-width: 0;
+	padding-left: var(--space-1);
+}
+.bar-agent .agent-avatar {
+	width: var(--size-28);
+	height: var(--size-28);
+	border-radius: var(--radius-md);
+	font: var(--type-label-sm);
+	font-weight: 600;
+	line-height: 1;
+}
+.bar-agent-name {
+	font: var(--type-title-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+body:not([data-tab="agent"]) .bar-agent {
+	display: none;
+}
+/* Main's name is four letters: it never gives way to what sits beside it (a phone showed "Ma…"). */
+.bar-agent:not([data-agent]) {
+	flex-shrink: 0;
+}
+/* A phone's bar is the menu, the agent and the temporary toggle, on one line as the ChatGPT app has it:
+   Main's tile goes, as an agent's already does (below). */
+@media (max-width: 640px) {
+	.bar-agent:not([data-agent]) .agent-avatar {
+		display: none;
+	}
+}
+/* A pinned thread keeps a small pin at its row's end (the nested list has no "Pinned" heading). */
+.chat-pin {
+	flex: none;
+	display: grid;
+	color: var(--color-text-muted);
+}
+.chat-pin .icon {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+}
+
+/*
+ * Temporary chat (docs/threads.md §17): the bar's toggle is a pill with an hourglass, ink on paper while one is on
+ * (aria-pressed); under the bar, a dashed pill says what it is; the composer is dashed too. Only on the chat. On a phone
+ * the toggle is a round icon at the bar's end (TempPhone.dc.html).
+ */
+.temp-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: none;
+	min-height: var(--control-h-md);
+	margin-left: var(--space-1);
+	padding: var(--space-1-5) var(--space-3) var(--space-1-5) var(--space-2);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-button);
+}
+.temp-toggle:hover {
+	background: var(--color-tint-hover);
+}
+body:not([data-tab="agent"]) .temp-toggle,
+body:not([data-tab="agent"]) .temp-banner {
+	display: none;
+}
+@media (pointer: coarse) {
+	.temp-toggle {
+		min-height: var(--touch-target);
+	}
+}
+@media (max-width: 640px) {
+	.temp-toggle {
+		justify-content: center;
+		width: var(--touch-target);
+		height: var(--touch-target);
+		min-height: var(--touch-target);
+		padding: 0;
+		border-color: transparent;
+		border-radius: 50%;
+		background: transparent;
+		color: var(--color-text-muted);
+	}
+	/* Not the pressed one: ink on ink would hide its icon (iOS keeps :hover after a tap). */
+	.temp-toggle:not([aria-pressed="true"]):hover {
+		color: var(--color-text);
+	}
+
+	.temp-toggle-label {
+		display: none;
+	}
+}
+.temp-banner {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-1);
+	padding: var(--space-0-5) var(--gutter) var(--space-1-5);
+	text-align: center;
+}
+.temp-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-3);
+	border: 1.5px dashed var(--color-text-muted);
+	border-radius: var(--radius-full);
+	font: var(--type-title-3);
+	color: var(--color-text);
+}
+.temp-pill .icon {
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+}
+.temp-note {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.composer.composer-temp {
+	border: 1.5px dashed var(--color-text-muted);
+	background: var(--color-bg);
+}
+
+/* End this temporary chat?: the delete dialog's card; End and delete deletes it, so it is the dialog's one filled red
+   button, as every confirmation of a destructive act. On a phone the buttons stack, the answer first (as the ChatGPT
+   and Claude apps' sheets). */
+.temp-end .chat-delete-actions {
+	flex-wrap: wrap;
+}
+/* Keep it as a chat, offline: why it can't be pressed. */
+.temp-end .temp-end-offline {
+	margin: var(--space-2) 0 0;
+	color: var(--color-text-muted);
+	font-size: var(--font-size-13);
+	text-align: right;
+}
+@media (max-width: 480px) {
+	.temp-end .chat-delete-actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+	}
+}
+
+/*
+ * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), drawn from
+ * the faces' palette (ui/common/faces.ts): the tile a face sits on, the letter in that face's body colour. The same in
+ * light and dark, as the faces are. No tile is green, red or amber, which say working, failed and your turn; the stored
+ * names stay the server's (state.js AGENT_COLOR_NAMES says what each draws now). The plain tile is ink on paper, as Main's.
+ */
+.agent-avatar[data-color="orange"] {
+	background: var(--avatar-orange);
+	color: var(--avatar-orange-ink);
+}
+.agent-avatar[data-color="blue"] {
+	background: var(--avatar-blue);
+	color: var(--avatar-blue-ink);
+}
+.agent-avatar[data-color="green"] {
+	background: var(--avatar-green);
+	color: var(--avatar-green-ink);
+}
+.agent-avatar[data-color="purple"] {
+	background: var(--avatar-purple);
+	color: var(--avatar-purple-ink);
+}
+.agent-avatar[data-color="red"] {
+	background: var(--avatar-red);
+	color: var(--avatar-red-ink);
+}
+.agent-avatar[data-color="teal"] {
+	background: var(--avatar-teal);
+	color: var(--avatar-teal-ink);
+}
+.agent-avatar[data-color="slate"] {
+	background: var(--avatar-slate);
+	color: var(--avatar-slate-ink);
+}
+
+/* The rows under Main: a link each (a row's own styles are Main's), then New agent with a dashed tile. */
+.agent-rows {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-0-5);
+	min-width: 0;
+}
+a.agent-row {
+	text-decoration: none;
+}

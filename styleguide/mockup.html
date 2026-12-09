@@ -1,0 +1,319 @@
+<!doctype html>
+<!-- How PiTerm would look with the design system (docs/design-system.md): Today and a chat, on a computer and a phone,
+     light and dark, drawn only with public/app/tokens.css. A mockup: the app itself is unchanged. Open it in a browser
+     from the repository. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PiTerm with the design system</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
+<link rel="stylesheet" href="../public/app/tokens.css" />
+<style>
+	.pv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; font: 400 14px/20px Geist, system-ui, sans-serif; }
+	.pv-h { font: 600 13px/18px Geist, system-ui, sans-serif; margin: 0 0 4px; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.7; }
+	.pv-note { font: 400 13px/18px Geist, system-ui, sans-serif; margin: 0 0 10px; opacity: 0.7; }
+	.pv-shot { width: 100%; border-radius: 10px; display: block; border: 1px solid rgb(128 128 128 / 0.25); }
+	.pv section, .pv-phones > div { min-width: 0; }
+	.pv-frame { width: 100%; border-radius: 10px; overflow: hidden; border: 1px solid rgb(128 128 128 / 0.25); }
+	.pv-phones { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	.pv-cap { font: 400 12px/16px Geist, system-ui, sans-serif; opacity: 0.6; margin-top: 6px; }
+	/* A screen is laid out at its real size and scaled to the frame (preview.js). */
+	.screen { transform-origin: 0 0; }
+	.light { color-scheme: light; }
+	.dark { color-scheme: dark; }
+
+	/* ------------------------------------------------------------- app mock, tokens only */
+	.app { display: flex; width: 1280px; height: 800px; background: var(--color-bg); color: var(--color-text); font: var(--type-body); overflow: hidden; }
+	.app * { box-sizing: border-box; }
+	.ico { width: var(--space-5); height: var(--space-5); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+	.btn { font: var(--type-button); height: var(--control-h-sm); padding: 0 var(--space-3); border-radius: var(--radius-md); display: inline-flex; align-items: center; gap: var(--space-1-5); border: 1px solid var(--color-border-strong); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-1); white-space: nowrap; }
+	.btn.primary { background: var(--color-primary); color: var(--color-on-primary); border-color: transparent; box-shadow: var(--shadow-1), var(--shadow-highlight); }
+	.btn.icon { width: var(--control-h-md); height: var(--control-h-md); padding: 0; justify-content: center; }
+	.mono { font: var(--type-code-sm); }
+	.dot { width: var(--space-2); height: var(--space-2); border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 0 1.5px var(--color-mark-edge); }
+
+	/* Sidebar */
+	.side { width: 264px; /* the sidebar's width, --sidebar-w */ flex: none; display: flex; flex-direction: column; padding: var(--space-3) var(--space-2) 0; border-right: 1px solid var(--color-border-subtle); }
+	.side-top { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); min-height: var(--control-h-md); }
+	.logo { width: var(--space-6); height: var(--space-6); border-radius: var(--radius-sm); background: var(--color-primary); color: var(--color-on-primary); display: grid; place-items: center; font: var(--type-label-sm); font-weight: 600; }
+	.side-name { font: var(--type-title-3); flex: 1; }
+	.side-tabs { display: flex; gap: var(--space-0-5); margin: var(--space-3) 0 var(--space-4); padding: 3px; border-radius: var(--radius-lg); background: var(--color-fill); border: 1px solid var(--color-border-faint); }
+	.tab { height: var(--size-30); min-width: var(--size-30); padding: 0 var(--space-2); border-radius: var(--radius-md); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1-5); color: var(--color-text-muted); font: var(--type-label-sm); position: relative; }
+	.tab.on { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1); color: var(--color-text); }
+	.badge { font: var(--type-badge); font-variant-numeric: tabular-nums; min-width: var(--space-4); height: var(--space-4); padding: 0 var(--space-1); border-radius: var(--radius-full); background: var(--color-danger-solid); color: var(--color-on-danger); display: inline-grid; place-items: center; }
+	.badge.count { background: var(--color-fill-active); color: var(--color-text); position: absolute; top: calc(-1 * var(--space-0-5)); right: calc(-1 * var(--space-1)); }
+	.group { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-2); margin: var(--space-2) 0 var(--space-1); color: var(--color-text-muted); }
+	.row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-2); border-radius: var(--radius-md); min-height: var(--control-h-lg); }
+	.row.on { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1); }
+	/* An agent's tile: the faces' palette (style.css --avatar-*, tier 3, the same in both themes). */
+	.tile { width: var(--space-8); height: var(--space-8); border-radius: var(--radius-md); display: grid; place-items: center; font: var(--type-label-sm); font-weight: 600; flex: none; }
+	.row-main { flex: 1; min-width: 0; }
+	.row-name { font: var(--type-label-sm); }
+	.row-sub { font: var(--type-caption); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.row-meta { font: var(--type-code-sm); color: var(--color-text-muted); display: grid; justify-items: end; gap: var(--space-1); }
+	.unread { font: var(--type-badge); font-variant-numeric: tabular-nums; min-width: var(--space-4); height: var(--space-4); border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-on-primary); display: grid; place-items: center; }
+	.proj { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); min-height: var(--control-h-sm); font: var(--type-label-sm); }
+	.proj .mono { margin-left: auto; color: var(--color-success); }
+	.sess { display: flex; gap: var(--space-2); padding: 0 var(--space-2) 0 var(--space-8); min-height: var(--space-8); align-items: center; font: var(--type-caption); color: var(--color-text-muted); }
+	.sess .mono { margin-left: auto; }
+	.side-foot { margin-top: auto; border-top: 1px solid var(--color-border-subtle); min-height: var(--space-12); display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-2); font: var(--type-label-sm); color: var(--color-text-muted); }
+
+	/* Page */
+	.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+	.bar { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-4) var(--space-8) var(--space-3); border-bottom: 1px solid var(--color-border-subtle); background: var(--color-bg); }
+	.bar h1 { font: var(--type-title-1); letter-spacing: var(--tracking-title); margin: 0; }
+	.bar .sum { font: var(--type-small); color: var(--color-text-muted); }
+	.bar .end { margin-left: auto; align-self: center; display: flex; gap: var(--space-2); }
+	.canvas { flex: 1; background: var(--color-canvas); padding: var(--space-6) var(--space-8); display: grid; gap: var(--space-4); align-content: start; overflow: hidden; }
+	.card { background: var(--color-surface); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); padding: var(--space-4) var(--space-5); }
+	.card h2 { font: var(--type-title-2); margin: 0 0 var(--space-1); }
+	.card h3 { font: var(--type-title-3); margin: var(--space-3) 0 0; }
+	.item { display: grid; grid-template-columns: 84px 1fr auto; gap: var(--space-4); align-items: center; padding: var(--space-3) 0; border-top: 1px solid var(--color-border-subtle); }
+	.card h2 + .item, .card h3 + .item { border-top: 0; }
+	.item-time { font: var(--type-code-sm); color: var(--color-text-muted); }
+	.item-name { font: var(--type-label); }
+	.item-sub { font: var(--type-small); color: var(--color-text-muted); margin-top: var(--space-0-5); }
+	.ring { width: var(--space-3); height: var(--space-3); border-radius: 50%; border: 2px solid var(--color-warning-mark); display: grid; place-items: center; }
+	.ring::after { content: ""; width: var(--space-1); height: var(--space-1); border-radius: 50%; background: var(--color-warning-mark); }
+	.running { border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); display: flex; align-items: center; gap: var(--space-4); box-shadow: var(--shadow-1); }
+	.running .state { font: var(--type-label-sm); color: var(--color-text-muted); display: flex; align-items: center; gap: var(--space-2); }
+	.running .dot { background: var(--color-success-mark); }
+	.running .name { font: var(--type-title-3); margin: var(--space-1) 0 var(--space-0-5); }
+	.running .sub { font: var(--type-small); color: var(--color-text-muted); }
+	.running .btn { margin-left: auto; background: transparent; border-color: var(--color-border-strong); box-shadow: none; }
+
+	/* Chat */
+	.chat-bar { display: flex; align-items: center; gap: var(--space-3); min-height: var(--size-56); padding: var(--space-2) var(--space-6); border-bottom: 1px solid var(--color-border-faint); }
+	.chat-bar .who { font: var(--type-title-2); }
+	.chat-bar .status { font: var(--type-code-sm); color: var(--color-text-muted); padding: 3px var(--space-2); border-radius: var(--radius-full); background: var(--color-fill); border: 1px solid var(--color-border-subtle); }
+	.chip { font: var(--type-label-sm); min-height: var(--control-h-sm); padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); display: inline-flex; align-items: center; gap: var(--space-1-5); box-shadow: var(--shadow-1); }
+	.chat-col { width: 720px; margin: 0 auto; flex: 1; display: flex; flex-direction: column; gap: var(--space-5); padding-top: var(--space-4); overflow: hidden; }
+	.ticker { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-block: 1px solid var(--color-border-subtle); font: var(--type-small); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; }
+	.ticker b { font: var(--type-label-sm); color: var(--color-text); }
+	.ticker .mono { margin-left: auto; color: var(--color-text); background: var(--color-fill); padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-sm); }
+	.bubble { align-self: flex-end; max-width: 80%; background: var(--color-fill); border: 1px solid var(--color-border-faint); padding: var(--space-3) var(--space-4); border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl); font: var(--type-reading); }
+	.tools { font: var(--type-small); color: var(--color-text-muted); }
+	.reply { font: var(--type-reading); }
+	.reply p { margin: 0 0 var(--space-3); }
+	.reply code { font: var(--type-code); background: var(--color-fill); border: 1px solid var(--color-border-faint); padding: 1px var(--space-1-5); border-radius: var(--radius-sm); }
+	.code { background: var(--color-fill); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); padding: var(--space-3) var(--space-4); font: var(--type-code); margin-bottom: var(--space-3); }
+	.code .lang { font: var(--type-code-sm); color: var(--color-text-muted); margin-bottom: var(--space-2); }
+	.del { color: var(--color-danger); } .add { color: var(--color-success); }
+	.kw { color: var(--code-token-keyword); } .fn { color: var(--code-token-function); } .num { color: var(--code-token-constant); }
+	.approval { background: var(--color-raised); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-3); overflow: hidden; }
+	.approval-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); font: var(--type-label-sm); }
+	.approval-head .dot { background: var(--color-warning-mark); }
+	.approval-head .muted { font: var(--type-small); color: var(--color-text-muted); }
+	.approval-body { padding: var(--space-3) var(--space-4) var(--space-4); display: grid; gap: var(--space-2); }
+	.approval-title { font: var(--type-title-3); }
+	.cmd { font: var(--type-code-sm); background: var(--color-fill); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+	.diffstat { font: var(--type-caption); color: var(--color-text-muted); display: flex; gap: var(--space-2); align-items: center; }
+	.diffstat .mono { font-weight: 600; }
+	.pill { font: var(--type-code-sm); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-0-5) var(--space-1-5); }
+	.actions { display: flex; gap: var(--space-2); margin-top: var(--space-1); }
+	.composer { width: 760px; margin: 0 auto var(--space-5); border: 1px solid var(--color-border-strong); border-radius: var(--radius-xl); box-shadow: var(--shadow-2); padding: var(--space-3) var(--space-4) var(--space-2) var(--space-5); background: var(--color-surface); }
+	.composer .ph { font: var(--type-input); color: var(--color-placeholder); margin-bottom: var(--space-2); }
+	.composer .tools-row { display: flex; align-items: center; gap: var(--space-2); font: var(--type-code-sm); color: var(--color-text-muted); }
+	.composer .model { margin-left: auto; font: var(--type-code-sm); padding: var(--space-1) var(--space-3); border-radius: var(--radius-full); background: var(--color-tint-subtle); border: 1px solid var(--color-border-faint); }
+	.round { width: var(--control-h-md); height: var(--control-h-md); border-radius: 50%; display: grid; place-items: center; background: var(--color-fill); border: 1px solid var(--color-border-subtle); color: var(--color-text-muted); }
+	.round.go { background: var(--color-primary); color: var(--color-on-primary); border-color: transparent; box-shadow: var(--shadow-1), var(--shadow-highlight); }
+
+	/* Phone */
+	.phone { width: 390px; height: 780px; flex-direction: column; }
+	.phone .bar { padding: var(--space-3) var(--space-4); align-items: center; gap: var(--space-2); }
+	.phone .bar h1 { flex: 1; }
+	.phone .canvas { padding: var(--space-4); gap: var(--space-3); }
+	.phone .card { padding: var(--space-4); }
+	.phone .item { grid-template-columns: 1fr auto; gap: var(--space-3); }
+	.phone .item-time { grid-column: 1 / -1; margin-bottom: -6px; }
+	.phone .running { flex-wrap: wrap; padding: var(--space-4); }
+	.phone .running .btn { margin-left: 0; }
+	.phone .chat-col, .phone .composer { width: auto; margin-inline: var(--space-4); }
+	.phone .chat-bar { padding: var(--space-2) var(--space-3); gap: var(--space-2); }
+	.phone .bubble { max-width: 88%; }
+</style>
+</head>
+<body>
+<div class="pv" id="pv">
+	<section>
+		<h2 class="pv-h">Today · now</h2>
+		<p class="pv-note">The current app (README screenshot).</p>
+		<img class="pv-shot" src="../.github/assets/shot-today-light.png" alt="The Today page as it is now" />
+	</section>
+	<section>
+		<h2 class="pv-h">Today · with the design system</h2>
+		<p class="pv-note">Section headings 16px, group headings 14px semibold, items 14px, times in mono. The running block's title is an item, not a heading. Sidebar groups are small capitals.</p>
+		<div class="pv-frame"><div class="screen light" data-w="1280"><div data-mock="today"></div></div></div>
+	</section>
+	<section>
+		<h2 class="pv-h">Today · dark</h2>
+		<div class="pv-frame"><div class="screen dark" data-w="1280"><div data-mock="today"></div></div></div>
+	</section>
+	<section>
+		<h2 class="pv-h">Chat · dark</h2>
+		<p class="pv-note">Messages 16px; the bar's agent name 16px semibold; the approval card is a hairline card on the page with a Slack-style header; Approve is ink, Deny outlined.</p>
+		<div class="pv-frame"><div class="screen dark" data-w="1280"><div data-mock="chat"></div></div></div>
+	</section>
+	<section>
+		<h2 class="pv-h">Chat · light</h2>
+		<div class="pv-frame"><div class="screen light" data-w="1280"><div data-mock="chat"></div></div></div>
+	</section>
+	<section>
+		<h2 class="pv-h">Phone</h2>
+		<p class="pv-note">Drawn with the touch values ([data-pointer="coarse"]): the same 14px rows and 20px title, 44px controls and a 16px field.</p>
+		<div class="pv-phones">
+			<div><div class="pv-frame"><div class="screen light" data-w="390" data-pointer="coarse"><div data-mock="today-phone"></div></div></div><div class="pv-cap">Today, light</div></div>
+			<div><div class="pv-frame"><div class="screen dark" data-w="390" data-pointer="coarse"><div data-mock="chat-phone"></div></div></div><div class="pv-cap">Chat, dark</div></div>
+		</div>
+	</section>
+</div>
+<script>
+	const I = {
+		panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
+		plus: '<path d="M12 5v14M5 12h14"/>',
+		cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+		doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M10 12h5M10 16h5"/>',
+		apps: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+		mem: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16"/>',
+		chart: '<path d="M5 20V10M10 20V5M15 20v-8M20 20H4"/>',
+		gh: '<circle cx="12" cy="12" r="8"/><path d="M9.5 18v-3a2.5 2.5 0 0 1 5 0v3"/>',
+		folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+		chev: '<path d="m9 6 6 6-6 6"/>',
+		down: '<path d="m7 10 5 5 5-5"/>',
+		pause: '<path d="M9 6v12M15 6v12"/>',
+		x: '<path d="M7 7l10 10M17 7 7 17"/>',
+		sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+		mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+		hour: '<path d="M7 3h10M7 21h10M8 3c0 5 8 7 8 12v6M16 3c0 5-8 7-8 12v6"/>',
+		menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+	};
+	const ico = (n) => `<svg class="ico" viewBox="0 0 24 24">${I[n]}</svg>`;
+
+	const sidebar = (active) => `
+		<aside class="side surface-nav">
+			<div class="side-top"><div class="logo">π</div><div class="side-name">PiTerm</div>${ico("panel")}</div>
+			<div class="side-tabs">
+				<span class="tab ${active === "today" ? "on" : ""}">${ico("cal")}${active === "today" ? 'Today <span class="badge">1</span>' : '<span class="badge" style="position:absolute;top:calc(-1 * var(--space-0-5));right:calc(-1 * var(--space-1))">1</span>'}</span>
+				<span class="tab">${ico("doc")}</span>
+				<span class="tab">${ico("apps")}<span class="badge count">6</span></span>
+				<span class="tab">${ico("mem")}</span>
+				<span class="tab">${ico("chart")}</span>
+			</div>
+			<div class="group"><span class="overline">Agents</span>${ico("plus")}</div>
+			<div class="row ${active === "chat" ? "on" : ""}"><div class="tile" style="background:var(--color-fill-hover);box-shadow:inset 0 0 0 1px var(--color-border-subtle);color:var(--color-text)">M</div><div class="row-main"><div class="row-name">Main</div><div class="row-sub">Found it on Studio Mac…</div></div><div class="row-meta">2m</div></div>
+			<div class="row"><div class="tile" style="background:#123a36;color:#6fd6c4">B</div><div class="row-main"><div class="row-name">Bookkeeper</div><div class="row-sub">November studio spend…</div></div><div class="row-meta">28m</div></div>
+			<div class="row"><div class="tile" style="background:#14334a;color:#7cc8ff">R</div><div class="row-main"><div class="row-name">Reddit scout</div><div class="row-sub">Found 2 threads in r/Pottery…</div></div><div class="row-meta">1h<span class="unread">1</span></div></div>
+			<div class="group" style="margin-top:var(--space-4)"><span class="overline">Projects</span>${ico("plus")}</div>
+			<div class="proj">${ico("gh")}shop<span class="mono">in chat</span></div>
+			<div class="sess">Fix NY subtotal tax rounding<span class="mono">#48</span></div>
+			<div class="sess">Holiday glaze sample pack…<span class="mono">#47</span></div>
+			<div class="sess">Deduplicate Stripe webhooks<span class="mono">#45</span></div>
+			<div class="proj">${ico("folder")}Studio notes<span class="mono" style="color:var(--color-text-muted)">18 files</span></div>
+			<div class="side-foot"><span style="display:flex;gap:6px;align-items:center"><i class="dot" style="background:var(--color-success-mark)"></i><i class="dot" style="background:var(--color-success-mark)"></i><i class="dot" style="background:var(--color-text-faint);box-shadow:none"></i>&nbsp;2/3 online</span><span style="display:flex;gap:6px;align-items:center">${ico("sliders")}Settings</span></div>
+		</aside>`;
+
+	const todayCards = (phone) => `
+		<section class="card">
+			<h2>Needs attention</h2>
+			<div class="item" ${phone ? "" : 'style="grid-template-columns:84px 1fr auto"'}>
+				${phone ? "" : '<span class="ring"></span>'}
+				<div><div class="item-name">PR #47 approved: Add holiday glaze sample pack bundle pricing</div><div class="item-sub"><span class="mono">kilnandclay-demo/shop</span> · checks passed · ready to merge</div></div>
+				<span class="btn">Session</span>
+			</div>
+		</section>
+		<section class="running surface-graphite">
+			<div style="min-width:0">
+				<div class="state"><i class="dot"></i>Running now</div>
+				<div class="name">Watch storefront CI &amp; PRs ›</div>
+				<div class="sub"><span class="mono">job_ci</span> · every 2h · cloud</div>
+			</div>
+			<span class="btn">${ico("pause")}Pause</span>
+		</section>
+		<section class="card">
+			<h2>Next up</h2>
+			<h3>In 2 hours</h3>
+			<div class="item"><span class="item-time">11:00 AM</span><div><div class="item-name">Call Laguna Clay about the 800 lb B-Mix pallet delivery</div><div class="item-sub">Reminder</div></div><span class="btn">${ico("x")}Cancel</span></div>
+			<h3>This afternoon</h3>
+			<div class="item"><span class="item-time">2:00 PM</span><div><div class="item-name">Unplug cone 6 bisque kiln after cool-down check</div><div class="item-sub">Reminder</div></div><span class="btn">${ico("x")}Cancel</span></div>
+		</section>
+		<section class="card">
+			<h2>Tomorrow</h2>
+			<div class="item"><span class="item-time">7:30 AM</span><div><div class="item-name">Morning studio brief ›</div><div class="item-sub">Bookkeeper · every day</div></div><span class="btn">Run now</span></div>
+		</section>`;
+
+	const today = () => `
+		<div class="app">${sidebar("today")}
+			<main class="main">
+				<header class="bar"><h1>Today</h1><span class="sum">Thursday, December 3</span><span class="end"><span class="btn icon">${ico("plus")}</span></span></header>
+				<div class="canvas" style="padding-inline:var(--space-16)">${todayCards(false)}</div>
+			</main>
+		</div>`;
+
+	const chatBody = (phone) => `
+		<div class="chat-col">
+			${phone ? "" : '<div class="ticker"><b>Morning studio brief</b>3 wholesale orders overnight ($612). Glaze inventory low on Satin Ochre…<span class="mono">Dec 3 07:25</span></div>'}
+			<div class="bubble">Checkout tax is rounding 1¢ high on multi-item NY orders in ~/code/shop. Can you trace it, add a regression test, and prep a branch?</div>
+			<div class="tools">Ran 1 command, read 1 file, edited 1 file ›</div>
+			<div class="reply">
+				<p>Found it on <b>Studio Mac</b>. <code>lineTaxCents()</code> was rounding each line item before summing instead of rounding the taxable subtotal once:</p>
+				${phone ? "" : `<div class="code"><div class="lang">diff</div><div class="del">- <span class="kw">return</span> items.<span class="fn">reduce</span>((sum, i) =&gt; sum + Math.<span class="fn">round</span>(i.cents * rate), <span class="num">0</span>);</div><div class="add">+ <span class="kw">return</span> Math.<span class="fn">round</span>(items.<span class="fn">reduce</span>((sum, i) =&gt; sum + i.cents, <span class="num">0</span>) * rate);</div></div>`}
+			</div>
+			<div class="approval">
+				<div class="approval-head"><div class="logo" style="width:var(--space-5);height:var(--space-5)">π</div>Main <i class="dot"></i><span class="muted">waiting for approval</span></div>
+				<div class="approval-body">
+					<div class="approval-title">Push branch fix/checkout-tax to kilnandclay-demo/shop</div>
+					<div class="cmd">$ git push -u origin fix/checkout-tax</div>
+					<div class="diffstat">2 files changed <span class="mono add">+18</span><span class="mono del">−2</span></div>
+					<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="pill">src/checkout/tax.ts</span><span class="pill">src/checkout/tax.test.ts</span></div>
+					<div class="actions"><span class="btn primary">Approve</span><span class="btn">Deny</span></div>
+				</div>
+			</div>
+		</div>
+		<div class="composer">
+			<div class="ph">Message Main</div>
+			<div class="tools-row"><span class="round">${ico("plus")}</span>context 26k<span class="model">${phone ? "Claude Son…" : "Claude Sonnet 5.5"} ⌄</span><span class="round go">${ico("mic")}</span></div>
+		</div>`;
+
+	const chat = () => `
+		<div class="app">${sidebar("chat")}
+			<main class="main">
+				<header class="chat-bar"><span class="who">Main</span><span class="status">Studio Mac · idle</span><span style="margin-left:auto" class="chip">${ico("folder")}shop</span><span class="chip" style="border-color:transparent;color:var(--color-text-muted)">${ico("hour")}Temporary</span></header>
+				${chatBody(false)}
+			</main>
+		</div>`;
+
+	const todayPhone = () => `
+		<div class="app phone">
+			<header class="bar"><span class="btn icon" style="border:0;box-shadow:none;background:none">${ico("menu")}</span><h1>Today</h1><span class="btn icon">${ico("plus")}</span></header>
+			<div class="canvas">${todayCards(true)}</div>
+		</div>`;
+
+	const chatPhone = () => `
+		<div class="app phone">
+			<header class="chat-bar"><span class="btn icon" style="border:0;box-shadow:none;background:none">${ico("panel")}</span><span class="who">Main</span><span style="margin-left:auto" class="chip">${ico("folder")}</span></header>
+			${chatBody(true)}
+		</div>`;
+
+	const MOCKS = { today, chat, "today-phone": todayPhone, "chat-phone": chatPhone };
+	for (const el of document.querySelectorAll("[data-mock]")) el.outerHTML = MOCKS[el.dataset.mock]();
+
+	// Scale each screen to its frame.
+	const fit = () => {
+		for (const s of document.querySelectorAll(".screen")) {
+			const w = Number(s.dataset.w);
+			const frame = s.parentElement;
+			const k = frame.clientWidth / w;
+			const h = s.firstElementChild.offsetHeight;
+			s.style.transform = `scale(${k})`;
+			s.style.width = `${w}px`;
+			frame.style.height = `${h * k}px`;
+		}
+	};
+	fit();
+	addEventListener("resize", fit);
+	document.fonts?.ready.then(fit);
+</script>
+</body>
+</html>

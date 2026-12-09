@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Foundations · PiTerm styleguide</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
+<link rel="stylesheet" href="../public/app/style.css" />
+<link rel="stylesheet" href="styleguide.css" />
+<script src="theme.js"></script>
+</head>
+<body class="sg">
+<div class="sg-layout">
+	<main class="sg-main">
+		<h1>Foundations</h1>
+		<p class="sg-lede">The tokens everything else is made of. Values are read live from <code>tokens.css</code>, so this page is always current. Source: <code>scripts/design-tokens.ts</code>; rules: design-system.md §3–§5.</p>
+
+		<section class="sg-section">
+			<h2>Colour scales</h2>
+			<p>Seven families of 12 steps (Radix's model), pinned to the colours PiTerm already used. Components never read a step: they read a role.</p>
+			<div id="scales"></div>
+			<table class="sg-table">
+				<thead><tr><th>Steps</th><th>Job</th></tr></thead>
+				<tbody>
+					<tr><td>1–2</td><td>App backgrounds, canvas, sidebar</td></tr>
+					<tr><td>3 / 4 / 5</td><td>A component's fill: normal / hover / pressed or picked</td></tr>
+					<tr><td>6 / 7 / 8</td><td>Borders: subtle (cards, dividers) / a pill's / hovered</td></tr>
+					<tr><td>9 / 10</td><td>Solid fill and the 3:1 control edge / their hover</td></tr>
+					<tr><td>11 / 12</td><td>Low-contrast text / high-contrast text</td></tr>
+				</tbody>
+			</table>
+		</section>
+
+		<section class="sg-section">
+			<h2>Colour roles</h2>
+			<p>What rules read. Each is <code>light-dark()</code>, and every surface re-declares it (see <a href="surfaces.html">Surfaces</a>).</p>
+			<h3>Grounds, words, lines</h3>
+			<table class="sg-table" id="neutral-roles"><thead><tr><th></th><th>Token</th><th>Use</th></tr></thead><tbody></tbody></table>
+			<h3>Meaning</h3>
+			<p>Each hue has one job and nothing else uses it. Words on a white page use <code>--color-{role}</code>; a filled button <code>-solid</code> with <code>--color-on-{role}</code>; a badge <code>-bg</code> and <code>-border</code>.</p>
+			<table class="sg-table" id="meaning-roles"><thead><tr><th>Role</th><th>Words</th><th>Solid</th><th>Tint</th><th>Means</th></tr></thead><tbody></tbody></table>
+			<p class="sg-do">A success badge is <code>--color-success-bg</code> with <code>--color-success</code> words.</p>
+			<p class="sg-dont">No words on <code>--color-success-solid</code>: white on green is 3.3:1, a mark's contrast, not text's.</p>
+			<p class="sg-dont">No hue as decoration: an agent's tile uses the faces' palette (<code>--avatar-*</code>), never green, red or amber.</p>
+		</section>
+
+		<section class="sg-section">
+			<h2>Type</h2>
+			<p>Geist for the interface, Martian Mono (semi-condensed) for what the machine produced: times, amounts, counts, paths, commands, ids, model names, code. Seven sizes, the same on every pointer. Use a token whole: <code>font: var(--type-label)</code>.</p>
+			<div class="sg-example" data-sg-id="type" data-no-markup><div class="sg-stage sg-column" id="type"></div></div>
+			<p class="sg-do">A heading is never smaller than what it heads: title-3 (14/600) over 14/500 labels.</p>
+			<p class="sg-do">Muted colour goes with small, caption and overline; labels and titles are <code>--color-text</code>.</p>
+			<table class="sg-table">
+				<thead><tr><th>Tracking</th><th>Value</th><th>Use</th></tr></thead>
+				<tbody>
+					<tr><td><code>--tracking-display</code></td><td>−0.02em</td><td>display; a large figure (a metric, a score)</td></tr>
+					<tr><td><code>--tracking-title</code></td><td>−0.01em</td><td>title-1, headings in a reply</td></tr>
+					<tr><td><code>--tracking-overline</code></td><td>0.06em</td><td>the uppercase rail labels (<code>.overline</code>)</td></tr>
+					<tr><td><code>--tracking-code</code></td><td>0.08em</td><td>a code read out and typed elsewhere: the pairing code</td></tr>
+				</tbody>
+			</table>
+			<p class="sg-dont">No raw font sizes, and no weight other than 400, 500 or 600. Glyphs (an emoji, a tile's letter) use <code>--glyph-size-*</code>, not the type scale.</p>
+		</section>
+
+		<section class="sg-section">
+			<h2>Space</h2>
+			<p>A 4px grid, with 2px and 6px for the gap between an icon and its words. 1px and 3px nudges are allowed for hairline alignment.</p>
+			<div class="sg-example" data-sg-id="space" data-no-markup><div class="sg-stage sg-column" id="space"></div></div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Sizes</h2>
+			<p>Widths and heights read <code>--size-*</code>, named by their px value: 2px steps to 40, then 44, 48, 52, 56, 64, 72, 96, 120, and the layout widths 160 to 760. Relative sizes (%, viewport units, <code>ch</code>, <code>em</code>) stay relative; a 1px hairline is a literal.</p>
+			<table class="sg-table">
+				<thead><tr><th>Token</th><th>Value</th><th>Use</th></tr></thead>
+				<tbody>
+					<tr><td><code>--icon-size-xs</code> / <code>-sm</code> / <code>-md</code> / <code>-lg</code> / <code>-xl</code> / <code>-2xl</code></td><td>12 / 14 / 16 / 18 / 20 / 24</td><td>an icon: md beside 14px words, sm beside 12–13px</td></tr>
+					<tr><td><code>--control-h-sm</code> / <code>-md</code> / <code>-lg</code></td><td>32 / 36 / 44 (44 / 44 / 48 on touch)</td><td>a control's height</td></tr>
+					<tr><td><code>--touch-target</code></td><td>44</td><td>a finger's target, on a touch screen</td></tr>
+				</tbody>
+			</table>
+		</section>
+
+		<section class="sg-section">
+			<h2>Corners and elevation</h2>
+			<p>Controls and rows take <code>md</code>, the surfaces they sit on <code>lg</code>, sheets <code>xl</code>. Elevation: 1 a card, 2 a hovered control, 3 a menu or popover, 4 a dialog. In dark, a raised surface is also a step lighter.</p>
+			<div class="sg-example" data-sg-id="corners" data-no-markup><div class="sg-stage" id="corners"></div></div>
+			<div class="sg-example" data-sg-id="shadows" data-no-markup><div class="sg-stage sg-canvas" id="shadows"></div></div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Motion and layers</h2>
+			<table class="sg-table">
+				<thead><tr><th>Token</th><th>Value</th><th>Use</th></tr></thead>
+				<tbody>
+					<tr><td><code>--duration-fast</code></td><td>120ms</td><td>a hover, a press</td></tr>
+					<tr><td><code>--duration-base</code></td><td>150ms</td><td>most state changes</td></tr>
+					<tr><td><code>--duration-moderate</code></td><td>200ms</td><td>something moving or arriving: a toast, a meter's fill</td></tr>
+					<tr><td><code>--duration-slow</code></td><td>240ms</td><td>sheets, the drawer</td></tr>
+					<tr><td><code>--duration-blink</code> / <code>-spin</code> / <code>-pulse</code></td><td>1.1s / 1.2s / 1.6s</td><td>loops: a caret, a spinner, a live dot</td></tr>
+					<tr><td><code>--delay-notice</code></td><td>2s</td><td>before the interface says what a wait is waiting for</td></tr>
+					<tr><td><code>--ease-standard</code></td><td>cubic-bezier(0.2, 0, 0, 1)</td><td>what changes in place</td></tr>
+					<tr><td><code>--ease-emphasized</code></td><td>cubic-bezier(0.16, 1, 0.3, 1)</td><td>a larger move that settles: the sidebar drawer, a sheet</td></tr>
+					<tr><td><code>--ease-decelerate</code> / <code>--ease-loop</code></td><td>CSS's ease-out / ease-in-out</td><td>what arrives / what goes and comes back</td></tr>
+					<tr><td><code>--z-raised</code> / <code>-sticky</code> / <code>-drawer</code> / <code>-popover</code> / <code>-dialog</code> / <code>-toast</code></td><td>1 / 10 / 20 / 30 / 40 / 50</td><td>a backdrop sits one below what it backs; toasts and modal dialogs are in the browser's top layer</td></tr>
+				</tbody>
+			</table>
+			<p>The agent faces' own loops (a dot's bounce, a blink, a breath) are tier-3 tokens, <code>--face-*</code>: an illustration's choreography, kept apart from the interface's durations.</p>
+			<p>Reduced motion stops all of it. Breakpoints (constants, not tokens): 480 small phone, 640 phone, 720 two panes, 960 docked sidebar.</p>
+		</section>
+	</main>
+</div>
+<script src="styleguide.js"></script>
+<script>
+	const families = ["gray", "sand", "blue", "green", "red", "amber", "violet"];
+	document.getElementById("scales").innerHTML =
+		`<div class="sg-scales"><span></span>${Array.from({ length: 12 }, (_, i) => `<span>${i + 1}</span>`).join("")}</div>` +
+		families.map((f) => `<div class="sg-scales"><b>${f}</b>${Array.from({ length: 12 }, (_, i) => `<i style="background: var(--${f}-${i + 1})" title="--${f}-${i + 1}"></i>`).join("")}</div>`).join("");
+
+	const NEUTRAL = [
+		["bg", "the chat, the bar, a page's head"], ["canvas", "a page's ground, under its cards"], ["surface", "a card"], ["raised", "a menu, popover or dialog (.surface-raised); the sidebar's picked row"],
+		["fill", "a pill, the user's bubble, code"], ["fill-hover", "a fill, hovered; neutral sidebar avatar tiles"], ["fill-active", "a pressed fill"], ["control", "a segmented thumb"],
+		["text", "content"], ["text-muted", "hints, metadata (4.5:1 everywhere)"], ["text-faint", "disabled and decorative only"],
+		["border-subtle", "dividers, card edges"], ["border", "pills"], ["border-hover", "a hovered pill or card"], ["border-strong", "inputs, outlined buttons (3:1)"], ["border-overlay", "a dialog against the scrim"],
+		["primary", "the primary button, Stop"], ["selected", "the picked segment, chip or row"], ["focus", "focus rings"], ["tooltip", "a tooltip"],
+	];
+	document.querySelector("#neutral-roles tbody").innerHTML = NEUTRAL.map(([r, use]) => {
+		const isText = r.startsWith("text") || r === "focus";
+		const isLine = r.startsWith("border");
+		const sw = isText ? `<span class="sg-swatch" data-sg-role="${r}" style="background: transparent; color: var(--color-${r}); border: 0; width: auto">Aa</span>`
+			: isLine ? `<span class="sg-swatch" style="background: var(--color-surface); border: 2px solid var(--color-${r})"></span>`
+			: `<span class="sg-swatch" style="background: var(--color-${r})"></span>`;
+		return `<tr><td>${sw}</td><td><code>--color-${r}</code></td><td>${use}</td></tr>`;
+	}).join("");
+
+	const MEANING = [["accent", "Send, links, checked switches"], ["success", "working, live, passed, added"], ["danger", "failed, destructive, removed"], ["warning", "your turn: an agent waits on you"], ["merged", "a merged pull request"]];
+	document.querySelector("#meaning-roles tbody").innerHTML = MEANING.map(([r, means]) => `<tr>
+		<td><code>${r}</code></td>
+		<td><span style="color: var(--color-${r}); font: var(--type-label)">Words</span></td>
+		<td>${r === "success" ? `<span class="sg-swatch" style="background: var(--color-success-solid)"></span>` : `<span class="sg-swatch" style="background: var(--color-${r}-solid); color: var(--color-on-${r}); width: auto; padding: 0 var(--space-2); font: var(--type-label-xs); line-height: var(--space-6)">Button</span>`}</td>
+		<td><span style="display: inline-block; padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-full); background: var(--color-${r}-bg); border: 1px solid var(--color-${r}-border); color: var(--color-${r}); font: var(--type-label-xs)">Badge</span></td>
+		<td>${means}</td></tr>`).join("");
+
+	const TYPE = [
+		["display", "Good evening", "600 28/36", "an empty chat's greeting"], ["figure", "$1,204.50", "mono 500 28/36", "a figure the page is about"],
+		["title-1", "Settings", "600 20/28", "a page's or dialog's title"], ["title-2", "Connectors", "600 16/24", "a section; the chat bar's agent"],
+		["figure-sm", "12,480", "mono 500 16/24", "a figure in a card"], ["title-3", "In 2 hours", "600 14/20", "a group inside a section"],
+		["label", "GitHub", "500 14/20", "an item's name"], ["label-sm", "Reddit scout", "500 13/18", "a dense list: sidebar, menus"],
+		["label-xs", "Merged", "500 12/16", "a pill, a badge, a table head"], ["body", "A paragraph that explains a setting across a few lines.", "400 14/22", "a paragraph"],
+		["reading", "The chat's messages read at sixteen pixels.", "400 16/26", "messages, notes, documents"], ["small", "Connected 3 days ago", "400 13/18", "a hint, a description"],
+		["caption", "Found 2 threads in r/Pottery", "400 12/16", "a sidebar row's preview, axes"], ["badge", "6", "600 11/16", "a count in a pill"],
+		["overline", "Projects", "600 11/16, uppercase", "a rail's group label (.overline)"], ["code", "src/checkout/tax.ts", "mono 13/20", "beside 14px text"],
+		["code-sm", "11:00 AM · 1,204 tokens", "mono 12/16", "beside 12–13px text; times"], ["button", "Create agent", "500 14/20", "a button's words"], ["input", "Message Main", "400 14/20 (16 touch)", "a field's words"],
+	];
+	document.getElementById("type").innerHTML = `<table class="sg-table"><thead><tr><th>Token</th><th>Sample</th><th>Spec</th><th>Role</th></tr></thead><tbody>${TYPE.map(([t, sample, spec, role]) => {
+		const extra = t === "overline" ? "letter-spacing: var(--tracking-overline); text-transform: uppercase; color: var(--color-text-muted)" : t === "display" ? "letter-spacing: var(--tracking-display)" : t === "title-1" ? "letter-spacing: var(--tracking-title)" : "";
+		return `<tr><td><code>--type-${t}</code></td><td style="font: var(--type-${t}); ${extra}">${sample}</td><td>${spec}</td><td>${role}</td></tr>`;
+	}).join("")}</tbody></table>`;
+
+	const SPACE = [["0-5", 2], ["1", 4], ["1-5", 6], ["2", 8], ["3", 12], ["4", 16], ["5", 20], ["6", 24], ["8", 32], ["10", 40], ["12", 48], ["16", 64]];
+	document.getElementById("space").innerHTML = SPACE.map(([n, px]) => `<div style="display: flex; align-items: center; gap: var(--space-3)"><code style="min-width: var(--size-96)">--space-${n}</code><i style="display: block; height: var(--size-12); width: var(--space-${n}); background: var(--color-accent-solid); border-radius: var(--radius-xs)"></i><span style="font: var(--type-code-sm); color: var(--color-text-muted)">${px}px</span></div>`).join("");
+
+	document.getElementById("corners").innerHTML = [["xs", 4], ["sm", 6], ["md", 8], ["lg", 12], ["xl", 16], ["full", "999"]].map(([n, px]) => `<div style="text-align: center"><div style="width: var(--size-64); height: var(--size-48); background: var(--color-fill-active); border-radius: var(--radius-${n})"></div><code>--radius-${n}</code><div style="font: var(--type-caption); color: var(--color-text-muted)">${px}px</div></div>`).join("");
+	document.getElementById("shadows").innerHTML = ["1", "2", "3", "4", "control"].map((n) => `<div style="text-align: center"><div style="width: var(--size-120); height: var(--size-64); background: var(--color-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-${n})"></div><code>--shadow-${n}</code></div>`).join("");
+</script>
+</body>
+</html>

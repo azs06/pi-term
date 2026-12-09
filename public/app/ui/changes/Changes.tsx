@@ -46,7 +46,7 @@ export function ChangesPage() {
 	const open = name === "changes" && Number.isInteger(session) && session > 0;
 	// Its view only while open: a closed page's queries would go on asking every 15 seconds.
 	return (
-		<Dialog open={open} onClose={() => closePage("changes")} id="changes-page" className="diff changes-page" aria-label="Changes">
+		<Dialog surface="page" open={open} onClose={() => closePage("changes")} id="changes-page" className="diff changes-page" aria-label="Changes">
 			{open && <ChangesView key={session} session={session} back onClose={(event) => event.currentTarget.closest("dialog")?.close()} />}
 		</Dialog>
 	);

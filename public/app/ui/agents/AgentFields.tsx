@@ -27,6 +27,7 @@ import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
+import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { useMainName } from "./main.ts";
 import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, type Sheet } from "./sheet.ts";
@@ -34,22 +35,6 @@ import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, t
 /** The fields that are typed as text. */
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
-/** A labelled field: its control, a hint under it, and the field's error when there is one (`after`: what follows it). */
-function Field({ label, error, hint, after, children }: { label: string; error?: string; hint?: ReactNode; after?: ReactNode; children: ReactNode }) {
-	return (
-		<label className="agent-field">
-			<span className="agent-field-label">{label}</span>
-			{children}
-			{hint && <small>{hint}</small>}
-			{error && (
-				<small className="agent-error" role="alert">
-					{error}
-				</small>
-			)}
-			{after}
-		</label>
-	);
-}
 
 /** A text input bound to a field of the sheet's: what is typed is kept, and the tile follows the name and letter. */
 function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sheet; field: TextField; invalid?: boolean; ref?: Ref<HTMLInputElement> } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
@@ -58,16 +43,16 @@ function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sh
 			type="text"
 			{...attributes}
 			value={String(sheet.fields[field] ?? "")}
-			aria-invalid={invalid ? "true" : undefined}
+			aria-invalid={invalid ? "true" : attributes["aria-invalid"]}
 			onChange={(event) => setField(sheet.key, field, event.target.value)}
 		/>
 	);
 }
 
 /** A select bound to a field of the sheet's; an option may have a title (`[value, label, title]`). */
-function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string }) {
+function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
 	return (
-		<select data-field={field} {...attributes} value={sheet.fields[field]} aria-invalid={invalid ? "true" : undefined} onChange={(event) => setField(sheet.key, field, event.target.value)}>
+		<select data-field={field} {...attributes} value={sheet.fields[field]} aria-invalid={invalid ? "true" : attributes["aria-invalid"]} onChange={(event) => setField(sheet.key, field, event.target.value)}>
 			{options.map(([value, label, title]) => (
 				<option key={value} value={value} title={title || undefined}>
 					{label}
@@ -185,13 +170,13 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 	);
 	// An integration's watch has no text to show: the field stays empty, says what it watches, and keeps it unless filled.
 	const plugin = fields.watchPlugin;
-	const help = plugin ? `Now when ${plugin.plugin}'s ${plugin.watch} watch finds something new; a page or path here replaces it.` : "A page, or a GitHub API path. At most every 15 min with a watch, every hour without.";
+	const help = plugin ? `Watches ${plugin.plugin} (${plugin.watch}). Enter a URL or API path to replace it.` : "URL or GitHub API path. Minimum interval: 15 min with a watch, 1 hr without.";
 	return (
 		<fieldset id="agent-sec-schedule" className="agent-field agent-runs">
 			<legend className="agent-field-label" tabIndex={-1}>
-				When it runs
+				Schedule
 			</legend>
-			{choice("message", "When you message it")}
+			{choice("message", "Manual only")}
 			{choice(
 				"every",
 				"Every",
@@ -233,7 +218,7 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 			)}
 			{/* The watch: only with a schedule (it is what lets a check run as often as every 15 minutes). */}
 			{fields.runs !== "message" && (
-				<Field label="Only run if this changes (optional)" error={errors.gate} hint={help}>
+				<Field label="Watch URL or API path (optional)" error={errors.gate} hint={help}>
 					<TextInput sheet={sheet} field="watch" invalid={Boolean(errors.gate)} placeholder="https://… or /repos/o/r/issues" autoComplete="off" inputMode="url" spellCheck={false} />
 				</Field>
 			)}
@@ -297,7 +282,7 @@ function HeroIdentitySection({ sheet }: { sheet: Sheet }) {
 							aria-label="What it's for"
 							aria-describedby={purposeDescribedBy}
 							rows={2}
-							placeholder="What is this agent for? e.g. Report the best new matches every morning."
+							placeholder="Short description (e.g. Report new matches every morning)"
 							value={purposeValue}
 							aria-invalid={errors.purpose ? "true" : undefined}
 							onChange={(event) => setField(key, "purpose", event.target.value)}
@@ -459,7 +444,7 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 		toolsSub = "Checking always-allowed permissions…";
 	} else {
 		const grantCount = agentGrantRows(grants).length;
-		toolsSub = grantCount > 0 ? `${grantCount} always-allowed · other writes ask first` : "Sending, posting or pushing asks first";
+		toolsSub = grantCount > 0 ? `${grantCount} always-allowed · other writes require approval` : "Write actions require approval";
 	}
 
 	return (
@@ -497,11 +482,11 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 						{visibleTools.length > 0 ? (
 							<span className="agent-glance-chips">
 								{visibleTools.map((label, index) => (
-									<span key={`${index}:${label}`} className="agent-glance-chip">
+									<span key={`${index}:${label}`} className="tag tag-wide tag-fill agent-glance-chip">
 										{label}
 									</span>
 								))}
-								{extraTools > 0 && <span className="agent-glance-chip">{`+${extraTools}`}</span>}
+								{extraTools > 0 && <span className="tag tag-wide tag-fill agent-glance-chip">{`+${extraTools}`}</span>}
 							</span>
 						) : (
 							<span>None</span>
@@ -559,7 +544,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 		return (
 			<div className="agent-field">
 				<span className="agent-field-label">Brief</span>
-				<small>From PiTerm, for the integrations it has. It isn't yours to write.</small>
+				<small>Managed by PiTerm for this integration (read-only).</small>
 				<SheetMarkdown text={record.fixedBrief} open={sheet.briefOpen} toggle={() => change(key, (s) => ({ briefOpen: !s.briefOpen }))} />
 			</div>
 		);
@@ -577,7 +562,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 			setAsking(false);
 		}
 	};
-	const hint = sheet.proposal ? `${main}'s, from its proposal: what it will know. Change it if you like.` : fresh ? undefined : `What it is told at every turn, in markdown. Write it yourself, or ask ${main}.`;
+	const hint = sheet.proposal ? `${main}'s proposed brief. Edit before creating if needed.` : fresh ? undefined : `Included on every turn (Markdown). Write your own or ask ${main}.`;
 	return (
 		<>
 			<LongText
@@ -586,7 +571,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 				label="Brief"
 				limit={AGENT_LIMITS.brief}
 				rows={fresh ? 3 : 5}
-				placeholder={fresh ? `What it needs to know for its work, in markdown. Or ask ${main} to write it.` : head?.asked ? `${main} is writing it.` : undefined}
+				placeholder={fresh ? `Instructions in Markdown, or ask ${main} to draft it.` : head?.asked ? `${main} is writing it…` : undefined}
 				hint={hint}
 				meta={head?.line}
 				action={
@@ -602,7 +587,7 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 			{fresh && fields.brief.trim() === "" && (
 				<label className="agent-check">
 					<input type="checkbox" checked={fields.briefFromMain === true} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
-					<span>{`${main} writes it a short brief of what it already knows about this`}</span>
+					<span>{`Have ${main} draft an initial brief`}</span>
 				</label>
 			)}
 		</>
@@ -613,24 +598,24 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 function KnowsSection({ sheet }: { sheet: Sheet }) {
 	const { fields, key } = sheet;
 	return (
-		<Section id="agent-sec-knows" title="What it knows">
+		<Section id="agent-sec-knows" title="Knowledge & brief">
 			<BriefField sheet={sheet} />
 			{fields.notes !== undefined && (
 				<LongText
 					sheet={sheet}
 					field="notes"
-					label="Its notes"
+					label="Agent notes"
 					limit={AGENT_LIMITS.notes}
 					rows={4}
-					hint="It writes these as it works: what it learned, decided and already did. Correct anything it got wrong."
+					hint="Notes the agent keeps as it works. Edit or clear anything outdated."
 					placeholder="None yet."
 					before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
 				/>
 			)}
 			<label className="setting agent-share">
 				<span className="setting-text">
-					<span>Share your USER.md</span>
-					<small>It gets your standing instructions along with its brief.</small>
+					<span>Share USER.md</span>
+					<small>Include your USER.md instructions with this agent's brief.</small>
 				</span>
 				<input type="checkbox" className="switch" role="switch" checked={Boolean(fields.shareUserMd)} onChange={(event) => setField(key, "shareUserMd", event.target.checked)} />
 			</label>
@@ -646,25 +631,25 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 	const choices = useConv((c) => c.choices);
 	const several = useConv((c) => severalMachines(c.runners));
 	return (
-		<Section id="agent-sec-runs" title="How it runs">
-			<Field label="Model" error={errors.model} hint={settings ? "Its chat's model pill changes it too." : undefined}>
+		<Section id="agent-sec-runs" title="Model & schedule">
+			<Field label="Model" error={errors.model} hint={settings ? "Synced with the model picker in chat." : undefined}>
 				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 			</Field>
 			<RunsField sheet={sheet} />
 			<fieldset className="agent-field agent-daily">
-				<legend className="agent-field-label">Daily limit</legend>
+				<legend className="agent-field-label">Daily limits</legend>
 				<div className="agent-limit-grid">
-					<LimitField sheet={sheet} label="Spend, in dollars" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
-					<LimitField sheet={sheet} label="Runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
+					<LimitField sheet={sheet} label="Daily spend" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
+					<LimitField sheet={sheet} label="Daily runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
 				</div>
-				<small className="agent-limits-note">Runs are the ones it starts on its own; your messages never count, and always get an answer.</small>
+				<small className="agent-limits-note">Applies to scheduled runs only. Your messages always get a reply.</small>
 			</fieldset>
 			<fieldset className="agent-field agent-runs">
-				<legend className="agent-field-label">{several ? "When your machines sleep" : "When the Mac sleeps"}</legend>
+				<legend className="agent-field-label">Offline fallback</legend>
 				{(
 					[
-						["fallback", "Use the paid model"],
-						["wait", several ? "Wait for one to wake" : "Wait for the Mac"],
+						["fallback", "Use paid model"],
+						["wait", several ? "Wait for a machine to wake" : "Wait for Mac to wake"],
 					] as const
 				).map(([value, label]) => (
 					<div key={value} className="agent-runs-choice">
@@ -694,11 +679,11 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 	const servers = [...new Set([...((data?.connectors as string[] | undefined) ?? []), ...(fields.connectors ?? [])])];
 	const shellNote = agentShellNote(fields.extensions);
 	return (
-		<Section id="agent-sec-maydo" title="What it may do">
+		<Section id="agent-sec-maydo" title="Tools & permissions">
 			<div className="agent-field">
 				<span className="agent-field-label">Tools</span>
 				<div className="agent-chips" role="group" aria-label="Tools">
-					{offered.length === 0 && <small>{sheet.busy ? "Loading…" : "No tools are set up for agents here."}</small>}
+					{offered.length === 0 && <small>{sheet.busy ? "Loading…" : "No tools configured."}</small>}
 					{offered.map((name) => (
 						<button key={name} type="button" className="agent-chip" data-tool={name} aria-pressed={fields.extensions.includes(name)} onClick={() => set("extensions", agentToolToggle(fields.extensions, name).extensions)}>
 							{extensionLabel(name)}
@@ -707,7 +692,7 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 				</div>
 				{fields.extensions.includes("connectors") && (
 					<div className="agent-connectors" role="group" aria-label="Connectors it may use">
-						{servers.length === 0 && <small>No connectors yet: add them in Settings → Connectors, then give them here.</small>}
+						{servers.length === 0 && <small>No connectors added yet. Add them in Settings → Connectors.</small>}
 						{servers.map((name) => (
 							<label key={name} className="agent-check">
 								<input
@@ -720,10 +705,10 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 						))}
 					</div>
 				)}
-				<small>Sending, posting or pushing asks you first.</small>
+				<small>Write actions (sending, posting, pushing) require approval.</small>
 				{shellNote && <small className="agent-warning">{shellNote}</small>}
 				{/* A narrower tool list set outside the form (by tool name) is cleared by a change here (state.js agentChanges). */}
-				{settings && Array.isArray(sheet.record?.tools) && <small>{`Only ${sheet.record.tools.length} of these tools' functions are allowed; changing the tools here allows all of theirs.`}</small>}
+				{settings && Array.isArray(sheet.record?.tools) && <small>{`${sheet.record.tools.length} specific tool functions enabled; changing tools resets to all functions.`}</small>}
 				{errors.extensions && (
 					<small className="agent-error" role="alert">
 						{errors.extensions}
@@ -747,7 +732,7 @@ function Grants({ id }: { id: string }) {
 	return (
 		<div className="agent-field agent-grants">
 			<span className="agent-field-label">Always allowed</span>
-			<small>Anything else asks you first.</small>
+			<small>All other write actions require approval.</small>
 			{note && <p className={failed ? "agent-error" : "agent-summary-note"}>{note}</p>}
 			{agentGrantRows(data).map((grant) => (
 				<GrantRow key={grant.kind} id={id} kind={grant.kind} label={grant.label} />
@@ -862,12 +847,12 @@ export function MainForm({ sheet }: { sheet: Sheet }) {
 								</small>
 							)}
 						</div>
-						<small className="agent-limits-note">What the app calls it everywhere. Leave it empty for Main. It keeps your memory across all your conversations, and is never paused or deleted.</small>
+						<small className="agent-limits-note">Display name across the app (defaults to Main); never paused or deleted.</small>
 					</div>
 				</div>
 			</section>
-			<Section id="agent-sec-runs" title="How it runs">
-				<Field label="Model" error={errors.model} hint="Its chat's model pill changes it too.">
+			<Section id="agent-sec-runs" title="Model">
+				<Field label="Default model" error={errors.model} hint="Synced with the model picker in chat.">
 					<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 				</Field>
 			</Section>

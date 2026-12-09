@@ -4,7 +4,7 @@
  * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, chatHash, mainLabel, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskParts, askBody, askNotSent, askNotSentBody, askParts, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
@@ -25,9 +25,26 @@ import type {
 	TranscriptItem,
 	UserItem,
 } from "../../store/types.ts";
+import { useMainName, useMainTile } from "../agents/main.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
 import { Quoted } from "../common/Quoted.tsx";
-import { ASKED_ICON, BELL_ICON as BELL, CHEVRON_RIGHT_ICON, GITHUB_ICON, LINK_ICON, NOTE_ICON, REFRESH_ICON, REPEAT_ICON as REPEAT } from "../common/icons.ts";
+import {
+	ASKED_ICON,
+	BELL_ICON as BELL,
+	BRAIN_ICON,
+	CHEVRON_RIGHT_ICON,
+	GITHUB_ICON,
+	GLOBE_ICON,
+	HAMMER_ICON,
+	LINK_ICON,
+	NOTE_ICON,
+	PENCIL_ICON,
+	PROMPT_ICON,
+	REFRESH_ICON,
+	REPEAT_ICON as REPEAT,
+	SEARCH_ICON,
+	VIEW_ICON,
+} from "../common/icons.ts";
 import { cardWhen, runDigest, validTimestamp } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
@@ -65,7 +82,7 @@ function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 		case "tools":
 			return <Tools item={item} />;
 		case "tool":
-			return <Tool item={item} />;
+			return <Tool item={item} standalone />;
 		case "ask":
 			return <Ask item={item} />;
 		case "session":
@@ -73,10 +90,11 @@ function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 		case "divider":
 		case "notice":
 			return <Line item={item} />;
+		case "brief":
+			return <BriefCard item={item} own />;
 		case "job":
 		case "capture":
 		case "ticker":
-		case "brief":
 		case "github":
 		case "plugin":
 			return <Card item={item} own />;
@@ -312,7 +330,7 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 		// Not sent: "· not sent" and the left rail in the colour of a failure, not of a step that went.
 		<li className="item agent-ask" data-status={item.status} data-working={String(Boolean(item.working))} data-error={notSent ? "true" : undefined} data-open={open ? "true" : undefined}>
 			<div className="agent-ask-bar">
-				<button type="button" className="agent-ask-toggle" aria-expanded={open} aria-controls={hasBody ? panelId : undefined} disabled={!hasBody} onClick={() => setOpen((v) => !v)}>
+				<button type="button" className="agent-ask-toggle" aria-expanded={open} aria-controls={hasBody ? panelId : undefined} disabled={!hasBody} data-static={hasBody ? undefined : ""} onClick={() => setOpen((v) => !v)}>
 					<Icon path={CHEVRON_RIGHT} size={14} />
 					<Avatar agent={tile} className="agent-avatar agent-tile agent-ask-tile" />
 					<span className="agent-ask-who">
@@ -389,6 +407,7 @@ function Trace({ ids }: { ids: string }) {
 		<li className="item trace" data-failed={String(Boolean(state))}>
 			<details className="trace-fold">
 				<summary>
+					<Icon path={workIcon(hasThinking, allTools)} size={16} className="icon work-icon" />
 					<span>
 						{words}
 						{state && (
@@ -399,12 +418,12 @@ function Trace({ ids }: { ids: string }) {
 						)}
 					</span>
 				</summary>
-				<div className="trace-rail">
+				<div className="trace-rail" data-tools-only={hasThinking ? undefined : "true"}>
 					{parts.map((part) =>
 						part.kind === "thinking" ? (
 							<Quoted key={String(part.id)} className="body thinking-part" text={part.text} />
 						) : (
-							<ol key={String(part.id)} className="trace-tools">
+							<ol key={String(part.id)} className="trace-tools surface-graphite">
 								{part.tools.map((tool) => (
 									<Tool key={String(tool.id)} item={tool} />
 								))}
@@ -425,8 +444,8 @@ function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
 		<li className="item thinking" data-row-id={String(item.id)} data-live={item.live ? "true" : undefined}>
 			<details>
 				<summary>
-					{/* The live dot, shown only while it is the newest row and still thinking (style.css). */}
-					<span className="live-mark" aria-hidden="true"></span>
+					{/* The brain turns green only while it is the newest row and still thinking (style.css). */}
+					<Icon path={BRAIN_ICON} size={16} className="icon work-icon" />
 					<span className="live-label">Thinking</span>
 				</summary>
 				<div className="body">
@@ -457,6 +476,7 @@ function Tools({ item }: { item: ToolsItem }) {
 		<li className="item tools" data-row-id={String(item.id)} data-failed={String(item.failed)}>
 			<details className="tool-group" ref={details}>
 				<summary>
+					<Icon path={workIcon(false, item.tools)} size={16} className="icon work-icon" />
 					<span>
 						{words}
 						{state && (
@@ -467,7 +487,7 @@ function Tools({ item }: { item: ToolsItem }) {
 						)}
 					</span>
 				</summary>
-				<ol className="tool-list">
+				<ol className="tool-list surface-graphite">
 					{item.tools.map((tool) => (
 						<Tool key={String(tool.id)} item={tool} />
 					))}
@@ -475,6 +495,37 @@ function Tools({ item }: { item: ToolsItem }) {
 			</details>
 		</li>
 	);
+}
+
+/** Each kind of call's mark, grouped as state.js toolGroupSummary counts them; any other tool takes the hammer. */
+const TOOL_ICONS: Record<string, string> = {
+	bash: PROMPT_ICON,
+	read: VIEW_ICON,
+	write: PENCIL_ICON,
+	edit: PENCIL_ICON,
+	grep: SEARCH_ICON,
+	find: SEARCH_ICON,
+	ls: SEARCH_ICON,
+	recall: SEARCH_ICON,
+	zoom: SEARCH_ICON,
+	web_search: GLOBE_ICON,
+	web_fetch: GLOBE_ICON,
+	message_agent: ASKED_ICON,
+};
+
+function toolIcon(name: string): string {
+	return TOOL_ICONS[name] ?? HAMMER_ICON;
+}
+
+/**
+ * The mark on a line of work: the brain for thoughts alone, a kind's own mark when every call in it is that kind
+ * (all commands, all reads), else the hammer for mixed work.
+ */
+function workIcon(hasThinking: boolean, tools: readonly { name: string }[]): string {
+	if (tools.length === 0) return BRAIN_ICON;
+	if (hasThinking) return HAMMER_ICON;
+	const icons = new Set(tools.map((tool) => toolIcon(tool.name)));
+	return icons.size === 1 ? [...icons][0]! : HAMMER_ICON;
 }
 
 /** Each state's node on the group's line: a ring while it starts or waits, a dot while it runs, a check, a cross. */
@@ -486,7 +537,7 @@ const NODES: Record<ToolState, string> = {
 	failed: "M3.5 3.5l5 5M8.5 3.5l-5 5",
 };
 
-function Tool({ item }: { item: ToolItem }) {
+function Tool({ item, standalone = false }: { item: ToolItem; standalone?: boolean }) {
 	const output = item.result ?? item.output ?? "";
 	// While this chat waits on an approval, its calls still going wait with it, not "running" (live.ts waitingOnYou).
 	const waiting = useConv((c) => item.status !== "done" && waitingOnYou(c.approvals, c.focusId, c.focus.agentId));
@@ -506,15 +557,14 @@ function Tool({ item }: { item: ToolItem }) {
 	const shell = shellCursor(item.name, state);
 	const command = toolSummary(item.name, item.args, to !== undefined && name !== undefined ? new Map([[to, name]]) : undefined);
 	return (
-		<li className="item tool" data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state} data-shell={shell ? "running" : undefined}>
+		<li className={standalone ? "item tool tool-solo surface-graphite" : "item tool"} data-status={item.status} data-error={String(Boolean(item.isError))} data-state={state} data-shell={shell ? "running" : undefined}>
 			<svg className="tool-node" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
 				<path d={NODES[state]} />
 			</svg>
 			<details className="tool-card" ref={details}>
 				<summary>
-					{/* The state beside the name it is about, not across the row: "bash running", "read failed". */}
+					<Icon path={toolIcon(item.name)} size={14} className="icon tool-prompt" />
 					<span className="tool-name">{item.name}</span>
-					<span className="tool-state">{TOOL_STATE_WORDS[state]}</span>
 					{shell ? (
 						// The command and its cursor share the line's rest: a long command is cut short, the cursor kept after it.
 						<span className="tool-shell">
@@ -522,8 +572,9 @@ function Tool({ item }: { item: ToolItem }) {
 							<span className="shell-cursor" aria-hidden="true"></span>
 						</span>
 					) : (
-						<span className="tool-cmd">{command}</span>
+						command && <span className="tool-cmd">{command}</span>
 					)}
+					<span className="tool-state">{TOOL_STATE_WORDS[state]}</span>
 					{reason && <span className="tool-reason">{reason}</span>}
 				</summary>
 				<ToolOutput output={output} status={item.status} failed={state === "failed"} />
@@ -532,19 +583,62 @@ function Tool({ item }: { item: ToolItem }) {
 	);
 }
 
-/** An agent's question to Main's memory (Main.dc.html): one folded line, "Asked Main: …", the answer under it. */
+/**
+ * An agent's question to Main's memory (Main.dc.html): a quiet left-ruled disclosure (matching AgentAsk and Trace).
+ * Collapsed: chevron, Main's tile, "Asked Main's memory · state", and a state-adaptive preview (the question while
+ * asking, the answer's first prose sentence once settled, or the error's first line). Expanded: preview hides, and
+ * along the 2px left rail sit the asking agent's turn (with its avatar) and Main's memory's answer.
+ */
 function Ask({ item }: { item: AskItem }) {
-	const body = askBody(item);
+	const main = useMainName();
+	const mainTile = useMainTile();
+	const focus = useConv(useShallow((c) => ({ agentId: c.focus.agentId, title: c.focus.title, kind: c.focus.kind })));
+	const asker = useAgentMeta(focus.agentId);
+	const askerName = asker?.name || (focus.kind === "agent" && focus.title ? focus.title : "This agent");
+	const askerTile = asker
+		? { name: asker.name, avatar: asker.avatar, ...(asker.color && { color: asker.color }), ...(asker.face && { face: asker.face }) }
+		: focus.kind === "agent" && focus.title
+			? { name: focus.title }
+			: undefined;
+	const parts = askParts(item, main);
+	const body = askBody(item, main);
 	return (
-		<li className="item ask" data-status={item.status} data-error={String(Boolean(item.isError))}>
-			<details className="ask-card">
+		<li className="item ask" data-status={item.status} data-error={item.isError ? "true" : undefined}>
+			<details className="ask-disclosure">
 				<summary>
 					<Icon path={CHEVRON_RIGHT} size={14} />
-					<span className="ask-question">{`Asked ${mainLabel()}: ${item.question}`}</span>
-					<span className="ask-state">{`· ${askState(item)}`}</span>
+					<Avatar agent={mainTile} className="agent-avatar agent-tile ask-tile" />
+					<span className="ask-who">
+						<span className="ask-verb">{parts.verb}</span> <span className="ask-target">{parts.target}</span>
+					</span>
+					<span className="ask-state">{`· ${parts.state}`}</span>
+					{parts.preview && (
+						<span className="ask-preview" data-kind={parts.previewKind}>
+							{parts.preview}
+						</span>
+					)}
 				</summary>
-				{/* The reader answers in Markdown, as any reply does: rendered (and sanitized) like one. */}
-				{"markdown" in body ? <AskAnswer text={body.markdown} live={item.status !== "done"} /> : <div className="body">{body.text}</div>}
+				<div className="ask-rail">
+					<div className="ask-turn">
+						<div className="ask-turn-head">
+							{askerTile && <Avatar agent={askerTile} className="agent-avatar agent-tile ask-asker-tile" />}
+							<span className="ask-turn-label">
+								<span className="ask-turn-actor">{askerName}</span> asked
+							</span>
+						</div>
+						<p className="ask-prompt">{item.question}</p>
+					</div>
+					<div className="ask-turn ask-answer">
+						<div className="ask-turn-head">
+							<span className="ask-turn-label">
+								<span className="ask-turn-actor">{parts.target}</span>
+								{parts.answerVerb ? ` ${parts.answerVerb}` : ""}
+							</span>
+						</div>
+						{/* The reader answers in Markdown, as any reply does: rendered (and sanitized) like one. */}
+						{"markdown" in body ? <AskAnswer text={body.markdown} live={item.status !== "done"} /> : <div className="body ask-empty">{body.text}</div>}
+					</div>
+				</div>
 			</details>
 		</li>
 	);
@@ -609,7 +703,92 @@ function CardTime({ at }: { at?: number }) {
 }
 
 /**
- * A job report, a note, a GitHub event, an integration's notice or pi-term's brief request to Main folds to one line:
+ * pi-term's request to Main (agent brief / refresh, or project-notes update): a white card with a grey border, ruled
+ * inside like AgentAsk and Trace. Collapsed: chevron, title, muted single-line purpose/scope peek, and date pill on
+ * the right. Expanded: 2px left rail with the purpose/scope up front and large prior briefs/notes + LLM instructions
+ * folded into secondary disclosures so system prompts never crowd the transcript.
+ */
+function BriefCard({ item, own = false }: { item: CardItem; own?: boolean }) {
+	const main = useMainName();
+	const view = useMemo(() => briefRequestView(item.title, item.text, main), [item.title, item.text, main]);
+	return (
+		<li className="item brief" data-row-id={own ? String(item.id) : undefined}>
+			<details className="brief-disclosure">
+				<summary>
+					<Icon path={CHEVRON_RIGHT} size={14} className="icon brief-chevron" />
+					<span className="brief-title">
+						{view.verb && <span className="brief-verb">{`${view.verb} `}</span>}
+						<span className="brief-subject">{view.subject}</span>
+					</span>
+					{view.peek && <span className="brief-peek">{view.peek}</span>}
+					<CardTime at={item.at} />
+				</summary>
+				<div className="brief-rail">
+					{view.primary && (
+						<div className="brief-primary">
+							<div className="brief-section-label">{view.primary.label}</div>
+							<p className="brief-purpose">{view.primary.text}</p>
+						</div>
+					)}
+					{view.sections.map((section) => (
+						<BriefSection key={section.label} section={section} />
+					))}
+					{view.fallback && <Quoted className="body brief-quoted" text={view.fallback} />}
+				</div>
+			</details>
+		</li>
+	);
+}
+
+/** A brief section's size beside its label: its words, as a fold says how much it holds. */
+function wordCount(text: string): string {
+	const n = text.split(/\s+/).filter(Boolean).length;
+	return `${n.toLocaleString("en")} word${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * One of a brief request's folded sections (a previous brief, the agent's notes, the instructions sent to Main): its
+ * label with its date and size, and opened, its text as Markdown, cut at about ten lines with a fade until Show all.
+ * The instructions also carry a Copy, which copies all of them however much is shown.
+ */
+function BriefSection({ section }: { section: ReturnType<typeof briefRequestView>["sections"][number] }) {
+	const [opened, setOpened] = useState(false);
+	const [all, setAll] = useState(false);
+	const [cut, setCut] = useState(false);
+	const text = useRef<HTMLDivElement>(null);
+	// Show all only where something is cut: measured once opened, and again whenever the box's size changes.
+	useLayoutEffect(() => {
+		const el = text.current;
+		if (!el || !opened || all) return;
+		const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+		measure();
+		const watch = new ResizeObserver(measure);
+		watch.observe(el);
+		return () => watch.disconnect();
+	}, [section.text, opened, all]);
+	const meta = [section.meta, wordCount(section.text)].filter(Boolean).join(" · ");
+	return (
+		<details className="brief-sub" onToggle={(event) => setOpened(event.currentTarget.open)}>
+			<summary>
+				<Icon path={CHEVRON_RIGHT} size={14} className="icon brief-chevron" />
+				<span className="brief-sub-label">{section.label}</span>
+				<span className="brief-sub-meta">{`· ${meta}`}</span>
+			</summary>
+			<div className="brief-sub-body">
+				{section.instructions && <TextCopy text={section.text} label="Copy instructions" />}
+				<Quoted ref={text} className={all ? "body brief-quoted" : `body brief-quoted brief-clamped${cut ? " cut" : ""}`} text={section.text} />
+				{(cut || all) && (
+					<button type="button" className="link-button brief-more" aria-expanded={all} onClick={() => setAll(!all)}>
+						{all ? "Show less" : "Show all"}
+					</button>
+				)}
+			</div>
+		</details>
+	);
+}
+
+/**
+ * A job report, a note, a GitHub event, an integration's notice or a ticker folds to one line:
  * its mark, its label, the first line of its text and, on the right, when it came (always with the date). A tap shows
  * the rest. `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus there
  * holds off a run forming around it (ChatView.tsx useCardRuns).
@@ -765,6 +944,40 @@ function MessageActions({ item, last }: { item: MenuItem; last: boolean }) {
 				</span>
 			)}
 		</div>
+	);
+}
+
+/**
+ * Copy for a block of text in a card (the instructions a brief request sent Main): the code blocks' Copy, on the block's
+ * top right, with "Copied" beside its check for a moment. When the browser won't copy, the text beside it is selected
+ * instead, so the reader's own copy takes it, and the button says so.
+ */
+function TextCopy({ text, label }: { text: string; label: string }) {
+	const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+	useEffect(() => {
+		if (state === "idle") return;
+		const timer = setTimeout(() => setState("idle"), COPIED_MS * (state === "copied" ? 1 : 2.5));
+		return () => clearTimeout(timer);
+	}, [state]);
+	const onClick = async (event: MouseEvent<HTMLButtonElement>) => {
+		const button = event.currentTarget;
+		const copied = await copyToClipboard(text);
+		const block = button.nextElementSibling;
+		if (!copied && block) {
+			const range = document.createRange();
+			range.selectNodeContents(block);
+			getSelection()?.removeAllRanges();
+			getSelection()?.addRange(range);
+		}
+		setState(copied ? "copied" : "failed");
+	};
+	return (
+		<button type="button" className="code-copy text-copy" title={label} aria-label={label} data-state={state === "idle" ? undefined : state} onClick={(event) => void onClick(event)}>
+			<Icon path={state === "copied" ? CHECK : COPY} size={16} />
+			<span className="code-copy-status" aria-live="polite">
+				{state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy, text selected" : ""}
+			</span>
+		</button>
 	);
 }
 

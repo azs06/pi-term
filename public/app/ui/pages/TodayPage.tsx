@@ -132,7 +132,7 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 	const [open, setOpen] = useState(false);
 	const detailsId = useId();
 	return (
-		<section className="today-now" aria-label={`Running now: ${job.title}`}>
+		<section className="today-now surface-graphite" aria-label={`Running now: ${job.title}`}>
 			<div className="today-now-text">
 				<p className="today-now-state">
 					<StatusDot tone="working" />
@@ -238,14 +238,14 @@ function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: st
 		<div id={id} className="today-details">
 			{reason && (
 				<section>
-					<h3>Why it paused</h3>
+					<h3>Paused reason</h3>
 					<Quoted className="body today-detail-text" text={reason} />
 				</section>
 			)}
 			{report && job.last && (
 				<section>
 					<h3>
-						{job.last.outcome === "reported" ? "Last report" : `Last run (${job.last.outcome})`}, {when(job.last.at, zone, now)}
+						{job.last.outcome === "reported" ? "Last report" : `Last run (${job.last.outcome})`} · {when(job.last.at, zone, now)}
 					</h3>
 					{/* Its report as the chat's card draws it: its Markdown, never `**` and `- `. */}
 					<Quoted className={job.last.outcome === "failed" ? "body today-detail-text failed" : "body today-detail-text"} text={report} />
@@ -253,7 +253,7 @@ function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: st
 			)}
 			{prompt && (
 				<section>
-					<h3>What it asks each run</h3>
+					<h3>Prompt</h3>
 					<Quoted className="body today-detail-text" text={prompt} />
 				</section>
 			)}
@@ -392,7 +392,7 @@ function Recent({ events, zone, now }: { events: readonly ActivityEvent[]; zone:
 				Recent
 			</h2>
 			{days.length === 0 ? (
-				<p className="today-side-note">What happens to the agent's pull requests and scheduled jobs shows here: merges, CI, reviews, reports.</p>
+				<p className="today-quiet-empty">PR updates, checks, reviews, and job reports appear here.</p>
 			) : (
 				days.map((day) => (
 					<section key={day.label} className="today-day" aria-label={`Recent: ${day.label}`}>
@@ -425,9 +425,10 @@ function openAddMenu(at: Rect): void {
 }
 
 /** Main's chat, its composer started with the words: what fills an empty list. */
-function AskButton({ label, ask }: { label: string; ask: string }) {
+function AskButton({ label, ask, variant = "ghost", icon }: { label: string; ask: string; variant?: "primary" | "ghost"; icon?: string }) {
 	return (
-		<button type="button" className="ghost" onClick={() => askMain(ask)}>
+		<button type="button" className={variant} onClick={() => askMain(ask)}>
+			{icon && <Icon path={icon} size={15} />}
 			{label}
 		</button>
 	);
@@ -458,10 +459,11 @@ export function TodayPage() {
 	const { data: activity } = useQuery(activityQuery);
 	return (
 		<section id="today" className="page-view today-page" aria-label="Today" hidden={!shown}>
-			{/* The bar names the page; the date is its summary, then Add (Main sets reminders and jobs: it asks there). */}
+			{/* The bar names the page; the date is its summary, then New (Main sets reminders and jobs: it asks there). */}
 			<PageHead shown={shown} summary={dayHeading(zone, now)}>
-				<button type="button" className="ghost page-icon-button" aria-label="Set a reminder or schedule a job" aria-haspopup="menu" title="Set a reminder or schedule a job" onClick={(event) => openAddMenu(event.currentTarget.getBoundingClientRect())}>
-					<Icon path={PLUS_ICON} className="icon icon-plus" />
+				<button type="button" className="primary today-head-add" aria-label="Set a reminder or schedule a job" aria-haspopup="menu" title="Set a reminder or schedule a job" onClick={(event) => openAddMenu(event.currentTarget.getBoundingClientRect())}>
+					<Icon path={PLUS_ICON} size={15} />
+					<span>New</span>
 				</button>
 			</PageHead>
 			{data && (
@@ -472,25 +474,32 @@ export function TodayPage() {
 						{running.map((job) => (
 							<Running key={job.id} job={job} zone={zone} now={now} />
 						))}
-						<section className="today-next" aria-labelledby="today-next-title">
-							<h2 id="today-next-title" className="page-sec-head">
-								Next up
-							</h2>
-							{next ? (
+						{next ? (
+							<section className="today-next" aria-labelledby="today-next-title">
+								<h2 id="today-next-title" className="page-sec-head">
+									Next up
+								</h2>
 								<NextUp item={next} zone={zone} now={now} />
-							) : (
-								<div className="today-next-empty">
-									<p className="today-next-when">{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing coming up"}</p>
-									<p>{failed.length === 2 ? "They'll show here once the server answers." : `Reminders ${mainLabel()} sets for you, and jobs it runs on a schedule, show here, soonest first.`}</p>
-									{failed.length < 2 && (
-										<div className="today-next-actions">
-											<AskButton label="Set a reminder" ask="Remind me at 5pm to " />
-											<AskButton label="Schedule a job" ask="Every weekday at 8am, " />
-										</div>
-									)}
-								</div>
-							)}
-						</section>
+							</section>
+						) : (
+							<section className="today-next today-next-empty" aria-labelledby="today-next-title">
+								<span className="today-empty-icon" aria-hidden="true">
+									<Icon path={BELL_ICON} size={20} />
+								</span>
+								<h2 id="today-next-title" className="today-empty-title">
+									{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing scheduled"}
+								</h2>
+								<p className="today-empty-copy">
+									{failed.length === 2 ? "They'll appear here once the server reconnects." : "Reminders and scheduled jobs appear here, soonest first."}
+								</p>
+								{failed.length < 2 && (
+									<div className="today-empty-actions">
+										<AskButton label="Set a reminder" ask="Remind me at 5pm to " variant="primary" icon={BELL_ICON} />
+										<AskButton label="Schedule a job" ask="Every weekday at 8am, " icon={REPEAT_ICON} />
+									</div>
+								)}
+							</section>
+						)}
 						{failed.length === 1 && <p className="today-failed">Couldn't load {failed[0]}.</p>}
 						{rest.length > 0 &&
 							byDay(rest, zone, now).map((day) => (
@@ -520,13 +529,17 @@ export function TodayPage() {
 						)}
 						<Recent events={activity?.events ?? []} zone={zone ?? activity?.timeZone} now={now} />
 					</div>
-					{/* The notes waiting for Main: the column's last section, or a rail beside the schedule on a wide page. */}
+					{/* Saved notes: the column's last section, or a rail beside the schedule on a wide page. */}
 					<section className="today-side" aria-labelledby="today-inbox-title">
-						<h2 id="today-inbox-title" className="page-sec-head">
-							Notes waiting for {mainLabel()}
-						</h2>
+						<div className="today-side-head">
+							<h2 id="today-inbox-title" className="page-sec-head">
+								Saved notes
+								{queued.length > 0 && <span className="today-side-count">{queued.length}</span>}
+							</h2>
+							{data.inbox && queued.length === 0 && <AskButton label="Write a note" ask="" />}
+						</div>
 						{!data.inbox ? (
-							<p className="today-side-note">Couldn't load the notes.</p>
+							<p className="today-side-note">Couldn't load saved notes.</p>
 						) : queued.length ? (
 							<>
 								<ul id="today-inbox" className="today-notes">
@@ -540,10 +553,7 @@ export function TodayPage() {
 								<AskButton label="Write a note" ask="" />
 							</>
 						) : (
-							<div className="today-side-note">
-								<p>Notes you save from the chat (+, then Save as note, or a voice note) wait here for {mainLabel()}.</p>
-								<AskButton label="Write a note" ask="" />
-							</div>
+							<p className="today-quiet-empty">Notes saved from chat wait here for {mainLabel()}.</p>
 						)}
 					</section>
 				</div>

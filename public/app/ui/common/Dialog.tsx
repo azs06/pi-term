@@ -1,7 +1,9 @@
 /*
  * A <dialog> shown with showModal while `open` (React's own `open` prop would show it non-modal). Closing it any way
  * (Escape, a form's method="dialog" button, close()) calls `onClose` with its returnValue; the owner then sets `open`
- * false, or, for a page in the URL, calls route.ts closePage, which moves the URL and so `open`.
+ * false, or, for a page in the URL, calls route.ts closePage, which moves the URL and so `open`. It floats, so it is
+ * .surface-raised (tokens.css) unless it says `surface="page"`: a viewer that is a page of its own (a file, a diff, the
+ * changes), drawn on the page's roles.
  */
 import { type ComponentPropsWithoutRef, type MouseEvent, useEffect, useLayoutEffect, useRef } from "react";
 import { focusGivenBack } from "../../store/route.ts";
@@ -12,9 +14,11 @@ type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose"> 
 	/** A tap on the dimmed backdrop closes it; one on its own blank space doesn't (app.js closeOnBackdrop). */
 	closeOnBackdrop?: boolean;
 	ref?: React.Ref<HTMLDialogElement>;
+	/** What it is drawn on: raised (it floats), or the page (a whole-screen viewer). */
+	surface?: "raised" | "page";
 };
 
-export function Dialog({ open, onClose, closeOnBackdrop = false, onClick, ref, children, ...rest }: DialogProps) {
+export function Dialog({ open, onClose, closeOnBackdrop = false, onClick, ref, children, surface = "raised", className, ...rest }: DialogProps) {
 	const own = useRef<HTMLDialogElement>(null);
 	const closed = useRef(onClose);
 	closed.current = onClose;
@@ -59,6 +63,7 @@ export function Dialog({ open, onClose, closeOnBackdrop = false, onClick, ref, c
 				else if (ref) ref.current = el;
 			}}
 			onClick={click}
+			className={surface === "raised" ? [className, "surface-raised"].filter(Boolean).join(" ") : className}
 			{...rest}
 		>
 			{children}

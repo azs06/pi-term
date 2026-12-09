@@ -78,10 +78,10 @@ export function IntegrationsGroup() {
 	return (
 		<section id="integrations-group" className="integrations" data-page="connectors" aria-labelledby="integrations-title" hidden={!view.group}>
 			<h2 id="integrations-title" className="settings-head">
-				Built in
+				Integrations
 			</h2>
 			<p id="integrations-intro" className="sheet-note" hidden={!view.intro}>
-				Ask {mainLabel()} things like “any new X mentions?”. {mainLabel()} uses what you add itself, or hands it to a scout if you choose one. What it reads makes the rest of that turn ask before anything goes out, and every post asks you first.
+				Native services available to {mainLabel()} and scouts. Outgoing posts always ask first.
 			</p>
 			<p id="integrations-note" className="sheet-note connectors-warn" hidden={note === undefined}>
 				{note ?? ""}
@@ -556,7 +556,7 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 			{fields.length > 0 && (
 				<div className="settings-card integration">
 					{fields.map((field) => (
-						<Field key={field.key} plugin={plugin} field={field} canStoreSecrets={answer.canStoreSecrets} />
+						<SettingField key={field.key} plugin={plugin} field={field} canStoreSecrets={answer.canStoreSecrets} />
 					))}
 				</div>
 			)}
@@ -694,7 +694,7 @@ function onCommit(handler: (input: HTMLInputElement) => void) {
 }
 
 /** A setting's row: its name, then a control by its type. A secret is never shown, only whether it is set. */
-function Field({ plugin, field, canStoreSecrets }: { plugin: Plugin; field: PluginField; canStoreSecrets: boolean }) {
+function SettingField({ plugin, field, canStoreSecrets }: { plugin: Plugin; field: PluginField; canStoreSecrets: boolean }) {
 	const saveSetting = useSaveSetting(plugin);
 	const [busy, setBusy] = useState(false);
 	const save = async (value: unknown) => {

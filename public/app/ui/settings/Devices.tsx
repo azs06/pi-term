@@ -41,13 +41,18 @@ export function deviceAbout(device: Device, now = Date.now(), self = deviceId): 
 
 const refresh = () => queryClient.invalidateQueries({ queryKey: qk.devices });
 
+/** How many devices the list shows before "Show all": every browser that ever opened PiTerm stays listed. */
+export const DEVICES_SHOWN = 5;
+
 export function DevicesSection({ open }: { open: boolean }) {
 	const { data, error } = useQuery(devicesQuery(open));
 	const onSettings = useTab() === "settings";
 	const now = useNow();
 	/** The device whose sheet is open, by id: its row as last listed is what the sheet shows. */
 	const [picked, setPicked] = useState<string>();
+	const [all, setAll] = useState(false);
 	const devices = data ?? [];
+	const listed = all ? devices : devices.slice(0, DEVICES_SHOWN);
 	const shown = picked === undefined ? undefined : devices.find((device) => device.id === picked);
 	// With none to list, a line under the section's heading, not grey text alone in a card (Approvals' Grants).
 	const note = error ? "Couldn't load your devices." : data && devices.length === 0 ? "No devices yet." : undefined;
@@ -58,18 +63,30 @@ export function DevicesSection({ open }: { open: boolean }) {
 			</h2>
 			{note !== undefined && <p className="sheet-note">{note}</p>}
 			<div id="devices-list" className="settings-card device-list" hidden={devices.length === 0}>
-				{devices.map((device) => (
+				{listed.map((device) => (
 					<button key={device.id} type="button" className="setting setting-link device-row" data-device={device.id} data-viewing={device.viewing} onClick={() => setPicked(device.id)}>
-						<Icon path={kindOf(device).icon} size={20} className="icon device-kind" />
+						<span className="setting-icon-tile" data-online={device.viewing ? "true" : undefined} aria-hidden="true">
+							<Icon path={kindOf(device).icon} size={18} className="icon device-kind" />
+						</span>
 						<span className="setting-text">
 							<span className="device-name">{deviceName(device)}</span>
 							<small>{deviceAbout(device, now)}</small>
 						</span>
-						<Icon path={CHEVRON_RIGHT_ICON} size={16} />
+						{device.viewing && (
+							<span className="setting-live-pill">
+								<span className="setting-live-dot" aria-hidden="true" />
+								Active
+							</span>
+						)}
+						<Icon path={CHEVRON_RIGHT_ICON} size={16} className="icon setting-chevron" />
 					</button>
 				))}
+				{devices.length > DEVICES_SHOWN && (
+					<button type="button" className="setting setting-link device-more" aria-expanded={all} aria-controls="devices-list" onClick={() => setAll((was) => !was)}>
+						<span className="setting-text">{all ? "Show fewer" : `Show all ${devices.length} devices`}</span>
+					</button>
+				)}
 			</div>
-			<p className="sheet-note device-note">Alerts go to the devices you aren't looking at. A chat's answer comes only while none of them shows that chat.</p>
 			{/* Settings leaving (Back, or the URL) takes the sheet with it. */}
 			<DeviceSheet device={onSettings ? shown : undefined} onClose={() => setPicked(undefined)} />
 		</section>

@@ -6,6 +6,7 @@ import { changedLine, changedWords, rebaseFields } from "../../public/app/state.
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import { ConfigureTab, MainForm, NewAgentForm, ProfileTab } from "../../public/app/ui/agents/AgentFields.tsx";
 import { dirtyTabs, Tabs } from "../../public/app/ui/agents/AgentPage.tsx";
+import { Field } from "../../public/app/ui/common/Field.tsx";
 import { isSaveShortcut, SavePill, saveShortcutLabel } from "../../public/app/ui/common/SavePill.tsx";
 import { change, discardSheetEdits, grantsQuery, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
@@ -172,7 +173,7 @@ describe("one Save for both tabs", () => {
 		expect(html).toContain("Model &amp; fallback");
 		expect(html).toContain("Brief &amp; memory");
 		expect(html).toContain("Tools &amp; permissions");
-		expect(html).toContain("Sending, posting or pushing asks first");
+		expect(html).toContain("Write actions require approval");
 		expect(html).toContain("agent-danger-footer");
 		expect(html).toContain("Delete agent");
 	});
@@ -259,5 +260,18 @@ describe("one Save for both tabs", () => {
 		expect(tabsHtml).toContain("Overview");
 		expect(tabsHtml).toContain("Configure");
 		expect(tabsHtml).toContain('aria-current="page"');
+
+		const fieldHtml = renderToStaticMarkup(createElement(Field, { label: "Model", hint: "Pick one.", error: "Required.", children: createElement("input", { type: "text" }) }));
+		const labelId = /<span id="([^"]+)" class="agent-field-label">Model<\/span>/.exec(fieldHtml)?.[1];
+		const hintId = /<small id="([^"]+)">Pick one\.<\/small>/.exec(fieldHtml)?.[1];
+		const errorId = /<small id="([^"]+)" class="agent-error" role="alert">Required\.<\/small>/.exec(fieldHtml)?.[1];
+		expect(labelId).toBeTruthy();
+		expect(fieldHtml).toContain(`aria-labelledby="${labelId}"`);
+		expect(fieldHtml).toContain(`aria-describedby="${hintId} ${errorId}"`);
+		expect(fieldHtml).toContain('aria-invalid="true"');
+
+		const customLabelHtml = renderToStaticMarkup(createElement(Field, { label: "Model", children: createElement("input", { type: "text", "aria-label": "Custom model" }) }));
+		expect(customLabelHtml).toContain('aria-label="Custom model"');
+		expect(customLabelHtml).not.toContain("aria-labelledby");
 	});
 });

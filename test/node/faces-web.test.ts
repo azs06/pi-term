@@ -88,7 +88,8 @@ describe("letter tiles", () => {
 	};
 
 	it("draws no tile green, red or amber, which say working, failed and your turn, and names each as it draws it", async () => {
-		const css = await readFile("public/app/style.css", "utf8");
+		// The faces' palette is a tier-3 design token (tokens.css, from scripts/design-tokens.ts).
+		const css = await readFile("public/app/tokens.css", "utf8");
 		const tokens = [...css.matchAll(/--avatar-([a-z]+(?:-ink)?):\s*(#[0-9a-f]{6})/g)];
 		// A tile and its letter's colour for each named colour.
 		expect(tokens.map(([, name]) => name).sort()).toEqual(AGENT_COLORS.filter(Boolean).flatMap((color: string) => [color, `${color}-ink`]).sort());

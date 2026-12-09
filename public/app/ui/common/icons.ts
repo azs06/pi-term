@@ -64,7 +64,67 @@ export const RUN_NOW_ICON = "M5 5.2v9.6a.6.6 0 0 0 .9.5l7-4.8a.6.6 0 0 0 0-1l-7-
 export const PAUSE_ICON = "M7 5v10M13 5v10";
 export const CLOUD_ICON = "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z";
 export const DEVICE_ICON = "M3 5.5A1.5 1.5 0 0 1 4.5 4h11A1.5 1.5 0 0 1 17 5.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 12.5ZM2 16h16";
+/** The agent's work in the chat (Rows.tsx): thinking, a shell command's prompt, and a burst of mixed tool calls. */
+export const BRAIN_ICON =
+	"M10 4.5v11M10 4.5A2.4 2.4 0 0 0 5.6 3.6 2.4 2.4 0 0 0 4 6.8a2.6 2.6 0 0 0 0 4.4 2.4 2.4 0 0 0 1.6 3.4A2.4 2.4 0 0 0 10 15.5M10 4.5a2.4 2.4 0 0 1 4.4-.9A2.4 2.4 0 0 1 16 6.8a2.6 2.6 0 0 1 0 4.4 2.4 2.4 0 0 1-1.6 3.4A2.4 2.4 0 0 1 10 15.5M7.2 8.2A1.8 1.8 0 0 0 10 9.6M12.8 8.2A1.8 1.8 0 0 1 10 9.6";
+export const PROMPT_ICON = "M4 6l4 4-4 4M10 14.5h6";
+export const HAMMER_ICON =
+	"M12.5 10l-7 7a1.2 1.2 0 0 1-2.5-2.5l7-7M15 12.5l3.3-3.3M17.9 9.6l-1.6-1.6a1.7 1.7 0 0 1-.5-1.2v-1l-1.9-1.9a5 5 0 0 0-3.5-1.4H7.5l.8.7A5.2 5.2 0 0 1 10 7v1.3l1.7 1.7h1a1.7 1.7 0 0 1 1.2.5l1.6 1.6";
 export const TOOL_ICON = "M12.5 4.5a3 3 0 0 0-3.9 3.9L4.5 12.5a1.4 1.4 0 0 0 2 2l4.1-4.1a3 3 0 0 0 3.9-3.9l-1.9 1.9-1.6-.4-.4-1.6Z";
 export const LOCK_ICON = "M5.5 9h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1ZM7 9V6.5a3 3 0 0 1 6 0V9";
 export const VIEW_ICON = "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5ZM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z";
 export const SMILE_PLUS_ICON = "M16.9 9.3A7 7 0 1 1 10.7 3M7.5 8.3h.01M11.5 8.3h.01M7 11.8c1.6 1.7 4 1.7 5.6 0M16 1.8v4.4M13.8 4h4.4";
+export const SUN_ICON = "M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7ZM10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1";
+export const MOON_ICON = "M10 3.5a4.8 4.8 0 0 0 6.5 6.5 6.5 6.5 0 1 1-6.5-6.5Z";
+
+/** Curated project icon presets (matched to src/projects/projects.ts PROJECT_ICONS). */
+export const PROJECT_ICON_PATHS = {
+	folder: FOLDER_ICON,
+	book: REPO_ICON,
+	code: "M7 6.5L3.5 10 7 13.5M13 6.5L16.5 10 13 13.5M11.2 4.5L8.8 15.5",
+	terminal: "M3.5 5A1.5 1.5 0 0 1 5 3.5h10A1.5 1.5 0 0 1 16.5 5v10a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 15ZM6.5 8l2.5 2-2.5 2M10.5 12.5h3",
+	globe: GLOBE_ICON,
+	sparkles: "M10 3l1.3 4.2L15.5 8.5l-4.2 1.3L10 14l-1.3-4.2L4.5 8.5l4.2-1.3ZM15.5 13l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6Z",
+	rocket: "M10 3.5c3 1.4 4.5 4.4 4.5 8l-2 2H7.5l-2-2c0-3.6 1.5-6.6 4.5-8ZM5.5 11.5L3.5 14l2.5.5M14.5 11.5l2 2.5-2.5.5M8.5 13.5v2.5l1.5-1 1.5 1v-2.5M10 8.5h.01",
+	briefcase: "M4 7h12a1 1 0 0 1 1 1v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15V8a1 1 0 0 1 1-1ZM7.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M3 10.5h14",
+	chart: "M4.5 16V10M10 16V4.5M15.5 16V7.5M3 16h14",
+	palette: "M10 3.5a6.5 6.5 0 1 0 0 13h1a1.5 1.5 0 0 0 1.2-2.4 1.5 1.5 0 0 1 1.2-2.4h1.1a2 2 0 0 0 2-2A6.5 6.5 0 0 0 10 3.5ZM7 8.5h.01M10 7h.01M13 8.5h.01M6.8 11.8h.01",
+	camera: CAMERA_ICON,
+	wrench: TOOL_ICON,
+	home: "M3.5 9.5L10 4l6.5 5.5M5.5 8.5v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-7M8.5 16.5v-4.5h3v4.5",
+	flask: "M8 3.5h4M8.5 3.5v4.2L4.7 14.5A1.5 1.5 0 0 0 6 16.5h8a1.5 1.5 0 0 0 1.3-2L11.5 7.7V3.5M6.5 12h7",
+	shield: "M10 3.5l6 2.5v4c0 3.5-2.5 5.8-6 7-3.5-1.2-6-3.5-6-7V6Z",
+	star: "M10 3.5l1.95 4 4.4.65-3.2 3.1.75 4.4L10 13.55l-3.9 2.1.75-4.4-3.2-3.1 4.4-.65Z",
+} as const;
+
+export type ProjectIconId = keyof typeof PROJECT_ICON_PATHS;
+
+export const PROJECT_ICON_LABELS: Record<ProjectIconId, string> = {
+	folder: "Folder",
+	book: "Book",
+	code: "Code",
+	terminal: "Terminal",
+	globe: "Web",
+	sparkles: "Sparkles",
+	rocket: "Rocket",
+	briefcase: "Work",
+	chart: "Analytics",
+	palette: "Design",
+	camera: "Media",
+	wrench: "Tools",
+	home: "Home",
+	flask: "Lab",
+	shield: "Security",
+	star: "Star",
+};
+
+export const PROJECT_COLORS = ["", "blue", "green", "amber", "red", "purple"] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+export const PROJECT_COLOR_LABELS: Record<ProjectColor, string> = {
+	"": "Default",
+	blue: "Blue",
+	green: "Green",
+	amber: "Amber",
+	red: "Red",
+	purple: "Purple",
+};

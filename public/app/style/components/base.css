@@ -1,0 +1,45 @@
+@layer base {
+	* {
+		box-sizing: border-box;
+	}
+	/* Browsers round controls their own way (Safari's search field is a pill): every control takes the one corner. */
+	input,
+	select,
+	textarea,
+	button {
+		border-radius: var(--radius-md);
+	}
+	input[type="search"] {
+		-webkit-appearance: none;
+		appearance: none;
+	}
+	button {
+		font: var(--type-button);
+		line-height: 1;
+		border-radius: var(--radius-md);
+		padding: var(--space-3) var(--space-3);
+		cursor: pointer;
+		border: 1px solid var(--color-border-strong);
+		background: transparent;
+		color: var(--color-text);
+		min-height: var(--size-44);
+	}
+	textarea {
+		resize: none;
+		width: 100%;
+		max-height: 40vh;
+		font: var(--type-reading);
+		color: var(--color-text);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		padding: var(--space-2) var(--space-3);
+	}
+	textarea::placeholder {
+		color: var(--color-placeholder);
+	}
+	/* A browser dims a disabled select itself (Chromium: opacity 0.7); the roles do it here. */
+	select:disabled {
+		opacity: 1;
+	}
+}

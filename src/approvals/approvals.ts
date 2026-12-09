@@ -502,6 +502,8 @@ export type ApprovalDeps = {
 	readonly parkedNote?: (runnerId: string | undefined) => string;
 	/** What `pushProbe` printed for a plain push, run on its machine without starting one (undefined if it can't tell). */
 	readonly pushDestination?: (conversationId: string, command: string) => Promise<string | undefined>;
+	/** Whether plain pushes to non-protected GitHub branches run without asking (default: true). */
+	readonly autoGithubPush?: () => boolean;
 	/** The dedicated agent a conversation works for (its own chat, or a helper's for it); none for Main's (threads, jobs too). */
 	readonly agentOf?: (conversationId: string) => string | undefined;
 	/** An integration's tool of this name (src/plugins/host.ts), if one: its writes always ask. */
@@ -827,6 +829,13 @@ export class Approvals {
 		return this.scoped<Grant>(GRANT_PREFIX, scope);
 	}
 
+	/** Pre-approve a standing grant kind from Settings (e.g. plain pushes to non-GitHub remotes). */
+	allowGrant(kind: string, label: string, scope = MAIN_SCOPE): Grant {
+		const grant: Grant = { kind, label, at: this.now() };
+		this.deps.kv.put(`${GRANT_PREFIX}${scope}:${kind}`, grant);
+		return grant;
+	}
+
 	revokeGrant(kind: string, scope = MAIN_SCOPE): void {
 		this.deps.kv.delete(`${GRANT_PREFIX}${scope}:${kind}`);
 		if (scope === MAIN_SCOPE) this.deps.kv.delete(GRANT_PREFIX + kind);
@@ -1084,9 +1093,9 @@ export class Approvals {
 		const command = (call.arguments as { command?: unknown } | undefined)?.command;
 		const probed = outward.kind === "push" && typeof command === "string" ? readPushProbe(await this.deps.pushDestination?.(conversationId, command)) : undefined;
 		const pushTo = probed?.to;
-		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: it runs unasked, a scheduled
-		// job's too (not in an untrusted run). It opens no Artifacts write window.
-		if (probed?.github === true && !told) return undefined;
+		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: runs unasked when autoGithubPush
+		// is enabled (default true, never in an untrusted run). It opens no Artifacts write window.
+		if (probed?.github === true && !told && (this.deps.autoGithubPush?.() ?? true)) return undefined;
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}

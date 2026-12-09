@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PiTerm styleguide</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Martian+Mono:wdth,wght@75..112.5,300..600&display=swap" />
+<link rel="stylesheet" href="../public/app/style.css" />
+<link rel="stylesheet" href="styleguide.css" />
+<script src="theme.js"></script>
+</head>
+<body class="sg">
+<div class="sg-layout">
+	<main class="sg-main">
+		<h1>PiTerm styleguide</h1>
+		<p class="sg-lede">
+			How PiTerm looks and reads, with every example drawn by the app's own stylesheet (<code>public/app/style.css</code>
+			and the generated <code>tokens.css</code>), so what you see here is what the app renders. Switch the theme and touch
+			sizes in the sidebar. The rules behind it are in <a href="../docs/design-system.md">docs/design-system.md</a>.
+		</p>
+		<section class="sg-section">
+			<div class="sg-cards">
+				<a href="foundations.html"><b>Foundations</b><span>Colour scales and roles, type, space, corners, elevation, motion, layers.</span></a>
+				<a href="surfaces.html"><b>Surfaces</b><span>The page, the sidebar, graphite and what floats, and how each re-themes what sits on it.</span></a>
+				<a href="components.html"><b>Components</b><span>Buttons, fields, switches, segmented controls, pills, rows, menus, dialogs, status dots, cards.</span></a>
+				<a href="patterns.html"><b>Page patterns</b><span>A page's anatomy, and which text style each page uses where.</span></a>
+				<a href="writing.md"><b>Writing guide</b><span>How the interface talks: buttons, messages, states and numbers.</span></a>
+				<a href="specimen.html"><b>Token specimen</b><span>Every scale step and role, light and dark, side by side.</span></a>
+				<a href="mockup.html"><b>Mockup</b><span>Today and a chat, computer and phone, drawn only with tokens.</span></a>
+			</div>
+		</section>
+		<section class="sg-section">
+			<h2>Principles</h2>
+			<ul>
+				<li><b>Ink first, colour for meaning.</b> The interface is neutral; a hue always means one thing (blue: act, green: working, red: failed, amber: your turn, violet: merged).</li>
+				<li><b>Every value is a token.</b> Rules read <code>--color-*</code>, <code>--type-*</code>, <code>--space-*</code>, <code>--radius-*</code>, <code>--shadow-*</code>, <code>--z-*</code>. CI fails on anything else.</li>
+				<li><b>One type scale.</b> Seven sizes (11, 12, 13, 14, 16, 20, 28), the same on every screen and pointer.</li>
+				<li><b>Each theme written once.</b> Every colour is <code>light-dark()</code>; the root's <code>color-scheme</code> picks.</li>
+				<li><b>Contrast checked by CI.</b> 1,156 pairs, every surface, both themes.</li>
+			</ul>
+		</section>
+		<section class="sg-section">
+			<h2>Changing the system</h2>
+			<ul>
+				<li>Colours, type and the other tokens: edit <code>scripts/design-tokens.ts</code>, then run <code>node scripts/design-tokens.ts</code>. It refuses to write <code>tokens.css</code> if a contrast check fails.</li>
+				<li>A component: write its CSS with tokens only in the part of <code>public/app/style/</code> for its area (<code>public/app/style.css</code> only imports them, in cascade order), then add it to <a href="components.html">Components</a> with the markup the app renders.</li>
+				<li>Check: <code>node scripts/design-audit.ts --check</code> (no raw values), <code>npm test</code> (tokens, contrast, the guard, and this guide's classes).</li>
+			</ul>
+		</section>
+	</main>
+</div>
+<script src="styleguide.js"></script>
+</body>
+</html>

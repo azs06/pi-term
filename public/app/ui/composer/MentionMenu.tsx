@@ -10,7 +10,7 @@ import { useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
-import { Avatar, FOLDER_ICON, Icon, projectIcon, StatusDot } from "../common/Icon.tsx";
+import { Avatar, FOLDER_ICON, Icon, ProjectGlyph, projectIcon, StatusDot } from "../common/Icon.tsx";
 import { FILE_ICON } from "../common/icons.ts";
 import { galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { mainRun, rowRun } from "../transcript/live.ts";
@@ -64,7 +64,15 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 			all.push({ key: `chat:${chat.id}`, section: "Chats", label, mention: { kind: "chat", id: chat.id, label } });
 		}
 		for (const project of projects?.list ?? []) {
-			all.push({ key: `project:${project.id}`, section: "Projects", label: project.name, detail: project.repo ?? "folder", icon: projectIcon(project), mention: { kind: "project", id: project.id, label: project.name, ...(project.repo && { repo: project.repo }) } });
+			all.push({
+				key: `project:${project.id}`,
+				section: "Projects",
+				label: project.name,
+				detail: project.repo ?? "folder",
+				icon: projectIcon(project),
+				project: { kind: project.kind, repo: project.repo, icon: project.icon, color: project.color },
+				mention: { kind: "project", id: project.id, label: project.name, ...(project.repo && { repo: project.repo }) },
+			});
 		}
 		for (const item of artifacts ?? []) {
 			all.push({ key: `artifact:${item.kind}:${item.name}:${item.url}`, section: "Artifacts", label: item.name, detail: item.kind, mention: { kind: "artifact", label: item.name, url: item.url, what: item.kind } });
@@ -89,7 +97,7 @@ export const rowId = (index: number) => `mention-row-${index}`;
 export function MentionMenu({ candidates, active, onPick, onHover }: { candidates: readonly Candidate[]; active: number; onPick: (candidate: Candidate) => void; onHover: (index: number) => void }) {
 	if (candidates.length === 0) return null;
 	return (
-		<div id={MENU_ID} className="mention-menu" role="listbox" aria-label="Tag something">
+		<div id={MENU_ID} className="mention-menu surface-raised" role="listbox" aria-label="Tag something">
 			{candidates.map((candidate, index) => (
 				<div key={candidate.key} role="presentation">
 					{(index === 0 || candidates[index - 1]?.section !== candidate.section) && (
@@ -107,7 +115,7 @@ export function MentionMenu({ candidates, active, onPick, onHover }: { candidate
 						onMouseMove={() => index !== active && onHover(index)}
 						onClick={() => onPick(candidate)}
 					>
-						{candidate.tile ? <Avatar agent={candidate.tile} expression={candidate.expression} className="agent-avatar mention-avatar" /> : <Icon path={candidate.icon ?? (candidate.folder ? FOLDER_ICON : ICONS[candidate.section])} size={18} />}
+						{candidate.tile ? <Avatar agent={candidate.tile} expression={candidate.expression} className="agent-avatar mention-avatar" /> : candidate.project ? <ProjectGlyph project={candidate.project} size={18} /> : <Icon path={candidate.icon ?? (candidate.folder ? FOLDER_ICON : ICONS[candidate.section])} size={18} />}
 						<span className="mention-label">{candidate.label}</span>
 						{candidate.detail && (
 							<span className="mention-detail">

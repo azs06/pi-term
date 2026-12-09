@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dropRetiredKeys, PAGE_COLORS, RETIRED_KEYS, storedTheme, themeColor } from "../../public/app/store/persist.ts";
+import { dropRetiredKeys, effectiveTheme, PAGE_COLORS, RETIRED_KEYS, storedTheme, themeColor, toggledTheme } from "../../public/app/store/persist.ts";
 
 // The boot script in index.html paints the theme before the first frame by the same rule: test/node/style-boot.test.ts.
 
@@ -45,4 +45,16 @@ it("gives the browser's bar the page's colour, a phone's too (its top bar is the
 	expect(themeColor("dark", phoneLight)).toBe(PAGE_COLORS.dark);
 	expect(themeColor("dark", "(prefers-color-scheme: light)")).toBe(PAGE_COLORS.dark);
 	expect(themeColor("light", "(prefers-color-scheme: dark)")).toBe(PAGE_COLORS.light);
+});
+
+it("resolves and toggles the effective theme from explicit or system appearance", () => {
+	expect(effectiveTheme("dark", false)).toBe("dark");
+	expect(effectiveTheme("light", true)).toBe("light");
+	expect(effectiveTheme("system", true)).toBe("dark");
+	expect(effectiveTheme("system", false)).toBe("light");
+
+	expect(toggledTheme("dark", false)).toBe("light");
+	expect(toggledTheme("light", true)).toBe("dark");
+	expect(toggledTheme("system", true)).toBe("light");
+	expect(toggledTheme("system", false)).toBe("dark");
 });

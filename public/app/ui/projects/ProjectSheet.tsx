@@ -9,8 +9,9 @@ import { useApp } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
-import { BACK_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON, SEARCH_ICON } from "../common/icons.ts";
+import { BACK_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON, type ProjectColor, SEARCH_ICON } from "../common/icons.ts";
 import { goToProject, plural, refreshGit } from "./data.ts";
+import { ProjectAppearanceFields } from "./ProjectIconPicker.tsx";
 import { type Project, projectsQuery, type SheetRepo, type SheetRepos } from "../../store/projects.ts";
 
 type Pane = "pick" | "github" | "folder";
@@ -44,6 +45,8 @@ export function ProjectSheet() {
 	const [said, setSaid] = useState<string | undefined>(undefined);
 	const [error, setError] = useState<string | undefined>(undefined);
 	const [creating, setCreating] = useState(false);
+	const [folderIcon, setFolderIcon] = useState("");
+	const [folderColor, setFolderColor] = useState<ProjectColor>("");
 	const form = useRef<HTMLFormElement>(null);
 	const filterField = useRef<HTMLInputElement>(null);
 	const { data: repos } = useQuery({ ...reposQuery, enabled: open && asked });
@@ -57,6 +60,8 @@ export function ProjectSheet() {
 		setAsked(false);
 		setSaid(undefined);
 		setError(undefined);
+		setFolderIcon("");
+		setFolderColor("");
 		form.current?.reset();
 	}, [open]);
 
@@ -70,7 +75,16 @@ export function ProjectSheet() {
 		if (!name) return setError("Give the folder a name.");
 		setCreating(true);
 		try {
-			const { project } = await api<{ project?: Project }>("/projects", { method: "POST", body: JSON.stringify({ kind: "folder", name, open: true }) });
+			const { project } = await api<{ project?: Project }>("/projects", {
+				method: "POST",
+				body: JSON.stringify({
+					kind: "folder",
+					name,
+					open: true,
+					...(folderIcon && { icon: folderIcon }),
+					...(folderColor && { color: folderColor }),
+				}),
+			});
 			await created(project);
 		} catch (failure) {
 			setError(failure instanceof Error ? failure.message : String(failure));
@@ -144,6 +158,14 @@ export function ProjectSheet() {
 				<label>
 					Name<input name="name" required maxLength={60} placeholder="Taxes 2026" autoComplete="off" />
 				</label>
+				<ProjectAppearanceFields
+					icon={folderIcon}
+					color={folderColor}
+					onChange={({ icon, color }) => {
+						setFolderIcon(icon);
+						setFolderColor(color);
+					}}
+				/>
 				<p id="project-folder-error" className="connector-error" role="alert" hidden={error === undefined}>
 					{error}
 				</p>
@@ -195,7 +217,7 @@ function RepoRow({ r, onFailed }: { r: SheetRepo; onFailed: (text: string) => vo
 				{(badges.length > 0 || about) && (
 					<small className="repo-meta">
 						{badges.map((word) => (
-							<span key={word} className="repo-badge">
+							<span key={word} className="tag tag-quiet repo-badge">
 								{word}
 							</span>
 						))}
@@ -207,6 +229,8 @@ function RepoRow({ r, onFailed }: { r: SheetRepo; onFailed: (text: string) => vo
 				type="button"
 				className={r.added ? "repo-add repo-added" : "repo-add"}
 				disabled={r.added || adding}
+				// "Added" is the repo's state in words, not a button that is off.
+				data-static={r.added ? "" : undefined}
 				aria-label={r.added ? `${r.repo} is added` : `Add ${r.repo}`}
 				onClick={async () => {
 					setAdding(true);

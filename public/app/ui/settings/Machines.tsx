@@ -11,7 +11,7 @@ import { api, type ApiError } from "../../store/queries.ts";
 import type { Runner } from "../../store/types.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
-import { BACK_ICON, CLOSE_ICON, PLUS_ICON } from "../common/icons.ts";
+import { BACK_ICON, CLOSE_ICON, CLOUD_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
 import { claimWords, machineRows, PAIR_COMMAND, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
 
 function MachineFolders({ runner }: { runner: Runner }) {
@@ -88,7 +88,7 @@ function MachineFolders({ runner }: { runner: Runner }) {
 					{folders.map((folder) => {
 						const isWorkspace = folder.path.replace(/\/+$/, "") === "~/workspace";
 						return (
-							<span key={folder.path} className="machine-folder-pill" title={folder.note ?? `${folder.path} (${folder.access})`}>
+							<span key={folder.path} className="tag tag-wide tag-small machine-folder-pill" title={folder.note ?? `${folder.path} (${folder.access})`}>
 								<code>{folder.path}</code>
 								<span className="machine-folder-mode">{folder.access}</span>
 								{canEdit && !isWorkspace && (
@@ -157,8 +157,13 @@ export function MachinesSection() {
 			<div id="machines-list" className="settings-card">
 				{rows.map((row) => {
 					const runner = byId.get(row.id);
+					const online = Boolean(runner?.online);
+					const isCloud = row.id === "cloud";
 					return (
-						<div key={row.id} className="setting machine-row" data-machine={row.id}>
+						<div key={row.id} className="setting machine-row" data-machine={row.id} data-online={online ? "true" : undefined}>
+							<span className="setting-icon-tile" data-online={online ? "true" : undefined} aria-hidden="true">
+								<Icon path={isCloud ? CLOUD_ICON : DEVICE_ICON} size={18} />
+							</span>
 							<span className="setting-text">
 								<span className="machine-name">{row.name}</span>
 								<small>{row.about}</small>
@@ -169,11 +174,19 @@ export function MachinesSection() {
 								)}
 								{row.sessionHint && !runner?.online && <small className="machine-session-hint">{row.sessionHint}</small>}
 							</span>
+							{online && (
+								<span className="setting-live-pill">
+									<span className="setting-live-dot" aria-hidden="true" />
+									Online
+								</span>
+							)}
 						</div>
 					);
 				})}
 				<button type="button" id="machine-add" className="setting setting-link" onClick={() => setAdding(true)}>
-					<Icon path={PLUS_ICON} size={16} />
+					<span className="setting-icon-tile setting-icon-add" aria-hidden="true">
+						<Icon path={PLUS_ICON} size={18} />
+					</span>
 					<span className="setting-text">
 						<span>Add machine</span>
 						<small>Approve the code a new machine shows</small>

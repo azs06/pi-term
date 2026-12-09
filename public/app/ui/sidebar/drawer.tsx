@@ -49,6 +49,14 @@ function applySidebar(): void {
 	document.body.dataset.sidebar = open ? "open" : "closed";
 	const covered = open && !mediaQuery(MEDIA.wide).matches;
 	for (const el of document.querySelectorAll<HTMLElement>(COVERED)) el.inert = covered;
+	// The composer's popups float over the drawer's layer: covered, they close (the meter's spend; the @ picker,
+	// which closes as the message field loses focus), so none is left drawn over the open drawer.
+	if (covered) {
+		const meter = document.getElementById("meter");
+		if (meter instanceof HTMLDetailsElement) meter.open = false;
+		const focused = document.activeElement;
+		if (focused instanceof HTMLElement && focused.closest("#composer")) focused.blur();
+	}
 }
 
 /** Whether a modal dialog or top-layer popover menu is open and should handle Escape before the drawer does. */

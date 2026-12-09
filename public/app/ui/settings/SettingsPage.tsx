@@ -14,6 +14,7 @@ import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import type { Theme } from "../../store/app.ts";
 import { useApp, useTab } from "../../store/hooks.ts";
 import { setTheme } from "../../store/persist.ts";
+import { themeShortcutLabel } from "../sidebar/ThemeToggle.tsx";
 import { qk, queryClient } from "../../store/queries.ts";
 import { applyRoute, goBack, goTo, replaceUrl, type SettingsSection, takeOpener } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
@@ -39,7 +40,7 @@ import { useSettingsAt } from "./where.ts";
 const SECTIONS: [SettingsSection, string][] = [
 	["general", "General"],
 	["connectors", "Connectors"],
-	["approvals", "Approvals"],
+	["approvals", "Git"],
 ];
 const THEME_OPTIONS: [Theme, string][] = [
 	["system", "System"],
@@ -182,7 +183,9 @@ export function SettingsPage() {
 								<div className="setting theme-setting">
 									<span className="setting-text" aria-hidden="true">
 										<span>Theme</span>
-										<small>Match your system, or pick light or dark</small>
+										<small>
+											Match your system, or pick light or dark <kbd className="setting-kbd">{themeShortcutLabel()}</kbd>
+										</small>
 									</span>
 									<fieldset id="theme" className="theme-picker">
 										<legend className="visually-hidden">Theme</legend>
@@ -217,7 +220,7 @@ export function SettingsPage() {
 										{CHEVRON}
 									</button>
 									<button type="button" className="setting setting-link" data-page="approvals" onClick={() => goTo(settingsHash("approvals"))}>
-										<span className="setting-text">Approvals</span>
+										<span className="setting-text">Git</span>
 										{CHEVRON}
 									</button>
 									<button type="button" id="settings-token-row" className="setting setting-link" data-page="token" hidden={!hasToken} onClick={() => goTo(settingsHash("token"))}>
@@ -240,7 +243,7 @@ export function SettingsPage() {
 								<div className="setting">
 									<span className="setting-text">
 										<span>Access token</span>
-										<small>Saved here; Forget signs this browser out</small>
+										<small>Saved in this browser. Forgetting signs you out.</small>
 									</span>
 									{/* Forgetting the token asks for it again, as on a browser that never had it. */}
 									<button
@@ -264,12 +267,12 @@ export function SettingsPage() {
 								</div>
 							</div>
 						</section>
-						{/* What the status dot means (Settings.dc.html): one dot, everywhere, always beside its words. */}
+						{/* Agent status indicators (dots.ts). */}
 						<section data-page="general" aria-labelledby="dots-title">
 							<h2 id="dots-title" className="settings-head">
-								What the status dot means
+								Agent status
 							</h2>
-							<p className="sheet-note">One dot, everywhere in PiTerm, always beside its words. The block cursor shows only while an agent runs a shell command.</p>
+							<p className="sheet-note">Status indicators shown beside each agent.</p>
 							<div className="settings-card">
 								<ul className="dot-legend">
 									{/* dots.ts: the words the face picker says too; ready, with no dot, last. */}

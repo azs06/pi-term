@@ -27,17 +27,19 @@ import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, saveProjectFile, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
-import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, projectIcon, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { ProjectIconPicker } from "./ProjectIconPicker.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { projectMachines } from "../machines/machines.ts";
 import { machineLabel, ownMachines } from "../../state.js";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
-import { FILE_TYPES, openViewer, viewerKind } from "./viewing.ts";
+import { openViewer, projectFileType, viewerKind } from "./viewing.ts";
+import { InlineFileViewer } from "./InlineFileViewer.tsx";
 import { FilesTree } from "./trees.tsx";
 
 /** On a phone: the page's cards unfolded. */
@@ -60,7 +62,7 @@ export function ProjectPage() {
 	const wide = useMediaQuery(MEDIA.wide);
 	const narrow = useMediaQuery(MEDIA.narrow);
 	const more = (
-		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
+		<button type="button" id="project-more" className="icon-button project-head-more" aria-label="More for this project" aria-haspopup="menu" title="Icon, upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
 			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
@@ -68,7 +70,7 @@ export function ProjectPage() {
 		<section id="project" className="page-view project-page" aria-label={project?.name ?? "Project"} hidden={tab !== "project"} data-kind={project?.kind} ref={panel}>
 			{wide ? (
 				<>
-					<PageHead shown={tab === "project" && !loading}>
+					<PageHead shown={tab === "project" && !loading} lead={project && <ProjectIconPicker project={project} size={18} />}>
 						<OpenButton project={project} />
 						{more}
 					</PageHead>
@@ -76,8 +78,8 @@ export function ProjectPage() {
 				</>
 			) : (
 			<header className="project-head" hidden={loading}>
-				<span id="project-icon" className="project-icon" aria-hidden="true">
-					{project && <Icon path={projectIcon(project)} />}
+				<span id="project-icon" className="project-icon">
+					{project && <ProjectIconPicker project={project} size={22} />}
 				</span>
 				<div className="project-title">
 					<h1 id="project-name">{project?.name}</h1>
@@ -175,7 +177,7 @@ function Facts({ project }: { project: Project | undefined }) {
 	const newest = deploys?.builds?.[0];
 	const newestTone = newest ? buildTone(newest.state) : undefined;
 	const deploy = newest && newestTone ? (
-		<span className={`project-badge${newest.state === "success" ? " project-badge-live" : newest.state === "failed" ? " project-badge-fail" : ""}`}>
+		<span className={`tag tag-wide tag-surface project-badge${newest.state === "success" ? " project-badge-live" : newest.state === "failed" ? " project-badge-fail" : ""}`}>
 			<StatusIcon tone={newestTone} />
 			{newest.state === "success" ? "main deployed" : newest.state === "failed" ? "main's deploy failed" : "main deploying"}
 		</span>
@@ -222,25 +224,25 @@ function Facts({ project }: { project: Project | undefined }) {
 					<span className="project-badges" aria-live={uploading ? "off" : "polite"}>
 						{deploy}
 						{onLocal && (
-							<span className="project-badge project-badge-live" title={`${repo!.path} on ${git?.machine ?? localName}`}>
+							<span className="tag tag-wide tag-surface project-badge project-badge-live" title={`${repo!.path} on ${git?.machine ?? localName}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
 								Active on {localName}
 							</span>
 						)}
 						{elsewhere.map(({ runnerId, name }) => (
-							<span key={runnerId} className="project-badge project-badge-live" title={`A clone of ${project.repo} on ${name}`}>
+							<span key={runnerId} className="tag tag-wide tag-surface project-badge project-badge-live" title={`A clone of ${project.repo} on ${name}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
 								Active on {name}
 							</span>
 						))}
 						{onCloud && (
-							<span className="project-badge project-badge-live" title={`On the cloud machine at ${project.path}`}>
+							<span className="tag tag-wide tag-surface project-badge project-badge-live" title={`On the cloud machine at ${project.path}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
 								Active on Cloud
 							</span>
 						)}
-						{syncing && <span className="project-badge">Syncing to cloud…</span>}
-						{uploading && <span className="project-badge">{uploading}</span>}
+						{syncing && <span className="tag tag-wide tag-surface project-badge">Syncing to cloud…</span>}
+						{uploading && <span className="tag tag-wide tag-surface project-badge">{uploading}</span>}
 					</span>
 				)}
 			</div>
@@ -740,10 +742,31 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 		);
 	}
 	const value = draft ?? saved;
+	const dirty = value !== saved;
+	const saveInstructions = async () => {
+		const sent = field.current?.value ?? value;
+		// Kept as the draft while it saves (none when the listed text changed under it), so what was sent is known.
+		local.setState((s) => ({ drafts: { ...s.drafts, [id]: sent } }));
+		await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: sent }) });
+		// Typed on while it saved, or Cancel then Edit: that editing is left as it is, its draft kept (Save follows it once listed).
+		endSaved(id, session, sent, listedProjects()?.list.find((p) => p.id === id)?.instructions ?? "");
+		// Shown as saved now, before the list comes back with it.
+		queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === id ? { ...p, instructions: sent } : p)) });
+	};
 	return (
 		<>
 			{toggle}
-			<CardHead title="Instructions" />
+			<CardHead title="Instructions">
+				<span className="project-card-actions">
+					{dirty && <span className="viewer-dirty">Unsaved</span>}
+					<button type="button" className="action-pill" onClick={() => endEdit(id)}>
+						Cancel
+					</button>
+					<ProjectButton className="primary project-save" disabled={!dirty} run={saveInstructions}>
+						Save
+					</ProjectButton>
+				</span>
+			</CardHead>
 			<div className="project-card-body" id="project-instructions-body">
 				<MarkdownEditor
 					ref={field}
@@ -762,24 +785,16 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 						const typed = event.currentTarget.value;
 						local.setState((s) => ({ drafts: { ...s.drafts, [id]: typed } }));
 					}}
-					onKeyDown={(event) => event.key === "Escape" && endEdit(id)}
+					onKeyDown={(event) => {
+						if (event.key === "Escape") endEdit(id);
+						if (dirty && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+							event.preventDefault();
+							void saveInstructions().catch(failed);
+						}
+					}}
 				/>
-				<div className="project-edit-actions">
-					<ProjectButton
-						className="primary project-save"
-						// Only Save follows the text saved elsewhere while this is typed.
-						disabled={value === saved}
-						run={async () => {
-							const sent = field.current?.value ?? value;
-							// Kept as the draft while it saves (none when the listed text changed under it), so what was sent is known.
-							local.setState((s) => ({ drafts: { ...s.drafts, [id]: sent } }));
-							await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: sent }) });
-							// Typed on while it saved, or Cancel then Edit: that editing is left as it is, its draft kept (Save follows it once listed).
-							endSaved(id, session, sent, listedProjects()?.list.find((p) => p.id === id)?.instructions ?? "");
-							// Shown as saved now, before the list comes back with it.
-							queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === id ? { ...p, instructions: sent } : p)) });
-						}}
-					>
+				<div className="project-edit-actions project-phone-edit">
+					<ProjectButton className="primary project-save" disabled={!dirty} run={saveInstructions}>
 						Save
 					</ProjectButton>
 					<button type="button" className="ghost" onClick={() => endEdit(id)}>
@@ -808,21 +823,31 @@ function limitLabel(bytes: number): string {
  */
 async function viewProjectFile(id: string, path: string): Promise<void> {
 	const name = path.split("/").at(-1) ?? path;
-	const type = FILE_TYPES[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? "";
-	if (!viewerKind(type) || type === "image/svg+xml") return downloadProjectFile(id, path);
+	const type = projectFileType(path) ?? "";
+	const kind = viewerKind(type);
+	if (!kind) return downloadProjectFile(id, path);
 	const blob = await projectFileBlob(id, path);
-	openViewer(URL.createObjectURL(blob.slice(0, blob.size, type)), name, type, { revoke: true });
+	openViewer(URL.createObjectURL(blob.slice(0, blob.size, type)), name, type, {
+		revoke: true,
+		onSave: kind === "text" ? (content) => saveProjectFile(id, path, content) : undefined,
+	});
 }
 
-/** A file's ⋯ in a folder's tree: view it, download it, delete it. */
-function openFileMenu(project: Project, path: string, at: Rect): void {
+/** Whether a project file can be previewed/edited inline (or in #viewer); known binaries download directly. */
+function isViewableProjectFile(path: string): boolean {
+	const type = projectFileType(path);
+	return Boolean(type && viewerKind(type));
+}
+
+/** A file's ⋯ in a folder's tree: view it inline, download it, delete it. */
+function openFileMenu(project: Project, path: string, at: Rect, onOpen: (path: string) => void): void {
 	const act = (run: () => Promise<void> | void) => () => {
 		closeMenu();
 		void Promise.resolve(run()).catch(failed);
 	};
 	openMenu(
 		<>
-			<MenuRow icon={VIEW_ICON} label="View" onClick={act(() => viewProjectFile(project.id, path))} />
+			<MenuRow icon={VIEW_ICON} label="View" onClick={act(() => onOpen(path))} />
 			<MenuRow icon={DOWNLOAD_ICON} label="Download" onClick={act(() => downloadProjectFile(project.id, path))} />
 			<MenuSeparator />
 			<MenuRow icon={TRASH_ICON} label="Delete…" className="danger" onClick={act(() => askDeleteFile(project, path))} />
@@ -831,7 +856,7 @@ function openFileMenu(project: Project, path: string, at: Rect): void {
 	);
 }
 
-/** A folder's files as a tree, each to view, download or delete (its ⋯); how much of the folder's room they take; its trash. */
+/** A folder's files as a tree, opening files inline right inside the card; how much of the folder's room they take; its trash. */
 function FolderCard({ project, listed, trashed, open, onFold }: { project: Project; listed: FileListing | undefined; trashed: TrashListing | undefined; open: boolean; onFold: () => void }) {
 	const { id } = project;
 	const now = useNow();
@@ -841,6 +866,26 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	const room = limits?.folderBytes ? ` of ${limitLabel(limits.folderBytes)}` : "";
 	// Who wrote each file only where there is room for it beside the name (not on a phone).
 	const roomy = useMediaQuery(MEDIA.twoPanes);
+	const [openPath, setOpenPath] = useState<string | undefined>(undefined);
+	const dirtyRef = useRef(false);
+
+	// Close the inline pane if the open file was deleted.
+	useEffect(() => {
+		if (openPath && listed?.files && !listed.files.some((file) => file.path === openPath)) {
+			setOpenPath(undefined);
+		}
+	}, [openPath, listed?.files]);
+
+	const openInline = (path: string) => {
+		if (!isViewableProjectFile(path)) {
+			void downloadProjectFile(id, path).catch(failed);
+			return;
+		}
+		if (openPath === path) return;
+		if (openPath && dirtyRef.current && !window.confirm("Discard unsaved changes?")) return;
+		setOpenPath(path);
+	};
+
 	return (
 		<>
 			<FoldToggle open={open} title="Files" summary={`${count} · ${sizeLabel(bytes)}`} controls="project-files-body" onToggle={onFold} />
@@ -863,11 +908,29 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 						</button>
 					</div>
 				) : (
-					<FilesTree
-						files={listed.files.map((file) => ({ path: file.path, meta: [sizeLabel(file.size), roomy ? `by ${BY[file.by] ?? file.by}` : "", file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ") }))}
-						onOpen={(path) => void viewProjectFile(id, path).catch(failed)}
-						onMenu={(path, at) => openFileMenu(project, path, at)}
-					/>
+					<>
+						<FilesTree
+							files={listed.files.map((file) => ({ path: file.path, meta: [sizeLabel(file.size), roomy ? `by ${BY[file.by] ?? file.by}` : "", file.updatedAt ? ago(file.updatedAt, now) : ""].filter(Boolean).join(" · ") }))}
+							selected={openPath}
+							onOpen={openInline}
+							onMenu={(path, at) => openFileMenu(project, path, at, openInline)}
+						/>
+						{openPath && (
+							<InlineFileViewer
+								projectId={id}
+								path={openPath}
+								onClose={() => setOpenPath(undefined)}
+								onExpand={() => {
+									const target = openPath;
+									setOpenPath(undefined);
+									void viewProjectFile(id, target).catch(failed);
+								}}
+								onDirtyChange={(dirty) => {
+									dirtyRef.current = dirty;
+								}}
+							/>
+						)}
+					</>
 				)}
 				<div className="project-card-foot">
 					<span>{`${plural(count, "file")} · ${sizeLabel(bytes)}${room}`}</span>
@@ -1092,11 +1155,40 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 		watch.observe(el);
 		return () => watch.disconnect();
 	}, [notes, all, unfolded]);
-	if (editing !== undefined)
+	if (editing !== undefined) {
+		const notesDirty = editing !== notes;
+		const saveNotes = async () => {
+			const sent = (field.current?.value ?? editing).trim();
+			try {
+				const { project: saved } = await api<{ project: Project }>(`/projects/${project.id}`, { method: "PUT", body: JSON.stringify({ notes: sent, notesRevision: revision }) });
+				// Shown as saved now, before the list comes back with it.
+				queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, ...saved } : p)) });
+				setEditing(undefined);
+			} catch (error) {
+				// The agent rewrote them meanwhile: the field keeps what was typed, and says so.
+				if ((error as { status?: number }).status === 409) {
+					setConflict(true);
+					// Its version, for when Cancel shows the notes again.
+					void queryClient.invalidateQueries({ queryKey: qk.projects });
+					return false;
+				}
+				throw error;
+			}
+		};
 		return (
 			<>
 				<FoldToggle open title="Agent's notes" summary="" controls="project-notes-body" disabled onToggle={onFold} />
-				<CardHead title="Agent's notes" note={updated} />
+				<CardHead title="Agent's notes" note={updated}>
+					<span className="project-card-actions">
+						{notesDirty && <span className="viewer-dirty">Unsaved</span>}
+						<button type="button" className="action-pill" onClick={() => setEditing(undefined)}>
+							Cancel
+						</button>
+						<ProjectButton className="primary project-save" disabled={!notesDirty} run={saveNotes}>
+							Save
+						</ProjectButton>
+					</span>
+				</CardHead>
 				<div className="project-card-body" id="project-notes-body">
 					<MarkdownEditor
 						ref={field}
@@ -1106,7 +1198,13 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 						aria-label={`The agent's notes on ${project.name}, Markdown`}
 						value={editing}
 						onChange={(event) => setEditing(event.currentTarget.value)}
-						onKeyDown={(event) => event.key === "Escape" && setEditing(undefined)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape") setEditing(undefined);
+							if (notesDirty && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+								event.preventDefault();
+								void saveNotes().catch(failed);
+							}
+						}}
 					/>
 					{conflict ? (
 						<p className="project-error" role="alert">
@@ -1115,29 +1213,8 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 					) : (
 						<p className="project-hint">Markdown. The agent reads these every turn{project.kind === "github" ? " of its coding sessions" : " while the project is open"}, keeping your corrections when it rewrites them.</p>
 					)}
-					<div ref={actions} className="project-edit-actions">
-						<ProjectButton
-							className="primary project-save"
-							disabled={editing === notes}
-							run={async () => {
-								const sent = (field.current?.value ?? editing).trim();
-								try {
-									const { project: saved } = await api<{ project: Project }>(`/projects/${project.id}`, { method: "PUT", body: JSON.stringify({ notes: sent, notesRevision: revision }) });
-									// Shown as saved now, before the list comes back with it.
-									queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, ...saved } : p)) });
-									setEditing(undefined);
-								} catch (error) {
-									// The agent rewrote them meanwhile: the field keeps what was typed, and says so.
-									if ((error as { status?: number }).status === 409) {
-										setConflict(true);
-										// Its version, for when Cancel shows the notes again.
-										void queryClient.invalidateQueries({ queryKey: qk.projects });
-										return false;
-									}
-									throw error;
-								}
-							}}
-						>
+					<div ref={actions} className="project-edit-actions project-phone-edit">
+						<ProjectButton className="primary project-save" disabled={!notesDirty} run={saveNotes}>
 							Save
 						</ProjectButton>
 						<button type="button" className="ghost" onClick={() => setEditing(undefined)}>
@@ -1147,6 +1224,7 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 				</div>
 			</>
 		);
+	}
 	return (
 		<>
 			<FoldToggle open={unfolded} title="Agent's notes" summary={updated ? updated.replace("updated ", "") : notes ? "" : "none yet"} controls="project-notes-body" onToggle={onFold} />

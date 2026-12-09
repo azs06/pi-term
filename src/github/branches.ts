@@ -1,14 +1,17 @@
-import { DEFAULT_PROTECTED } from "./git-proxy.ts";
+import { DEFAULT_GIT_POLICY, DEFAULT_PROTECTED, type GitPolicy } from "./git-proxy.ts";
 
 /**
- * Which branches are whose. The user's branch rules: the patterns of branches the agent may not push in a repo, when
- * they changed them from `DEFAULT_PROTECTED` in the app (the repo's default branch is protected whatever they say;
- * git-proxy.ts enforces both). And the branches the agent pushed, so GitHub's news about them reaches the chat
- * (webhook.ts) whatever they are called.
+ * Which branches are whose. The user's branch rules: global default protected patterns (editable from Settings → Git,
+ * defaulting to `DEFAULT_PROTECTED`), per-repo overrides, Git push security policy (`DEFAULT_GIT_POLICY`), and the
+ * branches the agent pushed so GitHub's news about them reaches the chat (webhook.ts) whatever they are called.
  */
 
 /** A repo's own rules: `branch-rules:<owner/repo>` (lowercase). */
 const RULES_PREFIX = "branch-rules:";
+/** Custom global default protected branch patterns (when absent, `DEFAULT_PROTECTED` applies). */
+const DEFAULTS_KEY = "branch-rules-defaults";
+/** Git push security policy overrides (when absent, `DEFAULT_GIT_POLICY` applies). */
+const POLICY_KEY = "git-policy";
 /** A branch the agent pushed: `agent-branch:<owner/repo>:<branch>` (the repo lowercase). */
 const PUSHED_PREFIX = "agent-branch:";
 /** A pushed branch is remembered this long after its last push, and at most this many, the newest kept. */
@@ -63,9 +66,55 @@ export class Branches {
 		this.kv.delete(RULES_PREFIX + repo);
 	}
 
+	/** Global default protected branch patterns (custom if saved, otherwise `DEFAULT_PROTECTED`). */
+	defaults(): string[] {
+		const saved = this.kv.get<RepoRules>(DEFAULTS_KEY);
+		return saved ? [...saved.protect] : [...DEFAULT_PROTECTED];
+	}
+
+	/** Replace the global default protected patterns (`protect` already checked with `validPatterns`). */
+	setDefaults(protect: readonly string[]): void {
+		this.kv.put(DEFAULTS_KEY, { protect, at: this.now() } satisfies RepoRules);
+	}
+
+	/** Reset global default protected patterns back to `DEFAULT_PROTECTED`. */
+	resetDefaults(): void {
+		this.kv.delete(DEFAULTS_KEY);
+	}
+
+	/** Git push security policy (saved overrides merged over `DEFAULT_GIT_POLICY`). */
+	policy(): GitPolicy {
+		const saved = this.kv.get<Partial<GitPolicy>>(POLICY_KEY);
+		return {
+			autoGithubPush: saved?.autoGithubPush ?? DEFAULT_GIT_POLICY.autoGithubPush,
+			protectDefaultBranch: saved?.protectDefaultBranch ?? DEFAULT_GIT_POLICY.protectDefaultBranch,
+			allowTags: saved?.allowTags ?? DEFAULT_GIT_POLICY.allowTags,
+			allowDeletes: saved?.allowDeletes ?? DEFAULT_GIT_POLICY.allowDeletes,
+		};
+	}
+
+	/** Update one or more fields of the Git push security policy. */
+	setPolicy(patch: Partial<GitPolicy>): GitPolicy {
+		const next: GitPolicy = {
+			...this.policy(),
+			...(typeof patch.autoGithubPush === "boolean" ? { autoGithubPush: patch.autoGithubPush } : {}),
+			...(typeof patch.protectDefaultBranch === "boolean" ? { protectDefaultBranch: patch.protectDefaultBranch } : {}),
+			...(typeof patch.allowTags === "boolean" ? { allowTags: patch.allowTags } : {}),
+			...(typeof patch.allowDeletes === "boolean" ? { allowDeletes: patch.allowDeletes } : {}),
+		};
+		this.kv.put(POLICY_KEY, next);
+		return next;
+	}
+
+	/** Reset Git push security policy back to `DEFAULT_GIT_POLICY`. */
+	resetPolicy(): GitPolicy {
+		this.kv.delete(POLICY_KEY);
+		return { ...DEFAULT_GIT_POLICY };
+	}
+
 	/** The rules screen: the defaults, then each repo with its own. */
 	view(): { defaults: readonly string[]; repos: { repo: string; protect: string[] }[] } {
-		return { defaults: DEFAULT_PROTECTED, repos: Object.entries(this.rules()).map(([repo, protect]) => ({ repo, protect })).sort((a, b) => a.repo.localeCompare(b.repo)) };
+		return { defaults: this.defaults(), repos: Object.entries(this.rules()).map(([repo, protect]) => ({ repo, protect })).sort((a, b) => a.repo.localeCompare(b.repo)) };
 	}
 
 	/** GitHub took the agent's push of these branches. */

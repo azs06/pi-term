@@ -58,7 +58,7 @@ export function AddMenu() {
 	};
 
 	return (
-		<div id="add-menu" className="message-menu add-menu" role="menu" aria-label="Add" popover="auto" ref={ref} onBeforeToggle={onBeforeToggle} onToggle={onToggle} onKeyDown={onKeyDown}>
+		<div id="add-menu" className="message-menu add-menu surface-raised" role="menu" aria-label="Add" popover="auto" ref={ref} onBeforeToggle={onBeforeToggle} onToggle={onToggle} onKeyDown={onKeyDown}>
 			<button type="button" id="add-photos" className="menu-row" role="menuitem" onClick={item(() => pickers.photos.current?.click())}>
 				<Icon path={IMAGE_ICON} size={20} /><span>Photos</span>
 			</button>
