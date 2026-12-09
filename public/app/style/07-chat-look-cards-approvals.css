@@ -1372,7 +1372,7 @@ body[data-thread] .bar-agent-next {
 		align-items: center;
 		column-gap: var(--space-1-5);
 		row-gap: var(--space-1);
-		padding: var(--space-1-5) 0;
+		padding: var(--space-2) var(--space-3);
 	}
 	.brief-disclosure > summary > .brief-chevron {
 		grid-column: 1;
@@ -1392,9 +1392,6 @@ body[data-thread] .bar-agent-next {
 	}
 	.brief-peek {
 		display: none;
-	}
-	.brief-rail {
-		padding-inline: 0;
 	}
 	.item:is(.job, .capture, .ticker, .github, .plugin) > details.card > summary {
 		display: grid;
