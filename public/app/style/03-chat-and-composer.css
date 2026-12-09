@@ -844,12 +844,12 @@
 	font-size: var(--font-size-14);
 }
 
-/* "Thinking ›" in the muted line a burst of tool calls uses; while it thinks, the live dot leads it in ink, as the
-   tail's "Working" (.item.working). Settled, in a past turn, it is quiet again. */
+/* "Thinking ›" in the muted line a burst of tool calls uses, its brain before it; while it thinks, the line is in ink
+   and the brain green, as the tail's "Working" (.item.working) dot. Settled, in a past turn, it is quiet again. */
 .item.thinking summary {
 	display: inline-flex;
 	align-items: center;
-	gap: var(--space-2);
+	gap: var(--space-1-5);
 	min-height: var(--control-h-sm);
 	padding: 0 var(--space-2);
 	margin-left: calc(-1 * var(--space-2));
@@ -861,16 +861,12 @@
 		background-color var(--duration-fast) var(--ease-standard),
 		color var(--duration-fast) var(--ease-standard);
 }
-.item.thinking summary .live-mark {
-	display: none;
-}
 .item.thinking[data-live="true"]:has(+ .item.working) summary {
-	gap: var(--space-2);
 	font-weight: 500;
 	color: var(--color-text);
 }
-.item.thinking[data-live="true"]:has(+ .item.working) summary .live-mark {
-	display: block;
+.item.thinking[data-live="true"]:has(+ .item.working) summary .work-icon {
+	color: var(--color-success-solid);
 }
 .item.thinking summary:hover {
 	background: var(--color-tint-subtle);
@@ -1567,8 +1563,18 @@
 .tool-group[open] > summary::after {
 	transform: rotate(90deg);
 }
-.tool-group > summary > span:first-child {
+.tool-group > summary > span {
 	min-width: 0;
+}
+/* The mark leading a line of work (Rows.tsx workIcon): brain, a kind's own mark, or the hammer. Faint, as the line's
+   chevron; in the line's ink on hover. */
+.work-icon {
+	flex: none;
+	color: var(--color-text-faint);
+	transition: color var(--duration-fast) var(--ease-standard);
+}
+:is(.item.thinking summary, .tool-group > summary, .trace-fold > summary):hover .work-icon {
+	color: currentColor;
 }
 .tool-group-failed {
 	color: var(--color-danger);

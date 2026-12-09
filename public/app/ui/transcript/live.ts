@@ -323,7 +323,7 @@ export function turnTraces(rows: readonly RowKind[], busy: boolean, pinned?: Rea
  * "Thought · " prefixed when the trace also includes thinking), and the failed count separated so only it takes the
  * danger colour.
  */
-export function traceSummary(hasThinking: boolean, tools: readonly { name: string; status?: string; isError?: boolean }[]): { words: string; state: string } {
+export function traceSummary(hasThinking: boolean, tools: readonly { name: string; args?: unknown; status?: string; isError?: boolean }[]): { words: string; state: string } {
 	if (tools.length === 0) return { words: "Thinking", state: "" };
 	const failed = tools.filter((tool) => tool.status === "done" && tool.isError).length;
 	const parts = summaryParts(toolGroupSummary(tools, false), failed);

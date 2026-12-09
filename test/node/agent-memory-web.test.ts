@@ -252,7 +252,7 @@ describe("Main's brief request", () => {
 			sections: [
 				{ label: "Previous brief", meta: "from 2026-10-20", text: "No travel preferences recorded yet." },
 				{ label: "Agent's notes", text: "Asked user for May dates." },
-				{ label: "Instructions sent to Main", text: "Search your memory (recall, zoom) for what it needs.", mono: true },
+				{ label: "Instructions sent to Main", text: "Search your memory (recall, zoom) for what it needs.", instructions: true },
 			],
 		});
 
@@ -279,7 +279,7 @@ describe("Main's brief request", () => {
 			sections: [
 				{ label: "Current notes", meta: "edited by you · 2026-10-19", text: "Design system in progress." },
 				{ label: "Coding sessions", meta: "2 sessions", text: "- Session 1: branch main\n- Session 2: branch polish" },
-				{ label: "Instructions sent to Atlas", text: "Find what changed.", mono: true },
+				{ label: "Instructions sent to Atlas", text: "Find what changed.", instructions: true },
 			],
 		});
 
