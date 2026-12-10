@@ -62,20 +62,8 @@ export function publishedMeta(item: GalleryItem): string {
 	return `${item.demo ? "Demo" : item.kind === "page" ? "Page" : "App"} · v${item.version}`;
 }
 
-/** The preview's line: Cloudflare's, its build's state, and that anyone with the link can open it (PiTerm can't stop it). */
+/** The preview's line: Cloudflare's, and its build's state. That anyone with the link can open it is the row's badge. */
 export function previewMeta(preview: BranchPreview): string {
 	const state = preview.state === "building" ? "building" : preview.state === "failed" ? "last build failed" : "ready";
-	return `Cloudflare preview · ${state} · public, managed on Cloudflare`;
-}
-
-/** A link's host and path, shortened, as the row shows it. */
-export function shortUrl(url: string): string {
-	try {
-		const parsed = new URL(url);
-		const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/$/, "");
-		const text = `${parsed.host}${path}`;
-		return text.length > 48 ? `${text.slice(0, 47)}…` : text;
-	} catch {
-		return url;
-	}
+	return `Cloudflare preview · ${state}`;
 }
