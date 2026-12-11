@@ -48,10 +48,11 @@ node scripts/visual.ts check              the styleguide's contrast and touch ta
 ```
 
 CI also draws the styleguide against your PR's base (`.github/workflows/visual.yml`). If your change is meant to
-change what it shows, add the `visual-change` label and read the diff in the run's artifact. Rest, hover, and active
-shots compare strictly (0 px over the 2-level anti-aliasing tolerance); forced `--focus--` shots allow up to 150
-over-tolerance pixels for Chromium's focus-outline compositing jitter (still catching a checkbox's ~216 px focus ring),
-and `summary.md` lists every allowed focus shot with its pixel count. For a change that should
+change what it shows, add the `visual-change` label and read the diff in the run's artifact. Rest shots compare
+strictly (0 px over the 2-level anti-aliasing tolerance); forced `--hover--` and `--active--` shots allow up to 10
+over-tolerance pixels for a control's edge landing a pixel apart between runs, and forced `--focus--` shots up to 150
+for Chromium's focus-outline compositing jitter (still catching a checkbox's ~216 px focus ring). `summary.md` lists
+every allowed shot with its pixel count. For a change that should
 show nothing (moving rules, folding selectors), also draw the app's routes against your base, with the app running
 (`npm run dev`). `VISUAL_URL` is the app (default `http://localhost:8787`), `VISUAL_TOKEN` its token (default `dev`),
 `VISUAL_PROJECT` the project page to draw (`#p/<id>`; default the app's first project). Besides each page at rest it
