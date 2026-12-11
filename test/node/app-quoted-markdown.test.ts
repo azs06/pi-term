@@ -227,7 +227,9 @@ describe("the Markdown field", () => {
 		act(() => root.render(createElement(Wrong, { invalid: false })));
 		const preview = host.querySelectorAll<HTMLButtonElement>(".md-editor-tab")[1];
 		act(() => preview?.click());
-		act(() => preview?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		act(() => {
+			preview?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		});
 		expect(escaped).toBe(1);
 		act(() => root.render(createElement(Wrong, { invalid: true })));
 		expect(host.querySelector<HTMLTextAreaElement>("textarea")?.hidden).toBe(false);
@@ -250,7 +252,9 @@ describe("the Markdown field", () => {
 		const tools = [...host.querySelectorAll<HTMLButtonElement>(".md-editor-tool")];
 		expect(tools.filter((b) => b.tabIndex === 0)).toHaveLength(1);
 		tools[0]?.focus();
-		act(() => tools[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+		act(() => {
+			tools[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+		});
 		expect(document.activeElement?.getAttribute("aria-label")).toBe("Italic");
 		expect(tools[1]?.tabIndex).toBe(0);
 	});

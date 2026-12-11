@@ -208,14 +208,14 @@ describe("switching chats while attached", () => {
 	it("fails a switch to a chat deleted as it opens, and a new chat the server won't make", () => {
 		const focus = inWriter();
 		const ticket = focus.ticket();
-		focus.open(gateFor({ id: 15 }, "r1", true));
+		void focus.open(gateFor({ id: 15 }, "r1", true));
 		// As src/clients.ts attach sends it: the chat is gone between `open` and its stream.
 		expect(focus.frame({ type: "error", message: "that chat is gone (unknown conversation); showing the main chat" })?.step).toBe("wait");
 		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" })).toEqual({ step: "fail", reason: "that chat is gone (unknown conversation); showing the main chat" });
 		focus.frame(snapshot(1));
 		expect(focus.stale(ticket)).toBe(true);
 		const next = focus.ticket();
-		focus.open(gateFor({ new: "temp" }, "r2", true));
+		void focus.open(gateFor({ new: "temp" }, "r2", true));
 		expect(focus.frame({ type: "error", requestId: "r2", message: "can't open that chat (no); showing the main chat" })?.step).toBe("fail");
 		expect(focus.stale(next)).toBe(true);
 	});

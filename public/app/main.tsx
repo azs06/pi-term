@@ -33,7 +33,7 @@ installRouter();
 signInReturn();
 applyRoute();
 void start({ early: true });
-setupPush();
+void setupPush();
 installNotificationTaps();
 // The agents' records: a new agent's chat is named from them before its row is listed.
 void queryClient.prefetchQuery(agentsQuery);

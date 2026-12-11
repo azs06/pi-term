@@ -57,7 +57,6 @@ export default defineConfig({
 		"react/set-state-in-effect": "off",
 		"typescript/consistent-type-imports": "off",
 		"typescript/no-explicit-any": "off",
-		"typescript/no-floating-promises": "off",
 		"typescript/no-non-null-assertion": "off",
 		"typescript/no-unnecessary-type-assertion": "off",
 		"typescript/no-unsafe-argument": "off",
@@ -96,13 +95,6 @@ export default defineConfig({
 			files: ["runner/notes.ts"],
 			rules: {
 				"no-unused-vars": "off",
-			},
-		},
-		{
-			// The preset turns these on again for TypeScript files
-			files: ["**/*.{ts,tsx,mts,cts}"],
-			rules: {
-				"@typescript-eslint/no-floating-promises": "off",
 			},
 		},
 	],
