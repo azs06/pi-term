@@ -1,4 +1,4 @@
-import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useState } from "react";
 import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine, mainLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";

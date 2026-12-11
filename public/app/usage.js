@@ -113,8 +113,6 @@ function html(name, className, text) {
 	return element;
 }
 
-/** A value the machine produced, in the mono, inside a line of words. */
-const mono = (text) => html("span", "mono", text);
 /** A figure inside a sentence: the sentence's own face with even-width digits, in the text's ink (a line made only of
     figures is the mono, mono() above). */
 const figureInWords = (text) => html("span", "usage-value", text);

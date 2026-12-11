@@ -30,7 +30,6 @@ export default defineConfig({
 		"no-promise-executor-return": "off",
 		"no-unsafe-optional-chaining": "off",
 		"no-unused-expressions": "off",
-		"no-unused-vars": "off",
 		"no-useless-assignment": "off",
 		"no-useless-escape": "off",
 		"object-shorthand": "off",
@@ -92,6 +91,13 @@ export default defineConfig({
 		"unicorn/prefer-top-level-await": "off",
 	},
 	overrides: [
+		{
+			// runner/*.ts is hashed into the cloud image: fix these with the next runner change and its `npm run image`
+			files: ["runner/notes.ts"],
+			rules: {
+				"no-unused-vars": "off",
+			},
+		},
 		{
 			// The preset turns these on again for TypeScript files
 			files: ["**/*.{ts,tsx,mts,cts}"],

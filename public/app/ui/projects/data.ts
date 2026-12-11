@@ -10,7 +10,7 @@ import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
 import { current, notify } from "../../store/conversation.ts";
-import { api, authHeaders, getOrNothing, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
+import { api, authHeaders, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
 import { type FileListing, listedProjects, type Project, type PullRequest, type Session, type TrashListing } from "../../store/projects.ts";
 import type { Attachment, Photo } from "../../store/types.ts";
