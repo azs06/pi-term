@@ -83,7 +83,6 @@ export function attachmentsExtension(bucket: R2Bucket, baseUrl: string) {
 /** Attachments are kept this long; the agent saves what it needs onto a machine well before. */
 export const ATTACHMENT_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 
-/** Delete attachments older than ATTACHMENT_MAX_AGE_MS and one-time tokens left behind; returns how many went. */
 export async function pruneAttachments(bucket: R2Bucket, now = Date.now()): Promise<number> {
 	let removed = 0;
 	for (const prefix of ["attachments/", "attachment-tokens/"]) {

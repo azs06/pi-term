@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { hideToast } from "../../lib/toast.ts";
 import { useApp } from "../../store/hooks.ts";
 
-/** #toast: lib/toast.ts's word, a popover so it shows over an open page (Settings, a diff) too. */
+/** A popover so it shows over an open page (Settings, a diff) too */
 export function Toast() {
 	const toast = useApp((s) => s.ui.toast);
 	const ref = useRef<HTMLDivElement>(null);

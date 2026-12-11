@@ -1,7 +1,3 @@
-/*
- * A project's icon & colour picker: opens from the project icon in the page header (or ⋯ → Change icon…), and inline
- * in the New folder sheet. Offers curated stroke icons tinted in six theme-aware colours, plus any single emoji.
- */
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { emojiAvatar } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -36,7 +32,6 @@ function applyAppearance(project: Project, change: { icon?: string; color?: stri
 	};
 }
 
-/** Optimistically apply a project's icon/colour change, persist via PUT /projects/:id, and roll back on failure. */
 export async function updateProjectAppearance(project: Project, change: { icon?: string; color?: string }): Promise<void> {
 	const seq = (saveSeq.get(project.id) ?? 0) + 1;
 	saveSeq.set(project.id, seq);
@@ -61,17 +56,12 @@ export async function updateProjectAppearance(project: Project, change: { icon?:
 	}
 }
 
-/**
- * Clickable project icon tile with an anchored popover picker. Used in PageHead (desktop top bar) and .project-head
- * (narrow screens); also toggled from the project's ⋯ menu via local.iconPicker.
- */
 export function ProjectIconPicker({ project, size = 18 }: { project: Project; size?: number }) {
 	const open = useLocal((s) => s.iconPicker === project.id);
 	const button = useRef<HTMLButtonElement>(null);
 	const pop = useRef<HTMLDivElement>(null);
 	const [tab, setTab] = useState<Tab>(() => (emojiAvatar(project.icon) ? "emoji" : "icons"));
 
-	// Close when switching to another project.
 	useEffect(() => () => setProjectIconPicker(undefined), [project.id]);
 
 	useLayoutEffect(() => {
@@ -157,7 +147,6 @@ export function ProjectIconPicker({ project, size = 18 }: { project: Project; si
 	);
 }
 
-/** Colour swatches + curated line icon grid. */
 function IconsTab({
 	kind,
 	icon,
@@ -299,7 +288,6 @@ function EmojiTab({ icon, onPick }: { icon?: string; onPick: (emoji: string) => 
 	);
 }
 
-/** Inline icon + colour picker used inside the New folder sheet. */
 export function ProjectAppearanceFields({
 	icon,
 	color,

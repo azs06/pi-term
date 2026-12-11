@@ -44,7 +44,6 @@ it("lists a script's calls with what each was on", () => {
 	).toBe("Tool calls:\n- read src/a.ts\n- web_fetch https://x (failed)\n- date (cancelled)");
 });
 
-/** The codemode tool over fake tools, run directly with a stand-in for the harness's api. */
 function codemodeWith(tools: ToolRegistration[], outward: (call: { name: string; arguments: Record<string, unknown> }, conversationId: string) => string | undefined | Promise<string | undefined> = () => undefined) {
 	const tool = codemodeExtension({ loader, tools, outward }).tools![0];
 	return async (code: string) => {

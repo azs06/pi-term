@@ -126,7 +126,6 @@ async function ensurePolicy(name: string, wanted: { decision: string; include: R
 }
 
 async function main(): Promise<void> {
-	// 1. Organization
 	const org = await cf<{ auth_domain?: string; name?: string }>("GET", "/access/organizations").catch((error) => {
 		throw new Error(`Zero Trust is not set up on this account (${error.message}). Enable it at https://one.dash.cloudflare.com first.`);
 	});
@@ -134,13 +133,12 @@ async function main(): Promise<void> {
 	if (!teamDomain) throw new Error("the Zero Trust organization has no team domain yet; finish onboarding at https://one.dash.cloudflare.com");
 	console.log(`team domain: ${teamDomain}`);
 
-	// 2. One-time PIN login
 	const idps = await cf<{ id: string; type: string }[]>("GET", "/access/identity_providers");
 	let otp = idps.find((idp) => idp.type === "onetimepin");
 	if (!otp) otp = await cf<{ id: string; type: string }>("POST", "/access/identity_providers", { name: "One-time PIN", type: "onetimepin", config: {} });
 	console.log("login: email one-time PIN");
 
-	// 3. Service token for `pt` and scripts. The secret is only returned at creation, so keep it.
+	// A service token's secret is only returned at creation, so keep it.
 	const tokens = await cfList<{ id: string; name: string; client_id: string }>("/access/service_tokens");
 	let service = tokens.find((token) => token.name === SERVICE_TOKEN_NAME);
 	if (!service || !existsSync(serviceTokenPath)) {
@@ -154,7 +152,6 @@ async function main(): Promise<void> {
 		console.log(`service token: created, saved to ${serviceTokenPath}`);
 	} else console.log("service token: exists");
 
-	// 4. The app, and who may use it
 	const owner = await ensurePolicy("pi-term owner", { decision: "allow", include: [{ email: { email: allowEmail } }] });
 	const cli = await ensurePolicy("pi-term service token", { decision: "non_identity", include: [{ service_token: { token_id: service.id } }] });
 	const app = await ensureApp(APP_NAME, hostname, {
@@ -171,7 +168,7 @@ async function main(): Promise<void> {
 	});
 	console.log(`app: ${app.name} on ${app.domain} (aud ${app.aud})`);
 
-	// 5. Runners connect to /runner with their own credentials. A bypass lets them through without Access; if the
+	// Runners connect to /runner with their own credentials. A bypass lets them through without Access; if the
 	// account cannot have a path-scoped app on this hostname, runners also present the service token, which works too.
 	try {
 		const everyone = await ensurePolicy("pi-term runners bypass", { decision: "bypass", include: [{ everyone: {} }] });
@@ -181,7 +178,7 @@ async function main(): Promise<void> {
 		console.log(`bypass: not created (${error instanceof Error ? error.message : error}); runners will use the service token`);
 	}
 
-	// 6. Public file links (/s/<id>/<name>) open for anyone; the Worker serves one only while the user has made it public.
+	// Public file links (/s/<id>/<name>) open for anyone; the Worker serves one only while the user has made it public.
 	try {
 		const everyone = await ensurePolicy("pi-term runners bypass", { decision: "bypass", include: [{ everyone: {} }] });
 		const shared = await ensureApp(SHARED_NAME, `${hostname}/s`, { session_duration: "24h", policies: [{ id: everyone, precedence: 1 }] });
@@ -190,7 +187,6 @@ async function main(): Promise<void> {
 		console.log(`public file links: bypass not created (${error instanceof Error ? error.message : error}); public links will ask for sign-in`);
 	}
 
-	// 7. Switch the Worker to Access mode.
 	for (const [name, value] of [
 		["ACCESS_TEAM_DOMAIN", teamDomain],
 		["ACCESS_AUD", app.aud],
@@ -198,7 +194,7 @@ async function main(): Promise<void> {
 		execFileSync("npx", ["wrangler", "secret", "put", name], { input: value, stdio: ["pipe", "inherit", "inherit"] });
 	}
 
-	// 8. Prove it works through Access before trusting it; the bearer token is already dead at this point.
+	// Prove it works through Access before trusting it; the bearer token is already dead at this point.
 	const saved = JSON.parse(readFileSync(serviceTokenPath, "utf8"));
 	const headers = { "cf-access-client-id": saved.clientId, "cf-access-client-secret": saved.clientSecret };
 	let identity: unknown;

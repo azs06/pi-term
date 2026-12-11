@@ -67,7 +67,6 @@ describe("Hacker News's search_new watch", () => {
 			expect(seen[0]!.searchParams.get("hitsPerPage")).toBe("10");
 			expect(seen[0]!.searchParams.get("numericFilters")).toBeNull();
 
-			// Nothing new: no items, and the same cursor.
 			const quiet = await host.readWatch(gate, first.cursor, 6_000);
 			expect(quiet).toMatchObject({ ids: [], cursor: "2000|2" });
 			expect(seen[1]!.searchParams.get("numericFilters")).toBe(`created_at_i>${2_000 - WATCH_LATE_S}`);
@@ -132,7 +131,6 @@ describe("Hacker News's search_new watch", () => {
 			now += 60_000;
 			expect(await host.readWatch(gate, undefined, 6_000)).toEqual({ limitedUntil: 1_000_000 + 120_000 });
 			expect(seen).toHaveLength(1);
-			// After, it reads again.
 			now += 61_000;
 			state.limited = undefined;
 			expect(await host.readWatch(gate, undefined, 6_000)).toMatchObject({ ids: ["1"] });

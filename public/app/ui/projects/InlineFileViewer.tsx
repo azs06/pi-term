@@ -1,8 +1,3 @@
-/*
- * Inline file viewer & editor inside a folder project's Files card: clicking a file opens it right in place
- * (Markdown in MarkdownEditor, code/config/CSV/text in CodeEditor with Save, media/PDF inline, binary fallback with
- * Download), with an optional button to pop out to the full-screen #viewer dialog.
- */
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { markdown } from "../../lib/markdown.ts";
 import { sizeLabel } from "../../state.js";

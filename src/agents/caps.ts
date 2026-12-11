@@ -84,7 +84,6 @@ type Held = Unattended & { readonly agentId: string; readonly heldAt: number };
 
 const runsKey = (agentId: string, day: string) => `agent-runs:${agentId}:${day}`;
 const reservePrefix = (agentId: string) => `agent-run:${agentId}:`;
-/** The last admission's `seq`. */
 const seqKey = (agentId: string) => `agent-run-seq:${agentId}`;
 /** Work admitted (counted) on a day, by its requestId: a replay of it is the same run, counted once, settled or not. */
 const admittedPrefix = (agentId: string) => `agent-admitted:${agentId}:`;
@@ -129,15 +128,12 @@ export function forgetInWork(kv: SyncKvStorage, erase: (text: string) => string)
 	return changed;
 }
 
-/** An agent with a daily spend limit. */
 type SpendCapped = AgentRecord & { readonly dailyUsd: number };
-/** Whether `spent` is at or over the agent's daily spend limit; never, for one with none. */
 const spentOver = (record: AgentRecord, spent: number): record is SpendCapped => record.dailyUsd !== null && spent >= record.dailyUsd;
 
 export type CapsDeps = {
 	readonly kv: SyncKvStorage;
 	readonly agents: Agents;
-	/** What an agent's calls were billed since a time (the usage ledger). */
 	readonly spent: (agentId: string, since: number) => number;
 	readonly harness: () => Harness;
 	/** The agent whose own conversation this is; none for any other. */
@@ -162,7 +158,6 @@ export class AgentCaps {
 	private readonly stopping = new Set<string>();
 	/** Whether the request of a provider session (`options.sessionId`) waits for the Mac (`relayWaits`). */
 	private readonly waiting = new Map<string, boolean>();
-	/** Agent conversations by their provider session (`conversationOfSession`). */
 	private readonly sessions = new Map<string, ConversationId>();
 
 	constructor(private readonly deps: CapsDeps) {}
@@ -175,7 +170,6 @@ export class AgentCaps {
 		return localDay(at, this.deps.timeZone);
 	}
 
-	/** Local midnight that began the day of `at`. */
 	dayStart(at = this.now()): number {
 		const [year, month, date] = this.day(at).split("-").map(Number);
 		return zonedTime(year, month, date, 0, 0, this.deps.timeZone);
@@ -222,7 +216,6 @@ export class AgentCaps {
 		return undefined;
 	}
 
-	/** A limit was reached: paused for the rest of the day (unless paused for something else already). */
 	private async capReached(record: AgentRecord): Promise<void> {
 		if (record.status === "paused" && record.pausedReason !== "cap") return;
 		const fresh = this.deps.kv.get<string>(capDayKey(record.id)) !== this.day();
@@ -326,7 +319,6 @@ export class AgentCaps {
 		await this.note(record, text, note, detail);
 	}
 
-	/** Whether work for an agent, by its requestId, is held for the Mac or admitted and not yet settled. */
 	pending(agentId: string, requestId: string): boolean {
 		return this.deps.kv.get(`${HELD_PREFIX}${requestId}`) !== undefined || this.deps.kv.get(`${reservePrefix(agentId)}${requestId}`) !== undefined;
 	}
@@ -354,7 +346,6 @@ export class AgentCaps {
 		);
 	}
 
-	/** Whether the run the conversation is in answers only unattended work (none of the user's inputs). */
 	async unattendedRun(conversationId: ConversationId, ctx: Context = context): Promise<boolean> {
 		const agentId = this.deps.agentOf(conversationId);
 		if (agentId === undefined) return false;
@@ -377,7 +368,6 @@ export class AgentCaps {
 		return true;
 	}
 
-	/** Every batch of an agent conversation's events (from its watcher): the run's spend checked, its end settled. */
 	async onEvents(conversationId: ConversationId, events: readonly AgentEvent[]): Promise<void> {
 		const agentId = this.deps.agentOf(conversationId);
 		if (agentId === undefined) return;
@@ -403,7 +393,6 @@ export class AgentCaps {
 		await this.note(record, `Stopped: ${record.name} reached its ${usd(record.dailyUsd)} daily limit.`, `agent-stopped:${run.taskId}`);
 	}
 
-	/** Runs ended: their reservations go, and their outcomes count toward the failures pause. */
 	private async ended(agentId: string, inputs: readonly string[]): Promise<void> {
 		for (const [key, reservation] of this.reservations(agentId)) {
 			const admitted = await this.mended(agentId, key, reservation);
@@ -586,7 +575,6 @@ export class AgentCaps {
 		return attributed?.reader === true ? attributed.agentId : undefined;
 	}
 
-	/** The agent a conversation's spend counts against: its own, or the one its helper works for. */
 	agentFor(conversationId: ConversationId | number): string | undefined {
 		return this.deps.agentOf(conversationId) ?? this.deps.kv.get<Attribution>(conversationAgentKey(conversationId as unknown as number))?.agentId;
 	}
@@ -681,7 +669,6 @@ export class AgentCaps {
 		return [];
 	}
 
-	/** `stopBeforeRequest` with this object's harness. */
 	private stopTask(api: HookApi, then?: () => Promise<void>): Promise<boolean> {
 		return stopBeforeRequest(this.deps.harness(), api, then);
 	}

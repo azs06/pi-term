@@ -6,12 +6,6 @@ import { answerPath, emptyState, loginTitle, machineLabel, pathNote, reduce, via
 import { canMove, chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
 import { renderUsage } from "../../public/app/usage.js";
 
-/*
- * Machines in the app and in pt (docs/multi-device.md, PR4): the Machines list, a chat's machine chip and sheet, the
- * server-sent relay path, the copy that names machines only once several are paired, Usage's By machine, and
- * `pt machines`. With one Mac and the cloud machine every word stays as it was.
- */
-
 const NOW = Date.UTC(2026, 11, 1, 12);
 const MAC = { runnerId: "mac", hostname: "MacBook-Pro", online: true, models: ["openai/gpt-6.1-sol"], primary: true, state: "online" as const, os: "darwin" };
 const CLOUD = { runnerId: "cloud", hostname: "cloud", online: true, models: [] };
@@ -45,7 +39,6 @@ describe("the Machines list", () => {
 			{ id: "office", name: "Office PC", hostname: "OFFICE-PC", state: "online", label: "online", restricted: true, platform: "Windows (WSL)" },
 			{ id: "cloud", name: "Cloud", hostname: "cloud", state: "online", label: "online" },
 		]);
-		// A machine named by the user is called that everywhere; the Mac without a name stays "Mac".
 		expect(machineLabel([MAC, LINUX], "box")).toBe("Linux box");
 		expect(machineLabel([{ ...MAC, name: "Studio" }], "mac")).toBe("Studio");
 		expect(machineLabel([MAC], "mac")).toBe("Mac");
@@ -58,7 +51,6 @@ describe("the machine chip and sheet", () => {
 		expect(showsMachineChip([MAC, LINUX, CLOUD], VIEW)).toBe(true);
 		expect(showsMachineChip([MAC, LINUX, CLOUD], null)).toBe(false);
 		expect(chipText([MAC, LINUX], VIEW)).toEqual({ name: "Mac", state: "online" });
-		// Its machine asleep, the chat goes to the cloud machine: the chip says so.
 		expect(chipText([MAC, LINUX], { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" })).toEqual({ name: "Cloud", note: "Linux box asleep", state: "online" });
 	});
 
@@ -74,19 +66,15 @@ describe("the machine chip and sheet", () => {
 		]);
 		expect(options[0]).toMatchObject({ name: "Automatic", state: "Mac while it's awake, Cloud while it sleeps" });
 		expect(canMove(options, "mac")).toBe(true);
-		// Put on the primary, the chat is there, and Automatic can be picked instead.
 		const pinned = sheetOptions([MAC, LINUX, OFFICE, CLOUD], { ...VIEW, pref: "pin" });
 		expect(pinned.filter((o) => o.current).map((o) => o.id)).toEqual(["mac"]);
 		expect(canMove(pinned, "auto")).toBe(true);
-		// A coding session has one machine: no Automatic.
 		const session = sheetOptions([MAC, LINUX, OFFICE, CLOUD], { ...VIEW, session: true });
 		expect(session.map((o) => o.id)).toEqual(["mac", "box", "office", "cloud"]);
 		expect(session.find((o) => o.id === "mac")?.current).toBe(true);
 		expect(session.find((o) => o.id === "office")?.disabled).toBe("Restricted: no GitHub for a coding session");
-		// An open project holds the chat on the cloud machine: nothing can be picked.
 		const locked = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", work: "cloud", why: "project", locked: "project" });
 		expect(locked.every((o) => o.disabled === "A project is open")).toBe(true);
-		// No cloud machine that keeps its work: it isn't offered.
 		expect(sheetOptions([MAC, LINUX], { ...VIEW, cloud: undefined }).map((o) => o.id)).toEqual(["auto", "mac", "box"]);
 		expect(sheetOptions([MAC, LINUX], { ...VIEW, cloud: undefined })[0]?.state).toBe("Mac while it's awake");
 	});
@@ -162,7 +150,6 @@ describe("Usage by machine", () => {
 			["Mac", "1", "3.3k", "", "≈ $0.10", ""],
 		]);
 		expect(lead.querySelector(".usage-note")?.textContent).toContain("your machines' own logins");
-		// One machine of the user's: no such table, and the note says the Mac as before.
 		const alone = document.createElement("div");
 		const aloneRail = document.createElement("div");
 		renderUsage(alone, aloneRail, report, { days: 30, metric: "cost", day: "2026-12-01" }, undefined, usageMachineNamer([MAC, CLOUD]));
@@ -209,7 +196,6 @@ describe("review fixes (PR #318)", () => {
 			["box", "online"],
 			["cloud", "online"],
 		]);
-		// Nothing paired yet (or only cloud online): Cloud alone, no phantom Mac.
 		expect(deriveMachines([CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "online"]]);
 		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "stopped"]]);
 	});
@@ -256,7 +242,6 @@ describe("review fixes (PR #318)", () => {
 		stateWith([MAC, LINUX, CLOUD]);
 		expect(viaWords("mac", [MAC, CLOUD])).toBe("via Mac");
 		expect(loginTitle("mac", [MAC, CLOUD], "Claude Sonnet 5.5")).toBe("your ChatGPT login on the Mac; while the Mac can't, Claude Sonnet 5.5 answers");
-		// A state of one Mac's, read on its own: its sign-in note says the Mac.
 		const one = { ...emptyState(), choices: [{ ...CHOICES[0], signIn: { state: "signed-out" } }, CHOICES[1]], agent: { model: { provider: "openai", modelId: "gpt-6.1-sol" } }, runners: [MAC, CLOUD], machine: { ...VIEW, relay: { "openai/gpt-6.1-sol": null } } } as never;
 		expect(answerPath(one)).toMatchObject({ why: "you're signed out of ChatGPT in pi on the Mac", until: "until you sign in to ChatGPT again on the Mac (run `pi` and log in)" });
 		expect(answerPath(one)).not.toHaveProperty("said");
@@ -279,7 +264,6 @@ describe("review fixes (PR #318)", () => {
 		expect(projectMachines("me/app", git, [MAC, awakeBox, OFFICE], true)).toEqual({ local: MAC, elsewhere: [{ runnerId: "box", name: "Linux box" }, { runnerId: "office", name: "Office PC" }] });
 		// The box went to sleep since /git was read, and the Mac /git read is asleep too: neither is active.
 		expect(projectMachines("me/app", git, [{ ...MAC, online: false }, LINUX, OFFICE], true)).toEqual({ local: undefined, elsewhere: [{ runnerId: "office", name: "Office PC" }] });
-		// Offline, nothing is said to be active.
 		expect(projectMachines("me/app", git, [MAC, awakeBox, OFFICE], false)).toEqual({ local: undefined, elsewhere: [] });
 	});
 
@@ -296,7 +280,6 @@ describe("review fixes (PR #318)", () => {
 		expect(lines.shown("x", false)).toBeUndefined();
 		expect(lines.late("x")).toBe("x");
 		expect(lines.late("x")).toBeUndefined();
-		// One machine: printed with the snapshot, as before.
 		expect(lines.shown("Mac online (MacBook-Pro) · GPT via Mac", true)).toBe("Mac online (MacBook-Pro) · GPT via Mac");
 	});
 });
@@ -306,11 +289,8 @@ describe("review fixes, round 2 (PR #318)", () => {
 		const view = { ...VIEW, machine: "cloud", home: "mac", work: "cloud", why: "kept", pref: "pin" as const };
 		const awakeBox = { ...LINUX, online: true };
 		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), "box")).toBe(true);
-		// The box went to sleep while the chat's work on the cloud machine must be copied to it.
 		expect(canMove(sheetOptions([MAC, LINUX, CLOUD], { ...view, handoff: true }), "box")).toBe(false);
-		// A project opened.
 		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], { ...view, locked: "project" }), "box")).toBe(false);
-		// Where the chat is, or nothing picked.
 		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), "cloud")).toBe(false);
 		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), undefined)).toBe(false);
 	});
@@ -339,15 +319,12 @@ describe("review fixes, round 2 (PR #318)", () => {
 	it("describes an unfit session machine accurately in the chip, sheet, and pt status line", () => {
 		const unfitMac = { ...MAC, canHostSessions: false };
 		const fitBox = { ...LINUX, online: true, canHostSessions: true };
-		// Routed to cloud because primary has no checkout folder.
 		const onCloud = { ...VIEW, machine: "cloud", home: "mac", work: "mac", why: "unfit", session: true as const };
 		expect(chipText([unfitMac, CLOUD], onCloud)).toEqual({ name: "Cloud", note: "Mac has no checkout folder", state: "online" });
 		expect(chatMachineLine([unfitMac, CLOUD], onCloud)).toBe("this chat's tools run on the cloud machine (Mac has no checkout folder)");
-		// Pinned on unfit Mac.
 		const onMac = { ...VIEW, machine: "mac", home: "mac", work: "mac", why: "unfit", pref: "pin" as const, session: true as const };
 		expect(chipText([unfitMac, CLOUD], onMac)).toEqual({ name: "Mac", note: "no checkout folder", state: "online" });
 		expect(chatMachineLine([unfitMac, CLOUD], onMac)).toBe("this chat's tools run on Mac (no checkout folder)");
-		// Machine sheet disables unfit Personal machine for coding sessions, but keeps it enabled for normal chats.
 		const sessionOpts = sheetOptions([unfitMac, fitBox, CLOUD], onMac);
 		expect(sessionOpts.find((o) => o.id === "mac")?.disabled).toContain("No writable folder outside ~/workspace");
 		expect(sessionOpts.find((o) => o.id === "box")?.disabled).toBeUndefined();

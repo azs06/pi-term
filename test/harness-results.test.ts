@@ -10,7 +10,6 @@ it("tells a result the harness wrote for a call that never ran, or was cut off, 
 	expect(harnessWrote(error("tool_unavailable", [{ type: "text", text: "half" }]))).toBe("cut-off");
 	// A later hook's diagnostics don't hide the harness's.
 	expect(harnessWrote({ output: [], isError: true, diagnostics: [{ severity: "error", code: "blocked", message: "" }, { severity: "info", code: "machine", message: "" }] } as never)).toBe("never-ran");
-	// The tool's own results: a success, an error of its own, a throw.
 	expect(harnessWrote({ output: [{ type: "text", text: "ok" }] } as never)).toBeUndefined();
 	expect(harnessWrote({ output: [], isError: true } as never)).toBeUndefined();
 	expect(harnessWrote(error("tool_error"))).toBeUndefined();

@@ -40,18 +40,15 @@ export type AgentsExtensionDeps = {
 	 * `fixedBrief`, pi-term's brief for a scout it made (src/agents/scouts.ts).
 	 */
 	readonly list: () => readonly ListedAgent[];
-	/** The drafts waiting for the user's card. */
 	readonly drafts: () => readonly AgentDraft[];
 	/** An agent's chat, newest first, from `maxEntryId` down. */
 	readonly entries: (agent: AgentRecord, query: { readonly maxEntryId?: EntryId }, limit: number, cursor: Cursor | undefined) => Promise<Page<EntryRecord, Cursor>>;
-	/** The user's time zone, for the times `read` shows. */
 	readonly timeZone: () => string;
 	/**
 	 * An agent's chat is going back into a conversation (`read`): one a scout's (an agent with an integration) holds
 	 * other people's words, so the run reading it is marked untrusted, as one reading an integration's results is.
 	 */
 	readonly reading?: (conversationId: ConversationId, agent: AgentRecord) => Promise<void>;
-	/** Store a brief, dated now. */
 	readonly setBrief: (agentId: string, brief: string) => void;
 	/**
 	 * Send Main's words into the agent's chat, framed as from Main, under the hop, chain and pair limits of messages
@@ -81,7 +78,6 @@ export type AgentsExtensionDeps = {
 	readonly offered?: () => readonly { readonly name: string; readonly tools: readonly string[] }[];
 };
 
-/** An agent as `list` shows it. */
 export type ListedAgent = AgentRecord & { readonly today: Today; readonly scheduleText: string; readonly fixedBrief?: string };
 
 /** An integration as Main's prompt and `list` name it; `scout`, when it goes to a scout rather than Main (src/agents/scouts.ts). */
@@ -119,10 +115,8 @@ export const READ_CHARS = 32_000;
 const READ_MESSAGE_CHARS = 4_000;
 const READ_LIMIT = 30;
 const READ_MAX = 100;
-/** Main's words to an agent, at most: as an agent's to another. */
 export const MESSAGE_CHARS = AGENT_MESSAGE_CHARS;
 
-/** The header of a message from Main in an agent's chat (§18.5), as an agent's to another has (src/agents/messages.ts). */
 export const fromMain = (ref: string) => messageHeader("Main", "main", ref);
 
 /**
@@ -137,7 +131,6 @@ const out = (text: string, isError = false) => ({ output: [{ type: "text" as con
 /** A message that went to an agent: the app's step names it, and says while it works (public/app/state.js `agentAsk`). */
 const sentTo = (text: string, agent: Pick<AgentRecord, "id" | "name">) => ({ ...out(text), details: { agentId: agent.id, agentName: agent.name } });
 
-/** What a schedule takes (propose_agent, propose_edit), an integration's watch apart. */
 const ScheduleFields = {
 	every_minutes: Type.Optional(Type.Integer({ description: `check every N minutes (at least ${MIN_GATED_MINUTES} with a watch, ${MIN_UNGATED_MINUTES} without)` })),
 	daily_at: Type.Optional(Type.String({ description: 'check daily at this 24-hour local time, e.g. "08:30" (instead of every_minutes)' })),
@@ -215,7 +208,6 @@ function parametersFor(watches: boolean, integrations: boolean, scouted: boolean
 	return found;
 }
 
-/** A schedule argument as POST or PATCH /agents takes it (`schedule` and `gate`, null for none), or why it can't be. */
 function scheduleInput(schedule: Args["schedule"]): Pick<AgentInput, "schedule" | "gate"> | string {
 	if (schedule === undefined) return {};
 	if (schedule === null) return { schedule: null };
@@ -227,7 +219,6 @@ function scheduleInput(schedule: Args["schedule"]): Pick<AgentInput, "schedule" 
 	};
 }
 
-/** The settings an action gives, as POST or PATCH /agents takes them: only those given. */
 function inputOf(args: Args): AgentInput {
 	const at = args.model?.indexOf("/") ?? -1;
 	const fields: Record<string, unknown> = {
@@ -250,7 +241,6 @@ function inputOf(args: Args): AgentInput {
 
 const money = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** One agent as `list` shows it; its integrations (`integrations`, by id) apart from its other tools. */
 function agentLine(agent: ListedAgent, integrations: readonly Integration[] = [], reader: "main" | "job" = "main"): string {
 	const main = reader === "main";
 	const state = agent.status === "paused" ? `paused (${agent.pausedReason === "main" ? (main ? "by you" : "by Main") : agent.pausedReason === "cap" ? "today's limit" : agent.pausedReason === "failures" ? "its runs failed" : "by the user"})` : "active";
@@ -295,7 +285,6 @@ export async function readChat(
 	let more = false;
 	let cursor: Cursor | undefined;
 	pages: do {
-		// Newest first.
 		const page = await entries(agent, options.around === undefined ? {} : { maxEntryId: options.around as EntryId }, 50, cursor);
 		for (const entry of page.items) {
 			const line = lineOf(entry, agent.name, time, reader);
@@ -341,7 +330,6 @@ function lineOf(entry: EntryRecord, name: string, time: Intl.DateTimeFormat, rea
 	return `#${entry.id} ${who}${Number.isFinite(at) && at > 0 ? `, ${time.format(at)}` : ""}:\n${cut}`;
 }
 
-/** The agents tool's description: `message {integration}` only while one added goes to a scout (`agentsExtension`). */
 function agentsDescription(integrations: boolean): string {
 	return [
 		"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
@@ -469,7 +457,6 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 	});
 }
 
-/** What a job run's `agents` tool needs: the reads of `AgentsExtensionDeps`. */
 export type AgentsReadDeps = Pick<AgentsExtensionDeps, "live" | "list" | "entries" | "timeZone" | "integrations" | "reading">;
 
 const ReadParameters = Type.Object({

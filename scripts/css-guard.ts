@@ -64,7 +64,6 @@ const SIZE_PROPS = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|fl
 const POSITION_PROPS = /^(?:top|right|bottom|left|inset(?:-[a-z-]+)?|scroll-(?:margin|padding)(?:-[a-z-]+)?|outline-offset|text-underline-offset|translate|transform)$/;
 /** A grid's tracks, in the longhands and the two shorthands. */
 const TRACK_PROPS = /^grid(?:-template)?$|^grid-(?:template|auto)-(?:columns|rows)$/;
-/** The properties that dim. */
 const OPACITY_PROPS = /^(?:opacity|fill-opacity|stroke-opacity)$/;
 const MOTION_PROPS = /^(?:transition|animation)(?:-duration|-delay|-timing-function)?$/;
 /** A time other than 0s, signed or not (a negative delay starts a loop part-way). */
@@ -94,7 +93,6 @@ const BORDER_WIDTH_PROP = /^(?:border|outline|column-rule)(?:-(?:top|right|botto
 const RING_WIDTHS = new Set([1, 1.5, 2, 3]);
 /** Tokens that hold a length: in a border's width or a shadow's, only --focus-ring-width is one. */
 const LENGTH_TOKEN = /^--(?:space|size|radius|icon-size|control-h|glyph-size|font-size|touch-target)\b/;
-/** The three families. */
 const FAMILY = /^var\(--font-(?:sans|mono|emoji)\)$/;
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/;
 /** A value's parts at the top level, split at spaces, brackets respected (a comma stays on its word). */
@@ -140,7 +138,6 @@ function endOfString(css: string, i: number): number {
 	return css.length;
 }
 
-/** Every declaration, with the selector of the rule it is in. */
 export function declarations(css: string): Decl[] {
 	const text = stripComments(css);
 	const out: Decl[] = [];
@@ -292,7 +289,6 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		const say = (why: string) => problems.push({ line: lineOf(at), text: shown, why });
 		const top = parts(value);
 
-		// Colour.
 		if (!/^(?:-webkit-)?mask(?:-image)?$/.test(prop)) {
 			const { plain, data } = colourText(value);
 			const inForced = /(?<!\bnot\s*)\(\s*forced-colors\s*:\s*active\s*\)/i.test(context);
@@ -303,7 +299,6 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		}
 		// Lengths: every literal, wherever it sits (a var() fallback, a nested calc()); 0 is never raw.
 		const lens = lengths(value).filter((l) => l.n !== 0);
-		// Type.
 		if ((prop === "font-size" || prop === "font" || (prop.startsWith("--") && prop.includes("font-size"))) && lens.length) say("raw font size");
 		if (prop === "font" && !/^var\(--type-[\w-]+\)$/.test(value) && !CSS_WIDE.test(value)) {
 			// The family: what follows the size (and its line height), each a --font-* family.
@@ -322,7 +317,6 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		if (/^border(?:-[a-z]+)*-radius$/.test(prop) || (prop.startsWith("--") && prop.endsWith("radius-override"))) {
 			if (lens.some((l) => !(l.fn === "calc" && /var\(\s*--radius-/.test(l.inner ?? "")))) say("raw corner");
 		}
-		// Layers.
 		if (prop === "z-index" && !/^(?:0|-1|auto|inherit|var\(--z-[\w-]+\)|calc\(var\(--z-[\w-]+\) [+-] [12]\))$/.test(value)) say("raw z-index");
 		// Space: a literal is allowed as a 1px or 3px nudge on its own, or inside arithmetic whose innermost function
 		// itself reads env() or var(): the safe area, or a token adjusted (calc(8px + env(safe-area-inset-top)),
@@ -368,7 +362,6 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		if (prop === "filter" && [...value.matchAll(/\bopacity\(\s*([^)]*)\)/gi)].some((m) => dims(m[1]!.trim()))) say("dimmed by opacity");
 		// A fallback for a token tokens.css always defines never draws: it hides a typo, or a retired name's value.
 		if (opts.tokens) for (const v of unquoted.matchAll(/var\(\s*(--[\w-]+)\s*,/g)) if (opts.tokens.has(v[1]!)) say(`a fallback for ${v[1]}, which is always defined`);
-		// Tracking: a --tracking-* token, or none.
 		if (prop === "letter-spacing" && !/^(?:0|normal|inherit|var\(--tracking-[\w-]+\))$/.test(value)) say("raw letter-spacing");
 		// Motion: durations and delays are --duration-* / --delay-* (or a face's --face-*); curves are --ease-*.
 		// linear and steps() are mechanical and allowed; so is 0s. Custom property names are not read as words.
@@ -382,7 +375,6 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 		if (SCALE_READ.test(value)) say("reads a scale step, not a role");
 		if (/^--(?:color|code-token)-/.test(prop)) say("redefines a colour role outside tokens.css");
 		else if (opts.tokens?.has(prop)) say("redefines a token outside tokens.css");
-		// A custom property's length: a token, unless the property is a layout token.
 		if (prop.startsWith("--") && !LAYOUT_TOKENS.has(prop) && !prop.includes("font-size") && !prop.endsWith("radius-override") && lens.length)
 			say("raw length in a custom property");
 		// Families: one of the three (an @font-face names the family it declares).
@@ -439,8 +431,7 @@ export function checkCss(css: string, opts: { defined?: Set<string>; allow?: All
 /**
  * The debt the guard doesn't fail yet, counted so it can only fall (test/node/design-tokens.test.ts pins it): selectors
  * defined more than once in the same context (a later rule overriding an earlier one, so a rule's place in the file
- * decides what wins), counting every definition after the first. (color-mix() tints and opacities were debts too,
- * until #341 made each a role and the guard failed them.)
+ * decides what wins), counting every definition after the first.
  */
 export function debts(css: string): { repeatedSelectors: number } {
 	const text = stripComments(css);

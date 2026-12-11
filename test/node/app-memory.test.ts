@@ -11,7 +11,6 @@ it("tells the agent's summaries from the messages it keeps word for word", () =>
 		line(11, 1, "user: hi"),
 		line(12, 1, "talk: Hello."),
 	]);
-	// Newest first: the note, the line not summarized yet, then the oldest summary.
 	expect(summaries.map((s) => s.state)).toEqual(["note", "pending", "summary"]);
 	expect(summaries[0]!.text).toBe("The user likes short answers.");
 	expect(groups).toHaveLength(1);
@@ -116,7 +115,6 @@ it("classifies exchange sources and summarizes tool chips cleanly", () => {
 		line(7, 1, "echo: (GitHub notice, posted on its own) PR #258 merged"),
 		line(8, 1, 'talk: (scheduled job "Daily digest", reported on its own) All clear'),
 	]);
-	// Newest first: job, github, you
 	expect(groups.map((g) => sourceKind(g))).toEqual(["job", "github", "you"]);
 	expect(groups.map((g) => sourceBadge(g).label)).toEqual(["Daily digest", "GitHub", "You"]);
 	expect(groupSummaryParts(groups[2]!)).toEqual({

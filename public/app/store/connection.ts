@@ -29,7 +29,6 @@ let removed = false;
 /** The visibility last sent on this socket, so focus and visibilitychange firing together send it once. */
 let sentPresence: boolean | undefined;
 
-/** Whether the socket is open now (imperative code; components read session.connected). */
 export function isConnected(): boolean {
 	return connected;
 }
@@ -59,7 +58,7 @@ let checks = 0;
 let reconnecting: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * Check the credential, then connect (app.js start): a refused token asks for another; offline, it tries again soon.
+ * Check the credential, then connect: a refused token asks for another; offline, it tries again soon.
  * At page load (`early`) the socket opens alongside the check, not after it: one round trip less before the chat's
  * snapshot comes, the longest wait for a page on a phone. The check still decides: a refused token closes the socket.
  */
@@ -99,7 +98,6 @@ function refuse(): void {
 async function recheck(chain: number): Promise<void> {
 	if (halted || chain !== checks) return;
 	const who = await checkWho(chain);
-	// A start since took over the checking.
 	if (who === "stale") return;
 	if (who === "offline") rechecking = setTimeout(() => void recheck(chain), 3000);
 	else if (who === "refused") refuse();
@@ -132,7 +130,6 @@ async function checkWho(chain: number): Promise<"ok" | "refused" | "offline" | "
 	return "ok";
 }
 
-/** The token dialog's answer: kept in this browser, and tried. */
 export function submitToken(value: string): void {
 	writeToken(value.trim());
 	// Another token may be another account: nothing of the chats seen with the last one is drawn again.
@@ -230,7 +227,6 @@ function connect(): void {
 	});
 }
 
-/** One frame: the protocol's own steps, then the reducer, then what it may have changed elsewhere. */
 function onFrame(message: Frame): void {
 	// A chat's draft, or this page's own answered: nothing for the reducer.
 	if (message.type === "draft") return draftFrame(message);
@@ -317,10 +313,7 @@ function onFrame(message: Frame): void {
 /** Messages that act on one conversation: each names the one shown when it was sent, so a replay goes there too. */
 const TARGETED = new Set(["submit", "abort", "react", "configure"]);
 
-/**
- * Send a message, kept until acknowledged when it has a requestId (app.js send). Returns it as sent, naming its chat;
- * undefined when it waits for a new chat to be made.
- */
+/** Returns the message as sent, naming its chat; undefined when it waits for a new chat to be made. */
 export function send(message: Outgoing): Outgoing | undefined {
 	// Sent from a removed page: connect again, which sends the outbox once open.
 	if (removed) connect();
@@ -359,7 +352,6 @@ function backInUse(): void {
 	else sendPresence();
 }
 
-/** The timers and listeners the connection keeps for the page's life (main.tsx, once). */
 export function installConnection(): void {
 	setInterval(refreshStatus, 30000);
 	document.addEventListener("visibilitychange", refreshStatus);

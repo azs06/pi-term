@@ -209,7 +209,6 @@ describe("bubblewrap arguments", () => {
 		// Uncreatable missing read-only paths are skipped (commands cannot create them either).
 		const uncreatable = mounts(bwrapArgs(p, { tmp: "/state/sandbox/tmp", kind, uncreatable: new Set([`${HOME}/locked-missing`]) }));
 		expect(uncreatable.some((entry) => entry.includes(`${HOME}/locked-missing`))).toBe(false);
-		// denyPlaceholders creates a directory placeholder for missing nested read-only grants under writable parents.
 		expect(denyPlaceholders(p, [], HOME, kind)).toContainEqual({ path: `${HOME}/locked-missing`, file: false });
 	});
 
@@ -397,7 +396,6 @@ describe("the runner's read-only folders", () => {
 });
 
 describe("the commands' network through pasta", () => {
-	/** The arguments as one line, to look for a flag with its value. */
 	const flags = (argv: string[]) => argv.join(" ");
 
 	it("forwards no port in either direction, maps nothing to the host's loopback, and forwards DNS", () => {

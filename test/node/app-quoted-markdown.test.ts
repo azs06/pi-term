@@ -12,9 +12,8 @@ import { loadLanguage, mountCodeMirror } from "../../public/app/ui/common/codemi
 import { enterEdit, linkEdit, MarkdownEditor, prefixEdit, wrapEdit } from "../../public/app/ui/common/MarkdownEditor.tsx";
 import { Row } from "../../public/app/ui/transcript/Rows.tsx";
 
-// Words the app quotes rather than trusts (an agent's report or message, a thought, a card's text) were drawn as plain
-// text, so an agent's `**bold**` and `- ` lists showed as written. They are drawn from their Markdown now, with nothing
-// in them that reaches out: no raw HTML, no images, and a link only to one of the integration's own hosts.
+// Words the app quotes rather than trusts (an agent's report or message, a thought, a card's text) are drawn from their
+// Markdown with nothing in them that reaches out: no raw HTML, no images, and a link only to one of the integration's own hosts.
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

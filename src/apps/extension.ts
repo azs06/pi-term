@@ -34,7 +34,7 @@ const parameters = (canShare: boolean, canDemo: boolean) =>
 		),
 	});
 
-/** Publish a folder on the run's machine (`machine`: the tool's environment) as a demo. */
+/** `machine`: the tool's environment. */
 export type PublishDemo = (machine: unknown, name: string, folder: string, context: Context) => Promise<{ version: number; files: readonly string[]; bytes: number }>;
 
 function text(value: string, isError = false) {
@@ -61,7 +61,6 @@ export function appsExtension(
 ) {
 	const base = appsUrl.replace(/\/$/, "");
 	const demosBase = demo?.url.replace(/\/$/, "") ?? base;
-	/** Where an app is served: a demo on the demos host, its own origin (src/apps/demo.ts); any other on the apps host. */
 	const baseOf = (app: { readonly demo?: true } | undefined) => (app?.demo ? demosBase : base);
 	const minutes = PREVIEW_MS / 60_000;
 	const look = canLook

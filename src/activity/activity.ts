@@ -1,18 +1,12 @@
 /**
- * What happened around the agent's work, for Today's Recent and Needs attention and for Main's `activity` tool: its pull
- * requests' news from GitHub (merged, closed, CI failed or passing again, a review) and its scheduled jobs' runs. Main's
- * chat no longer gets a card for each (they buried the conversation); a coding session still gets its own PR's news in
- * its chat. Kept in the AgentDO's SQLite, keyed by the GitHub delivery or the job run, so a redelivery or a retried
- * run is recorded once; the oldest go past MAX_KEPT or KEPT_MS.
+ * Pull requests' news from GitHub and scheduled jobs' runs, for Today and Main's `activity` tool. Main's chat gets no
+ * card for each (they buried the conversation); a coding session still gets its own PR's news in its chat. Keyed by the
+ * GitHub delivery or the job run, so a redelivery or a retried run is recorded once.
  */
 
-/** What an event is about. */
 export type ActivityKind = "pr" | "ci" | "review" | "job";
 
-/**
- * How it went: a PR merged or closed; CI failed, or passes again after failing; a review approved, asked for changes or
- * commented; a job's run reported, was quiet, failed, or paused the job.
- */
+/** "passed" is CI passing again after it failed. */
 export type ActivityOutcome = "merged" | "closed" | "failed" | "passed" | "approved" | "changes_requested" | "commented" | "reported" | "quiet" | "paused";
 
 export type ActivityEvent = {
@@ -20,7 +14,7 @@ export type ActivityEvent = {
 	readonly at: number;
 	readonly kind: ActivityKind;
 	readonly outcome: ActivityOutcome;
-	/** The card's words: a short title, then the sentence (names and quoted text in a GitHub one are GitHub's). */
+	/** Names and quoted text in a GitHub event are GitHub's. */
 	readonly title: string;
 	readonly text: string;
 	readonly url?: string;
@@ -28,14 +22,11 @@ export type ActivityEvent = {
 	readonly branch?: string;
 	readonly pr?: number;
 	readonly jobId?: string;
-	/** The coding session whose branch or PR it is about, when one is. */
 	readonly session?: number;
 };
 
-/** Events kept: the newest this many, and none older than KEPT_MS. */
 export const MAX_KEPT = 2_000;
 export const KEPT_MS = 90 * 24 * 60 * 60_000;
-/** What one listing returns at most. */
 export const MAX_LISTED = 500;
 
 const SCHEMA = `
@@ -81,7 +72,7 @@ export class Activity {
 		storage.sql.exec(SCHEMA);
 	}
 
-	/** Record an event once (by its id), and let the oldest go. Whether it was new. */
+	/** Whether the event was new (one record per id). Prunes the oldest too. */
 	record(event: Omit<ActivityEvent, "at"> & { readonly at?: number }): boolean {
 		const at = event.at ?? this.now();
 		const cursor = this.storage.sql.exec(
@@ -107,7 +98,6 @@ export class Activity {
 		return added;
 	}
 
-	/** Events since `since`, newest first, at most `limit`; narrowed to a repo, a PR of it, or a job when asked. */
 	list(options: { readonly since?: number; readonly limit?: number; readonly repo?: string; readonly pr?: number; readonly jobId?: string } = {}): ActivityEvent[] {
 		const where: string[] = ["at >= ?"];
 		const bindings: unknown[] = [options.since ?? 0];
@@ -131,7 +121,6 @@ export class Activity {
 	}
 }
 
-/** The outcome a GitHub notice's event has (src/github/webhook.ts), and its kind. */
 export function noticeOutcome(notice: { readonly closed?: boolean; readonly merged?: boolean; readonly ci?: { readonly failed: boolean }; readonly review?: "approved" | "changes_requested" | "commented" }): { kind: ActivityKind; outcome: ActivityOutcome } | undefined {
 	if (notice.closed) return { kind: "pr", outcome: notice.merged ? "merged" : "closed" };
 	if (notice.ci !== undefined) return { kind: "ci", outcome: notice.ci.failed ? "failed" : "passed" };
@@ -139,7 +128,6 @@ export function noticeOutcome(notice: { readonly closed?: boolean; readonly merg
 	return undefined;
 }
 
-/** An event in one line, for Main's `activity` tool: when, what, where, and the link. */
 export function activityLine(event: ActivityEvent, timeZone: string): string {
 	const when = new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(event.at);
 	const about = event.kind === "job" ? `job ${event.jobId ?? ""}`.trim() : [event.repo, event.pr === undefined ? event.branch : `PR #${event.pr}`].filter(Boolean).join(" ");

@@ -33,7 +33,6 @@ export const ASK_MAIN_MS = 2 * 60_000;
 export const askMainLimits = { usd: ASK_MAIN_CAP_USD, runMs: ASK_MAIN_MS };
 /** When a reader's time is up (KV, ms): set as it is made, so a rerun after a restart has only what is left. */
 export const askMainDeadlineKey = (reader: ConversationId | number) => `ask-main-deadline:${reader}`;
-/** The tools a reader has: Main's memory, read-only, and the projects' read view. Nothing else. */
 export const READER_TOOLS = ["recall", "zoom", "date", "projects"] as const;
 
 /** Closing tags inside text the section frames could end its frame early; each is spelled with a trailing _. */
@@ -82,13 +81,9 @@ const out = (text: string, isError = false) => ({ output: [{ type: "text" as con
 
 export type AgentProfileDeps = {
 	readonly harness: () => Harness;
-	/** Where a reader's deadline is kept (`askMainDeadlineKey`). */
 	readonly kv: Pick<SyncKvStorage, "get" | "put" | "delete">;
-	/** The user's time zone (the deployment's TIMEZONE), for the brief's date. */
 	readonly timeZone: string;
-	/** The live agent whose own conversation (`kind='agent'`) this is; none for any other. */
 	readonly agentOf: (conversationId: ConversationId) => AgentRecord | undefined;
-	/** Replace an agent's notes. */
 	readonly setNotes: (agentId: string, notes: string) => void;
 	/** Whether the agent is a scout (`isScout`): it has no ask_main. */
 	readonly scout?: (agent: AgentRecord) => boolean;
@@ -218,7 +213,6 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 	});
 }
 
-/** The reader's prompt: whom it answers, and how. */
 export function readerText(agent: Pick<AgentRecord, "id" | "name">): string {
 	return [
 		`You answer one question from ${framed(agent.name)} (${agent.id}), one of the user's dedicated agents, from Main's memory: the user's conversations with Main, as recall, zoom and date read them, and their projects (projects).`,
@@ -227,7 +221,6 @@ export function readerText(agent: Pick<AgentRecord, "id" | "name">): string {
 	].join("\n");
 }
 
-/** A project as the reader's `projects` tool shows it: what it is, the user's instructions for it, and Main's notes. */
 function projectText(project: Project, open: boolean): string {
 	const what = project.kind === "github" ? `GitHub repo ${project.repo}` : "folder of files";
 	return [
@@ -239,7 +232,6 @@ function projectText(project: Project, open: boolean): string {
 
 export type MemoryReaderDeps = {
 	readonly harness: () => Harness;
-	/** The agent this conversation is an `ask_main` reader for; none for any other. */
 	readonly readerFor: (conversationId: ConversationId) => AgentRecord | undefined;
 	readonly projects: () => { list(): Project[]; openId(): string | undefined };
 };

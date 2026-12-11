@@ -116,7 +116,6 @@ export type AgentEvent =
 
 /** One conversation's event batches, one per commit that changed its view, in order, one at a time. */
 export interface AgentEventStream {
-	/** The `snapshot` event at attachment. */
 	readonly snapshot: SnapshotEvent;
 	start(listener: (events: readonly AgentEvent[], context: Context) => Promise<void>): void;
 	stop(): Promise<WatchEnd>;
@@ -430,7 +429,6 @@ function placesOf({ live, inbox }: Parts): Map<SubmissionId, "queued" | "run" | 
 	return places;
 }
 
-/** The tool result entry among `entries` for call `callId`. */
 function resultOf(entries: readonly EntryRecord[], callId: string): EntryRecord | undefined {
 	return entries.find((entry) => {
 		const message = entry.model?.[0] as { role?: string; toolCallId?: string } | undefined;

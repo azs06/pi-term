@@ -1,15 +1,7 @@
 /*
- * An agent's page (AgentPage.tsx, its route #a/…): the New agent form ("new"), or an agent's settings ("settings", its
- * record from GET /agents/<id>), shown and then edited. The fields are kept as typed (state.js agentFormFields),
- * checked as the server will before sending (agentPayload), and a refusal from the server shows by the field it is
- * about (agentErrorField). Settings is read-only but for its actions (Open chat, Pause, Edit, "Ask Main to refresh" the
- * brief, revoking a grant, Delete): its one Edit edits everything, the brief and the agent's notes too, saved by one
- * Save. The form takes a brief or asks Main for one. Both have "When it runs": only when messaged, every so many hours
- * or minutes, or daily at a time on chosen days, optionally only when a page or a GitHub path changed (PR 12).
- *
  * What is open is this file's store, not a component's state (it is still called the sheet, from when it was one): a
  * pause or a delete from an agent's menu reaches the page open on that agent, and every async answer checks the sheet
- * it was asked for is still the one open (`key`), as app.js compared `agentSheet` with the sheet it started from.
+ * it was asked for is still the one open (`key`).
  */
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
@@ -47,8 +39,6 @@ export type Proposal = Approval & { code: string; agent?: Partial<Agent> & { bri
 export type Grant = { kind: string; label?: string; at?: number };
 
 /**
- * An agent's page is its fields, always editable, on two tabs (Profile, Configure: the URL says which); Main's is one
- * page; the New agent form one page too. A Save bar shows while anything differs from `pristine`.
  * `reloading`: the record is read again for a new brief.
  * `proposal`: the New agent form opened from Main's card (its Edit), whose Create answers that card.
  * `pristine`: the fields as the page was opened or last saved, so leaving with others typed asks first (state.js
@@ -91,10 +81,8 @@ export const sheetStore = createStore<SheetUi>(() => ({}));
 let keys = 0;
 let focusSeq = 0;
 const shown = (): Sheet | undefined => sheetStore.getState().sheet;
-/** Whether the sheet asked for is still the one open (app.js `agentSheet === sheet`). */
 export const isOpen = (key: number): boolean => shown()?.key === key;
 
-/** Change the sheet `key`, if it is still the one open; whether it was. */
 export function change(key: number, edit: Partial<Sheet> | ((sheet: Sheet) => Partial<Sheet>)): boolean {
 	const sheet = shown();
 	if (sheet?.key !== key) return false;
@@ -102,7 +90,6 @@ export function change(key: number, edit: Partial<Sheet> | ((sheet: Sheet) => Pa
 	return true;
 }
 
-/** A field of the sheet's, as typed. */
 export function setField<K extends keyof Fields>(key: number, field: K, value: Fields[K]): void {
 	change(key, (sheet) => ({ fields: { ...sheet.fields, [field]: value } }));
 }
@@ -140,7 +127,6 @@ export function mainRecord(): Agent {
 	return { id: MAIN_ID, name: mainName(current().summaries), extensions: [], ...(row?.face ? { face: row.face } : {}), ...(row?.avatar ? { avatar: row.avatar } : {}), ...(row?.model ? { model: row.model } : {}) } as Agent;
 }
 
-/** The fields a record gives: Main's few, or an agent's. */
 const fieldsOf = (sheet: Pick<Sheet, "id" | "record">): Fields => (sheet.id === MAIN_ID ? (mainFormFields(sheet.record) as unknown as Fields) : agentFormFields(sheet.record));
 
 /**
@@ -230,18 +216,15 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 	change(key, { busy: false });
 }
 
-/** Closed (the page left, a delete, a create done): nothing of it is kept. */
 export function closeSheet(): void {
 	if (shown()) sheetStore.setState({ sheet: undefined });
 }
 
-/** What leaving the page would lose, in words (state.js unsavedWords), or undefined: its fields as typed. */
 export function sheetUnsaved(sheet: Sheet | undefined = shown()): string | undefined {
 	if (!sheet) return undefined;
 	return unsavedWords(sheet.fields, sheet.pristine);
 }
 
-/** Leaving the page anyway: what was typed goes, the fields as they started. */
 export function discardSheetEdits(): void {
 	const sheet = shown();
 	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, theirs: undefined, errors: {} });
@@ -262,12 +245,10 @@ export async function pauseAgent(id: string, paused: boolean): Promise<void> {
 	}
 }
 
-/** Delete, once confirmed (#agent-delete). */
 export function confirmAgentDelete(id: string, name: string): void {
 	sheetStore.setState({ deleting: { id, name } });
 }
 
-/** #agent-delete closed with `answer`: on Delete, the main chat if its chat was on screen, then the delete. Gone already counts as deleted. */
 export async function answerDelete(answer: string): Promise<void> {
 	const asked = sheetStore.getState().deleting;
 	if (asked) sheetStore.setState({ deleting: undefined });
@@ -292,7 +273,6 @@ export function liveBriefAt(id: string | undefined): number | undefined {
 	return (current().summaries.find((r) => r.agent?.id === id)?.agent as { briefAt?: number } | undefined)?.briefAt;
 }
 
-/** An open settings sheet reads its agent again when Main has set a new brief (a summary's `briefAt` moved). */
 export function refreshBriefShown(): void {
 	const sheet = shown();
 	if (sheet?.mode !== "settings" || !sheet.record || sheet.reloading || sheet.id === undefined) return;
@@ -308,7 +288,7 @@ export function refreshBriefShown(): void {
 		.catch(() => {})
 		.finally(() => {
 			change(key, { reloading: false });
-			// A newer brief came while this read was out (app.js looked again at its next render): read once more.
+			// A newer brief came while this read was out: read once more
 			if (liveBriefAt(id) !== briefAt) refreshBriefShown();
 		});
 }
@@ -364,7 +344,6 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	}
 }
 
-/** Create or save: checked here first, then POST /agents (or PATCH /agents/<id>); a refusal shows by its field. */
 export async function submitSheet(): Promise<void> {
 	const sheet = shown();
 	if (!sheet || sheet.busy) return;
@@ -447,12 +426,10 @@ export async function rebaseTexts(key: number, id: string): Promise<void> {
 	});
 }
 
-/** An agent's page, its settings (pushed, so Back returns): an agent's menu's Edit. */
 export function openAgentPage(id: string): void {
 	goTo(agentPageHash({ id }));
 }
 
-/** The New agent form, on its page (pushed): the + beside Agents, or Main's proposal card's Edit (`from`: that card). */
 export function openNewAgent(from?: Approval): void {
 	goTo(agentPageHash({ from: from?.id }));
 }

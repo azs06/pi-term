@@ -1,12 +1,3 @@
-/*
- * ---------- Dedicated agents (docs/threads.md §18.8) ----------
- * Each agent is a row under Main, as a messenger lists its conversations: its tile, name, the last thing said and when,
- * a count of replies not yet seen, and a small glyph while it waits on an approval, is paused or is over today's limit.
- * Its chat has its tile, name and day in the bar, which open its menu (Pin, Mark as unread, Edit, Pause or
- * Resume, Delete), and the model pill.
- * This file holds what the rows, the bar, the menu and the sheet share: the records as GET /agents has them (TanStack
- * Query's cache, store/queries.ts agentsQuery), and marking a chat unread. The sheet and what changes an agent are sheet.ts's.
- */
 import type { SummaryAgent } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
@@ -21,7 +12,6 @@ export { BELL_ICON, MORE_ICON, PAUSE_ICON, PENCIL_ICON, PIN_ICON, PLAY_ICON as R
 type Model = { provider: string; modelId: string };
 type Schedule = { every?: number; daily?: string; days?: number[] } | null;
 
-/** An agent as GET /agents/<id> gives it: what a summary row doesn't carry (purpose, tools, the Mac setting, notes). */
 export type Agent = AgentRecord & {
 	avatar?: string;
 	color?: string;
@@ -43,7 +33,6 @@ export type Agent = AgentRecord & {
 	gate?: unknown;
 	brief?: string;
 	briefAt?: number;
-	/** Who wrote the brief: Main, or the user in its edit. */
 	briefBy?: "main" | "user";
 	briefAskedAt?: number;
 	/** One of pi-term's scouts (src/agents/scouts.ts): its brief is pi-term's, not Main's. */
@@ -55,18 +44,16 @@ export type Agent = AgentRecord & {
 export const AGENT_STATES = ["approval", "paused", "over"] as const;
 export type AgentRowState = (typeof AGENT_STATES)[number];
 
-/** An agent's row as its menu reads it: the sidebar's (with its unread count) or the bar's (useShownAgent). */
 export type MenuTarget = { id: number; pinned?: boolean; unread?: number; agent?: Pick<SummaryAgent, "id" | "name"> & { paused?: boolean } };
 
 /** Where an agent's standing grants are kept in the cache: under its record's key, so a change to agents covers it. */
 export const grantsKey = qk.agentGrants;
 
-/** The agents' records as last loaded (agentRecords.get). */
 export function recordOf(id: string): Agent | undefined {
 	return queryClient.getQueryData(agentsQuery.queryKey)?.agents.find((record) => record.id === id) as Agent | undefined;
 }
 
-/** A record the server just gave: kept in the list at once, as app.js's agentRecords.set (a new agent isn't listed yet). */
+/** Kept in the list at once: a new agent isn't listed yet. */
 export function putRecord(record: AgentRecord): void {
 	queryClient.setQueryData(agentsQuery.queryKey, (data) => {
 		// Nothing loaded yet: what is offered is still unknown, and the first load lists this one too.
@@ -76,20 +63,18 @@ export function putRecord(record: AgentRecord): void {
 	});
 }
 
-/** A record gone (deleted, or found gone). */
 export function dropRecord(id: string): void {
 	queryClient.setQueryData(agentsQuery.queryKey, (data) => (data ? { ...data, agents: data.agents.filter((each) => each.id !== id) } : data));
 }
 
-/** After a change to an agent: the list is asked again (only the list: an open sheet's grants have their own reads). */
+/** Only the list: an open sheet's grants have their own reads. */
 export function agentsChanged(): void {
 	void queryClient.invalidateQueries({ queryKey: qk.agents, exact: true });
 }
 
-/** An error's words, as app.js's `${error.message ?? error}`. */
 export const words = (error: unknown): string => (error as Error)?.message ?? String(error);
 
-/** Pin or mark an agent's chat (PATCH /conversations/<id>): its row follows from the server's next rows. */
+/** The chat's row follows from the server's next rows. */
 export async function patchAgentChat(conversationId: number, change: Record<string, unknown>, failed: string): Promise<boolean> {
 	try {
 		await api(`/conversations/${conversationId}`, { method: "PATCH", body: JSON.stringify(change) });
@@ -123,7 +108,7 @@ export async function markAgentUnread(row: MenuTarget): Promise<void> {
 	app.setState((s) => ({ chats: { ...s.chats, marks: { ...s.chats.marks, [row.id]: { seen: reply.entryId - 1, n: 1, counted: reply.entryId } } } }));
 	// Shown again later, the chat says so to the server afresh.
 	protocol.seenSent.delete(row.id);
-	// As app.js's render after it: the chat on screen is found held, and stays unread.
+	// The chat on screen is found held, and stays unread
 	trackUnread();
 }
 

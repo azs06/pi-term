@@ -1,8 +1,3 @@
-/*
- * #memory: the live context window the agent carries into every turn (src/memory/).
- * Compact budget strip at top, unified search + filter + sort toolbar, scannable grouped Summaries list (with smart
- * fold on All so Recent turns stay visible), and individual expandable Recent turn cards with inline KB weight bars.
- */
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
@@ -38,9 +33,7 @@ import {
 	type ToolItem,
 } from "./memory.ts";
 
-/** GET /memory?view: the lines as text, how much they hold, and the server's budget/floor. */
 type MemoryAnswer = { view: string; messages: number; lines: number; bytes: number; unbuilt?: number; budget?: number; floor?: number };
-/** The dry run's answer: what a forget would erase. */
 type ForgetPlan = { messages: number; first?: number; last?: number; repeating?: number; inInstructions?: boolean };
 
 type ViewTab = "all" | "summaries" | "recent";
@@ -49,9 +42,7 @@ type SortMode = "newest" | "largest";
 
 const DEFAULT_BUDGET = 32_000;
 const DEFAULT_FLOOR = 24_000;
-/** Summaries shown on the All tab before folding behind "Show all N". */
 const INITIAL_SUMMARIES = 5;
-/** Compact icon for the Newest / Largest sort button. */
 const SORT_ICON = "M4 6h12M6 10h8M8 14h4";
 
 const SOURCE_LABELS: readonly [SourceKind, string][] = [
@@ -61,7 +52,6 @@ const SOURCE_LABELS: readonly [SourceKind, string][] = [
 	["other", "Other"],
 ];
 
-/** app.js memoryApi: a GET, or a POST of `body`. */
 function memoryApi<T>(path: string, body?: unknown): Promise<T> {
 	return body === undefined ? api<T>(path) : api<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
@@ -80,7 +70,6 @@ export function MemoryPage() {
 	const shown = useTab() === "memory";
 	// Asked for once the socket is open: before the token is entered it would be a 401, kept as the page's answer.
 	const connected = useApp((s) => s.session.connected);
-	// Asked afresh each time the page shows.
 	const { data, error, isFetching, dataUpdatedAt } = useQuery({ ...memoryQuery, enabled: shown && connected });
 	useShownAgain("memory", () => void queryClient.refetchQueries({ queryKey: qk.memory }, { cancelRefetch: false }));
 	const [filter, setFilter] = useState("");
@@ -108,7 +97,6 @@ export function MemoryPage() {
 	}, [matchedGroups]);
 
 	const availableSources = useMemo(() => SOURCE_LABELS.filter(([kind]) => sourceCounts[kind] > 0), [sourceCounts]);
-	// If the chosen source disappears after a search or compaction, fall back cleanly to all sources.
 	const activeSource: SourceFilter = source !== "all" && sourceCounts[source] === 0 ? "all" : source;
 
 	const groups = useMemo(() => {
@@ -138,7 +126,6 @@ export function MemoryPage() {
 
 	return (
 		<section id="memory" className="page-view memory-page page-solo" aria-label="Memory" hidden={!shown}>
-			{/* The bar names the page; live size and message count are its summary, Compact now its primary action. */}
 			<PageHead shown={shown} summary={stats ? <span id="memory-stats">{stats}</span> : undefined}>
 				{!empty && (
 					<button
@@ -306,8 +293,6 @@ export function MemoryPage() {
 	);
 }
 
-/* ---------- Compact Context Budget Strip ---------- */
-
 function BudgetStrip({
 	bytes,
 	budget,
@@ -373,8 +358,6 @@ function BudgetStrip({
 	);
 }
 
-/* ---------- What Edit and Forget act on ---------- */
-
 type Target = { line: MemoryLine; edit: string; prefix: string; forget: { id: number; n: number }; noun: string };
 
 function summaryTarget(summary: Summary): Target {
@@ -389,7 +372,6 @@ function messageTarget(item: Message): Target {
 
 type Mode = { kind: "view" } | { kind: "correct"; target: Target } | { kind: "forgetting" };
 
-/** An entry's state while it is edited or forgotten, its dry-run Forget flow, and the ⋯ menu for multi-target rows. */
 function useEntry(): {
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -494,14 +476,11 @@ function MoreButton({ label, onOpen }: { label: string; onOpen: (button: HTMLEle
 	);
 }
 
-/** Under an entry while it is edited or forgotten: the editor, or the restart notice. */
 function EntryPanel({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => void }) {
 	if (mode.kind === "correct") return <Editor target={mode.target} onDone={() => setMode({ kind: "view" })} />;
 	if (mode.kind === "forgetting") return <p className="memory-note">Removing from memory…</p>;
 	return null;
 }
-
-/* ---------- Summaries (scannable grouped list) ---------- */
 
 const SummaryRow = memo(function SummaryRow({ summary }: { summary: Summary }) {
 	const { mode, setMode, askForget } = useEntry();
@@ -562,8 +541,6 @@ function SummaryFacts({ clauses }: { clauses: readonly string[] }) {
 		</div>
 	);
 }
-
-/* ---------- Recent turns (clean individual cards, no timeline rail) ---------- */
 
 const GroupRow = memo(function GroupRow({ group, maxBytes, startOpen }: { group: Group; maxBytes: number; startOpen: boolean }) {
 	const [open, setOpen] = useState(startOpen);
@@ -644,7 +621,6 @@ function MessageRow({ item }: { item: Message }) {
 	);
 }
 
-/** A call's arguments as they came, laid out when they are JSON. */
 function pretty(args: string): string {
 	try {
 		return JSON.stringify(JSON.parse(args), null, 2);
@@ -681,7 +657,6 @@ function ToolRow({ item }: { item: ToolItem }) {
 	);
 }
 
-/** Text cut to `lines` with Show all when longer; the button sits on the text's last line, taking no row of its own. */
 function Clamped({ text, lines, className }: { text: string; lines: number; className: string }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
@@ -706,8 +681,6 @@ function Clamped({ text, lines, className }: { text: string; lines: number; clas
 		</div>
 	);
 }
-
-/* ---------- Editing and forgetting ---------- */
 
 function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 	const [value, setValue] = useState(target.edit);

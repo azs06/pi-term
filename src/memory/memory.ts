@@ -148,7 +148,6 @@ export class Memory {
 	private indexing: Promise<void> = Promise.resolve();
 	/** Bumped by `rebuild()`, so compactor calls started before it cannot write into the new tree. */
 	private generation = 0;
-	/** Compactor spend, for display. */
 	private spend = 0;
 	private lastProgressAt = Date.now();
 
@@ -202,7 +201,6 @@ export class Memory {
 		return this.spend;
 	}
 
-	/** Work remains: summaries in progress, or view lines not summarized yet. */
 	get busyOrBehind(): boolean {
 		return this.busy.size > 0 || !allBuilt(this.view, this.store);
 	}
@@ -215,7 +213,6 @@ export class Memory {
 		return this.busyOrBehind && !this.stalled;
 	}
 
-	/** Only failures for a long while (a provider outage): stop retrying, so nothing keeps the object awake. */
 	private get stalled(): boolean {
 		return this.reported.size > 0 && Date.now() - this.lastProgressAt > this.options.stallMs;
 	}
@@ -269,8 +266,6 @@ export class Memory {
 	private notify(): void {
 		for (const wake of [...this.waiters]) wake();
 	}
-
-	/* ---------- Compactor (spec §4) ---------- */
 
 	private ready(l: number, i: number): boolean {
 		if (l === 0) return i < this.store.total;
@@ -388,8 +383,6 @@ export class Memory {
 	/** Called after each compactor call is paid for (the AgentDO tells the app). */
 	onSpend: () => void = () => {};
 
-	/* ---------- Correcting (forgetting is erase.ts, applied at startup by the AgentDO) ---------- */
-
 	/**
 	 * Replace the summary line id+n (n a power of 2, id a multiple of n) with `text`; the lines above it are rebuilt from
 	 * it. Memory's `rebuild()` summarizes everything again from the transcript and drops corrections.
@@ -414,12 +407,9 @@ export class Memory {
 		this.resume();
 	}
 
-	/** What was forgotten or corrected, and when (never the content). */
 	auditLog() {
 		return this.store.auditLog();
 	}
-
-	/* ---------- Turns (spec §6, §7) ---------- */
 
 	/**
 	 * The view a run sees: the history before its first message, rendered once and reused for every step of the run so
@@ -476,8 +466,6 @@ export class Memory {
 			signal?.addEventListener("abort", aborted, { once: true });
 		});
 	}
-
-	/* ---------- Tools (spec §7.1) ---------- */
 
 	zoom(id: number, n: number): string {
 		const total = this.store.total;
@@ -550,7 +538,6 @@ export class Memory {
 		].join("\n");
 	}
 
-	/** For display and debugging: the live view, rendered. */
 	renderView(): string {
 		return render(this.view, this.store);
 	}

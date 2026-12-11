@@ -14,7 +14,6 @@
 		color: var(--color-text);
 		background: var(--color-tint-hover);
 	}
-	/* +, the microphone, Queue, Stop and Send: one size, round, one stroke; only their colors differ. */
 	.round {
 		display: inline-grid;
 		flex: none;
@@ -111,16 +110,13 @@
 			background: var(--color-danger-bg);
 		}
 	}
-	/* Primary: filled with --color-primary (the composer's Stop too, while a task runs). */
 	button.primary {
 		background: var(--color-primary);
 		border-color: var(--color-primary);
 		color: var(--color-on-primary);
 	}
-	/* Busy (aria-busy: a project's Start while it starts, the Save pill while it saves): a turning ring after its words,
-	   so it doesn't read as merely disabled. Reduced motion stops the ring (tokens.css), which then stays as a still
-	   mark. Not on round or icon buttons (whose icon is their words), nor on a tray button (whose ::after is its touch
-	   hit area). */
+	/* A ring so a busy button doesn't read as merely disabled. Not on round or icon buttons, whose icon is their words, nor
+	   on a tray button, whose ::after is its touch hit area */
 	button:is(.primary, .ghost, .danger, .save-pill-save):not(.round, .icon-button, .tray button)[aria-busy="true"]::after {
 		content: "";
 		display: inline-block;

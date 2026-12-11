@@ -12,8 +12,6 @@ import type { ServerToClient } from "../src/clients.ts";
 import { PURGE_PENDING_KEY } from "../src/conversations/conversations.ts";
 import { REMINDERS_KEY } from "../src/reminders/reminders.ts";
 
-// Dedicated agents, server side (docs/threads.md §18, PR 5): the record, its conversation, the routes, and delete.
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }, { id: "other" }] });
 /** The job model, which names threads; its own provider, so its answers never mix with the chat's. */
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
@@ -55,7 +53,6 @@ async function ask(stub: DurableObjectStub, id: number | undefined, text: string
 
 const scout = { name: "Reddit scout", avatar: "🔭", purpose: "Find app ideas on r/SideProject", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "reminders"] };
 
-/** The extension names a conversation's stored agent selects. */
 const selected = (stub: DurableObjectStub, conversationId: number) =>
 	inside(stub, async (instance) => (await instance.harness.snapshot(AgentDoc, conversationId, BACKGROUND_CONTEXT)) as { extensions?: string[]; tools?: string[]; model?: { provider: string; modelId: string } });
 
@@ -100,7 +97,6 @@ describe("creating and editing agents", () => {
 		expect(made.body.id).toMatch(/^[a-z0-9]{5}$/);
 		const { id, conversationId } = made.body;
 
-		// Its conversation is an agent's in the index, titled with its name, and has the extensions it chose (plus every chat's).
 		expect(await inside(stub, (instance) => instance.conversations.row(conversationId))).toMatchObject({ kind: "agent", agentId: id, title: "Reddit scout", titleAuto: false });
 		const stored = await selected(stub, conversationId);
 		expect(stored.model).toEqual({ provider: "faux", modelId: "chat" });
@@ -110,10 +106,8 @@ describe("creating and editing agents", () => {
 
 		expect((await call(stub, "/agents")).body.agents.map((a: any) => a.id)).toEqual([id]);
 		expect((await call(stub, `/agents/${id}`)).body).toMatchObject({ id, name: "Reddit scout" });
-		// Not a thread: the thread list never shows it.
 		expect((await call(stub, "/conversations")).body.conversations).toEqual([]);
 
-		// An edit bumps rev and is configured at once: files and shell bring what runs on a machine; a tool allowlist narrows.
 		const edited = await call(stub, `/agents/${id}`, "PATCH", { name: "Idea scout", extensions: ["web", "coding-tools"], tools: ["web_search", "bash"], model: { provider: "faux", modelId: "other" }, dailyUsd: 2 });
 		expect(edited.status).toBe(200);
 		expect(edited.body).toMatchObject({ name: "Idea scout", extensions: ["web", "coding-tools"], tools: ["web_search", "bash"], model: { provider: "faux", modelId: "other" }, dailyUsd: 2, rev: 2, appliedRev: 2 });
@@ -121,16 +115,13 @@ describe("creating and editing agents", () => {
 		expect(after.model).toEqual({ provider: "faux", modelId: "other" });
 		expect(after.extensions).toEqual(expect.arrayContaining(["coding-tools", "machine", "web"]));
 		expect(after.extensions).not.toContain("reminders");
-		// The allowlist keeps what came with the choice (every chat's tools too), and only the named tools of the chosen ones.
 		expect(after.tools).toEqual(expect.arrayContaining(["web_search", "bash"]));
 		expect(after.tools).not.toContain("web_fetch");
 		expect(after.tools).not.toContain("read");
 		expect(await inside(stub, (instance) => instance.conversations.row(conversationId).title)).toBe("Idea scout");
-		// Dropping the allowlist clears the stored one.
 		await call(stub, `/agents/${id}`, "PATCH", { tools: null });
 		expect((await selected(stub, conversationId)).tools).toBeUndefined();
 
-		// Its chat is renamed and deleted with its record, never through the thread routes.
 		expect((await call(stub, `/conversations/${conversationId}`, "PATCH", { title: "Sneaky" })).status).toBe(400);
 		expect((await call(stub, `/conversations/${conversationId}`, "DELETE")).status).toBe(400);
 		expect((await call(stub, `/agents/${id}`)).body).toMatchObject({ name: "Idea scout" });
@@ -164,7 +155,6 @@ describe("creating and editing agents", () => {
 		const made = (await call(stub, "/agents", "POST", { ...scout, schedule: { daily: "07:30", days: [1, 2, 3, 4, 5] }, gate: { url: "https://a.example/new" } })).body;
 		expect(made).toMatchObject({ schedule: { daily: "07:30", days: [1, 2, 3, 4, 5] }, gate: { url: "https://a.example/new" }, scheduleText: "Daily at 07:30 (Mon, Tue, Wed, Thu, Fri), when https://a.example/new changes", checking: false, lastRun: null });
 		expect(made.nextAt).toBeGreaterThan(Date.now());
-		// One job an agent, confirmed, kept out of /jobs.
 		expect(await inside(stub, (instance) => instance.jobs.list().map((job: any) => ({ agentId: job.agentId, status: job.status, createdBy: job.createdBy })))).toEqual([{ agentId: made.id, status: "active", createdBy: "user" }]);
 		expect((await call(stub, "/jobs")).body.jobs).toEqual([]);
 		// The time changed, the gate kept (daily times, so no check is due, and no page read, while this runs); a gate
@@ -181,13 +171,11 @@ describe("creating and editing agents", () => {
 		});
 		expect(slower).toBeUndefined();
 		expect((await call(stub, `/agents/${made.id}`)).body).toMatchObject({ schedule: { every: 120 }, gate: null, scheduleText: "Every 2 h" });
-		// The list and a summary row show it too.
 		expect((await call(stub, "/agents")).body.agents[0]).toMatchObject({ schedule: { every: 120 }, scheduleText: "Every 2 h" });
 		const row = await inside(stub, (instance) => instance.agentSummary(made.conversationId));
 		expect(row.agent).toMatchObject({ schedule: { every: 120 }, gate: null, scheduleText: "Every 2 h" });
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { schedule: null })).body).toMatchObject({ schedule: null, gate: null, nextAt: null, scheduleText: "When you message it" });
 		expect(await inside(stub, (instance) => instance.jobs.list().length)).toBe(0);
-		// The schedule tool can't touch an agent's.
 		const again = (await call(stub, `/agents/${made.id}`, "PATCH", { schedule: { daily: "09:00" } })).body;
 		const job = await inside(stub, (instance) => instance.jobs.ofAgent(made.id).id);
 		expect((await call(stub, `/jobs/${job}/pause`, "POST")).status).toBe(404);
@@ -221,16 +209,13 @@ describe("creating and editing agents", () => {
 		await refused({ ...scout, whenMacSleeps: "sleep" }, /whenMacSleeps/);
 		await refused({ ...scout, schedule: { every: "2h" } }, /schedule/);
 		await refused({ ...scout, briefFromMain: "yes" }, /briefFromMain/);
-		// An extension of the menu this deployment hasn't set up is refused too.
 		const missing = await inside(stub, (instance) => AGENT_EXTENSIONS.filter((name) => !instance.agentOffer.extensions.has(name)));
 		if (missing.length > 0) await refused({ ...scout, extensions: [missing[0]] }, /isn't set up/);
 		expect((await call(stub, "/agents")).body.agents).toEqual([]);
 
-		// At the ceilings is allowed; a name another agent has (any case) is not.
 		const made = await call(stub, "/agents", "POST", { ...scout, dailyUsd: 5, runsPerDay: 200, thinkingLevel: "low", avatar: "RS" });
 		expect(made.body).toMatchObject({ dailyUsd: 5, runsPerDay: 200, thinkingLevel: "low", avatar: "RS" });
 		await refused({ ...scout, name: "reddit SCOUT" }, /already an agent named/);
-		// A PATCH is checked the same way, against the record as it would become.
 		const patch = (body: unknown) => call(stub, `/agents/${made.body.id}`, "PATCH", body);
 		expect((await patch({ runsPerDay: 500 })).status).toBe(400);
 		expect((await patch({ tools: ["web_search"] })).status).toBe(200);
@@ -259,14 +244,12 @@ describe("requestId dedupe", () => {
 		const viaPost = (await client.next((m) => m.type === "agent_created" && m.requestId === "r1")) as Extract<ServerToClient, { type: "agent_created" }>;
 		expect(again.agent.id).toBe(first.agent.id);
 		expect(viaPost.agent.id).toBe(a.body.id);
-		// A refused one is an error frame, with its requestId.
 		client.send({ type: "create-agent", requestId: "r3", ...scout, name: "Bad", model: { provider: "faux", modelId: "nope" } });
 		expect(await client.next((m) => m.type === "error" && m.requestId === "r3")).toMatchObject({ message: expect.stringMatching(/not available/) });
 		client.socket.close();
 
 		expect((await call(stub, "/agents")).body.agents).toHaveLength(2);
 		expect(Object.keys(await inside(stub, (_instance, state) => state.storage.kv.get(AGENT_REQUESTS_KEY) as object))).toEqual(["r1", "r2"]);
-		// A requestId whose agent was deleted since makes no other, and says so.
 		await call(stub, `/agents/${a.body.id}`, "DELETE");
 		const late = await call(stub, "/agents", "POST", { ...scout, requestId: "r1" });
 		expect(late.status).toBe(400);
@@ -305,12 +288,10 @@ describe("the startup re-apply", () => {
 		expect(agents[orphan.id]).toMatchObject({ model: { provider: "faux", modelId: "chat" }, status: "paused", pausedReason: "failures", appliedRev: 2 });
 		expect(agents[orphan.id].thinkingLevel).toBeUndefined();
 		expect((await selected(stub, orphan.conversationId)).model).toEqual({ provider: "faux", modelId: "chat" });
-		// Still usable by the user.
 		faux.setResponses([fauxAssistantMessage("Back on the default model.")]);
 		await ask(stub, orphan.conversationId, "Are you there?");
 		expect(JSON.stringify((await call(stub, `/context?conversation=${orphan.conversationId}`)).body)).toContain("Back on the default model.");
 
-		// Nothing to do on the next start: nothing is configured again.
 		await abortAllDurableObjects();
 		stub = agent("agents-reapply");
 		expect((await call(stub, `/agents/${cut.id}`)).body).toMatchObject({ rev: 2, appliedRev: 2 });
@@ -334,7 +315,6 @@ describe("the startup re-apply", () => {
 		await call(stub, `/configure?conversation=${made.conversationId}`, "POST", { model: { provider: "faux", modelId: "other" } });
 		const followed = (await call(stub, `/agents/${made.id}`)).body;
 		expect(followed.model).toEqual({ provider: "faux", modelId: "other" });
-		// A thinking level nobody chose stays unset.
 		expect(followed.thinkingLevel).toBeUndefined();
 		await call(stub, `/agents/${made.id}`, "PATCH", { purpose: "Find better ideas" });
 		await abortAllDurableObjects();
@@ -366,14 +346,12 @@ describe("agents in the sidebar's rows", () => {
 		});
 		expect(rows[2].agent.pausedReason).toBeUndefined();
 
-		// Paused, and on a live client: the frame says so.
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "summaries");
 		client.received.length = 0;
 		await call(stub, `/agents/${made.id}`, "PATCH", { paused: true });
 		const frame = (await client.next((m) => m.type === "summaries" && m.list.some((r) => r.agent?.paused === true))) as Extract<ServerToClient, { type: "summaries" }>;
 		expect(frame.list.find((r) => r.kind === "agent")?.agent).toMatchObject({ paused: true, pausedReason: "user" });
-		// An agent's chat opens like a thread's, and says which agent.
 		client.send({ type: "open", conversation: made.conversationId, requestId: "o1" });
 		expect(await client.next((m) => m.type === "opened" && m.requestId === "o1")).toMatchObject({ conversationId: made.conversationId, kind: "agent", title: "Reddit scout", agentId: made.id });
 		client.socket.close();
@@ -429,7 +407,6 @@ describe("delete", () => {
 		expect(now.record.deletedAt).toBeGreaterThan(0);
 		expect(now.rows).toEqual([1, kept.conversationId]);
 		expect(now.found).toEqual([]);
-		// Its name is free again.
 		expect((await call(stub, "/agents", "POST", { ...scout, requestId: "again" })).status).toBe(201);
 
 		await abortAllDurableObjects();
@@ -465,11 +442,9 @@ const crashBeforeAbort = (stub: DurableObjectStub, cid: number) =>
 		};
 	});
 
-/** The tasks of `cid` not yet ended, and whether each is marked aborted. */
 const liveTasks = (stub: DurableObjectStub, cid: number) =>
 	inside(stub, (_instance, state) => state.storage.sql.exec("SELECT abort_requested AS marked FROM tasks WHERE conversation_id = ? AND status != 'terminal'", cid).toArray().map((row: any) => row.marked));
 
-/** After the restart: count the model calls, which none should be. */
 function countCalls() {
 	let calls = 0;
 	faux.setResponses(Array.from({ length: 5 }, () => () => {
@@ -515,7 +490,6 @@ describe("a delete cut short", () => {
 			purge: state.storage.kv.get(PURGE_PENDING_KEY),
 		}));
 		expect(after).toEqual({ agentRow: [], indexRow: [], tasks: 0, purge: undefined });
-		// Purged: now it is unknown.
 		expect((await call(stub, `/agents/${made.id}`, "DELETE")).status).toBe(404);
 	});
 
@@ -603,23 +577,19 @@ describe("threads and the main chat", () => {
 		expect(seen.temp).toEqual({ user: { kind: "temp" }, chat: "temp", parks: false, url: "/", lasting: false });
 		expect(seen.helper).toEqual({ user: undefined, chat: undefined, parks: false, url: "/", lasting: false });
 
-		// The thread list is threads only; search covers agents too, under the agent's name.
 		expect((await call(stub, "/conversations")).body.conversations.map((c: any) => c.id)).toEqual([thread.id]);
 		const found = (await call(stub, "/conversations?q=otters")).body.results;
 		expect([...new Set(found.map((hit: any) => `${hit.conversationId}:${hit.title}`))].sort()).toEqual(
 			[`${made.conversationId}:Reddit scout`, `${thread.id}:Otters`].sort(),
 		);
-		// The agent's chat isn't named by the title model, and its row's handling ran (indexed, handled).
 		const row = await inside(stub, (instance) => instance.conversations.row(made.conversationId));
 		expect(row).toMatchObject({ title: "Reddit scout", titleAuto: false });
 		expect(row.handledTo).toBeGreaterThan(0);
-		// A thread's agent is still the whole thread set, and a temporary chat's adds its notice, before today's date.
 		const threadSet = (await selected(stub, thread.id)).extensions!;
 		expect(threadSet).toEqual(expect.arrayContaining(["coding-tools", "web", "machine", "helpers", "reminders", "usage"]));
 		expect(threadSet.at(-1)).toBe("today");
 		expect((await selected(stub, thread.id)).tools).toBeUndefined();
 		expect((await selected(stub, temp.id)).extensions).toEqual([...threadSet.slice(0, -1), "temp-chat", "today"]);
-		// The main chat has no agent row and nothing of an agent's in its context.
 		expect((await call(stub, "/context")).body).toEqual([]);
 	});
 });
@@ -658,7 +628,7 @@ describe("the kind migration", () => {
 });
 
 describe("review fixes", () => {
-	// A background helper in an agent's chat, refused here until PR 6, is gated by the agent's limits and pause: test/agent-caps.test.ts.
+	// A helper's gating by the agent's limits and pause is tested in test/agent-caps.test.ts
 
 	it("gives a helper the agent waits for its own tools, not the agent's allowlist", async () => {
 		const stub = agent("agents-helper-tools");
@@ -691,16 +661,13 @@ describe("review fixes", () => {
 		client.send({ type: "configure", conversationId: made.conversationId, model: { provider: "faux", modelId: "missing" } });
 		expect(await client.next((m) => m.type === "error")).toMatchObject({ message: expect.stringMatching(/not available/) });
 		client.socket.close();
-		// Neither the record nor the conversation took it.
 		expect((await call(stub, `/agents/${made.id}`)).body).toMatchObject({ model: { provider: "faux", modelId: "chat" } });
 		expect((await call(stub, `/agents/${made.id}`)).body.thinkingLevel).toBeUndefined();
 		const stored = await selected(stub, made.conversationId);
 		expect(stored.model).toEqual({ provider: "faux", modelId: "chat" });
 		expect((stored as any).thinkingLevel).toBeUndefined();
-		// A valid one goes through, to both.
 		expect((await call(stub, `/configure?conversation=${made.conversationId}`, "POST", { model: { provider: "faux", modelId: "other" }, thinkingLevel: "low" })).status).toBe(200);
 		expect((await call(stub, `/agents/${made.id}`)).body).toMatchObject({ model: { provider: "faux", modelId: "other" }, thinkingLevel: "low" });
-		// The main chat's and a thread's are as before: not checked here.
 		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body;
 		expect((await call(stub, `/configure?conversation=${thread.id}`, "POST", { model: { provider: "faux", modelId: "missing" } })).status).toBe(200);
 		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "missing" } })).status).toBe(200);
@@ -784,7 +751,6 @@ describe("what the web app's form needs (PR 7)", () => {
 		const made = (await call(stub, "/agents", "POST", { ...scout, color: "orange" })).body;
 		expect(made.color).toBe("orange");
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { color: "teal" })).body.color).toBe("teal");
-		// Left out of an edit, it stays.
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { name: "Scout" })).body.color).toBe("teal");
 		const row = (await inside(stub, (instance) => instance.summaries())).find((r: any) => r.kind === "agent");
 		expect(row.agent).toMatchObject({ id: made.id, name: "Scout", color: "teal" });
@@ -812,15 +778,12 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect(made.face).toBe("fox");
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "boo" })).body.face).toBe("boo");
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "Boo" })).status).toBe(400);
-		// Left out of an edit, a pause or a resume, it stays.
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { name: "Ghost scout" })).body.face).toBe("boo");
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { paused: true })).body.face).toBe("boo");
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { paused: false })).body.face).toBe("boo");
-		// Its sidebar row carries it; the letter tile's has none.
 		const rows = (await inside(stub, (instance) => instance.summaries())).filter((r: any) => r.kind === "agent");
 		expect(rows.find((r: any) => r.agent.id === made.id).agent).toMatchObject({ name: "Ghost scout", face: "boo" });
 		expect(rows.find((r: any) => r.agent.id === plain.id).agent.face).toBeUndefined();
-		// Null (or "") is the letter again.
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: null })).body.face).toBeUndefined();
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "pip" })).body.face).toBe("pip");
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { face: "" })).body.face).toBeUndefined();
@@ -837,11 +800,9 @@ describe("what the web app's form needs (PR 7)", () => {
 		const set = await call(stub, "/main", "PATCH", { face: "fox" });
 		expect(set.status).toBe(200);
 		expect(set.body).toMatchObject({ kind: "main", face: "fox" });
-		// Every open app is sent the rows again, Main's with its face; never under `agent` (that is a dedicated agent's).
 		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.face === "fox")) as Extract<ServerToClient, { type: "summaries" }>;
 		expect(frame.list[0]).toMatchObject({ kind: "main", face: "fox" });
 		expect(frame.list[0]!.agent).toBeUndefined();
-		// Refused: a face it doesn't draw, another type, a setting Main doesn't have, a body that isn't an object.
 		expect((await call(stub, "/main", "PATCH", { face: "dragon" })).body.error).toMatch(/face must be one of pip, fox/);
 		expect((await call(stub, "/main", "PATCH", { face: "Fox" })).status).toBe(400);
 		expect((await call(stub, "/main", "PATCH", { face: 3 })).status).toBe(400);
@@ -849,14 +810,11 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await call(stub, "/main", "PATCH", ["boo"])).status).toBe(400);
 		expect((await call(stub, "/main", "GET")).status).toBe(404);
 		expect((await mainRow()).face).toBe("fox");
-		// Left out, it stays.
 		expect((await call(stub, "/main", "PATCH", {})).body.face).toBe("fox");
-		// Null (or "") is the letter again.
 		expect((await call(stub, "/main", "PATCH", { face: null })).body).not.toHaveProperty("face");
 		expect(await mainRow()).not.toHaveProperty("face");
 		expect((await call(stub, "/main", "PATCH", { face: "pip" })).body.face).toBe("pip");
 		expect((await call(stub, "/main", "PATCH", { face: "" })).body).not.toHaveProperty("face");
-		// One a later build no longer draws reads as none.
 		await inside(stub, (_instance, state) => state.storage.kv.put("main-face", "dragon"));
 		expect(await mainRow()).not.toHaveProperty("face");
 		client.socket.close();
@@ -869,28 +827,23 @@ describe("what the web app's form needs (PR 7)", () => {
 		await call(stub, "/agents", "POST", scout);
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "summaries");
-		// Trimmed to one line, with its face in the same save; every open app is sent the rows again with it.
 		const set = await call(stub, "/main", "PATCH", { name: "  Jarvis   the  first ", face: "fox" });
 		expect(set).toMatchObject({ status: 200, body: { kind: "main", name: "Jarvis the first", face: "fox" } });
 		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.name === "Jarvis the first")) as Extract<ServerToClient, { type: "summaries" }>;
 		expect(frame.list[0]).toMatchObject({ kind: "main", name: "Jarvis the first", face: "fox" });
-		// Refused as an agent's would be: too long, another agent's (any case), not text; a refused face stores no name.
 		expect((await call(stub, "/main", "PATCH", { name: "x".repeat(61) })).body.error).toBe("a name can be at most 60 characters");
 		expect((await call(stub, "/main", "PATCH", { name: "reddit SCOUT" })).body.error).toBe("there is already an agent named reddit SCOUT");
 		expect((await call(stub, "/main", "PATCH", { name: 3 })).status).toBe(400);
 		expect((await call(stub, "/main", "PATCH", { name: "Other", face: "dragon" })).status).toBe(400);
 		expect(await mainRow()).toMatchObject({ name: "Jarvis the first", face: "fox" });
-		// Left out, it stays; an agent can't take it now.
 		expect((await call(stub, "/main", "PATCH", { face: null })).body.name).toBe("Jarvis the first");
 		expect((await call(stub, "/agents", "POST", { ...scout, name: "jarvis THE first" })).body.error).toBe("there is already an agent named jarvis THE first");
-		// Null, "" or "Main" is Main again.
 		expect((await call(stub, "/main", "PATCH", { name: "main" })).body).not.toHaveProperty("name");
 		expect((await call(stub, "/main", "PATCH", { name: "Ada" })).body.name).toBe("Ada");
 		expect((await call(stub, "/main", "PATCH", { name: "" })).body).not.toHaveProperty("name");
 		expect((await call(stub, "/main", "PATCH", { name: "Ada" })).body.name).toBe("Ada");
 		expect((await call(stub, "/main", "PATCH", { name: null })).body).not.toHaveProperty("name");
 		expect(await mainRow()).not.toHaveProperty("name");
-		// Its model, set from its page as the model pill sets it: every open app is sent its row again, with the model.
 		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "chat" } })).status).toBe(200);
 		const configured = (await client.next((m) => m.type === "summaries" && m.list[0]?.model?.modelId === "chat")) as Extract<ServerToClient, { type: "summaries" }>;
 		expect(configured.list[0]).toMatchObject({ kind: "main", model: { provider: "faux", modelId: "chat" } });
@@ -919,7 +872,6 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect(won(third)).toBe(1);
 		const fourth = await Promise.all([call(stub, "/main", "PATCH", { name: "Cy" }), call(stub, `/agents/${other.id}`, "PATCH", { name: "Cy" })]);
 		expect(won(fourth)).toBe(1);
-		// Whatever won, no agent shares Main's name.
 		const main = (await call(stub, "/main", "PATCH", {})).body.name?.toLowerCase();
 		const names = (await call(stub, "/agents")).body.agents.map((a: { name: string }) => a.name.toLowerCase());
 		expect(names).not.toContain(main);
@@ -931,19 +883,16 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect(await mainRow()).not.toHaveProperty("avatar");
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "summaries");
-		// An emoji, with the face taken off in the same save (the tile shows it).
 		const set = await call(stub, "/main", "PATCH", { avatar: " 🦊 ", face: null });
 		expect(set).toMatchObject({ status: 200, body: { kind: "main", avatar: "🦊" } });
 		expect(set.body).not.toHaveProperty("face");
 		const frame = (await client.next((m) => m.type === "summaries" && m.list[0]?.avatar === "🦊")) as Extract<ServerToClient, { type: "summaries" }>;
 		expect(frame.list[0]).toMatchObject({ kind: "main", avatar: "🦊" });
-		// Two letters, as an agent's; three is refused, and nothing of that save is stored.
 		expect((await call(stub, "/main", "PATCH", { avatar: "JA" })).body.avatar).toBe("JA");
 		expect((await call(stub, "/main", "PATCH", { avatar: "JAR", name: "Jarvis" })).body.error).toBe("avatar must be one emoji or two letters");
 		expect(await mainRow()).toMatchObject({ avatar: "JA" });
 		expect(await mainRow()).not.toHaveProperty("name");
 		expect((await call(stub, "/main", "PATCH", { avatar: 3 })).status).toBe(400);
-		// Left out, it stays; null or "" is its name's letter again.
 		expect((await call(stub, "/main", "PATCH", { face: "fox" })).body).toMatchObject({ avatar: "JA", face: "fox" });
 		expect((await call(stub, "/main", "PATCH", { avatar: null })).body).not.toHaveProperty("avatar");
 		expect((await call(stub, "/main", "PATCH", { avatar: "🐙" })).body.avatar).toBe("🐙");
@@ -982,7 +931,6 @@ describe("an agent's chat from its menu", () => {
 		const made = (await call(stub, "/agents", "POST", scout)).body;
 		const id = made.conversationId;
 		expect((await call(stub, `/conversations/${id}`, "PATCH", { pinned: true })).body).toMatchObject({ id, pinned: true });
-		// Its title is its name: renamed with its record only.
 		expect((await call(stub, `/conversations/${id}`, "PATCH", { title: "Other" })).status).toBe(400);
 		expect((await call(stub, `/conversations/${id}`, "DELETE")).status).toBe(400);
 		// Unread goes back to just before its last reply; with no reply there is nothing to mark.
@@ -990,7 +938,6 @@ describe("an agent's chat from its menu", () => {
 		await inside(stub, (_instance, state) => state.storage.kv.put(`pt.last:${id}`, { text: "Found three", at: Date.now(), from: "assistant", entryId: 9 }));
 		await call(stub, `/conversations/${id}`, "PATCH", { unread: true });
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`seen:${id}`))).toBe(8);
-		// Every device's row carries the reset until the chat is shown past it.
 		const reset = await inside(stub, async (instance) => (await instance.conversations.summary(instance.conversations.row(id))).unreadMark);
 		expect(reset).toMatchObject({ seen: 8 });
 		await inside(stub, async (instance) => {

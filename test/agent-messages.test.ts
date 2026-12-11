@@ -15,9 +15,6 @@ import { contentStrings, FORGOTTEN } from "../src/memory/erase.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import { entryToMessages } from "../src/memory/log.ts";
 
-// Messages between agents (docs/threads.md §18.5, PR 11): list_agents and message_agent in every agent's chat, Main's
-// `agents message` through the same path, the chain records in KV, and the hop, chain and pair limits.
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
 let compactors = 0;
@@ -85,7 +82,6 @@ async function until(check: () => Promise<boolean>) {
 }
 const userTexts = (items: any[]) => items.filter((entry) => entry.kind === "pi.user").map((entry) => JSON.stringify(entry.model[0].content));
 
-/** Who a request is for: the agent its agent_profile section names, else Main. */
 function whoOf(context: any): string {
 	const system = mergeSystemMessages((context.messages as Message[]).filter((m): m is SystemMessage => m.role === "system"));
 	const profile = (system?.sections as Record<string, string> | undefined)?.agent_profile;
@@ -135,7 +131,6 @@ describe("the chain records", () => {
 			const runs = new Map<number, string[]>();
 			const messages = over(state, runs);
 			const sendAs = (cid: number, requestId: string) => messages.admit({ requestId, from: `a${cid}`, fromName: `A${cid}`, to: `a${cid + 1}`, toName: `A${cid + 1}`, conversationId: cid as never });
-			// A user turn: a new chain, hop 1.
 			const first = await sendAs(1, "agent-msg:1:c1");
 			expect(first).toEqual({ record: expect.objectContaining({ hop: 1, chain: "1:c1", from: "a1", to: "a2" }) });
 			let previous = "agent-msg:1:c1";
@@ -279,7 +274,6 @@ describe("the chain records", () => {
 			const messages = over(state, runs);
 			await messages.admit({ requestId: "agent-msg:0:root", from: "main", fromName: "Main", to: "a1", toName: "A", conversationId: 0 as never });
 			runs.set(1, ["agent-msg:0:root"]);
-			// One question, counted once however often its call reruns.
 			expect(await messages.question(1 as never, "ask-main:1:q")).toBeUndefined();
 			expect(await messages.question(1 as never, "ask-main:1:q")).toBeUndefined();
 			for (let i = 2; i < AGENT_MAX_CHAIN_MESSAGES; i++) {
@@ -289,7 +283,6 @@ describe("the chain records", () => {
 			const refused = await messages.admit({ requestId: "agent-msg:1:over", from: "a1", fromName: "A", to: "a99", toName: "Z", conversationId: 1 as never });
 			expect("refused" in refused && refused.refused).toContain(`${AGENT_MAX_CHAIN_MESSAGES} messages already`);
 			expect(await messages.question(1 as never, "ask-main:1:q2")).toContain("Not asked");
-			// A question at the last hop would be one more: refused. Outside any chain: asked freely.
 			state.storage.kv.put("agent-msg:last", { chain: "other", hop: AGENT_MAX_HOPS, from: "a1", to: "a2", at: Date.now() });
 			runs.set(2, ["agent-msg:last"]);
 			expect(await messages.question(2 as never, "ask-main:2:q")).toContain(`${AGENT_MAX_HOPS} times`);
@@ -306,7 +299,6 @@ describe("the chain records", () => {
 			for (let i = 0; i < AGENT_MAX_PAIR_PER_HOUR; i++) expect("record" in (await sendOne(i))).toBe(true);
 			const refused = await sendOne(99);
 			expect("refused" in refused && refused.refused).toContain(`Scout has sent Inbox ${AGENT_MAX_PAIR_PER_HOUR} messages in the last hour`);
-			// Another pair is its own count; an hour on, this one has room again.
 			expect("record" in (await sendOne(100, "a3"))).toBe(true);
 			now += 60 * 60_000 + 1;
 			expect("record" in (await sendOne(101))).toBe(true);
@@ -446,10 +438,8 @@ describe("message_agent", () => {
 		expect(got?.text).toContain("Two founders emailed");
 		const chat = await entries(stub, scout.conversationId);
 		expect(chat.some((entry) => entry.kind === "pi.assistant" && JSON.stringify(entry.model).includes("OK."))).toBe(true);
-		// The receiver's limits count it; the sender's own user turn doesn't.
 		expect((await record(stub, scout.id)).today.runs).toBe(1);
 		expect((await record(stub, inbox.id)).today.runs).toBe(0);
-		// The sidebar shows who sent it, not the header, and not as the user's.
 		const last = lastOf(chat.filter((entry) => entry.kind === "pi.user").at(-1));
 		expect(last).toEqual(expect.objectContaining({ from: "user", agent: { id: inbox.id, name: "Inbox manager" }, text: "Two founders emailed about revenue digests this week." }));
 	});
@@ -600,7 +590,6 @@ describe("review fixes", () => {
 		await ask(stub, a.conversationId, "start");
 		await until(async () => results.some((each) => each.who === "Main" && each.text.includes("Not started")) || helpers >= 3 * AGENT_MAX_CHAIN_MESSAGES);
 		await settle(stub);
-		// The message took one slot; each helper takes one, and the one past the last is refused.
 		const started = results.filter((each) => each.who === "Main" && each.text.includes("Started background helper"));
 		expect(started).toHaveLength(AGENT_MAX_CHAIN_MESSAGES - 1);
 		expect(results.filter((each) => each.who === "Main" && each.text.includes("Not started"))).toHaveLength(1);
@@ -625,7 +614,6 @@ describe("review fixes", () => {
 		expect(userTexts(await entries(stub, other.conversationId)).filter((text) => text.includes("hello Beta"))).toEqual([]);
 		expect(userTexts(await entries(stub, b.conversationId)).filter((text) => text.includes("hello Beta"))).toHaveLength(1);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-pair:${a.id}:${other.id}`))).toBeUndefined();
-		// The receiver it reached deleted since: the rerun says so rather than finding another.
 		await call(stub, `/agents/${b.id}`, "DELETE");
 		await expect(inside(stub, (instance) => instance.sendMessage(from, "Beta", "hello Beta", `${a.conversationId}:call_1`))).rejects.toThrow("no longer");
 	});
@@ -635,7 +623,6 @@ describe("review fixes", () => {
 		expect([...contentStrings({ text: `${messageHeader("Alpha", "a1b2c", "1:c")}\n\n${SECRET}` })]).toContain(SECRET);
 		// Too short to erase elsewhere: only the whole string, as any other.
 		expect([...contentStrings({ text: `${messageHeader("Alpha", "a1b2c", "1:c")}\n\nshort` })]).toHaveLength(1);
-		// Too short to erase elsewhere: only the whole string, as any other.
 		// A forget restarts the object: a stub that pointed at the old instance stays broken, so each call gets a new one.
 		const fresh = () => env.AGENT.get(env.AGENT.idFromName("agent-messages-forget-body"));
 		const stub = fresh();

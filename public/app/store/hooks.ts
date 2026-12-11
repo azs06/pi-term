@@ -14,12 +14,10 @@ import type { Summary, TranscriptItem } from "./types.ts";
 
 export { useShallow };
 
-/** Any part of the store. */
 export function useApp<T>(select: (state: AppState) => T): T {
 	return useStore(app, select);
 }
 
-/** Part of the published conversation. */
 export function useConv<T>(select: (conv: ConvView) => T): T {
 	return useStore(app, (s) => select(s.conv));
 }
@@ -42,10 +40,7 @@ export function useTab(): AppState["ui"]["tab"] {
 	return useStore(app, (s) => s.ui.tab);
 }
 
-/**
- * Run `again` when view `tab` is picked while it is already shown (app.js showTab listed each view afresh on every
- * pick). Its first showing is the view's own effect on `ui.tab`.
- */
+/** Runs `again` when `tab` is picked while already shown; its first showing is the view's own effect on `ui.tab`. */
 export function useShownAgain(tab: AppState["ui"]["tab"], again: () => void): void {
 	const asked = useStore(app, (s) => s.ui.viewAsked);
 	const shown = useStore(app, (s) => s.ui.tab === tab);
@@ -57,10 +52,9 @@ export function useShownAgain(tab: AppState["ui"]["tab"], again: () => void): vo
 	}, [asked, shown]);
 }
 
-/** The agent whose chat is shown, as its sidebar row has it (name, limits, day so far); none on any other chat. */
 export type ShownAgent = { id: number; title: string; agent?: Summary["agent"] | AgentRecord };
 
-/** app.js shownAgent: the row, else (a new agent not listed yet) its record from GET /agents. */
+/** The sidebar row, else (a new agent not listed yet) its record from GET /agents. */
 export function useShownAgent(): ShownAgent | undefined {
 	const { focus, focusId, summaries } = useStore(app, useShallow((s) => ({ focus: s.conv.focus, focusId: s.conv.focusId, summaries: s.conv.summaries })));
 	const { data } = useQuery(agentsQuery);
@@ -86,7 +80,7 @@ export function useChatLoading(): "first" | "stale" | undefined {
 	});
 }
 
-/** Whether the server couldn't send the chat shown (store/connection.ts): its snapshot won't come unless asked again. */
+/** Its snapshot won't come unless asked again. */
 export function useChatFailed(): boolean {
 	return useApp((s) => s.session.attachFailed !== undefined && s.session.attachFailed === s.conv.focusId);
 }

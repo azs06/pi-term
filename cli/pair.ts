@@ -16,7 +16,7 @@ export type PairCommand = {
 	readonly yes: boolean;
 };
 
-/** The flags of `pt pair`. The preset has no default: approving a code is where a machine is given its powers. */
+/** The preset has no default: approving a code is where a machine is given its powers. */
 export function parsePair(args: readonly string[]): PairCommand {
 	let code: string | undefined;
 	let preset: PairCommand["preset"] | undefined;
@@ -64,7 +64,6 @@ export type ClaimSeen = {
 const OS_WORDS: Record<string, string> = { darwin: "macOS", linux: "Linux", wsl: "Windows (WSL)" };
 const where = (place: { address?: string; country?: string } | undefined) => [place?.address, place?.country && `(${place.country})`].filter(Boolean).join(" ") || "an unknown address";
 
-/** What `pt pair` says about a code before approving it: what the machine said of itself, and where it asked from beside where the user is. */
 export function claimLines(claim: ClaimSeen, now = Date.now()): string[] {
 	const minutes = Math.max(0, Math.round((now - claim.createdAt) / 60_000));
 	const said = [claim.host, claim.os && (OS_WORDS[claim.os] ?? claim.os)].filter(Boolean).join(", ");
@@ -93,7 +92,6 @@ export function runnerIdOf(name: string): string {
 		.replace(/-+$/, "");
 }
 
-/** What `pt pair` needs of pt.ts: the signed-in routes, a line out, and a question, when there is a terminal to ask in. */
 export type PairIo = {
 	readonly post: <T>(path: string, body: unknown) => Promise<T>;
 	readonly get: <T>(path: string) => Promise<T>;

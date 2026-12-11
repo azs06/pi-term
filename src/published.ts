@@ -13,28 +13,25 @@ import { WORKERS_BUILDS_APP } from "./deploy/status.ts";
 
 export type PublishedRecord = { readonly kind: "app" | "file"; readonly key: string; readonly at: number; readonly dismissedAt?: number };
 
-/** The most records a chat keeps (newest first). */
 export const MAX_PUBLISHED = 50;
-/** The most a chat's strip shows (newest first): each costs R2 reads on every refresh. */
+/** Each costs R2 reads on every refresh. */
 export const MAX_SHOWN = 20;
 
 const recordKey = (conversationId: number) => `published:${conversationId}`;
 
-/** What a chat published, newest first. */
 export function publishedRecords(kv: SyncKvStorage, conversationId: number): PublishedRecord[] {
 	return kv.get<PublishedRecord[]>(recordKey(conversationId)) ?? [];
 }
 
-/** Keep that a chat published an app (by name) or a file (by id): newest first, once each (republishing clears dismissal). */
+/** Republishing clears dismissal. */
 export function recordPublished(kv: SyncKvStorage, conversationId: number, kind: PublishedRecord["kind"], key: string, now = Date.now()): void {
 	const rest = publishedRecords(kv, conversationId).filter((record) => !(record.kind === kind && record.key === key));
 	kv.put(recordKey(conversationId), [{ kind, key, at: now }, ...rest].slice(0, MAX_PUBLISHED));
 }
 
 /**
- * Mark a chat's published record hidden from its composer strip (`dismissed = true`), or bring it back (`dismissed = false`),
- * without touching the hosted artifact in R2. When `expectedAt` is given, only that exact publish timestamp is changed so a
- * stale hide can't dismiss a newer republish; bringing back preserves the original `at` so `sameIncarnation` stays intact.
+ * When `expectedAt` is given, only that exact publish timestamp is changed so a stale hide can't dismiss a newer
+ * republish; bringing back preserves the original `at` so `sameIncarnation` stays intact.
  */
 export function setPublishedDismissed(
 	kv: SyncKvStorage,
@@ -75,14 +72,12 @@ export function sameIncarnation(record: PublishedRecord, app: { readonly created
 	return app.createdAt === undefined || record.at >= app.createdAt;
 }
 
-/** Forget a chat's records (it was deleted). */
 export function forgetPublished(kv: SyncKvStorage, conversationId: number): void {
 	kv.delete(recordKey(conversationId));
 }
 
 type CheckRun = { name?: string; status?: string; conclusion?: string | null; details_url?: string | null; html_url?: string | null; app?: { slug?: string } | null; output?: { summary?: string | null; text?: string | null } | null };
 
-/** A branch's preview, as the strip shows it. */
 export type BranchPreview = {
 	readonly url: string;
 	/** "Workers Builds: <worker>": whose preview it is. */

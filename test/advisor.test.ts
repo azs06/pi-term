@@ -8,8 +8,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ADVISOR_MODEL, createAgentDeps, setAgentDepsFactory } from "../src/agent-do.ts";
 import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorMaxTokens, BRIEF_CHARS_PER_TOKEN, advisorTiming, briefOf } from "../src/advisor/extension.ts";
 
-// The advisor (src/advisor/): a second opinion from Claude Opus 5.5 on one decision or plan, asked for explicitly.
-
 const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 /** The advisor's child runs on this in tests: the cost knob is what the cap is measured with. */
 const advice = fauxProvider({ provider: "advice", models: [{ id: "opus" }, { id: "pricey", cost: { input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 } }] });
@@ -38,7 +36,6 @@ const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
 const inside = <T,>(stub: DurableObjectStub, fn: (instance: any, state: any) => T | Promise<T>) =>
 	(runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: any) => T | Promise<T>) => Promise<T>)(stub, fn);
 
-/** The conversations made under a task, and the advisor's among them: it has no tools of its own and its fixed words. */
 function childrenOf(instance: any): { id: number; agent: (context: unknown) => Promise<any> }[] {
 	const ids = instance.ctx.storage.sql.exec("SELECT id FROM conversations WHERE owner_task_id IS NOT NULL ORDER BY id").toArray() as { id: number }[];
 	return ids.map((row: { id: number }) => ({ id: row.id, agent: (context: unknown) => instance.harness.conversation(row.id, context).then((conversation: any) => conversation.agent(context)) }));
@@ -89,13 +86,11 @@ describe("the advisor", () => {
 		await ask(stub, "check this migration with the advisor");
 		expect(seen.toolResult?.isError).toBeFalsy();
 		expect(textOf(seen.toolResult)).toMatch(/^Two steps: backfill, then drop\. Risky to drop it in one go\.\n\(advisor spent \$0\.0000\)$/);
-		// It got the question and the context, and nothing of the chat.
 		const prompt = advisorPrompts[0];
 		expect(prompt).toContain("<question>\\nIs this migration safe?\\n</question>");
 		expect(prompt).toContain("<context>\\nDROP COLUMN email.\\n</context>");
 		expect(prompt).toContain("You are an advisor to another agent");
 		expect(prompt).not.toContain("check this migration with the advisor");
-		// Its answer is in the main chat; its conversation is not read into it.
 		expect(JSON.stringify((await call(stub, "/context")).body)).toContain("I'll do it in two steps.");
 		// Its spend is side work in the usage ledger, so it shows in the chat's Usage.
 		const ledger = await inside(stub, (_instance: any, state: any) => state.storage.sql.exec("SELECT conversation_id AS id, source FROM usage_calls WHERE model = 'advice/opus'").toArray() as { id: number; source: string }[]);
@@ -108,7 +103,6 @@ describe("the advisor", () => {
 		advice.setResponses([advising("It is fine.")]);
 		const stub = agent("advisor-child-config");
 		await ask(stub, "ask the advisor");
-		// The child's agent, as the harness resolved it: its model, thinking level, and that it has no tools of its own.
 		const found = await inside(stub, async (instance) => {
 			const child = await advisorChildOf(instance);
 			const agent = child?.agent;
@@ -219,7 +213,6 @@ describe("the advisor", () => {
 		stub = agent("advisor-rerun");
 		await runDurableObjectAlarm(stub);
 		await stub.fetch(`https://agent/wait?submission=${submitted.submissionId}`);
-		// The rerun found the child it had made and its submission: one advisor conversation, one prompt.
 		expect(await inside(stub, (instance) => childrenOf(instance).length)).toBe(children);
 		expect(advisorCalls).toBe(1);
 		expect(JSON.stringify((await call(stub, "/context")).body)).toContain("thanks");
@@ -311,9 +304,7 @@ describe("the advisor", () => {
 		expect(model.cost.cacheWrite).toBeGreaterThan(model.cost.input);
 		expect((briefTokens * model.cost.cacheWrite + model.maxTokens * model.cost.output) / 1e6).toBeLessThanOrEqual(ADVISOR_CAP_USD);
 		expect(model.maxTokens).toBeGreaterThan(16_000);
-		// No other Claude model is held to it.
 		expect(models.getModel("anthropic", "claude-sonnet-5-5")?.maxTokens).toBe(128_000);
-		// Without Claude's key there is no advisor model at all.
 		expect(workerDeps({} as unknown as Parameters<typeof workerDeps>[0]).advisorModel).toBeUndefined();
 	});
 });

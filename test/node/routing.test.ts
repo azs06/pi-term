@@ -159,13 +159,10 @@ describe("decideMachine", () => {
 				{ id: "office", personal: false, online: true, unfit: true },
 			],
 		});
-		// Unpinned session on unfit primary with only cloud fit -> routes to cloud with why: "unfit" (not "asleep").
 		expect(decideMachine(unfitPrimary())).toEqual({ machine: "cloud", home: "mac", why: "unfit" });
-		// Another fit Personal machine awake -> offers it on a card flagged unfit.
 		expect(decideMachine(unfitPrimary({}, true, false))).toEqual({ machine: "work", home: "mac", why: "fallback", ask: { from: "mac", unfit: true } });
 		// Unattended (e.g. prediction or helper) skips card and goes straight to cloud.
 		expect(decideMachine(unfitPrimary({ attended: false }, true, false))).toEqual({ machine: "cloud", home: "mac", why: "unfit" });
-		// No cloud and no other fit machine -> stays on primary with why: "unfit".
 		expect(decideMachine(unfitPrimary({ cloud: "none" }))).toEqual({ machine: "mac", home: "mac", why: "unfit" });
 		// Existing pinned session on an unfit online machine keeps its pin and never auto-moves or shows a sleep card.
 		const pinned: MachinePref = { kind: "pin", machine: "mac", at: now };

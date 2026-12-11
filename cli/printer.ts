@@ -5,13 +5,11 @@
 // @ts-expect-error plain JS module shared with the browser
 import { reduce, toolSummary, transcript } from "../public/app/state.js";
 
-/** Where the printer writes, and how it colours: the terminal's, or plain text in tests. */
 export type PrinterOutput = { readonly write: (text: string) => void; readonly bold: (text: string) => string; readonly dim: (text: string) => string; readonly amber: (text: string) => string; readonly red: (text: string) => string };
 
 /** The entry a transcript item comes from (`12`, `"12:0"`), or none for the live answer's (`"live:0"`). */
 const entryOf = (item: Item): number => (typeof item.id === "number" ? item.id : Number(String(item.id).split(":")[0]));
 
-/** The newest entry's id, `since` if none is newer. */
 const newest = (entries: readonly any[], since: number): number => entries.reduce((max: number, entry) => (Number.isInteger(entry?.id) && entry.id > max ? entry.id : max), since);
 
 /**
@@ -132,7 +130,6 @@ export class LivePrinter {
 		this.printedOutput.set(callId, output.length);
 	}
 
-	/** Apply one event to `state` and print what it adds. Returns the new state. */
 	event(state: any, event: any): any {
 		const { dim, amber, red } = this.out;
 		const next = reduce(state, { type: "events", events: [event] });
@@ -190,10 +187,8 @@ export class LivePrinter {
 /** A transcript item (state.js `transcript`), the fields `pt` prints. */
 export type Item = { kind: string; id: string | number; text?: string; name?: string; args?: unknown; result?: string; isError?: boolean; reactions?: { emoji: string; user: boolean; agent: boolean }[] };
 
-/** How an item is coloured: the terminal's styles, or plain text in tests. */
 export type ItemStyle = { readonly bold: (text: string) => string; readonly dim: (text: string) => string; readonly amber: (text: string) => string; readonly red: (text: string) => string };
 
-/** A transcript item as printed in the conversation `pt` shows, or nothing for a kind it doesn't print. */
 export function itemText(item: Item, style: ItemStyle): string | undefined {
 	const { bold, dim, amber, red } = style;
 	const lines: string[] = [];

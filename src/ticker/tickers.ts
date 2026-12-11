@@ -38,7 +38,6 @@ export const TITLE_CHARS = 60;
 export const MAX_URLS = 5;
 export const EXTRACT_CHARS = 20_000;
 const ERROR_CHARS = 300;
-/** Events a card shows when opened. */
 export const CARD_EVENTS = 8;
 
 export type EndReason = "done" | "until" | "expired" | "failed";
@@ -96,7 +95,6 @@ export type TickerDeps = {
 	/** One run of the ticker's script (src/ticker/isolate.ts); never throws. */
 	readonly extract: (ticker: Pick<Ticker, "id" | "extract" | "hosts">) => Promise<ExtractResult>;
 	readonly alarmBy: (at: number) => Promise<void>;
-	/** The cards changed: tell the app. */
 	readonly changed: () => void;
 	/** A push about a ticker; `deliverTo`, its thread (the push opens it), none for the main chat. */
 	readonly notify: (message: PushMessage, deliverTo?: number) => Promise<void>;
@@ -234,7 +232,6 @@ export class Tickers {
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
-	/** One line about a ticker, for the agent. */
 	describe(ticker: Ticker): string {
 		const state = ticker.ended
 			? `${ticker.ended.reason === "failed" ? "stopped" : "ended"} (${ticker.ended.reason})`
@@ -254,7 +251,6 @@ export class Tickers {
 		if (input.until !== undefined && !(input.until > this.now())) throw new Error("until has passed");
 	}
 
-	/** A first run that worked, or the error the agent needs to fix the script. */
 	private async firstRun(ticker: Ticker): Promise<{ ok: true; outcome: PollOutcome; logs: string[] } | { ok: false; error: string; logs: string[] }> {
 		const result = await this.deps.extract(ticker);
 		if (!result.ok) return result;
@@ -264,7 +260,7 @@ export class Tickers {
 		return { ok: true, outcome: { ...outcome, ticker: { ...outcome.ticker, notify: ticker.notify }, pushes: [] }, logs: result.logs };
 	}
 
-	/** Start a ticker: its script runs once first, and only a run that works starts it. */
+	/** Its script runs once first, and only a run that works starts it. */
 	async start(input: Required<Pick<TickerInput, "title" | "urls" | "hosts" | "extract">> & TickerInput): Promise<{ ticker?: Ticker; error?: string; logs: string[] }> {
 		this.checkInput(input);
 		if (this.active().length >= MAX_ACTIVE) throw new Error(`at most ${MAX_ACTIVE} tickers run at once: stop one first`);
@@ -355,7 +351,7 @@ export class Tickers {
 		return { ticker, logs };
 	}
 
-	/** Stop and unpin a ticker. Stopped from the app, a line in the chat says so (the agent's own stop is its tool call). */
+	/** Stopped from the app, a line in the chat says so (the agent's own stop is its tool call). */
 	async stop(id: string, byUser = false): Promise<Ticker | undefined> {
 		const ticker = this.get(id);
 		if (ticker === undefined) return undefined;

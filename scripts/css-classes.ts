@@ -325,7 +325,6 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 						prevWord = "";
 						continue;
 					}
-					// Find the end of the returned expression at depth 0.
 					let k = exprStart;
 					let kPrev = "";
 					let kWord = "";
@@ -426,7 +425,6 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 				return false;
 			}
 		}
-		// Array literal of child expressions.
 		if (src[a] === "[") {
 			const grp = balanced(src, a);
 			if (a + grp.length <= b && skipGap(a + grp.length, b) === b) {
@@ -976,7 +974,6 @@ function splitLast(sel: string): { prefix: string; comb: string; last: string } 
 			combAt = -1;
 		}
 	}
-	// Walk backward from lastStart to recover the combinator cleanly.
 	if (lastStart === 0) return { prefix: "", comb: "", last: s };
 	let p = lastStart - 1;
 	while (p >= 0 && /\s/.test(s[p]!)) p--;

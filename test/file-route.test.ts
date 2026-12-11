@@ -148,11 +148,9 @@ it("reads a file from whichever running machine has it: the cloud machine's own 
 	// In ~/cloud: the cloud machine is asked, and the Mac never is (it would refuse the folder).
 	for (const path of ["/Users/test/cloud/shots/d0.png", "~/cloud/shots/d0.png"]) expect(await bytes(path)).toEqual({ status: 200, bytes: [...PNG] });
 	expect(onMac.filter((call) => String(call.args[0]).includes("/cloud/"))).toEqual([]);
-	// Elsewhere the Mac is asked first; what it has not, the cloud machine is asked for.
 	expect(await bytes("/Users/test/notes/a.gif")).toEqual({ status: 200, bytes: [...GIF] });
 	expect(await bytes("/tmp/both.png")).toEqual({ status: 200, bytes: [...OTHER] });
 	expect(await bytes("/tmp/only-cloud.png")).toEqual({ status: 200, bytes: [...PNG] });
-	// On neither: the first machine's own answer.
 	expect((await get(stub, "/tmp/nowhere.png")).status).toBe(404);
 	const denied = await get(stub, "/Users/test/secret.png");
 	expect({ status: denied.status, text: await denied.text() }).toEqual({ status: 403, text: "protected" });

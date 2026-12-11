@@ -5,7 +5,6 @@ import { RpcTarget } from "cloudflare:workers";
  * only way out is the bridge it is handed, so every tool call comes back here to run with the agent's own checks.
  */
 
-/** What the script's isolate sends back: its return value and console lines, or the error that ended it. */
 export type ScriptResult = { readonly ok: true; readonly value?: string; readonly logs: string[] } | { readonly ok: false; readonly error: string; readonly logs: string[] };
 
 /** Console output a script keeps at most (characters); more is cut, and the script is told. */
@@ -16,7 +15,6 @@ export const CPU_MS = 2_000;
 
 const COMPATIBILITY_DATE = "2026-08-15";
 
-/** The script's tool calls, answered by the Durable Object. */
 export class ToolBridge extends RpcTarget {
 	constructor(private readonly handler: (name: string, argsJson: string) => Promise<string>) {
 		super();
@@ -83,7 +81,6 @@ ${code}
 `;
 }
 
-/** The module's line where the script starts. */
 const SCRIPT_LINE = moduleText("\0", 0).split("\n").indexOf("\0") + 1;
 
 export function scriptModule(code: string): string {

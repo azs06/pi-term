@@ -8,7 +8,6 @@ import { ago, machineLabel, ownMachines } from "../../state.js";
 import type { Runner } from "../../store/types.ts";
 import { platformLabel } from "../machines/machines.ts";
 
-/** A waiting machine, as POST /pairing/check answers: what it said of itself, where it asked from, and where the user is. */
 export type PairClaim = {
 	code: string;
 	host?: string;
@@ -29,7 +28,6 @@ export const PRESETS: { value: Preset; label: string; about: string }[] = [
 	{ value: "restricted", label: "Restricted", about: "Tools only, in the folders its access.jsonc grants: no GitHub, workspace, Artifacts, USER.md or relay" },
 ];
 
-/** The command a new machine pairs with, shown above the code field. */
 export const PAIR_COMMAND = "./runner/install.sh --pair";
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

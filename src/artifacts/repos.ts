@@ -57,7 +57,6 @@ function sizeOf(size: number): string {
 	return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** A count the model asked for, as a whole number between 1 and `max`. */
 function clamp(value: number | undefined, fallback: number, max: number): number {
 	return Number.isFinite(value) ? Math.min(Math.max(1, Math.floor(value!)), max) : fallback;
 }

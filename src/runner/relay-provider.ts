@@ -139,7 +139,6 @@ export type FallbackStamp = { readonly requested: string; readonly reasons: read
  */
 export type RelayedStamp = { readonly relayedBy?: string };
 
-/** An attempt that won't run, and why. */
 type Skip = { readonly skip: string; readonly why: FallbackReason };
 
 /**
@@ -226,7 +225,6 @@ export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], sig
 				why.push(attempt.reason?.(failed) ?? { model: `${failed.provider}/${failed.model}`, code: "failed", ...(failed.errorMessage !== undefined && { detail: failed.errorMessage }) });
 				continue;
 			}
-			// A stream that ended without done or error: treat it as a failure of this attempt.
 			skipped.push(`${model.provider}/${model.id}: the stream ended without an answer`);
 			why.push({ model: `${model.provider}/${model.id}`, code: "failed", detail: "the stream ended without an answer", ...(attempt.relayedBy !== undefined && { machine: attempt.relayedBy }) });
 		}
@@ -238,7 +236,6 @@ export function firstAnswer(model: Model<Api>, attempts: readonly Attempt[], sig
 	return out;
 }
 
-/** `check`, or false as soon as `signal` aborts. */
 function untilAborted(check: Promise<boolean>, signal: AbortSignal | undefined): Promise<boolean> {
 	if (signal === undefined) return check;
 	if (signal.aborted) return Promise.resolve(false);

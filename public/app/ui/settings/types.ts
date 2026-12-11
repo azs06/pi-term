@@ -1,8 +1,3 @@
-/*
- * What Settings reads from the server: GET /connectors (src/agent-do.ts connectorView), GET /plugins
- * (src/plugins/routes.ts pluginView), GET /approval-grants, GET /branch-rules, GET /deploys and GET /devices; its
- * queries over them, and what its forms make of what is typed.
- */
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk } from "../../store/queries.ts";
 
@@ -79,10 +74,6 @@ export type Plugin = {
 
 export type PluginsAnswer = { approvals: boolean; canStoreSecrets: boolean; publicUrl: string | null; plugins: Plugin[] };
 
-/**
- * What happened last on an integration's page, shown there until another page opens: kind "signed-in", "cancelled",
- * "invalid-client" or "fault".
- */
 export type IntegrationNotice = { plugin: string | undefined; kind: "signed-in" | "cancelled" | "invalid-client" | "fault"; text: string };
 
 export type Grant = { kind: string; label?: string; at: number | string };
@@ -90,7 +81,7 @@ export type BranchRules = { defaults: string[]; repos: { repo: string; protect: 
 export type GitPolicy = { autoGithubPush: boolean; protectDefaultBranch: boolean; allowTags: boolean; allowDeletes: boolean };
 export type CiRepository = { repo: string; workflows?: unknown[]; trees?: unknown[]; at: number };
 
-// Each is asked while Settings is open, and again on each opening (staleTime 0), as app.js's openSettings did.
+// Each is asked while Settings is open, and again on each opening (staleTime 0).
 /** One commit on main and its Workers Build (src/deploy/status.ts DeployBuild). */
 export type DeployBuild = {
 	sha: string;
@@ -145,11 +136,10 @@ export const ciReposQuery = (open: boolean) =>
 		enabled: open,
 	});
 
-/** One of the user's devices, from GET /devices (src/agent-do.ts devicesRoute): whether it is on screen now (`viewing`), connected, and subscribed to alerts. */
+/** From GET /devices (src/agent-do.ts devicesRoute) */
 export type Device = { id: string; kind: "web" | "pwa" | "pt"; name: string | null; autoLabel: string; lastSeenAt: number; viewing: boolean; online: boolean; alerts: boolean };
 export const devicesQuery = (open: boolean) => queryOptions({ queryKey: qk.devices, queryFn: async () => (await api<{ devices?: Device[] }>("/devices")).devices ?? [], enabled: open });
 
-/** "a, b" → ["a", "b"]: a list typed with commas. */
 export const patternList = (text: string): string[] => text.split(",").map((pattern) => pattern.trim()).filter(Boolean);
 
 /** A name from the server's host: mcp.linear.app → linear. */

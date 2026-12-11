@@ -335,7 +335,6 @@ it("never writes a message sent to a temporary chat on its `opened`, before trac
 	releaseHeld({ type: "opened", kind: "temp", conversationId: 42, requestId: "temp-open" });
 	expect(protocol.outbox.size).toBe(1);
 	expect([...protocol.outbox.values()][0]?.conversationId).toBe(42);
-	// Shown in the new chat as it is sent there.
 	expect(current().sending).toEqual([expect.objectContaining({ conversationId: 42, text: "private, typed at once" })]);
 	// Not even for a moment: nothing of it was ever set.
 	expect(storage.writes.filter((k) => k.startsWith(OUTBOX_PREFIX))).toEqual([]);
@@ -349,7 +348,6 @@ it("removes the version written before when the storage refuses a rewrite, so a 
 	writeDrafts(storage, new Map([[7, { text: "abcdef" }]]), written, 2000);
 	expect(storage.getItem(`${DRAFT_PREFIX}7`)).toBeNull();
 	storage.refuse = false;
-	// Sent: nothing of it is left to restore.
 	writeDrafts(storage, new Map(), written, 3000);
 	expect(readDrafts(storage, 4000).size).toBe(0);
 });

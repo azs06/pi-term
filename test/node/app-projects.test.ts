@@ -364,7 +364,6 @@ describe("project icon and colour customization", () => {
 
 		const okFetch = answering({ project: { ...initial.list[0], icon: "globe", color: "blue" } });
 		const pending = updateProjectAppearance(initial.list[0], { icon: "globe", color: "blue" });
-		// Optimistic update happens synchronously before fetch resolves.
 		expect(queryClient.getQueryData<Projects>(qk.projects)?.list[0]).toMatchObject({ icon: "globe", color: "blue" });
 		await pending;
 		expect(okFetch).toHaveBeenCalledWith(
@@ -373,7 +372,6 @@ describe("project icon and colour customization", () => {
 		);
 		expect(queryClient.getQueryData<Projects>(qk.projects)?.list[0]).toMatchObject({ icon: "globe", color: "blue" });
 
-		// Failure rolls back to the pre-update cache state.
 		answering([500, { error: "boom" }]);
 		const current = queryClient.getQueryData<Projects>(qk.projects)!.list[0];
 		await updateProjectAppearance(current, { icon: "star", color: "red" });

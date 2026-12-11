@@ -15,7 +15,6 @@ export const end = (p: Part) => start(p) + span(p);
 export const key = (l: number, i: number) => `${l}:${i}`;
 
 export type TreeReader = {
-	/** Built node text, or undefined. */
 	text(l: number, i: number): string | undefined;
 };
 
@@ -26,7 +25,7 @@ function partBytes(part: Part, tree: TreeReader): number {
 	return bytes(tree.text(part.l, part.i) ?? PLACEHOLDER);
 }
 
-/** Append message `index` (it must be the next one) and refit. Returns the new view. */
+/** `index` must be the next message. */
 export function append(view: readonly Part[], index: number, tree: TreeReader, budget: number, floor = budget): Part[] {
 	const last = view.at(-1);
 	if (last !== undefined && end(last) !== index) throw new Error(`view ends at ${end(last)}, cannot append message ${index}`);

@@ -7,9 +7,6 @@ import { MainForm, SaveBar } from "../../public/app/ui/agents/AgentFields.tsx";
 import { change, discardSheetEdits, MAIN_ID, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 import { emptyTitle } from "../../public/app/ui/transcript/live.ts";
 
-// Main's own page (#a/main): its route, its name (the one the user gave it, else "Main") everywhere a label says it,
-// and its edit, which has only what Main has and saves through PATCH /main.
-
 const mainRow = (extra: object = {}): any => ({ id: 1, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false, model: { provider: "anthropic", modelId: "claude-haiku-5-5" }, ...extra });
 
 describe("Main's route", () => {
@@ -80,10 +77,8 @@ describe("Main's page", () => {
 		expect(sheetUnsaved()).toBe("its name");
 		await submitSheet();
 		expect(calls).toEqual([{ path: "/main", method: "PATCH", body: { name: "Ada" } }]);
-		// Saved: what was saved is what the page starts from now, so nothing is unsaved.
 		expect(sheetStore.getState().sheet).toMatchObject({ record: { name: "Ada" }, fields: { name: "Ada" }, pristine: { name: "Ada" } });
 		expect(sheetUnsaved()).toBeUndefined();
-		// Discard puts back what was saved.
 		change(sheet.key, (s) => ({ fields: { ...s.fields, name: "Other" } }));
 		discardSheetEdits();
 		expect(sheetStore.getState().sheet?.fields.name).toBe("Ada");
@@ -95,7 +90,6 @@ describe("Main's page", () => {
 		const html = renderToStaticMarkup(createElement(MainForm, { sheet }));
 		expect(html).toContain("never paused or deleted");
 		expect(html).not.toMatch(/>Delete agent<|>Delete<|>Pause<|>Resume</);
-		// With a change, its Save pill; without, none.
 		expect(renderToStaticMarkup(createElement(SaveBar, { sheet }))).not.toContain("save-pill");
 		const typed = { ...sheet, fields: { ...sheet.fields, name: "Ada" } };
 		expect(renderToStaticMarkup(createElement(SaveBar, { sheet: typed }))).toContain("Unsaved: name");

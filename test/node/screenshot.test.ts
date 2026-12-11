@@ -80,7 +80,6 @@ describe("the screenshot tool", () => {
 			"not a url",
 		])
 			expect(isAllowedPageUrl(url), url).toBe(false);
-		// Resolving inside the folder is fine.
 		expect(isAllowedPageUrl("file:///tmp/a/../b.html")).toBe(true);
 	});
 
@@ -246,7 +245,6 @@ describe("the screenshot tool's whole page and kept file", () => {
 		expect(read).toEqual([`${dir}/parts.json`, `${dir}/shot-1.png`, `${dir}/shot-2.png`, `${dir}/shot-3.png`]);
 		expect(result.output[0].text).toBe(`The whole page http://localhost:5173/ at 1280 px wide, 3500 px tall, top to bottom in 3 parts of up to ${FULL_PAGE_PART} px:`);
 		expect(result.output.slice(1).map((part: { type: string }) => part.type)).toEqual(["image", "image", "image"]);
-		// Longer than the parts allow: said so.
 		const long = await run({ url: "http://localhost/", full_page: true }, shotMachine({ page: { parts: FULL_PAGE_PARTS, height: 20000, cut: true, pane: false } }).env);
 		expect(long.output[0].text).toContain("(it is longer: cut after the last part)");
 		// A page that doesn't scroll, with a pane that does: said as what it is, not as the whole page.
@@ -290,7 +288,6 @@ describe("the screenshot tool's whole page and kept file", () => {
 		const parts = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/page.png" }, whole.env);
 		expect(whole.written).toEqual(["/tmp/page-1.png", "/tmp/page-2.png"]);
 		expect(parts.output[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png (replacing what was at /tmp/page-2.png): embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
-		// Parts too big to show are still kept.
 		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1) });
 		await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/big.png" }, big.env);
 		expect(big.written).toEqual(["/tmp/big-1.png", "/tmp/big-2.png", "/tmp/big-3.png"]);
@@ -305,14 +302,12 @@ describe("the screenshot tool's whole page and kept file", () => {
 		expect(text).toContain("Kept at /tmp/page-1.png: embed it in your reply to show the user (![part 1](/tmp/page-1.png)).");
 		expect(text).toContain("The rest was not kept: /tmp/page-2.png: no space left. Don't embed what wasn't kept.");
 		expect(text).not.toContain("page-3.png");
-		// The pictures are still shown to the agent.
 		expect(result.output.slice(1)).toHaveLength(3);
 		// A folder where the file would go: not written into, and said.
 		const folder = shotMachine({ existing: { "/tmp/home.png": "directory" } });
 		const refused = await run({ url: "http://localhost/", save_to: "/tmp/home.png" }, folder.env);
 		expect(folder.written).toEqual([]);
 		expect(refused.output[0].text).toContain("Not kept: /tmp/home.png is not a file (a folder is there). Don't embed what wasn't kept.");
-		// Its folder can't be made: nothing is written.
 		const noFolder = shotMachine({ mkdirFails: true });
 		expect((await run({ url: "http://localhost/", save_to: "/tmp/a/b.png" }, noFolder.env)).output[0].text).toContain("Not kept: /tmp/a could not be made; is it a folder you may write?");
 		expect(noFolder.written).toEqual([]);
@@ -727,7 +722,6 @@ describe.skipIf(process.platform !== "darwin")("a real SVG drawn by sips", () =>
 			const bmp = new Uint8Array(readFileSync(`${dir}/out/image.bmp`));
 			const pixels = new DataView(bmp.buffer, bmp.byteOffset).getUint32(10, true);
 			expect([...bmp.subarray(pixels, pixels + 3)]).toEqual([255, 255, 255]);
-			// Not an SVG at all: sips says so, and fails.
 			mkdirSync(`${dir}/out2`);
 			writeFileSync(`${dir}/out2/source.svg`, "not an svg");
 			const bad = spawnSync("/bin/bash", ["-c", svgImageCommand(`${dir}/out2`)], { encoding: "utf8", timeout: 60_000 });

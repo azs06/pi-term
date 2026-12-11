@@ -1,9 +1,3 @@
-/*
- * A text file, read: Markdown drawn as the chat draws a reply (lib/markdown.ts: marked, then the sanitizer), CSV and TSV
- * as a table, code/plain text with Shiki syntax highlighting and line numbers (falling back to a single <pre> above
- * CODE_TABLE_LINE_LIMIT so huge newline-heavy files stay fast). Markdown and tables have a Source view too.
- * Both Viewer.tsx and FilesPanel.tsx show files this way.
- */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { highlightable, type Run, toRuns } from "../../lib/code-blocks.ts";
 import { delimiterFor, numericColumns, parseCsv, type Table } from "../../lib/csv.ts";
@@ -70,7 +64,6 @@ export function FileText({
 	);
 }
 
-/** A table's line over it: how big it is, or that it is cut. */
 export function tableLine({ rows, cut }: Table): string {
 	if (cut) return `Showing the first ${TABLE_ROWS} rows`;
 	const body = Math.max(0, rows.length - 1);
@@ -78,15 +71,10 @@ export function tableLine({ rows, cut }: Table): string {
 	return `${body} ${body === 1 ? "row" : "rows"} · ${columns} ${columns === 1 ? "column" : "columns"}`;
 }
 
-/** Summary string for a CSV/TSV file, used by FilesPanel's unified header. */
 export function csvSummary(name: string, text: string): string {
 	return tableLine(parseCsv(text, { delimiter: delimiterFor(name), limit: TABLE_ROWS + 1 }));
 }
 
-/**
- * Code and plain text with line numbers and lazy Shiki syntax highlighting (reusing PiTerm's --code-token-* palette).
- * Falls back to a single <pre> above CODE_TABLE_LINE_LIMIT lines so large files stay responsive.
- */
 function CodeView({ name, text, wrap }: { name: string; text: string; wrap: boolean }) {
 	const info = codeLanguage(name);
 	const lang = info?.lang ?? "";
@@ -172,7 +160,6 @@ export function RenderedMarkdown({ text, className = "body file-doc" }: { text: 
 		};
 		// Error events don't bubble: caught on the way down. Ones that failed before this ran are found by their size.
 		el.addEventListener("error", failed, true);
-		// Code blocks as a reply's: the language and Copy over each, the box scrolling sideways with its edge faded.
 		enhanceCodeBlocks(el);
 		for (const img of el.querySelectorAll("img")) if (img.complete && img.naturalWidth === 0) missing(img);
 		return () => el.removeEventListener("error", failed, true);
@@ -180,7 +167,6 @@ export function RenderedMarkdown({ text, className = "body file-doc" }: { text: 
 	return <div ref={box} className={className} dangerouslySetInnerHTML={{ __html: html }}></div>;
 }
 
-/** A CSV or TSV file as a table: its first row the header, the first TABLE_ROWS rows after it, in a box that scrolls both ways. */
 function CsvTable({ name, table }: { name: string; table: Table }) {
 	const { rows } = table;
 	const [head = [], ...body] = rows;

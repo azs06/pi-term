@@ -33,7 +33,6 @@ import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedu
 export const AGENT_EXTENSIONS = ["coding-tools", "web", "browser", "connectors", "github", "claude-code", "images", "files", "artifacts", "apps", "helpers", "advisor", "code-review", "reminders", "ticker"] as const;
 export type AgentExtension = (typeof AGENT_EXTENSIONS)[number];
 
-/** Every extension an agent may name in this build: AGENT_EXTENSIONS, then the plugins' ids. */
 export function agentExtensionNames(plugins: readonly string[]): string[] {
 	return [...AGENT_EXTENSIONS, ...plugins];
 }
@@ -57,7 +56,6 @@ export function isScout(extensions: readonly string[] | undefined, plugins: read
  */
 export const SCOUT_REFUSES: readonly string[] = ["coding-tools", "attachments", "screenshot", "machine", "claude-code", "files", "artifacts", "browser", "connectors", "github", "code-review", "apps"];
 
-/** Why these extensions can't be one agent's (an integration with what a scout can't have), or undefined. */
 export function scoutProblem(extensions: readonly string[], plugins: readonly string[]): string | undefined {
 	const integrations = extensions.filter((name) => plugins.includes(name));
 	const reaching = extensions.filter((name) => SCOUT_REFUSES.includes(name));
@@ -65,20 +63,15 @@ export function scoutProblem(extensions: readonly string[], plugins: readonly st
 	return `${integrations.join(" and ")} ${integrations.length === 1 ? "reads what other people write and sends" : "read what other people write and send"} searches out, so an agent with ${integrations.length === 1 ? "it" : "them"} can't also have ${reaching.join(", ")}, which reach your machine, notes, email, code or apps: give that work to another agent`;
 }
 
-/** Hard ceilings on an agent's limits, whoever sets them (§18.2). */
 export const AGENT_MAX_DAILY_USD = 5;
 export const AGENT_MAX_RUNS = 200;
-/** The form's defaults (§18.15, 7). */
 export const AGENT_DEFAULT_DAILY_USD = 0.5;
 export const AGENT_DEFAULT_RUNS = 24;
 
 export const AGENT_NAME_CHARS = 60;
 /** The avatar tile's colours, by name (the app draws each from its own tokens, in light and dark); "" is the plain tile. */
 export const AGENT_COLORS = ["", "orange", "blue", "green", "purple", "red", "teal", "slate"] as const;
-/**
- * The faces an agent may wear instead of its letter tile (public/app/ui/common/faces.ts draws each, in five expressions):
- * illustrated characters, by id. None is the letter tile.
- */
+/** Drawn by public/app/ui/common/faces.ts. None is the letter tile. */
 export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof", "ember", "kero", "cub", "shroom"] as const;
 export type AgentFace = (typeof AGENT_FACES)[number];
 
@@ -96,7 +89,6 @@ export function nextAgentColor(used: readonly string[]): string {
 	return colors.find((color) => !used.includes(color)) ?? colors[used.length % colors.length];
 }
 export const AGENT_PURPOSE_CHARS = 2_000;
-/** Main's brief for an agent, and the agent's own notes, at most (docs/threads.md §18.4). */
 export const AGENT_BRIEF_CHARS = 4_000;
 export const AGENT_NOTES_CHARS = 8_000;
 /** A notes edit refused because the agent wrote new ones since it started (`notesBefore`): the app shows those. */
@@ -212,7 +204,6 @@ export type AgentInput = {
 	readonly briefFromMain?: unknown;
 };
 
-/** The fields an input sets, checked; the rest of a record is the store's. */
 export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
 	readonly tools: readonly string[] | undefined;
@@ -229,7 +220,6 @@ export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpo
 	readonly schedule?: AgentSchedule | null;
 };
 
-/** When an agent runs on its own: its job's schedule and gate (src/jobs/jobs.ts). */
 export type AgentSchedule = { readonly schedule: Schedule; readonly gate?: Gate };
 
 /**
@@ -244,29 +234,23 @@ export function scheduleIn(input: AgentInput, before?: AgentSchedule): AgentSche
 	return { schedule, ...(gate === undefined ? {} : { gate }) };
 }
 
-/** How an agent runs, in words, for cards and Main: "Every 2 h, when https://… changes", or "When you message it". */
 export function runsInWords(scheduled: AgentSchedule | undefined): string {
 	if (scheduled === undefined) return "When you message it";
 	const when = describeSchedule(scheduled.schedule);
 	return `${when[0]!.toUpperCase()}${when.slice(1)}${scheduled.gate === undefined ? "" : `, ${describeGate(scheduled.gate)}`}`;
 }
 
-/** What a deployment offers an agent, for validation. */
 export type AgentChoices = {
-	/** Whether the registry has this model. */
 	readonly hasModel: (model: ModelRef) => boolean;
 	/** The `AGENT_EXTENSIONS` and plugins this deployment has installed. */
 	readonly extensions: ReadonlySet<string>;
-	/** The plugins this build has, by id (src/plugins/registry.ts): known names, as AGENT_EXTENSIONS are. */
 	readonly plugins: readonly string[];
 	/**
 	 * Whether the agent edited is held as a scout (src/agent-do.ts `agentScout`): saved with an integration once, so what
 	 * it read is in its history whatever its extensions are now. It is refused `SCOUT_REFUSES` and USER.md for good.
 	 */
 	readonly held?: boolean;
-	/** The tools an offered extension brings, by name. */
 	readonly toolsOf: (extension: string) => readonly string[];
-	/** The configured MCP servers' names. */
 	readonly connectors: () => readonly string[];
 	/** Whether another live agent has this name (any case). */
 	readonly nameTaken: (name: string) => boolean;
@@ -275,7 +259,6 @@ export type AgentChoices = {
 	 * these extensions, doesn't have), or undefined.
 	 */
 	readonly gateProblem: (gate: Gate, extensions: readonly string[], schedule: Schedule) => string | undefined;
-	/** The schedule an agent has now, if any. */
 	readonly scheduleOf: (agentId: string) => AgentSchedule | undefined;
 };
 
@@ -319,10 +302,8 @@ export function avatarOf(value: unknown): string {
 }
 
 /**
- * Check an input against what the deployment offers (§18.2): the model against the registry, the extensions against
- * `AGENT_EXTENSIONS` and the plugins (and what is installed), the tools against those extensions, the connectors against the servers
- * configured, and the limits against the hard ceilings. `current`: the record a PATCH changes; without it every
- * required field must be given. Nothing in the input is trusted beyond these checks.
+ * Nothing in the input is trusted beyond these checks. `current`: the record a PATCH changes; without it every required
+ * field must be given.
  */
 export function checkAgent(input: AgentInput, choices: AgentChoices, current?: AgentRecord): AgentFields {
 	if (input === null || typeof input !== "object") fail("expected an object");
@@ -505,7 +486,6 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	};
 }
 
-/** Why an agent can't watch an integration it doesn't have. */
 const watchNeeds = (plugin: string) => `its schedule watches ${plugin}, which it doesn't have: give it ${plugin}, or change or remove the watch first`;
 
 /** The field names a schedule's problem is told in, as the form sends them. */
@@ -716,13 +696,11 @@ export class Agents {
 		return row === undefined ? undefined : fromRow(row);
 	}
 
-	/** An agent the user still has. */
 	live(id: string): AgentRecord | undefined {
 		const found = this.get(id);
 		return found?.deletedAt === undefined ? found : undefined;
 	}
 
-	/** Every agent the user still has, oldest first. */
 	list(): AgentRecord[] {
 		return this.sql<Row>("SELECT * FROM pt_agents WHERE deleted_at IS NULL ORDER BY created_at, id").toArray().map(fromRow);
 	}
@@ -731,7 +709,6 @@ export class Agents {
 		return this.sql("SELECT 1 FROM pt_agents WHERE deleted_at IS NULL AND lower(name) = lower(?)", name).toArray().length > 0;
 	}
 
-	/** A new short id ("a7k2q"), never "main" nor one in use. */
 	newId(): string {
 		for (;;) {
 			const bytes = crypto.getRandomValues(new Uint8Array(5));
@@ -817,7 +794,6 @@ export class Agents {
 		return this.get(id)!;
 	}
 
-	/** Rev `rev` is configured onto the agent's conversation. */
 	applied(id: string, rev: number): void {
 		this.sql("UPDATE pt_agents SET applied_rev = ? WHERE id = ? AND applied_rev < ?", rev, id, rev);
 	}
@@ -861,13 +837,11 @@ export class Agents {
 		this.sql("UPDATE pt_agents SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", this.now(), id);
 	}
 
-	/** The agent made for this requestId within the last day, if any. */
 	madeFor(requestId: string): string | undefined {
 		const made = this.storage.kv.get<AgentRequests>(AGENT_REQUESTS_KEY)?.[requestId];
 		return made !== undefined && this.now() - made.at < AGENT_REQUESTS_LIFETIME_MS ? made.id : undefined;
 	}
 
-	/** Keep which agent this requestId made (those past their day go, and the oldest beyond the cap). */
 	rememberRequest(requestId: string, id: string): void {
 		const at = this.now();
 		const kept = Object.entries(this.storage.kv.get<AgentRequests>(AGENT_REQUESTS_KEY) ?? {})

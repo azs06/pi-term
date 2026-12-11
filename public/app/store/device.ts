@@ -1,7 +1,6 @@
 /*
- * This browser as one of the user's devices (src/push/devices.ts): an id made once and kept, so the agent knows which
- * of the user's devices is on screen and whose alerts are whose, and whether this page is on screen now. Private mode
- * gets an id per load, which the agent soon forgets.
+ * An id kept per browser so the agent knows which of the user's devices is on screen and whose alerts are whose
+ * (src/push/devices.ts). Private mode gets an id per load, which the agent soon forgets.
  */
 import { readKey, writeKey } from "../lib/storage.ts";
 
@@ -10,7 +9,6 @@ const DEVICE_KEY = "pi-term-device";
 /** The ids the server takes (src/push/devices.ts deviceId); anything else kept here is replaced. */
 const DEVICE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
-/** The id this browser keeps, or a new one, kept for next time. */
 export function keptDeviceId(): string {
 	const kept = readKey(DEVICE_KEY);
 	if (kept !== undefined && DEVICE_ID.test(kept)) return kept;
@@ -21,7 +19,6 @@ export function keptDeviceId(): string {
 
 export const deviceId = keptDeviceId();
 
-/** Added to the Home Screen (or installed), as against a tab in a browser. */
 export function deviceKind(): "web" | "pwa" {
 	return matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true ? "pwa" : "web";
 }

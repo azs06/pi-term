@@ -14,7 +14,6 @@ import { KEEP_ENDED_MS, LINE_TRIES, MAX_ACTIVE, MAX_RUN_MS, retryAt, TICKER_KIND
 
 const loader = (env as unknown as { LOADER: WorkerLoader }).LOADER;
 
-/** The parts of the Durable Object's KV the tickers use, in memory. */
 function memoryKv() {
 	const map = new Map<string, unknown>();
 	return {
@@ -302,7 +301,6 @@ describe("tickers", () => {
 		const t = setup();
 		t.next.push(live("BAN 10/1", [{ key: "w1", text: "Wicket 1", big: true }]));
 		await t.start({ notify: true });
-		// Not due yet: nothing runs.
 		await t.tickers.pollDue();
 		expect(t.next.length).toBe(0);
 		t.advance(60_000);

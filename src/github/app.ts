@@ -329,7 +329,6 @@ export class GitHubApp {
 	}
 }
 
-/** The App from the Worker's secrets, or undefined when GitHub access is not set up. */
 export function gitHubAppFrom(env: { GITHUB_APP_CLIENT_ID?: string; GITHUB_APP_PRIVATE_KEY?: string; GITHUB_APP_ACCOUNTS?: string }): GitHubApp | undefined {
 	if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_PRIVATE_KEY) return undefined;
 	const { accounts, error } = appAccounts(env.GITHUB_APP_ACCOUNTS);

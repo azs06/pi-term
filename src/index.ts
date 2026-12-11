@@ -140,7 +140,6 @@ type GitHubLender = {
 };
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
-/** What the Worker asks of the AgentDO for a Telegram update from the user's chat. */
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then its news recorded (Today; a session's chat). */
 type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
@@ -306,7 +305,6 @@ export default {
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
 		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/")) return agent(identity);
-		// DELETE /files/<id>[/<name>]: the user removes a shared file, and its public link with it.
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);
 			if (id === undefined || env.FILES === undefined) return Response.json({ error: "not found" }, { status: 404 });

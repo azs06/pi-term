@@ -1,18 +1,12 @@
-/*
- * The page's one popover menu (app.js messageMenu: `.message-menu`, a popover="auto" at the end of the body): a message's
- * reactions and Copy, a chat's, an agent's, a project's and an artifact's ⋯ menus. One at a time, so a tap outside,
- * Escape or opening another closes it. Any code opens it with `openMenu(rows, at)`; App renders <MenuHost/> once.
- */
+/* The page's one popover menu: any code opens it with `openMenu(rows, at)`, and App renders <MenuHost/> once */
 import { type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { Icon } from "./Icon.tsx";
 import { menuPosition, type Placement, type Rect } from "./menuPlace.ts";
 
-/** Where the menu goes: an element's rect, or a point's (pointRect). */
 export type { Rect };
 
-/** A point as a rect: where a long press or a right-click landed. */
 export const pointRect = (x: number, y: number): Rect => ({ left: x, right: x, top: y, bottom: y });
 
 /** What a long press keeps clear of the dimmed page: the message's box, and its corner. */
@@ -42,7 +36,7 @@ function sameTrigger(a: HTMLElement | undefined, b: HTMLElement | undefined): bo
 
 /**
  * Show `content` (menu rows) at `at`: below it if it fits, else above, kept inside the window (menuPlace.ts, with
- * `align` and `fallback`). `focus: "first"` (the default) puts focus on its first row, as app.js openMenu; a message's
+ * `align` and `fallback`). `focus: "first"` (the default) puts focus on its first row; a message's
  * menu opened by a tap passes "none". `spot`: a long-pressed message, kept clear while the rest of the page dims (a
  * phone's message menu only; every other menu opens over the page as it is). `closeOnMove`: close when an external
  * container scrolls or the window resizes (rail/footer flyouts). `trigger`: the button that opened this menu so a
@@ -69,7 +63,6 @@ export function openMenu(
 	menu.setState((m) => ({ content, at, focus, place, spot, closeOnMove, opener, seq: m.seq + 1, placed: m.placed + 1 }));
 }
 
-/** Whether the popover menu is currently open for `trigger`. */
 export function useMenuOpenFor(trigger: HTMLElement | null): boolean {
 	return useStore(menu, (m) => m.content !== undefined && trigger !== null && sameTrigger(m.opener, trigger));
 }
@@ -79,10 +72,8 @@ export function placeMenu(at: Rect = menu.getState().at): void {
 	menu.setState((m) => ({ at, placed: m.placed + 1 }));
 }
 
-/** The host's element, while it is mounted. */
 let host: HTMLDivElement | null = null;
 
-/** Whether the popover menu is currently open (used by the sidebar drawer to defer Escape). */
 export function isMenuOpen(): boolean {
 	if (host) {
 		try {
@@ -174,7 +165,6 @@ export function MenuHost() {
 			removeEventListener("resize", moved);
 		};
 	}, [dismissOnMove, seq]);
-	// The arrow keys move through its rows, as in the + menu.
 	const keys = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		event.preventDefault();
@@ -185,8 +175,7 @@ export function MenuHost() {
 	};
 	return (
 		<>
-			{/* A long-pressed message's scrim: the page dimmed around the message (its box a hole in the shade), under the
-			    menu (the top layer). It takes the tap that closes the menu, so that tap lands on nothing under it. */}
+			{/* The scrim takes the tap that closes the menu, so that tap lands on nothing under it */}
 			{content !== undefined && spot && (
 				<div className="menu-scrim" aria-hidden="true">
 					<span className="menu-spot" style={{ left: spot.rect.left, top: spot.rect.top, width: spot.rect.right - spot.rect.left, height: spot.rect.bottom - spot.rect.top, borderRadius: spot.radius }} />
@@ -212,7 +201,6 @@ function MenuContent({ children }: { children: ReactNode }) {
 	return <>{children}</>;
 }
 
-/** A menu row: an icon and its words (app.js artifactMenuRow). */
 export function MenuRow({ icon, label, className = "", ...rest }: { icon: string; label: ReactNode; className?: string } & Omit<ComponentPropsWithoutRef<"button">, "className" | "children">) {
 	return (
 		<button type="button" className={`menu-row ${className}`.trim()} role="menuitem" {...rest}>
@@ -222,12 +210,10 @@ export function MenuRow({ icon, label, className = "", ...rest }: { icon: string
 	);
 }
 
-/** A rule between groups of a menu's rows. */
 export function MenuSeparator() {
 	return <hr className="menu-separator" role="separator" />;
 }
 
-/** How long a first tap stays armed. */
 export const ARMED_MS = 4000;
 
 /** A first tap arms (for ARMED_MS), a second runs: `armed`, `arm()`, `disarm()`. */

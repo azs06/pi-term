@@ -19,7 +19,6 @@ describe("the connector store", () => {
 			await store.add("cal", "https://mcp.example/cal", { kind: "token", token: "secret-123" });
 			expect(JSON.stringify(state.storage.kv.get("connectors"))).not.toContain("secret-123");
 			expect(await store.secret("cal")).toEqual({ kind: "token", token: "secret-123" });
-			// Another key, or the blob moved to another name, opens nothing.
 			expect(await new Connectors(state.storage.kv, "another key").secret("cal")).toBeUndefined();
 			const [stored] = store.list();
 			state.storage.kv.put("connectors", [stored, { ...stored, name: "mail" }]);
@@ -47,7 +46,6 @@ describe("the connector store", () => {
 			store.remove("third");
 			expect(store.remove("cal")).toBe(true);
 			expect(store.get("cal")).toBeUndefined();
-			// Without a key, a server can still be added without a credential.
 			const keyless = new Connectors(state.storage.kv, undefined);
 			expect(keyless.canStoreSecrets).toBe(false);
 			await expect(keyless.add("x", "https://x.example", { kind: "token", token: "t" })).rejects.toThrow("CONNECTORS_KEY");
@@ -179,7 +177,6 @@ describe("Settings → Connectors", () => {
 		listed = await call(stub, "/connectors");
 		expect(listed.body.servers.map((s: { name: string }) => s.name)).toEqual(["mail"]);
 
-		// Added again: the earlier choice doesn't carry over.
 		const again = await call(stub, "/connectors", post({ name: "cal", url: "https://mcp.example/cal", token: "secret-123" }));
 		expect(again.body.server.tools[1]).toMatchObject({ name: "add_event", ask: true });
 		expect(again.body.server.tools[1].chosen).toBeUndefined();
@@ -222,7 +219,6 @@ describe("signing in to a connector", () => {
 	/** Where sign-ins come back to: the deployment's PUBLIC_URL. */
 	const BASE = ((env as { PUBLIC_URL?: string }).PUBLIC_URL ?? "https://pi.example").replace(/\/$/, "");
 	let seen: { url: string; method: string; body: string; auth: string | null; redirect?: string }[];
-	/** The access tokens the fake MCP server takes. */
 	let accepted: Set<string>;
 	let issued: number;
 	let refreshOk: boolean;
@@ -318,11 +314,9 @@ describe("signing in to a connector", () => {
 		});
 		const registered = JSON.parse(seen.find((s) => s.url === "https://auth.example/register")!.body);
 		expect(registered).toMatchObject({ redirect_uris: [`${BASE}/connector-callback`], token_endpoint_auth_method: "none" });
-		// Not added until the sign-in comes back.
 		expect((await call(stub, "/connectors")).body.servers).toEqual([]);
 
 		const state = page.searchParams.get("state")!;
-		// A wrong state is refused, and doesn't use up the right one.
 		expect((await call(stub, "/connector-callback?state=nope&code=code-1")).location).toContain("connector-error=");
 		const back = await call(stub, `/connector-callback?state=${state}&code=code-1`);
 		expect(back.status).toBe(302);
@@ -332,7 +326,6 @@ describe("signing in to a connector", () => {
 		expect(Object.fromEntries(exchange)).toMatchObject({ grant_type: "authorization_code", client_id: "client-1", redirect_uri: `${BASE}/connector-callback`, resource: "https://mcp.example/linear" });
 		// Credentials never follow a redirect.
 		expect(seen.filter((s) => s.url.startsWith("https://auth.example/") && s.method === "POST").every((s) => s.redirect === "manual")).toBe(true);
-		// The state works once only.
 		expect((await call(stub, `/connector-callback?state=${state}&code=code-1`)).location).toContain("connector-error=");
 
 		let listed = (await call(stub, "/connectors")).body.servers;
@@ -342,12 +335,10 @@ describe("signing in to a connector", () => {
 			expect(JSON.stringify(state.storage.kv.get("connector-sign-ins"))).not.toContain("client-1");
 		});
 
-		// The server stops taking the token: one renewal, then the call goes through.
 		accepted.delete("access-1");
 		expect((await call(stub, "/connectors/linear/refresh", { method: "POST" })).status).toBe(200);
 		expect(seen.filter((s) => s.url === "https://mcp.example/linear").at(-1)?.auth).toBe("Bearer access-2");
 
-		// Renewal refused: the app asks for a sign-in again, which starts a fresh one for the same connector.
 		accepted.delete("access-2");
 		refreshOk = false;
 		expect((await call(stub, "/connectors/linear/refresh", { method: "POST" })).status).toBe(401);
@@ -398,7 +389,6 @@ describe("signing in to a connector", () => {
 		await runInDurableObject(stub, (_instance, state) => {
 			expect((state.storage.kv.get("connectors") as { secret?: unknown }[])[0].secret).toBeUndefined();
 		});
-		// Nothing to send now: the server is asked without credentials, and refuses.
 		const before = seen.length;
 		expect((await call(stub, "/connectors/linear/refresh", { method: "POST" })).status).toBe(401);
 		expect(seen.slice(before).filter((s) => s.url === "https://mcp.example/linear").map((s) => s.auth)).toEqual([null]);
@@ -446,7 +436,6 @@ describe("signing in to a connector", () => {
 		expect(both.map((r) => r.status)).toEqual([200, 200]);
 		expect(seen.slice(before).filter((s) => s.url === "https://auth.example/token")).toHaveLength(1);
 
-		// The agent's call, refused, renews too.
 		accepted.delete("access-2");
 		const results: string[] = [];
 		main.setResponses([

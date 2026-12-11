@@ -58,7 +58,6 @@ function text(value: string, isError = false) {
 	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
-/** A draft from the tool's arguments, or why it can't be one. */
 function draftOf(args: ScheduleArgs): JobDraft | string {
 	if (args.title === undefined || args.prompt === undefined) return "propose needs title and prompt";
 	if ((args.every_minutes === undefined) === (args.daily_at === undefined)) return "propose needs exactly one of every_minutes and daily_at";
@@ -68,7 +67,6 @@ function draftOf(args: ScheduleArgs): JobDraft | string {
 	return { id: args.id, title: args.title, prompt: args.prompt, schedule, gate, machine: args.machine };
 }
 
-/** The schedule tool's description: `watches`, with watch_plugin (`scheduleExtension`). */
 function scheduleDescription(watches: boolean, dailyCapUsd: number): string {
 	return `Scheduled jobs: prompts you run on your own, on a schedule, in a separate side conversation on a small model, without this chat's memory. Each run ends with a report; only one that has something new reaches this chat. Propose a job when the user asks for something recurring (a morning brief, watching a page, PR, or CI run). ${watches ? "With watch_url, watch_github or watch_plugin (an integration's watch, such as Hacker News's new stories matching a query)" : "With watch_url or watch_github"}, a run happens only when that changed, which costs nothing otherwise: prefer it for "tell me when" requests. Nothing is scheduled until the user confirms the proposal: its Approve button or "confirm schedule <code>", or a plain "approve" or "confirm" while it is the only one waiting. PiTerm schedules it then, before you answer: check with list rather than proposing again. pause, resume and delete act on one job: when the user's words could mean one job or several, act on the one being discussed, or ask. All jobs together spend at most $${dailyCapUsd.toFixed(2)} a day; at most ${MAX_JOBS} jobs.`;
 }

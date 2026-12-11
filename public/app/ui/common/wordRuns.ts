@@ -1,6 +1,3 @@
-/* Where a line may wrap in text that keeps its hyphenated words whole (KeepWords.tsx). */
-
-/** The text in runs: plain stretches, and the words with a hyphen inside them (`keep`), in order. */
 export function wordRuns(text: string): { text: string; keep: boolean }[] {
 	const runs: { text: string; keep: boolean }[] = [];
 	let at = 0;

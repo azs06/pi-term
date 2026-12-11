@@ -53,7 +53,6 @@ export function validRunnerId(runnerId: string): boolean {
 	return RUNNER_ID.test(runnerId);
 }
 
-/** Whether the user may mint a credential for `runnerId`. */
 export function mintableRunnerId(runnerId: string): boolean {
 	return validRunnerId(runnerId) && !RESERVED_RUNNER_IDS.has(runnerId);
 }
@@ -63,7 +62,6 @@ export function cleanRunnerName(name: string): string {
 	return name.replace(/[^\p{L}\p{N} .'_-]/gu, "").trim().slice(0, 64);
 }
 
-/** Only the five known flags, each a boolean; anything else reads as off. */
 function cleanCaps(caps: RunnerCaps): RunnerCaps {
 	return { workspace: caps.workspace === true, relay: caps.relay === true, github: caps.github === true, instructions: caps.instructions === true, claudeCode: caps.claudeCode === true };
 }
@@ -168,7 +166,6 @@ export class RunnerTokens {
 		return ok ? stored.createdAt : undefined;
 	}
 
-	/** The stamp of the runner's current credential, or undefined once revoked. */
 	stamp(runnerId: string): number | undefined {
 		return this.kv.get<StoredToken>(PREFIX + runnerId)?.createdAt;
 	}

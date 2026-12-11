@@ -60,7 +60,6 @@ function hasDurableTables(storage: DurableObjectStorage): boolean {
 	return storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversations'").toArray().length > 0;
 }
 
-/** Remove one chat and all under it, in one transaction. Returns the rows deleted. */
 export function purgeConversation(storage: DurableObjectStorage, id: number, kv: PurgeKv): number {
 	let rows = 0;
 	storage.transactionSync(() => {

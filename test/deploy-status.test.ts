@@ -4,8 +4,6 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 
-// deploy_status and GET /deploys (src/deploy/status.ts): pi-term's deploys, from main's Workers Builds on GitHub.
-
 const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 
 const LIVE = "11111111-1111-1111-1111-111111111111";
@@ -89,7 +87,6 @@ describe("deploy status", () => {
 		expect(text).toContain(`Live: c6c6c6c (PR #6) "Live one", deployed 2026-10-27 11:01 UTC, version ${LIVE}.`);
 		expect(text).toContain('Newest commit on main: c8c8c8c (PR #8) "Newest", deploying.');
 		expect(text).toContain(`- c7c7c7c (PR #7) "Newer": deployed 2026-10-27 12:01 UTC, version ${NEWER} https://dash.cloudflare.com/b`);
-		// The branch commit isn't one of main's builds.
 		expect(text).not.toContain("b8b8b8b");
 	});
 

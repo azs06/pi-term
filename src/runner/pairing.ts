@@ -13,7 +13,6 @@ import { RUNNER_OSES, type RunnerOs } from "./protocol.ts";
 
 /** How long a code lives, from the machine's claim to its collection: approved or not, it is gone after this. */
 export const PAIR_TTL_MS = 10 * 60_000;
-/** How often the machine asks whether its code was approved. */
 export const PAIR_POLL_MS = 5_000;
 /**
  * Claims waiting at once, and from one network (addressPrefix): what a flood of claims can store, and what a typo could
@@ -54,7 +53,6 @@ type StoredClaim = {
 	readonly approval?: PairApproval;
 };
 
-/** A claim as the signed-in user sees it when they type its code. */
 export type ClaimView = {
 	readonly code: string;
 	readonly host?: string;
@@ -92,7 +90,6 @@ export function normalCode(typed: unknown): string | undefined {
 	return code.length === CODE_LENGTH && [...code].every((char) => ALPHABET.includes(char)) ? code : undefined;
 }
 
-/** A code as the machine prints it and the app shows it: `ABCD-2345`. */
 export function formatCode(code: string): string {
 	return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
@@ -362,7 +359,6 @@ export class Pairings {
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
-	/** Every stored claim; only those not yet expired unless `all`. */
 	private claims(all = false): [string, StoredClaim][] {
 		const now = this.now();
 		return [...this.kv.list<StoredClaim>({ prefix: CLAIM_PREFIX })].filter(([, claim]) => all || claim.expiresAt > now);

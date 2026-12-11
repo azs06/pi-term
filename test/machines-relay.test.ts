@@ -10,11 +10,7 @@ import type { FromRunner, ModelFrame, RunnerHello } from "../src/runner/protocol
 import { relayProvider, relayTiming } from "../src/runner/relay-provider.ts";
 import { hello, mintRunnerToken, openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
-/*
- * Relay and claude_code across machines (docs/multi-device.md, PR 3): which machine relays a chat's subscription
- * model, how a machine that just slept is passed over, what the answer and the ledger say, and which machine runs
- * claude_code. The order itself is pinned in test/node/relay-route.test.ts.
- */
+// The relay order itself is pinned in test/node/relay-route.test.ts
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const CODEX = { provider: "openai-codex", modelId: "gpt-6-sol" };
@@ -64,7 +60,6 @@ function codexMessage(text: string, from: string, asked: { provider: string; mod
 type Relayer = {
 	readonly socket: WebSocket;
 	readonly send: (frame: FromRunner) => void;
-	/** The model requests it was sent. */
 	readonly frames: ModelFrame[];
 	readonly hostname: string;
 	/** Stop answering anything (checks and requests): the machine went to sleep with its socket open. */
@@ -115,7 +110,6 @@ async function post(stub: DurableObjectStub, path: string, body: unknown) {
 
 type Reply = { role: string; provider?: string; content: unknown; relayedBy?: string; fallback?: { requested: string; reasons: string[]; why?: { code: string; machine?: string }[] } };
 
-/** Ask once on the Codex model (or `model`) in the main chat; the settled submission and the last assistant message. */
 async function ask(stub: DurableObjectStub, model: { provider: string; modelId: string } = CODEX) {
 	await post(stub, "/configure", { model });
 	const { submissionId } = await post(stub, "/submit", { text: "hi" });
@@ -161,7 +155,6 @@ describe("relay", () => {
 		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "work" });
 		expect(mac.frames).toHaveLength(0);
 		expect(work.frames).toHaveLength(2);
-		// Gone: back to the primary.
 		work.socket.close(1001, "lid closed");
 		await waitForRunnerGone(stub, work.hostname);
 		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "mac" });
@@ -173,7 +166,6 @@ describe("relay", () => {
 		const work = await relayer(stub, "work");
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
 		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "work" });
-		// Moved back to the Mac: the relay stays where it was.
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "mac", at: Date.now() });
 		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "work" });
 		expect(mac.frames).toHaveLength(0);
@@ -188,7 +180,6 @@ describe("relay", () => {
 		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "linux" });
 		expect(work.frames).toHaveLength(0);
 		expect(linux.frames).toHaveLength(1);
-		// The account is kept with the chat's relay choice.
 		const sticky = (await kvList(stub, "relay-by:")) as [string, { runnerId: string; account?: string }][];
 		expect(sticky.map(([, value]) => value)).toEqual([expect.objectContaining({ runnerId: "linux", account: "acct-a" })]);
 	});
@@ -439,7 +430,6 @@ describe("claude_code across machines", () => {
 		expect((await claudeCode(stub, {}, "approve")).isError).toBe(false);
 		expect(mac.commands).toHaveLength(0);
 		expect(work.commands).toHaveLength(1);
-		// Named, a machine that is neither the chat's nor the primary says why it can't, with no card.
 		const named = await claudeCode(stub, { machine: "linux" });
 		expect(named).toMatchObject({ isError: true, text: expect.stringContaining("is not signed in"), card: undefined });
 		expect(linux.commands).toHaveLength(0);
@@ -480,7 +470,6 @@ describe("claude_code across machines", () => {
 		const approved = await claudeCode(stub, { machine: "work" }, "approve");
 		expect(approved.isError).toBe(false);
 		expect(work.commands).toHaveLength(1);
-		// The primary, and the chat's own machine, need no card.
 		expect((await claudeCode(stub, { machine: "primary" })).isError).toBe(false);
 		expect(mac.commands).toHaveLength(1);
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
@@ -548,7 +537,6 @@ describe("claude_code across machines, third review", () => {
 		expect(work.commands).toHaveLength(0);
 		expect(mac.commands).toHaveLength(1);
 		expect(ran.isError).toBe(false);
-		// Named, the no is the answer.
 		const named = await claudeCode(stub, { machine: "work" }, "deny");
 		expect(named).toMatchObject({ isError: true, text: expect.stringContaining("The user said no") });
 		expect(mac.commands).toHaveLength(1);
@@ -575,7 +563,6 @@ describe("claude_code across machines, second review", () => {
 		await answerCard(stub, asked.id, false);
 		await answerCard(stub, fallback.id, true);
 		await settled;
-		// Only bash ran there, on the user's say-so; Claude Code never did.
 		expect(work.commands).toContain("make");
 		expect(claudeRan()).toBe(false);
 	});
@@ -681,7 +668,6 @@ describe("claude_code across machines, second review", () => {
 
 describe("relayProvider", () => {
 	const model = { id: "gpt-6-sol", name: "GPT", api: "openai-codex-responses", provider: "openai-codex", baseUrl: "", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 } as any;
-	/** A fallback that answers at once, counting its uses. */
 	const standIn = (used: { n: number }) => () => {
 		used.n++;
 		const stream = createAssistantMessageEventStream();
@@ -712,7 +698,6 @@ describe("relayProvider", () => {
 		expect(await end(controller.signal)).toMatchObject({ type: "error", reason: "aborted", error: { stopReason: "aborted" } });
 		expect(Date.now() - started).toBeLessThan(250);
 		expect({ checks, requests, fallbacks: used.n }).toEqual({ checks: 1, requests: 0, fallbacks: 0 });
-		// Aborted before it began: no machine is even checked.
 		expect(await end(AbortSignal.abort())).toMatchObject({ type: "error", reason: "aborted" });
 		expect({ checks, requests, fallbacks: used.n }).toEqual({ checks: 1, requests: 0, fallbacks: 0 });
 	});

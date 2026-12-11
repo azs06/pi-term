@@ -19,7 +19,6 @@ export const MAX_PHOTOS = 4;
 export const MAX_PHOTO_CHARS = 1_400_000;
 const TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
-/** The photos of a client message, checked; throws on anything else. */
 export function validPhotos(input: unknown): Photo[] {
 	if (input === undefined) return [];
 	if (!Array.isArray(input) || input.length > MAX_PHOTOS) throw new Error(`at most ${MAX_PHOTOS} photos`);
@@ -38,13 +37,11 @@ const DESCRIBE =
 
 export type PhotoDeps = {
 	readonly models: MutableModels;
-	/** The model that will answer. */
 	readonly model: ModelRef;
 	/** A vision model to describe photos with when the answering model can't see them; none: send them as they are. */
 	readonly describer?: ModelRef;
 };
 
-/** The message content for text with photos. */
 export async function photoInput(text: string, photos: readonly Photo[], deps: PhotoDeps): Promise<string | (TextContent | ImageContent)[]> {
 	if (photos.length === 0) return text;
 	const images: ImageContent[] = photos.map((p) => ({ type: "image", data: p.data, mimeType: p.mimeType }));

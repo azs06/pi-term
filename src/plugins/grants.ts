@@ -20,9 +20,7 @@ import { OneTime, type Sealed, Vault } from "./vault.ts";
 export type GrantRecord = {
 	/** Moves on at every sign-in and sign-out (an account checked and found changed, too). */
 	readonly generation: number;
-	/** Signed in (OAuth 2) or connected (an API key), now. */
 	readonly connected: boolean;
-	/** When it was signed in or connected. */
 	readonly at?: number;
 	/** The signed-in account, as the plugin's `status` named it: `id` fills `{me}` in its endpoints. */
 	readonly account?: { readonly id?: string; readonly handle?: string };
@@ -45,7 +43,6 @@ export type PendingPluginSignIn = { readonly plugin: string; readonly verifier: 
 
 /** How long a sign-in may take, from leaving the app to coming back. */
 export const PLUGIN_SIGN_IN_MS = 15 * 60_000;
-/** Longest secret setting kept. */
 export const MAX_SECRET_CHARS = 8_000;
 
 const NONE: GrantRecord = { generation: 0, connected: false };
@@ -56,7 +53,6 @@ export type PluginGrantsDeps = {
 	readonly keyMaterial: string | undefined;
 	/** Requests to authorization servers (the token and revocation endpoints). */
 	readonly fetch: typeof fetch;
-	/** A Worker secret by name. */
 	readonly env: (name: string) => string | undefined;
 	/**
 	 * The grant moved on to a new generation (signed in, signed out, or another account found): whatever was approved
@@ -85,7 +81,6 @@ export class PluginGrants {
 		return this.vault.canSeal;
 	}
 
-	/** The plugin's sign-in as Settings shows it. */
 	record(plugin: Plugin): GrantRecord {
 		return this.deps.kv.get<GrantRecord>(`plugin:${plugin.id}:grant`) ?? NONE;
 	}
@@ -98,25 +93,21 @@ export class PluginGrants {
 		return next;
 	}
 
-	/** Whether its kind of sign-in is one the host has: none, an API key, or OAuth 2. */
 	static supported(auth: AuthSpec): boolean {
 		return auth.kind === "none" || auth.kind === "api-key" || auth.kind === "oauth2";
 	}
 
-	/** Whether it can be used now: it needs nothing, or it is connected (signed in, or its API key checked). */
 	ready(plugin: Plugin): boolean {
 		if (plugin.auth.kind === "none") return true;
 		if (!PluginGrants.supported(plugin.auth)) return false;
 		return this.record(plugin).connected;
 	}
 
-	/** The signed-in account's own id, which `{me}` in the plugin's endpoints matches. */
 	me(plugin: Plugin): string | undefined {
 		const record = this.record(plugin);
 		return record.connected ? record.account?.id : undefined;
 	}
 
-	/** The names of the plugin's secret settings that are set. */
 	secretsSet(plugin: Plugin): readonly string[] {
 		return this.deps.kv.get<StoredSecrets>(`plugin:${plugin.id}:secrets`)?.set ?? [];
 	}
@@ -127,7 +118,6 @@ export class PluginGrants {
 		return ((await this.vault.open(`plugin:${plugin.id}:settings`, stored.sealed)) as Record<string, string> | undefined) ?? {};
 	}
 
-	/** Set secret settings (a string), or clear them (null). */
 	async setSecrets(plugin: Plugin, changes: Readonly<Record<string, string | null>>): Promise<void> {
 		if (Object.keys(changes).length === 0) return;
 		if (!this.canSeal) throw new Error("secret settings need the CONNECTORS_KEY secret");
@@ -152,10 +142,6 @@ export class PluginGrants {
 		});
 	}
 
-	/**
-	 * A secret the plugin's auth names: a Worker secret, or a secret setting, or the Worker secret when it is set and
-	 * else the setting; undefined when it isn't set.
-	 */
 	async secret(plugin: Plugin, ref: SecretRef): Promise<string | undefined> {
 		const fromEnv = "env" in ref ? this.deps.env(ref.env) || undefined : undefined;
 		if (fromEnv !== undefined || !("setting" in ref)) return fromEnv;
@@ -205,7 +191,6 @@ export class PluginGrants {
 		return { clientId, ...(clientSecret && { clientSecret }), basicAuth: auth.clientAuth === "basic" };
 	}
 
-	/** Begin signing in: keep what the callback needs under a one-time state, and answer the page to open. */
 	async startSignIn(plugin: Plugin, redirectUri: string, writes: boolean): Promise<string> {
 		const auth = this.oauth(plugin);
 		if (!this.canSeal) throw new Error("signing in needs the CONNECTORS_KEY secret, to keep the tokens encrypted");
@@ -222,7 +207,6 @@ export class PluginGrants {
 		return page.href;
 	}
 
-	/** Take a started sign-in by its state: once, while fresh. */
 	takeSignIn(state: string): Promise<PendingPluginSignIn | undefined> {
 		return this.pending.take<PendingPluginSignIn>(state, this.now());
 	}
@@ -333,7 +317,6 @@ async function clientHash(client: OAuthClient | undefined): Promise<string> {
 	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Where the user sets a secret its auth names: in Settings when it may be pasted there, else as a Worker secret. */
 function whereSet(plugin: Plugin, ref: SecretRef): string {
 	return "setting" in ref ? `paste it under Settings → Connectors → ${plugin.displayName}` : `set the ${ref.env} secret`;
 }

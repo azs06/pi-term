@@ -113,7 +113,6 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 	return undefined;
 }
 
-/** The plugins of `list` that pass `checkPlugin`; a refused one is logged with why. */
 export function loadable(list: readonly Plugin[], reserved?: Parameters<typeof checkPlugin>[1]): Plugin[] {
 	const seen = new Set<string>();
 	return list.filter((plugin) => {

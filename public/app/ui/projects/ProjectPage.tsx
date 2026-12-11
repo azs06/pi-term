@@ -1,12 +1,4 @@
-/*
- * ---------- An added project's page (#p/<id>), in the chat's place ----------
- * One column. The name is the bar's title (a narrower screen's page heading), Open in chat (a GitHub project's New
- * session) and a ⋯ menu (Upload, Remove) its actions; the page starts with its facts (the repo, open PRs and context files, or a folder's files) and
- * its copy on the cloud machine. A GitHub project then has its coding sessions (a new one's task first), its
- * instructions, the agent's notes and its repository; a folder its instructions, files and notes. On a phone Files or
- * Repository and the notes are rows that unfold in place, and Recently deleted a row of its own. Each refresh of the
- * bar draws it again in place: the scroll stays, and so does an edit in progress.
- */
+/* Each refresh of the bar draws it again in place: the scroll stays, and so does an edit in progress */
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { instructionsMarkdown, notesMarkdown } from "../../lib/markdown.ts";
@@ -42,10 +34,8 @@ import { openViewer, projectFileType, viewerKind } from "./viewing.ts";
 import { InlineFileViewer } from "./InlineFileViewer.tsx";
 import { FilesTree } from "./trees.tsx";
 
-/** On a phone: the page's cards unfolded. */
 type Fold = "instructions" | "files" | "notes";
 
-/** #project: an added project's page (#p/<id>). */
 export function ProjectPage() {
 	const tab = useTab();
 	const projectShown = useApp((s) => s.ui.projectShown);
@@ -58,7 +48,6 @@ export function ProjectPage() {
 		if (panel.current) panel.current.scrollTop = 0;
 	}, [projectShown]);
 	const loading = projectShown !== undefined && !project;
-	// On a computer the bar is the page's header: the name is its title, where it lives its summary, Open and ⋯ its actions.
 	const wide = useMediaQuery(MEDIA.wide);
 	const narrow = useMediaQuery(MEDIA.narrow);
 	const more = (
@@ -89,7 +78,6 @@ export function ProjectPage() {
 				{more}
 			</header>
 			)}
-			{/* Waiting for the list: the page's shape in grey, its words for a screen reader. */}
 			<div id="project-status" className="project-loading" hidden={!loading} aria-busy={loading || undefined}>
 				<span className="visually-hidden">{loading ? "Loading the project…" : ""}</span>
 				<span className="project-skeleton" style={{ width: "46%" }}></span>
@@ -98,9 +86,8 @@ export function ProjectPage() {
 				<span className="project-skeleton" style={{ width: "64%" }}></span>
 				<span className="project-skeleton" style={{ width: "74%" }}></span>
 			</div>
-			{/* Keyed by the project: another one's page starts with its cards folded and its notes cut, as app.js showProject. */}
+			{/* Keyed by the project: another one's page starts with its cards folded and its notes cut */}
 			<ProjectGrid key={projectShown ?? ""} project={project} hidden={loading} />
-			{/* A narrow screen's New session: at the page's foot, where a phone's composer is, the sessions above it. */}
 			{narrow && project?.kind === "github" && !loading && (
 				<SessionDock>
 					<NewSession key={project.id} project={project} docked />
@@ -141,12 +128,6 @@ function useWaitForProject(id: string | undefined, project: Project | undefined,
 	});
 }
 
-/**
- * What the project is, at the page's top, wrapping rather than cut: a GitHub project's repo, the agent's open PRs (only
- * once a machine has said) and the context files its sessions read; a folder's files and their size. Active machine
- * pills (Mac / Cloud), upload progress or cloud sync status show only while active or in progress; a failed sync shows
- * in red on a line of its own.
- */
 function Facts({ project }: { project: Project | undefined }) {
 	const uploading = useLocal((s) => (project ? s.uploads[project.id] : undefined));
 	const connected = useApp((s) => s.session.connected);
@@ -187,7 +168,6 @@ function Facts({ project }: { project: Project | undefined }) {
 		? [
 				[
 					<span className="project-repo">
-						{/* GitHub's mark, as the sidebar's row for a GitHub project has it. */}
 						<Icon path={GITHUB_ICON} />
 						{project.repo ? <span className="mono">{project.repo}</span> : "GitHub"}
 					</span>,
@@ -204,7 +184,6 @@ function Facts({ project }: { project: Project | undefined }) {
 	// The machine GET /git read, and with several machines the others awake with a clone of this repo too.
 	const { local: localRunner, elsewhere } = projectMachines(project.repo, git, runners, connected);
 	const onLocal = Boolean(repo && git?.machine && git.machine !== "cloud" && localRunner);
-	// The machine GET /git read, by the name the user gave it (with several machines), else as before.
 	const localName = git?.name ?? (localRunner?.runnerId === "mac" ? "Mac" : (localRunner?.hostname ?? "local computer"));
 	const onCloud = machine?.state === "ready";
 	const syncing = !uploading && machine?.state === "syncing";
@@ -255,17 +234,11 @@ function Facts({ project }: { project: Project | undefined }) {
 	);
 }
 
-/**
- * Open in chat: closed, one outlined button opens it; open, the state as a check and words in ink ("Open in Main's chat":
- * a state of the chat, so no status dot, and plainly not a button) and a Close button of its own beside it. A folder's
- * only (src/projects: it opens in the main chat); a GitHub project has New session in its place.
- */
 function OpenButton({ project }: { project: Project | undefined }) {
 	// A GitHub project's work goes into coding sessions, not Main's chat: its button starts one instead.
 	if (project?.kind === "github") return <NewSessionButton project={project} />;
 	const open = project?.open ?? false;
 	const run = () => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false));
-	// Open goes to Main's chat, where the project now is: the button's word is where it takes you.
 	const openThere = async () => {
 		const done = await run();
 		if (current().focusId !== MAIN_CONVERSATION) goToChat(MAIN_CONVERSATION);
@@ -293,10 +266,8 @@ function OpenButton({ project }: { project: Project | undefined }) {
 }
 
 /**
- * A GitHub project's header action (a computer's bar only: on a phone the Coding sessions card's box is right under the
- * head). It starts a new session with the box's task, or none, as the box's arrow does, and opens its chat. It never
- * resumes one: a session is one branch, and the list's rows resume theirs. A failure is a notice, since the box (where
- * the arrow's failure is said) may be scrolled away.
+ * Never resumes one: a session is one branch, and the list's rows resume theirs. A failure is a notice, since the box
+ * (where the arrow's failure is said) may be scrolled away.
  */
 function NewSessionButton({ project }: { project: Project }) {
 	const wide = useMediaQuery(MEDIA.wide);
@@ -317,7 +288,6 @@ function NewSessionButton({ project }: { project: Project }) {
 
 function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden: boolean }) {
 	const [folds, setFolds] = useState<ReadonlySet<Fold>>(() => new Set());
-	/** Its notes show in full (on this visit to the page). */
 	const [notesAll, setNotesAll] = useState(false);
 	/** The notes are being edited: their card stays open on a phone, as the instructions' does. */
 	const [editingNotes, setEditingNotes] = useState(false);
@@ -349,7 +319,6 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	return (
 		<div id="project-grid" className="project-grid" hidden={hidden}>
 			<div className="project-col">
-				{/* A GitHub project's coding sessions and New session (docs/coding-sessions.md §6); hidden for a folder. */}
 				<section id="project-sessions" className="project-card" aria-label="Coding sessions" hidden={!github}>
 					{project && github && <Sessions project={project} full={sessionsList.data} failed={sessionsList.isError} retry={() => void sessionsList.refetch()} />}
 				</section>
@@ -361,13 +330,11 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 						<LocalFolder project={project} />
 					</section>
 				)}
-				{/* A folder's files are its work: in the main column. */}
 				{!github && files}
 				{/* The agent's notes with the work they are about, at the reading measure (a rail's 300px made them long). */}
 				<section id="project-notes" className="project-card project-fold" aria-label="Agent's notes" data-open={project ? String(folds.has("notes") || editingNotes) : undefined}>
 					{project && <Notes project={project} all={notesAll} unfolded={folds.has("notes")} onFold={() => fold("notes")} onAll={() => setNotesAll((was) => !was)} onEditing={setEditingNotes} />}
 				</section>
-				{/* A phone's row for the trash; a wide screen has the link at the Files card's foot. */}
 				<button type="button" id="project-trash-row" className="project-fold-toggle project-trash-row" hidden={!folder || !trashed || (Array.isArray(trashed) && !trashed.length)} onClick={openProjectTrash}>
 					{folder && (
 						<>
@@ -378,21 +345,15 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 					)}
 				</button>
 			</div>
-			{/* Beside the work where the page is wide (CSS: one column narrower, in the order the page sets): a GitHub
-			    project's repository. A folder has no rail. */}
 			{github && <div className="project-col project-side">{files}</div>}
 		</div>
 	);
 }
 
-/* ---------- Coding sessions ---------- */
-
 /**
- * The model a project's new sessions start on: a quiet pill in the task box before Start, as the chat's picker sits
- * before Send. Unlike that picker it only holds the pick (the project's, in `local`, which data.ts startSession reads): a
+ * Unlike the chat's picker it only holds the pick (the project's, in `local`, which data.ts startSession reads): a
  * `configure` from here would change whichever chat was last shown. Untouched it shows Main's model, the one the server
- * starts a session on when none is sent; a stored pick no longer offered shows (and is sent) as that too. Hidden while
- * there is nothing else to pick (the models not listed yet).
+ * starts a session on when none is sent; a stored pick no longer offered shows (and is sent) as that too.
  */
 function SessionModel({ project }: { project: Project }) {
 	const { id } = project;
@@ -427,21 +388,14 @@ function SessionModel({ project }: { project: Project }) {
 	);
 }
 
-/**
- * A GitHub project's coding sessions (docs/coding-sessions.md §6): each a row to its chat, with its branch, PR and when it
- * was last active, then New session: a task box with the model and Start, which opens the new session's chat.
- */
-/** Sessions shown before Show all (fewer on a phone): the ones still open first, then the rest, each newest first. */
 const SESSIONS_SHOWN = 8;
 const SESSIONS_SHOWN_PHONE = 5;
 
 /** No files added to a task: one list, so the card isn't drawn again for a new empty one. */
 const NO_FILES: readonly SessionFile[] = [];
 
-/** Whether a session's work is done with: its PR merged or closed. */
 const settled = (session: Session) => session.prState === "merged" || session.prState === "closed";
 
-/** Sessions in the list's order: the ones still open first, then the rest, each newest first (as listed). */
 const orderSessions = (sessions: readonly Session[]) => [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
 
 /**
@@ -470,13 +424,7 @@ function SessionDock({ children }: { children: ReactNode }) {
 	);
 }
 
-/**
- * A new session's task box: the task (one line that grows; Enter starts it on a computer, Shift+Enter is a new line, and
- * an empty task is allowed), + for its files (shown over it until it starts), the model and Start. In the Coding
- * sessions card on a wide screen; on a narrow one (`docked`) at the foot of the page, where a phone's composer is,
- * with the list above it. What is typed, picked and attached is the project's (data.ts `local`), so it is the same
- * box wherever it is drawn.
- */
+/** What is typed, picked and attached is the project's (data.ts `local`), so it is the same box wherever it is drawn */
 function NewSession({ project, docked = false }: { project: Project; docked?: boolean }) {
 	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
@@ -500,7 +448,6 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 	return (
 		<>
 			<div className="session-new">
-				{/* The files going with the task (the composer's tray): a picture as it looks, any other file by its name. */}
 				<div className="tray session-tray" hidden={files.length === 0}>
 					{files.map((item) => (
 						<figure key={item.key} className={item.photo ? undefined : "file-chip"}>
@@ -555,7 +502,6 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 				/>
 				{narrow && addButton}
 				<SessionModel project={project} />
-				{/* Inside the field, as the chat's Send is: a round button with its arrow. */}
 				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : attaching ? "Adding the files…" : "Start a session"} disabled={starting || attaching} aria-busy={starting || undefined} onClick={() => void start()}>
 					<Icon path={SEND_ICON} size={20} />
 				</button>
@@ -568,13 +514,6 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 		</>
 	);
 }
-/**
- * A GitHub project's coding sessions: on a wide screen a new one's task first (NewSession; a narrow one has it at the
- * page's foot), then a row each to its chat. On a wide screen the row is one line: its title, its PR and how long ago;
- * on a narrow one two, the title over a line of its PR, what that waits on and how long ago. A session's branch is said with its title (the row's tooltip and name), and shown only for an
- * untitled one, where the title can't tell it apart: under its title on a computer, in its place on a phone (without
- * the pi/ every one has). The PR, a link of its own, names itself; the row's name leaves it out.
- */
 function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
 	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
@@ -670,12 +609,6 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	);
 }
 
-/* ---------- Instructions ---------- */
-
-/**
- * The user's instructions, read, with Edit; editing, the field with Save and Cancel. On a phone a row that unfolds in
- * place, as Files and the notes are (`unfolded`), saying whether there are any; editing keeps it open.
- */
 function Instructions({ project, unfolded, onFold }: { project: Project; unfolded: boolean; onFold: () => void }) {
 	const { id } = project;
 	const saved = project.instructions ?? "";
@@ -807,8 +740,6 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 	);
 }
 
-/* ---------- Files, or the repository ---------- */
-
 const BY: Record<string, string> = { user: "you", agent: "agent", machine: "cloud machine" };
 
 /** A size against a limit: "1 GB", not "1024.0 MB". */
@@ -833,13 +764,11 @@ async function viewProjectFile(id: string, path: string): Promise<void> {
 	});
 }
 
-/** Whether a project file can be previewed/edited inline (or in #viewer); known binaries download directly. */
 function isViewableProjectFile(path: string): boolean {
 	const type = projectFileType(path);
 	return Boolean(type && viewerKind(type));
 }
 
-/** A file's ⋯ in a folder's tree: view it inline, download it, delete it. */
 function openFileMenu(project: Project, path: string, at: Rect, onOpen: (path: string) => void): void {
 	const act = (run: () => Promise<void> | void) => () => {
 		closeMenu();
@@ -856,7 +785,6 @@ function openFileMenu(project: Project, path: string, at: Rect, onOpen: (path: s
 	);
 }
 
-/** A folder's files as a tree, opening files inline right inside the card; how much of the folder's room they take; its trash. */
 function FolderCard({ project, listed, trashed, open, onFold }: { project: Project; listed: FileListing | undefined; trashed: TrashListing | undefined; open: boolean; onFold: () => void }) {
 	const { id } = project;
 	const now = useNow();
@@ -869,7 +797,6 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	const [openPath, setOpenPath] = useState<string | undefined>(undefined);
 	const dirtyRef = useRef(false);
 
-	// Close the inline pane if the open file was deleted.
 	useEffect(() => {
 		if (openPath && listed?.files && !listed.files.some((file) => file.path === openPath)) {
 			setOpenPath(undefined);
@@ -942,7 +869,6 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	);
 }
 
-/** A GitHub project's repo: where its context came from, then its clone's branch and changes and the repo's PRs. */
 export function RepoCard({ project, open, onFold }: { project: Project; open: boolean; onFold: () => void }) {
 	const now = useNow();
 	const { data: git } = useQuery(gitQuery);
@@ -1031,10 +957,6 @@ function useDeploysFor(repo: string | undefined) {
 	return data?.configured === true && data.repo !== undefined && data.repo === repo && data.builds?.length ? data : undefined;
 }
 
-/**
- * The repo's deploys, when the server reads them (Settings' Deployment, the same answer): main's newest commits, each
- * with its Workers Build's state as a coloured mark and in words, the live one tagged; each a link to its build.
- */
 function ProjectDeploys({ repo }: { repo: string | undefined }) {
 	const status = useDeploysFor(repo);
 	if (!status) return null;
@@ -1070,18 +992,14 @@ function ProjectDeploys({ repo }: { repo: string | undefined }) {
 	);
 }
 
-/** The repo and PRs an added GitHub project took in (projectRows), from the bar's last listing. */
 function lastGitFor(project: Project, git: Git | undefined): { repo?: Repo; ghProject?: GithubRepo } {
 	const listed = queryClient.getQueryData<Projects>(qk.projects)?.list ?? [];
 	return rowsOf(listed, git).find((row) => row.project?.id === project.id) ?? {};
 }
 
-/* ---------- The agent's notes ---------- */
-
 /** Each project's Ask Main to update not yet confirmed: its requestId, sent again by a retry. */
 const notesRequests = new Map<string, string>();
 
-/** The agent's notes (project_notes), as the chat renders a reply (sanitized markdown), cut with Show all when long. */
 function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: Project; all: boolean; unfolded: boolean; onFold: () => void; onAll: () => void; onEditing: (editing: boolean) => void }) {
 	const { notes } = project;
 	const now = useNow();
@@ -1267,8 +1185,6 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 		</>
 	);
 }
-
-/* ---------- Per-project local folder (GitHub projects) ---------- */
 
 function normGrant(path: string): string {
 	return path.length > 1 ? path.replace(/\/+$/, "") : path;

@@ -125,7 +125,6 @@ it("keeps a call once however often it is recorded", async () => {
 		expect(ledger.record(call(1, "a/m", 0.5, { id: "r2" }))).toBe(true);
 		expect(ledger.record(call(1, "a/m", 0.5, { id: "r2", at: NOW }))).toBe(false);
 		expect(ledger.count()).toBe(4);
-		// A reload keeps them.
 		expect(new UsageLedger(storage).count()).toBe(4);
 	});
 });
@@ -157,7 +156,6 @@ it("reports per model, per day in the user's zone, and per source", async () => 
 
 		// The same calls in UTC land on other days: 30 hours ago is the 16th, 20 hours ago the 16th too.
 		expect(ledger.report(2, "UTC", NOW).daily.map((d) => d.calls)).toEqual([2, 2]);
-		// Quiet days are in the list, with nothing on them.
 		const wide = ledger.report(7, "Asia/Dhaka", NOW);
 		expect(wide.days).toHaveLength(7);
 		expect(wide.daily.find((d) => d.day === "2026-10-13")).toMatchObject({ calls: 1, cost: 9 });

@@ -1,4 +1,3 @@
-/* Recently deleted: a folder's replaced and deleted files, kept 30 days, each to restore. */
 import { useQuery } from "@tanstack/react-query";
 import { ago, settleRestore, sizeLabel, trashSession } from "../../state.js";
 import { app } from "../../store/app.ts";
@@ -11,7 +10,6 @@ import { closeTrash, local, shownProject, trashChanged, trashQuery, useLocal } f
 import { type Project, projectsQuery, type TrashedFile } from "../../store/projects.ts";
 import { ProjectButton, TRASH_ICON } from "./parts.tsx";
 
-/** Open Recently deleted for the project shown: a new opening, its list asked for afresh. */
 export function openProjectTrash(): void {
 	const project = shownProject();
 	if (!project) return;
@@ -20,7 +18,6 @@ export function openProjectTrash(): void {
 	void queryClient.refetchQueries({ queryKey: trashQuery(project.id).queryKey, exact: true });
 }
 
-/** #project-trash: a folder project's recently deleted files. */
 export function ProjectTrashDialog() {
 	const opening = useLocal((s) => s.trash);
 	useLocal((s) => s.trashSeq);
@@ -54,7 +51,6 @@ function Trash({ project, deleted }: { project: Project; deleted: TrashedFile[] 
 	const empty = Array.isArray(deleted) && !deleted.length;
 	return (
 		<>
-			{/* The page's middle, not two grey lines at its top, when there is nothing: what would be here, and for how long. */}
 			<p id="project-trash-note" className="sheet-note" hidden={empty && !shown?.error}>
 				Files deleted or overwritten in {project.name}. Kept 30 days.{error}
 			</p>
@@ -72,7 +68,6 @@ function Trash({ project, deleted }: { project: Project; deleted: TrashedFile[] 
 						<p className="empty-state-body">Files deleted or replaced in {project.name} wait here for 30 days, each to restore.</p>
 					</div>
 				) : (
-					// A card each, with room between them.
 					<ul className="project-files trash-cards">
 						{deleted.map((file) => (
 							<TrashedRow key={file.key} id={id} file={file} restoring={shown?.restoring.has(file.key) ?? false} />
@@ -96,7 +91,6 @@ function TrashedRow({ id, file, restoring }: { id: string; file: TrashedFile; re
 			</span>
 			<ProjectButton
 				aria-label={`Restore ${file.path}`}
-				// Drawn again while it restores: still going.
 				disabled={restoring}
 				run={async () => {
 					// This opening's: closed, or another opened since (this project's or another's), it no longer speaks there.

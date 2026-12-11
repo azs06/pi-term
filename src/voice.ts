@@ -3,7 +3,6 @@
  * (src/capture.ts). The audio itself is not kept.
  */
 
-/** Audio type → text. Tests supply a fake. */
 export type Transcriber = (audio: Uint8Array, contentType: string) => Promise<string>;
 
 /** About two minutes of compressed speech; the app stops recording before this. */
@@ -23,7 +22,7 @@ function base64(bytes: Uint8Array): string {
 	return btoa(binary);
 }
 
-/** Whisper large v3 turbo on Workers AI, with voice activity detection so silence adds no invented words. */
+/** Voice activity detection keeps silence from adding invented words. */
 export function workersAiTranscriber(ai: Ai): Transcriber {
 	return async (audio) => {
 		const result = (await ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), vad_filter: true })) as { text?: string };

@@ -1,5 +1,4 @@
 @layer components {
-	/* A switch: a track that fills with the accent while on, its knob at the far end. */
 	.switch {
 		flex: none;
 		margin: 0;
@@ -21,10 +20,8 @@
 		cursor: progress;
 	}
 	/*
-	 * Switch: off, a knob of the card's colour with a fine edge on a mid-grey track; on, the brand track with its knob in
-	 * --color-on-accent (via --color-primary / --color-on-primary). The knob only moves and the track only darkens or lightens, so off never
-	 * reads as disabled (a disabled switch's knob is the disabled text, its track the disabled edge or fill). The off track keeps 3:1 against the page, the sidebar and
-	 * the cards, and the knob 3:1 against its track, in light and in dark (light-dark() follows the theme's color-scheme).
+	 * The knob only moves and the track only darkens or lightens, so off never reads as disabled. The off track keeps 3:1
+	 * against the page, the sidebar and the cards, and the knob 3:1 against its track, in light and dark.
 	 */
 	.switch::before {
 		content: "";
@@ -39,7 +36,6 @@
 		box-shadow: var(--shadow-control);
 	}
 	.switch:checked {
-		/* A switch that is on: its track and knob read --color-primary and --color-on-primary, mapped here to the accent pair. */
 		--color-primary: var(--color-accent-solid);
 		--color-on-primary: var(--color-on-accent);
 		background: var(--color-primary);

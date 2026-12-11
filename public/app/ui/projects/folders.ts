@@ -1,12 +1,7 @@
 /*
- * ---------- Files: a read-only browser of the agent's folders on the connected machine ----------
- * Reactive Zustand store shared by the left folder tree and the right directory/file viewer:
- * - Mounted roots load via GET /browse; roots are keyed by their canonical resolved path (`rootKey`) so `~/…` roots
- *   match the absolute entry paths returned by `/browse`.
- * - Each `loadTree()` stamps a new `generation`, invalidating stale collapsed caches and README previews; switching
- *   machines clears cached listings, README, and any open file from the previous machine.
- * - Per-directory request tokens prevent duplicate or out-of-order refresh responses from overwriting newer entries.
- * - Transient refresh errors keep an already-open file readable instead of wiping the reader.
+ * Roots are keyed by their canonical resolved path (`rootKey`) so `~/…` roots match the absolute entry paths /browse
+ * returns. Each `loadTree()` stamps a new `generation` that invalidates stale caches, and per-directory request
+ * sequences stop out-of-order responses from overwriting newer entries.
  */
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
@@ -14,7 +9,6 @@ import type { BrowseFile, BrowseFolder, BrowseRoots } from "../../store/projects
 import { authHeaders } from "../../store/queries.ts";
 import { type BrowseEntry, type BrowseRoot, findReadme, mediaKind, owningRoot, rootKey, trimSlash } from "./files.ts";
 
-/** What the file reader shows when a file is selected. */
 export type FileBody =
 	| { kind: "pick" }
 	| { kind: "note"; text: string }
@@ -56,17 +50,13 @@ export type FilesStore = {
 	view: "tree" | "file";
 	/** Expanded directory paths (canonical), preserved across refreshes on the same machine. */
 	expanded: Record<string, true>;
-	/** Cached folder listings keyed by canonical normalized path. */
 	dirs: Record<string, DirState>;
-	/** Active folder or file shown in the right pane. */
 	selection?: FilesSelection;
 	/** Currently open file path (mirror when selection.kind === "file"). */
 	path?: string;
 	facts?: FileFacts;
 	body: FileBody;
-	/** Inline README preview for the currently selected directory, if one exists. */
 	readme?: ReadmeState;
-	/** Live filter text for the tree rail. */
 	filter: string;
 };
 
@@ -86,12 +76,10 @@ export const treeList: { current: HTMLElement | null } = { current: null };
 export const filesPath: { current: HTMLElement | null } = { current: null };
 export const refreshButton: { current: HTMLButtonElement | null } = { current: null };
 
-/** Monotonic refresh generation & per-operation request guards. */
 let generation = 0;
 let fileSeq = 0;
 let readmeSeq = 0;
 let dirRequestSeq = 0;
-/** Latest request sequence per canonical directory path. */
 const latestDirSeq = new Map<string, number>();
 /** Directories already dispatched in the current generation, preventing duplicate fetches during refresh. */
 const dispatchedInGen = new Map<string, number>();
@@ -116,7 +104,6 @@ async function browseApi<T>(params: Record<string, string>): Promise<T> {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** Look up a file's size/mtime from any current-generation cached folder listing. */
 function findFacts(path: string, dirs: Record<string, DirState>): FileFacts | undefined {
 	for (const dir of Object.values(dirs)) {
 		const hit = dir.entries.find((entry) => entry.kind !== "directory" && trimSlash(entry.path) === path);
@@ -125,7 +112,6 @@ function findFacts(path: string, dirs: Record<string, DirState>): FileFacts | un
 	return undefined;
 }
 
-/** Load (or reload) a single directory's entries and, if it is the active directory, its inline README preview. */
 export async function loadDir(
 	rawPath: string,
 	{ force = false, gen = generation }: { force?: boolean; gen?: number } = {},
@@ -141,7 +127,6 @@ export async function loadDir(
 		}
 		return;
 	}
-	// Avoid dispatching a duplicate forced fetch for the same path in the same refresh generation.
 	if (force && dispatchedInGen.get(path) === gen) return;
 	dispatchedInGen.set(path, gen);
 
@@ -187,7 +172,6 @@ export async function loadDir(
 		if (state.selection?.kind === "dir" && trimSlash(state.selection.path) === resolvedPath) {
 			void maybeLoadReadme(resolvedPath, result.entries, { force, gen });
 		}
-		// Refresh any subdirectories that are currently expanded (deduplicated via dispatchedInGen).
 		for (const entry of result.entries) {
 			if (entry.kind === "directory" && state.expanded[trimSlash(entry.path)]) {
 				void loadDir(entry.path, { force, gen });
@@ -204,7 +188,6 @@ export async function loadDir(
 	}
 }
 
-/** Load an inline README preview for `dirPath` when its listing contains a Markdown README file. */
 async function maybeLoadReadme(
 	dirPath: string,
 	entries: readonly BrowseEntry[],
@@ -245,7 +228,6 @@ async function maybeLoadReadme(
 	}
 }
 
-/** List the agent's mounted folders afresh (Files opened, Refresh, or another machine connecting). */
 export async function loadTree(): Promise<void> {
 	const gen = ++generation;
 	dispatchedInGen.clear();
@@ -327,7 +309,6 @@ export async function loadTree(): Promise<void> {
 			...(keepOpenFile ? {} : { path: undefined, facts: undefined, body: { kind: "pick" } }),
 		});
 
-		// Refresh all expanded roots (and the selected directory if not already covered).
 		const toLoad = new Set<string>();
 		for (const root of roots) {
 			const key = rootKey(root);
@@ -371,7 +352,6 @@ export async function loadTree(): Promise<void> {
 	}
 }
 
-/** Quietly re-read the currently open text file after a manual Refresh on the same machine. */
 async function refreshOpenFile(rawPath: string, gen: number): Promise<void> {
 	const path = trimSlash(rawPath);
 	if (mediaKind(path)) return;
@@ -400,7 +380,6 @@ export function toggleFolder(rawPath: string): void {
 	if (!wasOpen) void loadDir(path);
 }
 
-/** Expand every ancestor of `dirPath` up to its mounted root so the tree reflects directory navigation. */
 function expandAncestors(dirPath: string, roots: readonly BrowseRoot[], current: Record<string, true>): Record<string, true> {
 	const next = { ...current };
 	const root = owningRoot(dirPath, roots);
@@ -421,7 +400,6 @@ function expandAncestors(dirPath: string, roots: readonly BrowseRoot[], current:
 	return next;
 }
 
-/** Select a folder in the right pane's Directory View, expanding it and loading its entries + README. */
 export function openFolder(rawPath: string, { switchPhoneView = false, focusHeader = false } = {}): void {
 	const path = trimSlash(rawPath);
 	// Invalidate any in-flight file read so it cannot overwrite state after switching to a directory.
@@ -443,7 +421,6 @@ export function openFolder(rawPath: string, { switchPhoneView = false, focusHead
 	void loadDir(path);
 }
 
-/** Open a file in the right pane's File Reader (text/code/markdown/csv or inline media). */
 export async function openFile(rawPath: string, factsOverride?: FileFacts, { focusHeader = false } = {}): Promise<void> {
 	const path = trimSlash(rawPath);
 	const seq = ++fileSeq;
@@ -477,7 +454,6 @@ export function setFilter(filter: string): void {
 	files.setState({ filter });
 }
 
-/** Folders, on a phone: switch back from the file/folder view to the tree rail, focusing the active item first. */
 export function backToFolders(): void {
 	flushSync(() => files.setState({ view: "tree" }));
 	const selected =

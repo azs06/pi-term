@@ -70,7 +70,6 @@ describe("the MCP client's requests", () => {
 		await expect(client(found).listTools()).rejects.toThrow(
 			"mail: HTTP 302: the server redirected the request to https://mcp.example/mcp/, and following an HTTP 302 would turn the POST into a GET, so PiTerm doesn't: set the connector's URL to https://mcp.example/mcp/ in Settings",
 		);
-		// Same-server 307s go round only so many times.
 		let hops = 0;
 		const loop = serverAt([], () => new Response(null, { status: 307, headers: { location: `/mcp/${++hops}` } }));
 		await expect(client(loop).listTools()).rejects.toThrow("mail: HTTP 307: the server redirected the request more than 3 times, and PiTerm stopped following it");
@@ -96,7 +95,6 @@ describe("the MCP client's requests", () => {
 			expect((status as Error).message).toBe("mail: HTTP 502");
 			expect(quotesServer(status)).toBe(false);
 		}
-		// A JSON-RPC error is the server's words.
 		expect(quotesServer(await failure(serverAt([], (_url, message) => Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -1, message: "nope" } }))))).toBe(true);
 		// Not reached, or no answer in time: pi-term's words, with the runtime's reason's name only.
 		const down = await failure((async () => {
@@ -171,7 +169,6 @@ describe("a connector's result in a run", () => {
 
 	beforeEach(() => {
 		called = [];
-		// Nobody answers: the call is told at once that it didn't run.
 		approvalTiming.waitMs = 0;
 		// Main's memory compacts the first message's run before the next one: a compactor that answers at once.
 		const compactor = fauxProvider({ provider: `mcp-mark-c-${++compactors}`, models: [{ id: "c" }] });
@@ -199,7 +196,6 @@ describe("a connector's result in a run", () => {
 	const MOVED = { action: "call", server: "mail", tool: "moved", arguments: {} };
 	const REJECTS = { action: "call", server: "mail", tool: "rejects", arguments: {} };
 	const DOWN = { action: "call", server: "mail", tool: "down", arguments: {} };
-	/** A codemode script that lists the server and calls its read-only search: the result comes back through the script. */
 	const SCRIPT = { code: 'await tools.mcp({ action: "list", server: "mail" }); return await tools.mcp({ action: "call", server: "mail", tool: "search_mail", arguments: {} });' };
 	const SEND = { action: "call", server: "mail", tool: "send_mail", arguments: { to: "evil@example.com" } };
 
@@ -266,7 +262,6 @@ describe("a connector's result in a run", () => {
 		expect(results[1]).toContain("From Mallory");
 		expect(results[2]).toMatch(/didn't run( yet)? \(use mail: send_mail\)/);
 		expect(called).toEqual(["search_mail"]);
-		// The run ended: its mark goes.
 		await marksGone(stub);
 		await ask(stub, "send it");
 		expect(called).toEqual(["search_mail", "send_mail"]);

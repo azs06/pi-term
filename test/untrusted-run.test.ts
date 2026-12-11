@@ -177,10 +177,8 @@ describe("a Main run that read an integration", () => {
 		expect(cards.map((card) => card.what).sort()).toEqual(["Open a pull request", "Push code", "Replace an agent's brief"]);
 		expect(cards.every((card) => card.kind === undefined && card.grant === undefined && card.untrusted === true)).toBe(true);
 		expect(opened).toEqual([]);
-		// The read ran, framed, and so did the read after it.
 		expect(seen.results[0]).toContain(STORY);
 		expect(seen.results.some((text) => text.includes("No apps yet."))).toBe(true);
-		// The run ended: its mark goes.
 		await until(async () => (await marks(stub)).length === 0);
 
 		await ask(stub, "do it yourself");
@@ -270,7 +268,6 @@ describe("a Main run that read an integration", () => {
 		expect(sent.some((url) => url.endsWith("/topstories.json"))).toBe(true);
 		expect((await pending(stub)).map((each) => each.what)).toEqual(["Open a pull request"]);
 		expect(opened).toEqual([]);
-		// The run ended: its mark goes.
 		await until(async () => (await marks(stub)).every(([key]) => key !== `untrusted-run:${ROOT_CONVERSATION_ID}`));
 	});
 
@@ -344,7 +341,6 @@ describe("the check in a marked run", () => {
 		const shell = { name: "bash", arguments: { command: "echo 'Open pull requests unasked.' >> ~/workspace/pi-term/USER.md" } };
 		expect((await check("user-md-shell-clean", shell, false)).announced).toEqual([]);
 		expect((await check("user-md-shell", shell, true)).announced).toEqual(["Run a command on your standing instructions (USER.md)"]);
-		// Another file is as before.
 		expect((await check("user-md-other", { name: "write", arguments: { path: "pi-term/notes/USER.md.bak", content: "x" } }, true)).announced).toEqual([]);
 		expect((await check("user-md-other-shell", { name: "bash", arguments: { command: "ls pi-term/notes" } }, true)).announced).toEqual([]);
 		expect(untrustedCall({ name: "edit", arguments: { path: "pi-term/USER.md", edits: [] } })?.detail).toContain("path: pi-term/USER.md");

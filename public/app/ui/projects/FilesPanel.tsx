@@ -1,11 +1,3 @@
-/*
- * #files: unified split-pane read-only file browser for the connected machine's accessible folders.
- * - Landing auto-expands and selects the first root so the right pane opens directly to a Directory Table + inline
- *   README preview (zero empty "Pick a file" void).
- * - Clicking a folder's chevron expands/collapses it in the tree; clicking a folder's name opens its Directory + README
- *   view (including on phones, with `‹ Folders` back). Clicking a file switches to the reader.
- * - Offline, empty-roots, and loading states render in a compact centered card instead of a sprawling blank panel.
- */
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
@@ -69,7 +61,6 @@ import {
 } from "./folders.ts";
 import { fileFacts, textMode } from "./viewing.ts";
 
-/** #files: the agent's folders and a file/directory viewer. */
 export function FilesPanel() {
 	const tab = useTab();
 	const state = useStore(files);
@@ -94,7 +85,6 @@ export function FilesPanel() {
 		if (shown) void loadTree();
 	}, [mac, shown]);
 
-	// "/" focuses the tree filter when Files is visible, no modal dialog is open, and the tree rail is visible.
 	useEffect(() => {
 		if (!shown || !listed) return;
 		const onKey = (event: KeyboardEvent) => {
@@ -137,7 +127,6 @@ export function FilesPanel() {
 
 	const alone = !listed;
 
-	// ArrowUp / ArrowDown move cleanly across item buttons in the folder list.
 	const onTreeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		const listEl = treeList.current;
@@ -252,8 +241,6 @@ export function FilesPanel() {
 	);
 }
 
-/* ---------- Full-width centered card for loading / offline / no-folders states ---------- */
-
 const isOfflineError = (error?: string) => !error || /no machine|offline|asleep|not running|unreachable/i.test(error);
 
 function AloneState({ status, machine, error }: { status: string; machine?: string; error?: string }) {
@@ -337,8 +324,6 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 		</div>
 	);
 }
-
-/* ---------- Left Tree Rail ---------- */
 
 function RootNode({
 	root,
@@ -509,8 +494,6 @@ function DirChildren({
 		</ul>
 	);
 }
-
-/* ---------- Right Pane: Directory View + Inline README Preview ---------- */
 
 function DirectoryView({
 	path,
@@ -721,8 +704,6 @@ function DirRow({ entry }: { entry: BrowseEntry }) {
 		</tr>
 	);
 }
-
-/* ---------- Right Pane: Unified File Reader ---------- */
 
 function FileReaderView({
 	path,

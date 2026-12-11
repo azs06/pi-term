@@ -64,14 +64,12 @@ const fail = (why: string, status = 400): never => {
 	throw new RouteError(why, status);
 };
 
-/** The settings keys the plugin's sign-in reads (its client id and secret, its API key). */
 function authKeys(plugin: Plugin): Set<string> {
 	const auth = plugin.auth;
 	const refs = auth.kind === "api-key" ? Object.values(auth.fields) : auth.kind === "oauth2" ? [auth.clientId, ...(auth.clientSecret === undefined ? [] : [auth.clientSecret])] : [];
 	return new Set(refs.flatMap((ref) => ("setting" in ref ? [ref.setting] : [])));
 }
 
-/** What its sign-in reads: its client's id and secret, or its API key. */
 function authRefs(plugin: Plugin): SecretRef[] {
 	const auth = plugin.auth;
 	return auth.kind === "api-key" ? Object.values(auth.fields) : auth.kind === "oauth2" ? [auth.clientId, ...(auth.clientSecret === undefined ? [] : [auth.clientSecret])] : [];
@@ -109,7 +107,6 @@ async function answerer(plugin: Plugin, account: string | undefined, grants: Plu
 	return `${account ?? ""}:${[...digest.subarray(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** A setting's value as given, checked against its field; undefined (back to its default) for null. */
 function settingValue(key: string, field: SettingField, value: unknown): unknown {
 	if (value === null) return undefined;
 	switch (field.type) {
@@ -159,7 +156,6 @@ function checkSettings(plugin: Plugin, values: unknown, deps: PluginRoutesDeps):
 	return { plain, secrets };
 }
 
-/** Save settings: the plain ones in the open, the secret ones sealed. */
 async function saveSettings(plugin: Plugin, values: unknown, deps: PluginRoutesDeps): Promise<void> {
 	const { plain, secrets } = checkSettings(plugin, values, deps);
 	const auth = authKeys(plugin);
@@ -204,12 +200,10 @@ async function forgetOthersAnswers(plugin: Plugin, account: string | undefined, 
 	if (stale.length > 0) savePlain(plugin, Object.fromEntries(stale.map((name) => [name, undefined])), deps);
 }
 
-/** Whether signing in asks for the write scopes too: when the plugin has a `writes` setting, and it is on. */
 function wantsWrites(plugin: Plugin, host: PluginHost): boolean {
 	return plugin.settings?.writes !== undefined && host.settingsOf(plugin).writes === true;
 }
 
-/** What `status` said, as the grant keeps it. */
 function accountOf(status: PluginStatus): GrantRecord["account"] | undefined {
 	return status.me === undefined && status.handle === undefined ? undefined : { ...(status.me && { id: status.me }), ...(status.handle && { handle: status.handle }) };
 }
@@ -261,7 +255,6 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		// Writing turned on since signing in without it: the write scopes come with the next sign-in.
 		writesNeedSignIn: plugin.auth.kind === "oauth2" && record.connected && wantsWrites(plugin, host) && record.writes !== true,
 		missing: supported ? missingSecrets(plugin, env) : [],
-		// The checklist for making the app it signs in with: where the sign-in comes back to, and whether its keys are set.
 		setup:
 			plugin.auth.kind === "oauth2"
 				? {

@@ -6,11 +6,6 @@ import { Icon } from "../common/Icon.tsx";
 import { CAMERA_ICON, COMPACT_ICON, IMAGE_ICON, NOTE_ICON, PAPERCLIP_ICON } from "../common/icons.ts";
 import { addButton, pickers, saveNote } from "./compose.ts";
 
-/**
- * #add-menu: the composer's + menu, outside the form so it is not inert with it. Photos, the camera, any file, then the
- * typed text as a note, and compacting memory. A popover, so a tap outside, Escape or a pick closes it; the + button
- * toggles it (popovertarget).
- */
 export function AddMenu() {
 	const ref = useRef<HTMLDivElement>(null);
 	const busy = useConv((c) => c.busy);
@@ -43,7 +38,6 @@ export function AddMenu() {
 		addButton.current?.setAttribute("aria-label", open ? "Close add menu" : "Add");
 		if (open) items()[0]?.focus();
 	};
-	// Up and Down move between the items, wrapping at the ends.
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		event.preventDefault();
@@ -51,7 +45,6 @@ export function AddMenu() {
 		const step = event.key === "ArrowDown" ? 1 : -1;
 		shown[(shown.indexOf(document.activeElement as HTMLElement) + step + shown.length) % shown.length]?.focus();
 	};
-	/** A menu item: closes the menu, then acts. */
 	const item = (run: () => void) => () => {
 		ref.current?.hidePopover();
 		run();
@@ -62,7 +55,6 @@ export function AddMenu() {
 			<button type="button" id="add-photos" className="menu-row" role="menuitem" onClick={item(() => pickers.photos.current?.click())}>
 				<Icon path={IMAGE_ICON} size={20} /><span>Photos</span>
 			</button>
-			{/* A camera is a phone's or a tablet's. */}
 			<button type="button" id="add-camera" className="menu-row" role="menuitem" hidden={!touch} onClick={item(() => pickers.camera.current?.click())}>
 				<Icon path={CAMERA_ICON} size={20} /><span>Camera</span>
 			</button>

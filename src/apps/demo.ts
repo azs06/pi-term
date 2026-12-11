@@ -15,10 +15,8 @@ import { APP_NAME, type AppManifest, appContentType, currentApp, dirOf, manifest
 export const MAX_DEMO_FILES = 3000;
 export const MAX_DEMO_BYTES = 100 * 1024 * 1024;
 export const MAX_DEMO_FILE_BYTES = 25 * 1024 * 1024;
-/** Files uploaded at once. */
 const PARALLEL = 6;
 
-/** What a demo's files are read from: the run's machine. */
 export type DemoMachine = Uploader & {
 	listDir(path: string, context: Context): Promise<Result<FileInfo[], FileError>>;
 	canonicalPath(path: string, context: Context): Promise<Result<string, FileError>>;
@@ -201,7 +199,6 @@ export async function pruneDemo(bucket: R2Bucket, name: string, now = Date.now()
 		}
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
-	// The newest version before the current one stays a while longer.
 	const previous = dirs.filter((each) => each.version < current.version).sort((a, b) => b.version - a.version)[0];
 	if (previous !== undefined) keep.add(previous.dir);
 	for (const { dir, version } of dirs) if (!keep.has(dir) && version <= current.version) await deletePrefix(bucket, `apps/${name}/${dir}/`);

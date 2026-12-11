@@ -20,7 +20,6 @@ export const MAX_MESSAGE_BYTES = 5 * 1024 * 1024;
  */
 export const MAX_ATTACHMENT_BYTES = 3.5 * 1024 * 1024;
 
-/** How many bytes `bytes` of raw data take in base64. */
 const base64Bytes = (bytes: number) => Math.ceil(bytes / 3) * 4;
 
 /** Sends one message: the EMAIL binding's `send`, or a fake in tests. */
@@ -52,7 +51,6 @@ const SendParameters = Type.Object({
 	attach: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: "Shared files' ids or links (share_file, shared_files) to attach", maxItems: MAX_ATTACHMENTS })),
 });
 
-/** What each of Email Sending's error codes means, in a line the agent can pass on. */
 const ERRORS: Record<string, string> = {
 	E_VALIDATION_ERROR: "Cloudflare refused the message as malformed",
 	E_TOO_MANY_RECIPIENTS: "Too many recipients for one message",
@@ -64,7 +62,6 @@ const ERRORS: Record<string, string> = {
 	E_DAILY_LIMIT_EXCEEDED: "Today's sending limit is reached; try again tomorrow",
 };
 
-/** A thrown send error as one plain line. */
 export function sendError(error: unknown): string {
 	const code = (error as { code?: unknown } | undefined)?.code;
 	const message = error instanceof Error ? error.message : String(error);

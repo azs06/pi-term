@@ -12,14 +12,12 @@ import { runChild } from "../helpers/extension.ts";
  * no extensions (a thread, a temporary chat, a coding session) never has it (docs/threads.md §19).
  */
 
-/** What one advisor call may spend, and how long it may take. */
 export const ADVISOR_CAP_USD = 0.5;
 export const advisorTiming = { runMs: 5 * 60_000 };
 
 const QUESTION_CHARS = 8000;
 const CONTEXT_CHARS = 60_000;
 
-/** What the advisor is told about itself, set on the child when it is made (its own instructions, fixed here). */
 export const ADVISOR_INSTRUCTIONS = [
 	"You are an advisor to another agent (PiTerm), asked for a second opinion on one decision, plan or diff.",
 	"You see only what is in the message below: not the chat it came from, its files, or anything else. Never state a file's contents, an API's shape, a number or a fact that was not given to you; if the answer needs one, say what you would check and why it matters.",
@@ -51,10 +49,7 @@ export function advisorMaxTokens(cost: { readonly input: number; readonly output
 
 export type AdvisorDeps = {
 	readonly harness: () => Harness;
-	/**
-	 * The advisor's conversation's agent: the advisor model, its thinking level and its instructions, and an agent's
-	 * limits' hook (src/agents/caps.ts), which stops it before its request when the agent it works for is over its day's.
-	 */
+	/** Includes an agent's limits hook (src/agents/caps.ts) that stops it before a request once its agent is over the day's. */
 	readonly agentFor: () => AgentChange;
 	/** Whether this deployment can ask it at all (Claude's key is set and the model resolves); undefined: yes. */
 	readonly available?: () => boolean;
@@ -73,13 +68,12 @@ function text(value: string, isError = false) {
  */
 const defuse = (value: string) => value.replace(/<(\/?(?:question|context)\b)/g, "‹$1");
 
-/** What the advisor is asked: the question, then the context, marked as what it is. */
 export function briefOf(args: { question: string; context?: string }): string {
 	const question = `<question>\n${defuse(args.question)}\n</question>`;
 	return args.context === undefined ? question : `${question}\n\n<context>\n${defuse(args.context)}\n</context>`;
 }
 
-/** Why a child's newest reply ended (the advisor's, the code reviewer's): "length" when it ran into its output limit. */
+/** "length" when a child's newest reply ran into its output limit. */
 export async function stopReasonOf(harness: Harness, id: ConversationId, context: Context): Promise<string | undefined> {
 	const conversation = await harness.conversation(id, context);
 	const page = await conversation?.entries({}, 50, undefined, context);

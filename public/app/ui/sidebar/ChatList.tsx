@@ -14,10 +14,8 @@ import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { UnreadBadge } from "./MainRow.tsx";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 
-/** How many threads the list shows before "Show all". */
 const THREADS_SHOWN = 8;
 
-/** A search's hit (GET /conversations?q=): a chat whose words match, with the words around the match. */
 type Hit = { conversationId: number; title: string; snippet: string };
 
 /** What the menu acts on: the chat as its row was drawn. */
@@ -35,17 +33,11 @@ type RowView = {
 	time: string;
 	timeTitle: string;
 	current: boolean;
-	/** A search's words around the match, which take the preview's and the time's place. */
 	snippet?: string;
 };
 
-/** The list as drawn: the threads (Main's own chat first, "Show all" past THREADS_SHOWN), or a search's rows. */
 type ListView = { search: false; shown: number | undefined; rows: RowView[]; total: number } | { search: true; rows: RowView[]; empty?: string };
 
-/**
- * Experimental: Main's threads, under its row (docs/threads.md §5): search, the main chat, the threads pinned first then
- * by when each was last active, and the temporary chat's note that it isn't among them.
- */
 export function Threads() {
 	const threadsOn = useApp((s) => s.prefs.threadsOn);
 	const temporary = useApp((s) => s.conv.focus.kind === "temp");
@@ -64,13 +56,11 @@ export function Threads() {
 			<div id="chat-list" className="chat-list">
 				{threadsOn && <ChatList query={query} />}
 			</div>
-			{/* With the threads listed, say why it isn't among them. */}
 			<p id="temp-unlisted" className="chat-empty" hidden={!temporary || !threadsOn}>The temporary chat isn't listed here.</p>
 		</div>
 	);
 }
 
-/** Search the chats' words on the server (GET /conversations?q=), a moment after typing stops. */
 function useSearchHits(query: string): Hit[] | undefined {
 	const [asked, setAsked] = useState("");
 	useEffect(() => {
@@ -172,7 +162,6 @@ function ChatList({ query }: { query: string }) {
 	);
 }
 
-/** "The main chat": Main's endless conversation, first among its chats. */
 const MainChatRow = memo(function MainChatRow({ current }: { current: boolean }) {
 	return (
 		<div className="chat-row chat-row-main">
@@ -193,7 +182,6 @@ const MainChatRow = memo(function MainChatRow({ current }: { current: boolean })
 	);
 });
 
-/** A chat's menu: Rename (in its row), Pin or Unpin, Delete (confirmed). */
 function openChatMenu(chat: MenuChat, at: Rect, rename: (chat: MenuChat) => void): void {
 	openMenu(
 		<>
@@ -227,10 +215,6 @@ function openChatMenu(chat: MenuChat, at: Rect, rename: (chat: MenuChat) => void
 	);
 }
 
-/**
- * One chat in the list: a link to it (#c/<id>) with its last message and when (or a search's words around the match), a
- * dot while it works or a count of unseen replies, and its ⋯ menu.
- */
 // Its props are plain values, so memo passes over a row whose words, marks and time are as they were.
 const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }: RowView & { renaming: boolean; onRename: (chat: MenuChat) => void; onRenamed: () => void }) {
 	const chat: MenuChat = { id: view.id, title: view.title, pinned: view.pinned };
@@ -264,7 +248,6 @@ const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }
 			<a className="chat-link" href={`#c/${view.id}`} aria-current={view.current ? "page" : undefined} title={view.pinned && !view.snippet ? `${view.name} (pinned)` : undefined} onClick={click}>
 				<span className="chat-text">
 					<span className="chat-name">{view.name}</span>
-					{/* Its run's state in words while it has one (the dot at the row's end beside it), else its last line. */}
 					{(run ? RUN_WORDS[run] : view.preview) && <span className="chat-snippet">{run ? RUN_WORDS[run] : view.preview}</span>}
 				</span>
 				{view.time && (
@@ -287,7 +270,6 @@ const ChatRow = memo(function ChatRow({ renaming, onRename, onRenamed, ...view }
 	);
 });
 
-/** A thread row's status dot; its state in words is the row's second line. */
 function ChatRunDot({ run }: { run: RunState }) {
 	return (
 		<span className="chat-run" title={RUN_WORDS[run]}>
@@ -296,7 +278,6 @@ function ChatRunDot({ run }: { run: RunState }) {
 	);
 }
 
-/** Rename in the row: Enter or leaving the field saves, Escape keeps the old name. */
 function RenameField({ chat, onDone }: { chat: MenuChat; onDone: () => void }) {
 	const input = useRef<HTMLInputElement>(null);
 	const done = useRef(false);

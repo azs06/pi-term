@@ -91,7 +91,6 @@ describe("ThemeToggle shortcut and Devices Cloud pill", () => {
 		expect(app.getState().prefs.theme).toBe("light");
 		expect(button!.getAttribute("data-tip")).toBe("Dark mode");
 
-		// Cmd+Shift+L toggles back to "dark".
 		let event!: KeyboardEvent;
 		act(() => {
 			event = pressThemeShortcut({ metaKey: true, shiftKey: true });
@@ -100,14 +99,12 @@ describe("ThemeToggle shortcut and Devices Cloud pill", () => {
 		expect(app.getState().prefs.theme).toBe("dark");
 		expect(button!.getAttribute("data-tip")).toBe("Light mode");
 
-		// Ctrl+Shift+L toggles to "light".
 		act(() => {
 			event = pressThemeShortcut({ ctrlKey: true, shiftKey: true });
 		});
 		expect(event.defaultPrevented).toBe(true);
 		expect(app.getState().prefs.theme).toBe("light");
 
-		// Unmount removes the global listener.
 		act(() => {
 			root.unmount();
 		});

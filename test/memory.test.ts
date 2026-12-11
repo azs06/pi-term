@@ -17,7 +17,6 @@ let compactor = fauxProvider({ provider: "fauxc-0", models: [{ id: "c" }] });
 let compactorCount = 0;
 
 let memoryOptions: Partial<MemoryOptions>;
-/** Every request the main model received, as plain messages. */
 let requests: Msg[][];
 
 beforeEach(() => {
@@ -33,7 +32,6 @@ beforeEach(() => {
 	});
 });
 
-/** A scripted main-model reply that records the request it answered. */
 const reply = (text: string | ReturnType<typeof fauxToolCall>[], stopReason?: "toolUse") => (context: { messages: unknown[] }) => {
 	requests.push(JSON.parse(JSON.stringify(context.messages)));
 	return fauxAssistantMessage(text as never, stopReason ? { stopReason } : undefined);
@@ -47,7 +45,6 @@ async function ask(stub: DurableObjectStub, text: string) {
 }
 
 const textOf = (message: Msg) => JSON.stringify(message.content);
-/** The view's blocks: the first user message's text blocks up to the one closing the chat. */
 const viewBlocks = (request: Msg[]) => {
 	const blocks = (request.find((m) => m.role === "user")!.content as { text: string }[]).map((block) => block.text);
 	return blocks.slice(0, blocks.findIndex((text) => text.endsWith("</chat>")) + 1);
@@ -65,7 +62,6 @@ it("shows earlier turns only through the view, as summary lines with ids", async
 	const view = viewOf(second);
 	expect(view).toBe("<chat>\n0+1|user: What is the capital of France?\n1+1|talk: Paris is the capital of France.\n</chat>");
 	expect(textOf(second[1])).toContain("What did I ask before?"); // the new message follows the view
-	// The prompt is the OptChat one, with the zoom and date tools.
 	const system = JSON.stringify(second[0]);
 	expect(system).toContain("You keep no memory between turns");
 	expect(system).toContain('"name":"zoom"');

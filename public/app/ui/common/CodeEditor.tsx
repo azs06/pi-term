@@ -1,8 +1,3 @@
-/*
- * Code & text editor (companion to MarkdownEditor.tsx): icon Edit/Preview toggle, lazy-loaded CodeMirror 6 in Edit
- * mode (virtualized viewport, sticky line numbers, code folding, find/replace, bracket matching, multi-cursor, and
- * on-demand language grammars themed with PiTerm's --code-token-* variables), and FileText in Preview mode.
- */
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { codeLanguage, countLines } from "../projects/files.ts";
 import { FileText } from "../projects/FileText.tsx";
@@ -61,7 +56,6 @@ export function CodeEditor({ name, value, onChange, initialMode = "write", readO
 
 	useEffect(() => () => clearTimeout(copyTimer.current), []);
 
-	// Mount CodeMirror 6 lazily only while in Edit mode.
 	useEffect(() => {
 		if (mode !== "write") return;
 		const el = mountRef.current;

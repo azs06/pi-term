@@ -17,7 +17,6 @@ it("sends a tool result's images without their data, and keeps its text and a us
 	expect(JSON.stringify(toolResult(5)).length).toBeGreaterThan(300_000);
 	const photo = user(6);
 	expect(lightEntry(photo)).toBe(photo);
-	// Nothing to take: the same object.
 	const plain = toolResult(7, "");
 	expect(lightEntry(plain)).toBe(plain);
 });
@@ -51,7 +50,6 @@ it("pages light entries, so screenshots don't crowd out the history", () => {
 	expect(page.more).toBe(false);
 	// One entry at least, however large.
 	expect(historyPage([user(1)], 2, 10).entries).toHaveLength(1);
-	// Before the first: nothing.
 	expect(historyPage(entries, 1)).toEqual({ entries: [], more: false });
 });
 
@@ -81,7 +79,6 @@ it("strips a tool result's images from its message_start too, not only from its 
 	const light = lightEvents(events);
 	expect(JSON.stringify(light).length).toBeLessThan(2000);
 	expect((light[0] as unknown as { message: { content: unknown[] } }).message.content[1]).toEqual({ type: "image", mimeType: "image/png", data: "", omitted: true });
-	// Nothing to take: the same event.
 	expect(light[2]).toBe(events[2]);
 });
 
@@ -190,7 +187,6 @@ it("buildBoundedSnapshot fires onPartial from the window before backfill, bounds
 	expect(pagesRead).toBeLessThan(5);
 	expect(built!.truncated).toBeGreaterThan(0);
 	expect(built!.snapshot.entries.at(-1)!.id).toBe(500);
-	// Internal tail/before metadata stripped from wire snapshot.
 	expect("tail" in built!.snapshot).toBe(false);
 	expect("before" in built!.snapshot).toBe(false);
 

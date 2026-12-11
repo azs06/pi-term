@@ -25,12 +25,10 @@ export type RepoRules = { readonly protect: readonly string[]; readonly at: numb
 
 type Kv = Pick<SyncKvStorage, "get" | "put" | "delete" | "list">;
 
-/** The repo as stored (owner/name, lowercase), or undefined when it isn't one. */
 export function repoKey(repo: unknown): string | undefined {
 	return typeof repo === "string" && REPO.test(repo) && !repo.split("/").some((part) => part === "." || part === "..") ? repo.toLowerCase() : undefined;
 }
 
-/** A list of protected patterns the user may save, or why it can't be saved. */
 export function validPatterns(protect: unknown): string[] | string {
 	if (!Array.isArray(protect)) return "protect must be a list of branch patterns";
 	if (protect.length > MAX_PATTERNS) return `at most ${MAX_PATTERNS} patterns`;
@@ -61,12 +59,10 @@ export class Branches {
 		this.kv.put(RULES_PREFIX + repo, { protect, at: this.now() } satisfies RepoRules);
 	}
 
-	/** Back to `DEFAULT_PROTECTED`. */
 	clearRules(repo: string): void {
 		this.kv.delete(RULES_PREFIX + repo);
 	}
 
-	/** Global default protected branch patterns (custom if saved, otherwise `DEFAULT_PROTECTED`). */
 	defaults(): string[] {
 		const saved = this.kv.get<RepoRules>(DEFAULTS_KEY);
 		return saved ? [...saved.protect] : [...DEFAULT_PROTECTED];
@@ -77,12 +73,10 @@ export class Branches {
 		this.kv.put(DEFAULTS_KEY, { protect, at: this.now() } satisfies RepoRules);
 	}
 
-	/** Reset global default protected patterns back to `DEFAULT_PROTECTED`. */
 	resetDefaults(): void {
 		this.kv.delete(DEFAULTS_KEY);
 	}
 
-	/** Git push security policy (saved overrides merged over `DEFAULT_GIT_POLICY`). */
 	policy(): GitPolicy {
 		const saved = this.kv.get<Partial<GitPolicy>>(POLICY_KEY);
 		return {
@@ -93,7 +87,6 @@ export class Branches {
 		};
 	}
 
-	/** Update one or more fields of the Git push security policy. */
 	setPolicy(patch: Partial<GitPolicy>): GitPolicy {
 		const next: GitPolicy = {
 			...this.policy(),
@@ -106,18 +99,15 @@ export class Branches {
 		return next;
 	}
 
-	/** Reset Git push security policy back to `DEFAULT_GIT_POLICY`. */
 	resetPolicy(): GitPolicy {
 		this.kv.delete(POLICY_KEY);
 		return { ...DEFAULT_GIT_POLICY };
 	}
 
-	/** The rules screen: the defaults, then each repo with its own. */
 	view(): { defaults: readonly string[]; repos: { repo: string; protect: string[] }[] } {
 		return { defaults: this.defaults(), repos: Object.entries(this.rules()).map(([repo, protect]) => ({ repo, protect })).sort((a, b) => a.repo.localeCompare(b.repo)) };
 	}
 
-	/** GitHub took the agent's push of these branches. */
 	pushed(repo: string, branches: readonly string[]): void {
 		const at = this.now();
 		for (const branch of branches) this.kv.put(`${PUSHED_PREFIX}${repo.toLowerCase()}:${branch}`, at);

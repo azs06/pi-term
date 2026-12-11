@@ -11,10 +11,6 @@ import { pluginsRoute, pluginView } from "../../src/plugins/routes.ts";
 import { rateHeaders } from "../../src/plugins/x/api.ts";
 import { x } from "../../src/plugins/x/manifest.ts";
 
-// X through the host, against a fake of its API v2 shaped as it answers (data, includes.users, meta): mentions under the
-// signed-in account's id only, a post and its replies, capped search, the mentions watch's since_id cursor, X's rate
-// headers, and the daily spend stop, which refuses every request once the day's estimate reaches it.
-
 const ME = "1001";
 const BASE = "https://api.x.com/2";
 const users = [
@@ -72,8 +68,6 @@ function xApi(state: { mentions?: Post[]; posts?: Post[]; headers?: Record<strin
 const withKv = (name: string, fn: (kv: SyncKvStorage) => Promise<void> | void) =>
 	runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), async (_instance, state) => await fn(state.storage.kv));
 
-/** A host with X signed in as ME (its token kept elsewhere), at `clock.now`. */
-/** A host of X, added as the user adds it in Settings. */
 function hostOf(kv: SyncKvStorage, fetcher: typeof fetch, clock = { now: Date.parse("2026-10-23T12:00:00Z") }, more: Partial<PluginHostDeps> = {}) {
 	const host = new PluginHost({ kv, plugins: [x], fetch: fetcher, own: ["pi.example"], writes: true, chatOf: () => "thread", accessToken: async () => "x-token", ready: () => true, me: () => ME, now: () => clock.now, ...more });
 	host.setAdded("x", true);
@@ -268,7 +262,6 @@ describe("X's mentions watch", () => {
 			expect(first).toMatchObject({ fresh: true, cursor: "101" });
 			expect(first.excerpt).toContain("[101]");
 
-			// Nothing new: the cursor stays.
 			const quiet = await readGate(gate, deps, "101");
 			expect(seen[1]!.searchParams.get("since_id")).toBe("101");
 			expect(seen[1]!.searchParams.get("max_results")).toBe("100");

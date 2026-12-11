@@ -61,7 +61,6 @@ describe("SavePill keyboard shortcut in the DOM", () => {
 		expect(whileBusy.defaultPrevented).toBe(true);
 		expect(onSubmit).toHaveBeenCalledTimes(1);
 
-		// Unmount removes the window listener completely.
 		act(() => {
 			root.unmount();
 		});

@@ -58,7 +58,6 @@ export type BrowserConnector = {
 	close(sessionId: string): Promise<void>;
 };
 
-/** The Browser Run binding as a connector. */
 export function browserRunConnector(browser: BrowserRun): BrowserConnector {
 	return {
 		async connect(sessionId) {

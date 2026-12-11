@@ -1,9 +1,6 @@
 /*
- * The projects region's lists (TanStack Query) and what more than one of its files does with them: GET /git, the added
- * projects (GET /projects), a folder's files and trash, a GitHub project's sessions; the region's own small store for
- * what is typed or on its way and must outlive a page (instructions being edited, an upload, a New session, the trash
- * and the viewer); and the actions every card shares. A refresh is TanStack's: invalidating ["projects"] lists a
- * shown project's files, trash and sessions afresh with it (their keys are under it), as app.js loadProjects did.
+ * A refresh is TanStack's: invalidating ["projects"] lists a shown project's files, trash and sessions afresh with it
+ * (their keys are under it).
  */
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
@@ -21,10 +18,7 @@ import { MAX_PHOTO_CHARS, MAX_PHOTOS, shrink, submitText, uploadAttachment } fro
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/**
- * A folder's files ({ files, bytes }, or { error }), for its page. Forgotten when the page leaves it (gcTime 0), and
- * listed again when it next opens, as app.js kept only the shown folder's.
- */
+/** Forgotten when the page leaves it (gcTime 0), and listed again when it next opens */
 export const filesQuery = (id: string) =>
 	queryOptions({
 		queryKey: qk.project(id, "files"),
@@ -32,7 +26,6 @@ export const filesQuery = (id: string) =>
 		gcTime: 0,
 	});
 
-/** A folder's recently deleted files (or { error }): its count is on the page, its list in the trash dialog. */
 export const trashQuery = (id: string) =>
 	queryOptions({
 		queryKey: qk.project(id, "trash"),
@@ -52,7 +45,6 @@ export const sessionsQuery = (id: string) =>
 		queryFn: async (): Promise<Session[]> => (await api<{ sessions?: Session[] }>(`/projects/${id}/sessions`)).sessions ?? [],
 	});
 
-/** Live open pull requests + count for a GitHub project (GET /projects/:id/prs), merged with tracked CI/review state. */
 export type ProjectPrs = { openCount: number; more: boolean; live: boolean; prs: PullRequest[] };
 
 export const projectPrsQuery = (id: string) =>
@@ -62,36 +54,26 @@ export const projectPrsQuery = (id: string) =>
 		staleTime: 60_000,
 	});
 
-/**
- * The bar's lists asked for again now (app.js refreshGit: /git, /projects and with them the shown project's files,
- * trash and sessions, then /helpers and /gallery), after an action here changed them. With the page hidden they are
- * only marked stale, to be listed when it is back.
- */
+/** With the page hidden the lists are only marked stale, to be listed when it is back */
 export const refreshGit = refreshSideListsNow;
 
-/** GET /projects again now, and wait for it. */
 export function refetchProjects(): Promise<void> {
 	return queryClient.refetchQueries({ queryKey: qk.projects, exact: true });
 }
 
-/** The added project whose page is on screen, while one is. */
 export function shownProject(): Project | undefined {
 	const id = app.getState().ui.projectShown;
 	return id === undefined ? undefined : listedProjects()?.list.find((p) => p.id === id);
 }
 
-/** Show a project's page through the URL (pushed, so Back returns): the route shows it. */
 export function goToProject(id: string): void {
 	if (location.hash === projectHash(id)) applyRoute();
 	else location.hash = projectHash(id);
 }
 
-/** A failure said as a notice. */
 export function failed(error: unknown): void {
 	notify("error", errorText(error));
 }
-
-/* ---------- The region's own state: what is typed or on its way, kept across pages and refreshes ---------- */
 
 type TrashSession = ReturnType<typeof trashSession>;
 export type Shown = { url: string; name: string; type: string; seq: number; revoke: boolean; onSave?: (content: string) => Promise<void> };
@@ -110,9 +92,7 @@ type Local = {
 	editing: Record<string, number>;
 	/** id → "Uploading 2 of 5…", while its files go up. */
 	uploads: Record<string, string>;
-	/** What is typed in each project's New session box. */
 	sessionDrafts: Record<string, string>;
-	/** The files added to each project's New session task, in the order they were added. */
 	sessionFiles: Record<string, SessionFile[]>;
 	/** id → how many picks of files for its task are still going up: its Start waits for them. */
 	sessionAttaching: Record<string, number>;
@@ -128,7 +108,6 @@ type Local = {
 	 * a few sessions in a row on one model shouldn't each need it picked again (the task, used up, is cleared).
 	 */
 	sessionModels: Record<string, string>;
-	/** Projects whose New session is on its way. */
 	starting: Record<string, true>;
 	/**
 	 * Recently deleted's opening while it is open (state.js trashSession): a Restore's failure is said in it (its notice
@@ -136,9 +115,7 @@ type Local = {
 	 */
 	trash?: TrashSession;
 	trashSeq: number;
-	/** The file the viewer shows, while it is open. */
 	viewer?: Shown;
-	/** Project id whose icon picker popover is open (from its header button or ⋯ menu). */
 	iconPicker?: string;
 };
 
@@ -148,15 +125,12 @@ export function useLocal<T>(select: (state: Local) => T): T {
 	return useStore(local, select);
 }
 
-/** `record` with `key` set to `value`, or without it (undefined). */
 export function withKey<T>(record: Record<string, T>, key: string, value: T | undefined): Record<string, T> {
 	const next = { ...record };
 	if (value === undefined) delete next[key];
 	else next[key] = value;
 	return next;
 }
-
-/* ---------- New session: the card's arrow and Enter, and the bar's button ---------- */
 
 let fileKeys = 0;
 
@@ -272,19 +246,16 @@ export async function startSession(project: Project, task: string): Promise<stri
 	}
 }
 
-/** What is said under a project's task box is no longer so (the task changed, files were added, a start is tried again). */
 export function clearSessionError(id: string): void {
 	if (local.getState().sessionErrors[id] !== undefined) local.setState((s) => ({ sessionErrors: withKey(s.sessionErrors, id, undefined) }));
 }
 
 let editSessions = 0;
 
-/** Edit tapped: a new editing of `id`'s instructions. */
 export function startEdit(id: string): void {
 	local.setState((s) => ({ editing: { ...s.editing, [id]: ++editSessions } }));
 }
 
-/** Cancel or Escape: the editing ends and what was typed goes. */
 export function endEdit(id: string): void {
 	local.setState((s) => ({ editing: withKey(s.editing, id, undefined), drafts: withKey(s.drafts, id, undefined) }));
 }
@@ -299,22 +270,19 @@ export function endSaved(id: string, session: number, sent: string, saved: strin
 	return true;
 }
 
-/** Recently deleted closes (its opening speaks there no more). */
 export function closeTrash(): void {
 	if (local.getState().trash) local.setState({ trash: undefined });
 }
 
-/** The trash opening changed in place (a Restore started or settled): drawn again. */
 export function trashChanged(): void {
 	local.setState((s) => ({ trashSeq: s.trashSeq + 1 }));
 }
 
-/** Open or close a project's icon picker popover. */
 export function setProjectIconPicker(id: string | undefined): void {
 	local.setState({ iconPicker: id });
 }
 
-/* ---------- A folder's files: viewed and downloaded as blobs (a plain link would carry no token before Access) ---------- */
+/* A folder's files are viewed and downloaded as blobs: a plain link would carry no token before Access */
 
 export const projectFileUrl = (id: string, path: string): string => `/projects/${id}/file?path=${encodeURIComponent(path)}`;
 

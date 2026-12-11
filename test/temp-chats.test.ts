@@ -12,8 +12,6 @@ import { TEMP_CHAT_EXTENSION } from "../src/conversations/temp.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { queueEnd, settleEnd } from "../public/app/state.js";
 
-// Temporary chats and the purge (docs/threads.md §7, PR 4), and the sidebar's live rows (the `summaries` frame).
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }], tokensPerSecond: 200 });
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
 
@@ -54,7 +52,6 @@ async function ask(stub: DurableObjectStub, id: number | undefined, text: string
 	await settle(stub);
 }
 
-/** Record pushes instead of sending them. */
 const recordPushes = (stub: DurableObjectStub) =>
 	inside(stub, (instance) => {
 		instance.pushes = [];
@@ -150,7 +147,6 @@ describe("a temporary chat", () => {
 		// Its approvals don't park: unanswered, they are denied, as a helper's are.
 		expect(await inside(stub, (instance) => [instance.parks(temp), instance.parks(1)])).toEqual([false, true]);
 		expect(await inside(stub, (instance) => instance.conversationUrl(temp))).toBe("/");
-		// It can't be named or pinned as it is.
 		expect((await call(stub, `/conversations/${temp}`, "PATCH", { title: "x" })).status).toBe(400);
 	});
 
@@ -167,7 +163,6 @@ describe("a temporary chat", () => {
 		client.send({ type: "open", conversation: { new: "temp" }, requestId: "t1" });
 		expect(await client.next((m) => m.type === "opened" && m.requestId === "t1" && client.received.indexOf(m) > client.received.indexOf(opened))).toMatchObject({ conversationId: temp, kind: "temp" });
 
-		// The main chat can't be ended.
 		client.send({ type: "end", conversationId: 1, requestId: "e0" });
 		expect(await client.next((m) => m.type === "error" && m.requestId === "e0")).toMatchObject({ message: "only a temporary chat can be ended" });
 
@@ -276,7 +271,6 @@ describe("a temporary chat", () => {
 		await ask(stub, temp, "Tell me about Lisbon");
 		expect((await call(stub, "/conversations?q=lisbon")).body.results).toEqual([]);
 
-		// Only a temporary chat can be kept.
 		client.send({ type: "keep", conversationId: 1, requestId: "k0" });
 		expect(await client.next((m) => m.type === "error" && m.requestId === "k0")).toMatchObject({ message: "only a temporary chat can be kept" });
 
@@ -309,7 +303,6 @@ describe("a temporary chat", () => {
 		faux.setResponses([fauxAssistantMessage("And trams.")]);
 		await ask(stub, temp, "More?");
 		expect(await inside(stub, (instance) => instance.pushes)).toEqual([expect.objectContaining({ title: "PiTerm answered", body: "And trams.", url: `/#c/${temp}` })]);
-		// Neither ends nor keeps once it is a thread.
 		client.send({ type: "end", conversationId: temp, requestId: "e1" });
 		expect(await client.next((m) => m.type === "error" && m.requestId === "e1")).toMatchObject({ message: "only a temporary chat can be ended" });
 	});
@@ -573,7 +566,6 @@ describe("a temporary chat", () => {
 		expect(alarm).not.toBeNull();
 		expect(alarm).toBeLessThanOrEqual((await row(stub, temp.id)).expiresAt);
 
-		// Over a socket too.
 		await inside(stub, (_instance, state) => state.storage.deleteAlarm());
 		const client = await openClient(stub);
 		client.send({ type: "open", conversation: { new: "temp" }, requestId: "t1" });
@@ -740,7 +732,6 @@ describe("the purge", () => {
 		};
 		const due = await inside(stub, (instance) => instance.purgeDue());
 		expect(due).toBeGreaterThan(Date.now() + 11 * 3_600_000);
-		// Not yet half a day.
 		await fire();
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 
@@ -864,7 +855,6 @@ describe("the summaries frame", () => {
 			await new Promise((resolve) => setTimeout(resolve, 10));
 			instance.clients.broadcastSummaries();
 			await new Promise((resolve) => setTimeout(resolve, 150));
-			// Nothing changed: no frame.
 			instance.clients.summaries = async () => [{ id: 1, kind: "main", title: "2", updatedAt: 0, pinned: true, busy: false }];
 			instance.clients.broadcastSummaries();
 			await new Promise((resolve) => setTimeout(resolve, 30));

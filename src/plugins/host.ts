@@ -66,7 +66,6 @@ export type AuditEntry = {
 	readonly hash: string;
 	readonly body: string;
 	readonly bytes: number;
-	/** The signed-in account it was sent as, when the plugin names one. */
 	readonly account?: string;
 	readonly status?: number;
 };
@@ -75,7 +74,6 @@ const auditPrefix = (id: string) => `plugin:${id}:audit:`;
 const spendKey = (id: string, day: string) => `plugin:${id}:spend:${day}`;
 /** The UTC day `at` falls on: providers bill by UTC days (X's resources are charged once per UTC day). */
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
-/** When the UTC day `at` falls on ends. */
 const nextUtcDay = (at: number) => Date.UTC(new Date(at).getUTCFullYear(), new Date(at).getUTCMonth(), new Date(at).getUTCDate() + 1);
 /** Characters of other people's words a write's card quotes (head and tail), and of each line of its own. */
 export const QUOTE_CHARS = 1_000;
@@ -104,7 +102,6 @@ export function forgetInPlugins(kv: SyncKvStorage): number {
 	return deleted;
 }
 
-/** A request or call the host refused: the tool's error, with why. */
 export class PluginRefused extends Error {}
 
 const refuse = (why: string): never => {
@@ -132,7 +129,6 @@ export function pathMatches(pattern: string, path: string, me?: string): boolean
 	return new RegExp(`^${source}$`).test(path);
 }
 
-/** One item as the model reads it: its id and title, who and when, its link and figures, then its text. */
 function itemText(item: Item): string {
 	const byline = [item.author === undefined ? "" : `by ${item.author}`, item.at === undefined ? "" : new Date(item.at).toISOString()].filter(Boolean).join(", ");
 	const meta = Object.entries(item.meta ?? {})
@@ -160,15 +156,12 @@ export function argsInFull(args: Record<string, unknown>): string {
 	return argumentsDetail(args);
 }
 
-/** A watch read's items: those with an id. */
 const itemsOf = (read: { readonly items?: unknown } | undefined): Item[] => (Array.isArray(read?.items) ? (read.items as Item[]) : []).filter((item) => typeof item?.id === "string" && item.id !== "");
 
-/** A tool's estimated spend as pi-durable's usage: no tokens, only the cost. */
 export function usageOf(total: number): Usage {
 	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total } };
 }
 
-/** SHA-256 of `text`, in hex. */
 async function sha256(text: string): Promise<string> {
 	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -176,7 +169,6 @@ async function sha256(text: string): Promise<string> {
 /** Whether a write the provider answered `status` may have changed something: no answer, or anything but a refusal (4xx; a 408 timed out, so maybe). */
 const mayHaveGone = (status: number | undefined) => status === undefined || status < 400 || status === 408 || status >= 500;
 
-/** A label or estimate from plugin code, or undefined when it throws. */
 function safely<T>(work: () => T): T | undefined {
 	try {
 		return work();
@@ -185,7 +177,7 @@ function safely<T>(work: () => T): T | undefined {
 	}
 }
 
-/** Run `work` with a signal that aborts after `ms`: a timer cleared when it ends, so none keeps the object awake. */
+/** The timer is cleared when `work` ends, so none keeps the object awake. */
 async function withTimeout<T>(ms: number, why: string, outer: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(new PluginRefused(why)), ms);
@@ -207,17 +199,13 @@ export type PluginHostDeps = {
 	readonly writes: boolean;
 	/** Which of the user's chats a conversation is: a temporary chat's writes are refused (a parked card would outlive it). */
 	readonly chatOf: ChatOf;
-	/** The dedicated agent a conversation works for, if any. */
 	readonly agentOf?: (conversationId: string) => string | undefined;
-	/** A secret a plugin's auth names; undefined when it isn't set. */
 	readonly secret?: (plugin: Plugin, ref: SecretRef) => Promise<string | undefined>;
-	/** The signed-in account's access token, for OAuth 2; undefined when not signed in. */
 	readonly accessToken?: (plugin: Plugin) => Promise<string | undefined>;
 	/** The server answered 401 to this access token: renew it, or ask the user to sign in again (grants.ts). */
 	readonly unauthorized?: (plugin: Plugin, sent: string) => Promise<void>;
 	/** Whether a plugin that needs a credential is connected (signed in, or its API key checked); unset, every one is. */
 	readonly ready?: (plugin: Plugin) => boolean;
-	/** The signed-in account's own id, which `{me}` in an endpoint's path matches; undefined while unknown. */
 	readonly me?: (plugin: Plugin) => string | undefined;
 	/**
 	 * Whether the run going in a conversation answers a scheduled check a watch woke (src/jobs/jobs.ts): its writes are
@@ -258,18 +246,15 @@ type CallState = { writes: number; readonly hits: Set<Endpoint>; readonly signal
 export const WATCH_WOKEN = (name: string) =>
 	`${name} changes something, and this run was started by a scheduled check that a watch woke, so it can't: what the watch brought is other people's words. Say in your answer what you would do; the user does it, or asks you to, when they open this chat.`;
 
-/** Why a write is refused once the sign-in it was approved under has gone (signed out, or in again, maybe as someone else). */
 const SIGN_IN_CHANGED = (plugin: Plugin, name: string) =>
 	`${name} wasn't sent: ${plugin.displayName} was signed out, or signed in again, since the user approved it, and an approval covers only the sign-in it was given under. Tell the user; ask again only if they still want it.`;
 
-/** Why nothing more goes to a plugin today: its daily spend stop, reached, lifts at `until`. */
 const SPEND_STOPPED = (plugin: Plugin, until: number) =>
 	`${plugin.displayName}'s daily spend stop (${usd(plugin.limits!.dailyUsd!)}, estimated) is reached: nothing more is sent to it until ${new Date(until).toISOString()} (midnight UTC). Tell the user`;
 
 /** What `status` runs as: a read tool, so its requests reach read endpoints only. */
 const STATUS_TOOL: Pick<PluginTool, "name" | "effect"> = { name: "status", effect: "read" };
 
-/** Whether the user has added a plugin (`PluginHost.added`): kept beside its other records, under its id. */
 const addedKey = (id: string) => `plugin:${id}:added`;
 
 /** A plugin's rate limit as last seen: the provider's own count, and this minute's requests. */
@@ -310,17 +295,14 @@ export class PluginHost {
 		else this.deps.kv.delete(addedKey(id));
 	}
 
-	/** The ids of the plugins the user has added (`added`). */
 	addedIds(): string[] {
 		return this.ids().filter((id) => this.added(id));
 	}
 
-	/** The plugins the user has added, as the app names them: id and display name. */
 	choices(): { readonly id: string; readonly label: string }[] {
 		return this.deps.plugins.filter((plugin) => this.added(plugin.id)).map((plugin) => ({ id: plugin.id, label: plugin.displayName }));
 	}
 
-	/** The plugin of this id, if hosted. */
 	plugin(id: string): Plugin | undefined {
 		return this.deps.plugins.find((plugin) => plugin.id === id);
 	}
@@ -353,12 +335,10 @@ export class PluginHost {
 		}
 	}
 
-	/** One extension per plugin. */
 	extensions(): readonly Extension[] {
 		return this.built;
 	}
 
-	/** The hosts a read's items link to (each item's own link, an http or https URL), lower case. */
 	private linkedHosts(items: readonly Item[]): string[] {
 		const hosts = new Set<string>();
 		for (const item of items) {
@@ -368,12 +348,10 @@ export class PluginHost {
 		return [...hosts];
 	}
 
-	/** The plugin tool of this name, if one. */
 	tool(name: string): { readonly plugin: Plugin; readonly tool: PluginTool } | undefined {
 		return this.tools.get(name);
 	}
 
-	/** How a tool may run: what the user set, else "auto" for a read and "ask" for a write. */
 	setting(name: string): ToolSetting {
 		const found = this.tools.get(name);
 		if (found === undefined) return "off";
@@ -382,7 +360,7 @@ export class PluginHost {
 		return found.tool.effect === "write" ? "ask" : "auto";
 	}
 
-	/** Set how a tool may run. Only tighter than its default: a write can never run unasked. */
+	/** Only tighter than its default: a write can never run unasked. */
 	setSetting(name: string, setting: ToolSetting): void {
 		const found = this.tools.get(name);
 		if (found === undefined) throw new Error(`no plugin tool ${name}`);
@@ -396,7 +374,6 @@ export class PluginHost {
 		else this.deps.kv.put(key, settings);
 	}
 
-	/** What approvals need of a call to this tool; undefined for any other name. */
 	call(name: string): PluginCall | undefined {
 		const found = this.tools.get(name);
 		if (found === undefined) return undefined;
@@ -503,7 +480,6 @@ export class PluginHost {
 		return { ...(quote === undefined ? {} : { quote }), ...(notes.length === 0 ? {} : { notes }) };
 	}
 
-	/** A precheck's quote as a card may show it: its author one line, its text cut to QUOTE_CHARS, its link only to the plugin's `links`. */
 	private quoteOf(plugin: Plugin, quote: Quote | undefined): Quote | undefined {
 		if (typeof quote?.text !== "string" || typeof quote.author !== "string" || quote.author.trim() === "") return undefined;
 		const url = this.linkable(plugin, quote.url);
@@ -526,14 +502,12 @@ export class PluginHost {
 		return undefined;
 	}
 
-	/** The plugin's sign-in now, as a write's approval is bound to it (`<generation>:<account id>`); undefined with none. */
 	private binding(plugin: Plugin): string | undefined {
 		if (plugin.auth.kind === "none") return undefined;
 		const live = this.deps.signIn?.(plugin);
 		return live === undefined ? undefined : `${live.generation}:${live.id ?? ""}`;
 	}
 
-	/** `url`, when it is HTTPS on the default port to one of the plugin's `links` hosts, with no credentials in it. */
 	private linkable(plugin: Plugin, url: string | undefined): string | undefined {
 		const parsed = url === undefined ? null : URL.parse(url);
 		return parsed !== null && parsed.protocol === "https:" && parsed.port === "" && parsed.username === "" && parsed.password === "" && plugin.links.includes(parsed.hostname) ? parsed.href : undefined;
@@ -565,19 +539,16 @@ export class PluginHost {
 		return sources;
 	}
 
-	/** `why`, then the tool's link to do it by hand, when it gives one the plugin's `links` allow. */
 	private withHandoff(plugin: Plugin, tool: PluginTool, args: unknown, why: string): string {
 		const link = this.linkable(plugin, safely(() => tool.handoff?.(args as never)));
 		return link === undefined ? why : `${why}\nThe user can do it by hand here (it opens ${plugin.displayName} with it filled in; nothing is sent until they send it there): ${link}`;
 	}
 
-	/** A read's result, then its link to do the rest by hand (the thread a draft answers), when it gives one the plugin's `links` allow. */
 	private withReadHandoff(plugin: Plugin, tool: PluginTool, args: unknown, result: string): string {
 		const link = this.linkable(plugin, safely(() => tool.handoff?.(args as never)));
 		return link === undefined ? result : `${result}\nNothing is posted from here: the user does it by hand on ${plugin.displayName}, at ${link}`;
 	}
 
-	/** Whether a codemode script may call this tool: a read left to run unasked. A read set to ask first stays out. */
 	scriptable(name: string): boolean {
 		return this.tools.get(name)?.tool.effect === "read" && this.setting(name) === "auto";
 	}
@@ -592,17 +563,13 @@ export class PluginHost {
 		return this.tools.get(name)?.tool.effect === "write";
 	}
 
-	/** The plugin and watch a gate names, if both are hosted. */
 	private watchOf(gate: PluginGate): { readonly plugin: Plugin; readonly watch: Watch } | undefined {
 		const plugin = this.plugin(gate.plugin);
 		const watch = plugin?.watches?.find((each) => each.name === gate.watch);
 		return plugin === undefined || watch === undefined ? undefined : { plugin, watch };
 	}
 
-	/**
-	 * Why a scheduled check can't watch this, or undefined: the plugin is hosted, added and set up, the watch is one of its
-	 * own, and its parameters fit. One not added is as if there were none.
-	 */
+	/** One not added is as if there were none. */
 	watchProblem(gate: PluginGate): string | undefined {
 		const plugin = this.added(gate.plugin) ? this.plugin(gate.plugin) : undefined;
 		const added = this.addedIds();
@@ -621,12 +588,10 @@ export class PluginHost {
 		return undefined;
 	}
 
-	/** How often a watch may be checked at most, in minutes; undefined for one not hosted. */
 	watchMinutes(gate: PluginGate): number | undefined {
 		return this.watchOf(gate)?.watch.minEveryMinutes;
 	}
 
-	/** When the plugin's rate limit, used up, or its daily spend stop, reached, lifts; undefined while neither is. */
 	private limitedUntil(plugin: Plugin): number | undefined {
 		const stopped = this.stoppedUntil(plugin);
 		if (stopped !== undefined) return stopped;
@@ -644,7 +609,6 @@ export class PluginHost {
 		return this.deps.kv.get<number>(spendKey(plugin.id, utcDay(this.now()))) ?? 0;
 	}
 
-	/** When its daily spend stop, reached, lifts (the next UTC day); undefined while it isn't reached, or it has none. */
 	private stoppedUntil(plugin: Plugin): number | undefined {
 		const daily = plugin.limits?.dailyUsd;
 		return daily !== undefined && this.spentToday(plugin) >= daily ? nextUtcDay(this.now()) : undefined;
@@ -659,7 +623,6 @@ export class PluginHost {
 		return plugin.limits?.dailyUsd === undefined ? work() : this.paid.take(plugin.id, work);
 	}
 
-	/** Add a call's or a read's estimated spend to today's, dropping an earlier day's. */
 	private charge(plugin: Plugin, amount: number): void {
 		if (!(amount > 0)) return;
 		const key = spendKey(plugin.id, utcDay(this.now()));
@@ -712,10 +675,6 @@ export class PluginHost {
 		return { ids: items.map((item) => item.id), excerpt: framed(plugin, { items }, chars), ...(next === undefined ? {} : { cursor: next }) };
 	}
 
-	/**
-	 * A notice from a plugin, as a chat's `pt.plugin-event` entry: its link kept only when it is HTTPS to one of the
-	 * plugin's `links` hosts.
-	 */
 	event(id: string, notice: { readonly title: string; readonly text: string; readonly url?: string }, at = this.now()): PluginEventData {
 		const plugin = this.plugin(id);
 		if (plugin === undefined) throw new Error(`no plugin ${id}`);
@@ -723,7 +682,6 @@ export class PluginHost {
 		return { plugin: plugin.id, source: plugin.displayName, title: notice.title.slice(0, 200), text: notice.text.slice(0, 4000), ...(url === undefined ? {} : { url }), at };
 	}
 
-	/** Delete expired cache values and audit entries, when a sweep is due. */
 	sweep(): void {
 		const now = this.now();
 		const due = this.deps.kv.get<number>(SWEEP_KEY);
@@ -738,7 +696,6 @@ export class PluginHost {
 		else this.deps.kv.put(SWEEP_KEY, Math.max(next, now + SWEEP_GAP_MS));
 	}
 
-	/** When the next sweep is due, if anything is cached or audited. */
 	nextSweep(): number | undefined {
 		return this.deps.kv.get<number>(SWEEP_KEY);
 	}
@@ -762,14 +719,12 @@ export class PluginHost {
 		};
 	}
 
-	/** Have a sweep come by `expiresAt` (or SWEEP_GAP_MS from now, whichever is later). */
 	private sweepBy(expiresAt: number): void {
 		const due = this.deps.kv.get<number>(SWEEP_KEY);
 		const wanted = Math.max(expiresAt, this.now() + SWEEP_GAP_MS);
 		if (due === undefined || wanted < due) this.deps.kv.put(SWEEP_KEY, wanted);
 	}
 
-	/** The plugin's writes sent in the last AUDIT_MS, oldest first: each entry and when it was sent. */
 	audit(plugin: Plugin): { readonly entry: AuditEntry; readonly at: number }[] {
 		const now = this.now();
 		return [...this.deps.kv.list<Cached>({ prefix: auditPrefix(plugin.id) })].filter(([, kept]) => kept?.expiresAt > now).map(([, kept]) => ({ entry: kept.v as AuditEntry, at: kept.at }));
@@ -789,7 +744,6 @@ export class PluginHost {
 		return key;
 	}
 
-	/** The plugin's settings: what the user set over the declared defaults (secret ones never). */
 	settingsOf(plugin: Plugin): Readonly<Record<string, unknown>> {
 		const defaults = Object.fromEntries(Object.entries(plugin.settings ?? {}).flatMap(([key, field]) => (field.type === "secret" || field.default === undefined ? [] : [[key, field.default]])));
 		return { ...defaults, ...this.deps.kv.get<Record<string, unknown>>(`plugin:${plugin.id}:settings`) };
@@ -819,7 +773,6 @@ export class PluginHost {
 		return refuse(`${plugin.displayName}'s sign-in (${auth.kind}) isn't supported yet`);
 	}
 
-	/** Give back a request `spend` counted at `at` that wasn't sent. */
 	private unspend(plugin: Plugin, at: number): void {
 		const limit = this.limits.get(plugin.id);
 		const index = limit?.minute.indexOf(at) ?? -1;
@@ -840,7 +793,6 @@ export class PluginHost {
 		return now;
 	}
 
-	/** What the provider said of its limit: its own headers, else a 429's Retry-After (a minute when it gives none). */
 	private noteLimit(plugin: Plugin, response: Response): void {
 		const limit = this.limits.get(plugin.id)!;
 		const told = safely(() => plugin.limits?.fromHeaders?.(response.headers));
@@ -956,7 +908,6 @@ export class PluginHost {
 		return account;
 	}
 
-	/** The call's estimated spend: the tool's own estimate, else each endpoint it reached once (a watch's read: the latter); nothing when it reached none. */
 	private costOf(plugin: Plugin, tool: PluginTool | undefined, args: unknown, items: number, hits: ReadonlySet<Endpoint>, writes = 0): number {
 		if (hits.size === 0) return 0;
 		const settings = this.settingsOf(plugin);

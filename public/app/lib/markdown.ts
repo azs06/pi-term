@@ -1,9 +1,6 @@
 /*
- * Markdown as the app draws it: marked (strikethrough only with double tildes), sanitized by DOMPurify (lib/purify.ts,
- * lib/sanitize.ts: no form controls, classes, ids, styles or data attributes from the model), then `enhance`d (machine images through
- * /file, media players, share controls, setup chips, links at current addresses).
- * The HTML is set with dangerouslySetInnerHTML; the controls `enhance` adds are answered by the document-level
- * handlers installContentHandlers sets up, wherever the HTML is (a reply, a file, a project's or an agent's notes).
+ * marked, then DOMPurify (lib/purify.ts), then `enhance`. The HTML is set with dangerouslySetInnerHTML; the controls
+ * `enhance` adds are answered by the document-level handlers installContentHandlers sets up.
  */
 import { Marked, marked, type Token, type TokenizerExtension, type TokenizerObject, type TokensList } from "marked";
 import { linkTo, machineLabel, setupChip } from "../state.js";
@@ -43,10 +40,8 @@ let quotedHosts: readonly string[] = [];
 const escapeHtml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 /**
- * Words the app quotes rather than trusts (an agent's report or message, a thought, a card's text): their Markdown's
- * formatting (bold, lists, headings, code) and nothing that reaches out. HTML shows as written, an image as its alt
- * text, and a link is live only to one of `quotedHosts` (state.js linkTo: an integration's own host); any other is its
- * words. A single line break stays one, as the plain text these were drawn as kept it.
+ * Words the app quotes rather than trusts (an agent's report, a thought, a card's text): formatting and nothing that
+ * reaches out. A link is live only to one of `quotedHosts` (state.js linkTo: an integration's own host).
  */
 const quotedMarked = new Marked(doubleTildes, {
 	breaks: true,
@@ -63,31 +58,26 @@ const quotedMarked = new Marked(doubleTildes, {
 	},
 } as Parameters<Marked["use"]>[0]);
 
-/** lib/purify.ts's sanitizer, made on first use: it needs the page's window. */
+/** Made on first use: it needs the page's window. */
 let sanitizer: ((html: string) => string) | undefined;
 
-/** HTML as lib/sanitize.ts allows it. */
 function sanitize(html: string): string {
 	sanitizer ??= createSanitizer(window);
 	return sanitizer(html);
 }
 
-/** Finished messages by their text (the same words draw the same HTML): the most recent 500. */
 const markdownCache = new Lru<string, string>(500);
 const notesCache = new Lru<string, string>(50);
 const instructionsCache = new Lru<string, string>(50);
 const quotedCache = new Lru<string, string>(300);
 
 /**
- * A streaming reply's finished blocks by their Markdown and the reference definitions in force (a `[docs]` drawn before
- * its `[docs]: …` line came is drawn again once it has), each drawn once while the reply grows.
+ * Keyed by a block's Markdown and the reference definitions in force: a `[docs]` drawn before its `[docs]: …` line came
+ * is drawn again once it has.
  */
 const blockCache = new Lru<string, string>(200);
 
-/**
- * A reply's HTML. `live`: a reply still streaming, drawn afresh and not cached (its every prefix would fill the cache
- * and push finished messages out); once it settles it is cached like any other.
- */
+/** A `live` reply is not cached: its every prefix would fill the cache and push finished messages out. */
 export function markdown(text: string, { live = false } = {}): string {
 	if (live) return liveBlocks(text).join("");
 	let html = markdownCache.get(text);
@@ -134,7 +124,6 @@ function drawBlocks(blocks: Token | Token[], links: TokensList["links"]): string
 	return enhance(sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
 }
 
-/** A project's instructions: as notes, with a single line break kept, as the plain text they were shown as kept it. */
 const instructionsMarked = new Marked(doubleTildes, {
 	breaks: true,
 	renderer: { html: ({ text }: { text: string }) => escapeHtml(text) },
@@ -149,7 +138,6 @@ export function instructionsMarkdown(text: string): string {
 	return html;
 }
 
-/** Notes and briefs: as markdown(), with HTML shown as written. */
 export function notesMarkdown(text: string): string {
 	let html = notesCache.get(text);
 	if (html === undefined) {
@@ -159,10 +147,6 @@ export function notesMarkdown(text: string): string {
 	return html;
 }
 
-/**
- * Quoted words (quotedMarked): their formatting drawn, no raw HTML, no images, and links only to `hosts`. Cached by the
- * words and the hosts, unless `live` (still streaming).
- */
 export function quotedMarkdown(text: string, hosts: readonly string[] = [], { live = false } = {}): string {
 	const key = `${hosts.join(" ")}\0${text}`;
 	// Words still streaming (a thought) are drawn afresh: each prefix cached would push finished ones out.
@@ -216,7 +200,6 @@ function appName(href: string): string | undefined {
 	}
 }
 
-/** A shared file's link (`/files/<id>/<name>`, on this site), giving its id. */
 const FILE_LINK = /^\/files\/([A-Za-z0-9_-]{22})\//;
 
 function sharedFileId(href: string): string | undefined {
@@ -228,7 +211,6 @@ function sharedFileId(href: string): string | undefined {
 	}
 }
 
-/** "video" or "audio" for a media file's path or link, by its extension. */
 export function mediaKind(path: string | undefined | null): "video" | "audio" | undefined {
 	const extension = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(path ?? "")?.[1]?.toLowerCase() ?? "";
 	if (["mp4", "m4v", "webm", "mov", "ogv"].includes(extension)) return "video";
@@ -453,10 +435,8 @@ function showShareError(box: HTMLElement, button: HTMLButtonElement, error: unkn
 }
 
 /**
- * A link in Markdown (`[docs](https://…)`) opens in a new tab, so the chat stays where it was: `target="_blank"`, with
- * `rel`, so the page it opens gets no handle on this one. The app's own addresses stay here: a fragment (`#today`,
- * `#c/<id>`: a view, a chat, a setup chip) is this page's route, and a path on this site or on the apps host
- * (`/files/<id>/<name>`, an app) stays in the tab's history. Anything else is another page.
+ * The app's own addresses stay in this tab: a fragment is this page's route, and a path on this site or on the apps
+ * host stays in the tab's history.
  */
 export function opensInNewTab(href: string): boolean {
 	if (href.startsWith("#")) return false;
@@ -466,7 +446,6 @@ export function opensInNewTab(href: string): boolean {
 	} catch {
 		return false;
 	}
-	// another site, or the same one at another address (http rather than https); never mailto:, tel: and the like.
 	if (url.protocol !== "http:" && url.protocol !== "https:") return false;
 	if (url.origin === location.origin) return false;
 	try {
@@ -476,10 +455,7 @@ export function opensInNewTab(href: string): boolean {
 	return true;
 }
 
-/**
- * A readable, identity-preserving short label for a bare external URL: strips `www.`, preserves non-default ports, and
- * keeps enough path, query, or fragment detail so distinct links on the same host stay distinguishable.
- */
+/** Keeps non-default ports and enough path, query or fragment that distinct links on one host stay distinguishable. */
 export function shortUrlLabel(href: string): string {
 	let url: URL;
 	try {
@@ -508,7 +484,6 @@ export function shortUrlLabel(href: string): string {
 	return `${prefix}${tail}`;
 }
 
-/** Whether an `<a>` is a bare autolink (no child markup, visible text matches its URL). */
 function isBareUrlLink(link: Element, rawHref: string, href: string): boolean {
 	if (link.children.length > 0) return false;
 	const text = (link.textContent ?? "").trim();
@@ -517,10 +492,7 @@ function isBareUrlLink(link: Element, rawHref: string, href: string): boolean {
 	return text === rawHref || text === href || stripSlash(text) === stripSlash(rawHref) || stripSlash(text) === stripSlash(href);
 }
 
-/**
- * A picture the server tagged with the machine that has it (`/file?runner=<id>&path=<path>`): that machine and the path
- * on it. Undefined for anything else, a `/file?path=` with no machine included.
- */
+/** The server tags a picture with the machine that has it (`/file?runner=<id>&path=<path>`); an untagged `/file?path=` is undefined. */
 export function machineMedia(src: string): { runner: string; path: string } | undefined {
 	if (!src.startsWith("/file?")) return undefined;
 	const params = new URLSearchParams(src.slice("/file?".length));
@@ -529,13 +501,7 @@ export function machineMedia(src: string): { runner: string; path: string } | un
 	return runner && path ? { runner, path } : undefined;
 }
 
-/**
- * After sanitizing, with DOM calls, so nothing here comes from the model's HTML (which keeps no classes or data
- * attributes): images the agent embeds by a path on its machine (`/Users/…/a.gif`, `~/workspace/a.gif`, `file://…`)
- * load through `/file`, which reads them from the machine (web images are left alone); links to files the agent
- * shared get a control to make a public link. Links to pi-term's or the apps host's former addresses point at the current ones,
- * and a link to another site opens in a new tab (opensInNewTab).
- */
+/** Runs after sanitizing, with DOM calls, so none of the controls it adds can come from the model's HTML. */
 export function enhance(html: string, { controls = true }: { controls?: boolean } = {}): string {
 	const template = document.createElement("template");
 	template.innerHTML = html;
@@ -558,7 +524,6 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 			link.textContent = shortUrlLabel(href);
 		}
 	}
-	// Quoted words get no controls: no machine media, setup chips, app or share buttons (quotedMarkdown).
 	if (!controls) return template.innerHTML;
 	for (const img of images) {
 		const src = img.getAttribute("src") ?? "";
@@ -625,15 +590,12 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 }
 
 /**
- * The controls `enhance` draws, answered wherever they are (main.tsx, once): a shared file's public link, an app's
- * public link, and machine media that can't load saying so instead of showing a broken icon. The sanitizer leaves the
- * model no buttons, classes or data attributes to forge one with; the request is still checked (lib/sanitize.ts), so a
- * control that names something other than a file id or an app name, or an action of its own, sends nothing.
+ * The sanitizer leaves the model no buttons, classes or data attributes to forge a control with; the request is still
+ * checked (lib/sanitize.ts).
  */
 export function installContentHandlers(): void {
 	ensureShareLiveRegion();
 
-	/** The share control: a public link is made (and copied) or removed only when the user asks. */
 	document.addEventListener("click", async (event) => {
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-share-action]") : null;
 		const box = button?.closest<HTMLElement>(".file-share");

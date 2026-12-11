@@ -77,7 +77,6 @@ function told(): void {
 	for (const listener of listeners) listener();
 }
 
-/** The hash's name and its query (app.js readRoute). */
 export function readRoute(hash = location.hash): { name: string; params: URLSearchParams } {
 	const [name = "", query = ""] = hash.slice(1).split("?");
 	return { name, params: new URLSearchParams(query) };
@@ -168,7 +167,6 @@ export function goBack(fallback: string, accept: (hash: string) => boolean = (be
 	applyRoute();
 }
 
-/** Open a page or view through the URL, pushed (Back returns). */
 export function goTo(hash: string): void {
 	pagePushed = true;
 	const from = location.hash;
@@ -183,11 +181,10 @@ export function goTo(hash: string): void {
 		history.replaceState({ from, n }, "");
 	}
 	// Moving to a fragment takes focus off the control that asked (the browser blurs it on the spot), so the page's
-	// dialog, shown after, would have nothing to give focus back to on closing: it is put back, as app.js's dialog found it.
+	// dialog, shown after, would have nothing to give focus back to on closing: it is put back.
 	if (before instanceof HTMLElement && before !== document.body && document.activeElement !== before && before.isConnected) before.focus({ preventScroll: true });
 }
 
-/** The control that last opened a page through goTo, once (Settings and an agent's page give focus back to it). */
 export function takeOpener(): HTMLElement | undefined {
 	const was = opener;
 	opener = undefined;
@@ -208,12 +205,7 @@ function tabHash(name: Tab | undefined): string {
 	return here() + focusHash(current());
 }
 
-/**
- * Put view `name` in the chat's place (app.js showTab, the state and the URL; what each view does on showing is its
- * own effect on `ui.tab`). The URL names it, replaced so Back doesn't walk through views; on the chat, the chat shown;
- * on a project's page, its #p/<id>; on Settings or an agent's page, what the URL already says. A page over it (#diff,
- * #changes) keeps the URL until it closes.
- */
+/** The URL is replaced so Back doesn't walk through views; a page over it (#diff, #changes) keeps the URL until it closes. */
 export function showTab(name: Tab): void {
 	const { ui } = app.getState();
 	// Off a project's page, its row is no longer marked; its trash goes with it (projects region, on projectShown).
@@ -225,19 +217,15 @@ export function showTab(name: Tab): void {
 	}
 }
 
-/** Show the URL's project (#p/<id>): its page in the chat's place. */
 export function showProject(id: string): void {
 	if (app.getState().ui.projectShown !== id) patch("ui", { projectShown: id });
 	if (app.getState().ui.tab !== "project") showTab("project");
 }
 
-/** Back to the main chat in a project page's place (its project gone, or never known): replaced. */
 export function leaveProject(): void {
 	replaceUrl(here());
 	applyRoute();
 }
-
-/* ---------- Leaving a page with unsaved edits ---------- */
 
 /**
  * A page with edits not saved yet (an agent's page): `at` is its identity (state.js pageIdentity), `unsaved` says what
@@ -248,7 +236,6 @@ let guard: (LeaveGuard & { url: string; entry?: string; n: number }) | undefined
 /** Going back to the guarded page after a way out was taken: routes in between are not shown. */
 let restoring: ReturnType<typeof setTimeout> | undefined;
 
-/** Guard the page on screen now (or stop guarding, with none): every way off it asks first while it says something is unsaved. */
 export function setLeaveGuard(next: LeaveGuard | undefined): void {
 	guard = next && { ...next, url: location.href, entry: navigation()?.currentEntry?.key, n: entryNumber() };
 }
@@ -305,7 +292,6 @@ function checkLeave(popped = false): boolean {
 	return true;
 }
 
-/** Closing or reloading the tab with unsaved edits: the browser asks first. */
 function beforeUnload(event: BeforeUnloadEvent): void {
 	if (guard?.unsaved() === undefined) return;
 	event.preventDefault();
@@ -313,9 +299,6 @@ function beforeUnload(event: BeforeUnloadEvent): void {
 	event.returnValue = "";
 }
 
-/* ---------- Showing what the URL names ---------- */
-
-/** Shows what the URL names (app.js route). `event`: the hashchange or popstate that called it. */
 export function applyRoute(event?: Event): void {
 	// On the way back to a guarded page (checkLeave): nothing in between is shown, and the page is, once there.
 	if (restoring !== undefined) {
@@ -348,7 +331,6 @@ export function applyRoute(event?: Event): void {
 		chat = parseRoute(location.hash, KNOWN) as ChatRoute;
 	}
 	const { name } = readRoute();
-	// The main chat (no hash, #agent) or a thread (#c/<id>): watch it, on the chat view. A view or a page keeps the chat.
 	// With the thread UI off, a thread's link shows the main chat once its `opened` says it is a thread (openedFallsBack).
 	if (chat.kind === "main" && chat.fallback) replaceUrl(here());
 	// #temp: the temporary chat this page holds. With none (a reload ended it, or a notification came after it ended),
@@ -368,7 +350,6 @@ export function applyRoute(event?: Event): void {
 	// A page the URL no longer names closes (its dialog's `open` is the route's); see closePage.
 	if (!isPage(name)) pagePushed = false;
 	if (isView(name) && tab() !== name) showTab(name);
-	// Settings and an agent's page: in the chat's place, the section or the agent as the URL names it (their components read it).
 	if (chat.kind === "settings" && tab() !== "settings") showTab("settings");
 	if (chat.kind === "agent-page" && tab() !== "agent-page") showTab("agent-page");
 	// An added project's page (#p/<id>): one gone, or never known, shows the main chat (projects region: leaveProject).
@@ -401,7 +382,7 @@ export function closePage(key: Page): void {
 	pagePushed = false;
 }
 
-/** Follow the URL from now on: hashchange, and Back and Forward between chats (pushState entries fire no hashchange). */
+/** popstate too: Back and Forward between pushState entries fire no hashchange. */
 export function installRouter(): void {
 	addEventListener("hashchange", applyRoute);
 	addEventListener("popstate", applyRoute);

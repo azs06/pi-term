@@ -7,7 +7,6 @@
 
 import { OneTime, type Sealed, Vault } from "../plugins/vault.ts";
 
-/** A server's credential: a token the user pasted, or (from signing in) OAuth tokens and how to renew them. */
 export type ConnectorSecret =
 	| { readonly kind: "token"; readonly token: string }
 	| {
@@ -126,7 +125,6 @@ export class Connectors {
 		);
 	}
 
-	/** Mark that the connector's sign-in ran out, so the app asks the user to sign in again. */
 	markSignInNeeded(name: string): void {
 		this.kv.put(
 			LIST_KEY,
@@ -139,7 +137,6 @@ export class Connectors {
 		return this.pending.put(state, data, now);
 	}
 
-	/** Take a started sign-in by its `state`: once only, and only while it is fresh. */
 	takePending<T>(state: string, now = Date.now()): Promise<T | undefined> {
 		return this.pending.take<T>(state, now);
 	}
@@ -152,7 +149,6 @@ export class Connectors {
 		return true;
 	}
 
-	/** The connector's credential, decrypted; undefined when it has none (or the key is gone or changed). */
 	async secret(name: string): Promise<ConnectorSecret | undefined> {
 		const sealed = this.get(name)?.secret;
 		return sealed === undefined ? undefined : ((await this.vault.open(name, sealed)) as ConnectorSecret | undefined);

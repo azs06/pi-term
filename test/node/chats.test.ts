@@ -507,7 +507,6 @@ describe("a project's instructions saved", () => {
 		expect(endSavedEdit(editing, drafts, "a", 1, "one", "old")).toBe(false);
 		expect(editing.get("a")).toBe(2);
 		expect(drafts.get("a")).toBe("one");
-		// Cancelled and not edited again: nothing to end.
 		expect(endSavedEdit(new Map(), new Map(), "a", 1, "one", "one")).toBe(false);
 	});
 });
@@ -538,7 +537,6 @@ describe("Recently deleted's Restores", () => {
 		a.restoring.add("k");
 		expect(settleRestore(again, a, "k", "Could not restore x")).toBe(false);
 		expect(again.error).toBeUndefined();
-		// Closed: nothing shown.
 		a.restoring.add("k");
 		expect(settleRestore(undefined, a, "k", "Could not restore x")).toBe(false);
 		expect(a.error).toBeUndefined();

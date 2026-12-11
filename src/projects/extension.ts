@@ -155,7 +155,6 @@ const out = (text: string, isError = false) => ({ output: [{ type: "text" as con
 export type ProjectsExtensionDeps = {
 	projects: () => Projects;
 	bucket?: R2Bucket;
-	/** This deployment has a cloud machine. */
 	hasCloud: () => boolean;
 	/** Copy the open folder's changes back from the cloud machine, then refresh it there; a summary. Throws when it can't. */
 	sync: (context: Context) => Promise<string>;
@@ -184,12 +183,10 @@ function base64(data: Uint8Array): string {
 }
 
 export function projectsExtension(deps: ProjectsExtensionDeps) {
-	/** The open project for a main-chat call, or why there is none. */
 	const openFor = (conversationId: unknown): Project | string => {
 		if (conversationId !== ROOT_CONVERSATION_ID) return "Only the main chat works in projects.";
 		return deps.projects().opened() ?? "No project is open: the user opens one from the sidebar.";
 	};
-	/** The project whose notes this conversation keeps: a coding session's own, else the main chat's open one. */
 	const notesFor = (conversationId: ConversationId): Project | string => deps.session?.(conversationId)?.project ?? openFor(conversationId);
 	/**
 	 * The notes' revision each conversation's prompt last showed it, by conversation and project: a rewrite made from an
@@ -209,7 +206,6 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 		async execute(args, api) {
 			const projects = deps.projects();
 			const main = api.conversationId === ROOT_CONVERSATION_ID;
-			// A coding session keeps its own project's notes only.
 			if (!main && args.project !== undefined && args.project !== deps.session?.(api.conversationId)?.project.id) return out("A coding session keeps its own project's notes only: leave project out.", true);
 			// Main, asked to update a project's notes (the user's Ask Main on its page), names it: it needn't be the open one.
 			const other = main && args.project !== undefined && args.project !== projects.openId() ? args.project : undefined;
@@ -294,7 +290,6 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 				const data = new Uint8Array(await object.arrayBuffer());
 				return { output: [{ type: "text" as const, text: `${path} (${size(object.size)}):` }, { type: "image" as const, data: base64(data), mimeType: type }] };
 			}
-			// write
 			if (args.content === undefined) return out("write needs content: the whole new text.", true);
 			const data = new TextEncoder().encode(args.content);
 			if (data.byteLength > MAX_WRITE_BYTES) return out(`project_files writes up to 1 MB; make larger files on the cloud machine at ${projectFolder(project)}.`, true);

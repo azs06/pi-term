@@ -12,7 +12,6 @@
 
 export const AGENT_REPORT_KIND = "pt.agent-report";
 
-/** Chips a card shows, at most. */
 export const REPORT_SOURCES = 5;
 
 /**
@@ -30,7 +29,6 @@ export type ReadSource = {
 	readonly figure?: string;
 };
 
-/** A chip: the integration, what it is ("Durable Objects in production", "@alice"), a figure, and its link. */
 export type ReportSource = { readonly source: string; readonly title: string; readonly figure?: string; readonly url: string };
 
 /**

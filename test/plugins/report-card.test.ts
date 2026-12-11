@@ -11,11 +11,6 @@ import { mergeSystemMessages } from "../../src/memory/extension.ts";
 import { entryToMessages } from "../../src/memory/log.ts";
 import { addAllPlugins } from "./fake.ts";
 
-// A scout's answer to Main, as the app's card shows it (src/agents/reports.ts): beside the message the host writes
-// whether it answers Main, its integrations' hosts, and chips for what they read that the answer cites, from the
-// structured results its reads kept (src/plugins/host.ts), never their text. The message itself, Main's memory of it,
-// and the run it starts are as before: the entry starts no run and memory logs nothing of it.
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const model = { provider: "faux", modelId: "chat" };
 

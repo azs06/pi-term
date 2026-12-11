@@ -16,10 +16,6 @@ import {
 	// @ts-expect-error plain JS module shared with the browser
 } from "../../public/app/state.js";
 
-// An agent's approvals in the web app (docs/threads.md §18.7, PR 10; Main.dc.html, Phone.dc.html, Settings.dc.html):
-// the card that names the agent with Approve / Always allow for it / Deny, settings' "Always allowed for this
-// agent", the row's glyph, and the connectors it may use.
-
 const scoutRow = { id: 7, kind: "agent", title: "Reddit scout", agent: { id: "a1", name: "Reddit scout", avatar: "R", color: "orange" } };
 const card = (more: Record<string, unknown> = {}) => ({ id: "t1", what: "Use slack: post_message", detail: '{"channel":"#ideas"}', conversationId: "7", at: 1, agent: { id: "a1", name: "Reddit scout", conversationId: 7 }, ...more });
 
@@ -85,7 +81,6 @@ describe("an integration's post card", () => {
 			notes: ["Checking the post you reply to cost $0.005, also if you deny"],
 			change: { text: "Change the reply to @alice: ", conversationId: 7 },
 		});
-		// A post with a link warns; a link that isn't HTTPS is not one to show.
 		const linked = approvalLead(post({ lead: { ...lead, cost: "Has a link: this post costs $0.20", warn: true, quote: { ...lead.quote, url: "javascript:alert(1)" } } }));
 		expect(linked.cost).toEqual({ text: "Has a link: this post costs $0.20", warn: true });
 		expect(linked.quote).toEqual({ label: "Replying to @alice:", text: "does pi-term support DOs?" });

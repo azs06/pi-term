@@ -160,7 +160,6 @@ export class DurableObjectSqliteDatabase extends DurableObjectSqlExecutor implem
 	}
 }
 
-/** Open durable storage inside a SQLite-backed Durable Object. */
 export function openDurableObjectStorage(storage: DurableObjectStorage): Promise<SqliteStorage> {
 	return SqliteStorage.open(new DurableObjectSqliteDatabase(storage));
 }

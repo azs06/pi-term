@@ -65,7 +65,6 @@ function fakeServer(onClient: (client: Client, fake: Fake) => void, refuse = fal
 	);
 }
 
-/** Every message a client sends reaches `listener`. */
 function onMessage(fake: Fake, client: Client, listener: (message: any) => void): void {
 	fake.listeners.set(client, listener);
 }

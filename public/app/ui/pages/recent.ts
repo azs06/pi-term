@@ -10,7 +10,6 @@ import { daysFrom } from "./when.ts";
 export type RecentRow = { kind: "event"; event: ActivityEvent } | { kind: "fold"; key: string; repo: string; title: string; events: ActivityEvent[] };
 export type RecentDay = { label: string; rows: RecentRow[] };
 
-/** A past day's name: Today, Yesterday, then the weekday and date ("Wednesday, Nov 18"). */
 export function pastDayLabel(at: number, timeZone?: string, now = Date.now(), locale?: string): string {
 	const days = daysFrom(at, timeZone, now);
 	if (days >= 0) return "Today";
@@ -18,7 +17,6 @@ export function pastDayLabel(at: number, timeZone?: string, now = Date.now(), lo
 	return new Date(at).toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "long", month: "short", day: "numeric" });
 }
 
-/** An event's outcome as its mark: passed, approved, reported and merged a tick; failed and paused a cross; changes asked a ring. */
 export function outcomeTone(event: ActivityEvent): CheckTone | undefined {
 	switch (event.outcome) {
 		case "merged":
@@ -38,7 +36,6 @@ export function outcomeTone(event: ActivityEvent): CheckTone | undefined {
 
 const ended = (event: ActivityEvent) => event.kind === "pr" && (event.outcome === "merged" || event.outcome === "closed");
 
-/** The events (newest first) as Recent's days and rows. */
 export function recentDays(events: readonly ActivityEvent[], timeZone?: string, now = Date.now(), locale?: string): RecentDay[] {
 	const days: RecentDay[] = [];
 	for (const event of events) {

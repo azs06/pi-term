@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cutDiff, defuseReview, DESCRIPTION_CHARS, encodedPath, repoPath, reviewBrief } from "../../src/review/brief.ts";
 
-// The code reviewer's brief (src/review/brief.ts): the change, the agent's request, the description and the diff.
-
 const section = (path: string, body: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n${body}\n`;
 const target = { repo: "me/app", head: "a".repeat(40), base: "b".repeat(40), label: "pull request #7 (pi/x into main)", title: "Add a cache" };
 

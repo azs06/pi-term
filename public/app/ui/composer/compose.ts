@@ -40,17 +40,14 @@ export const MAX_PHOTO_CHARS = 1_400_000;
  * element itself. Set imperatively, never as a prop, so the two don't undo each other.
  */
 export const addButton: { current: HTMLButtonElement | null } = { current: null };
-/** The + menu's pickers: photos, the camera, any file. */
 export const pickers: Record<"photos" | "camera" | "files", { current: HTMLInputElement | null }> = { photos: { current: null }, camera: { current: null }, files: { current: null } };
 
-/** What a failure says: its message, else itself (app.js `error.message ?? error`). */
 export function why(error: unknown): string {
 	return String((error as { message?: unknown } | null | undefined)?.message ?? error);
 }
 
 const isEmpty = (draft: Pick<Draft, "text" | "photos" | "attachments">): boolean => !draft.text.trim() && draft.photos.length === 0 && draft.attachments.length === 0;
 
-/** Whether the draft holds anything to send (Send is shown, the microphone steps back). */
 export function hasSomething(draft: Pick<Draft, "text" | "photos" | "attachments">): boolean {
 	return !isEmpty(draft);
 }
@@ -175,8 +172,6 @@ export async function saveNote(): Promise<void> {
 	}
 }
 
-/* ---------- Voice notes: record, then the agent transcribes it into workspace/inbox.md (no model call beyond the transcription) ---------- */
-
 export const voiceSupported = typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 export const MAX_VOICE_MS = 2 * 60_000;
 
@@ -184,7 +179,6 @@ export function voiceType(): string {
 	return ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => MediaRecorder.isTypeSupported?.(type)) ?? "";
 }
 
-/** A recording's length as the button shows it: "1:05". */
 export function clock(elapsed: number): string {
 	return `${Math.floor(elapsed / 60_000)}:${String(Math.floor((elapsed % 60_000) / 1000)).padStart(2, "0")}`;
 }
@@ -192,7 +186,6 @@ export function clock(elapsed: number): string {
 /** What a capture waits for while no machine can write it: the Mac, or with several, any of them (src/capture.ts). */
 const wakes = (): string => (severalMachines(current().runners) ? "one of your machines wakes" : "your Mac wakes");
 
-/** Upload a recorded voice note; the toast says whether it is written yet or waits for a machine. */
 export async function saveVoice(blob: Blob): Promise<void> {
 	try {
 		const response = await fetch(`/capture/voice?requestId=${crypto.randomUUID()}`, { method: "POST", headers: authHeaders({ "content-type": blob.type.split(";")[0] || "audio/webm" }), body: blob });

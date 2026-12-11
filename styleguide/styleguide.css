@@ -30,7 +30,6 @@ body.sg {
 	}
 }
 
-/* The nav: the sidebar's own surface. */
 .sg-nav {
 	position: sticky;
 	top: 0;
@@ -87,7 +86,6 @@ body.sg {
 	color: var(--color-text-muted);
 }
 
-/* The document. */
 .sg-main {
 	/* The guide's own column: a layout token, like the app's --measure. */
 	--sg-measure: 1080px;
@@ -150,7 +148,6 @@ body.sg {
 	border-left-color: var(--color-danger-mark);
 }
 
-/* An example: the app's markup on its own ground, with its markup underneath. */
 .sg-example {
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-lg);
@@ -205,7 +202,6 @@ body.sg {
 	flex: 1 1 100%;
 }
 
-/* Tables of tokens. */
 .sg-table {
 	width: 100%;
 	border-collapse: collapse;

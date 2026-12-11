@@ -112,7 +112,6 @@ describe("a tapped notification", () => {
 });
 
 describe("the app's code", () => {
-	/** A Cache Storage of one cache, by URL. */
 	function fakeCaches(store = new Map<string, Response>()) {
 		const cache = {
 			match: async (request: Request) => store.get(request.url)?.clone(),

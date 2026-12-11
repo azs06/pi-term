@@ -1,7 +1,6 @@
 /*
- * Words the app quotes rather than trusts, drawn from their Markdown (lib/markdown.ts quotedMarkdown): an agent's report
- * or message, a thought, a card's or a memory's text. Bold, lists, headings and code show as such, never as `**` and
- * `- `; raw HTML shows as written, an image as its alt text, and only a link to one of `hosts` is a link.
+ * Markdown the app quotes rather than trusts (lib/markdown.ts quotedMarkdown): raw HTML shows as written, an image as
+ * its alt text, and only a link to one of `hosts` is a link
  */
 import { type CSSProperties, type Ref, useLayoutEffect, useMemo, useRef } from "react";
 import { quotedMarkdown } from "../../lib/markdown.ts";

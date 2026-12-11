@@ -43,7 +43,6 @@ export class PullRequests {
 		this.put({ failing: [], passed: false, review: "none", openedAt: at, ...known, ...pr, state: "open", updatedAt: at });
 	}
 
-	/** What a webhook delivery says about one of the agent's PRs. */
 	update(notice: GitHubNotice): void {
 		// A CI delivery may name only the branch; one naming the PR may still lack its title (CI again), so it can't add one.
 		const known = notice.pr === undefined ? this.openOn(notice.repo, notice.branch) : this.get(notice.repo, notice.pr.number);
@@ -79,7 +78,6 @@ export class PullRequests {
 		return this.list().some((pr) => pr.repo.toLowerCase() === repo.toLowerCase() && pr.head === head);
 	}
 
-	/** Every PR kept, the newest first. */
 	list(): TrackedPr[] {
 		return Array.from(this.kv.list<TrackedPr>({ prefix: PREFIX }), ([, pr]) => pr).sort((a, b) => b.openedAt - a.openedAt);
 	}
@@ -110,7 +108,6 @@ export function gitHubProjects(prs: readonly TrackedPr[], repos: readonly { read
 	return [...projects].map(([repo, list]) => ({ repo, prs: list }));
 }
 
-/** "owner/name" from a GitHub remote URL (https or ssh), or undefined for any other remote. */
 export function githubRepo(remote: string): string | undefined {
 	const match = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(remote.trim());
 	return match === null ? undefined : `${match[1]}/${match[2]}`;

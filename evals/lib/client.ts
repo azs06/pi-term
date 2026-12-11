@@ -4,7 +4,6 @@
  * socket that is gone. Its own module, so a fake socket can drive it in the unit tests.
  */
 
-/** What the client needs of a WebSocket. */
 export type ClientSocket = {
 	/** A message, close or error event: only its data, code and reason are read. */
 	readonly addEventListener: (type: "message" | "close" | "error", listener: (event: any) => void) => void;

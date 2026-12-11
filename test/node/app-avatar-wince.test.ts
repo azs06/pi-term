@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Avatar } from "../../public/app/ui/common/Icon.tsx";
 
-// Tell React this environment supports act().
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Dispatch an animationend event compatible with both standard browsers and jsdom (where React may bind webkitAnimationEnd). */
@@ -56,13 +55,11 @@ describe("Avatar one-shot failed wince gating", () => {
 		el = renderAvatar({ agent: { name: "Scout", face: "pip" }, expression: "failed" });
 		expect(el.getAttribute("data-enter")).toBe("failed");
 
-		// Unrelated animationend (e.g. a sibling layer) does not clear it prematurely.
 		act(() => {
 			dispatchAnimationEnd(el, "face-perk");
 		});
 		expect(el.getAttribute("data-enter")).toBe("failed");
 
-		// Matching face-fail-wince animationend clears it cleanly.
 		act(() => {
 			dispatchAnimationEnd(el, "face-fail-wince");
 		});

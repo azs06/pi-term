@@ -17,7 +17,6 @@ export const TOLERANCE = 2;
  */
 export const FOCUS_JITTER_PX = 150;
 export const isFocusShot = (name: string) => /--focus--/.test(name);
-/** Whether a shot counts as changed given its over-tolerance pixel count and whether its dimensions changed. */
 export const shotChanged = (name: string, diffPx: number, sized: boolean) => sized || diffPx > (isFocusShot(name) ? FOCUS_JITTER_PX : 0);
 
 /** Formats `summary.md` for `visual.ts diff`, listing every allowed focus-shot jitter by name and pixel count. */

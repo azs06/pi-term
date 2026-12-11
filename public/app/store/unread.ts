@@ -1,9 +1,4 @@
-/*
- * What is unread, and what this page tells the server it showed (docs/threads.md §18.8): app.js trackUnread and
- * chatSummary. trackUnread ran on every render there; here it runs when something it reads changes (the rows, the chat
- * shown and loaded, the tab, the drawer, the connection, the page's visibility, a dialog closing), which is every
- * render that could change its answer.
- */
+ // Unread state and what this page reports as shown (docs/threads.md §18.8)
 import { shallow } from "zustand/shallow";
 import { forgetSentOnReset, inSightOf, markUnread, seenToSend, shownUnread, unreadOf } from "../state.js";
 import { MEDIA, mediaQuery } from "../lib/media.ts";
@@ -19,17 +14,13 @@ export const heldUnread = new Set<number>();
 /** Each chat's last "Mark as unread" reset this device has taken in (its `at`). */
 const resetsSeen = new Map<number, number>();
 
-/**
- * Hold chat `id` unread while it is shown (an agent's Mark as unread, before its request): the user has to go to another
- * chat and back for it to count as read. Returns whether this call held it (so a failed request lets it go again).
- */
+ /** Returns whether this call held it, so a failed request can let it go again. */
 export function holdUnread(id: number): boolean {
 	const held = !heldUnread.has(id);
 	heldUnread.add(id);
 	return held;
 }
 
-/** Mark what the user has in sight as read, and count replies that came to the others (state.js markUnread). */
 export function trackUnread(): void {
 	const state = current();
 	const { ui, session, prefs, chats } = app.getState();
@@ -64,7 +55,6 @@ export function trackUnread(): void {
 	if (marks !== chats.marks || inSight !== chats.inSight) patch("chats", { marks, inSight });
 }
 
-/** What trackUnread reads from the store: a change in any of them may change what is in sight or unread. */
 const watched = (s: ReturnType<typeof app.getState>) => [s.conv.summaries, s.conv.focusId, s.conv.ids, s.session.loadedFocus, s.session.connected, s.ui.tab, s.prefs.sidebarOpen] as const;
 
 /** Keep the marks current from now on (main.tsx, once). */
@@ -86,10 +76,8 @@ export function installUnread(): () => void {
 	};
 }
 
-/** A row as the sidebar shows it: the summary's fields, the unread count, and the last message with when. */
 export type ChatSummary = Summary & { unread: number };
 
-/** What chatSummary reads, so a component selects exactly these. */
 export type SummaryInputs = {
 	summaries: Summary[];
 	focusId: number;
@@ -100,7 +88,6 @@ export type SummaryInputs = {
 	inSight: number | undefined;
 };
 
-/** chatSummary's inputs from the store. */
 export const summaryInputs = (s: ReturnType<typeof app.getState>, conv: ConvView = s.conv): SummaryInputs => ({
 	summaries: conv.summaries,
 	focusId: conv.focusId,
@@ -122,7 +109,7 @@ export function chatSummary(id: number, inputs: SummaryInputs, fallback?: Partia
 	// Covered (a dialog, the phone's drawer), what came meanwhile is still unread.
 	return {
 		...row,
-		// As app.js: the transcript's last message, which names no entry.
+		// The transcript's last message, which names no entry
 		...(last && { last: { ...last, at: last.at ?? row.last?.at } as Summary["last"] }),
 		busy: inputs.busy,
 		unread: shownUnread(id, inputs.inSight, inputs.marks[id], row),

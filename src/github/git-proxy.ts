@@ -208,7 +208,6 @@ export type CiReview = {
 	/** The active workflows, by name; and one line per version of the folder (with the refs that have it). The app shows these. */
 	readonly active: readonly string[];
 	readonly versions: readonly string[];
-	/** Where to read each version on github.com. */
 	readonly links: readonly { readonly label: string; readonly url: string }[];
 };
 
@@ -379,7 +378,6 @@ async function repository(route: GitRoute, token: string, fetcher: typeof fetch)
 	}
 }
 
-/** What a push is checked against, and who hears about the branches it pushed. */
 export type BranchRules = {
 	/** The protected patterns the user saved for a repo (owner/name, lowercase); undefined for `defaults` / `DEFAULT_PROTECTED`. */
 	readonly protect?: (repo: string) => readonly string[] | undefined;

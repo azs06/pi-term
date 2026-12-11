@@ -154,7 +154,6 @@ process.exit(64);
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** A heredoc delimiter that occurs in none of the texts. */
 function delimiter(texts: readonly string[]): string {
 	for (;;) {
 		const bytes = crypto.getRandomValues(new Uint8Array(8));
@@ -266,7 +265,6 @@ export class RunReader {
 		this.rest = "";
 	}
 
-	/** The last few lines that weren't Claude Code's events, for an error report. */
 	private keep(line: string): void {
 		this.raw.push(line.slice(0, 400));
 		if (this.raw.length > 20) this.raw.shift();

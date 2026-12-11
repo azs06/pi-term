@@ -22,7 +22,6 @@ beforeEach(() => {
 	});
 });
 
-/** A client socket that records every message and can wait for one matching a predicate. */
 async function openClient(stub: DurableObjectStub, query = "") {
 	const response = await stub.fetch(`https://agent/client${query}`, { headers: { upgrade: "websocket" } });
 	const socket = response.webSocket!;
@@ -255,7 +254,6 @@ it("says which model answered where that changes, and why a fallback stood in", 
 	const shown = (entries: object[]) =>
 		transcript({ ...emptyState(), choices: CHOICES, entries } as never).map((item: { kind: string; text?: string }) => (item.kind === "divider" ? item.text : item.kind));
 
-	// The first answer after a reload says so too when it was a fallback; a deliberate switch is named without a reason.
 	expect(shown([reply(1, "anthropic", "claude-sonnet-5-5", asleep), reply(2, "anthropic", "claude-sonnet-5-5", asleep), reply(3, "openai", "gpt-6.1-sol")])).toEqual([
 		"Claude Sonnet 5.5 answered for GPT-6.1 Sol: the Mac was asleep or not relaying it",
 		"assistant",
@@ -281,7 +279,6 @@ it("predicts who answers next: the Mac, or a fallback while the Mac is asleep or
 	expect(answerPath(state([mac(true, ["openai/gpt-6.1-sol"])]))).toEqual({ kind: "mac", label: "GPT-6.1 Sol" });
 	expect(answerPath(state([]))).toEqual({ kind: "fallback", label: "GPT-6.1 Sol", standIn: "Claude Sonnet 5.5", why: "your Mac is asleep", state: "Mac asleep" });
 	expect(answerPath(state([mac(true, [])]))).toMatchObject({ kind: "fallback", why: expect.stringContaining("isn't relaying it"), state: "not on Mac" });
-	// The cloud machine never stands in for the Mac.
 	expect(answerPath(state([{ runnerId: "cloud", hostname: "c", online: true, models: ["openai/gpt-6.1-sol"] }]))).toMatchObject({ kind: "fallback" });
 	expect(answerPath(state([], { provider: "anthropic", modelId: "claude-sonnet-5-5" }))).toEqual({ kind: "direct", label: "Claude Sonnet 5.5" });
 	// A relayed model off the picker's list (pt's /model takes any): known by its provider, or by the Mac listing it.
@@ -355,7 +352,6 @@ it("puts the Mac's last reported sign-ins on its relayed choices, updated by its
 	const listed = (await (await stub.fetch("https://agent/runners")).json()) as { runnerId: string; models: string[]; signIns: unknown }[];
 	expect(listed.find((runner) => runner.runnerId === "mac")).toMatchObject({ models: [], signIns: { openai: { state: "failing" } } });
 
-	// Asleep, the Mac's last word stands.
 	mac.close();
 	await waitForRunnerGone(stub, hello.hostname);
 	const away = (await (await openClient(stub)).next((m) => m.type === "snapshot")) as Extract<ServerToClient, { type: "snapshot" }>;
@@ -400,11 +396,9 @@ it("keeps the stored sign-in and models of a provider a restarted Mac couldn't c
 	expect(await macOf()).toMatchObject({ models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" } } });
 	mac.send(JSON.stringify({ type: "relay", models: [], signIns: { openai: { state: "unknown" }, zai: { state: "signed-out" } } } satisfies FromRunner));
 	await vi.waitFor(async () => expect(await macOf()).toMatchObject({ models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" }, zai: { state: "signed-out" } } }));
-	// A check that can tell replaces it; a provider never reported stays unreported.
 	mac.send(JSON.stringify({ type: "relay", models: [], signIns: { openai: { state: "failing", reason: "x" }, kimi: { state: "unknown" } } } satisfies FromRunner));
 	await vi.waitFor(async () => expect((await macOf())?.signIns).toEqual({ openai: { state: "failing", reason: "x" } }));
 
-	// A runner too old to report sign-ins still clears them.
 	mac = await restart(mac, { ...hello, models: ["openai/gpt-6.1-sol"] });
 	expect(signInOf(await choices(), "openai/gpt-6.1-sol")).toBeUndefined();
 	mac.close();
@@ -442,13 +436,11 @@ const sideConversation = (stub: DurableObjectStub) =>
 		return conversation.id as number;
 	});
 
-/** A thread of the user's (docs/threads.md), made as the app makes one. */
 const newThread = async (stub: DurableObjectStub) => {
 	const response = await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind: "thread" }) });
 	return ((await response.json()) as { id: number }).id;
 };
 
-/** The user messages in a conversation's transcript, as text. */
 const userTexts = (stub: DurableObjectStub, conversationId: number) =>
 	inside(stub, async (instance) => {
 		const conversation = await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
@@ -468,7 +460,6 @@ describe("conversations", () => {
 		const events = client.received.filter((m) => m.type === "events");
 		expect(events.length).toBeGreaterThan(0);
 		expect(events.every((m) => m.type === "events" && m.conversationId === 1)).toBe(true);
-		// Naming the main chat is the same as naming none.
 		client.send({ type: "configure", thinkingLevel: "low", conversationId: 1 });
 		expect(await client.next((m) => m.type === "ack" && m.requestId === undefined)).toMatchObject({ conversationId: 1 });
 	});
@@ -533,7 +524,6 @@ describe("conversations", () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("clients-open"));
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "snapshot");
-		// Every client hears the list on attach.
 		expect(await client.next((m) => m.type === "conversations")).toMatchObject({ list: [] });
 
 		client.send({ type: "open", conversation: { new: "thread" }, requestId: "o1" });
@@ -543,12 +533,10 @@ describe("conversations", () => {
 		expect(thread).toBeGreaterThan(1);
 		const snapshot = await client.next((m) => m.type === "snapshot" && m.conversationId === thread);
 		expect(snapshot.type === "snapshot" && snapshot.snapshot.entries).toEqual([]);
-		// The new thread starts on the main chat's model.
 		expect(snapshot.type === "snapshot" && snapshot.snapshot.agent.model).toEqual({ provider: "faux", modelId: "chat" });
 		expect(await client.next((m) => m.type === "conversations" && m.list.some((c) => c.id === thread))).toBeTruthy();
 		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([true, false]);
 
-		// A message without a conversation goes to the focus, and the run's frames name it.
 		client.send({ type: "submit", text: "hello thread", requestId: "t1" });
 		expect(await client.next((m) => m.type === "ack" && m.requestId === "t1")).toMatchObject({ conversationId: thread });
 		await client.next((m) => m.type === "events" && m.conversationId === thread && m.events.some((e) => e.type === "run_end"));
@@ -598,7 +586,6 @@ describe("conversations", () => {
 		const third = await openClient(stub);
 		third.send({ type: "open", conversation: { new: "thread" }, requestId: "n1" });
 		expect(await third.next((m) => m.type === "opened" && m.requestId === "n1")).toMatchObject({ conversationId: a.conversationId, kind: "thread" });
-		// Another requestId is another new chat.
 		third.send({ type: "open", conversation: { new: "thread" }, requestId: "n2" });
 		const other = (await third.next((m) => m.type === "opened" && m.requestId === "n2")) as Extract<ServerToClient, { type: "opened" }>;
 		expect(other.conversationId).not.toBe(a.conversationId);
@@ -644,7 +631,6 @@ describe("conversations", () => {
 		await inside(stub, (instance) => instance.found);
 		expect((await stub.fetch(`https://agent/conversations/${thread}`, { method: "DELETE" })).status).toBe(200);
 		await inside(stub, (instance) => instance.release());
-		// The open is answered with the main chat, its snapshot follows, and nothing of the deleted thread is shown.
 		expect(await client.next((m) => m.type === "opened" && m.requestId === "o1")).toMatchObject({ conversationId: 1, kind: "main" });
 		expect(await client.next((m) => m.type === "snapshot" && m.conversationId === 1 && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "opened" && e.requestId === "o1"))).toBeTruthy();
 		await new Promise((resolve) => setTimeout(resolve, 100));
@@ -672,13 +658,11 @@ describe("conversations", () => {
 		now += 23 * 60 * 60 * 1000;
 		client.received.length = 0;
 		expect(await open("first")).toBe(first);
-		// Past a day, the requestId is a new chat's again.
 		now += 2 * 60 * 60 * 1000;
 		client.received.length = 0;
 		const fresh = await open("first");
 		expect(fresh).not.toBe(first);
 		expect(fresh).toBeGreaterThan(first);
-		// The writes since dropped those past their lifetime.
 		const kept = await inside(stub, (_instance, state) => state.storage.kv.get<Record<string, unknown>>("clients.new-thread-opens"));
 		expect(Object.keys(kept ?? {})).toEqual(["first"]);
 	});
@@ -740,7 +724,6 @@ describe("conversations", () => {
 		expect(await next((m) => m.type === "ack" && m.requestId === "s1")).toMatchObject({ conversationId: thread });
 		expect(await userTexts(stub, thread)).toEqual([expect.stringContaining("after the stale attach")]);
 		expect(await userTexts(stub, 1)).toEqual([]);
-		// The client was never told it shows the main chat.
 		expect(received.filter((m) => m.type === "opened").map((m) => (m as { conversationId: number }).conversationId)).toEqual([thread]);
 		expect(received.some((m) => m.type === "snapshot" && m.conversationId === 1)).toBe(false);
 		expect(await inside(stub, (instance) => [instance.clients.focused(thread), instance.clients.focused(1)])).toEqual([true, false]);
@@ -777,7 +760,6 @@ describe("conversations", () => {
 			return received;
 		};
 		const first = await connect(`?c=${thread}`);
-		// Never the main chat's snapshot first.
 		expect(first.filter((m) => m.type === "opened" || m.type === "snapshot").map((m) => [m.type, (m as { conversationId: number }).conversationId])).toEqual([
 			["opened", thread],
 			["snapshot", thread],
@@ -812,7 +794,6 @@ describe("conversations", () => {
 		client.send({ type: "submit", text: "for A", requestId: "sub-a" });
 		client.send({ type: "open", conversation: threadB, requestId: "open-b" });
 
-		// B's snapshot arrives even while A's attach is still gated!
 		const snapB = await client.next((m) => m.type === "snapshot" && m.conversationId === threadB);
 		expect(snapB.type).toBe("snapshot");
 		const ackA = await client.next((m) => m.type === "ack" && m.requestId === "sub-a");
@@ -872,12 +853,10 @@ describe("conversations", () => {
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "snapshot");
 
-		// First open fails after streams.set -> client receives error, and stream must NOT leak.
 		client.send({ type: "open", conversation: thread, requestId: "err-1" });
 		const err = await client.next((m) => m.type === "error" && "attach" in m);
 		expect(err).toMatchObject({ type: "error", attach: thread });
 
-		// Retry open on the same socket succeeds cleanly!
 		client.send({ type: "open", conversation: thread, requestId: "ok-2" });
 		const snap = await client.next((m) => m.type === "snapshot" && m.conversationId === thread);
 		expect(snap).toMatchObject({ type: "snapshot", conversationId: thread });

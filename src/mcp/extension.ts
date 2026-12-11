@@ -44,12 +44,10 @@ export function connectorData(body: string, chars = MAX_RESULT_CHARS): string {
 	return `<connector_data>\n${cut.replace(/<\s*\/\s*connector_data/gi, "</connector_data_")}\n</connector_data>`;
 }
 
-/** The server's tools as last listed (by the agent or by Settings), or undefined if never listed. */
 export function cachedTools(kv: SyncKvStorage, server: string): CachedTool[] | undefined {
 	return kv.get<CachedTool[]>(toolsKey(server));
 }
 
-/** Remember a server's tools, as just listed. */
 export function cacheTools(kv: SyncKvStorage, server: string, tools: readonly McpTool[]): CachedTool[] {
 	const cached = tools.map((t) => ({
 		name: t.name,
@@ -66,7 +64,6 @@ export function askOverrides(kv: SyncKvStorage, server: string): Record<string, 
 	return kv.get<Record<string, boolean>>(askKey(server)) ?? {};
 }
 
-/** Set (true/false) or clear (undefined) the user's choice for one tool. */
 export function setAskOverride(kv: SyncKvStorage, server: string, tool: string, ask: boolean | undefined): void {
 	const overrides = { ...askOverrides(kv, server) };
 	if (ask === undefined) delete overrides[tool];
@@ -75,7 +72,6 @@ export function setAskOverride(kv: SyncKvStorage, server: string, tool: string, 
 	else kv.put(askKey(server), overrides);
 }
 
-/** Drop what is remembered about a server's tools (it was removed). */
 export function forgetServer(kv: SyncKvStorage, server: string): void {
 	kv.delete(toolsKey(server));
 	kv.delete(askKey(server));

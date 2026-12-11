@@ -34,7 +34,6 @@ function fromBase64url(text: string): Uint8Array {
 export function fakeGitHub(publicKey: CryptoKey, installations: unknown[] = [{ id: 7, account: { login: "me" }, app_slug: "pi-term-me", repository_selection: "selected" }]) {
 	const calls: { method: string; path: string; authorization: string | null; userAgent: string | null }[] = [];
 	let minted = 0;
-	/** The installation each token was made for. */
 	const tokenOf = new Map<string, number>();
 	const pulls: { head: string; base: string }[] = [];
 	const comments: { path: string; body: string }[] = [];
@@ -153,7 +152,6 @@ describe("GitHub App on the user's account and their organizations", () => {
 	it("reads the accounts to use from GITHUB_APP_ACCOUNTS, each with its id, and the account a path is about", () => {
 		expect(appAccounts("Me:1, Acme:2\nme:1")).toEqual({ accounts: [ME, ACME] });
 		expect(appAccounts("jo_acme:44")).toEqual({ accounts: [{ login: "jo_acme", id: 44 }] });
-		// Unset or blank: the App's one installation.
 		expect(appAccounts(" ")).toEqual({});
 		expect(appAccounts(undefined)).toEqual({});
 		// Set but unreadable is never "unset": a bare login, a URL, an id that isn't one.
@@ -193,7 +191,6 @@ describe("GitHub App on the user's account and their organizations", () => {
 		expect(installationOf(github, "/repos/stranger/theirs")).toBe(7);
 		expect(installationOf(github, "/repos/torvalds/linux")).toBe(7);
 		expect(await app.installationToken("stranger")).toBe(await app.installationToken("me"));
-		// The list of every installation is never read, and no token is made for the stranger's.
 		expect(github.calls.some((call) => call.path.startsWith("/app/installations") && !call.path.includes("/access_tokens"))).toBe(false);
 		expect([...github.tokenOf.values()].sort()).toEqual([7, 8]);
 		expect(github.calls.some((call) => call.path.includes("stranger/installation"))).toBe(false);
@@ -224,11 +221,9 @@ describe("GitHub App on the user's account and their organizations", () => {
 		// A renamed repo's redirect, followed as its own account: one request.
 		expect((await app.api("/repositories/42", { account: "acme" })).status).toBe(200);
 		expect(github.calls.filter((call) => call.path === "/repositories/42").length).toBe(1);
-		// Asked directly, or moved from the user's account to the organization: the user's can't see it, the organization's can.
 		expect((await app.api("/repositories/42")).status).toBe(200);
 		expect(installationOf(github, "/repositories/42")).toBe(8);
 		expect((await app.api("/repositories/42", { account: "me" })).status).toBe(200);
-		// One no installation sees stays not found, and the stranger's is never asked.
 		expect((await app.api("/repositories/43")).status).toBe(404);
 		expect([...github.tokenOf.values()].sort()).toEqual([7, 8]);
 	});
@@ -237,18 +232,15 @@ describe("GitHub App on the user's account and their organizations", () => {
 		const { app } = await several([ME, ACME]);
 		expect(await app.status()).toMatchObject({ account: "Me", repositories: 3, accounts: [{ account: "Me", repositories: 1 }, { account: "Acme", repositories: 2 }], named: ["me", "acme"], missing: [] });
 		expect((await listInstallationRepos(app)).repos.map((r) => r.repo).sort()).toEqual(["Acme/secret", "Acme/site", "Me/repo"]);
-		// The setup's check: an account named but not installed on shows.
 		expect(await (await several([ME, { login: "typo", id: 5 }])).app.status()).toMatchObject({ named: ["me", "typo"], missing: ["typo"] });
 	});
 
 	it("never puts another installation in a named account's place", async () => {
-		// The organization's is gone: its repos are refused, not read as the user.
 		const noOrg = await several([ME, ACME], [SEVERAL[0]]);
 		await expect(noOrg.app.api("/repos/acme/secret")).rejects.toThrow(/not installed on acme/);
 		await expect(noOrg.app.api("/installation/repositories", { account: "Acme" })).rejects.toThrow(/not installed on acme/);
 		expect((await listInstallationRepos(noOrg.app)).repos.map((r) => r.repo)).toEqual(["Me/repo"]);
 		expect((await noOrg.app.status()).accounts).toEqual([{ account: "Me", repositorySelection: "all", repositories: 1 }]);
-		// The user's own is gone: what names no account isn't done as the organization.
 		const noUser = await several([ME, ACME], [SEVERAL[1]]);
 		await expect(noUser.app.installationToken()).rejects.toThrow(/not installed on me/);
 		await expect(noUser.app.api("/repos/torvalds/linux")).rejects.toThrow(/not installed on me/);
@@ -302,7 +294,6 @@ describe("GitHub App on the user's account and their organizations", () => {
 		down = false;
 		await app.installationToken("acme");
 		expect(looks(github)).toBeGreaterThan(asked);
-		// Never known: the failure shows.
 		down = true;
 		await expect(make().installationToken("acme")).rejects.toThrow(/HTTP 503/);
 	});
@@ -334,7 +325,6 @@ describe("GitHub App on the user's account and their organizations", () => {
 		const fetched = await proxyGit(new Request("https://agent/x?service=git-upload-pack"), gitRoute("me/moved.git/info/refs")!, tokenFor, fetcher);
 		expect(fetched.status).toBe(200);
 		expect(seen).toEqual(["github.com/me/moved.git/info/refs token-of-me", "github.com/acme/moved.git/info/refs token-of-acme"]);
-		// An account no token can be had for: said, not asked of GitHub.
 		seen.length = 0;
 		const refused = await proxyGit(new Request("https://agent/x?service=git-upload-pack"), gitRoute("nobody/repo.git/info/refs")!, tokenFor, fetcher);
 		expect(refused.status).toBe(502);
@@ -351,7 +341,6 @@ describe("GitHub App on the user's account and their organizations", () => {
 		await app.installationToken();
 		expect(github.calls.filter((call) => call.path === "/app/installations").length).toBe(1);
 		expect(github.calls.filter((call) => call.path === "/repositories/42").length).toBe(1);
-		// More than one installation is refused.
 		const more = await several(undefined);
 		await expect(more.app.installationToken("acme")).rejects.toThrow(/installed on 3 accounts.*GITHUB_APP_ACCOUNTS/);
 	});
@@ -375,7 +364,6 @@ beforeEach(() => {
 	});
 });
 
-/** Runs one tool call and returns the tool result text the model saw next. */
 async function toolResult(name: string, args: Record<string, string | number | boolean>, agent: string) {
 	let seen: { content: { text?: string }[]; isError?: boolean } | undefined;
 	faux.setResponses([
@@ -482,7 +470,6 @@ describe("git through the Worker", () => {
 
 			expect(await listener.agentBranch("me/repo", "feature/login")).toBe(false);
 			expect(await push("feature/login")).toBe(accepted("feature/login"));
-			// Recorded under GitHub's name for the repo, whatever its case.
 			expect(await listener.agentBranch("me/repo", "feature/login")).toBe(true);
 			expect(await listener.agentBranch("ME/REPO", "feature/login")).toBe(true);
 			expect(await listener.agentBranch("me/repo", "feature/other")).toBe(false);
@@ -498,14 +485,12 @@ describe("git through the Worker", () => {
 			const saved = await client("/branch-rules", { method: "PUT", body: JSON.stringify({ repo: "Me/Repo", protect: ["feature/*", "feature/*"] }) });
 			expect(await saved.json()).toEqual({ defaults: ["main", "master", "dev", "develop", "release/*"], repos: [{ repo: "me/repo", protect: ["feature/*"] }] });
 			expect(await push("feature/login")).toContain("feature/login is protected (rule feature/*)");
-			// Its own list replaces the defaults, but never the default branch.
 			expect(await push("dev")).toBe(accepted("dev"));
 			expect(await push("main")).toContain("main is protected (the default branch)");
 			expect((await client("/branch-rules?repo=me/repo", { method: "DELETE" })).status).toBe(200);
 			expect(await push("feature/login")).toBe(accepted("feature/login"));
 			expect(await push("dev")).toContain("dev is protected (rule dev)");
 
-			// Global default patterns can be edited and reset back to built-in defaults.
 			const customDefaults = await client("/branch-rules", { method: "PUT", body: JSON.stringify({ defaults: ["staging", "prod/*"] }) });
 			expect(customDefaults.status).toBe(200);
 			expect(await customDefaults.json()).toEqual({ defaults: ["staging", "prod/*"], repos: [] });
@@ -515,7 +500,6 @@ describe("git through the Worker", () => {
 			expect(resetDefaults.status).toBe(200);
 			expect(await resetDefaults.json()).toEqual({ defaults: ["main", "master", "dev", "develop", "release/*"], repos: [] });
 
-			// Git push security policy defaults and overrides (protectDefaultBranch, allowTags, allowDeletes, autoGithubPush).
 			expect(await (await client("/git-policy")).json()).toEqual({ autoGithubPush: true, protectDefaultBranch: true, allowTags: false, allowDeletes: false });
 			expect((await client("/git-policy", { method: "PUT", body: JSON.stringify({ allowTags: "yes" }) })).status).toBe(400);
 			const updatedPolicy = await client("/git-policy", { method: "PUT", body: JSON.stringify({ allowTags: true, allowDeletes: true, protectDefaultBranch: false, autoGithubPush: false }) });
@@ -701,7 +685,6 @@ describe("checking a repo's CI before a push", () => {
 		const cleared = new Set<string>();
 		expect(await ciRefusal(old, "t", cleared, fetcher, async (repo) => (asked.push(repo), "granted"))).toBeUndefined();
 		expect(asked).toEqual(["me/new"]);
-		// The redirected push to the new name is not checked again.
 		expect(cleared.has("me/new")).toBe(true);
 		expect(await ciRefusal(old, "t", new Set(["me/new"]), fetcher, async () => "requested")).toBeUndefined();
 		expect(await ciRefusal(old, "t", new Set(), fetcher, async () => { throw new Error("Durable Object reset"); }))
@@ -749,7 +732,6 @@ describe("GitHub tools", () => {
 		expect(isError).toBe(false);
 		expect(text).toContain("https://github.com/me/repo/pull/12");
 		expect(github.pulls.at(-1)).toMatchObject({ head: "pi/fix", base: "trunk" });
-		// The sidebar lists it under its repo, which no machine has: a GitHub project.
 		const git = (await (await env.AGENT.get(env.AGENT.idFromName("gh-pr")).fetch("https://agent/git")).json()) as { github: unknown[] };
 		expect(git.github).toMatchObject([{ repo: "me/repo", prs: [{ number: 12, head: "pi/fix", state: "open", url: "https://github.com/me/repo/pull/12" }] }]);
 	});
@@ -790,7 +772,6 @@ describe("commenting on GitHub, with approvals on", () => {
 		});
 	});
 
-	/** The agent asks to post `body`; the user answers `approve`; returns what the agent was told. */
 	async function comment(name: string, repo: string, body: string, approve: boolean) {
 		let seen = "";
 		faux.setResponses([

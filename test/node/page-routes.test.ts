@@ -97,7 +97,6 @@ describe("leaving a page with unsaved edits", () => {
 		expect(unsavedWords({ ...pristine, runs: "daily", days: [0] }, pristine)).toBe("when it runs");
 		// In the form's order.
 		expect(unsavedWords({ ...pristine, name: "S", dailyUsd: "1", connectors: ["gh"] }, pristine)).toBe("its name, its tools and its limits");
-		// The notes rewritten in its settings.
 		expect(unsavedWords({ ...pristine, brief: "new", notes: "new" }, { ...pristine, brief: "old", notes: "old" })).toBe("its brief and its notes");
 		expect(unsavedWords(undefined, undefined)).toBeUndefined();
 	});

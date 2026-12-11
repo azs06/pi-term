@@ -7,26 +7,21 @@ import { PENCIL_ICON } from "./agents.ts";
 import { AVATAR_EMOJI } from "./emoji.ts";
 import { useMainName } from "./main.ts";
 
-/** A tile as a page's fields hold it: its name, letters or emoji, colour, and the face it wears ("" for none). */
+/** `face` is "" for none. */
 export type TileFields = { name: string; avatar?: string; color?: string; face?: string };
 /** A change to a tile, from one pick: what it sets (a face; or no face, and letters, an emoji or a colour). */
 export type TilePick = { face?: string; avatar?: string; color?: string };
 type Kind = "faces" | "letter" | "emoji";
 
 /**
- * The tile beside an agent's (or Main's) name, as a button: it opens the picker, anchored to it (a popover; on a phone
- * a bottom sheet), with three tabs: Faces (the twelve characters and how the one picked looks in each state), Letter
- * (its letters on its colour) and Emoji (a few dozen, or any one typed or pasted). It opens on the kind the tile is
- * made of now. A pick changes the page's fields at once (the Save pill says "Face changed"); the picker stays open to
- * compare, and closes on Done, Escape or a click outside it, the focus back on the tile. `colors`: the letter's colours
- * are offered (an agent's; Main's tile has none). `main`: Main's own (it is never paused and has no scheduled-run failure).
+ * A pick changes the page's fields at once; the picker stays open to compare. `colors`: the letter's colours are
+ * offered (an agent's; Main's tile has none). `main`: Main's own (it is never paused and has no scheduled-run failure).
  */
 export function AvatarPicker({ tile, colors, main = false, hero = false, error, open, onOpen, onPick }: { tile: TileFields; colors: boolean; main?: boolean; hero?: boolean; error?: string; open: boolean; onOpen: (open: boolean) => void; onPick: (pick: TilePick) => void }) {
 	const name = tile.name.trim() || (main ? "Main" : "this agent");
 	const button = useRef<HTMLButtonElement>(null);
 	const pop = useRef<HTMLDivElement>(null);
 	const [kind, setKind] = useState<Kind>(() => avatarKind(tile));
-	// Opened: on the kind the tile is made of now, the focus on that tab.
 	useLayoutEffect(() => {
 		if (!open) return;
 		setKind(avatarKind(tile));
@@ -114,7 +109,6 @@ export function AvatarPicker({ tile, colors, main = false, hero = false, error, 
 	);
 }
 
-/** The twelve characters, the one worn pressed; under them how the one worn looks with what it is doing, on the page's surface. */
 function FacesTab({ tile, name, main, onPick }: { tile: TileFields; name: string; main: boolean; onPick: (pick: TilePick) => void }) {
 	const face = faceOf(tile);
 	const mainName = useMainName();
@@ -156,7 +150,6 @@ function FacesTab({ tile, name, main, onPick }: { tile: TileFields; name: string
 	);
 }
 
-/** Its letters (none typed: its name's first) on its colour: the swatches, each showing the letters in its colours. */
 function LetterTab({ tile, colors, onPick }: { tile: TileFields; colors: boolean; onPick: (pick: TilePick) => void }) {
 	// An emoji isn't letters: the field starts empty, the tile showing its name's letter until something is typed.
 	const typed = emojiAvatar(tile.avatar) ? "" : (tile.avatar ?? "");
@@ -203,7 +196,6 @@ function LetterTab({ tile, colors, onPick }: { tile: TileFields; colors: boolean
 	);
 }
 
-/** A few dozen emoji, the one worn pressed, and a field for any other one (exactly one emoji: state.js emojiAvatar). */
 function EmojiTab({ tile, onPick }: { tile: TileFields; onPick: (pick: TilePick) => void }) {
 	const worn = tile.face ? undefined : emojiAvatar(tile.avatar);
 	const [typed, setTyped] = useState(worn && !AVATAR_EMOJI.includes(worn) ? worn : "");
@@ -246,7 +238,6 @@ function EmojiTab({ tile, onPick }: { tile: TileFields; onPick: (pick: TilePick)
 	);
 }
 
-/** The dot beside each expression's word in the preview, as the sidebar puts it beside that state. */
 const EXPRESSION_TONE: Record<Exclude<FaceExpression, "ready">, "working" | "turn" | "failed" | "idle"> = { working: "working", turn: "turn", failed: "failed", asleep: "idle" };
 
 export type { FaceId };

@@ -17,7 +17,6 @@ const PAGE = {
 	],
 };
 
-/** A fake DevTools socket: answers the commands the tab sends and records evaluated scripts. */
 function fakeConnector(evaluated: string[]): BrowserConnector {
 	return {
 		async connect() {

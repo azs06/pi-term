@@ -71,7 +71,6 @@ it("takes a pasted code with spaces round it, and goes back to the code without 
 	act(() => host.querySelector<HTMLButtonElement>("#add-machine-back")!.click());
 	expect(host.querySelector<HTMLFormElement>("#add-machine-code")!.hidden).toBe(false);
 	expect(host.querySelector<HTMLElement>("#add-machine-code .connector-error")!.hidden).toBe(true);
-	// The same code again: a fresh review, with no error and no replace until the server says so again.
 	submit(host.querySelector<HTMLFormElement>("#add-machine-code")!);
 	await flush();
 	expect(host.querySelector<HTMLElement>("#add-machine-review .connector-error")!.hidden).toBe(true);

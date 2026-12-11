@@ -161,7 +161,6 @@ it("confirms the cloud machine's notes are pushed before it may be stopped", asy
 
 type Keeper = Flusher & { flushCloudNotes(last?: boolean): Promise<CloudFlush>; cloudNotesUnsaved(reason: string, kept?: KeptNotes): Promise<void> };
 
-/** Both machines connected and given their first credentials. */
 async function machines(name: string) {
 	const stub = env.AGENT.get(env.AGENT.idFromName(name)) as unknown as Keeper & DurableObjectStub;
 	const mac = await runner(stub, hello("mac", { git }));
@@ -293,7 +292,6 @@ function stopAgent(flush: CloudFlush, saved: { saved: boolean; error?: string })
 
 const KEPT: KeptNotes = { folder: "/Users/test/cloud/recovered-notes/x", files: 2, notKept: 0 };
 
-/** The Box's stop state in memory: its mark, how often a successor was armed, whether a touch came, and whether the stop ended. */
 function fresh(mark?: StopMark) {
 	const state = { stored: mark, successors: 0, touches: 0, done: 0 } as { stored: StopMark | undefined; successors: number; touches: number; done: number };
 	return Object.assign(
@@ -468,7 +466,6 @@ it("a stop that ends ends once: the mark and the alarm go only then", async () =
 	expect(retry.state.done).toBe(0);
 });
 
-/** A client socket that keeps every notice it is sent. */
 async function client(stub: DurableObjectStub) {
 	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
 	const socket = response.webSocket!;
@@ -494,7 +491,6 @@ it("tells the user and the agent which folders are git repositories of their own
 	expect(nested).toContain("never synced");
 	expect(nested).not.toContain("big.bin");
 	expect(notices.find((notice) => notice.includes("big.bin"))).not.toContain("clone");
-	// The same list again: not told again.
 	mac.send(report);
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	expect(notices).toHaveLength(2);

@@ -3,11 +3,7 @@ import { confirming, confirmNow, dismissConfirm } from "./confirm.ts";
 import { Dialog } from "./Dialog.tsx";
 import { KeepWords } from "./KeepWords.tsx";
 
-/**
- * #confirm: the question confirm.ts asks, in the look of a chat's delete: Cancel first (focused), then the red action.
- * On a phone it is a bottom sheet (style.css), the red action over the way out. A tap on the scrim cancels, as Escape
- * and Cancel do: a phone's sheet closes that way, and so does the dialog on a computer.
- */
+/** On a phone it is a bottom sheet (style.css), so a tap on the scrim cancels as a sheet's does */
 export function ConfirmDialog() {
 	const { ask, busy, failed } = useStore(confirming);
 	return (

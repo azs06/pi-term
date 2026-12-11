@@ -1,8 +1,4 @@
-/*
- * A long chat's older history: a snapshot carries at most MAX_SNAPSHOT_BYTES of entries (src/clients.ts), its newest,
- * and says how many it left out. "Show earlier messages", once the rows drawn run out, reads the page before the oldest
- * entry here (GET /conversations/<id>/entries?before=) into the State (state.js readEarlier).
- */
+// A snapshot carries only the newest MAX_SNAPSHOT_BYTES of entries (src/clients.ts); older pages are read from here
 import { historyCursor, readEarlier } from "../state.js";
 import { toast } from "../lib/toast.ts";
 import { commit, current } from "./conversation.ts";
@@ -12,7 +8,7 @@ import type { Entry } from "./types.ts";
 /** The chat a page is being read for: one at a time. */
 let reading: number | undefined;
 
-/** Read the page before the chat's oldest entry. True when one came in (the rows grow above). */
+/** True when earlier entries came in. */
 export async function loadEarlier(): Promise<boolean> {
 	const { focusId, entries, earlier } = current();
 	const before = historyCursor(entries);

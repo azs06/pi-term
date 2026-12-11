@@ -1,4 +1,3 @@
-/* A PDF: an upright page, its top right corner folded over. */
 .tile-sheet {
 	position: relative;
 	display: grid;
@@ -51,7 +50,6 @@
 		height: var(--size-26);
 	}
 }
-/* Quick copy-link + ⋯ menu at the card's foot, beside the title and metadata. */
 .artifact-card-actions {
 	position: absolute;
 	right: var(--space-2);
@@ -92,8 +90,7 @@
 a.side-row > * {
 	white-space: nowrap;
 }
-/* A project's or session's state gives way last, cut short once the rule is gone and the name is at its least, rather
-   than pushing the row past the sidebar's edge (a short name, as "pi-term", doesn't give way at all). */
+/* Gives way last, cut short once the rule is gone and the name is at its least */
 :is(.git-repo summary, a.side-row) > :last-child {
 	flex-shrink: 0.001;
 	min-width: 0;
@@ -101,7 +98,6 @@ a.side-row > * {
 	text-overflow: ellipsis;
 }
 
-/* Settings: one row per setting, its name on the left and its control at the far edge (the Memory sheet's rows). */
 .setting {
 	display: flex;
 	align-items: center;
@@ -128,8 +124,6 @@ a.side-row > * {
 	padding: 0 var(--space-3);
 	border-radius: var(--radius-md);
 }
-/* A destructive one (Remove, Sign out, Forget): the outline in red words, its edge a tint of them; the dialog it opens
-   asks before anything goes. */
 .setting > button.danger {
 	color: var(--color-danger);
 	border-color: var(--color-danger);
@@ -141,10 +135,6 @@ a.side-row > * {
 		background: var(--color-danger-bg);
 	}
 }
-/*
- * Settings: a page in the chat's place, one section at a time in one column. On a phone General's Agent rows open the
- * others, with Back in the bar; a wider screen picks them in the page header.
- */
 .settings-body {
 	display: grid;
 	gap: var(--space-8);
@@ -162,17 +152,12 @@ a.side-row > * {
 	gap: var(--space-6);
 	align-content: start;
 }
-/*
- * A section's name over its card, on every page that has sections (Settings, Today, Usage): the section size of the
- * type scale, flush with the card's edge as the page's column is, so headings, notes and cards share one left edge.
- */
 .settings-head {
 	font: var(--type-title-2);
 	letter-spacing: var(--tracking-title);
 	color: var(--color-text);
 	margin: 0 0 var(--space-3);
 }
-/* A heading's explaining line sits with it, as a subtitle. */
 .settings-head + .sheet-note {
 	margin-top: calc(-1 * var(--space-1));
 }
@@ -197,8 +182,7 @@ a.side-row > * {
 .settings-card > .sheet-note {
 	padding: var(--space-3) var(--space-3);
 }
-/* One section at a time (the URL names it, SettingsPage sets it): the token sits on General, or on a phone on its own
-   page from the Agent rows. Each stays drawn while hidden, so what was typed in one is kept on coming back to it. */
+/* Each stays drawn while hidden, so what was typed in one is kept on coming back to it */
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
 .settings[data-page="general"] .settings-general-rail > :not([data-page~="general"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
@@ -208,7 +192,6 @@ a.side-row > * {
 .settings[data-page="token"] .settings-general-rail > :not([data-page~="token"]) {
 	display: none;
 }
-/* A row that opens a page: its name, what it holds, and a chevron. */
 .setting-link {
 	font: inherit;
 	width: 100%;
@@ -234,7 +217,6 @@ a.side-row > * {
 		transform: translateX(2px);
 	}
 }
-/* Framed icon tile for Settings rows (Machines, Devices, Add machine): consistent 36px rhythm and live emerald tint. */
 .setting-icon-tile {
 	flex: none;
 	display: inline-grid;
@@ -267,7 +249,6 @@ a.side-row > * {
 		color: var(--color-text);
 	}
 }
-/* Compact live status badge on active Device / online Machine rows. */
 .setting-live-pill {
 	display: inline-flex;
 	flex: none;
@@ -289,7 +270,6 @@ a.side-row > * {
 	background: var(--color-success-mark);
 	flex: none;
 }
-/* Devices' Show all (Settings → Devices, Devices.tsx DEVICES_SHOWN): a row of the list, in the muted ink of a link. */
 .device-more .setting-text {
 	font: var(--type-label-sm);
 	color: var(--color-text-muted);
@@ -297,7 +277,6 @@ a.side-row > * {
 .device-more:hover .setting-text {
 	color: var(--color-text);
 }
-/* Inline keyboard shortcut keycap inside setting descriptions (e.g. Theme shortcut). */
 .setting-kbd {
 	display: inline-block;
 	margin-left: var(--space-1);
@@ -323,16 +302,12 @@ a.side-row > * {
 	flex: none;
 	color: var(--color-text-muted);
 }
-/* A row whose action can't be taken now (a device's test with its alerts off): no hover, as a row that does nothing. */
 .setting-link:disabled:hover {
 	background: transparent;
 }
-/* A row that takes something away (Remove a device): its words in red, as a destructive button's. */
 .setting-link.setting-danger {
 	color: var(--color-danger);
 }
-/* Settings → Devices: each device's kind, green while it is in use; its name on one line (a user agent's label can run
-   long), and when it was seen. */
 .device-row .device-kind {
 	color: inherit;
 }
@@ -347,9 +322,7 @@ a.side-row > * {
 .device-list + .device-note {
 	padding-top: var(--space-2);
 }
-/* A device's sheet sits inside Settings, whose forms run flush with their card's edge: its rename form is a card of its
-   own, so it keeps the card's padding (over the rule for those, later in this file). On a phone, the page's 16px
-   gutter, as Add project's. */
+/* Its rename form is a card of its own, so it keeps the card's padding (over the flush forms' rule later in this file) */
 .settings .device-sheet form.connector-form {
 	padding: var(--space-3) var(--card-pad-x);
 }
@@ -358,15 +331,12 @@ a.side-row > * {
 		margin-inline: var(--space-2);
 	}
 }
-/* Deployment (Settings, General): a build's state, a dot before its word; the live row's check-again button. */
 .deploy-state {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
 	gap: var(--space-1-5);
 }
-/* A build or live row is a link to it: never underlined, as the other settings rows aren't. Its state's mark (StatusIcon)
-   as a project's Deploys list has it: amber while it builds, a green tick deployed, a red cross failed, the words red too. */
 .deploy-live,
 .deploy-build {
 	text-decoration: none;
@@ -391,7 +361,6 @@ a.side-row > * {
 	color: var(--color-text);
 	background: var(--color-tint-subtle);
 }
-/* Theme: System, Light and Dark side by side, the chosen one tinted. */
 .theme-setting {
 	flex-direction: column;
 	align-items: stretch;
@@ -400,13 +369,11 @@ label.setting {
 	cursor: pointer;
 }
 @media (min-width: 720px) {
-	/* Theme: the name on the left, the three choices on a tray at the far edge. */
 	.theme-setting {
 		flex-direction: row;
 		align-items: center;
 	}
 }
-/* Settings → Connectors: a row per MCP server, its tools folded beneath with an "Ask first" switch each, then the add form. */
 .connectors-warn,
 .setting-text small.connector-expired,
 .setting-text small.setting-blocked {
@@ -421,7 +388,6 @@ label.setting {
 	margin: 0;
 	padding: 0;
 }
-/* Before the list loads, or when it can't: no empty card. */
 .connectors-list:empty {
 	display: none;
 }
@@ -430,12 +396,10 @@ label.setting {
 	color: var(--color-text-muted);
 	padding: var(--space-3) var(--space-4);
 }
-/* A server's row in line with every card's rows. */
 .connector > .setting {
 	min-height: var(--size-52);
 	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
 }
-/* A phone: its buttons (Refresh, Sign out, Remove) go under its name, not into it. */
 @media (max-width: 480px) {
 	.connector > .setting {
 		flex-wrap: wrap;
@@ -451,12 +415,10 @@ label.setting {
 .connector > .connector-tools {
 	padding: 0 var(--space-1-5) var(--space-1-5);
 }
-/* One fact a line (where, then whether it is signed in), wrapped rather than cut. */
 .connector > .setting .setting-text small {
 	white-space: pre-line;
 	overflow-wrap: anywhere;
 }
-/* A connector's tools, folded: a muted line with the chevron the other folds use (not the browser's triangle). */
 .connector-tools > summary,
 .connector-add > summary {
 	font: var(--type-small);
@@ -487,7 +449,6 @@ label.setting {
 .connector-tools[open] > summary::before {
 	transform: rotate(90deg);
 }
-/* Add a connector: a row of its card, a chevron at its far end that turns down while the form is open. */
 .connector-add > summary {
 	font: var(--type-label);
 	display: flex;
@@ -553,7 +514,6 @@ label.setting {
 	margin: 0;
 	accent-color: var(--color-text);
 }
-/* The add forms (a connector, a repo's branches): in line with the card's rows, fields at the one control height. */
 .connector-form {
 	display: grid;
 	gap: var(--space-3);
@@ -594,11 +554,7 @@ label.setting {
 	justify-self: start;
 }
 
-/*
- * Settings → Connectors, built in: a row per integration (its tile, name, a line on what it does, where it stands),
- * opening a page of its own: the setup checklist until it is signed in, then its cards.
- */
-/* In line with every card's rows (it sits in a list item, so .settings-card > .setting doesn't reach it). */
+/* It sits in a list item, so .settings-card > .setting doesn't reach it */
 .integration-row {
 	gap: var(--space-3);
 	min-height: var(--size-52);
@@ -607,7 +563,6 @@ label.setting {
 .integration-row .setting-text small {
 	white-space: normal;
 }
-/* Its tile: consistent 36px bordered rounded square matching .setting-icon-tile. */
 .integration-tile {
 	flex: none;
 	display: inline-grid;
@@ -627,7 +582,6 @@ label.setting {
 	border-radius: var(--radius-lg);
 	font-size: var(--font-size-16);
 }
-/* "Set up" at a row's end: machined pill control. */
 .integration-setup {
 	font: var(--type-label-sm);
 	line-height: 1;
@@ -650,7 +604,6 @@ label.setting {
 .integration-page > .settings-card + .settings-card {
 	margin-top: 0;
 }
-/* Its outlined and filled buttons (Copy, Check again, Save, Sign in) at the one control height. */
 .integration-page button:not(.icon-button, .integration-row, .integration-add, .switch, .segmented > button, .setting > button, .code-copy) {
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-3);
@@ -689,7 +642,6 @@ label.setting {
 .settings-card > .connector-tools {
 	padding: var(--space-1-5);
 }
-/* What its last sign-in came to: plain for a cancel, the accent for done, red only for a fault. */
 .integration-notice {
 	font: var(--type-body);
 	display: flex;
@@ -732,7 +684,6 @@ label.setting {
 .integration-hint {
 	color: var(--color-text-muted);
 }
-/* A link out to the provider's console: the one accent links take, and the external-link mark after it. */
 a.integration-out {
 	font: var(--type-label);
 	display: inline-flex;
@@ -750,7 +701,6 @@ a.integration-out {
 a.integration-out:hover {
 	text-decoration-color: currentColor;
 }
-/* The checklist: a numbered step a card, its mark a tick once the server says it is done. */
 .setup-steps {
 	list-style: none;
 	margin: 0;
@@ -824,14 +774,12 @@ a.integration-out:hover {
 	white-space: pre-wrap;
 	user-select: all;
 }
-/* A finger's 44px for Copy on a touch screen (the header grows with it). */
 @media (pointer: coarse) {
 	.copy-row .code-copy {
 		min-height: var(--touch-target);
 		padding: 0 var(--space-2);
 	}
 }
-/* Inside a sentence's row (an integration's warning line): set apart from the words above it. */
 .setting-text > .copy-row {
 	margin-top: var(--space-2);
 }
@@ -878,7 +826,6 @@ a.integration-out:hover {
 	accent-color: var(--color-text);
 }
 
-/* Settings → Git: stacked sections (Security & approvals, Protected branches, CI & workflow access). */
 .git-settings {
 	display: grid;
 	gap: var(--space-8);
@@ -979,7 +926,6 @@ a.integration-out:hover {
 	padding: 0 var(--space-3);
 }
 
-/* Settings → Git → Protected branches: each repo's name, then its patterns and their buttons on one line. */
 .branch-rules {
 	list-style: none;
 	margin: 0;
@@ -987,7 +933,6 @@ a.integration-out:hover {
 	display: grid;
 	gap: var(--space-1);
 }
-/* In its Settings card, under the defaults: no rule line until a repo is listed. */
 .settings-card > .branch-rules {
 	padding: var(--space-1-5) 0;
 }
@@ -1024,7 +969,6 @@ a.integration-out:hover {
 	border: 0;
 	border-radius: var(--radius-md);
 }
-/* Save sends what was typed, so it is the forms' filled button (Connect's too); Reset is the pages' outline button. */
 .branch-rule button.primary {
 	padding: 0 var(--space-3);
 }
@@ -1045,7 +989,6 @@ a.integration-out:hover {
 .branch-rule .connector-error {
 	grid-column: 1 / -1;
 }
-/* A phone: the buttons go under the patterns. */
 @media (max-width: 480px) {
 	.branch-rule {
 		grid-template-columns: auto auto 1fr;
@@ -1055,8 +998,7 @@ a.integration-out:hover {
 	}
 }
 
-/* A shared file, shown in the app: the whole screen under the title bar, the file fitted inside it (only while open: a
-   closed dialog must stay display: none). */
+/* Only while open: a closed dialog must stay display: none */
 .sheet.viewer[open] {
 	display: grid;
 	grid-template-rows: auto minmax(0, 1fr);
@@ -1153,11 +1095,6 @@ a.integration-out:hover {
 .sheet.viewer > .viewer-body[data-kind="text"] {
 	place-items: stretch;
 }
-/*
- * A text file: an editorial document sheet on the canvas (tables wider), with a dedicated top toolbar band inside the
- * sheet and the viewer's own bar aligned flush with the sheet's outer edges. A table scrolls inside its own box (its
- * header row stays), so the page around it holds still. On a phone the sheet goes edge-to-edge.
- */
 .sheet.viewer:has(.viewer-text) {
 	--measure: 860px;
 	--doc-pad: var(--space-10);
@@ -1198,7 +1135,6 @@ a.integration-out:hover {
 .viewer-doc:has(.file-doc) {
 	min-height: min(var(--size-480), 65vh);
 }
-/* A table (not its Source) fits the screen's height and scrolls inside. */
 .viewer-doc:has(> .file-read[data-mode="table"]) {
 	flex: 0 1 auto;
 	min-height: 0;
@@ -1268,7 +1204,6 @@ a.integration-out:hover {
 		padding: var(--space-5) var(--gutter) var(--space-8);
 	}
 }
-/* A text file, read (FileText.tsx): its line (Markdown, or the table's size) and the Rendered or Table / Source switch; then the file. */
 .file-read-bar {
 	display: flex;
 	align-items: center;
@@ -1300,7 +1235,6 @@ a.integration-out:hover {
 .file-doc > :last-child {
 	margin-bottom: 0;
 }
-/* An image in a rendered file that won't load: a quiet line with its alt text, not the browser's broken mark. */
 .file-image-missing {
 	display: inline-block;
 	padding: var(--space-1-5) var(--space-2);
@@ -1340,7 +1274,6 @@ a.integration-out:hover {
 	top: 0;
 	z-index: var(--z-raised);
 }
-/* A short value stays on one line (a date, a name); a long one or one with line breaks wraps in a column of its own. */
 .file-table td {
 	white-space: nowrap;
 }
@@ -1364,11 +1297,6 @@ a.integration-out:hover {
 	background: #fff;
 }
 
-/*
- * Usage (Usage.dc.html): the figures, a bar a day in ink (the day picked in full ink, ringed) with that day under it,
- * then a table per model, then the sources and the footnote, all in the one column. The page's palette only: ink,
- * muted, and nothing else on the chart.
- */
 .usage-column {
 	display: flex;
 	flex-direction: column;
@@ -1387,7 +1315,6 @@ a.integration-out:hover {
 	flex-direction: column;
 	gap: var(--space-5);
 }
-/* KPI stat strip: equal-width metric cards spanning full width, wrapping cleanly on narrow screens. */
 .usage-figures {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(var(--size-200), 1fr));
@@ -1427,7 +1354,6 @@ a.integration-out:hover {
 	letter-spacing: var(--tracking-title);
 	font-variant-numeric: tabular-nums;
 }
-/* Empty state card when the selected period has zero recorded calls. */
 .usage-empty {
 	display: flex;
 	flex-direction: column;
@@ -1473,7 +1399,6 @@ a.integration-out:hover {
 	color: var(--color-text-muted);
 	margin: 0;
 }
-/* The chart: ink bars on the page's rules, the axis in the mono. */
 .usage-figure-chart {
 	display: flex;
 	flex-direction: column;
@@ -1537,7 +1462,6 @@ a.integration-out:hover {
 	stroke: var(--color-focus);
 	stroke-width: 2px;
 }
-/* The day picked: a sentence, then each model's part of it. */
 .usage-detail {
 	display: flex;
 	flex-direction: column;
@@ -1558,7 +1482,6 @@ a.integration-out:hover {
 	color: var(--color-text);
 	font-weight: 500;
 }
-/* Across the lead, its amounts at the same right edge as the table's under it. */
 .usage-detail-list {
 	list-style: none;
 	margin: 0;
@@ -1577,7 +1500,6 @@ a.integration-out:hover {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-/* The tables (table.t): heads in the muted voice over a control's edge, figures right-aligned in the mono. */
 .usage-table {
 	overflow-x: auto;
 	overscroll-behavior-x: contain;
@@ -1663,11 +1585,6 @@ a.integration-out:hover {
 	}
 }
 
-/*
- * Chats (docs/threads.md §5): the threads under the views, as ChatGPT and Claude list them. A search field, then the
- * chats in groups by when (small muted labels), each a row with its name, a dot while it works, and a ⋯ menu that
- * shows on hover (always on a touch screen). The chat on screen is tinted like the view rows.
- */
 .chat-search {
 	font: var(--type-body);
 	width: 100%;
@@ -1736,7 +1653,6 @@ a.integration-out:hover {
 	font: var(--type-small);
 	color: var(--color-text-muted);
 }
-/* Its run's state: the status dot (its words are for a screen reader and the hover). */
 .chat-run {
 	flex: none;
 	display: inline-grid;
@@ -1776,7 +1692,6 @@ a.integration-out:hover {
 	}
 }
 
-/* A coding session's name being renamed in the bar: the title's own type, in a field as wide as the bar allows. */
 .chat-title-field {
 	font: inherit;
 	color: var(--color-text);
@@ -1789,7 +1704,6 @@ a.integration-out:hover {
 	border-radius: var(--radius-md);
 }
 
-/* The thread on screen, named in the bar after the agent: muted, cut to fit. On a phone, under it. */
 .chat-title {
 	font: var(--type-body);
 	color: var(--color-text-muted);
@@ -1801,7 +1715,6 @@ a.integration-out:hover {
 	white-space: nowrap;
 }
 @media (max-width: 959px) {
-	/* The agent on one line, the thread's title centered under it. */
 	body[data-tab="agent"] .bar-center:has(.chat-title:not([hidden])) {
 		flex-wrap: wrap;
 		justify-content: center;
@@ -1819,14 +1732,7 @@ a.integration-out:hover {
 	}
 }
 
-/*
- * The bare header on a thread or a coding session (state.js threadHeader, sidebar/Bar.tsx useBareHeader), as Claude
- * Code's mobile app has it: Back, the chat's name over a small line, and ⋯ for the rest (ChatMore). On a session the
- * line is its branch and PR (ChatStatus); the model picker is in the composer. Nothing of the main chat's bar comes with it: Main's tile and day, the project chip (Open
- * project is in ⋯), the temporary chat's toggle. The connection chip stays: it says the page is off the line. On a
- * computer the menu stays too, to close or open the docked sidebar; on a phone Back takes its place, and a swipe still
- * opens the drawer.
- */
+/* The bare header on a thread or a coding session (state.js threadHeader, sidebar/Bar.tsx useBareHeader) */
 .bar .chat-more-bar,
 .chat-status {
 	display: none;
@@ -1846,8 +1752,6 @@ body[data-thread] .bar .view-title {
 body[data-thread] .bar {
 	grid-template-columns: auto minmax(0, 1fr) auto;
 }
-/* The name on top, the line under it: from the left edge after Back on a computer; on a phone centred, as a thread's
-   title already is there (the rule on .bar-center:has(.chat-title) above). */
 body[data-thread][data-tab="agent"] .bar-center {
 	flex-wrap: wrap;
 	justify-content: flex-start;
@@ -1855,7 +1759,6 @@ body[data-thread][data-tab="agent"] .bar-center {
 	row-gap: 0;
 }
 body[data-thread][data-tab="agent"] .bar-center .chat-title {
-	/* First, over the line. */
 	order: -1;
 	flex: 1 0 100%;
 	max-width: 100%;
@@ -1866,7 +1769,6 @@ body[data-thread][data-tab="agent"] .bar-center .chat-title {
 }
 body[data-thread] .chat-status {
 	display: block;
-	/* Cut short with an ellipsis rather than wrapped to a third line. */
 	flex: 1 1 0;
 	min-width: 0;
 	font: var(--type-small);
@@ -1884,7 +1786,6 @@ body[data-thread] .chat-status {
 	}
 }
 
-/* An approval asked in a thread names it, above its question. */
 .approval-chat {
 	display: block;
 	font: var(--type-small);
@@ -1892,7 +1793,6 @@ body[data-thread] .chat-status {
 	margin-bottom: var(--space-0-5);
 }
 
-/* Delete a chat: the token dialog's card, with Cancel and a red Delete. */
 .chat-delete p {
 	margin: 0 0 var(--space-2);
 }
@@ -1935,12 +1835,6 @@ body[data-thread] .chat-status {
 	box-shadow: none;
 }
 
-/*
- * Agents (docs/threads.md §17): a messenger's list of conversations. The group's heading is a view row with a chevron;
- * under it, each agent's row is an avatar tile, its name and when it last spoke, then the last thing said, a dot while
- * it works and a count of replies not yet seen. The tile inverts the page (ink on paper, paper on ink), so it reads in
- * every style, light and dark; the accent stays for "working right now".
- */
 .agents {
 	gap: var(--space-0-5);
 }
@@ -1951,7 +1845,6 @@ body[data-thread] .chat-status {
 .agents-toggle[aria-expanded="false"] .agents-chevron {
 	transform: rotate(-90deg);
 }
-/* The heading and New agent's compact + beside it. */
 .agents-head {
 	display: flex;
 	align-items: center;
@@ -2002,7 +1895,7 @@ body[data-thread] .chat-status {
 .agent-item:has(.agent-row[aria-current="page"]) {
 	background: var(--color-tint-active);
 }
-/* An agent's ⋯ on its row: on hover or focus, and on the row of the chat on screen (a touch screen has no hover). */
+/* Also on the row of the chat on screen: a touch screen has no hover */
 .agent-row-more {
 	min-width: var(--size-32);
 	min-height: var(--size-32);
@@ -2014,7 +1907,6 @@ body[data-thread] .chat-status {
 .agent-item:has(.agent-row[aria-current="page"]) .agent-row-more {
 	visibility: visible;
 }
-/* On an agent's chat (or Main's own), its name in the bar opens its menu: subtle hover tint and a quiet chevron affordance. */
 .bar-agent[role="button"] {
 	cursor: pointer;
 	border-radius: var(--radius-md);
@@ -2117,7 +2009,6 @@ body[data-thread] .chat-status {
 	height: var(--size-18);
 	padding: 0 var(--space-1);
 	border-radius: var(--radius-full);
-	/* Red, as a messenger's count (Messenger.dc.html). */
 	background: var(--color-danger-solid);
 	color: var(--color-bg);
 	font: var(--type-badge);
@@ -2127,7 +2018,6 @@ body[data-thread] .chat-status {
 .agent-unread[hidden] {
 	display: none;
 }
-/* Experimental: a new chat with Main, at its row's far edge; the row's time and preview make room for it. */
 .agent-new-thread {
 	min-width: var(--size-32);
 	min-height: var(--size-32);
@@ -2155,7 +2045,6 @@ body[data-thread] .chat-status {
 	}
 }
 
-/* Experimental: Main's threads, nested under its row on a rule (Main.dc.html's option A). */
 .agent-threads {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -2189,7 +2078,6 @@ body[data-thread] .chat-status {
 	background: var(--color-tint-hover);
 }
 
-/* The bar: the agent the chat is with (its tile and name); only on the chat. */
 .bar-agent {
 	display: inline-flex;
 	align-items: center;
@@ -2219,14 +2107,11 @@ body:not([data-tab="agent"]) .bar-agent {
 .bar-agent:not([data-agent]) {
 	flex-shrink: 0;
 }
-/* A phone's bar is the menu, the agent and the temporary toggle, on one line as the ChatGPT app has it:
-   Main's tile goes, as an agent's already does (below). */
 @media (max-width: 640px) {
 	.bar-agent:not([data-agent]) .agent-avatar {
 		display: none;
 	}
 }
-/* A pinned thread keeps a small pin at its row's end (the nested list has no "Pinned" heading). */
 .chat-pin {
 	flex: none;
 	display: grid;
@@ -2237,11 +2122,6 @@ body:not([data-tab="agent"]) .bar-agent {
 	height: var(--icon-size-sm);
 }
 
-/*
- * Temporary chat (docs/threads.md §17): the bar's toggle is a pill with an hourglass, ink on paper while one is on
- * (aria-pressed); under the bar, a dashed pill says what it is; the composer is dashed too. Only on the chat. On a phone
- * the toggle is a round icon at the bar's end (TempPhone.dc.html).
- */
 .temp-toggle {
 	display: inline-flex;
 	align-items: center;
@@ -2320,13 +2200,9 @@ body:not([data-tab="agent"]) .temp-banner {
 	background: var(--color-bg);
 }
 
-/* End this temporary chat?: the delete dialog's card; End and delete deletes it, so it is the dialog's one filled red
-   button, as every confirmation of a destructive act. On a phone the buttons stack, the answer first (as the ChatGPT
-   and Claude apps' sheets). */
 .temp-end .chat-delete-actions {
 	flex-wrap: wrap;
 }
-/* Keep it as a chat, offline: why it can't be pressed. */
 .temp-end .temp-end-offline {
 	margin: var(--space-2) 0 0;
 	color: var(--color-text-muted);
@@ -2341,10 +2217,8 @@ body:not([data-tab="agent"]) .temp-banner {
 }
 
 /*
- * Dedicated agents (docs/threads.md §18.8). An agent's tile takes a colour of its own (its record's `color`), drawn from
- * the faces' palette (ui/common/faces.ts): the tile a face sits on, the letter in that face's body colour. The same in
- * light and dark, as the faces are. No tile is green, red or amber, which say working, failed and your turn; the stored
- * names stay the server's (state.js AGENT_COLOR_NAMES says what each draws now). The plain tile is ink on paper, as Main's.
+ * No agent tile is green, red or amber, which say working, failed and your turn. The stored names stay the server's
+ * (state.js AGENT_COLOR_NAMES says what each draws).
  */
 .agent-avatar[data-color="orange"] {
 	background: var(--avatar-orange);
@@ -2375,7 +2249,6 @@ body:not([data-tab="agent"]) .temp-banner {
 	color: var(--avatar-slate-ink);
 }
 
-/* The rows under Main: a link each (a row's own styles are Main's), then New agent with a dashed tile. */
 .agent-rows {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);

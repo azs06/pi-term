@@ -9,10 +9,6 @@ import { PluginGrants } from "../../src/plugins/grants.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
 import { addPlugins, API, fakePlugin } from "./fake.ts";
 
-// Settings → Connectors (built in): connecting an API key, signing in with OAuth 2 and out again, tokens renewed one at a time
-// (a lost rotation asks for a sign-in), the grant's generation, the account `status` names (`{me}`), settings and
-// tools, and which plugins agents are offered.
-
 const KEY = "test plugins key";
 const BASE = ((env as { PUBLIC_URL?: string }).PUBLIC_URL ?? "https://pi.example").replace(/\/$/, "");
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
@@ -54,17 +50,14 @@ function signingIn(auth: AuthSpec): Plugin {
 	};
 }
 
-/** The provider: its token, revocation and API endpoints, and what each was sent. */
 const server = {
 	seen: [] as { url: string; method: string; headers: Headers; body?: string }[],
-	/** Access tokens the API takes. */
 	accepted: new Set<string>(),
 	/** The refresh token the token endpoint takes now (one use each: it rotates). */
 	refresh: "",
 	issued: 0,
 	/** The token endpoint fails (not a refusal) while set. */
 	down: false,
-	/** The account `/v1/me` names. */
 	me: "u-42",
 	reset() {
 		this.seen = [];
@@ -278,7 +271,6 @@ describe("Settings → Connectors (built in), OAuth 2", () => {
 		const { page } = await signIn(stub);
 		expect(page.searchParams.get("scope")).toBe("read offline write");
 		expect((await view(stub)).writesNeedSignIn).toBe(false);
-		// Each sign-in is a new generation.
 		expect(await grant(stub)).toMatchObject({ generation: 2 });
 	});
 
@@ -306,7 +298,6 @@ describe("Settings → Connectors (built in), OAuth 2", () => {
 		server.down = true;
 		expect((await run(stub, "fake_fetch", { url: `${API}/v1/items/1` })).text).toContain('"status":401');
 		expect((await view(stub)).signInNeeded).toBe(true);
-		// Signing in again mends it.
 		server.down = false;
 		await signIn(stub);
 		expect(await view(stub)).toMatchObject({ signInNeeded: false, connected: true });
@@ -324,7 +315,6 @@ describe("Settings → Connectors (built in), OAuth 2", () => {
 		const pending = new URL((await call(stub, "/plugins/fake/connect", "POST")).body.signIn).searchParams.get("state");
 		const failed = new URL((await call(stub, `/plugins/fake/oauth/callback?state=${pending}&error=server_error`)).location!);
 		expect(failed.searchParams.get("plugin-result")).toBeNull();
-		// A code the provider won't swap.
 		const again = await signIn(stub, "code-wrong");
 		expect(new URL(again.back.location!).searchParams.get("plugin-error")).toMatch(/invalid_grant/);
 		expect(new URL(again.back.location!).searchParams.get("plugin-result")).toBeNull();
@@ -335,7 +325,6 @@ describe("Settings → Connectors (built in), OAuth 2", () => {
 		await call(stub, "/plugins/fake/settings", "PUT", { values: { clientSecret: "csecret" } });
 		expect(await view(stub)).toMatchObject({ connected: false });
 		expect((await grant(stub))?.generation ?? 0).toBe(0);
-		// A state from another plugin's path is refused.
 		const other = await call(stub, "/plugins/fake/connect", "POST");
 		const otherState = new URL(other.body.signIn).searchParams.get("state");
 		expect((await call(stub, `/plugins/hn/oauth/callback?state=${otherState}&code=code-1`)).location).toContain("plugin-error=");
@@ -424,7 +413,6 @@ describe("Settings → Connectors (built in), an API key", () => {
 		plugin = signingIn(KEYED);
 		const stub = agent("plugins-key");
 		await addPlugins(stub, "fake");
-		// Not set up: not offered to an agent.
 		expect((await call(stub, "/agents")).body.offered).not.toContain("fake");
 		expect((await call(stub, "/plugins/fake/connect", "POST")).body.error).toMatch(/API key isn't set/);
 		const refused = await call(stub, "/plugins/fake/connect", "POST", { values: { apiKey: "bad-key" } });
@@ -492,7 +480,6 @@ describe("Settings → Connectors (built in), tools and the rest", () => {
 		expect(server.seen).toEqual([]);
 		expect((await call(stub, "/plugins/fake/check", "POST")).status).toBe(409);
 		expect((await call(stub, "/agents")).body.offered).toContain("fake");
-		// One with nothing to say shows nothing.
 		plugin = fakePlugin({ kind: "none" }, { status: async () => ({ ok: true }) });
 		expect((await view(agent("plugins-open-status-ok"))).problem).toBeNull();
 	});
@@ -530,7 +517,6 @@ describe("the sign-in store", () => {
 			await grants.saveSignIn(fake, { ...pending, generation: 1 }, { access: "a", refresh: "r", expiresAt: now + 3_600_000, obtainedAt: now }, { id: "u-1" });
 			expect(grants.record(fake)).toMatchObject({ generation: 2, connected: true, account: { id: "u-1" } });
 			expect(grants.me(fake)).toBe("u-1");
-			// Another plugin's id can't open it.
 			expect(await new PluginGrants({ kv, keyMaterial: KEY, fetch: server.fetch, env: () => undefined }).accessToken({ ...fake, id: "other" })).toBeUndefined();
 			// A refusal: sign in again; the token in hand is used until it expires, and none after.
 			server.refresh = "not-r";

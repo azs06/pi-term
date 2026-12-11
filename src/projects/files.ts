@@ -48,7 +48,6 @@ function fileOf(id: string, object: R2Object): ProjectFile {
 	};
 }
 
-/** Every object under `prefix`, page by page. */
 async function* listAll(bucket: R2Bucket, prefix: string): AsyncGenerator<R2Object> {
 	let cursor: string | undefined;
 	do {
@@ -58,7 +57,6 @@ async function* listAll(bucket: R2Bucket, prefix: string): AsyncGenerator<R2Obje
 	} while (cursor);
 }
 
-/** A folder's files, sorted by path, and their total size. */
 export async function listFiles(bucket: R2Bucket, id: string): Promise<Listing> {
 	const files: ProjectFile[] = [];
 	for await (const object of listAll(bucket, filesPrefix(id))) files.push(fileOf(id, object));
@@ -70,7 +68,6 @@ export function readFile(bucket: R2Bucket, id: string, path: string, options?: R
 	return bucket.get(fileKey(id, path), options) as Promise<R2ObjectBody | null>;
 }
 
-/** The MD5 R2 holds at `path` now, or null when there is no file there. */
 export async function currentMd5(bucket: R2Bucket, id: string, path: string): Promise<string | null> {
 	const object = await bucket.head(fileKey(id, path));
 	return object === null ? null : md5Of(object);
@@ -93,7 +90,6 @@ export async function trashObject(bucket: R2Bucket, id: string, path: string, re
 	return { key, md5: md5Of(object) };
 }
 
-/** Why a write would take the folder over its limits, if it would. */
 export function overLimits(listing: Listing, path: string, size: number): { error: string; status: number } | undefined {
 	if (size > projectLimits.fileBytes) return { error: `A file is at most ${Math.floor(projectLimits.fileBytes / 1024 / 1024)} MB.`, status: 413 };
 	const current = listing.files.find((file) => file.path === path);
@@ -132,7 +128,6 @@ export async function putFile(
 	return { file: fileOf(id, stored), unchanged };
 }
 
-/** Delete a file into the trash; false when there was none. */
 export async function deleteFile(bucket: R2Bucket, id: string, path: string): Promise<boolean> {
 	if ((await trashObject(bucket, id, path, "deleted")) === undefined) return false;
 	await bucket.delete(fileKey(id, path));

@@ -1,7 +1,6 @@
 /*
- * A coding session's changes: its changed files, each opening onto its diff in place, against where its branch left
- * the base ("Branch", as its pull request shows them) or against HEAD ("Uncommitted"). Docked beside the session's
- * chat on a wide screen (ChangesPanel, while prefs.changesOpen), a page over it on a phone (ChangesPage, #changes).
+ * Diffs are against where the branch left the base ("Branch", as its pull request shows them) or against HEAD
+ * ("Uncommitted")
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +13,7 @@ import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON } from "../common/icons.ts";
 import { diffNote, drawPatch } from "../projects/patch.ts";
 
-/** Docked beside a coding session's chat on a wide screen: body[data-changes], which style.css makes room for. */
+/** Sets body[data-changes], which style.css makes room for. */
 export function ChangesPanel() {
 	const wide = useMediaQuery(MEDIA.wide);
 	const open = useApp((s) => s.prefs.changesOpen);
@@ -39,7 +38,6 @@ export function ChangesPanel() {
 	);
 }
 
-/** #changes?session=<id>: the page over the chat on a phone (a wide screen shows the panel instead). */
 export function ChangesPage() {
 	const { name, params } = useRoute();
 	const session = Number(params.get("session"));
@@ -129,7 +127,6 @@ function ChangesView({ session, back = false, onClose }: { session: number; back
 	);
 }
 
-/** A file's status as its badge: modified, added (untracked too), deleted, renamed… */
 function badge(code: string): { letter: string; kind: string; title: string } {
 	if (code === "?" || code === "A") return { letter: "A", kind: "added", title: code === "?" ? "New, not committed" : "Added" };
 	if (code === "D") return { letter: "D", kind: "removed", title: "Deleted" };
@@ -163,7 +160,7 @@ function FileRow({ session, scope, file, open, onToggle }: { session: number; sc
 	);
 }
 
-/** A file's diff, asked for when its row opens and drawn below it (the renderer's own elements, so not React's). */
+/** Drawn with the renderer's own elements, not React's. */
 function FileDiff({ session, scope, file }: { session: number; scope: ChangeScope; file: ChangedFile }) {
 	const { data, error, isPending } = useQuery(patchQuery(session, scope, file));
 	const body = useRef<HTMLDivElement>(null);

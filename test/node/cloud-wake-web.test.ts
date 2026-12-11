@@ -3,9 +3,6 @@ import { describe, expect, it } from "vitest";
 import { approvalView, cloudWakeAnswerError, cloudWakeView } from "../../public/app/state.js";
 import { stylesheet } from "../../scripts/css-guard.ts";
 
-// The card the agent raises to wake the cloud machine after a failed start (src/agent-do.ts `askWake`): when and why
-// it failed, where tools run meanwhile, what a start costs, and Approve (wake it) / Deny (not now).
-
 const at = Date.UTC(2026, 9, 21, 14, 5);
 const card = (more: Record<string, unknown> = {}) => ({ id: "cloud-wake:9", kind: "cloud-wake", what: "Wake the cloud machine again?", detail: "", conversationId: "0", at, wake: { at, reason: "container failed to start" }, ...more });
 const time = (when: number) => (when === at ? "14:05" : "?");

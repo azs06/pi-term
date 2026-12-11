@@ -1,17 +1,12 @@
-/* Layout: the gutter beside the chat and the bar (docs/design-system.md §5). */
 :root {
 	--gutter: 16px;
 	/* The theme: the system's, unless Settings chose one. Every colour is light-dark() (tokens.css), so this is all a
 	   theme sets; the sidebar, graphite and dialogs pick theirs the same way. */
 	color-scheme: light dark;
-	/* A coding session's changes, docked beside the chat (02, .changes-*). */
 	--changes-w: clamp(360px, 40vw, 720px);
-	/* The sidebar (04, .sidebar). */
 	--sidebar-w: 268px;
 	--sidebar-rail-w: 56px;
-	/* The sidebar slides, docked or a drawer: fast, then easing in to rest. */
 	--sidebar-slide: var(--duration-slow) var(--ease-emphasized);
-	/* The pages' column (04, .page-view; wider screens in 04 and 07). */
 	--page-x: 16px;
 	--page-top: 20px;
 	--page-lead: 1200px;
@@ -19,7 +14,6 @@
 	--page-max: 1200px;
 	--page-rail: 300px;
 	--measure-prose: 72ch;
-	/* An artifact tile's least width: 260px, and 150px on a phone (two to a row from 344px). */
 	--tile-min: 260px;
 	--card-pad-y: 18px;
 	--card-pad-x: 20px;
@@ -41,11 +35,10 @@
 file-tree-container {
 	color-scheme: inherit;
 }
-/* Bold is the type scale's strong weight, 600: Geist loads 400, 500 and 600. */
+/* Geist loads only 400, 500 and 600 */
 :where(b, strong) {
 	font-weight: 600;
 }
-/* Selected text: the design system's selection tint, with the words it was checked against. */
 ::selection {
 	background: var(--color-text-selection);
 	color: var(--color-text);
@@ -121,8 +114,6 @@ body {
 	outline-offset: var(--focus-ring-offset);
 }
 
-/* The top bar: the menu on the left, the agent in the middle, and the connection only while it is lost on the
-   right (ChatGPT's and Claude's apps). On Files, Today and the other pages: the page's name in the agent's place. */
 .bar {
 	display: grid;
 	/* Equal sides, so the middle stays centred whatever each side holds; when the middle is too wide for that, the sides
@@ -184,7 +175,6 @@ body[data-tab="settings"] .bar,
 body[data-tab="agent-page"] .bar {
 	border-bottom: 1px solid var(--color-border-subtle);
 }
-/* Beside the docked sidebar the agent sits at the chat's left edge (ChatGPT on a computer). */
 @media (min-width: 960px) {
 	.bar {
 		display: flex;
@@ -196,7 +186,7 @@ body[data-tab="agent-page"] .bar {
 	}
 }
 
-/* Line icons, drawn in the text color at the weight of the type. `--icon-size` lets <Icon size={…} /> work cleanly. */
+/* `--icon-size` is set by <Icon size={…} /> */
 .icon {
 	flex: none;
 	width: var(--icon-size, var(--icon-size-xl));
@@ -213,11 +203,7 @@ body[data-tab="agent-page"] .bar {
 .icon.icon-sm {
 	stroke-width: 1.75;
 }
-/*
- * A check's, a review's or a build's state (common/Icon.tsx StatusIcon): the one place green means "passed" rather than
- * an agent working, so it is a tick in a filled disc, never a dot; red a cross, amber a ring (waiting on someone) or an
- * open ring that turns (running). Beside its state in words.
- */
+/* The one place green means "passed" rather than an agent working, so a tick in a filled disc, never a dot */
 .check-icon {
 	flex: none;
 	width: var(--icon-size-md);
@@ -229,7 +215,6 @@ body[data-tab="agent-page"] .bar {
 .check-icon[data-tone="fail"] {
 	color: var(--color-danger);
 }
-/* Amber waits on someone (as the status dot's "your turn"); a build that runs is muted, a ring that turns. */
 .check-icon[data-tone="wait"] {
 	color: var(--color-warning-mark);
 }
@@ -265,7 +250,6 @@ body[data-tab="agent-page"] .bar {
 		transform: rotate(360deg);
 	}
 }
-/* GitHub's mark (common/Icon.tsx GITHUB_ICON): the one filled icon, in the same colour. */
 .icon.icon-filled {
 	fill: currentColor;
 	stroke: none;
@@ -324,8 +308,6 @@ body[data-tab="agent-page"] {
 .chip[data-state="offline"] {
 	color: var(--color-danger);
 }
-/* The project the chat works in: a pill with its name, a tap away from its row in the sidebar. It gives way to the
-   picker: it shrinks within its side of the bar, down to the folder alone on a phone. */
 .project-chip {
 	color: var(--color-text);
 	background: transparent;
@@ -368,8 +350,7 @@ body[data-tab="agent-page"] {
 	background: var(--color-tint-hover);
 }
 
-/* The model picker, in the composer's tool row before the microphone: its name and a chevron in a quiet pill, muted until
-   pointed at. It gives way first on a narrow screen: a select is as wide as its longest option unless allowed to shrink. */
+/* Gives way first on a narrow screen: a select is as wide as its longest option unless allowed to shrink */
 .model {
 	position: relative;
 	display: flex;
@@ -418,7 +399,6 @@ body[data-tab="agent-page"] {
 	color: var(--color-text);
 }
 
-/* Files: unified split-pane workspace on desktop (tree rail + directory/file viewer); single-pane on phones. */
 .files-panel {
 	display: flex;
 	flex-direction: column;
@@ -474,7 +454,6 @@ body[data-tab="agent-page"] {
 	display: none;
 }
 
-/* Left tree rail */
 .files-rail {
 	display: flex;
 	flex-direction: column;
@@ -644,7 +623,6 @@ body[data-tab="agent-page"] {
 	color: var(--color-text-muted);
 }
 
-/* Anchored root metadata footer at the bottom of the left rail */
 .files-rail-foot {
 	flex: none;
 	padding: var(--space-2) var(--space-3);
@@ -668,7 +646,6 @@ body[data-tab="agent-page"] {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* A root's access, a tag (.tag .tag-fill .tag-quiet) in the rail's head. */
 .files-access-pill {
 	flex: none;
 }
@@ -678,7 +655,6 @@ body[data-tab="agent-page"] {
 	color: var(--color-text-muted);
 }
 
-/* Right main workspace (Directory view or File reader) */
 .files-content {
 	display: flex;
 	flex-direction: column;
@@ -854,7 +830,6 @@ body[data-tab="agent-page"] {
 	margin: 0;
 }
 
-/* Directory contents table */
 .files-dir-table {
 	width: 100%;
 	border-collapse: collapse;
@@ -932,7 +907,6 @@ body[data-tab="agent-page"] {
 	color: var(--color-text-muted);
 }
 
-/* Inline README preview card under the directory listing */
 .files-readme-card {
 	margin: var(--space-4) var(--space-4) var(--space-6);
 	border: 1px solid var(--color-border-subtle);
@@ -986,11 +960,6 @@ body[data-tab="agent-page"] {
 	margin-bottom: 0;
 }
 
-/*
- * An empty pane or dialog (a folder with nothing in it, one that would not open, Trash with nothing deleted): in its
- * middle, an icon in a tile, a title, a line or two, and what to do next. The Files setup card below (offline, no
- * folders) is the same parts, left-aligned in a card. Each place says only how much room it takes.
- */
 .empty-state {
 	display: flex;
 	flex-direction: column;
@@ -1132,7 +1101,6 @@ body[data-tab="agent-page"] {
 	border-left: 1px solid var(--color-border-subtle);
 }
 
-/* Inline media stage */
 .files-media-stage {
 	min-height: 100%;
 	padding: var(--space-6);
@@ -1159,7 +1127,6 @@ body[data-tab="agent-page"] {
 	width: min(var(--size-480), 100%);
 }
 
-/* Syntax-highlighted code viewer with line numbers (shared by FilesPanel and Viewer) */
 .file-code-wrap {
 	overflow-x: auto;
 	padding: var(--space-2) 0 var(--space-6);
@@ -1272,7 +1239,6 @@ body[data-tab="agent-page"] {
 	color: var(--color-text-muted);
 }
 
-/* A project: its name and where it lives, a rule out to the far edge, then its state (Amp's sidebar rows). */
 .git-repo summary,
 a.side-row {
 	display: flex;
@@ -1293,8 +1259,6 @@ a.side-row {
 a.side-row:hover {
 	background: var(--color-tint-hover);
 }
-/* An added project and the sessions under it. With sessions, a small chevron at the row's far edge says whether they
-   are shown, and a tap on it folds them (ProjectsSection.tsx). */
 .project-item,
 .project-sessions {
 	display: grid;
@@ -1330,7 +1294,6 @@ a.side-row:hover {
 .project-row-fold .icon {
 	width: var(--icon-size-md);
 	height: var(--icon-size-md);
-	/* Quieter than the row's words until the row is pointed at. */
 	color: var(--color-text-faint);
 	transition:
 		transform var(--duration-base) var(--ease-standard),
@@ -1357,11 +1320,9 @@ a.side-row:hover {
 		padding-right: var(--space-10);
 	}
 }
-/* An added project's row while its page is shown: marked as a chat's row is. */
 a.side-row[aria-current="page"] {
 	background: var(--color-tint-active);
 }
-/* A GitHub project's coding sessions under its row: indented past its icon, shorter, in the muted voice. */
 a.side-row.session-link {
 	min-height: var(--size-36);
 	padding-left: var(--space-10);
@@ -1438,7 +1399,6 @@ a.side-row.session-link[aria-current="page"] {
 	margin: 0;
 	padding: var(--space-0-5) var(--space-2) var(--space-1-5) var(--space-5);
 }
-/* Where a project lives: Mac, cloud, or GitHub only. */
 .project-where {
 	font: var(--type-small);
 	color: var(--color-text-muted);
@@ -1446,7 +1406,6 @@ a.side-row.session-link[aria-current="page"] {
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-md);
 }
-/* An open project: its branch, then the agent's pull requests, set in under the name. */
 .project-branch,
 .project-note {
 	margin: 0;
@@ -1493,7 +1452,6 @@ a.side-row.session-link[aria-current="page"] {
 .pr-meta {
 	font: var(--type-small);
 }
-/* A PR a project page's rail lists past the first five (PullRequestList), and the rail's heading: the rail's only. */
 .pr-list > .pr-extra,
 .pr-list-head {
 	display: none;
@@ -1509,8 +1467,6 @@ a.side-row.session-link[aria-current="page"] {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* The state's tone, on the icon and the words: red for failed; ready (checks passed) and list-row merged in ink, while
-   session PR pills carry the violet merged tone (--pr-merged-*). */
 .pr-ready :is(.pr-icon, .pr-state) {
 	color: var(--color-text);
 }
@@ -1544,7 +1500,6 @@ a.side-row.session-link[aria-current="page"] {
 .project-more:hover > .icon {
 	color: var(--color-text);
 }
-/* A folder's files on its page, and in its Recently deleted: an icon, the name over its size and who wrote it, its buttons. */
 .project-files {
 	list-style: none;
 	margin: 0;
@@ -1603,7 +1558,6 @@ a.side-row.session-link[aria-current="page"] {
 .project-files > li + li {
 	border-top: 1px solid var(--color-border-subtle);
 }
-/* In a card, a file's icon on the card's text edge, as the card's heading is. */
 .project-card .project-file {
 	padding-inline: 0;
 }
@@ -1635,11 +1589,6 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text-muted);
 }
 
-/*
- * An added project's page (#p/<id>): one column, as the other pages are. On a computer the bar is its header (the name,
- * Open in chat and ⋯) and the facts open the page; narrower, its own head: the icon, the name over the facts, Open in
- * chat and ⋯.
- */
 .project-head {
 	display: flex;
 	align-items: center;
@@ -1668,8 +1617,6 @@ a.side-row.session-link[aria-current="page"] {
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
-/* What the project is, at the page's top (ProjectPage.tsx Facts): its facts on one line that wraps between them, never
-   cut, a dot between each; then its copy on the cloud machine, a line of its own, a failed sync in red. */
 .project-facts {
 	display: grid;
 	gap: var(--space-0-5);
@@ -1685,7 +1632,6 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text-muted);
 	overflow-wrap: anywhere;
 }
-/* The lead fact (Folder or repo) sits in a quiet pill; later facts keep a subtle dot between them. */
 .project-fact:first-child {
 	display: inline-flex;
 	align-items: center;
@@ -1697,7 +1643,6 @@ a.side-row.session-link[aria-current="page"] {
 	font: var(--type-label-xs);
 	color: var(--color-text);
 }
-/* The dot after each fact that another fact follows, never trailing after the lead pill or into the status badges. */
 .project-fact:not(:first-child):has(+ .project-fact)::after {
 	content: "·";
 	margin-left: var(--space-2);
@@ -1740,7 +1685,6 @@ a.side-row.session-link[aria-current="page"] {
 .project-fact-link:hover {
 	text-decoration-color: var(--color-text);
 }
-/* Repository card sections: context metadata, local checkout (branch pill + inset changes tree), pull requests, deploys. */
 .repo-meta-row {
 	display: flex;
 	align-items: center;
@@ -1860,7 +1804,6 @@ a.side-row.session-link[aria-current="page"] {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-/* The repo's deploys (ProjectDeploys): main's newest builds, each its state's mark, its name, its state and commit. */
 .project-deploys {
 	margin-top: var(--space-4);
 	padding-top: var(--space-3);
@@ -1913,7 +1856,6 @@ a.side-row.session-link[aria-current="page"] {
 	vertical-align: 1px;
 	white-space: nowrap;
 }
-/* A GitHub project's repo: GitHub's mark before its name. */
 .project-repo {
 	display: inline-flex;
 	align-items: center;
@@ -1935,12 +1877,10 @@ a.side-row.session-link[aria-current="page"] {
 .project-machine.failed {
 	color: var(--color-danger);
 }
-/* On a computer the facts open the page, above its first section. */
 .project-page > .project-facts {
 	margin: 0 0 var(--space-4);
 	max-width: var(--page-lead);
 }
-/* Waiting for the list: the page's shape in grey bars, still (no shimmer to sit through). */
 .project-loading {
 	display: grid;
 	gap: var(--space-3);
@@ -1961,14 +1901,12 @@ a.side-row.session-link[aria-current="page"] {
 	margin-bottom: var(--space-2);
 	border-radius: var(--radius-lg);
 }
-/* A failure said where it happened (a session that didn't start), in red under what failed. */
 .project-error {
 	font: var(--type-small);
 	color: var(--color-danger);
 	margin: var(--space-1-5) 0 0;
 }
-/* Open in chat: an outlined button, the header's one text-button look; open, the state in words (a state of the chat,
-   not work going on, so no dot) and Close as a button of its own. */
+/* Open, its state is a state of the chat, not work going on, so no dot */
 .project-open-button,
 .project-close-button {
 	display: inline-flex;
@@ -2002,7 +1940,6 @@ a.side-row.session-link[aria-current="page"] {
 	height: var(--icon-size-md);
 	stroke-width: 2;
 }
-/* The page's ⋯ (and the phone bar's): a solid, outlined button; dot weight comes from .icon.icon-dots. */
 .project-head-more {
 	min-width: var(--control-h-md);
 	min-height: var(--control-h-md);
@@ -2029,8 +1966,6 @@ a.side-row.session-link[aria-current="page"] {
 	border-radius: var(--radius-lg);
 	font: var(--type-body);
 }
-/* A GitHub project's coding sessions: a new one's task first, then ruled rows, each to its chat: its title (and its
-   branch where the title can't tell it apart), then its PR and how long ago at the far end. */
 .session-list {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto auto;
@@ -2042,8 +1977,7 @@ a.side-row.session-link[aria-current="page"] {
 .session-list > li + li {
 	border-top: 1px solid var(--color-border-faint);
 }
-/* A row: the session's link across it (its title, then its age), and its PR's link over it in the middle column. The
-   row's columns are the item's (subgrid), so the PR's width is the room the row leaves it. */
+/* The row's columns are the item's (subgrid), so the PR's width is the room the row leaves it */
 .session-item {
 	grid-column: 1 / -1;
 	display: grid;
@@ -2199,7 +2133,6 @@ a.side-row.session-link[aria-current="page"] {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* An untitled session's branch in its title's place: a phone's only. */
 .session-title-branch {
 	display: none;
 	font-family: var(--font-mono);
@@ -2235,8 +2168,7 @@ a.side-row.session-link[aria-current="page"] {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-/* A wide list's rows as columns: the title, the PR, what the open PR waits on, how long ago. (The branch stays the
-   row's tooltip and name: a column of it left the titles too little room.) */
+/* The branch stays the row's tooltip: a column of it left the titles too little room */
 #project-sessions {
 	container: sessions / inline-size;
 }
@@ -2245,7 +2177,6 @@ a.side-row.session-link[aria-current="page"] {
 }
 @container sessions (min-width: 720px) {
 	.session-list {
-		/* What a PR waits on as wide as its words, at most 200px: the titles keep the rest. */
 		grid-template-columns: minmax(0, 1fr) auto fit-content(var(--size-200)) auto;
 	}
 	.session-row > .session-checks {
@@ -2273,7 +2204,6 @@ a.side-row.session-link[aria-current="page"] {
 	min-height: 0;
 	padding: var(--space-0-5) var(--space-1-5);
 }
-/* Focused, the box takes the fields' one focus mark (its edge in --focus, two pixels); the text inside, none of its own. */
 .session-new:has(.session-task:focus-visible) {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: -1px;
@@ -2293,7 +2223,6 @@ a.side-row.session-link[aria-current="page"] {
 	margin-bottom: var(--space-4);
 	border-bottom: 1px solid var(--color-border-faint);
 }
-/* A card's name a step under the page's title, so the title leads and the cards' contents carry the page. */
 .project-card-head h2 {
 	display: inline-flex;
 	align-items: center;
@@ -2313,7 +2242,6 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 }
-/* A card head's actions at its far end, side by side (the notes' Ask Main to update and Edit). */
 .project-card-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -2329,10 +2257,6 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text-muted);
 	margin: var(--space-1-5) 0 0;
 }
-/*
- * Inline action links (Show all, Show less, Recently deleted, Retry): crisp ink with an underline so they read
- * unmistakably as interactive links rather than muted labels.
- */
 .text-button,
 .link-button {
 	font: var(--type-label-sm);

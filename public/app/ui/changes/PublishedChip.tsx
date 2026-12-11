@@ -1,12 +1,3 @@
-/*
- * Above the composer: the artifacts this chat put online in the last 24 hours (GET /published, src/published.ts), and a
- * coding session's branch preview. A tap lists them in a popover, a menu row each; a row shows its actions in the list's
- * place: open it, copy its link, make it public or private, hide it from the chat (it stays in Artifacts, and the toast
- * offers it back) or delete it (once confirmed). After 24 hours an artifact leaves the strip on its own; the Artifacts
- * page and a thread's or session's ⋯ menu still list it. A branch preview is Cloudflare's: it opens, its link copies and
- * its build's page opens, and its badge says it is public and PiTerm can't take it down. Nothing while the chat has
- * nothing fresh to show.
- */
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { type ReactNode, type Ref, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
@@ -168,7 +159,6 @@ function RowText({ name, meta }: { name: string; meta: string }) {
 	);
 }
 
-/** A thing in the list: what it is, who can open it, and a chevron to its actions. */
 function ListRow({ rowKey, icon, name, meta, badge, onClick }: { rowKey: string; icon: string; name: string; meta: string; badge: ReactNode; onClick: () => void }) {
 	return (
 		<button type="button" className="menu-row published-row" role="menuitem" data-key={rowKey} onClick={onClick}>
@@ -189,7 +179,6 @@ function ItemBadge({ item }: { item: PublishedItem }) {
 	);
 }
 
-/** A branch preview is Cloudflare's: anyone with its link can open it, and PiTerm can't take it down. */
 function PreviewBadge() {
 	return (
 		<span className="tag tag-quiet published-badge public" title="Anyone with the link can open it. It's managed on Cloudflare, so PiTerm can't take it down.">
@@ -198,7 +187,6 @@ function PreviewBadge() {
 	);
 }
 
-/** The actions' view: its first row names the thing and goes back to the list. */
 function Actions({ ref, name, badge, back, children }: { ref: Ref<HTMLDivElement>; name: string; badge: ReactNode; back: () => void; children: ReactNode }) {
 	return (
 		<div className="published-list" role="group" aria-label={name} ref={ref}>

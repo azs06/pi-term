@@ -58,7 +58,6 @@ async function signingKey(teamDomain: string, kid: string, fetcher: JwksFetcher)
 	return cache.keys.get(kid);
 }
 
-/** Verify an Access JWT; returns who it identifies, or a reason it was refused. */
 export async function verifyAccessJwt(
 	token: string,
 	config: AccessConfig,
@@ -121,7 +120,7 @@ export function accessConfigured(env: AuthEnv): boolean {
 	return Boolean(env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD);
 }
 
-/** Who is calling, or undefined to refuse. Fails closed when nothing is configured. */
+/** Fails closed when neither Access nor a bearer token is configured. */
 export async function authorizeClient(request: Request, env: AuthEnv, fetcher?: JwksFetcher): Promise<Identity | undefined> {
 	if (accessConfigured(env)) {
 		const token = request.headers.get("cf-access-jwt-assertion");
@@ -133,7 +132,6 @@ export async function authorizeClient(request: Request, env: AuthEnv, fetcher?: 
 	return undefined;
 }
 
-/** The header the Worker tells the AgentDO the signed-in user's address in (their Access login). */
 export const USER_EMAIL_HEADER = "x-pi-user-email";
 
 /**

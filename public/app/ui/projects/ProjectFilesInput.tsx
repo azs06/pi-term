@@ -1,4 +1,3 @@
-/* A folder's files: uploaded one at a time from the picker, into the folder's top level under each file's own name. */
 import { sizeLabel } from "../../state.js";
 import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { authHeaders, queryClient } from "../../store/queries.ts";
@@ -7,7 +6,6 @@ import { failed, filesQuery, local, projectFileUrl, refreshGit, withKey } from "
 
 let input: HTMLInputElement | null = null;
 
-/** Upload, for project `id`: the picker opens. */
 export function pickProjectFiles(id: string): void {
 	if (!input) return;
 	input.dataset.project = id;
@@ -25,7 +23,6 @@ async function upload(picked: HTMLInputElement): Promise<void> {
 	if (!id || !files.length) return;
 	const limit = listedProjects()?.limits.fileBytes ?? MAX_ATTACHMENT_BYTES;
 	for (const [i, file] of files.entries()) {
-		// On its page, in the line under its name.
 		setUpload(id, `Uploading ${i + 1} of ${files.length}…`);
 		try {
 			if (file.size > limit) throw new Error(`${file.name} is over ${sizeLabel(limit)}`);
@@ -41,7 +38,6 @@ async function upload(picked: HTMLInputElement): Promise<void> {
 	await refreshGit();
 }
 
-/** #project-files-input: a folder project's Upload, inside the composer's form (not an attach-input). */
 export function ProjectFilesInput() {
 	return (
 		<input

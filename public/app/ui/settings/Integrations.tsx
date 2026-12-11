@@ -1,7 +1,3 @@
-/*
- * Settings → Connectors, built in: services built into pi-term (src/plugins/), a row each drawn from GET /plugins, and
- * a page of its own: the setup checklist until it is signed in, then who uses it and how.
- */
 import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine, mainLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -17,18 +13,15 @@ import { type IntegrationNotice, type Plugin, type PluginField, type PluginsAnsw
 const TOOL_SETTING_WORDS: Record<string, string> = { auto: "Runs unasked", ask: "Asks first", off: "Off" };
 const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
 
-/** What the dialog hands its integration parts: the last list, and what happens on its page. */
 export type IntegrationsShared = {
 	/** What GET /plugins said last (kept through a failure). */
 	answer: PluginsAnswer | undefined;
-	/** Why the last GET /plugins failed, until one answers. */
 	failure: string | undefined;
 	/** When the list last answered: the page's controls are drawn afresh from each answer, as the server has them. */
 	drawn: number;
 	failures: number;
 	/** The integration whose page is open, or opens next. */
 	shown: string | undefined;
-	/** Whether its page is the one on screen. */
 	onPage: boolean;
 	notice: IntegrationNotice | undefined;
 	setNotice: (notice: IntegrationNotice | undefined) => void;
@@ -47,7 +40,6 @@ function useShared(): IntegrationsShared {
 	return shared;
 }
 
-/** List the integrations again (app.js loadIntegrations); a failure is the list's own line. */
 export const reloadIntegrations = () => queryClient.invalidateQueries({ queryKey: qk.plugins });
 
 /** What agents are offered may have changed (added, removed, signed in or out): GET /agents is asked again. */
@@ -55,12 +47,9 @@ const offeredChanged = () => void queryClient.invalidateQueries({ queryKey: qk.a
 
 const pluginPath = (plugin: Plugin) => `/plugins/${encodeURIComponent(plugin.id)}`;
 
-/** Whether it can be signed in to now: the encryption key and its keys are set. */
 const canSignIn = (answer: PluginsAnswer, plugin: Plugin) => answer.canStoreSecrets && plugin.missing.length === 0 && (plugin.setup === null || plugin.setup.keys !== null);
 
 const message = (error: unknown) => (error as Error).message;
-
-/* ---------- The Built in group over Your servers ---------- */
 
 export function IntegrationsGroup() {
 	const { answer, failure, drawn, failures } = useShared();
@@ -86,7 +75,7 @@ export function IntegrationsGroup() {
 			<p id="integrations-note" className="sheet-note connectors-warn" hidden={note === undefined}>
 				{note ?? ""}
 			</p>
-			{/* A build with none (src/plugins/registry.ts) has no Built in group at all, as before there were any. */}
+			{/* A build with none (src/plugins/registry.ts) has no Built in group at all */}
 			<ul id="integrations-list" className="connectors-list settings-card integrations-list">
 				{answer?.plugins.map((plugin) => (
 					<IntegrationRow key={plugin.id} plugin={plugin} />
@@ -96,7 +85,6 @@ export function IntegrationsGroup() {
 	);
 }
 
-/** Its tile: the name's first letter on a square, as Claude's and ChatGPT's connector lists show an app's icon. */
 function Tile({ plugin }: { plugin: Plugin }) {
 	return (
 		<span className="integration-tile" data-plugin={plugin.id} aria-hidden="true">
@@ -105,7 +93,6 @@ function Tile({ plugin }: { plugin: Plugin }) {
 	);
 }
 
-/** Where it stands, at the row's far end: ready, a button to set it up, or the account it is signed in as. */
 function Status({ plugin }: { plugin: Plugin }) {
 	if (!plugin.added) return <span className="setting-value">Not added</span>;
 	if (plugin.draftOnly) return <span className="setting-value">Drafts only</span>;
@@ -135,10 +122,6 @@ function IntegrationRow({ plugin }: { plugin: Plugin }) {
 	);
 }
 
-/**
- * Add, a + as the sidebar's are, named for the integration: on, and Main's or an agent's to use from now on (its row,
- * or its page). A failure shows where it was tapped.
- */
 function AddButton({ plugin }: { plugin: Plugin }) {
 	const { shown, onPage, setNotice } = useShared();
 	const [busy, setBusy] = useState(false);
@@ -170,9 +153,7 @@ function AddButton({ plugin }: { plugin: Plugin }) {
 	);
 }
 
-/* ---------- An integration's page ---------- */
-
-/** The page of the integration shown, drawn from the last list; text typed in its keys and not yet saved stays. */
+/** Text typed in its keys and not yet saved stays */
 export function IntegrationPage() {
 	const { answer, failure, shown } = useShared();
 	if (answer === undefined) return <p className={failure !== undefined ? "sheet-note connectors-warn" : "sheet-note"}>{integrationsView(answer, failure).wait}</p>;
@@ -180,7 +161,6 @@ export function IntegrationPage() {
 	const plugin = answer.plugins.find((each) => each.id === shown);
 	if (plugin === undefined) return null;
 	const signsIn = plugin.auth === "oauth2" && plugin.supported;
-	// The bar names it; under it, its tile and what it does.
 	return (
 		<>
 			<div className="integration-head">
@@ -223,7 +203,6 @@ function NoticeLine({ plugin, answer }: { plugin: Plugin; answer: PluginsAnswer 
 	);
 }
 
-/** What an integration's page asks before something it can't take back: the dialog's words and its red button's. */
 type Confirm = { title: string; body: string; action: string };
 
 /**
@@ -284,7 +263,6 @@ function RemoveButton({ plugin }: { plugin: Plugin }) {
 	);
 }
 
-/** What removing it does, and what stays. */
 function removeWords(plugin: Plugin): string {
 	return plugin.auth === "none" || !plugin.connected
 		? `${mainLabel()} and every agent stop using it. Its settings stay, for when you add it again.`
@@ -307,7 +285,6 @@ function Intro({ plugin }: { plugin: Plugin }) {
 	);
 }
 
-/** Remove, last on an added one's page, with what it does. */
 function RemoveCard({ plugin }: { plugin: Plugin }) {
 	return (
 		<div className="settings-card">
@@ -322,7 +299,6 @@ function RemoveCard({ plugin }: { plugin: Plugin }) {
 	);
 }
 
-/** A link out of the app, to the provider's own page. */
 function OutLink({ label, href }: { label: string; href: string }) {
 	return (
 		<a className="integration-out" href={href} target="_blank" rel="noopener noreferrer">
@@ -332,7 +308,6 @@ function OutLink({ label, href }: { label: string; href: string }) {
 	);
 }
 
-/** Save one setting, then draw the page again; a refusal shows on the page. */
 function useSaveSetting(plugin: Plugin) {
 	const { setNotice } = useShared();
 	return async (key: string, value: unknown) => {
@@ -473,7 +448,6 @@ function KeysForm({ plugin, canStoreSecrets }: { plugin: Plugin; canStoreSecrets
 	);
 }
 
-/** How it stands, in a line: signed in as whom and what it may do, or what it needs. */
 function integrationState(plugin: Plugin): string {
 	if (plugin.draftOnly) return `Drafts only: PiTerm doesn't read or post on ${plugin.label}.`;
 	if (plugin.auth === "none") return "Ready. No sign-in needed.";
@@ -498,11 +472,7 @@ function Line({ words, tone, commands = [], children }: { words: string; tone: s
 	);
 }
 
-/**
- * Once it is set up (or needs nothing): how it stands, the questions its sign-in asks, who uses it, its settings, its
- * tools, what it cost today, then signing out, last. Drawn afresh from each answer of the list (keyed by it), as the
- * server has every value now.
- */
+/** Drawn afresh from each answer of the list (keyed by it), as the server has every value now */
 function Settings({ plugin, answer }: { plugin: Plugin; answer: PluginsAnswer }) {
 	const { drawn } = useShared();
 	return <SettingsCards key={drawn} plugin={plugin} answer={answer} />;

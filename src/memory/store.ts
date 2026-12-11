@@ -66,7 +66,6 @@ export class MemoryStore implements TreeReader {
 		return this.built[l]?.has(i) ?? false;
 	}
 
-	/** The lowest unbuilt node index at level `l`; no node below it needs building. */
 	firstUnbuiltAt(l: number): number {
 		return this.lowest[l] ?? 0;
 	}
@@ -154,12 +153,10 @@ export class MemoryStore implements TreeReader {
 		this.cache.delete(`${l}:${i}`);
 	}
 
-	/** Drop node (l, i) and every node above it. */
 	unbuildUp(l: number, i: number): void {
 		for (let level = l, index = i; 2 ** level <= Math.max(this.messageCount, 1); level++, index >>= 1) this.unbuild(level, index);
 	}
 
-	/** Log indexes of the messages that came from these transcript entries. */
 	messagesOfEntries(entries: readonly number[]): number[] {
 		if (entries.length === 0) return [];
 		const marks = entries.map(() => "?").join(", ");
@@ -178,7 +175,6 @@ export class MemoryStore implements TreeReader {
 		return [...this.storage.sql.exec<{ entry: number }>("SELECT DISTINCT entry FROM optchat_messages WHERE instr(text, ?) > 0", text)].map((row) => row.entry);
 	}
 
-	/** Nodes whose text contains `text`. */
 	nodesQuoting(text: string): { l: number; i: number }[] {
 		return [...this.storage.sql.exec<{ l: number; i: number }>("SELECT l, i FROM optchat_nodes WHERE instr(text, ?) > 0", text)].map(({ l, i }) => ({ l, i }));
 	}

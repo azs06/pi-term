@@ -8,7 +8,6 @@ import type { Item, ToolCtx } from "../types.ts";
 export const FIREBASE = "https://hacker-news.firebaseio.com/v0";
 export const ALGOLIA = "https://hn.algolia.com/api/v1";
 
-/** An item's page on Hacker News: its discussion. */
 export const discussion = (id: number | string) => `https://news.ycombinator.com/item?id=${id}`;
 
 /** How long an item read from Firebase is kept: scores and comment counts move, the rest doesn't. */
@@ -37,7 +36,6 @@ export type FirebaseItem = {
 	readonly dead?: boolean;
 };
 
-/** One search hit as Algolia has it. */
 export type AlgoliaHit = {
 	readonly objectID: string;
 	readonly title?: string | null;
@@ -56,7 +54,6 @@ export type AlgoliaHit = {
 
 const NAMED: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-/** Character references decoded: the named few HN uses, and any numeric one. */
 function unescape(text: string): string {
 	return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, ref: string) => {
 		if (ref[0] !== "#") return NAMED[ref.toLowerCase()] ?? whole;
@@ -77,12 +74,10 @@ export function plainText(html: string | null | undefined): string {
 	return unescape(text).trim();
 }
 
-/** Cut `text` to `chars`, saying so. */
 function clip(text: string, chars: number): string {
 	return text.length > chars ? `${text.slice(0, chars)}… (more in hn_item)` : text;
 }
 
-/** A Firebase item as the host renders it; `textChars` cuts a story's own text in a list. */
 export function itemOf(item: FirebaseItem, textChars?: number): Item {
 	const text = plainText(item.text);
 	const meta: Record<string, string | number> = {};
@@ -105,7 +100,6 @@ export function itemOf(item: FirebaseItem, textChars?: number): Item {
 	};
 }
 
-/** A search hit as the host renders it: a story, or a comment and the story it is on. */
 export function hitOf(hit: AlgoliaHit): Item {
 	const comment = hit.comment_text !== undefined && hit.comment_text !== null;
 	const meta: Record<string, string | number> = {};
@@ -126,17 +120,14 @@ export function hitOf(hit: AlgoliaHit): Item {
 	};
 }
 
-/** Why an answer can't be used, for the tool's refusal. */
 export class HnError extends Error {}
 
-/** GET `url` and parse its JSON; a refusal on any answer but 200. */
 export async function getJson<T>(ctx: ToolCtx, url: string): Promise<T> {
 	const response = await ctx.http(url);
 	if (!response.ok) throw new HnError(`Hacker News answered HTTP ${response.status} for ${new URL(url).pathname}`);
 	return (await response.json()) as T;
 }
 
-/** One item by id, cached for a few minutes; undefined when Firebase has none by that id. */
 export async function readItem(ctx: ToolCtx, id: number): Promise<FirebaseItem | undefined> {
 	const key = `item:${id}`;
 	const cached = ctx.cache.get<FirebaseItem>(key);
@@ -147,7 +138,6 @@ export async function readItem(ctx: ToolCtx, id: number): Promise<FirebaseItem |
 	return item;
 }
 
-/** Items by id, read at once, in their order; those gone (none by the id, deleted, or flagged dead) left out. */
 export async function readItems(ctx: ToolCtx, ids: readonly number[]): Promise<FirebaseItem[]> {
 	const items = await Promise.all(ids.map((id) => readItem(ctx, id)));
 	return items.filter((item): item is FirebaseItem => item !== undefined && item.deleted !== true && item.dead !== true);

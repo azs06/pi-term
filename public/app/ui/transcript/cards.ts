@@ -1,10 +1,5 @@
-/*
- * Folded cards in a chat: scheduled job reports that come one after another fold into one run (Rows.tsx CardRun),
- * so a week of morning briefs is one line between messages instead of a wall of cards.
- */
 import { peek } from "./text.ts";
 
-/** How many job reports in a row it takes to fold them into one run. */
 export const RUN_MIN = 3;
 
 /** A job's report, not a reminder: a reminder is a nudge meant to be seen, so it never folds away. */
@@ -50,7 +45,6 @@ export function cardRuns(ids: readonly string[], mask: string, pinned?: Readonly
 /** ECMAScript Date's maximum representable epoch millisecond value (±8.64e15). */
 const MAX_EPOCH_MS = 8_640_000_000_000_000;
 
-/** Whether `at` is a positive epoch timestamp that `new Date(at)` can format without producing Invalid Date. */
 export function validTimestamp(at: unknown): at is number {
 	return typeof at === "number" && Number.isFinite(at) && at > 0 && at <= MAX_EPOCH_MS;
 }

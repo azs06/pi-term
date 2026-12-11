@@ -1,8 +1,4 @@
-/*
- * Main's threads (docs/threads.md §5), the actions on them: rename or pin (shown at once, then as the server's list has
- * it) and delete (confirmed in #chat-delete, which App renders apart from the sidebar, so the chat being deleted is kept
- * here for it).
- */
+/* #chat-delete is rendered by App apart from the sidebar, so the chat being deleted is kept here for it */
 import { createStore } from "zustand/vanilla";
 import { toast } from "../../lib/toast.ts";
 import { commit, current } from "../../store/conversation.ts";
@@ -12,7 +8,6 @@ import type { State } from "../../store/types.ts";
 
 export type Chat = State["conversations"][number];
 
-/** A chat's name as the list shows it: an untitled one is a new chat. */
 export const chatName = (chat: { title?: string } | undefined): string => chat?.title || "New chat";
 
 /** Each chat's newest title change still in flight: only it may set or take back the name shown (patchChat). */
@@ -62,10 +57,8 @@ export async function patchChat(id: number, change: { title?: string; pinned?: b
 	}
 }
 
-/** The chat #chat-delete asks about, while it is open. */
 export const deleting = createStore<{ chat?: Pick<Chat, "id" | "title">; open: boolean }>(() => ({ open: false }));
 
-/** Delete, once confirmed: ChatDeleteDialog asks, and calls deleteChat on "Delete". */
 export function confirmDelete(chat: Pick<Chat, "id" | "title">): void {
 	deleting.setState({ chat, open: true });
 }

@@ -55,7 +55,6 @@ export class Push {
 		return this.deps.kv.get<Stored[]>(SUBS_KEY) ?? [];
 	}
 
-	/** What the app needs to subscribe: the public key, and how many devices get notifications. */
 	async status() {
 		return { publicKey: vapidPublicKey(await this.keys()), devices: this.subscriptions().length };
 	}
@@ -92,7 +91,6 @@ export class Push {
 		if (!removed.includes(deviceId)) this.deps.kv.put(REMOVED_KEY, [...removed, deviceId].slice(-MAX_REMOVED));
 	}
 
-	/** The devices with a subscription, by id. */
 	subscribedDevices(): Set<string> {
 		return new Set(this.subscriptions().flatMap((s) => (s.deviceId ? [s.deviceId] : [])));
 	}

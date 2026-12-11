@@ -37,7 +37,6 @@ it("lists apps, pages, and shared files newest first, each with its links", asyn
 	expect(items[2]).toMatchObject({ kind: "file", url: "https://pi.example/files/abc/report%20october.csv", publicUrl: null });
 	expect(items[3]).toMatchObject({ kind: "app", publicUrl: "https://apps.example/p/tracker/", publicVersion: 1 });
 
-	// Without hosted apps set up, only the files.
 	expect((await list(false)).map((item) => item.kind)).toEqual(["file", "file"]);
 });
 
@@ -64,7 +63,6 @@ it("deletes a shared file with its public link, and only that file", async () =>
 	expect(await bucket().head(`files/${id}/notes.txt`)).toBeNull();
 	expect(await bucket().head(`public/${id}`)).toBeNull();
 	expect(await bucket().head(`files/${other}/keep.txt`)).not.toBeNull();
-	// Gone already, or not an id at all: nothing to delete, and nothing else touched.
 	expect(await deleteSharedFile(bucket(), id)).toBe(false);
 	expect(await deleteSharedFile(bucket(), "../apps")).toBe(false);
 });

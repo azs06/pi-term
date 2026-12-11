@@ -1,4 +1,3 @@
-/* Add project: a sheet, From GitHub (the repos the App can reach) or New folder (a name). */
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -26,22 +25,18 @@ const reposQuery = {
 	gcTime: 0,
 };
 
-/** Created: the sheet closes, the bar is listed afresh (so the page finds it), and its page opens. */
 async function created(project: Project | undefined): Promise<void> {
 	closeSheet();
 	await refreshGit();
 	if (project?.id) goToProject(project.id);
 }
 
-/** #project-sheet: Add project, from GitHub or a new folder. */
 export function ProjectSheet() {
 	const open = useApp((s) => s.ui.projectSheet);
 	const { data: projects } = useQuery(projectsQuery);
 	const [pane, setPane] = useState<Pane>("pick");
 	const [filter, setFilter] = useState("");
-	/** The repos are asked for (From GitHub was picked in this opening). */
 	const [asked, setAsked] = useState(false);
-	/** An Add's failure, said in the note until the list is drawn again. */
 	const [said, setSaid] = useState<string | undefined>(undefined);
 	const [error, setError] = useState<string | undefined>(undefined);
 	const [creating, setCreating] = useState(false);
@@ -185,7 +180,6 @@ function RepoList({ answer, asked, filter, said, onFailed }: { answer: SheetRepo
 	else if (answer) {
 		const repos = answer.repos ?? [];
 		rows = query ? repos.filter((r) => r.repo.toLowerCase().includes(query) || (r.description ?? "").toLowerCase().includes(query)) : repos;
-		// While searching, how many of them match ("2 of 19 repos").
 		const count = query ? `${rows.length} of ${plural(repos.length, "repo")}` : plural(repos.length, "repo");
 		text = `${count} the App can reach${answer.truncated ? ", more not shown" : ""}`;
 	}
@@ -203,7 +197,6 @@ function RepoList({ answer, asked, filter, said, onFailed }: { answer: SheetRepo
 
 function RepoRow({ r, onFailed }: { r: SheetRepo; onFailed: (text: string) => void }) {
 	const [adding, setAdding] = useState(false);
-	// The owner muted before the repo's name, as GitHub lists them.
 	const slash = r.repo.indexOf("/");
 	const about = [r.description, r.pushedAt && `pushed ${ago(Date.parse(r.pushedAt))}`].filter(Boolean).join(" · ");
 	const badges = [r.private && "Private", r.archived && "Archived"].filter((word): word is string => Boolean(word));

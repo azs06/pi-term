@@ -2,7 +2,6 @@ import { useStore } from "zustand";
 import { Dialog } from "../common/Dialog.tsx";
 import { answerDelete, sheetStore } from "./sheet.ts";
 
-/** #agent-delete: deleting an agent, confirmed as a chat's is (from its menu, or Delete agent in its settings). */
 export function AgentDeleteDialog() {
 	const deleting = useStore(sheetStore, (s) => s.deleting);
 	return (

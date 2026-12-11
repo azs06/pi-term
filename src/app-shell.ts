@@ -46,7 +46,6 @@ export function shellPolicy(url: URL): string {
 /** A file esbuild named by its content's hash (scripts/build.ts: `app/main-<hash>.js`, `app/chunks/<name>-<hash>.js`, their maps, the stylesheet). */
 const HASHED = /^\/app\/(?:chunks\/)?[^/]+-[A-Z0-9]{8}\.(?:js|css)(?:\.map)?$/;
 
-/** An asset response as the browser gets it: the page with its policy, a hashed file cacheable for a year. */
 export function shellResponse(response: Response, url: URL): Response {
 	const page = (response.headers.get("content-type") ?? "").startsWith("text/html");
 	const hashed = response.status === 200 && HASHED.test(url.pathname);

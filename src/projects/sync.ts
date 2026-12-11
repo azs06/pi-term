@@ -38,7 +38,6 @@ export function scanScript(slug: string): string {
 }
 
 export type Scan = {
-	/** The folder isn't on the machine. */
 	readonly absent: boolean;
 	readonly files: Map<string, string>;
 	/** Files over 95 MB: they stay on the machine. */
@@ -132,7 +131,6 @@ export function planWriteBack(base: Base, machine: Side, r2: Side, held: Readonl
 }
 
 export type SyncDownPlan = {
-	/** R2's version goes onto the machine. */
 	readonly downloads: readonly string[];
 	/** Deleted in R2 and unchanged on the machine: deleted there too. */
 	readonly deletes: readonly string[];
@@ -167,7 +165,6 @@ export function baseAfterSyncDown(base: Base, machine: Side, r2: Side, got: Read
 	return next;
 }
 
-/** Split a list into script-sized batches. */
 export function batches<T>(items: readonly T[], size = SYNC_BATCH): T[][] {
 	const out: T[][] = [];
 	for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -202,7 +199,6 @@ export function downloadScript(slug: string, files: readonly { path: string; url
 	].join("\n");
 }
 
-/** The numbers a script reported done (`put`, `got`, or `rm`). */
 export function doneLines(text: string, verb: "put" | "got" | "rm"): Set<number> {
 	return new Set([...text.matchAll(new RegExp(`^${verb} (\\d+)$`, "gm"))].map((match) => Number(match[1])));
 }

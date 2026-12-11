@@ -20,7 +20,6 @@ export type RepoStatus = {
 	readonly ahead: number;
 	readonly behind: number;
 	readonly changes: readonly RepoChange[];
-	/** More files changed than are listed. */
 	readonly more: boolean;
 };
 

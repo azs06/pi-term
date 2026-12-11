@@ -53,7 +53,6 @@ export function machineName(row: MachineRow): string {
 	return row.hostname || row.runnerId;
 }
 
-/** "3h ago" from a time in ms. */
 function ago(at: number, now: number): string {
 	const minutes = Math.max(0, Math.round((now - at) / 60_000));
 	if (minutes < 1) return "just now";
@@ -62,10 +61,6 @@ function ago(at: number, now: number): string {
 
 const PLATFORMS: Record<string, string> = { darwin: "macOS", linux: "Linux", wsl: "Windows (WSL)" };
 
-/**
- * One line per machine: a `*` on the one the chat's work is on (when a chat is given), its name and id, its state, and
- * whether it is primary or Restricted, its platform and when one asleep was last seen.
- */
 export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView, now = Date.now()): string[] {
 	if (rows.length === 0) return ["no machines paired (pt runner-token <id> pairs one)"];
 	return rows.map((row) => {
@@ -140,7 +135,6 @@ export class StatusLines {
 	}
 }
 
-/** A status line without what changes as a run goes. */
 const steady = (line: string) => line.replace(/ · working$/, "");
 
 /**
@@ -153,7 +147,6 @@ export function findMachine(rows: readonly MachineRow[], asked: string): Machine
 	return rows.find((row) => row.runnerId === wanted) ?? rows.find((row) => row.name?.toLowerCase() === wanted) ?? rows.find((row) => row.hostname?.toLowerCase() === wanted);
 }
 
-/** What a move answered, in a line (or the question it asks, and how to say yes). */
 export function moveText(answer: MoveAnswer, asked: string, again: string): string {
 	if (answer.ask) return `${answer.ask.what}\n${answer.ask.detail}\nTo move it, run again with --yes: ${again}`;
 	if (answer.handoff) return `asked the agent to move this chat to ${asked}: its work on the cloud machine is copied first, once you approve its card in the app`;

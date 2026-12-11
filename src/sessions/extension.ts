@@ -18,23 +18,18 @@ import { type SessionListing, type SessionRecord, validBranch } from "./sessions
  * result tells Main to ask the user, `add_project` adds it once they say yes, and `decline` remembers a no.
  */
 
-/** A session found for a start, or why it can't be used. */
 type Found = { readonly session: SessionListing; readonly prState?: string };
 
 export type CodingSessionDeps = {
-	/** The user's projects. */
 	readonly projects: () => readonly Project[];
 	/** Start (or resume, for a branch a live session has) a session: the route's body (src/agent-do.ts startSession). */
 	readonly start: (project: Project, body: Record<string, unknown>) => Promise<{ session: SessionRecord; resumed: boolean; title: string }>;
 	/** A project's live sessions, the most recently active first, with their PR's state when it is tracked. */
 	readonly sessions: (project: Project) => readonly (SessionListing & { readonly prState?: string })[];
-	/** A live session by id, with its title and PR state. */
 	readonly session: (id: number) => Found | undefined;
-	/** The live session on a branch, or the one that opened a PR. */
 	readonly find: (repo: string, by: { readonly branch?: string; readonly pr?: number }) => Found | undefined;
 	/** A pull request's head branch, the repo it is in (a fork's, for a PR from one), and state, from GitHub; none when it can't be read. */
 	readonly pullRequest: (repo: string, number: number) => Promise<{ readonly head: string; readonly headRepo: string; readonly state: "open" | "merged" | "closed" } | undefined>;
-	/** Link a session to the pull request it was started for. */
 	readonly linkPr: (session: SessionRecord, pr: number) => void;
 	/** Send Main's message into a session (keyed by `requestId`), and follow its run. */
 	readonly send: (session: SessionRecord, text: string, requestId: string) => Promise<void>;
@@ -44,7 +39,6 @@ export type CodingSessionDeps = {
 	readonly addProject: (repo: string) => Promise<Project | string>;
 	/** The repos the user said not to add as projects, lower case. */
 	readonly declined: () => readonly string[];
-	/** Remember that the user said not to add this repo. */
 	readonly decline: (repo: string) => void;
 };
 
@@ -168,7 +162,6 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 				await deps.send(found.session, `${MAIN_PREFIX}\n\n${args.message.trim()}`, sendKey);
 				return out(`${named(found.session, found.session.title, found.prState)}: your message went in, and it is working on it.`);
 			}
-			// start
 			if (args.task === undefined || args.task.trim() === "") return out("start needs the task, in full.", true);
 			const before = new Set(deps.projects().map((each) => each.id));
 			const project = await startProject(args.project, args.add_project === true);

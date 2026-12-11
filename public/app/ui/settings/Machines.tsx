@@ -1,8 +1,6 @@
 /*
- * Settings → Machines (General): the user's paired machines, and Add machine, which approves a new machine's pairing
- * code (docs/multi-device.md, PR5; the words and checks are pairing.ts). The sheet goes code, then review (what the
- * machine said of itself, where it asked from, a name and a preset, none chosen for the user), then done. Approving
- * mints nothing here: the machine collects its credential itself, so no credential reaches this page.
+ * Pairing words and checks are in pairing.ts (docs/multi-device.md). Approving mints nothing here: the machine collects
+ * its credential itself, so no credential reaches this page.
  */
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
@@ -200,7 +198,7 @@ export function MachinesSection() {
 
 type Pane = "code" | "review" | "done";
 
-/** #add-machine: a new machine's code, then what it is and what it may do, then approved. Exported for its tests. */
+/** Exported for its tests */
 export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const [pane, setPane] = useState<Pane>("code");
 	const [claim, setClaim] = useState<PairClaim>();
@@ -214,7 +212,6 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 	const codeField = useRef<HTMLInputElement>(null);
 	const nameField = useRef<HTMLInputElement>(null);
 
-	// Each opening starts at the code, with nothing of a code before it.
 	useEffect(() => {
 		if (!open) return;
 		setPane("code");
@@ -261,7 +258,6 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 			try {
 				await api("/pairing/approve", { method: "POST", body: JSON.stringify({ code: claim.code, name: named, preset, ...(replacing === named && { replace: true }) }) });
 			} catch (failed) {
-				// Its id is a paired machine's: say so, and Approve again replaces it.
 				if ((failed as ApiError).status === 409 && /replace/.test((failed as Error).message)) setReplacing(named);
 				throw failed;
 			}

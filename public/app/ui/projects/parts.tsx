@@ -1,4 +1,3 @@
-/* What the sidebar's Projects and a project's page both draw: a repo's state, its branch and changes, the agent's PRs, and the cards' pieces. */
 import { type ComponentPropsWithoutRef, type ReactNode, useState } from "react";
 import { ago, projectRows } from "../../state.js";
 import { goTo } from "../../store/route.ts";
@@ -8,7 +7,6 @@ import { failed, refreshGit } from "./data.ts";
 import { ChangedTree } from "./trees.tsx";
 import type { Git, GithubRepo, Project, PullRequest, Repo } from "../../store/projects.ts";
 
-// A folder, repo, and shared action icons from the canonical registry.
 export { FOLDER_ICON, GITHUB_ICON, projectIcon, REPO_ICON } from "../common/Icon.tsx";
 export {
 	CHEVRON_DOWN_ICON as DOWN_ICON,
@@ -22,7 +20,6 @@ export {
 } from "../common/icons.ts";
 import { CHEVRON_DOWN_ICON as DOWN_ICON, EXTERNAL_ICON } from "../common/icons.ts";
 
-/** A sidebar row of Projects (state.js projectRows): an added project with what it took in, or a clone, or a repo with PRs. */
 export type ProjectRowOf = { key: string; project?: Project; repo?: Repo; ghProject?: GithubRepo };
 
 /** state.js projectRows over the region's types: the added projects first, then the repos no project has. */
@@ -30,7 +27,6 @@ export function rowsOf(added: readonly Project[], git: Git | undefined): Project
 	return projectRows(added, git?.repos ?? [], git?.github ?? []) as ProjectRowOf[];
 }
 
-/** The diff page of one changed file (#diff?repo=…&path=…). */
 export function diffHash(repo: string, path: string): string {
 	return `#diff?${new URLSearchParams({ repo, path })}`;
 }
@@ -40,7 +36,6 @@ export function openCount(prs: readonly PullRequest[] = []): string {
 	return open ? `${open} open PR${open === 1 ? "" : "s"}` : "";
 }
 
-/** A repo's state at the row's far edge: its changes, else its open PRs, else clean. */
 export function repoState(repo: Repo): [className: string, text: string] {
 	const count = repo.changes.length + (repo.more ? "+" : "");
 	return repo.changes.length ? ["git-dirty", `${count} changed`] : openCount(repo.prs) ? ["git-clean", openCount(repo.prs)] : ["git-clean", "clean"];
@@ -52,8 +47,6 @@ const PR_OPEN_ICON = "M6 6.75v6.5M14 13.25V8.5a2 2 0 0 0-2-2H9.5M11 5l-1.5 1.5L1
 const PR_MERGED_ICON = "M6 6.75v6.5M7.2 6.3c1.2 2.4 3 3.7 5.05 3.7";
 const BRANCH_ICON = "M6 4.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM6 12.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM14 5.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM6 7.75v4.5M14 8.75v1a2.75 2.75 0 0 1-2.75 2.75H7.75";
 
-/** What a PR is waiting on, in a few words, and its tone: failed, ready, waiting, merged or done. */
-/** A PR state's tone (prStatus) as a check's coloured mark: none for a merged, closed or plain open one. */
 export function prCheckTone(tone: string): CheckTone | undefined {
 	return tone === "failed" ? "fail" : tone === "ready" ? "ok" : tone === "waiting" ? "wait" : undefined;
 }
@@ -130,15 +123,11 @@ export function PullRequestList({ repo, prs, sessionPrs, openTotal, openMore }: 
 	);
 }
 
-/**
- * A clone's branch, its changed files and pull requests, under its row (its own, or an added project's). `tree`: the
- * changed files' tree is drawn (a folded sidebar row draws it once it is first unfolded: until then nothing needs it).
- * `inCard`: structured Repository card layout on the project page.
- */
+/** `tree`: a folded sidebar row draws the changed files' tree once it is first unfolded: until then nothing needs it */
 export function RepoDetails({ repo, tree = true, machine, machineName, prs, sessionPrs, openTotal, openMore, inCard = false }: { repo: Repo; tree?: boolean; machine?: string; machineName?: string; prs?: readonly PullRequest[]; sessionPrs?: ReadonlySet<number>; openTotal?: number; openMore?: boolean; inCard?: boolean }) {
 	const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 	const count = repo.changes.length + (repo.more ? "+" : "");
-	// The machine's name as the user gave it with several machines (GET /git's `name`); with one, the Mac, as always.
+	// The machine's name as the user gave it with several machines (GET /git's `name`); with one, the Mac.
 	const where = machine === "cloud" ? "Cloud" : machine ? (machineName ?? "Mac") : undefined;
 	const prList = prs ?? repo.prs ?? [];
 	return (
@@ -230,14 +219,12 @@ export function ProjectButton({ run, disabled, children, ref, ...rest }: { run: 
 	);
 }
 
-/** A card's head: its name, then what sits at its far end (a link, a button, a time). */
 export function CardHead({ title, count, note, children }: { title: string; count?: string; note?: string; children?: ReactNode }) {
 	return (
 		<div className="project-card-head">
 			<h2>
 				{title}
 				{count ? <span className="project-card-count">{count}</span> : null}
-				{/* What is said of the card as a whole ("updated 17d ago"), by its name. */}
 				{note ? <span className="project-card-note">{note}</span> : null}
 			</h2>
 			{children}
@@ -245,10 +232,6 @@ export function CardHead({ title, count, note, children }: { title: string; coun
 	);
 }
 
-/**
- * On a phone, a folded card's row: its name, a summary and a down chevron; a tap unfolds the card under it, in place
- * (`controls`: the id of what it unfolds).
- */
 export function FoldToggle({ open, title, summary, controls, disabled, onToggle }: { open: boolean; title: string; summary: string; controls?: string; disabled?: boolean; onToggle: () => void }) {
 	return (
 		<button type="button" className="project-fold-toggle" aria-expanded={open} aria-controls={controls} disabled={disabled} data-static={disabled ? "" : undefined} onClick={onToggle}>
@@ -259,11 +242,7 @@ export function FoldToggle({ open, title, summary, controls, disabled, onToggle 
 	);
 }
 
-/**
- * A session's PR, as the PR list draws one (its icon, its number and state in words, the merged one in ink: green is
- * an agent working), and a link to it on GitHub, in a new tab, its arrow out of a box saying it leaves the app. None
- * without a PR; "#183" alone when its state isn't known.
- */
+/** The merged one in ink: green is an agent working */
 export function SessionPr({ repo, pr, state }: { repo?: string; pr?: number; state?: string }) {
 	if (!pr) return null;
 	const merged = state === "merged";

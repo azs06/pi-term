@@ -23,7 +23,6 @@ import { splitUnbuilt } from "./view.ts";
  * message. An agent's own words around them stay, and no agent entry is forgotten whole.
  */
 
-/** What a forgotten message reads as, everywhere. */
 export const FORGOTTEN = "(forgotten at the user's request)";
 
 /**
@@ -390,7 +389,6 @@ function agentRecords(storage: DurableObjectStorage, strings: readonly string[])
 	return [...found.values()];
 }
 
-/** Plain text with each of `strings` replaced by FORGOTTEN. */
 const scrubText = (text: string, strings: readonly string[]) => strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
 
 /**

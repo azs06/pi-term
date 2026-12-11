@@ -1,11 +1,9 @@
 /*
- * What a reply's HTML may keep (lib/purify.ts applies it), and which requests the controls drawn into it may make
- * (lib/markdown.ts). No imports and no DOM, so the Worker's tests load it too (its patterns against the server's).
+ * No imports and no DOM, so the Worker's tests load it too (its patterns against the server's).
  *
  * A reply's Markdown is the model's, and the model writes what it read: a mail, a web page or a scout's post can make it
- * write raw HTML, which marked passes through. Sanitized with DOMPurify's defaults, that HTML kept buttons, forms,
- * `class` and `data-*`, so a reply could draw a fake share control (`<span class="file-share" data-file-id="…">` with a
- * `<button data-share-action>`) that the document-level handlers answered with the user's token. Now nothing the app's
+ * write raw HTML, which marked passes through. DOMPurify's defaults keep buttons, forms, `class` and `data-*`, enough
+ * for a fake share control that the document-level handlers would answer with the user's token. So nothing the app's
  * controls key on survives: `enhance` builds them after sanitizing, with DOM calls, and the handlers check what they
  * send.
  */
@@ -105,16 +103,11 @@ const APP_REQUESTS: Record<string, { method: string; path: string }> = {
 
 export type ControlRequest = { url: string; method: string };
 
-/**
- * What a shared file's control may send: `share` makes its public link, `unshare` removes it; any other action, or an id
- * that isn't one the server makes, sends nothing.
- */
 export function shareRequest(fileId: string | undefined, action: string | undefined): ControlRequest | undefined {
 	if (fileId === undefined || action === undefined || !FILE_ID.test(fileId) || !Object.hasOwn(SHARE_METHODS, action)) return undefined;
 	return { url: `/share/${encodeURIComponent(fileId)}`, method: SHARE_METHODS[action] as string };
 }
 
-/** What an app's control may send: its public link's `status`, `share` (make or move it) or `unshare`; else nothing. */
 export function appRequest(appName: string | undefined, action: string | undefined): ControlRequest | undefined {
 	if (appName === undefined || action === undefined || !APP_NAME.test(appName) || !Object.hasOwn(APP_REQUESTS, action)) return undefined;
 	const { method, path } = APP_REQUESTS[action] as { method: string; path: string };

@@ -73,7 +73,6 @@ export function modelNamer(choices) {
 	return (id) => (id === OTHER ? "other models" : modelLabel({ choices }, id));
 }
 
-/** No names to hand: each model by its id. */
 const rawName = (id) => (id === OTHER ? "other models" : id);
 
 const format = (metric) => (metric === "cost" ? usd : tokens);
@@ -175,7 +174,6 @@ export function drawChart(report, metric, picked, onPick, width = 640) {
 	return chart;
 }
 
-/** What one picked day cost: a sentence, then each model's part of it. */
 export function dayDetail(report, day, metric, name = rawName) {
 	const found = report.daily.find((d) => d.day === day);
 	const box = html("figcaption", "usage-detail");
@@ -199,7 +197,6 @@ export function dayDetail(report, day, metric, name = rawName) {
 	return box;
 }
 
-/** A model's name, its full id as the tooltip (where it differs). */
 function nameSpan(className, id, name) {
 	const span = html("span", className, name(id));
 	if (id !== OTHER && name(id) !== id) span.title = id;
@@ -208,7 +205,6 @@ function nameSpan(className, id, name) {
 
 const SOURCE_NAMES = { chat: "Your chat", thread: "Other chats", side: "Jobs and helpers", memory: "Memory summaries" };
 
-/** A section of the page: its heading over what it holds. */
 function section(title, ...children) {
 	const box = html("section", "usage-section");
 	box.append(html("h2", "page-sec-head", title), ...children);
@@ -248,7 +244,6 @@ function table(label, heads, rows) {
 	return wrap;
 }
 
-/** A figure on its own: its label over the value, the first one large. */
 function figure(label, value, big = false) {
 	const box = html("div", big ? "usage-figure big" : "usage-figure");
 	box.append(html("span", "usage-figure-label", label));
@@ -258,7 +253,6 @@ function figure(label, value, big = false) {
 	return box;
 }
 
-/** Empty-state card when the selected period has zero model calls. */
 function emptyCard(days) {
 	const box = html("div", "usage-empty");
 	const tile = html("span", "usage-empty-icon");

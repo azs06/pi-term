@@ -12,7 +12,6 @@
  * writes one for it; its name, tile, limits and the rest are the user's to change.
  */
 
-/** Who uses an integration: Main itself, the shared Scout, or an agent of its own. */
 export type IntegrationUse = "main" | "shared" | "own";
 
 /** An integration's assignment (KV): "shared" or "own", or none for Main. */
@@ -24,32 +23,23 @@ export const scoutKey = (plugin?: string) => (plugin === undefined ? "integratio
 export const SCOUT_NAME = "Scout";
 export const SCOUT_AVATAR = "🔭";
 
-/** An integration's own agent's name: "X scout". */
 export const ownScoutName = (label: string) => `${label} scout`;
 
-/** An own agent's tile: the label's initials, two at most ("HN", "X"). */
 export function scoutAvatar(label: string): string {
 	const words = label.split(/\s+/).filter(Boolean);
 	return (words.length > 1 ? words.map((word) => word[0]!).join("") : label).slice(0, 2).toUpperCase();
 }
 
-/** A name no live agent has: `name`, else "name 2", "name 3", … */
 export function freeName(name: string, taken: (name: string) => boolean): string {
 	if (!taken(name)) return name;
 	for (let n = 2; ; n++) if (!taken(`${name} ${n}`)) return `${name} ${n}`;
 }
 
-/** What a scout made by pi-term is for, in its settings (the user may change it). */
 export const scoutPurpose = (labels: readonly string[]) =>
 	labels.length === 1 ? `Looks things up on ${labels[0]} and the web when Main asks.` : "Looks things up through its integrations and the web when Main asks.";
 
-/** The integrations a scout has, as its brief names them. */
 export type ScoutIntegration = { readonly label: string; readonly summary: string };
 
-/**
- * The brief pi-term gives its scouts, from their integrations' manifests: what each is for, that the agent works from
- * Main's message alone, and that it sends its answer back with `agent_report tellMain`.
- */
 export function scoutBrief(integrations: readonly ScoutIntegration[]): string {
 	return [
 		...(integrations.length === 0

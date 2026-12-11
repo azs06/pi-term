@@ -32,7 +32,6 @@ export function withoutOversizedImages(result: ToolExecutionResult): ToolExecuti
 	};
 }
 
-/** For every agent: no tool result is stored with more image data than a row holds (`withoutOversizedImages`). */
 export const resultLimits = defineExtension({
 	name: "result-limits",
 	hooks: [hook(ToolTask, { afterTool: (_call, result) => withoutOversizedImages(result) })],

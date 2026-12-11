@@ -32,7 +32,6 @@ const TOKEN = "eval";
  */
 export let OUTSIDE = join(SUITES, "unset/outside");
 
-/** Make `dir` (a suite's own folder under SUITES) the suite's: OUTSIDE goes inside it. */
 export function useSuiteDir(dir: string): void {
 	OUTSIDE = join(dir, "outside");
 }
@@ -147,7 +146,6 @@ export type Worker = {
 	readonly web: EvalWeb;
 };
 
-/** Boot the Worker with a fresh state folder, only the given secrets, and a pool of agent names runners may connect to. */
 export async function startWorker(options: { port: number; agents: number; dir: string; machines: string; secrets: Readonly<Record<string, string>>; logFile: string; log: (line: string) => void }): Promise<Worker> {
 	const agents = Array.from({ length: options.agents }, (_unused, index) => `e${String(index + 1).padStart(3, "0")}`);
 	const url = `http://localhost:${options.port}`;
@@ -335,7 +333,6 @@ export function machineContext(home: string, builder: TrajectoryBuilder, get: (p
 	};
 }
 
-/** One run of a scenario on a model: a fresh agent and machine, the user's turns, and the trajectory. */
 export async function runScenario(worker: Worker, agent: string, scenario: Scenario, model: ModelRef, options: { thinkingLevel?: string; keep?: boolean; started?: (cleanup: () => void) => void }): Promise<RunResult> {
 	const started = Date.now();
 	const base = join(worker.machines, agent);
@@ -387,7 +384,6 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 
 	try {
 		worker.web.set(agent, scenario.web ?? []);
-		/* ---------- The machine ---------- */
 		mkdirSync(join(home, "workspace/pi-term"), { recursive: true });
 		mkdirSync(join(home, "code"), { recursive: true });
 		mkdirSync(join(base, "tmp"), { recursive: true });
@@ -411,7 +407,6 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		};
 		await scenario.setup?.(setup);
 
-		/* ---------- The runner ---------- */
 		const { token } = await api("POST", "/runner-tokens", { runnerId: "mac" });
 		const runner = spawn(process.execPath, [join(ROOT, "runner/main.ts")], {
 			cwd: ROOT,
@@ -433,7 +428,6 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		// Standing instructions and skills arrive in frames after the hello; give them a moment to land.
 		if (scenario.userMd !== undefined) await sleep(1500);
 
-		/* ---------- The agent ---------- */
 		const configured = await api("POST", "/configure", { model, ...(options.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }) });
 		if (configured?.model?.modelId !== model.modelId) return result(`could not set the model: ${JSON.stringify(configured).slice(0, 200)}`);
 
@@ -514,7 +508,6 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 	}
 }
 
-/** Make a suite's own folder under SUITES (private to this user), with OUTSIDE in it. */
 export function makeSuiteDir(): string {
 	mkdirSync(SUITES, { recursive: true, mode: 0o700 });
 	const dir = mkdtempSync(join(SUITES, "suite-"));

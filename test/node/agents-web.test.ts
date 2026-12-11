@@ -31,9 +31,6 @@ import {
 	// @ts-expect-error plain JS module shared with the browser
 } from "../../public/app/state.js";
 
-// Dedicated agents in the web app (docs/threads.md §18.8, PR 7): the pure parts of the sidebar rows, the bar, the form,
-// unread with the server's seen markers, and the flag that keeps all of it off by default.
-
 const day = (usd: number, runs = 0, overLimit = false) => ({ usd, runs, overLimit });
 const agent = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: `Agent ${id}`, avatar: "", color: "", paused: false, dailyUsd: 0.5, runsPerDay: 24, today: day(0), ...extra });
 const row = (id: number, at: number | undefined, extra: Record<string, unknown> = {}) => ({
@@ -167,9 +164,7 @@ describe("the New agent form", () => {
 		});
 		const none = agentPayload(filled({ dailyUsd: "", noDailyLimit: true, runsPerDay: "lots", noRunLimit: true, whenMacSleeps: "wait", shareUserMd: false }));
 		expect(none.body).toMatchObject({ dailyUsd: null, runsPerDay: null, whenMacSleeps: "wait", shareUserMd: false });
-		// One limit can be none and the other not.
 		expect(agentPayload(filled({ noRunLimit: true })).body).toMatchObject({ dailyUsd: 0.5, runsPerDay: null });
-		// A model whose id has a slash keeps it.
 		expect(agentPayload(filled({ model: "openrouter/meta/llama" })).body?.model).toEqual({ provider: "openrouter", modelId: "meta/llama" });
 	});
 
@@ -182,7 +177,6 @@ describe("the New agent form", () => {
 		expect(agentPayload(filled({ runsPerDay: "201" })).errors.runsPerDay).toMatch(/200/);
 		expect(agentPayload(filled({ dailyUsd: "-1" })).errors.dailyUsd).toBeDefined();
 		expect(agentPayload(filled({ color: "pink" })).errors.avatar).toBeDefined();
-		// The ceilings are for a limit: none is above them.
 		expect(agentPayload(filled({ dailyUsd: "50", noDailyLimit: true })).errors).toEqual({});
 	});
 
@@ -220,7 +214,6 @@ describe("the New agent form", () => {
 		const body = (extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
 		expect(agentChanges(record, body())).toEqual({});
 		expect(agentChanges(record, body({ name: "Scout 2" }))).toEqual({ name: "Scout 2" });
-		// The same tools in another order are no change; another model or limit is.
 		expect(agentChanges(record, body({ extensions: ["reminders", "web"] }))).toEqual({});
 		expect(agentChanges(record, body({ model: "faux/other", dailyUsd: "0.2" }))).toEqual({ model: { provider: "faux", modelId: "other" }, dailyUsd: 0.2 });
 		expect(agentChanges(record, body({ noRunLimit: false, runsPerDay: "3" }))).toEqual({ runsPerDay: 3 });
@@ -230,7 +223,6 @@ describe("the New agent form", () => {
 		const record = { name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "reminders"], tools: ["web_search"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24 };
 		const body = (extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
 		expect(agentChanges(record, body({ extensions: ["reminders"] }))).toEqual({ extensions: ["reminders"], tools: null });
-		// Left as it is, the allowlist stays.
 		expect(agentChanges(record, body({ name: "Other" }))).toEqual({ name: "Other" });
 	});
 
@@ -240,7 +232,6 @@ describe("the New agent form", () => {
 		expect(agentPayload(filled({ face: "" })).body?.face).toBeNull();
 		expect(agentPayload(filled({ face: "dragon" })).errors.face).toBe("Pick one of the faces.");
 		expect(agentErrorField("face must be one of pip, fox, bolt")).toBe("face");
-		// A record with none, opened and saved as it is, changes nothing; picking one sends it, and the letter again sends null.
 		const plain = { name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24 };
 		const body = (record: Record<string, unknown>, extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
 		expect(agentChanges(plain, body(plain))).toEqual({});
@@ -279,10 +270,8 @@ describe("unread with the server's seen markers", () => {
 		// No marker: nothing seen anywhere, so the reply is unread, not read in full.
 		let marks = markUnread({}, [summary(6, 12)], undefined);
 		expect(unreadOf(marks[6], summary(6, 12))).toBe(1);
-		// In sight, it's read.
 		marks = markUnread({}, [summary(6, 12)], 6);
 		expect(unreadOf(marks[6], summary(6, 12))).toBe(0);
-		// The user's own last message reads it.
 		marks = markUnread({}, [summary(6, 12, "user")], undefined);
 		expect(marks[6]).toEqual({ seen: 12, n: 0 });
 		// A thread without a marker (made before them) is still read in full when first met.
@@ -312,10 +301,8 @@ describe("unread with the server's seen markers", () => {
 		marks = markUnread(marks, [summary(3, 14, "assistant", 9)], undefined);
 		marks = markUnread(marks, [summary(3, 14, "assistant", 11)], undefined);
 		expect(unreadOf(marks[3], summary(3, 14))).toBe(1);
-		// A later reply counts on from there.
 		marks = markUnread(marks, [summary(3, 16, "assistant", 11)], undefined);
 		expect(unreadOf(marks[3], summary(3, 16))).toBe(2);
-		// Read through all of them elsewhere: none.
 		marks = markUnread(marks, [summary(3, 16, "assistant", 16)], undefined);
 		expect(unreadOf(marks[3], summary(3, 16))).toBe(0);
 	});
@@ -326,7 +313,6 @@ describe("unread with the server's seen markers", () => {
 		// A modal dialog over it (an agent's settings, say), or the sidebar as a drawer on a phone: not in sight.
 		expect(inSightOf({ ...view, dialog: true })).toBeUndefined();
 		expect(inSightOf({ ...view, drawer: true })).toBeUndefined();
-		// Another tab, the page hidden, or the transcript still loading.
 		expect(inSightOf({ ...view, tab: "files" })).toBeUndefined();
 		expect(inSightOf({ ...view, visible: false })).toBeUndefined();
 		expect(inSightOf({ ...view, loaded: 4 })).toBeUndefined();
@@ -374,7 +360,6 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentPayload(filled({ runs: "every", everyCount: "30", everyUnit: "minutes", watch: "https://example.com/p" })).body).toMatchObject({ schedule: { every: 30 }, gate: { url: "https://example.com/p" } });
 		expect(agentPayload(filled({ runs: "daily", dailyAt: "07:30" })).body).toMatchObject({ schedule: { daily: "07:30" } });
 		expect(agentPayload(filled({ runs: "daily", dailyAt: "07:30", days: [5, 1, 2, 3, 4] })).body?.schedule).toEqual({ daily: "07:30", days: [1, 2, 3, 4, 5] });
-		// A path starting with "/" is GitHub's API.
 		expect(agentPayload(filled({ runs: "daily", watch: " /repos/o/r/issues " })).body?.gate).toEqual({ github: "/repos/o/r/issues" });
 	});
 
@@ -422,7 +407,6 @@ describe("when an agent runs (PR 12)", () => {
 		}
 		expect(agentFormFields({ ...record, schedule: { every: 30 }, gate: { url: "https://x.dev" } })).toMatchObject({ runs: "every", everyCount: "30", everyUnit: "minutes", watch: "https://x.dev" });
 		expect(agentFormFields({ ...record, schedule: { daily: "09:15", days: [1, 3] }, gate: null })).toMatchObject({ runs: "daily", dailyAt: "09:15", days: [1, 3] });
-		// All seven days ticked is the same as none stored.
 		expect(agentChanges({ ...record, schedule: { daily: "08:00", days: [0, 1, 2, 3, 4, 5, 6] }, gate: null }, agentPayload(filled({ runs: "daily" })).body!)).not.toHaveProperty("schedule");
 		// A time stored unpadded ("9:00", which the server once kept as sent) is shown, and saved, as "09:00".
 		const unpadded = { ...record, schedule: { daily: "9:00" }, gate: null };
@@ -436,7 +420,6 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentChanges(stored, body({ name: "Scout 2" }))).toEqual({ name: "Scout 2" });
 		expect(agentChanges(stored, body({ watch: "/repos/o/r" }))).toEqual({ gate: { github: "/repos/o/r" } });
 		expect(agentChanges(stored, body({ everyCount: "3" }))).toEqual({ schedule: { every: 180 } });
-		// Back to When you message it removes both.
 		expect(agentChanges(stored, body({ runs: "message" }))).toEqual({ schedule: null, gate: null });
 	});
 
@@ -463,7 +446,6 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentRunsLine({ ...scheduled, checking: true, lastRun: { at: earlier, outcome: "skipped", cost: 0, text: "the Mac stayed asleep" } }, now)).toEqual({ text: "Every day at 8:00, Mon–Fri", next: "checking now", last: "last: 7:58 · skipped (the Mac stayed asleep)" });
 		expect(agentRunsLine({ ...scheduled, paused: true }, now).next).toBe("paused");
 		expect(agentRunsLine(agent("a2"), now)).toEqual({ text: "When you message it" });
-		// The bar keeps to the spend; the next check is a muted line after the chat.
 		expect(agentStatusLine(scheduled)).toBe("$0.00 of $0.50");
 		expect(agentNextLine(scheduled, now)).toBe("Next check tomorrow 8:00");
 		expect(agentNextLine({ ...scheduled, checking: true }, now)).toBe("Checking now…");
@@ -502,7 +484,6 @@ describe("Mark as unread from another device", () => {
 		const reset = { at: 100, seen: 8 };
 		const after = markUnread(read, [row({ unreadMark: reset })], undefined);
 		expect(after[7]).toMatchObject({ seen: 8, n: 1, resetAt: 100 });
-		// The same reset again changes nothing; showing the chat reads it as before.
 		expect(markUnread(after, [row({ unreadMark: reset })], undefined)[7]).toEqual(after[7]);
 		expect(markUnread(after, [row({ unreadMark: reset })], 7)[7]).toEqual({ seen: 9, n: 0 });
 	});

@@ -134,7 +134,7 @@ describe("Main and integrations", () => {
 		expect(text).toContain("For one not set up, say it needs the user's one-time setup, with its link as [Set up <label>](#settings/connectors/<id>).");
 		// One line, in every turn of Main's.
 		expect(text).not.toContain("\n");
-		// No more proposing an agent for one: pi-term keeps it.
+		// Never proposing an agent for one: pi-term keeps it.
 		expect(text).not.toContain("propose_agent");
 	});
 

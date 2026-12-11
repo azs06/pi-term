@@ -33,7 +33,6 @@ describe("relayOrder", () => {
 		// A chat on the cloud machine, or one no chat is known for (a first request): the primary first.
 		expect(relayOrder(relay({ chat: "cloud" }))).toEqual(["mac", "work", "linux"]);
 		expect(relayOrder(relay())).toEqual(["mac", "work", "linux"]);
-		// A Restricted chat machine is passed over too.
 		expect(relayOrder(relay({ chat: "office" }))).toEqual(["mac", "work", "linux"]);
 	});
 
@@ -58,7 +57,6 @@ describe("relayOrder", () => {
 		expect(relayOrder(relay({ sticky: { machine: "gone", account: "B" } }, { mac: false }, { ...accounts, linux: "A" }))).toEqual(["work", "linux"]);
 		// The chat's machine's account, then the primary's.
 		expect(relayOrder(relay({ chat: "office" }, { mac: false }, { ...accounts, office: "B" }))).toEqual(["work", "linux"]);
-		// Unknown accounts: paired order.
 		expect(relayOrder(relay({}, { mac: false }))).toEqual(["work", "linux"]);
 	});
 });

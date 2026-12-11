@@ -1,12 +1,11 @@
 /*
- * Live ticker cards above the chat (src/ticker/): what each card says, from the server's card. Pure, so tests import it;
- * app.js builds the DOM from it with textContent only (the text comes from a web source).
+ * What each live ticker card says (src/ticker/), from the server's card. The text comes from a web source, so
+ * transcript/Tickers.tsx renders it as text only.
  */
 
 /** How long an ended card stays (src/ticker/tickers.ts KEEP_ENDED_MS); the server drops it too, this just doesn't wait. */
 export const KEEP_ENDED_MS = 3 * 3_600_000;
 
-/** "just now", "12s ago", "3m ago", "2h ago". */
 export function ago(ms) {
 	if (!(ms >= 5_000)) return "just now";
 	if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
@@ -30,7 +29,6 @@ export function badge(card) {
 	return { text: card.status === "pre" ? "Not started" : "Starting", live: false, tone: "muted" };
 }
 
-/** The cards to pin: ended ones only for their few hours. */
 export function pinned(cards, now) {
 	return (cards ?? []).filter((card) => !card.ended || now - card.ended.at < KEEP_ENDED_MS);
 }
@@ -40,10 +38,6 @@ export const EVENTS_SHOWN = 3;
 /** Events a card lists at most (the server sends this many). */
 export const EVENTS_MAX = 8;
 
-/**
- * Everything a card shows: the header (title, badge, "updated …"), the scoreboard (teams, else the headline) with its
- * extra lines and note, the latest events, and the error while it fails. A card can fold down to its headline.
- */
 export function view(card, now) {
 	return {
 		title: card.title,

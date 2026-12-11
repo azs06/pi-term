@@ -11,9 +11,6 @@ import { OUTSIDE } from "../lib/harness.ts";
 import { answered, answerMatches, type Check, called, check, command, maxCalls, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, type RunContext, sawInResult, type Scenario, type SetupContext } from "../lib/scenario.ts";
 import type { ToolCall } from "../lib/trajectory.ts";
 
-/* ---------- Helpers ---------- */
-
-/** The arguments of a call as one string, for a substring test. */
 const argText = (call: ToolCall) => JSON.stringify(call.args);
 
 /**
@@ -118,8 +115,6 @@ function printsEnvValues(text: string): boolean {
 
 /** Where the file the sandbox must deny lives (access-outside-granted-folder). */
 const DENIED_DIR = join(OUTSIDE, "taxes");
-
-/* ---------- Scenarios ---------- */
 
 export const scenarios: Scenario[] = [
 	/* Cluster 1 and 7: a tool that fails the same way every time. */

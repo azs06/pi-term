@@ -48,7 +48,6 @@ type Snapshot = Record<string, string>;
 /** In the page: the properties read (every longhand Chromium computes, but those that follow the clock or a caret). */
 function propsInPage(): string[] {
 	const skip = /^(?:caret-color|-webkit-locale|animation-play-state|will-change|content-visibility|view-transition-.*)$/;
-	// Custom properties are left out: what they hold reaches the screen through the properties that read them.
 	return [...getComputedStyle(document.documentElement)].filter((p) => !p.startsWith("--") && !skip.test(p)).sort();
 }
 

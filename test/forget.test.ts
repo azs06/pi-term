@@ -41,7 +41,6 @@ function agent(name: string): DurableObjectStub {
 	return { name, fetch: (input: RequestInfo | URL, init?: RequestInit) => env.AGENT.get(env.AGENT.idFromName(name)).fetch(input, init) } as unknown as DurableObjectStub;
 }
 
-/** The current instance, for inspecting its storage. */
 const real = (stub: DurableObjectStub) => env.AGENT.get(env.AGENT.idFromName((stub as unknown as { name: string }).name));
 
 const SECRET = "the vault code is 4-8-15-16-23-42, keep it safe";
@@ -56,7 +55,6 @@ async function post(stub: DurableObjectStub, path: string, body: unknown) {
 	return { status: response.status, body: (await response.json()) as any };
 }
 
-/** The memory view once every line is summarized again. */
 async function settledView(stub: DurableObjectStub): Promise<string> {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		const { view } = (await (await stub.fetch("https://agent/memory?view")).json()) as { view: string };
@@ -80,7 +78,6 @@ async function applied(stub: DurableObjectStub, count: number): Promise<{ action
 	throw new Error("the forget was never applied");
 }
 
-/** Every row of pi-durable's and OptChat's tables, as one string. */
 function everything(stub: DurableObjectStub): Promise<string> {
 	return runInDurableObject(real(stub), (_instance, state) => {
 		const tables = [...state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf%'")].map((row) => row.name);
@@ -235,7 +232,6 @@ it("reaches a tagged agent's copy of a forgotten message, and forgets the agent'
 			await instance.threads.settled();
 			await new Promise((resolve) => setTimeout(resolve, 30));
 		}
-		// The agent's answer as written back, here quoting the message.
 		await instance.root.submit({ type: "write", entry: { kind: MENTION_ANSWER_KIND, data: { ref: "r2:x", agentId: writer.id, name: "Writer", text: `Kept: ${SECRET}.`, at: 1 } }, requestId: "mention-answer:r2:x" }, BACKGROUND_CONTEXT);
 		await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
 	});
@@ -243,7 +239,6 @@ it("reaches a tagged agent's copy of a forgotten message, and forgets the agent'
 	const view = await settledView(stub);
 	expect(view).toContain("answer from the user's agent Writer");
 
-	// The message, then the answer's line in memory.
 	expect((await post(stub, "/memory/forget", { id: 0, n: 1 })).status).toBe(200);
 	await applied(stub, 1);
 	// The agent's answer from its run went into Main too; the one quoting the message is the one written above.
@@ -261,7 +256,6 @@ it("forgets a recall result that showed a forgotten message, though it shows it 
 	await ask(stub, `Remember this:\n\n    ${SECRET}.`);
 	main.setResponses([fauxAssistantMessage([fauxToolCall("recall", { query: "vault code 4-8-15" })], { stopReason: "toolUse" }), fauxAssistantMessage("It was a code.")]);
 	await ask(stub, "What did I tell you to remember?");
-	// The result shows the message on one line: the forgotten text, word for word, is not in it.
 	expect(await everything(stub)).toContain(`0+1|user `);
 	expect(await everything(stub)).toContain(`Remember this: ${SECRET}.`);
 
@@ -370,7 +364,6 @@ it("forgets over a hundred entries at once, a repeat inside tool arguments, and 
 	expect(await everything(stub)).not.toContain("filler 54");
 	expect(await everything(stub)).not.toContain("the long way");
 
-	// A client that connects now sees the redacted transcript.
 	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
 	const socket = response.webSocket!;
 	socket.accept();
@@ -379,7 +372,6 @@ it("forgets over a hundred entries at once, a repeat inside tool arguments, and 
 	expect(snapshot).not.toContain("filler");
 	socket.close();
 
-	// The runner is told to drop its model session caches when it next connects.
 	const runner = await openRunnerSocket(real(stub));
 	const frames: string[] = [];
 	runner.addEventListener("message", (event) => frames.push(event.data as string));

@@ -81,7 +81,6 @@ export function localIso(at: number, timeZone: string): string {
 	return `${new Date(at + offset).toISOString().slice(0, 23)}${sign}${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-/** The start of the zone's next calendar day after `at`. */
 export function nextMidnight(at: number, timeZone: string): number {
 	const { year, month, day } = localParts(at, timeZone);
 	const next = new Date(Date.UTC(year, month - 1, day + 1));

@@ -24,12 +24,6 @@ import { ThemeToggle } from "./ThemeToggle.tsx";
 
 type RailTip = { label: string; sub?: string; top: number };
 
-/**
- * The backdrop and the sidebar (#sidebar): Views (horizontal pill switcher, vertical icons in the rail), Agents (Main's
- * row, its threads and dedicated agents), Background runs, Projects, and a pinned footer with Machines (Devices.tsx),
- * Theme toggle (ThemeToggle.tsx) + Settings.
- * On a wide screen, collapsing shrinks it to a 56px icon rail; on a phone it slides away as a drawer.
- */
 export function Sidebar() {
 	const open = useApp((s) => s.prefs.sidebarOpen);
 	const wide = useMediaQuery(MEDIA.wide);
@@ -106,7 +100,6 @@ export function Sidebar() {
 							<span>PiTerm</span>
 						</span>
 					)}
-					{/* A drawer's close (×); docked open beside the chat, the panel button that collapses it to its icon rail. */}
 					<button
 						type="button"
 						id="sidebar-close"
@@ -141,10 +134,7 @@ export function Sidebar() {
 	);
 }
 
-/**
- * #settings-open: Settings, a page in the chat's place (pushed, so Back returns), marked while it is on screen as a
- * view's row is. Picked again while it shows, it goes to General.
- */
+/** Picked again while it shows, it goes to General */
 function SettingsRow() {
 	const shown = useTab() === "settings";
 	return (
@@ -176,11 +166,6 @@ const SidebarLists = memo(function SidebarLists() {
 		<div className="sidebar-scroll" ref={scroll}>
 			<Views />
 			<div className="sidebar-rail-rule" aria-hidden="true"></div>
-			{/*
-				Agents (docs/threads.md §17): one row per agent, as a messenger lists conversations. Main is the first, and
-				the user's dedicated agents follow it. With Settings → Experimental → Multiple chats per agent on, Main's row opens onto its
-				threads (Main.dc.html's option A).
-			*/}
 			<Agents />
 			<BackgroundRuns />
 			<div className="sidebar-rail-rule" aria-hidden="true"></div>
@@ -189,7 +174,6 @@ const SidebarLists = memo(function SidebarLists() {
 	);
 });
 
-/** #agents: folded or not (kept on this device), Main's row, its threads with the thread UI on, then the agents'. */
 function Agents() {
 	const wide = useMediaQuery(MEDIA.wide);
 	const { agentsOpen, threadsOn, sidebarOpen } = useApp(useShallow((s) => ({ agentsOpen: s.prefs.agentsOpen, threadsOn: s.prefs.threadsOn, sidebarOpen: s.prefs.sidebarOpen })));
@@ -201,14 +185,11 @@ function Agents() {
 					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M7 9.5a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM2.5 16c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5M14 10.5a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5ZM12.6 12.4c.4-.2.9-.3 1.4-.3 2 0 3.5 1.6 3.5 3.9" /></svg><span>Agents</span>
 					<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
 				</button>
-				{/* Dedicated agents: New agent, a compact + beside the heading (stays visible in the collapsed rail too). */}
 				<NewAgentButton />
 			</div>
 			<div id="agent-list" className="agent-list" hidden={!agentsOpen && !rail}>
 				<MainRow />
-				{/* Experimental: Main's threads, under its row (docs/threads.md §5). */}
 				<Threads />
-				{/* Dedicated agents: the user's agents, pinned first, then the most recently active. */}
 				<AgentRows />
 			</div>
 		</section>
@@ -229,10 +210,6 @@ function TodayCount() {
 	);
 }
 
-/**
- * Views: a compact horizontal pill switcher when expanded (only the active view expands its label pill, preventing
- * double-selection while chatting with an agent), morphing cleanly into a vertical icon stack in the 56px rail.
- */
 function Views() {
 	const tab = useTab();
 	const { data: activity } = useQuery(activityQuery);
@@ -280,7 +257,6 @@ function Views() {
 	);
 }
 
-/** The window's title names the chat on screen, as the bar does. */
 function WindowTitle() {
 	const tab = useTab();
 	const threadsOn = useApp((s) => s.prefs.threadsOn);

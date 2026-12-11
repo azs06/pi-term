@@ -52,7 +52,6 @@ async function mac(stub: DurableObjectStub, files: Record<string, Uint8Array>, p
 	return calls;
 }
 
-/** Runs one share_file call and returns the tool result text. */
 async function share(stub: DurableObjectStub, path: string): Promise<{ text: string; isError?: boolean }> {
 	let seen: { content: { text?: string }[]; isError?: boolean } | undefined;
 	faux.setResponses([

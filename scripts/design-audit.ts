@@ -85,7 +85,6 @@ for (const f of files) {
 const undefinedUsed = [...used.keys()].filter((v) => !defined.has(v));
 const definedUnused = [...defined].filter((v) => !used.has(v));
 
-// Typography.
 const sizes = new Map<string, number>();
 const shorthand = new Map<string, number>();
 const typeTokens = new Map<string, number>();

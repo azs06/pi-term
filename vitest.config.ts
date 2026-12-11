@@ -15,7 +15,6 @@ function testConfig(): string {
 	const config = JSON.parse(json);
 	delete config.containers;
 	delete config.artifacts;
-	// Remote-only services; tests supply fakes. The local workerd predates the deployed compatibility date.
 	delete config.ai;
 	delete config.browser;
 	delete config.send_email;

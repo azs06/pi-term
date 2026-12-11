@@ -53,14 +53,11 @@ export type ConversationSummary = {
 	readonly id: number;
 	readonly kind: "main" | "thread" | "temp" | "agent" | "session";
 	readonly title: string;
-	/** The chat's own model; none until one is set. */
 	readonly model?: ModelRef;
 	readonly thinkingLevel?: string;
 	readonly updatedAt: number;
 	readonly pinned: boolean;
-	/** A run is going. */
 	readonly busy: boolean;
-	/** The last thing said in it; none for a conversation with nothing said yet. */
 	readonly last?: LastMessage;
 	/**
 	 * The newest entry the user has had on screen in it, on any device (KV `seen:<id>`, docs/threads.md §18.8): a reply
@@ -105,10 +102,8 @@ export type ConversationSummary = {
 	};
 };
 
-/** What `userConversation` says of one of the user's conversations: which kind, and the agent it is or belongs to. */
 export type UserConversation = { readonly kind: "main" | ConversationKind; readonly agentId?: string };
 
-/** A search match: where in which chat, with the words around it. */
 export type SearchHit = { readonly conversationId: number; readonly title: string; readonly entryId: number; readonly snippet: string; readonly at: number };
 
 export type ConversationRow = {
@@ -127,13 +122,10 @@ export type ConversationRow = {
 	readonly unwatchedAt?: number;
 	/** Being kept as a chat ("Keep it as a chat"), with steps of that left to do: a retry or the next start finishes it. */
 	readonly keeping: boolean;
-	/** The last entry copied into the search corpus. */
 	readonly indexedTo: number;
 	/** The last entry of the last run whose end was handled in full (answer pushed, title, compaction, reconcile). */
 	readonly handledTo: number;
-	/** The last entry the usage reconcile read. */
 	readonly reconciledTo: number;
-	/** The agent (`pt_agents.id`) this is the conversation of. */
 	readonly agentId?: string;
 };
 
@@ -142,13 +134,10 @@ export const PURGE_PENDING_KEY = "purge-pending";
 /** When the oldest id in `purge-pending` was queued, for the alarm's restart check. */
 export const PURGE_SINCE_KEY = "purge-pending-since";
 
-/** How long a title may be, the user's or one made from the first message. */
 export const TITLE_CHARS = 60;
 
-/** How long a summary's last message may be. */
 export const LAST_CHARS = 140;
 
-/** Where a conversation's last message is kept, for the sidebar. */
 export const LAST_PREFIX = "pt.last:";
 export const lastKey = (id: number) => `${LAST_PREFIX}${id}`;
 /** The newest entry the user has seen in a conversation (`ConversationSummary.seen`). */
@@ -246,7 +235,6 @@ const fromRow = (row: Row): ConversationRow => ({
 	...(row.agent_id === null ? {} : { agentId: row.agent_id }),
 });
 
-/** One line, at most `TITLE_CHARS`, cut with an ellipsis. */
 export function shortTitle(text: string): string {
 	const line = text.replace(/\s+/g, " ").trim();
 	return line.length <= TITLE_CHARS ? line : `${line.slice(0, TITLE_CHARS - 1).trimEnd()}…`;
@@ -260,7 +248,6 @@ export function entryText(entry: EntryRecord): string {
 	return content.flatMap((part) => (part?.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n").trim();
 }
 
-/** A message's words on one line, cut to `LAST_CHARS`. */
 export function lastLine(text: string): string {
 	const line = text.replace(/\s+/g, " ").trim();
 	return line.length <= LAST_CHARS ? line : `${line.slice(0, LAST_CHARS - 1).trimEnd()}…`;
@@ -352,7 +339,6 @@ export type ConversationsDeps = {
 	readonly harness: () => Harness;
 	readonly root: () => Conversation;
 	readonly models: () => Pick<Models, "getModel"> | undefined;
-	/** What a new chat's conversation gets: its tools and prompt for `kind`, on `model`. */
 	readonly agentFor: (kind: ConversationKind, model: ModelRef, thinkingLevel?: string) => AgentChange;
 	readonly now?: () => number;
 };
@@ -386,7 +372,6 @@ export class Conversations {
 		return found === undefined ? undefined : fromRow(found);
 	}
 
-	/** The row of a chat the user still has (not deleted). */
 	live(id: number): ConversationRow | undefined {
 		const row = this.row(id);
 		return row === undefined || row.deletedAt !== undefined ? undefined : row;
@@ -415,7 +400,6 @@ export class Conversations {
 		return kind === "thread" || kind === "agent" || kind === "session";
 	}
 
-	/** Whether this is a live coding session. */
 	isSession(id: ConversationId | number): boolean {
 		return this.live(id as number)?.kind === "session";
 	}
@@ -426,17 +410,14 @@ export class Conversations {
 		return row?.kind === "agent" ? row.agentId : undefined;
 	}
 
-	/** Whether this is a temporary chat still going. */
 	isTemp(id: ConversationId | number): boolean {
 		return this.live(id as number)?.kind === "temp";
 	}
 
-	/** The temporary chats still going. */
 	liveTemps(): ConversationRow[] {
 		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind = 'temp' AND deleted_at IS NULL").toArray().map(fromRow);
 	}
 
-	/** The earliest deadline of a temporary chat still going; none without one. */
 	nextExpiry(): number | undefined {
 		const at = this.sql<{ at: number | null }>("SELECT MIN(expires_at) AS at FROM pt_conversations WHERE kind = 'temp' AND deleted_at IS NULL").one().at;
 		return at ?? undefined;
@@ -489,7 +470,6 @@ export class Conversations {
 		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind IN ('thread', 'temp', 'session') AND deleted_at IS NULL ORDER BY id").toArray().map(fromRow);
 	}
 
-	/** The ids of every chat the user still has. */
 	liveIds(): number[] {
 		return this.sql<{ id: number }>("SELECT id FROM pt_conversations WHERE deleted_at IS NULL").toArray().map((row) => row.id);
 	}
@@ -558,7 +538,6 @@ export class Conversations {
 		this.sql("UPDATE pt_conversations SET title = ?, title_auto = 0 WHERE id = ?", name, conversationId);
 	}
 
-	/** The live agents' rows, the most recently active first. */
 	liveAgents(): ConversationRow[] {
 		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind = 'agent' AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC").toArray().map(fromRow);
 	}
@@ -590,7 +569,6 @@ export class Conversations {
 		return { conversations: page, ...(rows.length > limit ? { next: String(offset + limit) } : {}) };
 	}
 
-	/** A row as the list shows it, with the conversation's model, whether it is working, and the last thing said in it. */
 	async summary(row: ConversationRow): Promise<ConversationSummary> {
 		const id = row.id as unknown as ConversationId;
 		const [agent, live] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context)]);
@@ -612,7 +590,6 @@ export class Conversations {
 		};
 	}
 
-	/** The main chat as the first row of the sidebar: its model, whether it is working, and the last thing said. */
 	async mainSummary(): Promise<ConversationSummary> {
 		const id = ROOT_CONVERSATION_ID;
 		const [agent, live, last] = await Promise.all([this.deps.harness().snapshot(AgentDoc, id, context), this.deps.harness().snapshot(LiveDoc, id, context), this.last(id)]);
@@ -762,7 +739,6 @@ export class Conversations {
 		kv.put(SEEN_CHECKED_KEY, true);
 	}
 
-	/** A conversation's newest entry id; none when it has no entries (or isn't there). */
 	private async newestEntry(id: number): Promise<number | undefined> {
 		const conversation = await this.deps.harness().conversation(id as ConversationId, context);
 		// Newest first.
@@ -949,12 +925,10 @@ export class Conversations {
 		return false;
 	}
 
-	/** The first thing said in a thread by `role`, from the search corpus. */
 	firstText(id: number, role: "user" | "assistant"): string | undefined {
 		return this.sql<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ? AND role = ? ORDER BY entry_id LIMIT 1", id, role).toArray()[0]?.text;
 	}
 
-	/** The last thing said in a thread by `role` after entry `after` and up to entry `upTo`, from the search corpus. */
 	lastText(id: number, role: "user" | "assistant", after = 0, upTo = Number.MAX_SAFE_INTEGER): string | undefined {
 		return this.sql<{ text: string }>(
 			"SELECT text FROM pt_thread_text WHERE conversation_id = ? AND role = ? AND entry_id > ? AND entry_id <= ? ORDER BY entry_id DESC LIMIT 1",
@@ -965,7 +939,6 @@ export class Conversations {
 		).toArray()[0]?.text;
 	}
 
-	/** Everything said in a thread by `role` after entry `after` and up to entry `upTo`, oldest first, from the search corpus. */
 	texts(id: number, role: "user" | "assistant", after: number, upTo: number): string[] {
 		return this.sql<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ? AND role = ? AND entry_id > ? AND entry_id <= ? ORDER BY entry_id", id, role, after, upTo)
 			.toArray()
@@ -977,7 +950,6 @@ export class Conversations {
 		this.sql("UPDATE pt_conversations SET handled_to = ? WHERE id = ? AND handled_to < ?", entryId, id, entryId);
 	}
 
-	/** The usage reconcile's cursor for a chat. */
 	reconciledTo(id: number): number {
 		return this.row(id)?.reconciledTo ?? 0;
 	}

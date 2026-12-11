@@ -1,6 +1,5 @@
 /*
- * Tagging with "@" in the composer: the token being typed at the caret, what it may tag, and what a pick does to the
- * text. Agents get the message in their own chats (src/agents/mentions.ts); chats, projects, artifacts and files are
+ * Agents get the message in their own chats (src/agents/mentions.ts); chats, projects, artifacts and files are
  * named to the model by a line under the message (state.js `tagLine`), as attached files are.
  */
 import { mainLabel, type SummaryAgent } from "../../state.js";
@@ -9,10 +8,6 @@ import type { DotTone } from "../common/dots.ts";
 import type { FaceExpression } from "../common/faces.ts";
 import { RUN_FACE, RUN_TONE, type RunState, runWords } from "../transcript/live.ts";
 
-/**
- * An agent's row in the picker: its tile, and its state as its sidebar row says it (live.ts rowRun): the dot and the
- * word, its face to match (a paused one's eyes closed), and nothing at all while it is idle.
- */
 export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar" | "color" | "face" | "paused" | "pausedReason">, run: RunState | undefined): Candidate {
 	return {
 		key: `agent:${agent.id}`,
@@ -24,10 +19,6 @@ export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar
 	};
 }
 
-/**
- * Main's row in the picker (offered outside Main's chat), as an agent's: its tile (its face when it wears one, else its
- * M: state.js mainTile) and its state as its sidebar row says it (live.ts mainRun), the dot, word and face together.
- */
 export function mainCandidate(tile: Tile, run: RunState | undefined): Candidate {
 	return agentCandidate({ id: MAIN_TAG, name: mainLabel(), avatar: tile.avatar ?? "", color: "", face: tile.face, paused: false, pausedReason: undefined }, run);
 }
@@ -35,22 +26,19 @@ export function mainCandidate(tile: Tile, run: RunState | undefined): Candidate 
 /** A "@" being typed: where it starts in the text, and what follows it up to the caret. */
 export type Token = { start: number; query: string };
 
-/** One row of the picker. A folder's row (`folder`) types its path and lists what is in it, tagging nothing yet. */
+/** A folder's row (`folder`) types its path and lists what is in it, tagging nothing yet. */
 export type Candidate = {
 	key: string;
 	section: Section;
 	label: string;
 	detail?: string;
 	tile?: Tile;
-	/** The face's expression, for a tile that wears one (a paused agent's eyes are closed, as on its sidebar row). */
 	expression?: FaceExpression;
-	/** An agent's status dot, beside its state in `detail`, as on its sidebar row. */
 	tone?: DotTone;
 	mention?: Mention;
 	folder?: boolean;
 	/** Its own icon, where its kind has one (a project: a folder, or a repo), else its section's. */
 	icon?: string;
-	/** Project icon metadata so custom icons, colours and emoji draw identically in the "@" menu. */
 	project?: { kind?: string; repo?: string; icon?: string; color?: string };
 };
 
@@ -77,7 +65,6 @@ export function tokenAt(text: string, caret: number): Token | undefined {
 	return { start: caret - query.length - 1, query };
 }
 
-/** Text matched as itself in a RegExp. */
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** How well a label fits what was typed: 3 its start, 2 a word's start, 1 anywhere, 0 not at all. */
@@ -90,7 +77,6 @@ export function score(label: string, query: string): number {
 	return l.includes(q) ? 1 : 0;
 }
 
-/** The candidates that fit, best first within each section, sections in order, at most `PER_SECTION` each. */
 export function rank(candidates: readonly Candidate[], query: string): Candidate[] {
 	const out: Candidate[] = [];
 	for (const section of SECTIONS) {

@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
 import { agentAskParts, agentAskView, askNotSent, askNotSentBody, emptyState, groupTools, learnPluginLabels, linkTo, reportPieces, transcript } from "../../public/app/state.js";
 
-// Main asking an agent, and the agent's answer, in Main's chat (ranked change 5 of the integrations review): the step
-// reads "Asked Scout: …", then "Scout is working…" while it does, and the answer is a card with the agent's tile, its
-// words as plain text with only its integrations' links live, and the host's chips for what it read.
-
 const header = (name: string, id: string, ref: string) => `[Message from agent ${name} (${id}), not from the user · ref ${ref}]`;
 const user = (id: number, text: string) => ({ id, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text }], timestamp: 1_000 + id }] });
 const ask = (id: number, args: object) => ({ id, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: `call${id}`, name: "agents", arguments: args }], stopReason: "toolUse" }] });

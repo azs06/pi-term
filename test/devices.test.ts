@@ -9,7 +9,6 @@ import type { GitHubNotice } from "../src/github/webhook.ts";
 import { cleanLabel, deviceId, deviceKind, Devices, labelFromUserAgent, MAX_DEVICES } from "../src/push/devices.ts";
 import { b64url } from "../src/push/webpush.ts";
 
-/** A SyncKvStorage in memory that counts its writes. */
 function memoryKv() {
 	const map = new Map<string, unknown>();
 	const kv = {
@@ -84,7 +83,6 @@ describe("the device store", () => {
 		expect(devices.list()).toHaveLength(30);
 		expect(devices.get("device-0000")).toBeUndefined();
 		expect(devices.get("device-0030")).toBeDefined();
-		// Seen again, an old device moves to the front and is kept.
 		devices.touch("device-0001", "web", "Browser", 10 * 60_000);
 		devices.touch("device-0099", "web", "Browser", 10 * 60_000 + 1);
 		expect(devices.get("device-0001")).toBeDefined();
@@ -193,7 +191,6 @@ describe("presence and viewing", () => {
 	it("counts a device viewing while it is visible and was heard from within 90s", async () => {
 		const stub = agent("devices-viewing");
 		const phone = await openClient(stub, "?device=phone-0001&kind=pwa");
-		// Visible until it says otherwise.
 		expect(await viewing(stub)).toEqual(["phone-0001"]);
 		await phone.presence(false);
 		expect(await viewing(stub)).toEqual([]);
@@ -267,7 +264,6 @@ describe("notifications by device", () => {
 	it("keeps one subscription per device, and tests one device on request, even one in use", async () => {
 		const stub = agent("devices-subscribe");
 		await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/old"), deviceId: "phone-0001" } });
-		// The browser renewed its subscription: the new one replaces the old.
 		expect((await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/new"), deviceId: "phone-0001" } })).body).toEqual({ devices: 1 });
 		await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/laptop"), deviceId: "laptop-001" } });
 		await openClient(stub, "?device=phone-0001&kind=pwa");
@@ -287,7 +283,6 @@ describe("devices and chats", () => {
 		const viewed = (id: number) => run(stub, (instance) => instance.clients.viewing(id) as boolean);
 		expect(await viewed(thread)).toBe(true);
 		expect(await viewed(1)).toBe(false);
-		// Watching it in a tab in the background is not viewing it.
 		await laptop.presence(false);
 		expect(await viewed(thread)).toBe(false);
 		await laptop.presence(true);
@@ -295,7 +290,6 @@ describe("devices and chats", () => {
 		await laptop.until(() => laptop.received.some((m) => typeof m !== "string" && m.type === "opened" && m.requestId === "to-main"));
 		expect(await viewed(1)).toBe(true);
 		expect(await viewed(thread)).toBe(false);
-		// The switch kept what the socket said of its device.
 		expect(await viewing(stub)).toEqual(["laptop-001"]);
 		expect(await run(stub, (_instance, state) => state.getWebSockets("client")[0]!.deserializeAttachment())).toMatchObject({ deviceId: "laptop-001", kind: "web", visible: true });
 	});
@@ -370,7 +364,6 @@ describe("/devices", () => {
 		await phone.until(() => phone.closed() !== undefined);
 		expect(phone.closed()).toEqual({ code: DEVICE_REMOVED_CLOSE, reason: "device removed" });
 		expect(term.closed()).toBeUndefined();
-		// Its socket's close doesn't write the record back.
 		await settled();
 		expect((await call(stub, "/devices")).body.devices.map((d: { id: string }) => d.id)).toEqual(["pt-host-01"]);
 		expect((await call(stub, "/push")).body.devices).toBe(0);
@@ -383,7 +376,6 @@ describe("/devices", () => {
 		expect((await call(stub, "/push/subscribe", { body: { ...again, renew: true } })).body).toEqual({ devices: 1 });
 		await call(stub, "/push/unsubscribe", { body: { endpoint: "https://push.example/phone" } });
 
-		// Not signed out: connecting again lists it again, as new.
 		await openClient(stub, "?device=phone-0001&kind=pwa", { "user-agent": iphone });
 		expect((await call(stub, "/devices")).body.devices.find((d: { id: string }) => d.id === "phone-0001")).toMatchObject({ name: null, alerts: false });
 	});

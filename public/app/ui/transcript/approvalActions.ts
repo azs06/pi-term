@@ -1,10 +1,8 @@
 /*
- * What each approval card offers, in the order it draws them: the way out first, the primary last, at the row's right
- * end (under the thumb on a phone). The cards (ApprovalCards.tsx) draw their buttons from these lists and act on each
- * by its `action`, so a card's choices and what they do are pinned here, one list per kind of card
- * (test/node/app-approval-actions.test.ts). The one look unified the cards' header and layout, never their choices:
- * One pair for one act on every card: Deny refuses, Approve lets this one request through; a standing permission ("Always
- * allow …", "Always", CI's "Allow pushes", which grants the repository from then on) keeps its own name, and "Edit" stays.
+ * The cards (ApprovalCards.tsx) draw their buttons from these lists and act on each by its `action`, so a card's choices
+ * and what they do are pinned here (test/node/app-approval-actions.test.ts). The way out first, the primary last, at the
+ * row's right end (under the thumb on a phone). Deny refuses, Approve lets this one request through; a standing
+ * permission ("Always allow …", "Always", CI's "Allow pushes") keeps its own name.
  */
 import { approvalLead, approvalView, cloudWakeView, MAIN_CONVERSATION, mainName } from "../../state.js";
 import type { Approval, Summary } from "../../store/types.ts";
@@ -21,7 +19,6 @@ export type CardAction = { action: "once" | "always" | "change" | "deny" | "appr
 
 type Card = Approval & { what?: string; ci?: { repo: string }; edit?: unknown; grant?: { label?: string } };
 
-/** Main's card or a dedicated agent's (ApprovalCard): a plain request, a push, a repository's CI, a schedule, a post. */
 export function approvalActions(approval: Approval, summaries: readonly Summary[]): CardAction[] {
 	const a = approval as Card;
 	const view = approvalView(a, summaries as Summary[]);
@@ -39,7 +36,6 @@ export function approvalActions(approval: Approval, summaries: readonly Summary[
 	return actions;
 }
 
-/** The cloud machine's wake (CloudWakeCard): Deny (not now), then Approve (wake it). */
 export function cloudWakeActions(approval: Approval, macOnline: boolean): CardAction[] {
 	const view = cloudWakeView(approval as Approval & { wake?: { at?: number; reason?: string } }, macOnline);
 	const button = (action: "once" | "deny"): CardAction => ({ action, label: view.buttons.find((each: { action: string }) => each.action === action)?.label ?? "", primary: action === "once" });
@@ -143,7 +139,6 @@ export function cardActions(approval: Approval, summaries: readonly Summary[], m
 	return approvalActions(approval, summaries);
 }
 
-/** Parsed command detail for Refined Hairline cards: command text, shell prompt cue, and optional git diff summary. */
 export type ParsedCommandDetail = {
 	command: string;
 	shell: boolean;

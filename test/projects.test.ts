@@ -12,7 +12,6 @@ import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 
-/** Each start of the fake cloud machine: the credential it was given. */
 let starts: { token: string; home: string }[];
 /** The fake GitHub's answers, by API path (a path not here is a 404). */
 let github: Record<string, unknown>;
@@ -396,7 +395,6 @@ describe("projects: the main chat", () => {
 		expect(text(results[0])).toContain("Garden isn't either");
 		expect(text(results[1])).toContain("Saved the notes on Taxes");
 		expect(await listed()).toMatchObject({ notes: "Return due in April.", notesUpdatedBy: "agent", notesAskedAt: null });
-		// The other project's notes are as they were.
 		expect(((await (await api(stub, "/projects")).json()) as { projects: (Notes & { id: string })[] }).projects.find((p) => p.id === other.id)!.notes).toBe("");
 	});
 

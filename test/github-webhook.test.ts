@@ -93,7 +93,6 @@ describe("which deliveries become cards", () => {
 			pull_request: { number: 4, title: "Fix", merged, head: { ref }, html_url: "https://github.com/me/app/pull/4" },
 		});
 		expect(describeDelivery("pull_request", pr("closed", true))).toMatchObject({ title: "PR #4 merged", closed: true, merged: true, pr: { number: 4, title: "Fix" } });
-		// New commits only reset the PR's checks in the sidebar.
 		expect(describeDelivery("pull_request", pr("synchronize", false))).toMatchObject({ pushed: true, pr: { number: 4 } });
 		expect(describeDelivery("pull_request", pr("closed", false))).toMatchObject({ title: "PR #4 closed", text: '#4 "Fix" (pi/fix-tests in me/app) was closed without merging.' });
 		expect(describeDelivery("pull_request", pr("opened", false))).toBeUndefined();
@@ -154,7 +153,6 @@ describe("the webhook route", () => {
 		expect(await deliver("workflow_run", from("stranger/app", 3), { named, ours })).toEqual({ status: 202, posted: [] });
 		// A named login that someone else now holds: told by its id.
 		expect(await deliver("workflow_run", from("acme/site", 777), { named, ours })).toEqual({ status: 202, posted: [] });
-		// A delivery that names no owner id is nobody's.
 		expect(await deliver("workflow_run", workflowRun("failure"), { named, ours })).toEqual({ status: 202, posted: [] });
 		expect(asked).toEqual([]);
 		expect((await deliver("workflow_run", from("me/app", 1), { named })).posted).toHaveLength(1);
@@ -162,7 +160,6 @@ describe("the webhook route", () => {
 		expect((await deliver("workflow_run", from("acme-inc/site", 2), { named })).posted).toHaveLength(1);
 		// With no accounts named the App has one installation, the user's: everything signed is theirs.
 		expect((await deliver("workflow_run", from("stranger/app", 3))).posted).toHaveLength(1);
-		// Named but unreadable: nothing is taken, and GitHub is told the delivery failed.
 		expect(await deliver("workflow_run", from("me/app", 1), { named: { error: "GITHUB_APP_ACCOUNTS can't be read" } })).toEqual({ status: 503, posted: [] });
 	});
 
@@ -241,7 +238,6 @@ describe("GitHub news, recorded for Today", () => {
 		await listener.githubNotice(failed, "b");
 		await listener.githubNotice(passed, "c");
 		await listener.githubNotice(passed, "d");
-		// A new push, or a reopening, only updates the sidebar's PR list.
 		const pullRequest = (action: string) => ({ action, repository, pull_request: { number: 4, title: "Fix", head: { ref: "pi/fix-tests" }, html_url: "https://github.com/me/app/pull/4" } });
 		await listener.githubNotice(describeDelivery("pull_request", pullRequest("synchronize")) as GitHubNotice, "e");
 		await listener.githubNotice(describeDelivery("pull_request", pullRequest("reopened")) as GitHubNotice, "f");

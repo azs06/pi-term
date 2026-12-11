@@ -8,13 +8,9 @@ import { api, qk, sideListsReady } from "../../store/queries.ts";
 import { SideHeading, SideRow } from "../common/Icon.tsx";
 import { closeMenu, openMenu, type Rect } from "../common/Menu.tsx";
 
-/**
- * A helper running in the background (GET /helpers): what it was asked, where, since when. `where`: with several
- * machines paired, the one its tools use (by name); with one, it reads "Mac", as before.
- */
+/** `where`: with several machines paired, the one its tools use (by name); with one, it reads "Mac" */
 type Run = { id: string; title: string; task: string; machine: boolean; where?: string; startedAt: number; deliverTo?: number };
 
-/** Where a run's tools are, as its row says it. */
 const runWhere = (run: Run): string => (run.machine ? (run.where ?? "Mac") : "cloud");
 
 /**
@@ -53,7 +49,6 @@ function openRunFlyout(run: Run, now: number, at: Rect): void {
 	);
 }
 
-/** #background: what the agent runs in the background, in the sidebar. */
 export function BackgroundRuns() {
 	const { data: runs = [] } = useQuery(helpersQuery);
 	const wide = useMediaQuery(MEDIA.wide);
@@ -75,7 +70,6 @@ export function BackgroundRuns() {
 
 const RunRow = memo(function RunRow({ run, rail }: { run: Run; rail: boolean }) {
 	const [open, setOpen] = useState(() => runOpen.has(run.id));
-	// The elapsed time moves on while the sidebar is open.
 	const now = useNow(30_000);
 	return (
 		<details

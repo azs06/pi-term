@@ -1,6 +1,3 @@
-/*
- * What the chat's tail says while it is busy (ChatView's Working row).
- */
 import { holdsChat, MAIN_CONVERSATION, mainLabel, toolGroupSummary } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
 import type { FaceExpression } from "../common/faces.ts";
@@ -25,7 +22,6 @@ export function mainWaiting(approvals: readonly Approval[]): boolean {
 	return waitingOnYou(approvals, MAIN_CONVERSATION) || approvals.some((approval) => approval.kind === "agent" && approval.decision === undefined && !approval.parkedAt);
 }
 
-/** An empty chat's heading: who a message there goes to ("Message Main", "Message Reader"); a temporary chat says it isn't saved. */
 export function emptyTitle(kind: "main" | "temp" | "agent" | "thread", name: string | undefined): string {
 	if (kind === "agent") return `Message ${name || "this agent"}`;
 	if (kind === "temp") return `Message ${mainLabel()}, not saved`;
@@ -83,43 +79,28 @@ export function runWords(run: RunState | undefined, pausedReason?: string): stri
 	return run === "paused" && pausedReason === "main" ? `Paused by ${mainLabel()}` : run && RUN_WORDS[run];
 }
 
-/** Each state in words, beside its dot. */
 export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
 
-/** Each state's dot: amber for your turn, green for working, red for failed, the pause bars for paused, the half-filled ring for an agent over today's limit. */
 export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "stopped" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "stopped", failed: "failed" };
 
-/**
- * Each state's face (common/faces.ts), for an agent that wears one: working looks up-aside in thought, waiting on you
- * looks straight at you with raised brows, paused or over today's limit (the pause bars or the half-filled ring: it
- * can't run now) has its eyes closed, and a failed last run shows a mild sheepish expression beside the red dot.
- */
 export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "failed" };
 
-/** The expression for a chat's run (runState), "ready" with none. */
 export function faceExpression(run: RunState | undefined): FaceExpression {
 	return run === undefined ? "ready" : RUN_FACE[run];
 }
 
-/**
- * An agent's run as its sidebar row says it (AgentRows), for the other places its face shows (its chat's header and
- * empty screen): waiting on you, working, paused, over today's limit, or its last scheduled run failed.
- */
 export function agentRunState(agent: { paused?: boolean; today?: { overLimit?: boolean }; lastRun?: { outcome?: string } | null } | undefined, waiting: boolean, busy: boolean): RunState | undefined {
 	return runState({ waiting, busy, paused: agent?.paused === true, over: agent?.today?.overLimit === true, failed: agent?.lastRun?.outcome === "failed" });
 }
 
-/** A tool call's state as its row draws it (its node and its word). */
 export type ToolState = "starting" | "running" | "waiting" | "done" | "failed";
 
-/** Done or failed once it has its result; until then waiting while the chat waits on the user, else starting or running. */
 export function toolState(status: string | undefined, isError: boolean, waiting: boolean): ToolState {
 	if (status === "done") return isError ? "failed" : "done";
 	if (waiting) return "waiting";
 	return status === "running" ? "running" : "starting";
 }
 
-/** A call's state in words, after the tool's name ("bash running", "gmail waiting for you"). */
 export const TOOL_STATE_WORDS: Record<ToolState, string> = { starting: "starting", running: "running", waiting: "waiting for you", done: "done", failed: "failed" };
 
 /**
@@ -169,7 +150,6 @@ export function summaryParts(summary: string, failed: number): { words: string; 
 	return failed > 0 && summary.endsWith(suffix) ? { words: summary.slice(0, -suffix.length), state: suffix.slice(3) } : { words: summary, state: "" };
 }
 
-/** A piece of a call's output as its opened card draws it: the tool's own text, or one of pi-term's notes with its level. */
 export type OutputPart = { kind: "text"; text: string } | { kind: "note"; level: "error" | "warn" | "info"; text: string };
 
 /** pi-term's notes on a result, as the harness appends them after the tool's own text (`<harness>\n[level] message…\n</harness>`). */
@@ -232,7 +212,6 @@ export function withoutRanOn(parts: readonly OutputPart[]): OutputPart[] {
 	return parts.filter((part) => !(part.kind === "note" && part.level === "info" && RAN_ON.test(part.text)));
 }
 
-/** The button under an opened call's output: Show notes / Hide notes on a failed call with notes to show, else none. */
 export function notesToggle(parts: readonly OutputPart[] | undefined, failed: boolean, open: boolean): string | undefined {
 	if (!failed || !parts?.some((part) => part.kind === "note")) return undefined;
 	return open ? "Hide notes" : "Show notes";
@@ -248,10 +227,8 @@ export function groupLabel(summary: string, active: boolean, calls: number): str
 	return calls === 1 ? "1 tool call" : `${calls} tool calls`;
 }
 
-/** A transcript row as the trace/thinking folds below read it. */
 export type RowKind = { id: string; kind: string | undefined; live?: boolean; active?: boolean };
 
-/** Kinds that start a fresh turn boundary (not part of the preceding turn's work). */
 const TURN_BOUNDARIES = new Set(["user", "report", "agent-message", "brief", "divider", "job", "capture", "ticker", "github", "plugin"]);
 
 /**
@@ -318,11 +295,6 @@ export function turnTraces(rows: readonly RowKind[], busy: boolean, pinned?: Rea
 	return { merged, hidden };
 }
 
-/**
- * A merged turn trace's one-line summary: "Thinking" for thoughts alone, else the combined tool summary (with
- * "Thought · " prefixed when the trace also includes thinking), and the failed count separated so only it takes the
- * danger colour.
- */
 export function traceSummary(hasThinking: boolean, tools: readonly { name: string; args?: unknown; status?: string; isError?: boolean }[]): { words: string; state: string } {
 	if (tools.length === 0) return { words: "Thinking", state: "" };
 	const failed = tools.filter((tool) => tool.status === "done" && tool.isError).length;

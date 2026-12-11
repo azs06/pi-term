@@ -1,7 +1,3 @@
-/*
- * ---------- Projects: the git state of the agent's folders, and its pull requests, in the sidebar; and the projects the
- * user added (a GitHub repo or a folder of files), one of which the chat can work in ----------
- */
 import { useQuery } from "@tanstack/react-query";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { ago, projectHash, sessionHash } from "../../state.js";
@@ -25,7 +21,6 @@ const SESSION_ICON = "M4.5 5.5A1.5 1.5 0 0 1 6 4h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1
 /** A click to open a link in another tab or window: the browser's. */
 const elsewhere = (event: MouseEvent) => event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
-/** Open a project's sessions and PRs in a flyout when clicking its icon from the 56px collapsed rail. */
 function openProjectFlyout(project: Project, prs: readonly PullRequest[], at: Rect): void {
 	const sessions = (project.sessions ?? []).slice(0, SIDEBAR_SESSIONS);
 	const openPrs = prs.filter((pr) => pr.state === "open").slice(0, 4);
@@ -90,14 +85,12 @@ function openProjectFlyout(project: Project, prs: readonly PullRequest[], at: Re
 	);
 }
 
-/** Expand the sidebar, ensure the Projects list is unfolded, and open the chosen repo's details row. */
 export function revealRepoInSidebar(onExpand: () => void): void {
 	setSidebar(true);
 	setProjectsOpen(true);
 	onExpand();
 }
 
-/** Open a standalone repo's branch, PRs, and expand action in a flyout from the 56px collapsed rail. */
 function openRepoFlyout(name: string, icon: string, subtitle: string, prs: readonly PullRequest[], onExpand: () => void, at: Rect): void {
 	const openPrs = prs.filter((pr) => pr.state === "open").slice(0, 5);
 	openMenu(
@@ -137,7 +130,6 @@ function openRepoFlyout(name: string, icon: string, subtitle: string, prs: reado
 	);
 }
 
-/** #git and #git-empty: the sidebar's Projects. */
 export function ProjectsSection() {
 	const { data: git } = useQuery(gitQuery);
 	const { data: projects } = useQuery(projectsQuery);
@@ -174,13 +166,11 @@ export function ProjectsSection() {
 			<section id="git" className="sidebar-section git" aria-label="Projects" hidden={hidden}>
 				{!hidden && (
 					<>
-						{/* The heading folds the list, as Agents' does (kept on this device), with Add project's + beside it. */}
 						<div className="agents-head projects-head">
 							<button type="button" id="projects-toggle" className="nav-row agents-toggle projects-toggle" aria-expanded={projectsOpen} aria-controls="project-list" onClick={() => setProjectsOpen(!projectsOpen)}>
 								<span>Projects</span>
 								<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
 							</button>
-							{/* Add project, a + beside the heading (stays visible in the collapsed rail too). */}
 							{canAdd && (
 								<button
 									type="button"
@@ -198,7 +188,6 @@ export function ProjectsSection() {
 								</button>
 							)}
 						</div>
-						{/* The added projects first, each with its clone and its PRs folded in; then the repos no project has. */}
 						<div id="project-list" className="agent-list project-list" hidden={!projectsOpen && !rail}>
 							{rowsOf(added ? projects.list : [], git).map((row) =>
 								row.project ? (
@@ -220,7 +209,6 @@ export function ProjectsSection() {
 	);
 }
 
-/** A repo's row: its name, which machine a clone is on (one on GitHub has GitHub's mark instead), a rule out to its state; it opens on its branch and the agent's PRs. */
 function ProjectRow({
 	rowKey,
 	icon,
@@ -259,7 +247,6 @@ function ProjectRow({
 					openRepoFlyout(name, icon, stateText, prs, () => onToggle(rowKey, true), event.currentTarget.getBoundingClientRect());
 				}}
 			>
-				{/* Every row here is a repo: GitHub's mark for one on GitHub, as an added one has; the book for a clone on a machine. */}
 				<span className="git-icon">
 					<Icon path={icon} />
 					{hasIndicator && <span className="project-rail-dot" data-tone={stateClass === "git-dirty" ? "dirty" : "pr"} aria-hidden="true"></span>}
@@ -274,7 +261,6 @@ function ProjectRow({
 	);
 }
 
-/** A clone on a machine: its row, opening on its branch, its changed files and the agent's PRs. */
 function RepoRow({ repo, machine, machineName, open, onToggle, rail }: { repo: Repo; machine?: string; machineName?: string; open: boolean; onToggle: (key: string, open: boolean) => void; rail: boolean }) {
 	// Its changed files' tree is made the first time the row opens, and kept while it stays listed.
 	const [seen, setSeen] = useState(open);
@@ -286,7 +272,6 @@ function RepoRow({ repo, machine, machineName, open, onToggle, rail }: { repo: R
 	);
 }
 
-/** A repo with the agent's PRs that no machine here has a clone of. */
 function GithubRow({ project, open, onToggle, rail }: { project: GithubRepo; open: boolean; onToggle: (key: string, open: boolean) => void; rail: boolean }) {
 	const key = `github:${project.repo}`;
 	return (
@@ -296,11 +281,7 @@ function GithubRow({ project, open, onToggle, rail }: { project: GithubRepo; ope
 	);
 }
 
-/**
- * An added project's row: a link to its page (#p/<id>), marked while that page is shown; its state at the far edge.
- * A GitHub project's latest coding sessions follow it, each to its chat, marked while it is on screen. In the 56px
- * collapsed rail, clicking a project with sessions or PRs opens a flyout so every session and PR stays reachable.
- */
+/** In the 56px collapsed rail, clicking a project with sessions or PRs opens a flyout so every session and PR stays reachable */
 function AddedProject({ project, repo, ghProject, shown, session, rail }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number; rail: boolean }) {
 	const { id } = project;
 	const folded = useApp((s) => s.prefs.foldedProjects.includes(id));

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Approval, Summary } from "../../public/app/store/types.ts";
 import { approvalActions, askerName, type CardAction, cardActions, cardChat, cloudWakeActions, docksCards, parseCommandDetail, proposalActions, shownCards, waitLine } from "../../public/app/ui/transcript/approvalActions.ts";
 
-// Every approval card draws its buttons from these lists and acts on each by its `action` (ApprovalCards.tsx). The one
-// look unified the cards' header and layout; these pin that each kept its own choices, words and meanings.
+// Every approval card draws its buttons from these lists and acts on each by its `action` (ApprovalCards.tsx); these
+// pin each card's own choices, words and meanings.
 
 const scout: Summary = { id: 9, kind: "agent", title: "Scout", updatedAt: 1, pinned: false, busy: false, agent: { id: "a1", name: "Scout", avatar: "", paused: false, dailyUsd: null, runsPerDay: null } };
 const card = (fields: Record<string, unknown>) => ({ id: "c1", what: "Run a shell command on the cloud machine", detail: "date", conversationId: "1", at: 1, ...fields }) as Approval;
@@ -163,7 +163,6 @@ describe("off the chat, a waiting card docks as one bar", () => {
 		const cards = [card({ id: "p1", kind: "agent", agent: { name: "Forecast" } }), card({ id: "g1" })];
 		const ids = (route: Parameters<typeof shownCards>[1]) => shownCards(cards, route).map((each) => each.id);
 		expect(ids({ kind: "agent-page", new: true, from: "p1" })).toEqual(["g1"]);
-		// Another card's form, the plain form, an agent's own page, the chat, Settings: every card shows.
 		expect(ids({ kind: "agent-page", new: true, from: "zz" })).toEqual(["p1", "g1"]);
 		expect(ids({ kind: "agent-page", new: true })).toEqual(["p1", "g1"]);
 		expect(ids({ kind: "agent-page", id: "p1", edit: false } as never)).toEqual(["p1", "g1"]);
@@ -182,7 +181,6 @@ describe("off the chat, a waiting card docks as one bar", () => {
 		expect(waitLine(card({ kind: "agent", edit: { agentId: "a1", name: "Scout" } }), [scout]).words).toBe("Main is waiting for your approval to change Scout's settings");
 		expect(waitLine(card({ kind: "cloud-wake" }), []).words).toBe("Main is waiting for your approval to wake the cloud machine again");
 		expect(waitLine(card({ what: "GitHub push", ci: { repo: "me/app" } }), []).words).toBe("Main is waiting for your approval to push to me/app");
-		// A card its agent stopped waiting on holds no turn.
 		expect(waitLine({ ...inbox, parkedAt: 5 }, [])).toEqual({ turn: false, words: "Inbox stopped waiting" });
 	});
 

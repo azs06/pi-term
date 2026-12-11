@@ -41,7 +41,6 @@ export const MAX_HANDOFF_FILE_BYTES = 29 * 1024 * 1024;
  * fetches whole at each start. Past it the hand-off fails (the chat stays; the user may move without it).
  */
 export const MAX_HANDOFF_TOTAL_BYTES = 100 * 1024 * 1024;
-/** How long a hand-off (or an inventory) may run on the machine. */
 export const HANDOFF_TIMEOUT_S = 240;
 
 /** How many of the other files under ~/cloud the inventory names, for the card. */
@@ -201,7 +200,6 @@ export type HandoffRepo = {
 	readonly failed?: string;
 };
 
-/** What a run of the script found (and, with a destination, carried). */
 export type Handoff = {
 	/** It ran to the end (a run cut off says nothing of what it didn't reach). */
 	readonly done: boolean;
@@ -242,7 +240,6 @@ export function parseHandoff(output: string): Handoff {
 	return { done, repos: [...repos.values()], files, errors, ...(folder === undefined ? {} : { folder, written }) };
 }
 
-/** Whether a repository has anything a hand-off carries. */
 export const hasWork = (repo: HandoffRepo) => repo.commits !== 0 || repo.dirty || repo.untracked > 0 || repo.stashes > 0 || repo.failed !== undefined;
 
 /** Whether the machine holds anything a hand-off would carry (or couldn't tell: a run cut off). */
@@ -250,7 +247,6 @@ export function toCarry(found: Handoff): boolean {
 	return !found.done || found.errors.length > 0 || found.repos.some(hasWork) || found.files.count > 0;
 }
 
-/** What failed in a hand-off, one item each; none when everything to carry was carried. */
 export function handoffFailures(found: Handoff): string[] {
 	if (!found.done) return ["the hand-off did not finish in time"];
 	const failures = [

@@ -8,10 +8,9 @@ import { FOLDER_ICON, GITHUB_ICON, MORE_ICON, PROJECT_ICON_PATHS, type ProjectIc
 export { FOLDER_ICON, GITHUB_ICON, REPO_ICON };
 
 /**
- * The app's one icon shape: a 20×20 stroke path (style.css .icon). `size` sets `--icon-size` (plus width/height
- * attributes) so explicit sizes aren't clobbered by `.icon`'s 20px default while specific CSS rules can still
- * override dimensions. GitHub's mark is the one filled shape (`.icon-filled`), on its own 16 grid padded to sit as
- * large as the stroke icons do; three-dot menus (`MORE_ICON`) take `.icon-dots` for uniform dot weight.
+ * `size` sets `--icon-size` (plus width/height attributes) so explicit sizes aren't clobbered by `.icon`'s 20px default
+ * while specific CSS rules can still override dimensions. GitHub's mark is the one filled shape, on its own 16 grid
+ * padded to sit as large as the stroke icons do.
  */
 export function Icon({ path, size, className = "icon" }: { path: string; size?: number; className?: string }) {
 	const filled = path === GITHUB_ICON;
@@ -26,16 +25,11 @@ export function Icon({ path, size, className = "icon" }: { path: string; size?: 
 	);
 }
 
-/** A project's default or preset SVG icon path (falls back to folder / GitHub mark when unset or when an emoji is worn). */
 export const projectIcon = (project: { readonly kind?: string; readonly repo?: string; readonly icon?: string }): string => {
 	if (project.icon && project.icon in PROJECT_ICON_PATHS) return PROJECT_ICON_PATHS[project.icon as ProjectIconId];
 	return project.kind === "folder" || (project.kind === undefined && !project.repo) ? FOLDER_ICON : GITHUB_ICON;
 };
 
-/**
- * A project's icon: its chosen emoji when set, else its preset line icon (or default folder / GitHub mark), tinted by
- * its chosen colour (`data-project-color`). Used in the sidebar, collapsed rail, project header, chat chip and @ menu.
- */
 export function ProjectGlyph({
 	project,
 	size,
@@ -62,14 +56,9 @@ export function ProjectGlyph({
 	);
 }
 
-/** How a check, a review or a build stands, as StatusIcon draws it. */
 export type CheckTone = "ok" | "fail" | "wait" | "run";
 
-/**
- * A check's, a review's or a build's state as a small coloured mark (style.css .check-icon): a green tick passed, a red
- * cross failed, an amber ring with a dot waits on someone, an amber open ring runs. Always beside its state in words,
- * which say it to a screen reader: hue is never the only sign.
- */
+/** Always beside its state in words, which say it to a screen reader: hue is never the only sign */
 export function StatusIcon({ tone }: { tone: CheckTone }) {
 	return (
 		<svg className="check-icon" data-tone={tone} viewBox="0 0 20 20" aria-hidden="true">
@@ -81,10 +70,7 @@ export function StatusIcon({ tone }: { tone: CheckTone }) {
 	);
 }
 
-/**
- * PiTerm's mark: the app icon's tile and π (public/icon.svg), in the page's colours (style.css .brand-mark) rather than
- * the icon's fixed ones. Not its cursor: PiTerm's block cursor belongs to a running shell command and nothing else.
- */
+/** The app icon's tile and π (public/icon.svg), in the page's colours rather than the icon's fixed ones */
 export function BrandMark({ className = "brand-mark" }: { className?: string }) {
 	return (
 		<svg className={className} viewBox="0 0 512 512" aria-hidden="true">
@@ -94,16 +80,12 @@ export function BrandMark({ className = "brand-mark" }: { className?: string }) 
 	);
 }
 
-/**
- * The status dot (style.css .status-dot): amber for your turn, green while an agent works, red for failed, two upright bars
- * for paused, a half-filled ring for stopped. Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign.
- */
+/** Always drawn beside its state in words, which say it to a screen reader: hue is never the only sign */
 export type { DotTone };
 export function StatusDot({ tone, className = "status-dot" }: { tone: DotTone; className?: string }) {
 	return <span className={className} data-tone={tone} aria-hidden="true"></span>;
 }
 
-/** A small square button holding one icon, named for screen readers and on hover. */
 export function IconButton({ label, path, size = 20, className = "", ref, ...rest }: { label: string; path: string; size?: number; className?: string; ref?: Ref<HTMLButtonElement> } & Omit<ComponentPropsWithoutRef<"button">, "className" | "children">) {
 	return (
 		<button type="button" className={`icon-button ${className}`.trim()} title={label} aria-label={label} ref={ref} {...rest}>
@@ -112,12 +94,6 @@ export function IconButton({ label, path, size = 20, className = "", ref, ...res
 	);
 }
 
-/**
- * An agent's tile: the face it wears (faces.ts), in the expression its state gives it (live.ts faceExpression), else
- * its avatar (or its name's first letter) on its colour (app.js paintAvatar). Decorative either way: its name and its
- * state in words beside the dot say who and how it is. Faces animate subtly with state (style.css) and stay still
- * under prefers-reduced-motion.
- */
 /**
  * Whether a tile is a picture (the face it wears, or an emoji on its tile) rather than letters: a picture shows where a
  * face does beyond its own row (a wide screen's chat header, the empty chat, an approval card's header), letters don't.
@@ -187,13 +163,11 @@ export function Avatar({ agent, expression = "ready", className = "agent-avatar"
 	);
 }
 
-/** A face's drawing alone, for a place that frames it itself (the picker's buttons and preview). */
 export function FaceArt({ face, expression = "ready" }: { face: FaceId; expression?: FaceExpression }) {
 	// Constant drawings from faces.ts, never text anyone wrote.
 	return <svg viewBox="0 0 64 64" focusable="false" aria-hidden="true" dangerouslySetInnerHTML={{ __html: faceInner(face, expression) }} />;
 }
 
-/** One sidebar row in the repos' shape: an icon, the name, a rule out to the details at the far edge (app.js sideRow). */
 export function SideRow({
 	as: Tag = "div",
 	icon,
@@ -222,7 +196,6 @@ export function SideRow({
 	);
 }
 
-/** A sidebar section's heading, with a count after it (app.js sideHeading), or its add button at the far edge. */
 export function SideHeading({ text, count, children }: { text: string; count?: string; children?: ReactNode }) {
 	return (
 		<h2 className="sidebar-heading">

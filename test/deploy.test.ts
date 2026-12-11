@@ -10,7 +10,6 @@ const MAIN = "a".repeat(40);
 const OLD = "b".repeat(40);
 const BRANCH = "c".repeat(40);
 
-/** A fake GitHub: main's head, a compare answer per sha, and the dispatches it received. */
 function fakeGitHub(dispatched: unknown[]) {
 	return {
 		api: async (path: string, init: { method?: string; body?: unknown } = {}) => {

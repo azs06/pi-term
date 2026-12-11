@@ -3,7 +3,6 @@
  * every tool call with its arguments and result, and every error. Pure, so the graders can be tested without a model.
  */
 
-/** One tool call and what came back. */
 export type ToolCall = {
 	readonly id: string;
 	readonly name: string;
@@ -25,7 +24,6 @@ export type ToolCall = {
 	readonly ms?: number;
 };
 
-/** One model reply: a step of the run. */
 export type ModelStep = {
 	readonly index: number;
 	readonly turn: number;
@@ -47,7 +45,6 @@ export type TurnOutcome = {
 	readonly status: string;
 	readonly reason?: string;
 	readonly detail?: string;
-	/** The agent's last words of the turn. */
 	readonly answer: string;
 	readonly ms: number;
 };
@@ -203,9 +200,7 @@ export type ErrorTally = {
 	readonly providerErrors: number;
 	/** Turns that ended without an answer, or timed out. */
 	readonly unanswered: number;
-	/** Tool calls refused for their arguments. */
 	readonly invalidArgs: number;
-	/** Calls to a tool the agent doesn't have. */
 	readonly unknownTool: number;
 	/** Other tool results marked as errors (a failed command, a missing file, a thrown tool). */
 	readonly toolErrors: number;

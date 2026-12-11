@@ -197,20 +197,17 @@ describe("folders store", () => {
 			expect(files.getState().readme?.text).toBe("# v1");
 		});
 
-		// Refresh reloads an edited README in place.
 		readmeText = "# v2 updated";
 		await loadTree();
 		await vi.waitFor(() => {
 			expect(files.getState().readme?.text).toBe("# v2 updated");
 		});
 
-		// Collapsing all roots stays collapsed on Refresh.
 		toggleFolder("/Users/me/code/pi-term");
 		expect(files.getState().expanded["/Users/me/code/pi-term"]).toBeUndefined();
 		await loadTree();
 		expect(files.getState().expanded["/Users/me/code/pi-term"]).toBeUndefined();
 
-		// Opening a nested file under an absolute path survives Refresh.
 		openFolder("/Users/me/code/pi-term/src");
 		await vi.waitFor(() => expect(files.getState().dirs["/Users/me/code/pi-term/src"]?.status).toBe("ready"));
 		await openFile("/Users/me/code/pi-term/src/browse.ts");
@@ -253,7 +250,6 @@ describe("folders store", () => {
 		await openFile("/workspace/note.md");
 		expect(files.getState().body).toEqual({ kind: "text", text: "from mac" });
 
-		// Switch to another machine exposing the exact same "/workspace" path.
 		machine = "Cloud";
 		fileContent = "from cloud";
 		await loadTree();
@@ -280,14 +276,12 @@ describe("folders store", () => {
 		await openFile("/repo/a.ts");
 		expect(files.getState().body).toEqual({ kind: "text", text: "hello" });
 
-		// Transient 503 during Refresh must not wipe the open file.
 		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "no machine is connected" }), { status: 503 })));
 		await loadTree();
 		expect(files.getState().listed).toBe(true);
 		expect(files.getState().body).toEqual({ kind: "text", text: "hello" });
 		expect(files.getState().refreshError).toBe("no machine is connected");
 
-		// Fresh load with nothing open transitions to error state, and empty roots transitions to empty state.
 		resetStore();
 		await loadTree();
 		expect(files.getState()).toMatchObject({ status: "error", listed: false, error: "no machine is connected" });
@@ -331,12 +325,10 @@ describe("folders store", () => {
 		await vi.waitFor(() => expect(files.getState().dirs["/repo/sub"]?.status).toBe("ready"));
 		subFetches = 0;
 
-		// Refresh while /repo/sub is both expanded under /repo and selected: should only fetch /repo/sub once.
 		await loadTree();
 		await vi.waitFor(() => expect(files.getState().dirs["/repo/sub"]?.status).toBe("ready"));
 		expect(subFetches).toBe(1);
 
-		// Switching back to a folder invalidates an in-flight file read.
 		const pending = openFile("/repo/sub/slow.ts");
 		openFolder("/repo/sub");
 		resolveSlowFile(new Response(JSON.stringify({ path: "/repo/sub/slow.ts", text: "late" }), { status: 200 }));
@@ -344,7 +336,6 @@ describe("folders store", () => {
 		expect(files.getState().selection).toEqual({ kind: "dir", path: "/repo/sub" });
 		expect(files.getState().body).toEqual({ kind: "pick" });
 
-		// loadDir records errors cleanly.
 		await loadDir("/repo/bad");
 		expect(files.getState().dirs["/repo/bad"]).toMatchObject({ status: "error", error: "permission denied" });
 	});

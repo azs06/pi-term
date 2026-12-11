@@ -105,14 +105,10 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 	return (await response.json()) as T;
 }
 
-/* ---------- Printing ---------- */
-
 function printItem(item: Item): void {
 	const text = itemText(item, { bold, dim, amber, red });
 	if (text !== undefined) console.log(text);
 }
-
-/* ---------- Connection ---------- */
 
 /** `connected` once the socket opened: a close before it is a connection that failed (signed out, unreachable). */
 type Session = { socket: WebSocket; state: any; ready: Promise<void>; connected: boolean };
@@ -151,15 +147,12 @@ function sendMessage(session: Session, message: Record<string, unknown>): void {
 	session.socket.send(JSON.stringify(message));
 }
 
-/* ---------- Chats ---------- */
-
 type Target = "main" | { readonly new: "thread" | "temp" } | { readonly id: number };
 
 async function listAgents(): Promise<AgentRow[]> {
 	return (await api<{ agents: AgentRow[] }>("/agents")).agents;
 }
 
-/** The chat a `--chat` (or `/chat`) value names: an agent's name is looked up in GET /agents. */
 async function targetFor(chat: string | undefined): Promise<{ target: Target; agent?: AgentRow }> {
 	if (chat === undefined) return { target: "main" };
 	const target = chatTarget(chat);
@@ -170,12 +163,10 @@ async function targetFor(chat: string | undefined): Promise<{ target: Target; ag
 	return { target };
 }
 
-/** The `open` message for a chat. */
 function openMessage(target: Target, requestId: string): Record<string, unknown> {
 	return { type: "open", conversation: target === "main" ? "main" : "new" in target ? { new: target.new } : target.id, requestId };
 }
 
-/** Connect to a chat, with the gate that says when the server streams it. */
 function connect(target: Target, onMessage: (message: any, session: Session, gate: OpenGate) => void): { session: Session; gate: OpenGate } {
 	const requestId = crypto.randomUUID();
 	const plan = connectPlan(target);
@@ -186,8 +177,6 @@ function connect(target: Target, onMessage: (message: any, session: Session, gat
 function pausedNote(agent: AgentRow | undefined): string | undefined {
 	return agent?.status === "paused" ? `${agent.name} is ${agentState(agent)}; it still answers you here` : undefined;
 }
-
-/* ---------- Commands ---------- */
 
 function statusLine(state: any): string {
 	const mac = macRunner(state);
@@ -322,7 +311,6 @@ async function attach(chat?: string): Promise<void> {
 	const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: promptFor({}) });
 	// A line half typed when the chat moves unasked keeps its ticket (ChatFocus), so Writer's draft never reaches Main.
 	focus.composing = composing(rl, process.stdin);
-	/** Switch chats, and wait until the server streams the one asked for (or says why not and shows another). */
 	const switchTo = async (target: Target, agent?: AgentRow) => {
 		const paused = pausedNote(agent);
 		if (paused) printer.line(dim(paused));

@@ -56,7 +56,6 @@ async function mac(stub: DurableObjectStub, output: string) {
 	return Object.assign(commands, { cwds });
 }
 
-/** Runs one claude_code call and returns the tool result the model saw next. */
 async function toolResult(stub: DurableObjectStub, args: Record<string, string | number>) {
 	let seen: { content: { text?: string }[]; isError?: boolean } | undefined;
 	faux.setResponses([

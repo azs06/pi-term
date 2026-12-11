@@ -1,7 +1,3 @@
-/*
- * Files as a tree (@pierre/trees): changed files in the repos of the sidebar and a project's page, and down the diff
- * view's left; a folder project's files on its page.
- */
 import type { FileTree } from "@pierre/trees";
 import { useEffect, useMemo, useRef } from "react";
 import type { Change } from "../../store/projects.ts";
@@ -38,16 +34,11 @@ export function treeStatus(code: string): GitStatus {
 	return "modified";
 }
 
-/** The file row a click inside a tree's shadow root landed on, by its path. */
 export function clickedFile(event: Event): string | undefined {
 	const row = event.composedPath().find((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.itemType === "file");
 	return row?.dataset.itemPath;
 }
 
-/**
- * A tree of changed files, made once (while mounted) and updated in place; `onPick(path)` when a file is clicked.
- * `selected`: the file to mark as open (none in the sidebar).
- */
 export function ChangedTree({ changes, selected, onPick }: { changes: readonly Change[]; selected?: string; onPick: (path: string) => void }) {
 	const mount = useRef<HTMLDivElement>(null);
 	const tree = useRef<FileTree | undefined>(undefined);
@@ -106,7 +97,6 @@ export function ChangedTree({ changes, selected, onPick }: { changes: readonly C
 	return <div className="changed-tree" ref={mount}></div>;
 }
 
-/** A folder project's file as its tree shows it: its path and its line at the row's end (size, who wrote it, when). */
 export type TreeFile = { path: string; meta: string };
 
 /** How many of `files` are under the folder `dir` (a tree path, with or without its trailing slash). */
@@ -115,11 +105,6 @@ const filesUnder = (files: readonly TreeFile[], dir: string): number => {
 	return files.filter((file) => file.path.startsWith(prefix)).length;
 };
 
-/**
- * A folder project's files as a tree, its folders open: a click on a file opens it (`onOpen`), its ⋯ or a right-click
- * the app's menu for it (`onMenu`, at the button); a folder has no ⋯. Each file's row ends with its `meta`, a folder's
- * with how many files are in it, kept whole while a long name is cut short. Made once (while mounted) and updated in place.
- */
 export function FilesTree({ files, selected, onOpen, onMenu }: { files: readonly TreeFile[]; selected?: string; onOpen: (path: string) => void; onMenu: (path: string, at: Rect) => void }) {
 	const mount = useRef<HTMLDivElement>(null);
 	const tree = useRef<FileTree | undefined>(undefined);

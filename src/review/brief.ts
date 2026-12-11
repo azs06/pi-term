@@ -5,12 +5,9 @@
 
 /** The diff the brief carries at most; files past it are listed, for the reviewer to read at the change's head. */
 export const DIFF_CHARS = 160_000;
-/** What the calling agent may say it wants looked at. */
 export const FOCUS_CHARS = 4000;
-/** The pull request's description, as far as the brief carries it. */
 export const DESCRIPTION_CHARS = 8000;
 
-/** What the reviewer is told about itself, set on its conversation when it is made. */
 export const REVIEWER_INSTRUCTIONS = [
 	"You are a code reviewer for another agent (PiTerm), asked to review one change on GitHub: a pull request, or a branch against its base.",
 	"The message below has the change's diff. read_file reads a file of the repo at the change's head commit (or side \"base\": the base branch as it is now, which may be ahead of where the change branched off, so it can differ from the diff's removed lines), and list_files lists a folder; both are read-only and reach only this repo at these two commits. You see nothing of the chat that asked, and you cannot run the code.",
@@ -63,7 +60,6 @@ export function cutDiff(diff: string, limit = DIFF_CHARS): { text: string; left:
 	return { text, left };
 }
 
-/** What the reviewer is asked: the change, what the agent wants looked at, its description, and its diff. */
 export function reviewBrief(input: { target: ReviewTarget; focus?: string; description?: string; diff: string; left: readonly string[] }): string {
 	const { target } = input;
 	const short = (sha: string) => sha.slice(0, 12);

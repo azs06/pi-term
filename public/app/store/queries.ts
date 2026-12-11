@@ -1,7 +1,7 @@
 /*
  * Everything fetched over HTTP: TanStack Query's cache, keyed here so every region names a list the same way, and
- * refetched when a socket frame says it changed (invalidateFor) instead of app.js's refreshGitSoon timers. Mutations
- * use the same `api()` and invalidate the keys they touched.
+ * refetched when a socket frame says it changed (invalidateFor). Mutations use the same `api()` and invalidate the keys
+ * they touched.
  */
 import { QueryClient, queryOptions } from "@tanstack/react-query";
 import { learnPluginLabels } from "../state.js";
@@ -11,26 +11,19 @@ import type { Frame } from "./types.ts";
 
 export const queryClient = new QueryClient({
 	defaultOptions: {
-		// As app.js: one try, no refetch on focus unless a list asks for it (the sidebar's do), and a list opened again
-		// asks afresh (staleTime 0).
+		// Lists that want a refetch on focus (the sidebar's) ask for it themselves
 		queries: { retry: false, refetchOnWindowFocus: false, staleTime: 0 },
 		mutations: { retry: false },
 	},
 });
 
-/** Headers for an authorized request: `extra` plus the bearer token, when this browser has one. */
 export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
 	const bearer = token();
 	return { ...extra, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) };
 }
 
-/** An error from `api()`: the server's `error` (else "<path>: <status>"), with the status. */
 export type ApiError = Error & { status?: number };
 
-/**
- * A JSON request to pi-term (app.js `api`): JSON in when `init.body` is set, JSON out, and the server's `error` thrown
- * with its status. app.js's memoryApi is `api(path, { method: "POST", body: JSON.stringify(body) })`.
- */
 export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
 	const response = await fetch(path, { ...init, headers: authHeaders(init.body ? { "content-type": "application/json" } : {}) });
 	const body = await response.json().catch(() => ({}));
@@ -38,14 +31,12 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
 	return body as T;
 }
 
-/** A POST of JSON (app.js postJSON: push subscriptions): only the status is checked. */
 export async function postJSON<T = unknown>(path: string, body: unknown): Promise<T> {
 	const response = await fetch(path, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) });
 	if (!response.ok) throw new Error(`${path}: ${response.status}`);
 	return response.json() as Promise<T>;
 }
 
-/** A GET whose failure is no answer rather than an error (app.js refreshGit and refreshSideLists): undefined. */
 export async function getOrNothing<T>(path: string): Promise<T | undefined> {
 	return fetch(path, { headers: authHeaders() })
 		.then((response) => (response.ok ? (response.json() as Promise<T>) : undefined))
@@ -76,19 +67,19 @@ export const qk = {
 	agentGrants: (id: string) => ["agents", id, "grants"] as const,
 	/** GET /reminders, /jobs, /capture: the Today page. */
 	today: ["today"] as const,
-	/** GET /activity: what happened to the agent's PRs and jobs (Today's Recent), and what needs the user. */
+	/** GET /activity: Today's Recent and Needs attention. */
 	activity: ["activity"] as const,
 	usage: (days: number) => ["usage", days] as const,
 	memory: ["memory"] as const,
 	branchRules: ["branch-rules"] as const,
-	/** GET /git-policy: Git push security toggles (Settings' Git). */
+	/** GET /git-policy (Settings' Git). */
 	gitPolicy: ["git-policy"] as const,
-	/** GET /github-ci: repositories approved for GitHub Actions CI & workflow inspection (Settings' Git). */
+	/** GET /github-ci (Settings' Git). */
 	githubCi: ["github-ci"] as const,
 	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */
 	deploys: ["deploys"] as const,
 	approvalGrants: ["approval-grants"] as const,
-	/** GET /devices: the browsers, Home Screen apps and pt installs the user talks to the agent from (Settings' Devices). */
+	/** GET /devices (Settings' Devices). */
 	devices: ["devices"] as const,
 	connectors: ["connectors"] as const,
 	plugins: ["plugins"] as const,
@@ -116,32 +107,24 @@ export const agentsQuery = queryOptions({
 	staleTime: Number.POSITIVE_INFINITY,
 });
 
-/** The agents' records as last loaded, by id (none yet: empty). */
 export function agentRecords(): AgentRecord[] {
 	return queryClient.getQueryData(agentsQuery.queryKey)?.agents ?? [];
 }
 
-/* ---------- What a frame says changed ---------- */
-
-/** Tools whose end may have changed a repo. */
 export const GIT_TOOLS = new Set(["bash", "write", "edit", "github_pr"]);
-/** Tools whose end may have changed a project's notes or files. */
 export const PROJECT_TOOLS = new Set(["project_notes", "project_files", "coding_session"]);
 
 /** Whether refreshSideListsNow has listed them once, with the socket open. */
 let listed = false;
 
 /**
- * Whether the sidebar's lists (/git, /projects, /helpers, /gallery) may be asked for (their queries' `enabled`): with
- * the socket open, and once the open's refreshSideLists has first asked, as app.js asked for them only from refreshGit
- * (the socket's open, a frame, the page shown again). Before the token is entered each would be a 401, and /projects
- * would remember "none here" for 5 minutes; and a list drawn in between (a page's chunk come in) would ask twice.
+ * Only with the socket open and once refreshSideListsNow has first asked: before the token is entered each would be a
+ * 401, and /projects would remember "none here" for 5 minutes; and a list drawn in between would ask twice.
  */
 export const sideListsReady = (): boolean => listed && app.getState().session.connected;
 
 /**
- * The sidebar's lists (app.js refreshGit: /git, /projects, then /helpers and /gallery), asked again in a moment:
- * changes close together are listed once. With the page hidden they are only marked stale, and listed when it is back
+ * Changes close together are listed once. With the page hidden they are only marked stale, and listed when it is back
  * (installConnection's visibilitychange).
  */
 let sideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,15 +133,10 @@ export function refreshSideLists(): void {
 	sideTimer = setTimeout(() => void refreshSideListsNow(), 800);
 }
 
-/**
- * The projects' list and each project's list of sessions asked again (a session renamed, here or elsewhere): what the
- * sidebar's session rows and a project page's sessions card draw from.
- */
 export function refreshSessionLists(): void {
 	void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "projects" && (query.queryKey.length === 1 || query.queryKey[2] === "sessions") });
 }
 
-/** The sidebar's lists asked again now (app.js refreshGit), after an action that changed them; hidden, marked stale. */
 export async function refreshSideListsNow(): Promise<void> {
 	if (app.getState().session.connected) listed = true;
 	const refetchType = document.visibilityState === "visible" ? "active" : "none";
@@ -171,16 +149,11 @@ let machines = "";
 /** Tools that put something online or take it down (src/apps/, src/files/). */
 const PUBLISH_TOOLS = new Set(["app", "share_file", "shared_files"]);
 
-/**
- * What is online changed (a public link made or removed, an app or file deleted, here or by the agent): every chat's
- * strip of it (PublishedChip) and the Artifacts page are asked again.
- */
 export function refreshPublished(): void {
 	void queryClient.invalidateQueries({ queryKey: ["published"] });
 	void queryClient.invalidateQueries({ queryKey: qk.gallery });
 }
 
-/** After a frame is reduced: the lists it may have changed are asked again. */
 export function invalidateFor(message: Frame): void {
 	// The agent may have changed its repos (after a run, a file write, a command), or one of its PRs moved on (a GitHub
 	// card: CI, a review, a merge).

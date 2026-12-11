@@ -129,7 +129,6 @@ export type JobsDeps = {
 	readonly agentFor: (job: Job) => AgentChange;
 	/** A job's conversation was reset for a run: what an earlier run read is gone from it. */
 	readonly reset?: (conversationId: ConversationId, job: Job) => void;
-	/** Whether the machine with this runner id is connected. */
 	readonly online: (runnerId: string) => boolean;
 	/** Whether a machine with this runner id is paired: a job for a removed one waits, saying why. */
 	readonly paired: (runnerId: string) => boolean;
@@ -138,7 +137,6 @@ export type JobsDeps = {
 	readonly dailyCapUsd: number;
 	/** What one web search costs (Brave bills per request), added to a run's spend. */
 	readonly searchCostUsd: number;
-	/** Make the object's alarm fire by `at`. */
 	readonly alarmBy: (at: number) => Promise<void>;
 	/** Called when the proposals waiting for the user change, so the app can redraw its Approve buttons. */
 	readonly onProposals?: () => void;
@@ -225,7 +223,6 @@ export class Jobs {
 		return this.list().filter((job) => job.agentId === undefined);
 	}
 
-	/** The job an agent's schedule is, if it has one. */
 	ofAgent(agentId: string): Job | undefined {
 		return this.list().find((job) => job.agentId === agentId);
 	}
@@ -242,7 +239,6 @@ export class Jobs {
 		return now !== undefined && (now.revision ?? 0) === (job.revision ?? 0) ? now : undefined;
 	}
 
-	/** The job a side conversation runs, if it is one. */
 	ofConversation(conversationId: ConversationId): Job | undefined {
 		const id = this.deps.kv.get<string>(conversationKey(conversationId));
 		return id === undefined ? undefined : this.get(id);
@@ -265,7 +261,6 @@ export class Jobs {
 		return this.following.size > 0;
 	}
 
-	/** Resolves once every run followed now has its outcome recorded. */
 	async idle(): Promise<void> {
 		while (this.following.size > 0) await Promise.allSettled([...this.following.values()]);
 	}
@@ -280,7 +275,6 @@ export class Jobs {
 		this.deps.kv.put(spendKey(day), this.spentToday() + usd);
 	}
 
-	/** Why a draft is refused, or undefined. */
 	problem(draft: JobDraft, github: GateDeps["github"]): string | undefined {
 		if (typeof draft.title !== "string" || draft.title.trim() === "" || draft.title.length > 80) return "title must be 1-80 characters";
 		// An agent's checks have no prompt: the agent knows what it is for.
@@ -314,23 +308,19 @@ export class Jobs {
 		return `"${draft.title}", ${describeSchedule(draft.schedule)}, ${describeGate(draft.gate)}; ${where}`;
 	}
 
-	/** The proposals still waiting for the user, oldest first. */
 	proposals(): Proposal[] {
 		return (this.deps.kv.get<Proposal[]>("job-proposals") ?? []).filter((p) => this.now() - p.at < PROPOSAL_TTL_MS);
 	}
 
-	/** One waiting proposal, for the agent's list: its code, what it would schedule, and until when it can be confirmed. */
 	proposalLine(proposal: Proposal): string {
 		const what = proposal.draft.id === undefined ? "" : ` (new settings for job ${proposal.draft.id})`;
 		return `${proposal.code}: ${this.describe(proposal.draft)}${what}; can be confirmed until ${localTime(this.expiresAt(proposal), this.deps.timeZone)}`;
 	}
 
-	/** When a proposal stops being accepted. */
 	expiresAt(proposal: Proposal): number {
 		return proposal.at + PROPOSAL_TTL_MS;
 	}
 
-	/** Drop a waiting proposal; false when there is none with that code. */
 	dismiss(given: string): boolean {
 		const all = this.proposals();
 		const rest = all.filter((p) => p.code !== given.toLowerCase());
@@ -440,7 +430,6 @@ export class Jobs {
 		}
 	}
 
-	/** An agent renamed: its job's title follows. */
 	retitleAgent(agentId: string, name: string): void {
 		const job = this.ofAgent(agentId);
 		if (job !== undefined && job.title !== name) this.put({ ...job, title: name });
@@ -501,7 +490,6 @@ export class Jobs {
 		return true;
 	}
 
-	/** When the alarm must fire next for jobs, if ever. */
 	nextDue(): number | undefined {
 		const times = this.list()
 			.filter((job) => job.status === "active")
@@ -524,7 +512,6 @@ export class Jobs {
 		return machine !== "none" && machine !== "any" && machine !== "mac" && !this.deps.paired(machine);
 	}
 
-	/** Why a job for one machine is waiting, for its summary and its skip notice. */
 	private waitingFor(machine: string): { waiting: string; skipped: string } {
 		if (machine === "mac") return { waiting: "waiting for the Mac", skipped: "the Mac stayed asleep" };
 		if (this.removed(machine)) return { waiting: `waiting: the machine "${machine}" was removed; change the job's machine`, skipped: `the machine "${machine}" was removed` };
@@ -593,7 +580,6 @@ export class Jobs {
 		);
 	}
 
-	/** Read the job's gate and start a run if it changed (or the job has no gate). */
 	private async check(id: string): Promise<void> {
 		let job = this.get(id);
 		if (job === undefined) return;
@@ -634,7 +620,6 @@ export class Jobs {
 		}
 	}
 
-	/** Count a run that went wrong; pause the job after MAX_FAILURES in a row. */
 	private async failed(job: Job, why: string, cost: number, outcome: Outcome = "failed"): Promise<void> {
 		const failures = job.failures + 1;
 		const last = { at: this.now(), outcome, cost, text: why };
@@ -792,7 +777,6 @@ export class Jobs {
 		return run?.agentId !== undefined && run.requestId === requestId ? run : undefined;
 	}
 
-	/** A submission's requestId and status, or undefined when it can't be read. */
 	private async statusOf(input: SubmissionId | string): Promise<SubmissionRecord | undefined> {
 		return await (await this.deps.harness().submission(input as SubmissionId, context))?.status(context).catch(() => undefined);
 	}
@@ -1032,7 +1016,6 @@ export class Jobs {
 		await this.deps.root().submit({ type: "write", entry: { kind: JOB_REPORT_KIND, data }, requestId }, context);
 	}
 
-	/** One line per job, for the agent and the API. */
 	summary(job: Job): string {
 		const state =
 			job.status === "paused"

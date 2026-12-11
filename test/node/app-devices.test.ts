@@ -53,7 +53,6 @@ beforeAll(() => {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-/** A server with these devices: it lists them, and records what else is asked of it. */
 function server(devices: Device[] | "fail") {
 	const asked: { method: string; url: string; body?: unknown }[] = [];
 	const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -94,7 +93,6 @@ afterEach(() => {
 
 async function render() {
 	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Fragment, null, createElement(DevicesSection, { open: true }), createElement(ConfirmDialog)))));
-	// The list's answer, then its drawing.
 	await flush();
 	await flush();
 }
@@ -158,7 +156,6 @@ describe("Settings → Devices", () => {
 		const field = host.querySelector<HTMLInputElement>("#device-rename-form input")!;
 		expect(field.placeholder).toBe("iPhone · Safari");
 		expect(document.activeElement).toBe(field);
-		// Back to its actions, and in again.
 		act(() => host.querySelector<HTMLButtonElement>("#device-sheet-back")!.click());
 		expect(shown("#device-sheet-actions")).toBe(true);
 		act(() => host.querySelector<HTMLButtonElement>("#device-rename")!.click());
@@ -189,7 +186,6 @@ describe("Settings → Devices", () => {
 		const confirm = host.querySelector<HTMLDialogElement>("#confirm")!;
 		expect(confirm.open).toBe(true);
 		expect(confirm.querySelector("#confirm-title")!.textContent).toBe("Remove Studio?");
-		// Open somewhere, so its pages disconnect; never signed out.
 		expect(confirm.querySelector("#confirm-text")!.textContent).toContain("its open pages disconnect");
 		expect(confirm.querySelector("#confirm-text")!.textContent).toContain("It isn't signed out");
 		expect(asked).toEqual([]);

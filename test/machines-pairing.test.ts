@@ -8,10 +8,7 @@ import worker, { type Env } from "../src/index.ts";
 import { addressPrefix, claimFacts, crossSiteRefusal, formatCode, normalCode, PAIR_LIMITS, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, readCapped, runnerIdFor } from "../src/runner/pairing.ts";
 import { fakeRunner, mintRunnerToken } from "./helpers.ts";
 
-/**
- * Web pairing (docs/multi-device.md, PR5): a machine's claim, the user's approval, and the machine collecting its
- * credential once. Each `it` in "the threat model" is one row of the PR's threat model.
- */
+// Web pairing (docs/multi-device.md, PR5): each `it` in "the threat model" is one row of the PR's threat model
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 
 beforeEach(() => {
@@ -78,10 +75,8 @@ describe("pairing a machine through the web", () => {
 		expect(claimed.expiresAt - Date.now()).toBeGreaterThan(PAIR_TTL_MS - 5_000);
 		expect(claimed.expiresAt - Date.now()).toBeLessThanOrEqual(PAIR_TTL_MS);
 
-		// Waiting: "pending", and nothing else.
 		expect(await poll(stub, claimed)).toEqual({ status: 200, body: { status: "pending" } });
 
-		// The user types it (any case, without its dash) and sees what the machine said and where it asked from.
 		const seen = await check(stub, claimed.code.replace("-", "").toLowerCase(), { "cf-connecting-ip": "203.0.113.7", "cf-ipcountry": "BD" });
 		expect(seen).toEqual({
 			status: 200,
@@ -97,10 +92,8 @@ describe("pairing a machine through the web", () => {
 		const collected = await poll(stub, claimed);
 		expect(collected).toEqual({ status: 200, body: { status: "approved", runnerId: "studio-linux", name: "Studio Linux", preset: "restricted", token: expect.stringMatching(/^ptr_/) } });
 		expect(await tokens(stub)).toEqual([expect.objectContaining({ runnerId: "studio-linux", name: "Studio Linux", caps: RESTRICTED })]);
-		// It connects with it, and nothing of the claim is left.
 		await fakeRunner(stub, { runnerId: "studio-linux", token: collected.body.token });
 		expect(await storedPairing(stub)).toEqual([]);
-		// A Personal machine gets every power.
 		const second = await claim(stub);
 		await approve(stub, { code: second.code, name: "Laptop", preset: "personal" });
 		expect((await poll(stub, second)).body).toMatchObject({ status: "approved", runnerId: "laptop" });
@@ -116,7 +109,6 @@ describe("pairing a machine through the web", () => {
 		expect(await approve(stub, { code: claimed.code, name: "Cloud", preset: "personal" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("pi-term's own machine") } });
 		expect(await approve(stub, { code: claimed.code, name: "Box", runnerId: "cloud", preset: "personal" })).toMatchObject({ status: 400 });
 		expect(await approve(stub, { code: claimed.code, name: "Box", runnerId: "Not An Id", preset: "personal" })).toMatchObject({ status: 400 });
-		// None of those used the code up.
 		expect(await approve(stub, { code: claimed.code, name: "Box", runnerId: "box-1", preset: "personal" })).toMatchObject({ status: 200, body: { runnerId: "box-1" } });
 	});
 
@@ -127,7 +119,6 @@ describe("pairing a machine through the web", () => {
 		const refused = await approve(stub, { code: claimed.code, name: "Mac", preset: "personal" });
 		expect(refused).toMatchObject({ status: 409, body: { exists: true, connected: true, runnerId: "mac", error: expect.stringContaining("connected now") } });
 
-		// Asked for, it replaces the Mac's credential when the machine collects it, and the old connection goes.
 		expect(await approve(stub, { code: claimed.code, name: "Mac", preset: "personal", replace: true })).toMatchObject({ status: 200, body: { replaces: true } });
 		await unthrottle(stub);
 		const collected = await poll(stub, claimed);
@@ -149,13 +140,11 @@ describe("pairing a machine through the web", () => {
 		const stub = agent("pair-expiry");
 		const claimed = await claim(stub);
 		await approve(stub, { code: claimed.code, name: "Late", preset: "personal" });
-		// The alarm fires by the claim's expiry, and nextDue counts it.
 		const { alarm, due } = await inside(stub, async (instance, state) => ({ alarm: await state.storage.getAlarm(), due: instance.nextDue() }));
 		expect(alarm).not.toBeNull();
 		expect(alarm).toBeLessThanOrEqual(claimed.expiresAt);
 		expect(due).toBeLessThanOrEqual(claimed.expiresAt);
 
-		// Past its expiry: the machine asking finds it gone, no credential is minted, and the sweep leaves nothing.
 		await inside(stub, (_, state) => {
 			for (const [key, value] of state.storage.kv.list<{ expiresAt: number }>({ prefix: "pair-claim:" })) state.storage.kv.put(key, { ...value, expiresAt: Date.now() - 1 });
 		});
@@ -215,7 +204,6 @@ describe("the threat model", () => {
 		expect(seen).toMatchObject({ address: "198.51.100.9", country: "RU", you: { address: "203.0.113.7", country: "BD" } });
 		// What a machine says of itself is only shown; the user names it, and must choose its preset (no default).
 		expect((await approve(stub, { code: claimed.code, name: "your-laptop" })).status).toBe(400);
-		// Refusing it ends the claim.
 		expect((await post(stub, "/pairing/refuse", { code: claimed.code })).status).toBe(200);
 		expect((await poll(stub, claimed)).body).toEqual({ status: "gone" });
 	});
@@ -255,10 +243,8 @@ describe("the threat model", () => {
 		const both = await Promise.all([poll(stub, claimed), poll(stub, claimed)]);
 		expect(both.map((answer) => answer.body.status).sort()).toEqual(["approved", "gone"]);
 		expect(await tokens(stub)).toHaveLength(1);
-		// Later, replaying the ask or the approval finds nothing.
 		expect(await poll(stub, claimed)).toEqual({ status: 404, body: { status: "gone" } });
 		expect((await approve(stub, { code: claimed.code, name: "Box", preset: "personal" })).status).toBe(404);
-		// And a machine asking too fast is told to slow down.
 		const fast = await claim(stub);
 		expect((await poll(stub, fast)).body.status).toBe("pending");
 		expect(await poll(stub, fast)).toEqual({ status: 429, body: { status: "slow-down" } });
@@ -272,11 +258,9 @@ describe("the threat model", () => {
 		const claimed = await claim(stub, { host: "work", preset: "personal", caps: PERSONAL, runnerId: "mac", name: "Mac", replace: true });
 		const stored = await inside(stub, (_, state) => [...state.storage.kv.list<Record<string, unknown>>({ prefix: "pair-claim:" })].map(([, value]) => Object.keys(value).sort()));
 		expect(stored).toEqual([["createdAt", "expiresAt", "host", "secretHash"]]);
-		// Approving it under the Restricted machine's name is refused unless the user replaces it, and keeps its preset only if chosen.
 		expect(await approve(stub, { code: claimed.code, name: "Work", preset: "personal" })).toMatchObject({ status: 409, body: { runnerId: "work", connected: true } });
 		expect((await tokens(stub)).find((t) => t.runnerId === "work")?.caps).toEqual(RESTRICTED);
 		expect(runner.socket.readyState).toBe(WebSocket.OPEN);
-		// The Restricted machine's own credential is no sign-in at the Worker's approval routes.
 		const restrictedToken = await mintRunnerToken(stub, "work2", { preset: "restricted" });
 		const asRunner = await exports.default.fetch("https://agent/pairing/approve", {
 			method: "POST",
@@ -284,7 +268,6 @@ describe("the threat model", () => {
 			body: JSON.stringify({ code: claimed.code, name: "Work", preset: "personal", replace: true }),
 		});
 		expect(asRunner.status).toBe(401);
-		// Approved as Restricted, the credential collected is Restricted, whatever the claim asked.
 		expect((await approve(stub, { code: claimed.code, name: "Spare", preset: "restricted" })).status).toBe(200);
 		expect((await poll(stub, claimed)).body).toMatchObject({ status: "approved", runnerId: "spare", preset: "restricted" });
 		expect((await tokens(stub)).find((t) => t.runnerId === "spare")?.caps).toEqual(RESTRICTED);
@@ -295,17 +278,14 @@ describe("the threat model", () => {
 		const mine = await claim(stub);
 		const theirs = await claim(stub);
 		expect((await approve(stub, { code: mine.code, name: "Mine", preset: "personal" })).status).toBe(200);
-		// Someone who read the code off the screen, or holds another claim's secret, gets nothing; the machine still does.
 		expect((await poll(stub, { code: mine.code, secret: theirs.secret })).body).toEqual({ status: "gone" });
 		expect((await poll(stub, { code: mine.code, secret: "" })).body).toEqual({ status: "gone" });
 		await unthrottle(stub);
 		expect((await poll(stub, mine)).body).toMatchObject({ status: "approved", runnerId: "mine" });
-		// Used, the code is no one's: not checked, approved or collected again, and a new claim never gets it back while it lives.
 		expect((await check(stub, mine.code)).status).toBe(404);
 		expect((await approve(stub, { code: mine.code, name: "Again", preset: "personal" })).status).toBe(404);
 		expect((await poll(stub, mine)).body).toEqual({ status: "gone" });
 		expect(theirs.code).not.toBe(mine.code);
-		// Only its hash is kept: the secret isn't anywhere in storage.
 		expect(JSON.stringify(await storedPairing(stub))).not.toContain(theirs.secret);
 	});
 
@@ -382,13 +362,11 @@ describe("review fixes (PR #319)", () => {
 			const response = await worker.fetch(new Request(`https://agent${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: long.stream }), untouched());
 			expect(response.status, path).toBe(413);
 			expect(long.read.chunks, path).toBeLessThan(16);
-			// A Content-Length too long, or not a length at all, is refused before any of the body is read.
 			for (const length of ["5000", "-1", "abc", "1e9"]) {
 				const declared = await worker.fetch(new Request(`https://agent${path}`, { method: "POST", headers: { "content-type": "application/json", "content-length": length }, body: "{}" }), untouched());
 				expect(declared.status, `${path} ${length}`).toBe(413);
 			}
 		}
-		// The AgentDO reads its own the same way, should a long one reach it.
 		const stub = agent("fix-body");
 		const direct = longBody();
 		const response = await stub.fetch("https://agent/runner/pair", { method: "POST", headers: { "content-type": "application/json" }, body: direct.stream });
@@ -442,11 +420,9 @@ describe("review fixes (PR #319)", () => {
 		for (let i = 1; i <= PAIR_LIMITS.perNetwork; i++) expect((await post(stub, "/runner/pair", {}, { "cf-connecting-ip": `2001:db8:1:${i.toString(16)}::1` })).status).toBe(200);
 		expect(await post(stub, "/runner/pair", {}, { "cf-connecting-ip": "2001:db8:1:ff:dead:beef:0:1" })).toMatchObject({ status: 429, body: { error: expect.stringContaining("this network") } });
 		expect((await post(stub, "/runner/pair", {}, { "cf-connecting-ip": "2001:db8:2::1" })).status).toBe(200);
-		// Five addresses of one IPv4 /24 the same.
 		for (let i = 1; i <= PAIR_LIMITS.perNetwork; i++) expect((await post(stub, "/runner/pair", {}, { "cf-connecting-ip": `198.51.100.${i}` })).status).toBe(200);
 		expect(await post(stub, "/runner/pair", {}, { "cf-connecting-ip": "198.51.100.200" })).toMatchObject({ status: 429, body: { error: expect.stringContaining("this network") } });
 		expect((await post(stub, "/runner/pair", {}, { "cf-connecting-ip": "198.51.101.1" })).status).toBe(200);
-		// The user still sees the address it asked from, whole.
 		const addresses = await inside(stub, (_, state) => [...state.storage.kv.list<{ address: string }>({ prefix: "pair-claim:" })].map(([, value]) => value.address));
 		expect(addresses).toContain("2001:db8:1:3::1");
 		expect(addresses).toContain("198.51.100.4");
@@ -518,7 +494,6 @@ describe("review fixes (PR #319)", () => {
 			store.revoke("box");
 			expect(await minting).toBeUndefined();
 			expect(store.stamp("box")).toBeUndefined();
-			// Two mints for a new id at once: one wins, and its token is the one stored.
 			const [a, b] = await Promise.all([store.mintIf("new", undefined), store.mintIf("new", undefined)]);
 			expect([a, b].filter(Boolean)).toHaveLength(1);
 			expect(await store.verify("new", a ?? b)).toBe(store.stamp("new"));
@@ -551,7 +526,6 @@ describe("review fixes (PR #319)", () => {
 		const { primary, broadcasts } = await inside(stub, (instance, state) => ({ primary: state.storage.kv.get("primary-runner"), broadcasts: instance.broadcasts }));
 		expect(primary).toBeUndefined();
 		expect(broadcasts).toBe(1);
-		// Made Personal again, it doesn't come back as primary on its own.
 		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ runnerId: "studio", preset: "personal" }) });
 		expect(await inside(stub, (_, state) => state.storage.kv.get("primary-runner"))).toBeUndefined();
 	});
@@ -569,12 +543,10 @@ describe("review fixes (PR #319)", () => {
 		const { code, secret } = (await claimed.json()) as Claim;
 		const asked = await worker.fetch(new Request("https://agent/runner/pair/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, secret }) }), accessEnv);
 		expect(await asked.json()).toEqual({ status: "pending" });
-		// Under Access the bearer token is no sign-in, and neither is nothing.
 		for (const headers of [{}, { authorization: "Bearer test-token" }] as Record<string, string>[]) {
 			const response = await worker.fetch(new Request("https://agent/pairing/check", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ code }) }), accessEnv);
 			expect(response.status).toBe(401);
 		}
-		// Before Access, the bearer token signs the user in: the code is checked and approved through the Worker.
 		const bearer = { "content-type": "application/json", authorization: "Bearer test-token" };
 		const mine = (await (await worker.fetch(new Request("https://agent/runner/pair", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), bearerEnv)).json()) as Claim;
 		const seen = await worker.fetch(new Request("https://agent/pairing/check", { method: "POST", headers: bearer, body: JSON.stringify({ code: mine.code }) }), bearerEnv);
@@ -597,11 +569,9 @@ describe("round 2 review fixes (PR #319): an approval not yet collected gives wa
 		await unthrottle(stub);
 		expect(await poll(stub, claimed)).toEqual({ status: 404, body: { status: "gone" } });
 		expect(await tokens(stub)).toEqual([]);
-		// The same machine, pairing again, is approved as work at once.
 		const again = await claim(stub);
 		expect((await approve(stub, { code: again.code, name: "Work", preset: "personal" })).status).toBe(200);
 		expect((await poll(stub, again)).body).toMatchObject({ status: "approved", runnerId: "work" });
-		// A removal that takes back nothing says so as before.
 		expect(await remove(stub, "nothing")).toEqual({ runnerId: "nothing", revoked: false });
 	});
 

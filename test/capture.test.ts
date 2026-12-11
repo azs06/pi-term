@@ -76,7 +76,6 @@ describe("quick capture", () => {
 		expect(appended[0].content).toMatch(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} Buy milk\n$/);
 		expect(await queued(stub)).toEqual([]);
 
-		// With the Mac connected, a capture is written straight away; a retry of a written one is not written again.
 		expect(await capture(stub, "Call Sam", "c2")).toEqual({ id: "c2", written: true });
 		expect(await capture(stub, "Buy milk", "c1")).toEqual({ id: "c1", written: true });
 		expect(appended.map((a) => a.content.split(" ").slice(3).join(" "))).toEqual(["Buy milk\n", "Call Sam\n"]);

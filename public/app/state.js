@@ -99,7 +99,6 @@ export function addSending(state, message, images = []) {
 	state.sending = [...(state.sending ?? []), { requestId: message.requestId, conversationId: message.conversationId, text: message.text, images }];
 }
 
-/** Take back the app's copy of a message, by its requestId: placed, never answered, or refused. */
 function dropSending(state, requestId) {
 	if (!(state.sending ?? []).some((s) => s.requestId === requestId)) return;
 	state.sending = state.sending.filter((s) => s.requestId !== requestId);
@@ -126,7 +125,6 @@ function ackSending(state, ack) {
 	settleSending(state);
 }
 
-/** Drop the chat shown's copies whose entry it now shows. */
 function settleSending(state) {
 	for (const copy of state.sending ?? []) {
 		if (copy.conversationId === state.focusId && copy.entry !== undefined && state.entries.some((e) => e.id === copy.entry)) dropSending(state, copy.requestId);
@@ -148,7 +146,6 @@ function checkSending(state) {
 }
 
 /**
- * Forget copies of chats that are gone: a temporary chat over, or one no longer in the sidebar's list (deleted).
  * @param {State} state
  * @param {(conversationId: number) => boolean} gone
  */
@@ -157,7 +154,6 @@ export function forgetSending(state, gone) {
 	state.sending = state.sending.filter((s) => !gone(s.conversationId));
 }
 
-/** Forget the app's own copies of reactions the server has now recorded. */
 function dropArrived(state) {
 	const arrived = new Set(state.entries.filter((e) => e.kind === "pt.reaction" && e.data?.key).map((e) => e.data.key));
 	state.pendingReactions = (state.pendingReactions ?? []).filter((r) => !arrived.has(r.key));
@@ -173,7 +169,6 @@ export function addReaction(state, entry, emoji, on) {
 	return { type: "react", entry, emoji, on, key, requestId: key };
 }
 
-/** Take back the app's copy of a reaction the server refused. */
 export function dropReaction(state, key) {
 	state.pendingReactions = (state.pendingReactions ?? []).filter((r) => r.key !== key);
 }
@@ -183,7 +178,6 @@ function notice(state, level, text) {
 	if (state.notices.length > 20) state.notices.shift();
 }
 
-/** Append `delta` to the string at `path` inside `target`, creating it as needed. */
 function appendAtPath(target, path, delta) {
 	let node = target;
 	for (let i = 0; i < path.length - 1; i++) {
@@ -311,7 +305,6 @@ export function reduce(state, message) {
 		state.focus = { kind: message.kind ?? "main", title: message.title ?? "", ...(message.agentId === undefined ? {} : { agentId: message.agentId }) };
 		return state;
 	}
-	// The user's threads, as the sidebar lists them.
 	if (message.type === "conversations") {
 		state.conversations = message.list ?? [];
 		const shown = state.conversations.find((c) => c.id === state.focusId);
@@ -441,19 +434,16 @@ export function reduce(state, message) {
 	return state;
 }
 
-/** Plain text of a user message's content (a string or text blocks). */
 export function userText(message) {
 	if (typeof message?.content === "string") return message.content;
 	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
 
-/** Photos in a user message, as data URLs. */
 export function userImages(message) {
 	if (!Array.isArray(message?.content)) return [];
 	return message.content.filter((b) => b.type === "image" && typeof b.data === "string").map((b) => `data:${b.mimeType};base64,${b.data}`);
 }
 
-/** Text of a tool result message. */
 export function toolResultText(message) {
 	return (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
@@ -492,10 +482,7 @@ export function projectRows(added, repos, github) {
 	];
 }
 
-/**
- * The transcript as display items: user turns, assistant blocks, and tool calls paired with their results.
- * @param {State} state
- */
+/** @param {State} state */
 export function transcript(state) {
 	/** @type {any[]} */
 	const items = [];
@@ -907,7 +894,6 @@ function extractPromptTag(raw, name) {
 	return { value, rest };
 }
 
-/** Collapse a multi-line string to its first non-empty line for a collapsed card preview. */
 function firstProseLine(value) {
 	if (typeof value !== "string") return "";
 	for (const line of value.split(/\r?\n/)) {
@@ -918,10 +904,7 @@ function firstProseLine(value) {
 }
 
 /**
- * Structured view for a `kind: "brief"` system-request card (Rows.tsx BriefCard): splits the title into action verb
- * and subject, strips raw XML tags (`<agent_purpose>`, `<agent_brief>`, `<agent_notes>`, `<project_notes>`,
- * `<project_sessions>`), lifts the human-meaningful purpose/scope into the primary block, and tucks large previous
- * briefs/notes and Main's LLM instructions into collapsible secondary sections. Falls back cleanly for legacy prompts.
+ * A `kind: "brief"` card (Rows.tsx BriefCard): the prompt's raw XML tags become a primary block and collapsible sections.
  * @param {string | undefined} title
  * @param {string} text
  * @param {string} [main]
@@ -1024,8 +1007,6 @@ export function briefRequestView(title, text, main = mainLabel()) {
 }
 
 /**
- * What an agent's "Asked Main's memory" disclosure shows opened: the answer (Markdown, rendered like a reply), or a
- * line while there is none.
  * @param {{ status?: string, result?: string, output?: string }} item
  * @param {string} [main]
  * @returns {{ markdown: string } | { text: string }}
@@ -1036,7 +1017,6 @@ export function askBody(item, main = mainLabel()) {
 	return { text: item.status === "done" ? "(no answer)" : `${main}'s memory is looking…` };
 }
 
-/** Strip inline Markdown formatting from one line so a collapsed preview reads as plain prose. */
 function stripInlineMarkdown(line) {
 	return line
 		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -1120,7 +1100,6 @@ export function tapOpensCard(click, onControl, selecting) {
 }
 
 /**
- * The "Asked Main's memory" disclosure's state words: asking…, answered, or no answer (error or empty result).
  * @param {{ status?: string, isError?: boolean, result?: string, output?: string }} item
  */
 export function askState(item) {
@@ -1131,9 +1110,6 @@ export function askState(item) {
 }
 
 /**
- * Structured pieces for an agent's question to Main's memory (Rows.tsx Ask): verb, target ("Main's memory"), state,
- * collapsed state-adaptive preview (question while asking, answer gist once settled, error line on failure), and the
- * verb beside Main's memory in the expanded reply turn.
  * @param {{ question?: string, status?: string, isError?: boolean, result?: string, output?: string }} item
  * @param {string} [main]
  * @returns {{ verb: string, target: string, state: string, preview: string, previewKind: "question" | "answer" | "error" | "empty", answerVerb: string }}
@@ -1181,10 +1157,7 @@ export function textCount(text, limit) {
 	return { text: `${length.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} characters`, over: length > limit };
 }
 
-/**
- * Whether settings folds an agent's brief or notes (with "Show all"): a long one, by length or lines.
- * @param {string | undefined} brief
- */
+/** @param {string | undefined} brief */
 export function agentTextFolds(brief) {
 	const text = String(brief ?? "");
 	return text.length > 360 || text.split("\n").length > 6;
@@ -1249,7 +1222,6 @@ function loginsWhere(runnerId, runners, several = severalNow) {
 /** A relayed provider as the user signs in to it with `pi` on the Mac. */
 const SIGN_IN_NAMES = { openai: "ChatGPT", "openai-codex": "ChatGPT", zai: "Z.ai" };
 
-/** Whether a choice runs on the Mac's login and the Mac last reported that login broken (failing, or signed out). */
 export function signInBroken(choice) {
 	return Boolean(choice?.viaMac && choice.signIn && choice.signIn.state !== "ok");
 }
@@ -1309,8 +1281,6 @@ export function modelName(choices, value) {
 	if (!choice) return "";
 	return choice.expired ? `${choice.label} · sign-in expired` : choice.label;
 }
-
-/* ---------- A new coding session's model (a GitHub project's Coding sessions card) ---------- */
 
 /**
  * Main's model as `provider/modelId`, from its row in the `summaries` frame ("" before the rows come). It is what a
@@ -1677,7 +1647,7 @@ export function groupTools(items) {
 	return out;
 }
 
-/** Total spend across models, in dollars. */
+/** In dollars, models and tools together. */
 export function totalCost(usage) {
 	let total = 0;
 	for (const bucket of [usage?.models ?? {}, usage?.tools ?? {}]) for (const u of Object.values(bucket)) total += u?.cost?.total ?? 0;
@@ -1799,7 +1769,6 @@ export function settingsRoute(name) {
 }
 
 /**
- * The hash that shows Settings on `section` (a built-in connector's page: `plugin`'s), as settingsRoute reads it.
  * @param {string} section
  * @param {string} [plugin]
  */
@@ -1809,8 +1778,6 @@ export function settingsHash(section, plugin) {
 }
 
 /**
- * The hash that shows an agent's page: its Profile, or its Configure tab; Main's one page; with no id, the New agent
- * form (from Main's proposal card `from`, when there is one).
  * @param {{ id?: string, tab?: "profile" | "configure", from?: string }} target
  */
 export function agentPageHash({ id, tab = "profile", from } = {}) {
@@ -1949,7 +1916,6 @@ function unsavedList(fields, pristine) {
 	return words;
 }
 
-/** The hash that shows a chat: none for the main chat, `#c/<id>` for a thread. */
 export function chatHash(id) {
 	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#c/${id}` : "";
 }
@@ -1959,7 +1925,6 @@ export function sessionHash(id) {
 	return Number.isSafeInteger(id) && id > MAIN_CONVERSATION ? `#s/${id}` : "";
 }
 
-/** The hash that shows an added project's page. */
 export function projectHash(id) {
 	return `#p/${id}`;
 }
@@ -1971,7 +1936,6 @@ export function sizeLabel(bytes) {
 }
 
 /**
- * How long ago, in a sentence ("updated 3h ago"): "just now" under a minute, then minutes, hours, days.
  * @param {number} at
  * @param {number} [now]
  */
@@ -1981,7 +1945,6 @@ export function ago(at, now = Date.now()) {
 	return minutes < 60 ? `${minutes}m ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
 }
 
-/** Where a project's copy on the cloud machine stands, in words. */
 export function machineWords(machine) {
 	if (machine?.state === "ready") return "on the cloud machine";
 	if (machine?.state === "syncing") return "syncing…";
@@ -2111,7 +2074,6 @@ export function dropSavedNote(drafts, from, text) {
 }
 
 /**
- * What was sent to a new chat that wasn't made, back as a draft for the composer: the texts, and the photos as data URLs.
  * @param {any[]} held
  * @returns {{ text: string, photos: { url: string, mimeType: string, data: string }[] }}
  */
@@ -2179,9 +2141,6 @@ export function resetConversation(state) {
 	return state;
 }
 
-/* ---------- Agents in the sidebar (docs/threads.md §17) ---------- */
-
-/** Where this device keeps Settings → Experimental → Multiple chats per agent ("on", or nothing). */
 export const THREADS_FLAG_KEY = "pi-term.flag.threads";
 
 /**
@@ -2221,11 +2180,9 @@ export function urlFollowsOpened(route, message) {
 }
 
 /**
- * What a chat's bar holds, for style.css. A thread (with the thread UI on) or a coding session gets a bare header, as
- * Claude Code's mobile app has: Back, its name over a small line (the model it answers on; a session's branch and PR),
- * and ⋯ for the rest. None of the main chat's bar comes with it (the agent's tile and day, the project chip, the
- * temporary chat's toggle). A coding session's line says its pull request instead of the model once that PR is merged
- * or closed: the work there is done, so nothing more is started or sent from it.
+ * What a chat's bar holds, for style.css. A thread (with the thread UI on) or a coding session gets a bare header. A
+ * coding session's line says its pull request instead of the model once that PR is merged or closed: the work there is
+ * done, so nothing more is started or sent from it.
  * @param {{ kind?: string, title?: string, agentId?: string }} focus
  * @param {boolean} threads whether the thread UI is on
  * @param {{ pr?: number, prState?: string } | undefined} session the coding session shown, when one is
@@ -2272,7 +2229,6 @@ export function relativeTime(at, now = Date.now()) {
 	return date.toLocaleDateString(undefined, date.getFullYear() === new Date(now).getFullYear() ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
 }
 
-/** A message's words on one line, cut to `max` characters. */
 function oneLine(text, max) {
 	const flat = String(text ?? "").replace(/\s+/g, " ").trim();
 	return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
@@ -2367,8 +2323,6 @@ export function settleRestore(shown, from, key, error) {
 	from.error = error;
 	return true;
 }
-
-/* ---------- Temporary chats (docs/threads.md §7, §17) ---------- */
 
 /**
  * Whether the temporary chat on screen has had anything said in it: a message or reply, a run, a queued message, or one
@@ -2468,12 +2422,10 @@ export const PENDING_END_PREFIX = "pi-term.pending-end.";
 /** The single list an earlier build kept them in: read once into keys of their own, then removed. */
 export const LEGACY_PENDING_ENDS_KEY = "pi-term.pending-ends";
 
-/** The key an end of this chat is kept under on this device. */
 export function pendingEndKey(conversationId) {
 	return `${PENDING_END_PREFIX}${conversationId}`;
 }
 
-/** One kept end (its key and value) as the message to send, or undefined for anything malformed. */
 function parsePendingEnd(key, value) {
 	if (typeof key !== "string" || !key.startsWith(PENDING_END_PREFIX)) return undefined;
 	const id = key.slice(PENDING_END_PREFIX.length);
@@ -2489,7 +2441,6 @@ function parsePendingEnd(key, value) {
 	return { type: "end", conversationId, requestId: end.requestId, at: end.at };
 }
 
-/** The ends in the earlier build's single list (its JSON), anything malformed left out. */
 function legacyEnds(json) {
 	let parsed;
 	try {
@@ -2509,7 +2460,6 @@ export function storeEnd(storage, { conversationId, requestId, at }) {
 	storage.setItem(pendingEndKey(conversationId), JSON.stringify({ requestId, at }));
 }
 
-/** An end settled: no longer kept on this device. */
 export function forgetEnd(storage, conversationId) {
 	storage.removeItem(pendingEndKey(conversationId));
 }
@@ -2568,8 +2518,6 @@ export function draftOnOpened(state, message, pendingId) {
 export function leavesTemp(route) {
 	return route.kind === "main" || route.kind === "thread" || route.kind === "session";
 }
-
-/* ---------- Unread, from the summaries frame ---------- */
 
 /**
  * @typedef {{ seen: number, n: number, counted?: number }} Mark
@@ -2697,8 +2645,6 @@ export function previewText(last) {
 	return last.from === "user" ? `You: ${clean}` : clean;
 }
 
-/* ---------- Dedicated agents (docs/threads.md §18.8) ---------- */
-
 /**
  * Whether an approval was asked for by a chat: by the chat itself, by a helper working for its agent (the card names the
  * agent, or the agent's chat), or Main's proposed change to its agent (docs/threads.md §18.9).
@@ -2824,7 +2770,6 @@ export const AGENT_COLOR_NAMES = { "": "Plain", orange: "Pink", blue: "Blue", gr
  */
 export const AGENT_FACES = ["pip", "fox", "bolt", "puff", "drip", "boo", "moggy", "prof", "ember", "kero", "cub", "shroom"];
 
-/** What the tile shows: the avatar chosen, else the name's first letter. */
 export function avatarText(agent) {
 	const chosen = String(agent?.avatar ?? "").trim();
 	if (chosen) return chosen;
@@ -2949,7 +2894,6 @@ export const EXTENSION_LABELS = {
 /** Integrations' names by id (src/plugins/), as the last snapshot listed them: they have no entry above. */
 const pluginLabels = new Map();
 
-/** Learn the integrations' names from a snapshot's `plugins`, or GET /agents' (the New agent form's chips). */
 export function learnPluginLabels(plugins) {
 	for (const plugin of plugins ?? []) if (typeof plugin?.id === "string" && typeof plugin.label === "string") pluginLabels.set(plugin.id, plugin.label);
 }
@@ -2994,10 +2938,7 @@ export function integrationUseLine(label, { use, agent }) {
 	return agent ? `${main} hands its requests to ${named}.` : `PiTerm makes ${named} the first time ${main} asks.`;
 }
 
-/**
- * An integration's add button, a + as the sidebar's are: its name for screen readers and on hover, and its icon.
- * @param {string} label
- */
+/** @param {string} label */
 export function integrationAddButton(label) {
 	return { label: `Add ${label}`, icon: "M10 4.5v11M4.5 10h11" };
 }
@@ -3028,7 +2969,6 @@ function modelRefLabel(model, choices) {
 	return model ? modelLabel({ choices }, `${model.provider}/${model.modelId}`) : "";
 }
 
-/** A limit in words: "$0.50 a day", "24 runs a day", or that there is none. */
 function limitText(field, value) {
 	if (field === "dailyUsd") return value === null ? "No spend limit" : `${dollars(value)} a day`;
 	return value === null ? "No run limit" : `${value} run${value === 1 ? "" : "s"} a day`;
@@ -3121,8 +3061,6 @@ export function agentEditRows(edit, choices = [], current) {
 export function cardWait(approval, now) {
 	return Math.max(0, (approval.expiresAt ?? now) - now);
 }
-
-/* ---------- When an agent runs on its own (docs/threads.md §18.6, PR 12) ---------- */
 
 /** The shortest interval with a watch (a gate) and without one, as src/jobs/schedule.ts checks them; and the longest. */
 export const SCHEDULE_LIMITS = { gated: 15, ungated: 60, most: 7 * 24 * 60 };
@@ -3359,7 +3297,6 @@ export function agentPayload(form) {
 			name,
 			avatar,
 			color: form.color ?? "",
-			// None is null: the letter tile.
 			face: form.face || null,
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
@@ -3419,7 +3356,6 @@ export function agentFormFields(record) {
 		...(record?.id === undefined ? {} : { notes: record.notes ?? "" }),
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		extensions: [...(record?.extensions ?? [])],
-		// The connectors it may use (docs/threads.md §18.3): none unless given.
 		connectors: [...(record?.connectors ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
 		// A new agent's form only, unticked: Main is asked for a brief only when the user ticks it.
@@ -3430,7 +3366,6 @@ export function agentFormFields(record) {
 		noDailyLimit: record !== undefined && record?.dailyUsd === null,
 		runsPerDay: record?.runsPerDay === null || record?.runsPerDay === undefined ? (record ? "" : String(AGENT_LIMITS.runsPerDay)) : String(record.runsPerDay),
 		noRunLimit: record !== undefined && record?.runsPerDay === null,
-		// When it runs on its own: only when messaged unless a schedule is set.
 		...scheduleFields(record?.schedule, record?.gate),
 	};
 }

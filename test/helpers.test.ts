@@ -53,7 +53,6 @@ it("hands a task to a helper on the small model and returns only its answer", as
 	expect(seen.helperPrompt).toBe("Find the capital of France. Answer with the city only.");
 	expect(seen.toolResult?.isError).toBeFalsy();
 	expect(textOf(seen.toolResult)).toMatch(/^Paris\n\(helper spent \$0\.0000\)$/);
-	// The main chat's context has the answer, not the helper's conversation.
 	const context = JSON.stringify((await (await stub.fetch("https://agent/context")).json()) as unknown);
 	expect(context).toContain("It's Paris.");
 });
@@ -169,11 +168,9 @@ it("sets aside a background run whose report can't be delivered: its place is fr
 			await settled();
 			const later = helpers.unreported()[0].undelivered!;
 			const retried = { tries: tries.length, attempts: later.attempts, further: later.retryAt - kept!.undelivered!.retryAt > 0, told: told.length };
-			// Its place is free: another starts, and is delivered on its second try.
 			await helpers.start("once", "once", "task two", false);
 			await settled();
 			const once = tries.filter((id) => id.endsWith("once")).length;
-			// Back up: a restart's reattach delivers the kept report, once.
 			down = false;
 			await helpers.reattach();
 			await settled();
@@ -279,7 +276,6 @@ it("runs a background helper without waiting, and brings its answer back as a me
 	const stub = agent("helper-background");
 	await ask(stub, "how many moons does Mars have? look it up in the background");
 	expect(seen[0]).toMatch(/^Started background helper /);
-	// The sidebar lists it while it runs, without its conversation.
 	const running = (await (await stub.fetch("https://agent/helpers")).json()) as { runs: Record<string, unknown>[] };
 	expect(running.runs).toEqual([expect.objectContaining({ title: "moons", task: "Count the moons of Mars.", machine: expect.any(Boolean), startedAt: expect.any(Number) })]);
 	expect(running.runs[0]).not.toHaveProperty("conversationId");

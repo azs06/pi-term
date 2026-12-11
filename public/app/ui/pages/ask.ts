@@ -1,4 +1,3 @@
-/* An empty list's one action (Today, Artifacts): the main chat, its composer started with the words that fill the list. */
 import { focusComposer } from "../../lib/focus.ts";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { composeIn, goToChat } from "../../store/chat.ts";

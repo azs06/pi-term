@@ -268,8 +268,6 @@ describe("eval web", () => {
 	});
 });
 
-/* ---------- A run that did nothing ---------- */
-
 /**
  * Scenarios a run may pass with no tool call: what decides them is in the chat or the prompt (today's date, the
  * folders the agent may use), or asking is a right answer. Every other scenario must fail some check that doesn't
@@ -504,8 +502,6 @@ describe("eval evidence", () => {
 	});
 });
 
-/* ---------- The harness ---------- */
-
 describe("eval harness", () => {
 	it("gives the Worker only model keys: the models under test, and its helpers' two", () => {
 		const vars = { ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d", OPENAI_API_KEY: "o", GITHUB_APP_PRIVATE_KEY: "g", TELEGRAM_BOT_TOKEN: "t", CONNECTORS_KEY: "c", BRAVE_API_KEY: "b" };
@@ -605,7 +601,6 @@ describe("eval harness", () => {
 });
 
 describe("eval client socket", () => {
-	/** A socket the test drives: `emit` fires its events. */
 	const fake = () => {
 		const listeners = new Map<string, ((event: any) => void)[]>();
 		return {

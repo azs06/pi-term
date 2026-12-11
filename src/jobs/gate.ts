@@ -11,7 +11,6 @@ import type { Schedule } from "./schedule.ts";
  * is nothing new until it resets, never a failure.
  */
 
-/** An integration's watch (`Plugin.watches`), with the parameters the job set. */
 export type PluginGate = { readonly plugin: string; readonly watch: string; readonly params?: Readonly<Record<string, unknown>> };
 
 /** Watch a web page (plain fetch, no browser), a GitHub API path (GET, through the GitHub App), or an integration's watch. */
@@ -30,7 +29,6 @@ export type GateReading = { readonly hash: string; readonly excerpt: string; rea
  */
 export type WatchReading = { readonly ids: readonly string[]; readonly excerpt: string; readonly cursor?: string } | { readonly limitedUntil: number } | { readonly notAdded: true };
 
-/** What gates need of the plugin host (src/plugins/host.ts). */
 export type PluginWatches = {
 	watchProblem(gate: PluginGate): string | undefined;
 	watchMinutes(gate: PluginGate): number | undefined;

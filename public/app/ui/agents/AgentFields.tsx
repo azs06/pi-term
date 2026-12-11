@@ -32,11 +32,9 @@ import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { useMainName } from "./main.ts";
 import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, type Sheet } from "./sheet.ts";
 
-/** The fields that are typed as text. */
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
 
-/** A text input bound to a field of the sheet's: what is typed is kept, and the tile follows the name and letter. */
 function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sheet; field: TextField; invalid?: boolean; ref?: Ref<HTMLInputElement> } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
 	return (
 		<input
@@ -49,7 +47,6 @@ function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sh
 	);
 }
 
-/** A select bound to a field of the sheet's; an option may have a title (`[value, label, title]`). */
 function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
 	return (
 		<select data-field={field} {...attributes} value={sheet.fields[field]} aria-invalid={invalid ? "true" : attributes["aria-invalid"]} onChange={(event) => setField(sheet.key, field, event.target.value)}>
@@ -93,9 +90,8 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 }
 
 /**
- * A long text field (what it's for, the brief, its notes): it grows with what is typed up to a cap, then scrolls. Its
- * count shows only near its limit or over it (state.js textCount). `meta` and `action` sit on its label's line (who set
- * the brief, Ask Main), `before` between that line and the box (text written meanwhile on the server).
+ * `meta` and `action` sit on its label's line (who set the brief, Ask Main), `before` between that line and the box
+ * (text written meanwhile on the server).
  */
 function LongText({ sheet, field, label, limit, rows, placeholder, hint, meta, action, before }: { sheet: Sheet; field: "purpose" | "brief" | "notes"; label: string; limit: number; rows: number; placeholder?: string; hint?: ReactNode; meta?: ReactNode; action?: ReactNode; before?: ReactNode }) {
 	const value = String(sheet.fields[field] ?? "");
@@ -113,7 +109,6 @@ function LongText({ sheet, field, label, limit, rows, placeholder, hint, meta, a
 			</div>
 			{hint && <small>{hint}</small>}
 			{before}
-			{/* The brief and its notes are Markdown: written with Write and Preview; what it's for is plain words. */}
 			{field === "purpose" ? (
 				<textarea
 					id={id}
@@ -153,11 +148,7 @@ function LongText({ sheet, field, label, limit, rows, placeholder, hint, meta, a
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/**
- * "When it runs": when you message it (the default: `schedule: null`), every N hours or minutes, or every day at a time
- * on the days ticked (all at first), and the watch that keeps a check from running when nothing changed. The radios are
- * one group; picking one keeps focus on it.
- */
+/** "When it runs": `schedule: null` (the default) runs it only when messaged. */
 function RunsField({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
 	const off = (value: string) => fields.runs !== value;
@@ -227,7 +218,6 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 }
 
 
-/** A section of an agent's page: its name (the page scale's section heading), then its fields. */
 function Section({ id, title, className, children }: { id?: string; title: string; className?: string; children: ReactNode }) {
 	return (
 		<section id={id} className={className ? `agent-sec ${className}` : "agent-sec"}>
@@ -239,13 +229,8 @@ function Section({ id, title, className, children }: { id?: string; title: strin
 	);
 }
 
-/** A pick in the avatar picker, kept with the page's fields (a form field: the Save pill says "Face changed"). */
 const pickTile = (key: number) => (pick: TilePick) => change(key, (s) => ({ fields: { ...s.fields, ...pick } }));
 
-/**
- * Unified Identity Hero: large clickable avatar tile with edit badge on the left, inline-editable agent name and
- * purpose textarea on the right—no redundant card splits or repeated labels.
- */
 function HeroIdentitySection({ sheet }: { sheet: Sheet }) {
 	const { key, fields, errors } = sheet;
 	const purposeValue = String(fields.purpose ?? "");
@@ -304,10 +289,6 @@ function HeroIdentitySection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/**
- * Today bento strip (Overview tab): Spend with progress bar, Autonomous runs with pips/bar, and Schedule with next/last
- * and a quick Edit jump to Configure.
- */
 function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?: () => void }) {
 	const live = useConv((c) => c.summaries.find((r) => r.agent?.id === sheet.id)?.agent);
 	// "next: today 14:00" and "last: 7:58" as the clock moves.
@@ -400,10 +381,6 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 	);
 }
 
-/**
- * Setup at a glance (Overview tab): live summary of Model, Brief/memory, and Tools/permissions with 1-click jumps into
- * the corresponding section on Configure.
- */
 function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigure?: (sectionId?: string) => void }) {
 	const choices = useConv((c) => c.choices);
 	// With several machines of the user's, any of them relays: the words say "your machines", not "the Mac".
@@ -499,7 +476,6 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 	);
 }
 
-/** Delete, quiet inline footer at the bottom of Overview (confirmed first: #agent-delete). */
 function DeleteSection({ sheet }: { sheet: Sheet }) {
 	const name = sheet.record?.name ?? "this agent";
 	return (
@@ -512,10 +488,6 @@ function DeleteSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/**
- * The brief or a scout's fixed brief, read as a reply is (markdown), folded when long until Show all. `toggle` flips the
- * sheet's open flag.
- */
 function SheetMarkdown({ text, open, toggle }: { text: string; open: boolean | undefined; toggle: () => void }) {
 	const folds = agentTextFolds(text);
 	return (
@@ -530,12 +502,6 @@ function SheetMarkdown({ text, open, toggle }: { text: string; open: boolean | u
 	);
 }
 
-/**
- * The brief (markdown, what the agent gets in its prompt): an agent's to rewrite, with who set it and when, and asking
- * Main to write it (an action: it acts at once); Main's proposal's to edit before it is made; or on the New agent form
- * one to write or ask Main for ("Main writes it a short brief", offered unticked while none is typed). One of pi-term's scouts
- * has pi-term's, read-only.
- */
 function BriefField({ sheet }: { sheet: Sheet }) {
 	const { fields, key, record } = sheet;
 	const main = useMainName();
@@ -594,7 +560,6 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** What it knows: its brief, its notes (an agent's own, to correct), and whether it gets your USER.md. */
 function KnowsSection({ sheet }: { sheet: Sheet }) {
 	const { fields, key } = sheet;
 	return (
@@ -623,7 +588,6 @@ function KnowsSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** How it runs: its model, when it runs, its day's limits, and what it does when the Mac sleeps. */
 function RunsSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
 	const settings = sheet.mode === "settings";
@@ -667,7 +631,6 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** What it may do: its tools (and the connectors it may use), then what its cards' "Always allow" gave it. */
 function MayDoSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
 	const settings = sheet.mode === "settings";
@@ -720,10 +683,7 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/**
- * "Always allowed" (docs/threads.md §18.7): what its cards' "Always allow" gave it, each with Revoke, which acts at
- * once. Its own only: Main's grants and other agents' never reach it.
- */
+/** "Always allowed" (docs/threads.md §18.7): its own grants only; Main's and other agents' never reach it. */
 function Grants({ id }: { id: string }) {
 	const { data, isError } = useQuery(grantsQuery(id));
 	// A read that failed with none shown says so; one failing again after a revoke keeps the list it had.
@@ -768,7 +728,6 @@ function GrantRow({ id, kind, label }: { id: string; kind: string; label: string
 	);
 }
 
-/** An agent's Overview tab (#a/<id>): unified identity hero, bento Today metrics, Setup at a glance, and quiet Delete footer. */
 export function ProfileTab({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigure?: (sectionId?: string) => void }) {
 	return (
 		<>
@@ -781,7 +740,6 @@ export function ProfileTab({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenCon
 	);
 }
 
-/** An agent's Configure tab (#a/<id>/configure): what it knows, how it runs, and what it may do. */
 export function ConfigureTab({ sheet }: { sheet: Sheet }) {
 	return (
 		<>
@@ -793,10 +751,7 @@ export function ConfigureTab({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/**
- * The New agent form (and Main's proposal's), one page: unified identity hero, then Configure's sections, in order;
- * `foot`: Cancel and Create agent under them (a computer has them in the page's header).
- */
+/** `foot`: Cancel and Create agent under the sections (a computer has them in the page's header). */
 export function NewAgentForm({ sheet, foot, onCancel }: { sheet: Sheet; foot: boolean; onCancel: () => void }) {
 	return (
 		<>
@@ -815,10 +770,7 @@ export function NewAgentForm({ sheet, foot, onCancel }: { sheet: Sheet; foot: bo
 	);
 }
 
-/**
- * Main's page (#a/main), one page with only what Main has: its name (empty is "Main") and face, then its model (its
- * chat's, as the model pill sets it). It has no purpose, brief, tools, schedule or limits to set, and no Delete.
- */
+/** Main's page: an empty name is "Main"; its model is its chat's, as the model pill sets it. */
 export function MainForm({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
 	const choices = useConv((c) => c.choices);
@@ -870,12 +822,11 @@ function FormError({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** The Save pill (common/SavePill.tsx) on an agent's page and Main's: what changed on either tab, Discard, and the one Save. */
 export function SaveBar({ sheet }: { sheet: Sheet }) {
 	return <SavePill words={changedLine(sheet.fields, sheet.pristine)} busy={sheet.busy} onDiscard={() => discardSheetEdits()} form="agent-form" />;
 }
 
-/** The New agent form's Cancel (leaves the page, `onCancel`) and Create agent, which submits #agent-form from wherever it is drawn. */
+/** Create agent submits #agent-form from wherever it is drawn. */
 export function AgentFormActions({ sheet, onCancel }: { sheet: Sheet; onCancel: () => void }) {
 	return (
 		<>

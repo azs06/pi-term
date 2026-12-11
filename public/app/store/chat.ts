@@ -1,6 +1,5 @@
 /*
- * Which chat is on screen, and what moves with it: opening a chat (app.js openChat, goToChat, opened, newChat), each
- * chat's draft (swapDraft, carryDraft, held messages) and the temporary chat (docs/threads.md §7). These are the
+ * Which chat is on screen, and what moves with it: opening a chat, each chat's draft (swapDraft, carryDraft, held messages) and the temporary chat (docs/threads.md §7). These are the
  * protocol's, not any one region's: the connection's frames move drafts and end temporary chats, and the sidebar, the
  * composer, notifications and the router all open chats. Regions call these and draw what they publish.
  */
@@ -42,26 +41,20 @@ import { applyRoute, here, KNOWN, pushUrl, replaceUrl, showTab } from "./route.t
 import type { Attachment, Draft, Frame, Photo, Temp } from "./types.ts";
 
 type Model = { provider: string; modelId: string };
-/** What openChat opens: a chat by id, or a new thread or temporary chat on a model. */
 export type ChatTarget = number | { new: "thread" | "temp"; model?: Model };
-
-/* ---------- Drafts: each chat's unsent words, photos and files, kept while another is shown ---------- */
 
 const draft = (): Draft => app.getState().composer.draft;
 const setDraft = (next: Draft): void => patch("composer", { draft: next });
 const isEmpty = (d: Draft): boolean => !d.text.trim() && d.photos.length === 0 && d.attachments.length === 0;
 
-/** The composer's text, as typed (composer region). */
 export function setDraftText(text: string): void {
 	setDraft({ ...draft(), text });
 }
 
-/** Replace the draft on screen (after a send, a removed photo). */
 export function replaceDraft(change: Partial<Omit<Draft, "key">>): void {
 	setDraft({ ...draft(), ...change });
 }
 
-/** The draft with this key: on screen, or put away under another chat. */
 export function draftByKey(key: number): Draft | undefined {
 	if (draft().key === key) return draft();
 	for (const kept of protocol.drafts.values()) if (kept.key === key) return kept;
@@ -90,7 +83,6 @@ export function dropNoteFrom(from: number, text: string): void {
 	if (dropSavedNote(protocol.drafts as unknown as Parameters<typeof dropSavedNote>[0], from, text)) draftEdited(from);
 }
 
-/** Put the composer's draft away under the chat shown, and bring out the one for chat `id`. */
 export function swapDraft(id: number): void {
 	const state = current();
 	const put: Draft = { ...draft() };
@@ -130,7 +122,6 @@ export function carryDraft(id: number): void {
 	if (carried.text || carried.attachments.length > 0) draftEdited(id);
 }
 
-/** Send what waited for a new chat to the thread made for it; one that wasn't made gets its messages back. */
 export function releaseHeld(message: Frame): void {
 	const temp = protocol.temp;
 	// A temporary chat not made: what was typed for it goes nowhere else (not into New chat, kept in your chats).
@@ -178,8 +169,6 @@ export function returnHeld(requestId: string | undefined): void {
 	}
 	toast("error", "The new chat couldn't be made, so your message wasn't sent. It's kept in New chat.");
 }
-
-/* ---------- Opening chats ---------- */
 
 /** The agent whose chat this is: from its row, else a record just made (not listed yet). */
 export function agentByConversation(id: number): { id: string; name: string } | undefined {
@@ -260,7 +249,6 @@ export function retryChat(): void {
 	sendRaw(protocol.pendingOpen);
 }
 
-/** Go to a chat through the URL (pushed, so Back returns): the router opens it. */
 export function goToChat(id: number): void {
 	// Leaving the temporary chat ends it (asked first), before the URL moves.
 	if (protocol.temp !== undefined && id !== protocol.temp.id) return leaveTemp(() => goToChat(id));
@@ -356,8 +344,6 @@ export function setThreads(on: boolean): void {
 	}
 }
 
-/* ---------- The temporary chat ---------- */
-
 function setTemp(temp: Temp | undefined): void {
 	protocol.temp = temp;
 	patch("session", { temp });
@@ -374,7 +360,6 @@ export function askEnd(conversationId: number): End {
 	return end;
 }
 
-/** An end answered: no longer kept on this device. */
 export function settledEnd(conversationId: number): void {
 	try {
 		forgetEnd(localStorage, conversationId);
@@ -410,7 +395,6 @@ export function startTemp(): void {
 	focusComposer();
 }
 
-/** The toggle on a temporary chat: back to the chat it came from, through leaving it. */
 export function toggleTemp(): void {
 	if (protocol.temp === undefined) return startTemp();
 	const back = protocol.temp.from;
@@ -499,7 +483,6 @@ export function keepTemp(proceed: () => void): void {
 	stayInTemp();
 }
 
-/** The server's answer to the keep: "kept" ends the temporary chat as a thread; "failed" stays in it, saying why. */
 export function keepAnswered(answer: "kept" | "failed", message: Frame): void {
 	const asked = protocol.keeping;
 	protocol.keeping = undefined;

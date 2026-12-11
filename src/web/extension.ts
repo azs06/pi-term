@@ -16,7 +16,6 @@ export type WebAccess = {
 	readonly fetchPage: (url: string, signal?: AbortSignal) => Promise<{ markdown: string; via: string; cut?: boolean }>;
 };
 
-/** Page text beyond this is cut; the agent can ask for a later part with `offset`. */
 export const PAGE_CHARS = 40_000;
 
 /** A response body is read up to this many bytes, then the download stops: a huge page must not fill the Worker's memory. */
@@ -98,7 +97,6 @@ export function cloudflareSearch(ai: Ai, gatewayId: string): WebAccess["search"]
 	};
 }
 
-/** Search through the Brave Search API with the user's own key. */
 export function braveSearch(key: string, fetcher: typeof fetch = fetch): WebAccess["search"] {
 	return async (query, limit, signal) => {
 		const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit}`;
@@ -166,7 +164,6 @@ export function searchWithFallback(searches: readonly NonNullable<WebAccess["sea
 	};
 }
 
-/** Reads at most `limit` bytes of a body, then cancels the rest of the download. */
 export async function readCapped(response: Response, limit: number): Promise<{ bytes: Uint8Array; cut: boolean }> {
 	const reader = response.body?.getReader();
 	const chunks: Uint8Array[] = [];

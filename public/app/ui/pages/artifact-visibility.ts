@@ -1,4 +1,3 @@
-/* Who can open an artifact: make it public or private (the chat's strip, PublishedChip, and the Artifacts page's ⋯ menu). */
 import { appRequest, shareRequest } from "../../lib/sanitize.ts";
 import { toast } from "../../lib/toast.ts";
 import { authHeaders, refreshPublished } from "../../store/queries.ts";

@@ -1,8 +1,3 @@
-/*
- * #viewer: a shared file, shown over whatever was showing (viewing.ts opens it). Markdown files open in MarkdownEditor
- * and code/text/CSV files open in CodeEditor (read-only for immutable shared links; editable with Save for project folder
- * files). It comes in with the other project pages' chunk (App.tsx later).
- */
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { markdown } from "../../lib/markdown.ts";
 import { authHeaders } from "../../store/queries.ts";
@@ -27,7 +22,6 @@ type TextState =
 	| { status: "error"; note: string }
 	| { status: "ready"; saved: string; draft: string; saving: boolean; saveError?: string };
 
-/** #viewer: a project file or an artifact, viewed (and edited in MarkdownEditor / CodeEditor when `onSave` is present). */
 export function Viewer() {
 	const shown = useLocal((s) => s.viewer);
 	const kind = shown ? viewerKind(shown.type) : undefined;
@@ -156,10 +150,6 @@ function Media({
 	return <iframe src={shown.url} title={shown.name} />;
 }
 
-/**
- * Text is read here and shown in the app's own type: Markdown opens in MarkdownEditor and code/CSV/text opens in
- * CodeEditor (Preview by default, editable with Save when `onSave` is present).
- */
 function TextBody({ shown, isMarkdown, textState, onDraftChange }: { shown: Shown; isMarkdown: boolean; textState: TextState; onDraftChange: (next: string) => void }) {
 	return (
 		<div className="viewer-text">

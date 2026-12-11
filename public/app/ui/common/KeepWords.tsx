@@ -1,7 +1,6 @@
 /*
- * Text that wraps at spaces only: a word with a hyphen in it ("check-in", "day-two") is kept whole, so a title never
- * breaks as "check-" over "in". Browsers break after a hyphen whatever `hyphens` says, so each such word is set in a
- * box of its own (style.css .keep-word), which still wraps inside itself if it is wider than the line.
+ * Browsers break after a hyphen whatever `hyphens` says, so each hyphenated word is set in a box of its own
+ * (style.css .keep-word) to wrap at spaces only
  */
 import { Fragment } from "react";
 import { wordRuns } from "./wordRuns.ts";

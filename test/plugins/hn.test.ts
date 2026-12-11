@@ -9,9 +9,6 @@ import { hn } from "../../src/plugins/hn/manifest.ts";
 import { PluginHost } from "../../src/plugins/host.ts";
 import { checkPlugin, PLUGINS } from "../../src/plugins/registry.ts";
 
-// Hacker News through the host, against a fake of its two APIs shaped as they answer: Firebase's lists and items, and
-// Algolia's search. What the requests were, what the model reads (framed), and what is cached.
-
 const FIREBASE = "https://hacker-news.firebaseio.com/v0";
 const ALGOLIA = "https://hn.algolia.com/api/v1";
 

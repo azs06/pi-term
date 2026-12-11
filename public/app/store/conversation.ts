@@ -22,9 +22,8 @@ type Schedule = (run: () => void) => void;
 let schedule: Schedule = (run) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => run()) : setTimeout(run, 0));
 
 /**
- * Change the conversation: reduce, addReaction, dropReaction, resetConversation, a focus write. `sync` publishes before
- * returning (opening another chat clears the old one's rows before the next paint); otherwise at the next frame.
- * Arrays and objects the view publishes are replaced, not changed in place (`s.conversations = s.conversations.map(…)`),
+ * `sync` publishes before returning (opening another chat clears the old one's rows before the next paint); otherwise
+ * at the next frame. Arrays and objects the view publishes are replaced, not changed in place (`s.conversations = s.conversations.map(…)`),
  * except `notices`, which reduce pushes to and the flush copies.
  */
 export function commit(change: (state: State) => void, { sync = false } = {}): void {
@@ -39,25 +38,20 @@ export function commit(change: (state: State) => void, { sync = false } = {}): v
 	});
 }
 
-/** One server frame, through the reducer. */
 export function receive(message: Frame, { sync = false } = {}): void {
 	commit((s) => void reduce(s, message), { sync });
 }
 
-/** The State as it is now, not as last published. Read it; change it only through `commit`. */
 export function current(): Readonly<State> {
 	return state;
 }
 
-/** A line in the notices strip (what app.js pushed to state.notices directly). */
 export function notify(level: Notice["level"], text: string): void {
 	commit((s) => {
 		s.notices.push({ level, text, at: Date.now() });
 		if (s.notices.length > 20) s.notices.shift();
 	});
 }
-
-/* ---------- The flush: rows with stable references ---------- */
 
 type Inputs = { entries: State["entries"]; length: number; summaries: State["summaries"]; reactions: State["pendingReactions"]; sending: State["sending"]; choices: State["choices"]; focusId: number; calls: Set<string> };
 /** What the last flush built its rows from. */
@@ -201,8 +195,6 @@ export function same(a: unknown, b: unknown): boolean {
 	for (const key in y) if (Object.hasOwn(y, key) && y[key] !== undefined) count--;
 	return count === 0;
 }
-
-/* ---------- Tests ---------- */
 
 /** Start over with an empty State (tests), and choose how flushes are scheduled. */
 export function resetBridge(options: { schedule?: Schedule; verify?: boolean } = {}): void {

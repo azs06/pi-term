@@ -36,7 +36,6 @@ const MEDIA_TYPES: Record<string, string> = {
 	flac: "audio/flac",
 };
 
-/** Where the file is read from: the connected machine. */
 export type FileSource = Pick<RemoteExecutionEnv, "fileInfo" | "readRange">;
 
 /** `~/x` against the machine's home; anything else must already be absolute. */

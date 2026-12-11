@@ -1,8 +1,4 @@
-/*
- * A message's menu (app.js openMessageMenu): emoji for a reply, then Copy, and Edit on the user's own. Opened by a
- * reply's React button, a long press on a phone, or Android's touch "contextmenu"; drawn in the page's one popover
- * (ui/common/Menu.tsx). On a phone it is where a message's actions live: only the last reply shows them under it.
- */
+/* On a phone it is where a message's actions live: only the last reply shows them under it */
 import { type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useLayoutEffect, useRef, useState } from "react";
 import { addReaction, REACTIONS } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
@@ -47,11 +43,6 @@ export function openMessageMenu(item: MenuItem, at: Rect, focus: "first" | "none
 	openMenu(<MessageMenu item={item} at={at} />, at, { focus });
 }
 
-/**
- * A message's menu from a long press (ChatGPT's and Claude's apps): the page dims around the message, which stays clear,
- * and the menu opens under it (else over it), lined up with its side: the bubble's right edge, the reply's left. A
- * message taller than the window takes it at the point pressed.
- */
 function openPressedMenu(item: MenuItem, row: HTMLElement, x: number, y: number): void {
 	const body = row.querySelector<HTMLElement>(":scope > .body");
 	if (!body) return openMessageMenu(item, pointRect(x, y));
@@ -139,8 +130,6 @@ function MessageMenu({ item, at }: { item: MenuItem; at: Rect }) {
 	);
 }
 
-/* ---------- A long press on a phone ---------- */
-
 /** The press under way: one at a time, page-wide. */
 let press: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
 
@@ -181,7 +170,6 @@ export function pressHandlers(item: MenuItem | undefined) {
 	};
 }
 
-/** The log's handlers that end a press: moved too far, lifted, cancelled. */
 export const logPressHandlers = {
 	onPointerMove(event: ReactPointerEvent<HTMLElement>) {
 		if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) endPress();

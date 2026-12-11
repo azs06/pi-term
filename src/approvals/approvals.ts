@@ -86,7 +86,6 @@ const RESUME_PREFIX = "approval-resume:";
 export const PARKED_MS = 24 * 3_600_000;
 export const RESUME_WINDOW_MS = 60 * 60_000;
 
-/** A kind of call the user may always allow in Main: only plain pushes. */
 export type GrantKind = "push";
 /** What a card is: a call the user may always allow (a plain push), or a request to wake the cloud machine after a failed start. */
 export type ApprovalKind = GrantKind | "cloud-wake";
@@ -288,7 +287,6 @@ export function outwardCall(
 	/** The user's own address (src/email/recipients.ts): an email only to them needs no approval. */
 	ownerEmail: () => string | undefined = () => undefined,
 	destructive: (server: string, tool: string) => boolean = () => false,
-	/** An integration's tool of this name (src/plugins/host.ts), if one. */
 	plugin: (name: string) => PluginCall | undefined = () => undefined,
 ): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable; plugin?: string; binding?: string; lead?: CardLead } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
@@ -467,7 +465,6 @@ export type ApprovalDeps = {
 	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
 	/** Connector tools their server marks destructive, which their card says. */
 	readonly destructive?: (server: string, tool: string) => boolean;
-	/** The browser element the agent saw as number n, for its click and type approvals. */
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	/** The user's own address, if known: an email only to them goes unasked. */
 	readonly ownerEmail?: () => string | undefined;
@@ -613,10 +610,8 @@ function eraseLead(lead: CardLead, erase: (text: string) => string): CardLead {
 	};
 }
 
-/** What a call is, for matching it to a late approval. */
 type Asked = { readonly detail: string; readonly kind?: ApprovalKind; readonly runnerId?: string; readonly digest?: string; readonly pushTo?: string; readonly plugin?: string; readonly binding?: string };
 
-/** An approved push command that started and hasn't been seen to end. */
 /** An approved push still running: its scope and machine (none from before scopes: Main's, on any machine). */
 type RunningPush = { readonly at: number; readonly conversationId: string; readonly scope?: string; readonly runnerId?: string };
 
@@ -629,7 +624,6 @@ export class Approvals {
 		return this.deps.now?.() ?? Date.now();
 	}
 
-	/** Whose grants a conversation's calls use: the agent it works for, else Main's. */
 	scopeOf(conversationId: string): string {
 		return this.deps.agentOf?.(conversationId) ?? MAIN_SCOPE;
 	}
@@ -648,7 +642,6 @@ export class Approvals {
 		return owner === MAIN_SCOPE || approval.agentId !== undefined ? approval : { ...approval, agentId: owner };
 	}
 
-	/** A repository approval of this scope, or Main's from before scopes. */
 	private ciGrant(scope: string, repo: string): CiRepository | undefined {
 		return this.deps.kv.get<CiRepository>(`${CI_PREFIX}${scope}:${repo}`) ?? (scope === MAIN_SCOPE ? this.deps.kv.get<CiRepository>(CI_PREFIX + repo) : undefined);
 	}
@@ -664,7 +657,6 @@ export class Approvals {
 		return approval.ci !== undefined && this.now() >= approval.at + APPROVAL_TIMEOUT_MS;
 	}
 
-	/** A parked approval left unanswered for a day. */
 	private stale(approval: Approval): boolean {
 		return approval.parkedAt !== undefined && approval.decision === undefined && this.now() - approval.parkedAt > PARKED_MS;
 	}
@@ -770,7 +762,6 @@ export class Approvals {
 		return false;
 	}
 
-	/** Open a scope's write window on one machine, for its few minutes. */
 	private openPushWindow(scope: string, runnerId: string | undefined): void {
 		this.deps.kv.put(`${PUSH_APPROVED_KEY}:${scope}:${runnerId ?? ""}`, this.now() + PUSH_WINDOW_MS);
 	}
@@ -809,7 +800,6 @@ export class Approvals {
 		return [...found.values()];
 	}
 
-	/** The repositories a scope's pushes may go to (Main's by default). */
 	ciRepositories(scope = MAIN_SCOPE): CiRepository[] {
 		return this.scoped<CiRepository>(CI_PREFIX, scope);
 	}
@@ -824,7 +814,6 @@ export class Approvals {
 		this.deps.announce(this.pending());
 	}
 
-	/** The kinds of call the user chose to always allow in a scope (Main's by default). */
 	grants(scope = MAIN_SCOPE): Grant[] {
 		return this.scoped<Grant>(GRANT_PREFIX, scope);
 	}
@@ -1033,7 +1022,6 @@ export class Approvals {
 		return undefined;
 	}
 
-	/** The stored record of `id`, asked or decided, until it is pruned. */
 	find(id: string): Approval | undefined {
 		return this.deps.kv.get<Approval>(PREFIX + id);
 	}
