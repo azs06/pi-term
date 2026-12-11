@@ -96,7 +96,10 @@ function deviceId(): string {
 	return id;
 }
 
-async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Plain headers only: a Headers object or an entry list would not survive the spread over the defaults. */
+type ApiInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
 	const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) }, redirect: "manual" });
 	if (response.status === 401 || response.status === 403 || response.status === 302) {
 		throw new Error(`not signed in to ${baseUrl}. Run: cloudflared access login ${baseUrl}`);
@@ -199,7 +202,7 @@ function statusLine(state: any): string {
 }
 
 /** A request whose refusal is the server's own words (`{error}`), not "path: 409 {…}". */
-async function asked<T>(path: string, init: RequestInit): Promise<T> {
+async function asked<T>(path: string, init: ApiInit): Promise<T> {
 	try {
 		return await api<T>(path, init);
 	} catch (error) {

@@ -414,8 +414,14 @@ function checksFor(surface: Surface, theme: Theme): Check[] {
 		out.push({ what: `${theme} ${surface}: ${fgRole} on ${bgRole}`, fg: at(fgRole, ground), bg: ground, min });
 	};
 	add("text", "bg", 7);
-	for (const g of [...GROUNDS, "input"]) add("text", g, 4.5), add("text-muted", g, 4.5);
-	for (const g of ["bg", "surface", "raised", "fill"]) add("border-strong", g, 3), add("focus", g, 3);
+	for (const g of [...GROUNDS, "input"]) {
+		add("text", g, 4.5);
+		add("text-muted", g, 4.5);
+	}
+	for (const g of ["bg", "surface", "raised", "fill"]) {
+		add("border-strong", g, 3);
+		add("focus", g, 3);
+	}
 	add("placeholder", "input", 4.5);
 	add("on-primary", "primary", 4.5);
 	add("on-primary", "primary-hover", 4.5);
@@ -448,7 +454,10 @@ function checksFor(surface: Surface, theme: Theme): Check[] {
 	for (const m of MEANINGS) {
 		const r = m.role;
 		for (const g of [...GROUNDS, `${r}-bg`, `${r}-bg-hover`]) add(r, g, 4.5);
-		if (m.words) add(`on-${r}`, `${r}-solid`, 4.5), add(`on-${r}`, `${r}-solid-hover`, 4.5);
+		if (m.words) {
+			add(`on-${r}`, `${r}-solid`, 4.5);
+			add(`on-${r}`, `${r}-solid-hover`, 4.5);
+		}
 	}
 	// A filled button stands off its ground (WCAG 1.4.11): the surface's, and a menu's on it where one can open.
 	for (const r of ["accent", "danger"]) {

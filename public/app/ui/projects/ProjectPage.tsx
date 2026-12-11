@@ -19,7 +19,7 @@ import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectFileUrl, projectPrsQuery, refetchProjects, saveProjectFile, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectPrsQuery, refetchProjects, saveProjectFile, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
@@ -167,7 +167,7 @@ function Facts({ project }: { project: Project | undefined }) {
 	const facts: [ReactNode, boolean][] = github
 		? [
 				[
-					<span className="project-repo">
+					<span key="repo" className="project-repo">
 						<Icon path={GITHUB_ICON} />
 						{project.repo ? <span className="mono">{project.repo}</span> : "GitHub"}
 					</span>,
@@ -515,8 +515,6 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 	);
 }
 function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
-	const phone = useMediaQuery(MEDIA.phone);
-	const { id } = project;
 	const now = useNow();
 	const [all, setAll] = useState(false);
 	const twoPanes = useMediaQuery(MEDIA.twoPanes);
@@ -1025,7 +1023,6 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 		field.current?.focus({ preventScroll: true });
 		actions.current?.scrollIntoView({ behavior: mediaQuery(MEDIA.reducedMotion).matches ? "auto" : "smooth", block: "nearest" });
 		// Only as editing starts or ends.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [editing === undefined]);
 	// "Ask Main to update": Main rewrites them from the sessions' PRs and its memory; the page shows them once it has.
 	const main = useMainName();

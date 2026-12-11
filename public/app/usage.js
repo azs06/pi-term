@@ -113,8 +113,6 @@ function html(name, className, text) {
 	return element;
 }
 
-/** A value the machine produced, in the mono, inside a line of words. */
-const mono = (text) => html("span", "mono", text);
 /** A figure inside a sentence: the sentence's own face with even-width digits, in the text's ink (a line made only of
     figures is the mono, mono() above). */
 const figureInWords = (text) => html("span", "usage-value", text);
@@ -271,7 +269,7 @@ function emptyCard(days) {
 /**
  * The whole view: the KPI stat cards, chart and models in `lead`; By source / By machine breakdowns in `rail` (only
  * when present so single-source and empty views span full width). `state` is { days, metric, day }.
- * @param {((runnerId: string) => string) | undefined} [machineName]
+ * @param {(runnerId: string) => string} [machineName]
  */
 export function renderUsage(lead, rail, report, state, name = rawName, machineName) {
 	const { total, models } = report;

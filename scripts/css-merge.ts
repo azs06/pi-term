@@ -251,7 +251,6 @@ function dropEmptyBlocks(css: string): string {
 
 export function merge(css: string, meet?: (a: string, b: string) => boolean): { css: string; moved: number; left: number } {
 	let moved = 0;
-	let left = 0;
 	orphans.length = 0;
 	css = dropDead(css);
 	for (let guard = 0; guard < 2000; guard++) {
@@ -307,7 +306,7 @@ export function merge(css: string, meet?: (a: string, b: string) => boolean): { 
 	const rules = leafRules(css);
 	const seen = new Map<string, number>();
 	for (const r of rules) seen.set(`${r.context} ⟩ ${r.prelude}`, (seen.get(`${r.context} ⟩ ${r.prelude}`) ?? 0) + 1);
-	left = [...seen.values()].reduce((s, n) => s + n - 1, 0);
+	const left = [...seen.values()].reduce((s, n) => s + n - 1, 0);
 	return { css, moved, left };
 }
 

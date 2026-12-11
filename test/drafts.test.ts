@@ -83,7 +83,10 @@ describe("the draft store", () => {
 		expect(drafts.get(1)).toBeUndefined();
 		expect(kv.map.has(draftKey(1))).toBe(false);
 
-		for (let id = 10; id < 10 + MAX_DRAFTS; id++) drafts.put(id, { text: `draft ${id}` }), now++;
+		for (let id = 10; id < 10 + MAX_DRAFTS; id++) {
+			drafts.put(id, { text: `draft ${id}` });
+			now++;
+		}
 		expect([...kv.map.keys()]).toHaveLength(MAX_DRAFTS);
 		drafts.put(10, { text: "draft 10 again" });
 		now++;

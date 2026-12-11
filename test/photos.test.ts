@@ -7,7 +7,7 @@ describe("photos from the app", () => {
 	it("accepts up to four JPEG/PNG/WebP/GIF photos in base64, nothing else", () => {
 		expect(validPhotos(undefined)).toEqual([]);
 		expect(validPhotos([jpeg])).toEqual([jpeg]);
-		expect(() => validPhotos(Array(MAX_PHOTOS + 1).fill(jpeg))).toThrow("at most");
+		expect(() => validPhotos(Array.from({ length: MAX_PHOTOS + 1 }, () => ({ ...jpeg })))).toThrow("at most");
 		expect(() => validPhotos([{ ...jpeg, mimeType: "image/svg+xml" }])).toThrow("JPEG");
 		expect(() => validPhotos([{ ...jpeg, data: "not base64!" }])).toThrow("base64");
 		expect(() => validPhotos([{ ...jpeg, data: "A".repeat(800_000) }, { ...jpeg, data: "A".repeat(800_000) }])).toThrow("too large together");

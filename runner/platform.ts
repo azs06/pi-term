@@ -100,7 +100,7 @@ const unescapeMount = (field: string) => field.replace(/\\([0-7]{3})/g, (_, octa
 
 /** The names WSL keeps for Windows drives under the automount root: `<root>/a` to `<root>/z`. */
 export function letterFolders(root: string): string[] {
-	return [..."abcdefghijklmnopqrstuvwxyz"].map((letter) => join(root, letter));
+	return "abcdefghijklmnopqrstuvwxyz".split("").map((letter) => join(root, letter));
 }
 
 type MountEntry = { readonly mountPoint: string; readonly fstype: string; readonly options: string };

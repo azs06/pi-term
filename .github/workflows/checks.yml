@@ -40,4 +40,5 @@ jobs:
         run: |
           node -e 'import("./runner/access.ts").then(({ probeBubblewrap }) => { const probe = probeBubblewrap(); console.log(JSON.stringify(probe)); process.exit(probe.ok && probe.network.ok ? 0 : 1); })'
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test

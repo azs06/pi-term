@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { generate } from "../../scripts/design-tokens.ts";
 import { stylesheet } from "../../scripts/css-guard.ts";

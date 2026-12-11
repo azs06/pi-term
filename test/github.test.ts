@@ -192,7 +192,7 @@ describe("GitHub App on the user's account and their organizations", () => {
 		expect(installationOf(github, "/repos/torvalds/linux")).toBe(7);
 		expect(await app.installationToken("stranger")).toBe(await app.installationToken("me"));
 		expect(github.calls.some((call) => call.path.startsWith("/app/installations") && !call.path.includes("/access_tokens"))).toBe(false);
-		expect([...github.tokenOf.values()].sort()).toEqual([7, 8]);
+		expect([...github.tokenOf.values()].sort((a, b) => a - b)).toEqual([7, 8]);
 		expect(github.calls.some((call) => call.path.includes("stranger/installation"))).toBe(false);
 	});
 
@@ -225,7 +225,7 @@ describe("GitHub App on the user's account and their organizations", () => {
 		expect(installationOf(github, "/repositories/42")).toBe(8);
 		expect((await app.api("/repositories/42", { account: "me" })).status).toBe(200);
 		expect((await app.api("/repositories/43")).status).toBe(404);
-		expect([...github.tokenOf.values()].sort()).toEqual([7, 8]);
+		expect([...github.tokenOf.values()].sort((a, b) => a - b)).toEqual([7, 8]);
 	});
 
 	it("reports and lists every account's repos, the newest pushed first", async () => {

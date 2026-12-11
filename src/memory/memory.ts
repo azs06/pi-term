@@ -1,6 +1,5 @@
-import type { Context as ChordContext } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Api, AssistantMessage, Context, Message, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Context, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages, type LogKind } from "./log.ts";
 import { COMPACT, compactRequest } from "./prompts.ts";

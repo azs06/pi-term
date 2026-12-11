@@ -54,7 +54,7 @@ it("redacts a whole entry, payload and context edits included, keeping its ident
 
 it("scrubs content strings only, never identifiers or numbers", () => {
 	const long = "a forgotten sentence that is long enough";
-	const row = { id: long, toolCallId: `${long}-call`, n: 123456789012345678901234, text: `before ${long} after`, nested: [{ content: long }] };
+	const row = { id: long, toolCallId: `${long}-call`, n: 123456789, text: `before ${long} after`, nested: [{ content: long }] };
 	const out = scrub(row, [long]) as typeof row;
 	expect(out.id).toBe(long);
 	expect(out.toolCallId).toBe(`${long}-call`);

@@ -579,8 +579,8 @@ describe("threads and the main chat", () => {
 
 		expect((await call(stub, "/conversations")).body.conversations.map((c: any) => c.id)).toEqual([thread.id]);
 		const found = (await call(stub, "/conversations?q=otters")).body.results;
-		expect([...new Set(found.map((hit: any) => `${hit.conversationId}:${hit.title}`))].sort()).toEqual(
-			[`${made.conversationId}:Reddit scout`, `${thread.id}:Otters`].sort(),
+		expect([...new Set<string>(found.map((hit: any) => `${hit.conversationId}:${hit.title}`))].sort((a, b) => a.localeCompare(b))).toEqual(
+			[`${made.conversationId}:Reddit scout`, `${thread.id}:Otters`].sort((a, b) => a.localeCompare(b)),
 		);
 		const row = await inside(stub, (instance) => instance.conversations.row(made.conversationId));
 		expect(row).toMatchObject({ title: "Reddit scout", titleAuto: false });
@@ -732,7 +732,7 @@ describe("review fixes", () => {
 			};
 		});
 		const both = await Promise.all([call(stub, "/agents", "POST", { ...scout, requestId: "n1" }), call(stub, "/agents", "POST", { ...scout, name: "REDDIT scout", requestId: "n2" })]);
-		expect(both.map((each) => each.status).sort()).toEqual([201, 400]);
+		expect(both.map((each) => each.status).sort((a, b) => a - b)).toEqual([201, 400]);
 		expect(both.find((each) => each.status === 400)!.body.error).toMatch(/already an agent named/);
 		expect((await call(stub, "/agents")).body.agents).toHaveLength(1);
 	});

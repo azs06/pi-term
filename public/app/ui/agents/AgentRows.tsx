@@ -53,6 +53,7 @@ export function AgentRows() {
 const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { row: Summary; rowState: AgentRowState | undefined; current: boolean }) {
 	const row = useChatSummary(summary);
 	const agent = row.agent;
+	const now = useNow(60_000);
 	if (!agent) return null;
 	const run = rowRun({ busy: row.busy, state: rowState, agent });
 	const words = runWords(run, agent.pausedReason);
@@ -65,7 +66,6 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 		closeDrawer();
 		goToChat(row.id);
 	};
-	const now = useNow(60_000);
 	const tipSub = words ?? (row.unread > 0 ? `${row.unread} unread` : relativeTime(row.last?.at, now) || undefined);
 	return (
 		<div className="agent-item" data-agent={agent.id} data-state={rowState}>

@@ -200,7 +200,7 @@ function parametersFor(watches: boolean, integrations: boolean, scouted: boolean
 	const key = `${watches}:${integrations}:${scouted}`;
 	let found = offeredParameters.get(key);
 	if (found === undefined) {
-		const { integration, ...others } = Parameters.properties;
+		const { integration: _integration, ...others } = Parameters.properties;
 		const properties = scouted ? { ...Parameters.properties } : integrations ? { ...others, action: ActionArg(false) } : { ...others, action: ActionArg(false), extensions: PlainExtensions };
 		found = Type.Object({ ...properties, ...(watches ? {} : { schedule: ScheduleArg(ScheduleFields) }) }) as unknown as typeof Parameters;
 		offeredParameters.set(key, found);

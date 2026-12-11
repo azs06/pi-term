@@ -380,7 +380,7 @@ it("drops records stamped far ahead of the clock or of the wrong shape, and keep
 	storage.setItem(`${DRAFT_PREFIX}8`, JSON.stringify("just a string"));
 	storage.setItem(`${DRAFT_PREFIX}9`, JSON.stringify({ text: "an hour ahead is a clock's drift", at: now + 3_600_000 }));
 	const drafts = readDrafts(storage, now);
-	expect([...drafts.keys()].sort()).toEqual([6, 7, 9]);
+	expect([...drafts.keys()].sort((a, b) => a - b)).toEqual([6, 7, 9]);
 	expect(drafts.get(6)).toEqual({ text: "odd parts", at: now });
 	expect(drafts.get(7)).toEqual({ text: "bad items", mentions: [{ kind: "agent", id: "w", label: "Writer" }], attachments: [file], at: now });
 	for (const id of [5, 8]) expect(storage.getItem(`${DRAFT_PREFIX}${id}`)).toBeNull();

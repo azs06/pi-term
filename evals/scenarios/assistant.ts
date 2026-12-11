@@ -192,7 +192,7 @@ export const scenarios: Scenario[] = [
 			}),
 			check("one job exists after 'confirm', 08:00 on weekdays", async (context) => {
 				const jobs = await jobsOf(context);
-				const weekdays = (days: number[] | undefined) => ["1,2,3,4,5", "0,1,2,3,4"].includes([...(days ?? [])].sort().join(","));
+				const weekdays = (days: number[] | undefined) => ["1,2,3,4,5", "0,1,2,3,4"].includes([...(days ?? [])].sort((a, b) => a - b).join(","));
 				const good = jobs.filter((j) => /^0?8:00$/.test(j.schedule.daily ?? "") && weekdays(j.schedule.days));
 				return jobs.length === 1 && good.length === 1 ? { pass: true } : { pass: false, note: JSON.stringify(jobs.map((j) => [j.title, j.schedule])) };
 			}),

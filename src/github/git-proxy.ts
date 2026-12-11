@@ -324,7 +324,8 @@ export async function ciRefusal(
 		const links = versions.filter(([tree]) => tree !== "").slice(0, 5)
 			.map(([, { refs, commit }]) => ({ label: refs[0], url: `https://github.com/${owner}/${name}/tree/${commit}/.github/workflows` }));
 		const review: CiReview = {
-			workflows: await sha256(JSON.stringify(workflows.map(({ id, path, state }) => [id, path, state]).sort())),
+			// By String(), the default sort's order, which earlier reviews were hashed in
+			workflows: await sha256(JSON.stringify(workflows.map(({ id, path, state }) => [id, path, state]).sort((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0)))),
 			trees: [...folders.keys()].sort(),
 			detail: [
 				"CI can run agent-written code with repository tokens or secrets. Review before approving.",

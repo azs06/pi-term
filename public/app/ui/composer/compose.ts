@@ -172,7 +172,7 @@ export async function saveNote(): Promise<void> {
 	}
 }
 
-export const voiceSupported = typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+export const voiceSupported = typeof MediaRecorder !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
 export const MAX_VOICE_MS = 2 * 60_000;
 
 export function voiceType(): string {

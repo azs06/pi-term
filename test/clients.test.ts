@@ -590,7 +590,7 @@ describe("conversations", () => {
 		const other = (await third.next((m) => m.type === "opened" && m.requestId === "n2")) as Extract<ServerToClient, { type: "opened" }>;
 		expect(other.conversationId).not.toBe(a.conversationId);
 		const list = (await (await stub.fetch("https://agent/conversations")).json()) as { conversations: { id: number }[] };
-		expect(list.conversations.map((c) => c.id).sort()).toEqual([a.conversationId, other.conversationId].sort());
+		expect(list.conversations.map((c) => c.id).sort((x, y) => x - y)).toEqual([a.conversationId, other.conversationId].sort((x, y) => x - y));
 	});
 
 	it("moves a client still showing a thread deleted elsewhere to the main chat, and says so", async () => {

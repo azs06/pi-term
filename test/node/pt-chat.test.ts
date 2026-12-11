@@ -208,14 +208,14 @@ describe("switching chats while attached", () => {
 	it("fails a switch to a chat deleted as it opens, and a new chat the server won't make", () => {
 		const focus = inWriter();
 		const ticket = focus.ticket();
-		focus.open(gateFor({ id: 15 }, "r1", true));
+		void focus.open(gateFor({ id: 15 }, "r1", true));
 		// As src/clients.ts attach sends it: the chat is gone between `open` and its stream.
 		expect(focus.frame({ type: "error", message: "that chat is gone (unknown conversation); showing the main chat" })?.step).toBe("wait");
 		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" })).toEqual({ step: "fail", reason: "that chat is gone (unknown conversation); showing the main chat" });
 		focus.frame(snapshot(1));
 		expect(focus.stale(ticket)).toBe(true);
 		const next = focus.ticket();
-		focus.open(gateFor({ new: "temp" }, "r2", true));
+		void focus.open(gateFor({ new: "temp" }, "r2", true));
 		expect(focus.frame({ type: "error", requestId: "r2", message: "can't open that chat (no); showing the main chat" })?.step).toBe("fail");
 		expect(focus.stale(next)).toBe(true);
 	});
@@ -397,9 +397,9 @@ describe("the live printer", () => {
 
 	it("counts the live answer a snapshot printed, so only what streams after it prints", () => {
 		const { printed, printer: live } = printer();
-		let state = reduce(opened(emptyState(), 12), snapshot(12, "Half an"));
+		const state = reduce(opened(emptyState(), 12), snapshot(12, "Half an"));
 		live.shown(state);
-		state = live.event(state, delta(" answer"));
+		live.event(state, delta(" answer"));
 		expect(printed()).toBe(" answer");
 	});
 
@@ -436,7 +436,7 @@ describe("the live printer", () => {
 		state = reduce(state, resync([entry(7, answer("Hello there", 100))], answer("Next", 200)));
 		two.printer.resynced(state);
 		expect(two.printed()).toBe("\nHello there\n\nNext");
-		state = two.printer.event(state, delta(" one"));
+		two.printer.event(state, delta(" one"));
 		expect(two.printed()).toBe("\nHello there\n\nNext one");
 	});
 

@@ -460,7 +460,7 @@ describe("coding sessions", () => {
 		expect(changes.body).toMatchObject({ source: "cloud", machine: "cloud machine" });
 		expect(back.calls.some((each) => String(each.args[0]).includes("--numstat"))).toBe(false);
 		const listing = cloud.calls.find((each) => String(each.args[0]).includes("--numstat"));
-		expect((listing?.args[1] as { cwd?: string }).cwd).toBe(dir);
+		expect((listing?.args[1] as { cwd?: string } | undefined)?.cwd).toBe(dir);
 	});
 
 	it("links the pull request it opens from its branch, and lists its state", async () => {
@@ -735,7 +735,7 @@ describe("a coding session's changes (the Changes panel)", () => {
 		expect(changes.status).toBe(200);
 		expect(changes.body).toMatchObject({ branch: "pi/fix-the-drawer", base: "main", scope: "branch", source: "mac", machine: "test-mac", files: [], more: false });
 		const listing = mac.calls.find((each) => String(each.args[0]).includes("--numstat"));
-		expect((listing?.args[1] as { cwd?: string }).cwd).toBe(dir);
+		expect((listing?.args[1] as { cwd?: string } | undefined)?.cwd).toBe(dir);
 		expect(String(listing?.args[0])).toContain("git merge-base HEAD 'origin/main'");
 
 		await call(stub, `/git?session=${id}&scope=uncommitted&path=${encodeURIComponent("src/a.ts")}`);

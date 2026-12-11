@@ -213,7 +213,6 @@ function parts(value: string): string[] {
 	if (cur) out.push(cur);
 	return out;
 }
-const fnName = (part: string) => /^([a-z-]+)\(/i.exec(part)?.[1]?.toLowerCase();
 
 /**
  * Every px, rem or pt literal in a value, signed (calc(-10px + 100%)), with or without a leading digit (.5rem), and

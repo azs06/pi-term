@@ -523,7 +523,7 @@ describe("following the chat to its machine", () => {
 		await kvPut(stub, "machine-pref:9", { kind: "fallback", machine: "work", from: "mac", since: Date.now(), usedAt: Date.now() });
 		await kvPut(stub, "machine-move:4", { to: "work", why: "moved" });
 		await stub.fetch("https://agent/runner-tokens?runner=work", { method: "DELETE" });
-		expect(await work.socket.readyState).not.toBe(WebSocket.CONNECTING);
+		expect(work.socket.readyState).not.toBe(WebSocket.CONNECTING);
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 		expect(await kvGet(stub, "machine-pref:9")).toBeUndefined();
 		expect(await kvGet(stub, "machine-move:4")).toBeUndefined();

@@ -190,7 +190,7 @@ export default {
 			if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
 			const stub = agentStub(env, url, false);
 			if (stub === undefined) return noAgent();
-			return stub.fetch(forUser(new Request(request, { body }), undefined));
+			return stub.fetch(forUser(new Request(request, { method: "POST", body }), undefined));
 		}
 
 		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the

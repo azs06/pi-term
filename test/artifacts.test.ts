@@ -6,7 +6,6 @@ import { artifactsExtension, DEFAULT_BRANCH } from "../src/artifacts/repos.ts";
  * guards, and error mapping are checked without the real service (which the local workerd has no binding for).
  */
 
-type File = { path: string; body: string };
 type Commit = { hash: string; message: string; author: string; at: number };
 type Repo = {
 	name: string;

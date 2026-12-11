@@ -134,6 +134,6 @@ export function scheduleProblem(schedule: Schedule, gated: boolean, names = { ev
 /** "every 30 min" or "daily at 09:00 (Mon, Tue)". */
 export function describeSchedule(schedule: Schedule): string {
 	if ("every" in schedule) return schedule.every % 60 === 0 ? `every ${schedule.every / 60} h` : `every ${schedule.every} min`;
-	const days = schedule.days === undefined || schedule.days.length === 7 ? "" : ` (${[...schedule.days].sort().map((day) => WEEKDAYS[day]).join(", ")})`;
+	const days = schedule.days === undefined || schedule.days.length === 7 ? "" : ` (${[...schedule.days].sort((a, b) => a - b).map((day) => WEEKDAYS[day]).join(", ")})`;
 	return `daily at ${schedule.daily}${days}`;
 }

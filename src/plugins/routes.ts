@@ -377,14 +377,14 @@ export async function pluginsRoute(request: Request, url: URL, deps: PluginRoute
 		if (part === "add" && rawTool === undefined && request.method === "POST") {
 			host.setAdded(plugin.id, true);
 			await deps.addedChanged?.(plugin, true);
-			return answer();
+			return await answer();
 		}
 		if (part === "remove" && rawTool === undefined && request.method === "POST") {
 			// Signed out as Sign out does (a sign-in under way then finds its grant gone), then off every agent.
 			host.setAdded(plugin.id, false);
 			const revoked = plugin.auth.kind === "none" ? undefined : await grants.signOut(plugin);
 			await deps.addedChanged?.(plugin, false);
-			return answer(revoked === undefined ? {} : { revoked });
+			return await answer(revoked === undefined ? {} : { revoked });
 		}
 		fail("not found", 404);
 	} catch (error) {
