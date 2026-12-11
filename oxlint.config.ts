@@ -21,7 +21,6 @@ export default defineConfig({
 		"@typescript-eslint/require-array-sort-compare": "off",
 		"@typescript-eslint/return-await": "off",
 		"curly": "off",
-		"eqeqeq": "off",
 		"import-x/no-namespace": "off",
 		"import/consistent-type-specifier-style": "off",
 		"no-console": "off",

@@ -131,7 +131,7 @@ export function agentLines(agents: readonly AgentRow[], focusId?: number): strin
 			`${agent.conversationId === focusId ? "*" : " "} ${agent.avatar ? `${agent.avatar} ` : ""}${agent.name}`,
 			agentState(agent),
 			agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined,
-			agent.today ? `${money(agent.today.usd)}${agent.dailyUsd == null ? "" : ` of ${money(agent.dailyUsd)}`} · ${agent.today.runs} run${agent.today.runs === 1 ? "" : "s"} today` : undefined,
+			agent.today ? `${money(agent.today.usd)}${agent.dailyUsd === null || agent.dailyUsd === undefined ? "" : ` of ${money(agent.dailyUsd)}`} · ${agent.today.runs} run${agent.today.runs === 1 ? "" : "s"} today` : undefined,
 			purpose ? (purpose.length > 60 ? `${purpose.slice(0, 59)}…` : purpose) : undefined,
 		];
 		return parts.filter((part) => part !== undefined).join("  ·  ");

@@ -342,7 +342,7 @@ function Step({ number, title, done, children }: { number: number; title: string
 function SetupChecklist({ plugin, answer }: { plugin: Plugin; answer: PluginsAnswer }) {
 	const { canStoreSecrets, publicUrl } = answer;
 	const setup: NonNullable<Plugin["setup"]> = plugin.setup ?? {};
-	const keysSet = setup.keys != null;
+	const keysSet = setup.keys !== null && setup.keys !== undefined;
 	const an = /^([aeio]|[fhlmnrsx]\b)/i.test(plugin.label) ? "an" : "a";
 	const origin = location.origin;
 	const where =
