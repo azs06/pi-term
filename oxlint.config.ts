@@ -6,6 +6,8 @@ export default defineConfig({
 	env: cloudflare.env,
 	ignorePatterns: [...cloudflare.ignorePatterns, "dist/**", "public/app/tokens.css"],
 	rules: {
+		// Listeners, callbacks and React handlers ignore what they return; the rest of the rule stays on
+		"@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { arguments: false, attributes: false } }],
 		// A closure made before the one assignment may read it: `const` there would throw
 		"prefer-const": ["error", { ignoreReadBeforeAssign: true }],
 		// Effects here run on purpose for a subset of what they read; adding the rest would re-run them
@@ -18,7 +20,6 @@ export default defineConfig({
 		"@typescript-eslint/no-duplicate-type-constituents": "off",
 		"@typescript-eslint/no-empty-object-type": "off",
 		"@typescript-eslint/no-import-type-side-effects": "off",
-		"@typescript-eslint/no-misused-promises": "off",
 		"@typescript-eslint/no-misused-spread": "off",
 		"@typescript-eslint/require-array-sort-compare": "off",
 		"@typescript-eslint/return-await": "off",
