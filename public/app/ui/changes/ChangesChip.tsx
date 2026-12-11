@@ -1,8 +1,3 @@
-/*
- * Above the composer on a coding session (in the chips' row, App.tsx, with PublishedChip): what its branch changed, as +added −removed. A tap shows the Changes panel
- * beside the chat (a wide screen; again hides it) or the Changes page over it (a phone). Nothing while the branch has
- * no changes, or they can't be read.
- */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";

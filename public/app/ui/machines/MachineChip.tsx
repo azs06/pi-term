@@ -1,8 +1,3 @@
-/*
- * Above the composer, in the chips' row (App.tsx, with ChangesChip and PublishedChip): the machine the chat's tools use,
- * a tap away from its sheet (MachineSheet.tsx). Only while several machines of the user's are paired: with one (the
- * Mac) and the cloud machine the row looks as it always did.
- */
 import { useConv, useShallow, useTab } from "../../store/hooks.ts";
 import { chipText, showsMachineChip } from "./machines.ts";
 import { openMachineSheet } from "./sheet.ts";

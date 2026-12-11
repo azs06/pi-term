@@ -33,7 +33,6 @@ export function deviceKind(value: unknown): DeviceKind {
 	return value === "pwa" || value === "pt" ? value : "web";
 }
 
-/** Printable text of at most `max` characters, control characters removed. */
 export function cleanLabel(value: unknown, max: number): string {
 	return typeof value === "string" ? value.replace(/\p{Cc}/gu, "").trim().slice(0, max).trim() : "";
 }

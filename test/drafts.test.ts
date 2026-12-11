@@ -8,9 +8,6 @@ import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { ServerToClient } from "../src/clients.ts";
 import { cleanDraft, DRAFT_MAX_AGE_MS, draftKey, Drafts, MAX_DRAFT_CHARS, MAX_DRAFT_FILES, MAX_DRAFT_TAGS, MAX_DRAFTS } from "../src/drafts.ts";
 
-// Draft handoff between devices (docs/multi-device.md, PR 9): src/drafts.ts and the `draft` frames of src/clients.ts.
-
-/** A SyncKvStorage in memory, with list by prefix. */
 function memoryKv() {
 	const map = new Map<string, unknown>();
 	return {
@@ -38,7 +35,6 @@ describe("what a draft keeps", () => {
 			],
 			attachments: [{ id: "f1", name: "notes.pdf", size: 2048 }],
 		});
-		// Never photos.
 		expect(draft).not.toHaveProperty("images");
 	});
 
@@ -89,7 +85,6 @@ describe("the draft store", () => {
 
 		for (let id = 10; id < 10 + MAX_DRAFTS; id++) drafts.put(id, { text: `draft ${id}` }), now++;
 		expect([...kv.map.keys()]).toHaveLength(MAX_DRAFTS);
-		// Writing one already kept makes no room.
 		drafts.put(10, { text: "draft 10 again" });
 		now++;
 		expect([...kv.map.keys()]).toHaveLength(MAX_DRAFTS);
@@ -149,7 +144,6 @@ const LAPTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 
 type DraftFrame = Extract<ServerToClient, { type: "draft" }>;
 
-/** A client socket on `/client?<query>`, once its first snapshot came. */
 async function openClient(stub: DurableObjectStub, query: string, userAgent = LAPTOP_UA) {
 	const response = await stub.fetch(`https://agent/client?${query}`, { headers: { upgrade: "websocket", "user-agent": userAgent } });
 	const socket = response.webSocket!;
@@ -185,7 +179,6 @@ describe("drafts between devices", () => {
 		const stub = agent("drafts-handoff");
 		const laptop = await openClient(stub, "drafts=1&device=laptop-001&kind=web");
 		const phone = await openClient(stub, "drafts=1&device=phone-0001&kind=pwa", PHONE_UA);
-		// The chat shown's draft comes on attach: none yet.
 		expect(phone.drafts()).toEqual([{ type: "draft", conversationId: 1, at: 0, draft: null }]);
 		const old = await openClient(stub, "device=old-web-01&kind=web");
 		const pt = await openClient(stub, "device=pt-host-01&kind=pt&label=pt%20on%20studio");
@@ -208,7 +201,6 @@ describe("drafts between devices", () => {
 		expect(old.drafts()).toEqual([]);
 		expect(pt.drafts()).toEqual([]);
 
-		// Renamed in Settings, the device is named so in what comes next.
 		await stub.fetch("https://agent/devices/laptop-001", { method: "PATCH", body: JSON.stringify({ name: "Work Mac" }) });
 		const late = await openClient(stub, "drafts=1&device=tablet-001&kind=web");
 		expect(late.drafts()).toEqual([{ type: "draft", conversationId: 1, at: mine?.at, draft: expect.objectContaining({ text: "half a thought", from: "Work Mac" }) }]);
@@ -227,7 +219,6 @@ describe("drafts between devices", () => {
 		laptop.send({ type: "draft", conversationId: thread, text: "for the thread" });
 		await laptop.settle();
 		await phone.settle();
-		// The phone shows the main chat.
 		expect(phone.drafts().filter((d) => d.conversationId === thread)).toEqual([]);
 		phone.send({ type: "open", conversation: thread, requestId: "o2" });
 		await phone.until(() => phone.drafts().some((d) => d.conversationId === thread));
@@ -259,11 +250,9 @@ describe("drafts between devices", () => {
 		expect(sent).toMatchObject({ conversationId: 1, draft: null, sent: true, mine: true });
 		await laptop.until(() => laptop.drafts().some((d) => d.sent === true));
 		expect(laptop.drafts().at(-1)).toEqual({ type: "draft", conversationId: 1, at: sent?.at, draft: null, sent: true });
-		// A device back later hears it went.
 		const tablet = await openClient(stub, "drafts=1&device=tablet-001&kind=web");
 		expect(tablet.drafts()).toEqual([{ type: "draft", conversationId: 1, at: sent?.at, draft: null, sent: true }]);
 
-		// A draft after the message is kept after it.
 		phone.send({ type: "submit", text: "and the plumber", requestId: "s2", conversationId: 1, clearsDraft: sent?.at });
 		phone.send({ type: "draft", conversationId: 1, text: "next" });
 		await phone.until(() => phone.received.some((m) => m.type === "ack" && m.requestId === "s2"));
@@ -323,7 +312,6 @@ describe("drafts between devices", () => {
 		await laptop.until(() => laptop.received.some((m) => m.type === "error" && (m as { requestId?: string }).requestId === "s1"));
 		await laptop.settle();
 		expect(await inside(stub, (instance) => instance.clients.drafts.get(1))).toMatchObject({ text: "call the bank", at: heard });
-		// The error, then the draft as it is, for the box the send emptied.
 		const after = laptop.received.slice(laptop.received.findIndex((m) => m.type === "error" && (m as { requestId?: string }).requestId === "s1"));
 		expect(after.find((m) => m.type === "draft")).toEqual({ type: "draft", conversationId: 1, at: heard, draft: expect.objectContaining({ text: "call the bank" }) });
 		await phone.settle();
@@ -331,7 +319,6 @@ describe("drafts between devices", () => {
 		await inside(stub, (instance) => {
 			instance.clients.beforeInput = async () => {};
 		});
-		// Refused for its photos, before anything else: the page hears the draft again too.
 		laptop.send({ type: "submit", text: "call the bank", requestId: "s2", conversationId: 1, clearsDraft: heard, images: [{ data: "AA", mimeType: "text/plain" }] });
 		await laptop.until(() => laptop.received.some((m) => m.type === "error" && (m as { requestId?: string }).requestId === "s2"));
 		await laptop.settle();
@@ -394,13 +381,11 @@ describe("drafts between devices", () => {
 		laptop.send({ type: "draft", conversationId: 1, text: "hello" });
 		await laptop.settle();
 		const first = laptop.drafts().at(-1)?.at ?? 0;
-		// No newer: kept.
 		phone.send({ type: "draft", conversationId: 1, text: "hello, offline", base: first });
 		await phone.settle();
 		const kept = phone.drafts().at(-1);
 		expect(kept).toMatchObject({ mine: true, draft: null });
 		expect(kept).not.toHaveProperty("refused");
-		// Newer than its base: refused, and the draft as it is follows.
 		laptop.send({ type: "draft", conversationId: 1, text: "hello, offline", base: first });
 		await laptop.settle();
 		expect(laptop.drafts().slice(-2)).toEqual([
@@ -429,7 +414,6 @@ describe("drafts between devices", () => {
 		await laptop.until(() => laptop.received.some((m) => m.type === "opened" && m.requestId === "t1"));
 		const temp = (laptop.received.find((m) => m.type === "opened" && m.requestId === "t1") as { conversationId: number }).conversationId;
 		await laptop.settle();
-		// None comes on attach either.
 		expect(laptop.drafts().filter((d) => d.conversationId === temp)).toEqual([]);
 		laptop.send({ type: "draft", conversationId: temp, text: "off the record" });
 		await laptop.settle();

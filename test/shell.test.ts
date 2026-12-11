@@ -64,7 +64,6 @@ describe("onlyMentionsPush", () => {
 
 	it("refuses anything that could run the words", () => {
 		for (const command of [
-			// A push is a push.
 			"git push",
 			'git commit -m "x" && git push',
 			"cat notes.md\ngit push origin main",

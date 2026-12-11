@@ -5,14 +5,12 @@ import { beforeEach, expect, it, vi } from "vitest";
  * its socket and timers for the page's life, so each test loads it afresh, over stubbed browser globals.
  */
 
-/** A socket that only records: tests open and close it by hand. */
 class FakeSocket {
 	static CONNECTING = 0;
 	static OPEN = 1;
 	static made: FakeSocket[] = [];
 	readyState = FakeSocket.CONNECTING;
 	closed = false;
-	/** What the page sent on it, parsed. */
 	sent: unknown[] = [];
 	private listeners: Record<string, ((event: unknown) => void)[]> = {};
 	constructor(
@@ -92,7 +90,6 @@ it("opens the socket with the check at load, asking for split snapshots and draf
 	expect(FakeSocket.made[0]?.url).toBe("wss://pi.example/client?parts=1&drafts=1&device=laptop-0001&kind=web");
 	calls[0]?.resolve(answer(200));
 	await settle();
-	// The check passing opens no second socket.
 	expect(FakeSocket.made).toHaveLength(1);
 });
 
@@ -156,7 +153,6 @@ it("asks for another token when the saved one can't open a socket (a space in it
 	void start({ early: true });
 	expect(FakeSocket.made).toHaveLength(0);
 	expect(app.getState().session.tokenAsk).toEqual({ refused: true });
-	// The check's answer changes nothing of it.
 	calls[0]?.resolve(answer(401));
 	await settle();
 	expect(app.getState().session.tokenAsk).toEqual({ refused: true });
@@ -185,7 +181,6 @@ it("lets no try the socket queued before a refusal start the checking again", as
 	expect(FakeSocket.made).toHaveLength(sockets);
 });
 
-/** The page as installConnection sees it: whether it is visible and focused, and its document's and window's events, fired by hand. */
 function page(state: { visible: boolean; focused: boolean }) {
 	const on: Record<string, (() => void)[]> = {};
 	const listen = (type: string, listener: () => void) => void (on[type] ??= []).push(listener);
@@ -270,7 +265,6 @@ it("stays off the line once removed in Settings on another device, until it is u
 	// No retry: an open tab would put itself back on the list at once.
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(FakeSocket.made).toHaveLength(1);
-	// Still off screen, a focus or a key changes nothing.
 	fire("focus");
 	fire("keydown");
 	expect(FakeSocket.made).toHaveLength(1);
@@ -280,7 +274,6 @@ it("stays off the line once removed in Settings on another device, until it is u
 	fire("visibilitychange");
 	expect(FakeSocket.made).toHaveLength(2);
 	expect(app.getState().session.removed).toBe(false);
-	// Removed again: a message sent from it connects too.
 	FakeSocket.made[1]?.open();
 	FakeSocket.made[1]?.close(4010);
 	send({ type: "status" } as never);

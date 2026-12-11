@@ -20,7 +20,6 @@ function web(answer: (url: string, init: RequestInit) => Response | Promise<Resp
 	return { seen, fetcher };
 }
 
-/** Run `fn` with a fresh Durable Object's storage. */
 const withKv = (name: string, fn: (kv: SyncKvStorage) => Promise<void> | void) =>
 	runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name)), async (_instance, state) => await fn(state.storage.kv));
 
@@ -419,7 +418,6 @@ describe("cache expiry", () => {
 			host.sweep();
 			expect(kv.get("plugin:fake:c:short")).toBeUndefined();
 			expect(kv.get("plugin:fake:c:long")).toBeDefined();
-			// Only cached values are swept.
 			expect(kv.get("plugin:fake:tools")).toEqual({ fake_cache: "ask" });
 			expect(host.nextSweep()).toBe(1_000_000 + CACHE_MAX_MS);
 			now = 1_000_000 + CACHE_MAX_MS;

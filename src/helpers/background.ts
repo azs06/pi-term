@@ -124,13 +124,11 @@ export class BackgroundHelpers {
 		return this.unreported().filter((run) => run.undelivered === undefined);
 	}
 
-	/** When the next undelivered report is tried again, for the alarm. */
 	nextDue(): number | undefined {
 		const times = this.unreported().flatMap((run) => (run.undelivered === undefined ? [] : [run.undelivered.retryAt]));
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
-	/** From the alarm: try again the undelivered reports whose time has come. */
 	redeliverDue(now = Date.now()): void {
 		for (const run of this.unreported()) if (run.undelivered !== undefined && run.undelivered.retryAt <= now) void this.redeliver(run);
 	}
@@ -139,7 +137,7 @@ export class BackgroundHelpers {
 		return this.following.size > 0;
 	}
 
-	/** Start one; resolves once its task is submitted. `id` is the starting tool call's, so a rerun finds the same run. */
+	/** Resolves once its task is submitted. `id` is the starting tool call's, so a rerun finds the same run. */
 	async start(id: string, title: string, task: string, machine: boolean, deliverTo?: number): Promise<BackgroundRun> {
 		const existing = this.deps.kv.get<BackgroundRun>(runKey(id));
 		if (existing !== undefined) return existing;

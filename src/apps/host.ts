@@ -106,7 +106,6 @@ async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | u
  * has an app's strict policy: it loads only from its own origin, and can't be framed.
  */
 
-/** A demo's responses: an app's strict policy. */
 const DEMO_HEADERS = HEADERS;
 /** A demo path's segments decoded and joined; undefined when one doesn't decode, or decodes to a slash (an alias). */
 export function decodedPath(rest: readonly string[]): string | undefined {

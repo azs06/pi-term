@@ -1,9 +1,4 @@
-/*
- * ---------- Temporary chats (docs/threads.md §7, §17) ----------
- * The bar's Temporary toggle (an hourglass) opens one with the agent on screen (Main, until dedicated agents come): a
- * dashed pill and composer, listed nowhere, kept out of memory. What it does is store/chat.ts's (startTemp, leaveTemp, keepTemp…); these
- * draw it: the toggle, the banner under the bar, and the dialog leaving one with messages asks.
- */
+// Temporary chats: docs/threads.md §7, §17
 import { keepReady, mainLabel } from "../../state.js";
 import { answerTempLeave, toggleTemp } from "../../store/chat.ts";
 import { useApp, useConnected, useConv } from "../../store/hooks.ts";
@@ -11,12 +6,11 @@ import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { TEMP_ICON } from "../common/icons.ts";
 
-/** #temp-toggle: a temporary chat with the agent on screen; pressed while one is, and then it ends it. */
 export function TempToggle() {
 	const kind = useConv((c) => c.focus.kind);
 	const on = kind === "temp";
 	return (
-		// None on an agent's chat: the server makes temporary chats with Main only so far (an agent's own is a later PR).
+		// None on an agent's chat: the server makes temporary chats with Main only
 		<button
 			type="button"
 			id="temp-toggle"
@@ -32,7 +26,6 @@ export function TempToggle() {
 	);
 }
 
-/** #temp-banner: while a temporary chat is on screen, what it is, under the bar. */
 export function TempBanner() {
 	const on = useConv((c) => c.focus.kind === "temp");
 	return (

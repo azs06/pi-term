@@ -14,10 +14,8 @@ export const DEPLOY_LIMIT = 5;
 
 export type BuildState = "queued" | "in_progress" | "success" | "failed" | "cancelled" | "none";
 
-/** One commit on main and its Workers Build. */
 export type DeployBuild = {
 	readonly sha: string;
-	/** The commit's first line. */
 	readonly title: string;
 	/** The pull request a merge commit brought in. */
 	readonly pr?: number;
@@ -27,7 +25,6 @@ export type DeployBuild = {
 	readonly state: BuildState;
 	/** When the build finished (ms). */
 	readonly finishedAt?: number;
-	/** The Worker version the build deployed. */
 	readonly versionId?: string;
 	/** The build in Cloudflare's dashboard (its log is there), else its check on GitHub. */
 	readonly url?: string;
@@ -38,7 +35,6 @@ export type Running = { readonly id: string; readonly timestamp?: string };
 
 export type DeployStatus = {
 	readonly repo: string;
-	/** The version this Worker runs, when it knows. */
 	readonly running?: Running;
 	/**
 	 * The build that is live: the one whose version the Worker runs; else, when it can't tell, the newest that succeeded,
@@ -65,7 +61,6 @@ export function firstParent(commits: readonly Commit[], limit = DEPLOY_LIMIT): C
 	return chain;
 }
 
-/** The Worker's own Workers Build among a commit's check runs. */
 export function workersBuild(runs: readonly CheckRun[], worker = WORKER_NAME): CheckRun | undefined {
 	return runs.find((run) => run.app?.slug === WORKERS_BUILDS_APP && run.name === `Workers Builds: ${worker}`);
 }
@@ -86,7 +81,6 @@ const time = (value: string | null | undefined) => {
 	return Number.isFinite(at) ? at : undefined;
 };
 
-/** A commit and its build, as a status lists it. */
 export function buildOf(commit: Commit, run: CheckRun | undefined): DeployBuild {
 	const message = commit.commit?.message ?? "";
 	const [first = ""] = message.split("\n");
@@ -124,7 +118,6 @@ const STATE_WORDS: Record<BuildState, string> = { queued: "queued", in_progress:
 const utc = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 const named = (build: DeployBuild) => `${build.sha.slice(0, 7)}${build.pr !== undefined ? ` (PR #${build.pr})` : ""} "${build.title}"`;
 
-/** A status in words, for the agent. */
 export function statusText(status: DeployStatus): string {
 	const lines = [`PiTerm's deploys: Workers Builds of ${status.repo} main, checked ${utc(status.checkedAt)}.`];
 	if (status.live !== undefined) {
@@ -146,7 +139,6 @@ export function statusText(status: DeployStatus): string {
 	return lines.join("\n");
 }
 
-/** What the status needs of the GitHub App. */
 export type GitHubReads = { api(path: string, init?: { signal?: AbortSignal }): Promise<Response> };
 
 async function read<T>(response: Response, what: string): Promise<T> {

@@ -11,7 +11,6 @@ const SharedFilesParameters = Type.Object({
 	file: Type.Optional(Type.String({ description: "delete: the file's id or its link" })),
 });
 
-/** A size as people read it: 512 B, 1.5 KB, 12 MB. */
 export function bytes(size: number): string {
 	if (size < 1024) return `${size} B`;
 	const units = ["KB", "MB", "GB", "TB"];

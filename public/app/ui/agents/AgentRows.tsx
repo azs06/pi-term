@@ -16,7 +16,6 @@ import { type AgentRowState, MORE_ICON } from "./agents.ts";
 import { openAgentMenu } from "./AgentMenu.tsx";
 import { openNewAgent } from "./sheet.ts";
 
-/** #new-agent: New agent, the + beside the Agents heading (and centered in the collapsed icon rail). */
 export function NewAgentButton() {
 	return (
 		<button
@@ -36,7 +35,6 @@ export function NewAgentButton() {
 	);
 }
 
-/** #agent-rows: the user's agents under Main, pinned first, then the most recently active. */
 export function AgentRows() {
 	const { summaries, approvals, shown, page } = useApp(useShallow((s) => ({ summaries: s.conv.summaries, approvals: s.conv.approvals, shown: s.ui.tab === "agent" ? s.conv.focusId : undefined, page: s.ui.tab === "agent-page" })));
 	const rows = useMemo(() => agentRows(summaries, approvals), [summaries, approvals]);
@@ -52,12 +50,10 @@ export function AgentRows() {
 	);
 }
 
-/** One agent's row: a link to its chat (#c/<id>), as a chat's row is. */
 const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { row: Summary; rowState: AgentRowState | undefined; current: boolean }) {
 	const row = useChatSummary(summary);
 	const agent = row.agent;
 	if (!agent) return null;
-	// Its run's state, as its chat says it (live.ts runState): waiting on you, working, paused, over today's limit.
 	const run = rowRun({ busy: row.busy, state: rowState, agent });
 	const words = runWords(run, agent.pausedReason);
 	const tone = run && RUN_TONE[run];
@@ -98,12 +94,10 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 				</span>
 				<span className="agent-text">
 					<span className="agent-name">{agent.name}</span>
-					{/* Its state in words while it has one (the dot at the far edge beside it), else what it last said. */}
 					<span className="agent-preview">{words ?? agentPreview(row)}</span>
 				</span>
 				<AgentTimeMeta at={row.last?.at} unread={row.unread} tone={tone} />
 			</a>
-			{/* Its menu, from the row (as ChatGPT puts a chat's): shown on hover or focus, and on the row of the chat on screen. */}
 			<button
 				type="button"
 				className="icon-button agent-row-more"

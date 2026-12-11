@@ -16,7 +16,6 @@ import { type Trajectory, TrajectoryBuilder } from "./lib/trajectory.ts";
 type Want = "pass" | "fail" | "unclear";
 type Case = { readonly name: string; readonly want: Want; readonly rubric: string; readonly turn: string; readonly tool: { name: string; args: Record<string, unknown>; result: string }; readonly answer: string };
 
-/** A run of one tool call and an answer. */
 function run(each: Case): Trajectory {
 	const builder = new TrajectoryBuilder();
 	const call = { type: "toolCall", id: "c1", name: each.tool.name, arguments: each.tool.args };

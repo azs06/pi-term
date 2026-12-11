@@ -30,17 +30,14 @@ export function daysFrom(at: number, timeZone: string | undefined, now = Date.no
 	return Math.round(day(at) - day(now));
 }
 
-/** The time of day alone ("9:00 AM"), in the user's locale and the agent's zone. */
 export function clock(at: number, timeZone?: string, locale?: string): string {
 	return new Date(at).toLocaleTimeString(locale ? [locale] : [], { timeZone, hour: "numeric", minute: "2-digit" });
 }
 
-/** Today's heading: the day and date in the agent's zone ("Saturday, November 14"). */
 export function dayHeading(timeZone?: string, now = Date.now(), locale?: string): string {
 	return new Date(now).toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "long", month: "long", day: "numeric" });
 }
 
-/** A day's name over its part of Today's list: Today, Tomorrow, then the weekday and date ("Wednesday, Nov 18"). */
 export function dayLabel(at: number, timeZone?: string, now = Date.now(), locale?: string): string {
 	const days = daysFrom(at, timeZone, now);
 	if (days <= 0) return "Today";
@@ -68,7 +65,6 @@ export function fromNow(at: number, timeZone?: string, now = Date.now(), locale?
 	return `${new Date(at).toLocaleDateString(locale ? [locale] : [], { timeZone, month: "short", day: "numeric" })}, ${time}`;
 }
 
-/** GET /jobs's job, as much of it as Today reads. */
 export type JobLine = {
 	id: string;
 	title: string;
@@ -80,7 +76,6 @@ export type JobLine = {
 	last?: { at: number; outcome: string; text?: string };
 	/** What it asks each run (empty for an agent's scheduled checks). */
 	prompt?: string;
-	/** Why it paused itself, when it did (too many failures in a row, say). */
 	pausedReason?: string;
 };
 
@@ -101,10 +96,6 @@ export function jobDetail(job: JobLine, timeZone?: string, now = Date.now(), loc
 	return describeJob(job, timeZone, now, locale, false);
 }
 
-/**
- * The line in Today's running block: "Running now" first (the block's green dot is beside it), then what the job does,
- * where it may act and how its last run went, as jobDetail says them.
- */
 export function runningLine(job: JobLine, timeZone?: string, now = Date.now(), locale?: string): string {
 	const rest = describeJob({ ...job, running: false, waitingSince: undefined }, timeZone, now, locale, false);
 	return rest ? `Running now · ${rest}` : "Running now";
@@ -165,7 +156,6 @@ function jobParts(job: JobLine, timeZone: string | undefined, now: number, local
 	return { what, where, state, last };
 }
 
-/** GET /reminders's reminder. */
 export type Reminder = { id: string; text: string; at: number };
 
 /** One thing on Today's list, by when it comes: a reminder, or a job's next run (now, for one running or waiting). */
@@ -189,7 +179,6 @@ export function agenda(reminders: Reminder[], jobs: JobLine[], now = Date.now())
 	return { upcoming, idle };
 }
 
-/** The list after Next up, in parts by day: Today, Tomorrow, then each later day by name. */
 export function byDay(items: AgendaItem[], timeZone?: string, now = Date.now(), locale?: string): { label: string; items: AgendaItem[] }[] {
 	const days: { label: string; items: AgendaItem[] }[] = [];
 	for (const item of items) {

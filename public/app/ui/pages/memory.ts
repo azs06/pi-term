@@ -6,13 +6,8 @@
  * kind in front (and a line not built yet reads PLACEHOLDER). Short enough to keep as it is, it is the messages
  * themselves, word for word: `user: …`, `talk: …`, `tool: name {args}`, `echo: result`, `note: …` (src/memory/log.ts),
  * several joined into one line when two short ones were merged (the render turns their newlines into spaces).
- *
- * The page leads with the summaries and notes, the memory in the agent's words; under them the word-for-word messages,
- * grouped into exchanges (a message of yours and what followed it until your next one), a tool call and its result as
- * one item. Everything here is the data, sorted and labelled; nothing is summarized that the data doesn't say.
  */
 
-/** One line of the view. */
 export type MemoryLine = { id: number; n: number; text: string };
 export type Kind = "user" | "talk" | "tool" | "echo" | "note";
 
@@ -25,17 +20,13 @@ const PREFIX = /^(user|talk|tool|echo|note): /;
 /** Where a merged line's next message starts: a space, then a kind and its colon. */
 const JOIN = / (?=(?:user|talk|tool|echo|note): )/g;
 
-/** One message, and the line of the view it is in (what Correct and Forget act on). */
 export type Message = { id: number; kind: Kind; text: string; line: MemoryLine };
 
-/** A summary or note: the agent's memory in its own words. */
 export type Summary = { line: MemoryLine; text: string; state: "summary" | "note" | "pending" };
 
-/** A tool call and its result, as one thing; `name` and `brief` come from the call's own words. */
 export type ToolItem = { type: "tool"; call: Message; result?: Message; name: string; brief: string; args: string };
 export type Item = { type: "message"; message: Message } | ToolItem;
 
-/** An exchange: a message of yours and what followed it, oldest first inside; `label` and `detail` say what is in it. */
 export type Group = { key: string; items: Item[]; first: number; last: number; lead?: Message; tag: string; label: string; detail: string };
 
 /** The messages a word-for-word line holds: one, or the several a merge joined (only when they split into exactly n). */
@@ -78,13 +69,11 @@ export function toolCall(text: string): { name: string; brief: string; args: str
 	return { name, brief, args };
 }
 
-/** `text` on one line, cut at `most` characters with an ellipsis. */
 export function clip(text: string, most: number): string {
 	const line = text.replace(/\s+/g, " ").trim();
 	return line.length <= most ? line : `${line.slice(0, most - 1).trimEnd()}…`;
 }
 
-/** What a kind of message is, in the person's words. */
 export const KIND_LABELS: Record<Kind, string> = { user: "You", talk: "Reply", tool: "Tool", echo: "Result", note: "Note" };
 
 /** Pair each result with the first call before it still waiting for one (several calls answer in order). */
@@ -117,7 +106,6 @@ export function describe(items: Item[]): string {
 		.replace(/^./, (first) => first.toUpperCase());
 }
 
-/** "a", "a and b", "a, b and c". */
 function listed(words: string[]): string {
 	return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
@@ -178,10 +166,6 @@ export function onItsOwn(message: Message): boolean {
 	return (message.kind === "talk" || message.kind === "echo") && ON_ITS_OWN.test(message.text);
 }
 
-/**
- * What a message is called on the page, and its words: "You", "Reply"; for one that came on its own, what its marker
- * says it is ("Report from Kyoto daily weather brief", "Reminder", "Notice from X") and the words after the marker.
- */
 export function labelOf(message: Message): { label: string; body: string } {
 	if (!onItsOwn(message)) return { label: message.kind === "echo" ? "Notice" : KIND_LABELS[message.kind], body: message.text };
 	const text = message.text;
@@ -192,12 +176,10 @@ export function labelOf(message: Message): { label: string; body: string } {
 	return { label, body };
 }
 
-/** Whether a message or summary holds the filter's words (any case). */
 export function matches(text: string, wanted: string): boolean {
 	return !wanted || text.toLowerCase().includes(wanted);
 }
 
-/** Whether a group holds the filter's words anywhere in it. */
 export function groupMatches(group: Group, wanted: string): boolean {
 	return (
 		!wanted ||
@@ -205,7 +187,6 @@ export function groupMatches(group: Group, wanted: string): boolean {
 	);
 }
 
-/** How many messages a line covers, in words: "1 message", "8 messages". */
 export const messageCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? "message" : "messages"}`;
 
 const encoder = new TextEncoder();
@@ -213,7 +194,6 @@ const encoder = new TextEncoder();
 /** UTF-8 byte length of a string, matching the server's view budget calculation. */
 export const byteSize = (text: string): number => encoder.encode(text).byteLength;
 
-/** Approximate UTF-8 bytes held by all messages and tool calls inside a recent turn. */
 export function groupBytes(group: Group): number {
 	let total = 0;
 	for (const item of group.items) {
@@ -227,7 +207,6 @@ export function groupBytes(group: Group): number {
 	return total;
 }
 
-/** Format bytes as KB: whole KB by default ("15 KB"), or one decimal place when `precise` ("3.2 KB", "0 KB"). */
 export function formatKB(value: number, precise = false): string {
 	if (value <= 0) return "0 KB";
 	if (!precise) return `${Math.max(1, Math.round(value / 1024))} KB`;
@@ -264,7 +243,6 @@ export function summaryClauses(text: string): string[] | undefined {
 	return clauses.length >= 3 ? clauses : undefined;
 }
 
-/** Coarse source bucket for filtering verbatim exchanges. */
 export type SourceKind = "you" | "github" | "job" | "other";
 
 export function sourceKind(group: Group): SourceKind {
@@ -274,7 +252,6 @@ export function sourceKind(group: Group): SourceKind {
 	return "other";
 }
 
-/** Short badge label shown beside a verbatim exchange's headline. */
 export function sourceBadge(group: Group): { label: string; kind: SourceKind } {
 	const kind = sourceKind(group);
 	if (kind === "you") return { label: "You", kind };
@@ -284,7 +261,6 @@ export function sourceBadge(group: Group): { label: string; kind: SourceKind } {
 	return { label: group.tag, kind };
 }
 
-/** Distinct tool names called after the lead item, plus overflow count and non-tool activity text. */
 export function groupSummaryParts(group: Group): { tools: string[]; moreTools: number; rest: string } {
 	const tail = group.items.slice(1);
 	const allTools = [...new Set(tail.filter((item): item is ToolItem => item.type === "tool").map((item) => item.name))];

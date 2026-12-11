@@ -222,7 +222,6 @@ describe("notifications from the agent", () => {
 		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "PiTerm answered", body: "Rome.", tag: "answer", url: "/" });
 	});
 
-	/** A client socket of the app's, with the frames it got. */
 	async function openClient(stub: DurableObjectStub) {
 		const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
 		const socket = response.webSocket!;

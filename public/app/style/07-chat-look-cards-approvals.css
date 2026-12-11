@@ -1,4 +1,3 @@
-/* A device's name over its hostname. A long hostname is cut with an ellipsis: it never runs under the state beside it. */
 .sidebar-flyout-main {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -54,7 +53,6 @@
 		margin-right: calc(-1 * var(--space-2));
 	}
 }
-/* Elsewhere (Settings' list on a wide screen) a row on screen is the same neutral fill. */
 .nav-row[aria-current="page"] {
 	background: var(--color-tint-active);
 	font-weight: 500;
@@ -73,10 +71,8 @@
 }
 
 /*
- * The accent (--color-accent, ultramarine cobalt), where it is used, and only here: Send when there is something to send,
- * reply/approval/integration links, and a switch that is on. Focus rings stay ink through --focus, and the sidebar
- * keeps neutral ink so status dots stay primary. A task running is still green (--live) alone: Stop stays ink, and
- * Send, while a task runs, is the outlined Steer.
+ * The accent is used only here: Send with something to send, reply/approval/integration links, and a switch that is
+ * on. Focus rings stay ink through --focus, and the sidebar keeps neutral ink so status dots stay primary.
  */
 .nav-row[aria-current="page"] .icon {
 	color: var(--color-text);
@@ -107,7 +103,6 @@
 	box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 	color: var(--color-text);
 }
-/* The mic, filled as a primary until it records (it keeps its danger outline then). */
 #voice.primary:not(.recording) {
 	background: var(--color-primary);
 	border-color: var(--color-primary);
@@ -137,7 +132,6 @@
 	border-color: var(--color-selected-edge);
 	color: var(--color-on-selected);
 }
-/* A phone's header keeps the temporary toggle a bare icon until it is on. */
 @media (max-width: 640px) {
 	.temp-toggle:not([aria-pressed="true"]) {
 		background: transparent;
@@ -146,7 +140,6 @@
 	}
 }
 
-/* The chat: the user's turn is a crisp rounded fill bubble; code and tool output sit inset on the muted fill. */
 .item.user .body {
 	overflow-wrap: anywhere;
 	background: var(--color-fill);
@@ -182,7 +175,6 @@
 	border-color: transparent;
 	border-radius: var(--radius-full);
 }
-/* Its +: a quiet filled circle on the composer's surface so it doesn't compete with the outer field border. */
 .composer .round.add {
 	background: var(--color-fill);
 	box-shadow: none;
@@ -195,8 +187,7 @@
 	border-color: var(--color-border-hover);
 	color: var(--color-text);
 }
-/* Links on a card are links (the accent), not "working" green; an agent's Deny and Main's Reject are choices in ink, as
-   Main's Deny is, not alarms. */
+/* Green only ever means working, and a Deny or Reject is a choice, not an alarm */
 .approval :is(.approval-links a, .approval-quote-head a) {
 	color: var(--color-accent);
 	text-decoration: underline;
@@ -214,8 +205,7 @@
 	border: 1px solid var(--color-border-subtle);
 	box-shadow: var(--shadow-3);
 }
-/* The @ picker stands clear of the composer, lifted off the page (an edge and the larger shadow), and what it would
-   half cover under it (a new chat's starters) steps aside while it is open rather than showing sliced. */
+/* A new chat's starters, which the @ picker would half cover, step aside while it is open */
 .mention-menu {
 	border-color: var(--color-border-overlay);
 	box-shadow: var(--shadow-4);
@@ -224,10 +214,7 @@ body:has(#mention-menu) .starters {
 	visibility: hidden;
 }
 
-/*
- * Cards (Today, Memory, Settings, a project's, Usage's figures, an artifact) and the dialog: one card, its edge and the
- * smallest shadow, in light as in dark (on a white page the surface alone draws no card at all).
- */
+/* An edge and the smallest shadow: on a white page the surface alone draws no card */
 .settings-card,
 .project-card,
 .artifact-card,
@@ -238,7 +225,6 @@ body:has(#mention-menu) .starters {
 	border: 1px solid var(--color-border-subtle);
 	box-shadow: var(--shadow-1);
 }
-/* A phone's Recently deleted row closes the project's card of rows (hidden on a wide screen). */
 .project-trash-row {
 	border: 1px solid var(--color-border-subtle);
 	border-top: 0;
@@ -274,8 +260,7 @@ body:has(#mention-menu) .starters {
 		box-shadow: none;
 	}
 }
-/* The scrim, one token for dialogs, sheets and the drawer. A browser that doesn't pass custom properties into
-   ::backdrop gets the half-black it had before. */
+/* A browser that doesn't pass custom properties into ::backdrop gets the half-black fallback */
 .sheet::backdrop,
 .token::backdrop {
 	background: var(--color-scrim);
@@ -310,11 +295,6 @@ body:has(#mention-menu) .starters {
 }
 
 
-/*
- * The chat, in the one look. The user's turn is a grey bubble tucked toward the composer; a reply is plain 16px text on
- * the page; the work between them is a quiet list on a rule, each call's state a word after its tool's name; code sits
- * on the inset fill in ink, its keywords bold and its comments italic and grey.
- */
 .item.user .body {
 	border: 1px solid var(--color-border-faint);
 	border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
@@ -330,7 +310,6 @@ body:has(#mention-menu) .starters {
 	padding: 1px var(--space-1-5);
 	border-radius: var(--radius-sm);
 }
-/* Bare external URLs (lib/markdown.ts enhance): quiet monospace chips keeping host + path identity without wrapping walls of URL. */
 .body a.bare-link {
 	display: inline-flex;
 	align-items: baseline;
@@ -362,7 +341,6 @@ body:has(#mention-menu) .starters {
 	color: var(--color-text);
 }
 
-/* Inline public link control beside shared files and artifacts (lib/markdown.ts): compact 24px pill -> segmented capsule. */
 .share-live-region {
 	position: fixed;
 	width: 1px;
@@ -475,7 +453,7 @@ body:has(#mention-menu) .starters {
 	font: inherit;
 	text-decoration: none;
 	white-space: nowrap;
-	/* Draw left and top internal dividers clipped cleanly by the capsule's overflow: hidden when segments wrap. */
+	/* Left and top dividers, clipped by the capsule's overflow when segments wrap */
 	box-shadow:
 		-1px 0 0 var(--color-border-subtle),
 		0 -1px 0 var(--color-border-subtle);
@@ -594,7 +572,6 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* Merged turn trace (ChatView.tsx / Rows.tsx Trace): one quiet line per finished work run, opening onto one continuous rail. */
 .item.trace {
 	padding: var(--space-0-5) 0;
 }
@@ -649,7 +626,6 @@ body:has(#mention-menu) .starters {
 :is(.tool-group, .trace-fold) > summary > .work-icon {
 	margin-block: calc((var(--control-h-sm) - var(--icon-size)) / 2);
 }
-/* Its chevron follows the last word, not the line's far end. */
 :is(.tool-group, .trace-fold) > summary::after {
 	display: none;
 }
@@ -683,11 +659,6 @@ body:has(#mention-menu) .starters {
 	margin: 0;
 }
 
-/*
- * Tool calls, bash operations and programs: rendered inside a dark graphite terminal surface (.surface-graphite) with
- * each call's kind marked by its icon (Rows.tsx toolIcon), right-aligned status, live blinking block cursor, and inset
- * stdout when opened.
- */
 .trace-tools,
 .tool-list {
 	list-style: none;
@@ -756,7 +727,6 @@ body:has(#mention-menu) .starters {
 	color: var(--color-text-muted);
 	white-space: nowrap;
 }
-/* A finished call says "done", as every call says its state. */
 .item.tool[data-state="done"] .tool-state {
 	display: inline;
 }
@@ -805,7 +775,6 @@ body:has(#mention-menu) .starters {
 	}
 }
 
-/* Code: a framed block on the inset fill with a hairline header and restrained syntax tokens (tokens.css --code-token-*). */
 .body pre,
 .body pre[data-code-block] {
 	background: var(--color-fill);
@@ -838,9 +807,7 @@ body:has(#mention-menu) .starters {
 	font-style: italic;
 }
 
-/* The composer: elevated card aligned optically to the 720px transcript column, 3:1 control edge, soft ambient shadow.
-   While you type in it, every field's focus mark: two pixels of --focus over its edge (focus on its own buttons rings
-   those, not the box). Send is cobalt; while a task runs, Stop is the outlined button in its place. */
+/* Focus in the textarea marks the whole box; focus on its own buttons rings those, not the box */
 .composer {
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-xl);
@@ -892,7 +859,6 @@ body:has(#mention-menu) .starters {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* Daily budget fill in ink inside a crisp inset track, turning red only when over today's limit. */
 .bar-agent-meter {
 	width: var(--size-36);
 	height: var(--size-6);
@@ -917,7 +883,6 @@ body:has(#mention-menu) .starters {
 		display: none;
 	}
 }
-/* Scheduled agent's next check in the desktop bar: quiet mono capsule at the far end, matching the status pill. */
 .bar-agent-next {
 	display: none;
 	min-height: var(--control-h-sm);
@@ -944,10 +909,7 @@ body[data-thread] .bar-agent-next {
 	}
 }
 
-/* A scheduled job's report, a reminder, a note, a ticker, a GitHub event, an integration's notice: a flat row between
-   hairlines (its mark, its label, the first line of its text, when it came on the right, a chevron), no box; cards one
-   after another share one hairline. Open, the whole text sits under the label. Green is only ever "working", so neither
-   the row nor the label takes it. */
+/* Green is only ever "working", so neither the row nor its label takes it */
 .item:is(.job, .capture, .ticker, .github, .plugin) {
 	border-left: 0;
 	padding: 0;
@@ -1017,15 +979,9 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text);
 }
 
-/*
- * pi-term's request to Main (Rows.tsx BriefCard): a white card with a grey border, ruled inside like AgentAsk and Trace.
- * Collapsed: chevron, title, muted purpose/scope peek, and date pill on the right. Expanded: the purpose/scope up
- * front, inside the card's own border, and large previous briefs/notes + LLM instructions in nested folds.
- */
 .item.brief {
 	border-left: 0;
 	padding: var(--space-1) 0;
-	/* Room before the work line that follows (Main's tool calls answering it). */
 	margin: var(--space-2) 0 var(--space-3);
 }
 .brief-disclosure {
@@ -1173,7 +1129,6 @@ body[data-thread] .bar-agent-next {
 .brief-quoted :is(ul, ol) {
 	padding-left: var(--space-4);
 }
-/* A long section cut at about ten lines (Rows.tsx BriefSection), fading at the foot only where something is cut. */
 .brief-clamped {
 	max-height: var(--size-200);
 	overflow: hidden;
@@ -1185,13 +1140,11 @@ body[data-thread] .bar-agent-next {
 .brief-more {
 	margin-top: var(--space-1);
 }
-/* Copy instructions (Rows.tsx TextCopy): on the block's top right, the text wrapping round it. */
 .brief-sub-body > .text-copy {
 	float: right;
 	margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5)) 0 var(--space-2);
 }
 
-/* Open: the text lines up with the label, at the size of a card, with the gaps between its blocks closed up. */
 .item:is(.job, .capture, .ticker, .github, .plugin) > details.card > .body {
 	margin: 0;
 	padding: var(--space-0-5) 0 var(--space-4) var(--space-6);
@@ -1227,7 +1180,6 @@ body[data-thread] .bar-agent-next {
 	text-decoration-thickness: 1px;
 	text-underline-offset: 3px;
 }
-/* A long address stays one chip on one line, cut short (its whole address is its title), rather than wrapping. */
 .item:is(.job, .capture, .ticker, .github, .plugin) .body a.bare-link {
 	display: inline-block;
 	vertical-align: bottom;
@@ -1251,7 +1203,6 @@ body[data-thread] .bar-agent-next {
 .body > .card-text {
 	margin: 0;
 }
-/* A card's one link (GitHub's page, an integration's) as a small button under its words. */
 .body > .card-actions {
 	margin: var(--space-3) 0 0;
 }
@@ -1278,8 +1229,6 @@ body[data-thread] .bar-agent-next {
 	border-color: var(--color-border-strong);
 }
 
-/* Job reports one after another, folded into one bar between messages (Rows.tsx CardRun): how many and the days they
-   span, then which jobs ran and the newest one's first line. Open, its reports are rows under a hairline. */
 .item.card-run {
 	padding: 0;
 	margin: var(--space-3) 0;
@@ -1371,7 +1320,7 @@ body[data-thread] .bar-agent-next {
 	border-top: 1px solid var(--color-border-subtle);
 }
 
-/* A finger needs 44px: the request's quiet line and a card's button keep their size, their target grows. */
+/* A finger needs 44px: the target grows while the visible size stays */
 @media (pointer: coarse) {
 	.brief-disclosure > summary,
 	.brief-sub > summary {
@@ -1382,8 +1331,6 @@ body[data-thread] .bar-agent-next {
 	}
 }
 
-/* On phones, hide the preview and place the date pill on a second row under the title so even long titles beside
-   past-year dates (e.g. "Notes update asked for Inventory Platform") stay completely readable without crowding. */
 @media (max-width: 640px) {
 	.brief-disclosure,
 	.brief-rail {
@@ -1456,7 +1403,6 @@ body[data-thread] .bar-agent-next {
 	}
 }
 
-/* Scheduled agent's next check at the end of its chat: centered hairline divider in the machine's mono. */
 .agent-next {
 	display: flex;
 	align-items: center;
@@ -1477,12 +1423,6 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text);
 }
 
-/*
- * Slack-style approval message (ApprovalCards.tsx): a crisp 1px hairline surface with an agent header
- * (avatar, bold sender name, waiting status), a 4px rounded neutral vertical attachment bar framing the title,
- * evidence (code block, colored diff/file tokens, or prose), and left-aligned actions using PiTerm's ink
- * primary CTA and neutral ghost controls (reserving color for the amber waiting dot, diff counts, and red CI bar).
- */
 .approval:not(.approval-gone) {
 	border: 1px solid var(--color-border-subtle);
 	box-shadow: var(--shadow-3);
@@ -1550,7 +1490,6 @@ body[data-thread] .bar-agent-next {
 	font: var(--type-code-sm);
 	font-variant-numeric: tabular-nums;
 }
-/* Slack attachment block: vertical 4px pill-ended bar framing title, evidence, and left-aligned action buttons. */
 .approval-attachment {
 	position: relative;
 	padding-left: var(--space-3);
@@ -1588,12 +1527,9 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text);
 }
 /*
- * A card that is taller than the strip gives way in one place only: what Approve lets happen (or an opened card's body)
- * scrolls in its own box, so the header, the question and the choices stay whole and nothing slides under them. The
- * strip is a column, and the open card's slot may shrink to its height; every other part keeps its own. While there is
- * more below, the box's foot fades out (ApprovalCards.tsx sets data-more-below), so no line reads as cut mid-glyph; at
- * its end it is whole. When even the fixed parts and a few lines of the box don't fit (the keyboard up on a phone), the
- * card itself scrolls, its choices held at its foot: nothing is ever cut off out of reach.
+ * A card taller than the strip gives way in one place only: its room scrolls, so the header, the question and the
+ * choices stay whole. When even that doesn't fit (the keyboard up on a phone), the card itself scrolls, its choices
+ * held at its foot. ApprovalCards.tsx sets data-more-below for the room's fade.
  */
 .approvals {
 	display: flex;
@@ -1636,14 +1572,12 @@ body[data-thread] .bar-agent-next {
 :is(.approval, .approval-attachment) > .approval-room[data-more-below] {
 	mask-image: linear-gradient(to bottom, #000 max(30%, 100% - 60px), transparent calc(100% - 22px));
 }
-/* A body that holds controls (a link, Exact request, Main's brief) is never faded, so no control ever looks disabled:
-   cut short, it ends on a rule instead, what is under it clipped at the edge. */
+/* A body that holds controls is never faded, so no control looks disabled: cut short, it ends on a rule */
 :is(.approval, .approval-attachment) > .approval-room.approval-body[data-more-below] {
 	mask-image: none;
 	box-shadow: 0 1px 0 var(--color-border-subtle);
 }
-/* Show all (ApprovalCards.tsx useRoom, offered only while that part is really cut short): it takes its whole height and
-   the card scrolls instead, its foot held at its bottom; the strip may then take the screen down to the composer. */
+/* Show all (ApprovalCards.tsx useRoom): the room takes its whole height and the card scrolls instead */
 :is(.approval, .approval-attachment) > .approval-room[data-all] {
 	flex: none;
 	min-height: 0;
@@ -1655,9 +1589,7 @@ body[data-thread] .bar-agent-next {
 	padding-top: var(--space-3);
 	box-shadow: 0 -1px 0 var(--color-border-subtle);
 }
-/* While the card scrolls past its held foot (a short phone, the keyboard up), the foot is raised over what passes under
-   it: a rule and a shadow at its top edge, nothing faded, so no control in the card ever looks disabled. Only content
-   passes under it: Show all and the choices are in the foot itself. */
+/* A rule and shadow over the held foot, nothing faded, so no control in the card ever looks disabled */
 .approval[data-more-below] .approval-foot {
 	box-shadow: 0 -1px 0 var(--color-border-subtle), var(--shadow-edge-up);
 }
@@ -1710,7 +1642,6 @@ body[data-thread] .bar-agent-next {
 	flex-wrap: wrap;
 	gap: var(--space-1);
 }
-/* A file an approval touches: a tag (.tag .tag-code .tag-fill), as wide as the card at most. */
 .approval-file-pill {
 	max-width: 100%;
 	overflow-wrap: anywhere;
@@ -1747,8 +1678,6 @@ body[data-thread] .bar-agent-next {
 .approval-quote blockquote {
 	max-height: none;
 }
-/* Action row held at the attachment's bottom: ink Approve first on the left, neutral outlined Deny and
-   secondary choices beside it. */
 :is(.approval, .approval-attachment) > .approval-foot {
 	position: sticky;
 	bottom: 0;
@@ -1759,13 +1688,11 @@ body[data-thread] .bar-agent-next {
 	padding: var(--space-1) 0 var(--space-0-5);
 	background: var(--color-surface);
 }
-/* A proposal's settings and a wake's lines keep the card's spacing inside the part that gives way. */
 .approval-attachment > .agent-proposal-room,
 .approval-wake .approval-attachment > .approval-room {
 	gap: var(--space-2);
 }
-/* Show all is a short line so the request keeps the room; its touch target still reaches 44px, over the gap above and
-   below it (never over a choice). */
+/* Its touch target reaches 44px over the gaps above and below it, never over a choice */
 .approval-foot > .approval-show-all {
 	position: relative;
 	align-self: flex-start;
@@ -1825,11 +1752,6 @@ body[data-thread] .bar-agent-next {
 		line-height: 1;
 	}
 }
-/*
- * Off the chat, a waiting card docks as one Slack-styled hairline bar at the page's foot (Approvals.tsx WaitBar):
- * the card surface with a 1px top edge across the page's width, its words on the page's column, the page shortened
- * above it, and Review in PiTerm's ink primary.
- */
 /* The strip takes the focus as Review lands in the chat (a region, not a control): no ring of its own; Tab goes on to
    the card's buttons, which have theirs. */
 #approvals:focus {
@@ -1855,7 +1777,6 @@ body[data-thread] .bar-agent-next {
 	color: var(--color-text);
 	font: var(--type-body);
 }
-/* Full-width pages: the bar runs gutter to gutter. */
 body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="settings"], [data-tab="agent-page"]) .waitbar {
 	padding-inline: var(--page-x);
 }
@@ -1907,7 +1828,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	color: var(--color-text);
 	font-weight: 500;
 }
-/* Another card waiting: compact attachment strip with a subtle left bar under the open card. */
 .approval-folded {
 	gap: var(--space-2);
 	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-3);
@@ -1939,7 +1859,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	}
 }
 
-/* The header: the summary after the title, muted, cut to fit; a machine's value (a path) in the mono. */
 .page-summary {
 	min-width: 0;
 	margin: 0 0 0 var(--space-2);
@@ -1958,7 +1877,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 .view-title:focus {
 	outline: none;
 }
-/* An agent's face before its name in the header, at the chat header's size. */
 .page-lead-slot {
 	display: flex;
 	align-items: center;
@@ -1969,7 +1887,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	height: var(--size-26);
 	font-size: var(--font-size-13);
 }
-/* An agent's state in words beside its dot, after its name, as its sidebar row says it. */
 .page-summary-text:has(> .page-state) {
 	display: inline-flex;
 	align-items: center;
@@ -2003,15 +1920,10 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	.bar .page-actions {
 		margin-right: var(--space-2);
 	}
-	/*
-	 * Project keeps the reading column (--col-start); every other top-level page (Files, Today, Artifacts, Memory, Usage,
-	 * Settings, Agent settings) spans full width with --page-x edges.
-	 */
 	body[data-tab="project"] .bar {
 		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
 	}
-	/* Full-width pages: align the bar's title and actions to --page-x. */
 	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
 		padding-left: var(--page-x);
 		padding-right: var(--page-x);
@@ -2020,7 +1932,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	body[data-tab="settings"] .bar .page-actions {
 		min-width: 0;
 	}
-	/* Agent and Settings subpages: keep Back (<) directly before the --page-x title. */
 	body:is([data-tab="agent-page"], [data-tab="settings"]) .bar:has(.page-back) {
 		padding-left: max(var(--gutter), var(--page-x) - var(--space-10));
 	}
@@ -2034,7 +1945,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 .settings-sections > button {
 	flex: none;
 }
-/* Narrower: the summary and the actions on one line over the page. */
 .page-head-inline {
 	display: flex;
 	flex-wrap: wrap;
@@ -2051,7 +1961,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 .page-head-inline .page-actions {
 	flex-wrap: wrap;
 }
-/* Usage's period and measure: one row on a phone, so the figures start right under them. */
 @media (max-width: 640px) {
 	.page-head-inline .page-actions:has(> [aria-label="Period"]) {
 		flex-wrap: nowrap;
@@ -2062,7 +1971,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	}
 }
 
-/* The header's and the pages' buttons: one outlined control, 36px (a finger's 44px on a touch screen). */
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost {
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-3);
@@ -2078,7 +1986,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	background: var(--color-fill);
 	border-color: var(--color-border-hover);
 }
-/* The header's one primary (Open in chat, an agent's Edit, Save, Create agent): solid ink control. */
 :is(.page-actions, .project-head) button.primary {
 	display: inline-flex;
 	align-items: center;
@@ -2100,7 +2007,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 		box-shadow: var(--shadow-2), var(--shadow-highlight);
 	}
 }
-/* A destructive one keeps its red words and edge. */
 :is(.page-actions, .page-view, .files-panel, .settings) button.ghost.danger {
 	color: var(--color-danger);
 	border-color: var(--color-danger);
@@ -2122,12 +2028,7 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	width: var(--icon-size-lg);
 	height: var(--icon-size-lg);
 }
-/*
- * The page header's far end has two looks only: an action in words is the outlined button above; an action as an icon
- * (Today's +, Files' reload, a project's ⋯) is the same outlined control, square. On a computer, where the sidebar is
- * always beside the page, the top-level pages have no Back: the sidebar is the way back to the chat (a phone keeps
- * its drawer, and a project's page its Back).
- */
+/* On a computer the sidebar is always beside the page, so the top-level pages have no Back */
 @media (min-width: 960px) {
 	/* Its look only: whether it shows is the page's (Files' reload shows on Files alone). */
 	.bar .tree-refresh,
@@ -2182,19 +2083,14 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	}
 }
 
-/* The column: the lead's width, its sections one under another (Today's and Usage's in a box of their own). */
 .page-lead {
 	max-width: var(--page-lead);
 	min-width: 0;
 }
-/* A page whose sections are its own children: each at the lead's width. */
 .page-solo > * {
 	max-width: var(--page-lead);
 }
-/*
- * A section's heading is title-2 wherever it is drawn (Today's and Usage's headings, a project's cards; Settings' is
- * .settings-head's own rule): the page's title (20) > a section's (16) > a group's (14/600) > a row's label (14/500).
- */
+/* The page's title (20) > a section's (16) > a group's (14/600) > a row's label (14/500). Settings' is .settings-head */
 :is(.page-view, .settings) .page-sec-head,
 .project-page .project-card-head h2 {
 	font: var(--type-title-2);
@@ -2210,13 +2106,11 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	letter-spacing: var(--tracking-title);
 	}
 }
-/* One gap between a page's sections, Settings' too (.settings-body's gap). */
+/* The same gap as .settings-body's */
 .page-view > section + section {
 	margin-top: var(--space-6);
 }
 
-/* A project's page: one column. Its coding sessions and instructions, then the agent's notes (what it knows of where the
-   work stands, short), then the files (which can run long); a phone keeps its own order, files then notes, on one card. */
 @media (min-width: 720px) {
 	.project-grid > .project-col {
 		display: contents;
@@ -2234,7 +2128,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	#project-files {
 		order: 4;
 	}
-	/* A folder: its files, what the agent works on, before the notes. */
 	.project-page[data-kind="folder"] #project-files {
 		order: 3;
 	}
@@ -2246,8 +2139,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	}
 }
 
-/* Room for a rail beside a 760px lead: a GitHub project's two columns (ProjectGrid) side by side, the work and the
-   agent's notes on the left, the repository on the right. A folder is one column at every width. */
 #project {
 	container: project / inline-size;
 }
@@ -2264,7 +2155,7 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 		gap: var(--space-8);
 		min-width: 0;
 	}
-	/* The rail's PRs: those without a session's row, which says the others' state beside its title. */
+	/* A PR with a session's row is shown there, not in the rail */
 	.project-side .pr-list > .pr-has-session {
 		display: none;
 	}
@@ -2280,14 +2171,12 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 		border-top: 1px solid var(--color-border-subtle);
 		font: var(--type-title-3);
 	}
-	/* None left for the rail: no list, no heading. */
 	.project-side .pr-list:not(:has(> :not(.pr-has-session))),
 	.project-side .pr-list-head:has(+ .pr-list:not(:has(> :not(.pr-has-session)))) {
 		display: none;
 	}
 }
 
-/* Memory: expands to full width (--page-x edges), matching Settings and Usage. */
 #memory.page-view {
 	padding-inline: var(--page-x);
 }
@@ -2296,8 +2185,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	width: 100%;
 }
 
-/* Usage: expands to full width (--page-x edges), matching Settings; when By source / By machine breakdowns are present
-   at >= 1116px, they sit cleanly in the right rail beside the KPI cards, daily chart, and Models table. */
 #usage {
 	container: usage / inline-size;
 }
@@ -2327,8 +2214,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	}
 }
 
-/* Settings: expands to full width (--page-x edges), matching the top bar. On General at >= 1116px, This device,
-   Machines, Devices and Deployment expand on the left alongside the 300px right rail; Connectors and Git span full width. */
 #settings {
 	container: settings / inline-size;
 }
@@ -2376,12 +2261,10 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	margin: 0;
 }
 
-/* Prose keeps a reading measure in the wide column; lists, tables and tiles use the width. */
 .page-view :is(.project-instructions-text, .project-notes, .sheet-note, .today-side-note) {
 	max-width: var(--measure-prose);
 }
 
-/* Artifacts: full-width gallery with search/filter toolbar, crisp --radius-xl cards, and centered empty state. */
 #artifacts.page-view {
 	padding-inline: var(--page-x);
 }
@@ -2390,7 +2273,6 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 }
 #artifacts .artifact-grid {
 	grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr));
-	/* Every tile as tall as the tallest (one with a third line), row after row. */
 	grid-auto-rows: 1fr;
 	gap: var(--space-5);
 }

@@ -9,11 +9,6 @@ import type { PluginCall } from "../../src/plugins/types.ts";
 import { handlesIn, hasLink } from "../../src/plugins/x/api.ts";
 import { x } from "../../src/plugins/x/manifest.ts";
 
-// x_post through the host, against a fake of X's API v2: posting off until the user allows it (and signs in for it),
-// the card the host builds and its precheck (the summoned-reply rule and the spend stop, before any card), the
-// summoned-reply check again before anything is sent, the link to post by hand, its price, the approval held to the
-// sign-in it was given under, the audit ring, and a post never sent twice.
-
 const ME = "1001";
 const users = [
 	{ id: ME, username: "pi_owner" },
@@ -191,7 +186,6 @@ describe("x_post: checked before its card", () => {
 			expect((await call.precheck!({ text: "where?", reply_to: "99" })).refused).toContain("X has no post 99 that this account can see");
 			expect(host.spentToday(x)).toBeCloseTo(0.015);
 			expect(posted()).toEqual([]);
-			// A new post reads nothing first.
 			const before = seen.length;
 			expect(await call.precheck!({ text: "hello" })).toEqual({});
 			expect(seen).toHaveLength(before);
@@ -340,7 +334,6 @@ describe("x_post: what it sends", () => {
 				expect(result.isError, result.text).toBeFalsy();
 				expect(JSON.parse(posted().at(-1)!.body!)).toEqual({ text: `reply ${n}`, reply: { in_reply_to_tweet_id: reply_to } });
 			}
-			// The post replied to is read first, with what it mentions and quotes expanded.
 			const lookup = seen.find((each) => each.method === "GET")!.url;
 			expect(lookup.searchParams.get("tweet.fields")).toContain("entities");
 			expect(lookup.searchParams.get("expansions")).toContain("referenced_tweets.id.author_id");
@@ -352,7 +345,6 @@ describe("x_post: what it sends", () => {
 			expect(stranger.text).toContain(intent({ text: "unasked", in_reply_to: "14" }));
 			expect(stranger.text).not.toContain("Sent:");
 			expect(posted()).toHaveLength(4);
-			// Only the read was spent.
 			expect(host.spentToday(x) - before).toBeCloseTo(0.005);
 
 			const missing = await run(host, { text: "where?", reply_to: "99" });
@@ -418,7 +410,6 @@ describe("x_post: held to its approval", () => {
 			const { seen, fetcher } = xApi();
 			const approved = new Map<string, string>([["1", `3:${ME}`], ["2", `2:${ME}`], ["3", "3:5005"]]);
 			const { host } = hostOf(kv, fetcher, { approvedAs: (taskId) => approved.get(taskId) });
-			// Approved under this sign-in: sent.
 			expect((await run(host, { text: "one" }, 1)).isError).toBeFalsy();
 			// An earlier sign-in's approval, another account's, or none at all: nothing is sent.
 			for (const taskId of [2, 3, 4]) {
@@ -445,7 +436,6 @@ describe("x_post: held to its approval", () => {
 			const result = await run(host, { text: "reply", reply_to: "10" });
 			expect(result.text).toContain("x_post failed: x_post wasn't sent: X was signed out, or signed in again, since the user approved it");
 			expect(posted()).toEqual([]);
-			// Signed out altogether: refused before anything is read.
 			signIn = undefined;
 			expect((await run(host, { text: "again" })).text).toMatch(/X isn't connected/);
 			expect(posted()).toEqual([]);
@@ -555,7 +545,6 @@ describe("approvals bound to the sign-in", () => {
 			const announced: unknown[] = [];
 			const approvals = new Approvals({ kv, unattended: () => false, announce: (pending, added) => void announced.push(added), plugin: (name) => (name === "x_post" ? write(binding) : undefined), parks: () => true });
 			const api = (taskId: number) => ({ conversationId: 5 as unknown as ConversationId, taskId });
-			// Approved while the sign-in stayed: it runs.
 			const first = approvals.check({ name: "x_post", arguments: { text: "one" } }, api(1), BACKGROUND_CONTEXT);
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(approvals.find("1")).toMatchObject({ plugin: "x", binding: `3:${ME}` });
@@ -596,7 +585,6 @@ describe("x_post: the notification", () => {
 		expect(approvalNotice({ what: "Move this chat to your Mac?", detail: "Its later runs will use your Mac." }, undefined).title).toBe("Move this chat to your Mac?");
 		expect(approvalNotice({ what: "Push code", detail: "git push" }, undefined).title).toBe("Approve? Push code");
 		expect(approvalNotice({ ...card, lead: { ...lead, text: "x".repeat(600) } }, "Scout").body).toBe(`${"x".repeat(500)}… (the app shows all of it)\n\nApprove or deny it in the app.`);
-		// Other cards as they were.
 		expect(approvalNotice({ what: "Push code", detail: "git push" }, "Scout")).toEqual({ title: "Scout wants to: Push code", body: "git push\n\nApprove or deny it in the app." });
 		expect(approvalNotice({ what: "Push code", detail: "git push" }, undefined).title).toBe("Approve? Push code");
 	});

@@ -36,7 +36,6 @@ function text(value: string, isError = false) {
 	return { output: [{ type: "text" as const, text: value }], ...(isError && { isError: true }) };
 }
 
-/** What a run printed, for the agent fixing its script. */
 const withLogs = (value: string, logs: readonly string[]) => (logs.length === 0 ? value : `${value}\n\nConsole:\n${logs.join("\n").slice(0, 4_000)}`);
 
 const stateText = (ticker: Ticker) => JSON.stringify(ticker.state ?? null, null, 2);

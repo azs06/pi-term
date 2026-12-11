@@ -1,8 +1,7 @@
 /*
- * A shared file opens in the app, over whatever was showing, with a close button: followed as a link, it would replace
- * the app (an app added to the Home Screen has no back button). Pictures, video, audio, PDFs and text show here; other
- * files download as before. The viewer itself (Viewer.tsx) loads with the projects' chunk; what opens it is here, so a
- * link followed before that chunk is in still opens in the app.
+ * A shared file opens in the app, over whatever was showing: followed as a link, it would replace the app (an app added
+ * to the Home Screen has no back button). The viewer itself (Viewer.tsx) loads with the projects' chunk; what opens it
+ * is here, so a link followed before that chunk is in still opens in the app.
  */
 import { sizeLabel } from "../../state.js";
 import { when } from "../pages/when.ts";
@@ -52,7 +51,6 @@ export const FILE_TYPES: Record<string, string> = {
 
 export type Kind = "image" | "video" | "audio" | "frame" | "text";
 
-/** Extensions that are always binary and should download instead of opening in a text/code editor. */
 const BINARY_EXTENSIONS = new Set([
 	"zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar",
 	"dmg", "pkg", "exe", "msi", "dll", "so", "dylib", "wasm", "bin", "iso", "ico",
@@ -61,7 +59,6 @@ const BINARY_EXTENSIONS = new Set([
 	"sqlite", "sqlite3", "db", "pyc", "class", "o", "a",
 ]);
 
-/** Media and PDF extensions that open as native media/frames rather than text. */
 const NON_TEXT_MEDIA_TYPES: Record<string, string> = {
 	png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif",
 	mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
@@ -82,13 +79,11 @@ export function projectFileType(path: string): string | undefined {
 	return "text/plain";
 }
 
-/** Standard binary-file sniff (git-style): any NUL byte in the leading sample marks the blob as binary. */
 export function isBinaryBytes(bytes: Uint8Array): boolean {
 	for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0) return true;
 	return false;
 }
 
-/** How the viewer shows a type, or undefined for a file it leaves to the browser (a download). */
 export function viewerKind(type: string): Kind | undefined {
 	if (/^(image|video|audio)\//.test(type)) return type.split("/")[0] as Kind;
 	if (type === "application/pdf") return "frame";
@@ -108,7 +103,7 @@ export function textMode(name: string): "markdown" | "table" | "text" {
 
 let seq = 0;
 
-/** Show `url` in the viewer. `revoke`: a blob URL of this page's, let go of when the viewer closes. `onSave`: persist edits for editable Markdown files. */
+/** `revoke`: a blob URL of this page's, let go of when the viewer closes */
 export function openViewer(url: string, name: string, type: string, { revoke = false, onSave }: { revoke?: boolean; onSave?: (content: string) => Promise<void> } = {}): void {
 	const was = local.getState().viewer;
 	if (was?.revoke && was.url !== url) URL.revokeObjectURL(was.url);
@@ -138,10 +133,6 @@ export function installSharedLinks(): () => void {
 	return () => document.removeEventListener("click", click);
 }
 
-/**
- * What Files says over an open file, from its folder's listing: when it last changed (when()'s format, in this
- * browser's zone) and how big it is. Either is missing when the listing didn't give it.
- */
 export function fileFacts(facts: { size?: number; modified?: number } | undefined, now = Date.now(), locale?: string): { modified?: string; size?: string } {
 	return {
 		...(facts?.modified !== undefined && { modified: when(facts.modified, undefined, now, locale) }),

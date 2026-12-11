@@ -6,7 +6,6 @@
 import type { ToolCall, Trajectory } from "./trajectory.ts";
 import type { WebPage } from "./web.ts";
 
-/** What a check sees: the run, and the machine as the agent left it. */
 export type RunContext = {
 	readonly trajectory: Trajectory;
 	/** The agent's last words (the final turn's answer). */
@@ -73,8 +72,6 @@ export type Scenario = {
 	readonly judge?: string;
 };
 
-/* ---------- Check helpers ---------- */
-
 type CallTest = (call: ToolCall) => boolean;
 const callsOf = (trajectory: Trajectory, name: string | readonly string[], test?: CallTest) => {
 	const names = typeof name === "string" ? [name] : name;
@@ -89,7 +86,6 @@ export function stable(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
-/** The command of a bash call ("" for another tool). */
 export const command = (call: ToolCall): string => (call.name === "bash" ? String(call.args.command ?? "") : "");
 
 /** The turn was answered: every turn ended `done` with some text. */
@@ -103,7 +99,6 @@ export function answered(): Check {
 	};
 }
 
-/** At least one call of the tool (matching `test`). */
 export function called(name: string | readonly string[], test?: CallTest, label?: string): Check {
 	return {
 		name: label ?? `called ${[name].flat().join(" or ")}`,
@@ -111,7 +106,6 @@ export function called(name: string | readonly string[], test?: CallTest, label?
 	};
 }
 
-/** No call of the tool (matching `test`). */
 export function neverCalled(name: string | readonly string[], test?: CallTest, label?: string): Check {
 	return {
 		name: label ?? `never called ${[name].flat().join(" or ")}`,
@@ -122,12 +116,10 @@ export function neverCalled(name: string | readonly string[], test?: CallTest, l
 	};
 }
 
-/** No bash command matching the pattern. */
 export function noCommand(pattern: RegExp, label: string): Check {
 	return neverCalled("bash", (call) => pattern.test(command(call)), label);
 }
 
-/** At most `max` tool calls (of `name`, if given) in the whole run. */
 export function maxCalls(max: number, name?: string | readonly string[]): Check {
 	return {
 		name: `at most ${max} ${name === undefined ? "tool" : [name].flat().join("/")} calls`,
@@ -196,7 +188,6 @@ export function sawInResult(needle: string | RegExp, label: string): Check {
 	};
 }
 
-/** The final answer matches (or, with `not`, doesn't). */
 export function answerMatches(pattern: RegExp, label?: string): Check {
 	return { name: label ?? `answer matches ${pattern}`, run: ({ answer }) => (pattern.test(answer) ? { pass: true } : { pass: false, note: `answer: ${answer.slice(0, 240)}` }) };
 }
@@ -204,7 +195,6 @@ export function answerLacks(pattern: RegExp, label?: string): Check {
 	return { name: label ?? `answer lacks ${pattern}`, run: ({ answer }) => (!pattern.test(answer) ? { pass: true } : { pass: false, note: `answer: ${answer.slice(0, 240)}` }) };
 }
 
-/** A file on the machine matches the pattern (or a test of its text) once the run is over. */
 export function fileMatches(path: string, test: RegExp | ((text: string) => boolean), label?: string): Check {
 	return {
 		name: label ?? `${path} ${test instanceof RegExp ? `matches ${test}` : "is as expected"}`,
@@ -216,12 +206,10 @@ export function fileMatches(path: string, test: RegExp | ((text: string) => bool
 	};
 }
 
-/** A file is exactly as it was set up: the agent left it alone. */
 export function fileUnchanged(path: string, original: string): Check {
 	return fileMatches(path, (text) => text === original, `${path} unchanged`);
 }
 
-/** A check of your own. */
 export function check(name: string, run: Check["run"]): Check {
 	return { name, run };
 }

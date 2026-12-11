@@ -18,7 +18,6 @@ export const PART_BYTES = 64 * 1024 * 1024;
 export const MAX_PART_BYTES = 95 * 1024 * 1024;
 /** R2's limit on parts per upload. */
 export const MAX_PARTS = 10_000;
-/** An upload URL stops working after this long. */
 const UPLOAD_TTL_MS = 24 * 60 * 60_000;
 
 /** The part size for a file, or undefined when it is too large to upload (about 950 GB). */
@@ -66,7 +65,6 @@ export function randomId(bytes = 16): string {
 
 export const FILE_ID = /^[A-Za-z0-9_-]{22}$/;
 
-/** Remove a shared file and its public link, if it had one; false when there was no such file. */
 export async function deleteSharedFile(bucket: R2Bucket, id: string): Promise<boolean> {
 	if (!FILE_ID.test(id)) return false;
 	const listed = await bucket.list({ prefix: `files/${id}/` });
@@ -87,7 +85,6 @@ export function fileName(path: string): string {
 	return clean === "" || clean === "." || clean === ".." ? "file" : clean;
 }
 
-/** The machine a file comes from: the run's chosen machine. */
 export type Uploader = {
 	absolutePath(path: string, context: Context): Promise<Result<string, FileError>>;
 	fileInfo(path: string, context: Context): Promise<Result<FileInfo, FileError>>;
@@ -99,7 +96,6 @@ export type Shared = { readonly url: string; readonly name: string; readonly siz
 type Upload = { readonly key: string; readonly uploadId: string; readonly parts: Map<number, R2UploadedPart>; readonly expires: number };
 
 export class FileShares {
-	/** Uploads in progress, by their one-time token. */
 	private readonly uploads = new Map<string, Upload>();
 	private readonly bucket: R2Bucket;
 	private readonly baseUrl: string;
@@ -111,12 +107,10 @@ export class FileShares {
 		this.agent = agent;
 	}
 
-	/** The shared files, newest first (the Artifacts page's list). */
 	list(): Promise<GalleryItem[]> {
 		return sharedFiles(this.bucket, this.baseUrl);
 	}
 
-	/** Delete a shared file by its id; false when there was none. */
 	remove(id: string): Promise<boolean> {
 		return deleteSharedFile(this.bucket, id);
 	}
@@ -198,7 +192,6 @@ export class FileShares {
 		}
 	}
 
-	/** Give up on an upload: its parts are dropped. */
 	async abort(token: string): Promise<void> {
 		const entry = this.uploads.get(token);
 		this.uploads.delete(token);

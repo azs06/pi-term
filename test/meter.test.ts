@@ -30,7 +30,6 @@ it("sums this chat's spend and reads the last request's context size", () => {
 it("counts memory's summaries in the total, from the server's memory_spend message", () => {
 	const state = reduce({ ...emptyState(), usage: { models: { "deepseek/deepseek-flash": { input: 10, output: 1, cost: { total: 0.5 } } }, tools: {} } }, { type: "memory_spend", usd: 1.25 });
 	expect(meter(state)).toMatchObject({ total: 1.75, memory: 1.25 });
-	// A fresh snapshot keeps it until the next memory_spend arrives.
 	expect(reduce(state, { type: "snapshot", snapshot: { entries: [] } }).memorySpend).toBe(1.25);
 });
 

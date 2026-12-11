@@ -19,7 +19,6 @@ export function chunks(text: string, size = 4000): string[] {
 	return out;
 }
 
-/** What the user wrote, if this update is a text message in their own chat. */
 export function incomingText(update: unknown, chatId: string): { updateId: number; text: string } | { updateId: number; other: string } | undefined {
 	const u = update as { update_id?: number; message?: { chat?: { id?: number | string; type?: string }; text?: string; photo?: unknown; voice?: unknown; document?: unknown } };
 	const message = u?.message;
@@ -46,7 +45,7 @@ export class Telegram {
 		return this.config.chatId;
 	}
 
-	/** Send text to the user's chat, in parts if long. Never throws: a failed message must not fail what it reports. */
+	/** Never throws: a failed message must not fail what it reports. */
 	async send(text: string): Promise<boolean> {
 		const fetcher = this.config.fetch ?? ((input, init) => fetch(input, init));
 		let ok = true;

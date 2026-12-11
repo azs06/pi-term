@@ -10,9 +10,6 @@ import {
 	// @ts-expect-error plain JS module shared with the browser
 } from "../../public/app/state.js";
 
-// Messages between agents in the web app (docs/threads.md §18.5, PR 11): a "from <name>" bubble in Main's chat and an
-// agent's, never the user's bubble with a raw header, and "<name>: …" on the sidebar row.
-
 const header = (name: string, id: string) => `[Message from agent ${name} (${id}), not from the user · ref 12:toolu_1]`;
 const user = (id: number, text: string) => ({ id, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text }], timestamp: 1_000 + id }] });
 

@@ -83,10 +83,8 @@ describe("demos", () => {
 		expect([...made.files].sort()).toEqual(["404.html", "_app/start.js", "_app/style.css", "_redirects", "about.html", "img/logo.png", "index.html", "lone.txt.gz", "services/ai/index.html"]);
 		const live = (await currentApp(bucket(), "site-demo"))!;
 		expect(live.demo).toBe(true);
-		// Its files are under a folder of this upload's own.
 		expect(live.dir).toMatch(/^v1-[0-9a-f]{8}$/);
 		expect((await bucket().head(fileKeyOf(live, "img/logo.png")))?.httpMetadata?.contentType).toBe("image/png");
-		// An app can't take a demo's name.
 		await expect(publishApp(bucket(), "site-demo", { "index.html": "x" })).rejects.toThrow("demo called site-demo");
 		expect(demoContentType("font.woff2")).toBe("font/woff2");
 		await deleteApp(bucket(), "site-demo");
@@ -120,7 +118,6 @@ describe("demos", () => {
 		await expect(publishDemo(bucket(), store(SITE, undefined, undefined, meanwhile), machine(SITE), "race", "/site", context)).rejects.toThrow("another publish of race went live");
 		const live = (await currentApp(bucket(), "race"))!;
 		expect(live.version).toBe(2);
-		// The live version's files are all there.
 		for (const file of live.files) expect(await bucket().head(fileKeyOf(live, file))).not.toBeNull();
 		await deleteApp(bucket(), "race");
 	});
@@ -136,7 +133,6 @@ describe("demos", () => {
 		const fifth = await v();
 		expect(await dirs("versions")).toEqual([first, second, fourth, fifth].sort());
 		expect(third).toBeDefined();
-		// The preview of v2 still opens, its files there.
 		const shown = await handlePreviewApps(new Request(`https://demos.example/preview/versions/${preview!.token}/about`), DEMOS);
 		expect(await shown.text()).toMatch(/^<h1>about<\/h1><script>/);
 		await deleteApp(bucket(), "versions");
@@ -163,10 +159,8 @@ describe("demos", () => {
 		const worker = await get(`/rt/${DEMO_WORKER}`);
 		expect(worker.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
 		expect(await worker.text()).toContain("self.registration.scope");
-		// An app's strict policy, and no cookie.
 		expect(index.headers.get("content-security-policy")).toBe("default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 		expect(index.headers.get("set-cookie")).toBeNull();
-		// A folder without its slash gets it; with it, its page, links and form under the base.
 		const bare = await get("/rt/services/ai");
 		expect(bare.status).toBe(301);
 		expect(bare.headers.get("location")).toBe("https://demos.example/rt/services/ai/");
@@ -185,21 +179,17 @@ describe("demos", () => {
 		expect(await lost.text()).toMatch(/^<h1>lost<\/h1><script>/);
 		expect((await get("/rt/.env")).status).toBe(404);
 
-		// A demo's own service worker is refused (ours is served); nothing at the host's root is the demo's.
 		expect((await handleApps(new Request("https://demos.example/rt/_app/start.js", { headers: { "service-worker": "script" } }), DEMOS)).status).toBe(403);
 		expect((await handleApps(new Request(`https://demos.example/rt/${DEMO_WORKER}`, { headers: { "service-worker": "script" } }), DEMOS)).status).toBe(200);
 		expect((await get("/services/ai/")).status).toBe(404);
-		// A rule that would leave the demo is ignored.
 		expect(demoRedirect("https://demos.example", "/rt/", "/a/")).toBe("https://demos.example/rt/a/");
 		expect(demoRedirect("https://demos.example", "/rt/", "/../other/")).toBeUndefined();
 		expect(demoRedirect("https://demos.example", "/rt/", "//evil.example/")).toBeUndefined();
 		expect(demoRedirect("https://demos.example", "/rt/", "https://evil.example/")).toBeUndefined();
 		expect(demoRedirect("https://demos.example", "/rt/", "/\\evil.example")).toBeUndefined();
-		// Only the demos host serves it; the apps host has it as no app at all, and its listing leaves it out.
 		expect((await handleApps(new Request("https://apps.example/rt/"), APPS)).status).toBe(404);
 		expect(await (await handleApps(new Request("https://apps.example/"), APPS)).text()).not.toContain("rt/");
 
-		// Its public link: the links under /p/rt/, and no cookie.
 		await makeAppPublic(bucket(), "rt");
 		const pub = await handlePublicApps(new Request("https://demos.example/p/rt/"), DEMOS);
 		expect(await pub.text()).toContain('href="/p/rt/services/ai/"');
@@ -243,7 +233,6 @@ describe("demos", () => {
 		// A scheduled job may not: it could reach a machine its schedule didn't give it.
 		const jobTool = (appsExtension(bucket(), "https://apps.example/", false, false, mainChatOnly, () => true, () => {}, { url: "https://demos.example/", publish: demo }) as any).tools[0];
 		expect((await jobTool.execute({ action: "demo", name: "rt", folder: "b" }, { conversationId: 7, env: machineEnv }, context)).output[0].text).toContain("scheduled job can't publish a demo");
-		// Without the uploads set up, no demo action.
 		const plain = (appsExtension(bucket(), "https://apps.example/", false, false) as any).tools[0];
 		expect(JSON.stringify(plain.parameters)).not.toContain('"demo"');
 	});
@@ -257,7 +246,6 @@ it("finds a demo's file by path, and puts root URLs under a base", () => {
 	expect(demoPath(files, ["b"])).toBe("b.html");
 	expect(demoPath(files, ["c%20d.html"])).toBe("c d.html");
 	expect(demoPath(files, ["%E0%A4%A"])).toBeUndefined();
-	// An encoded slash is no separator.
 	expect(demoPath(files, ["a%2Findex.html"])).toBeUndefined();
 	expect(underBase("/x", "/d/")).toBe("/d/x");
 	expect(underBase("/d/x", "/d/")).toBe("/d/x");

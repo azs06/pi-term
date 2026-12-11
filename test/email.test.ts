@@ -38,7 +38,6 @@ it("sends from Pi, with replies going to the user only when someone else gets it
 	expect(theirs.output[0].text).toBe(`Sent to bob@example.org, cc ${OWNER} (message id <m2@soikat.dev>).`);
 	expect(sent[1]).toMatchObject({ to: ["bob@example.org"], cc: [OWNER], replyTo: OWNER, html: "<p>Hello</p>" });
 
-	// The user's address unknown: others can still be emailed (with no Reply-To), the user can't.
 	const unknown = tool(undefined);
 	await unknown.run({ to: ["bob@example.org"] });
 	expect(unknown.sent[0].replyTo).toBeUndefined();

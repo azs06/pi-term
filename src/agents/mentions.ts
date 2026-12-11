@@ -15,7 +15,6 @@
  *   through the entry's model line), and the app shows it as the agent's.
  */
 
-/** Main's id among the agents tagged: Main can be tagged from a thread or an agent's chat, as an agent is. */
 export const MAIN_MENTION = "main";
 /** Agents one message may tag (Main counted). */
 export const MAX_MENTIONED_AGENTS = 3;
@@ -27,17 +26,14 @@ export const MENTION_PREFIX = "mention:";
  */
 export const MENTION_INPUT_PREFIX = "mention-input:";
 export type MentionInput = { readonly ref: string; readonly at: number };
-/** The entry kind of a tagged agent's answer, written into the chat it was tagged from. */
 export const MENTION_ANSWER_KIND = "pt.mention-answer";
 /** How long a tag's record is kept: an answer after that (a run held for days) isn't routed back. */
 export const MENTION_KEEP_MS = 7 * 24 * 60 * 60_000;
-/** An answer's words, at most, as written back. */
 export const MENTION_ANSWER_CHARS = 16_000;
 
-/** Where a tag came from: the chat it was typed in (0 for the main chat), and the agent it went to. */
+/** `origin`: the chat it was typed in, 0 for the main chat. */
 export type MentionRecord = { readonly origin: number; readonly agentId: string; readonly at: number };
 
-/** A tagged agent's answer, as written into the chat it was tagged from. */
 export type MentionAnswerData = { readonly ref: string; readonly agentId: string; readonly name: string; readonly text: string; readonly at: number };
 
 /** A chat's name in a header: on one line, with no brackets to end it early. */
@@ -56,7 +52,6 @@ export function parseMention(text: string): { readonly from: string; readonly re
 	return { from: match[1]!, ref: match[2]!, body: text.slice(match[0].length).replace(/^\s+/, "") };
 }
 
-/** The refs of the tags among what was said to an agent (its user entries' texts). */
 export function mentionRefs(texts: readonly string[]): string[] {
 	return texts.flatMap((text) => {
 		const ref = parseMention(text)?.ref;

@@ -11,8 +11,6 @@ import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { PURGE_PENDING_KEY, snippetOf } from "../src/conversations/conversations.ts";
 import { cleanTitle, compactionThreshold } from "../src/conversations/watchers.ts";
 
-// Threads, server side (docs/threads.md): the index, the routes, and what a thread's runs' ends do.
-
 /**
  * "small": a window that holds a thread's tools and prompt with "hi" below the compaction threshold (70% of it; the faux
  * provider counts a first request twice, as input and cache write: ~12.8k), and not a long note too (its ~6k tokens, also
@@ -115,7 +113,6 @@ describe("the conversation index", () => {
 		const ids = all.body.entries.map((e: { id: number }) => e.id);
 		expect(ids.length).toBeGreaterThanOrEqual(4);
 		expect(JSON.stringify(all.body.entries)).toContain("Second answer.");
-		// Before the last: the rest, oldest first.
 		const before = await call(stub, `/conversations/${thread.id}/entries?before=${ids.at(-1)}`);
 		expect(before.body.entries.map((e: { id: number }) => e.id)).toEqual(ids.slice(0, -1));
 		// The main chat is 1; an unknown chat or a bad entry id is refused.
@@ -136,7 +133,6 @@ describe("the conversation index", () => {
 		expect((await call(stub, "/conversations", "POST", { kind: "nope" })).status).toBe(400);
 		expect((await call(stub, "/conversations", "POST", { kind: "thread", model: { provider: "nope", modelId: "x" } })).body.error).toContain("not available");
 
-		// Newest first; a pinned one above them.
 		expect((await call(stub, "/conversations")).body.conversations.map((c: { id: number }) => c.id)).toEqual([second.body.id, first.body.id]);
 		await call(stub, `/conversations/${first.body.id}`, "PATCH", { pinned: true, title: "  Trip   plans " });
 		const listed = (await call(stub, "/conversations")).body.conversations;
@@ -580,7 +576,6 @@ describe("thread helpers", () => {
 	it("cleans a model's title", () => {
 		expect(cleanTitle('Title: "Paris trip plans."\nmore')).toBe("Paris trip plans");
 		expect(cleanTitle("**Fixing the build**")).toBe("Fixing the build");
-		// Markdown inside the title, too: its words, never its marks.
 		expect(cleanTitle("Planning the **Kyoto** trip with [Ana](https://x.example)")).toBe("Planning the Kyoto trip with Ana");
 	});
 

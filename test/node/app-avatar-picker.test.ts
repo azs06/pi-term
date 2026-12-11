@@ -5,8 +5,6 @@ import { agentPayload, agentFormFields, avatarKind, changedLine, emojiAvatar, ma
 import { AvatarPicker } from "../../public/app/ui/agents/AvatarPicker.tsx";
 import { AVATAR_EMOJI } from "../../public/app/ui/agents/emoji.ts";
 
-// The avatar picker (agents/AvatarPicker.tsx): the tile is a button opening Faces | Letter | Emoji.
-
 describe("an emoji avatar", () => {
 	it("is exactly one emoji, flags and joined ones included, trimmed; letters, two emoji or text are not", () => {
 		expect(emojiAvatar(" 🦊 ")).toBe("🦊");
@@ -34,7 +32,6 @@ describe("the picker", () => {
 		expect(html).toContain('aria-label="Change Reader&#x27;s face"');
 		expect(html).toMatch(/<button type="button" aria-pressed="true">Emoji<\/button>/);
 		expect(html).toContain("Or type or paste one");
-		// Closed, only the tile's button.
 		const closed = renderToStaticMarkup(createElement(AvatarPicker, { tile: { name: "Reader" }, colors: true, open: false, onOpen: () => {}, onPick: () => {} }));
 		expect(closed).not.toContain("avatar-pop");
 		expect(closed).toContain('aria-expanded="false"');

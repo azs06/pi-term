@@ -13,7 +13,6 @@ export { challengeOf, GrantRefused, randomToken } from "../plugins/broker.ts";
 
 type OAuthSecret = Extract<ConnectorSecret, { kind: "oauth" }>;
 
-/** What signing in to one server needs, found from its URL. */
 export type SignInPlan = {
 	readonly resource: string;
 	readonly authorizationEndpoint: string;
@@ -23,7 +22,6 @@ export type SignInPlan = {
 	readonly scope?: string;
 };
 
-/** A client registration at the server's authorization server. */
 export type Client = OAuthClient;
 
 /** Why the server can't be signed in to automatically; the user can paste a token instead. */
@@ -104,7 +102,6 @@ export async function discover(serverUrl: string, challenge: string | null | und
 	};
 }
 
-/** Whether a resource identifier covers the server's URL: the same origin, and the URL's path or a parent of it. */
 export function coversServer(resource: string, serverUrl: string): boolean {
 	const r = new URL(resource);
 	const s = new URL(serverUrl);
@@ -120,7 +117,6 @@ export function canonicalResource(serverUrl: string): string {
 	return url.href;
 }
 
-/** Register pi-term at the authorization server, as a public client when it allows. */
 export async function register(plan: SignInPlan, redirectUri: string, fetcher: typeof fetch): Promise<Client> {
 	if (plan.registrationEndpoint === undefined) throw new SignInUnsupported("the server doesn't let apps register themselves for sign-in");
 	const response = await fetcher(plan.registrationEndpoint, {
@@ -152,7 +148,6 @@ export function authorizeUrl(plan: SignInPlan, client: Client, redirectUri: stri
 	return authorizeAt(plan.authorizationEndpoint, client.clientId, redirectUri, state, verifier, { resource: plan.resource, scope: plan.scope });
 }
 
-/** Tokens from a grant as a stored credential, with what renewing and revoking them needs. */
 function secretOf(tokens: Tokens, tokenEndpoint: string, revocationEndpoint: string | undefined, client: Client, resource: string): OAuthSecret {
 	return {
 		kind: "oauth",
@@ -175,7 +170,6 @@ export async function exchangeCode(plan: Pick<SignInPlan, "tokenEndpoint" | "rev
 	return secretOf(tokens, plan.tokenEndpoint, plan.revocationEndpoint, client, plan.resource);
 }
 
-/** New tokens from the refresh token; a server that sends no new refresh token keeps the old one valid. */
 export async function renew(secret: OAuthSecret, fetcher: typeof fetch, now = Date.now()): Promise<OAuthSecret> {
 	if (!secret.refresh) throw new GrantRefused("no refresh token: sign in again");
 	const client = clientOf(secret);

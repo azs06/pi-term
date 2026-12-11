@@ -6,7 +6,6 @@
  * and the Worker then refuses its write; see approvals.ts).
  */
 
-/** The simple commands in a command line, as words. */
 export function simpleCommands(line: string): string[][] {
 	const commands: string[][] = [];
 	let words: string[] = [];
@@ -181,7 +180,6 @@ const WRITING_OPTION = /^--(?:output|ext-diff|textconv|exec|upload-pack|config|g
 /** `git branch` only lists here: no name (that creates one), no -d/-m/-u/--set-upstream-to. */
 const BRANCH_LISTING = /^(?:-[avrl]+|-vv|--show-current|--list|--all|--remotes|--verbose|--no-color)$/;
 
-/** Whether a git read's arguments only read. */
 function readsOnly(sub: string, args: readonly string[]): boolean {
 	if (sub === "branch") return args.every((arg) => BRANCH_LISTING.test(arg));
 	return !args.some((arg) => WRITING_OPTION.test(arg));

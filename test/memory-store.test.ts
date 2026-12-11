@@ -20,7 +20,6 @@ it("reads node texts from SQLite, keeps which are built across a reload, and for
 		expect(store.firstUnbuiltAt(1)).toBe(1);
 		expect(store.firstUnbuiltAt(2)).toBe(0);
 
-		// A replaced text is not served from the cache.
 		store.putNode(0, 0, "a2");
 		expect(store.text(0, 0)).toBe("a2");
 
@@ -72,7 +71,6 @@ it("searches the log by every word, case ignored, newest first, within kind, dat
 		expect(ids(["100%"])).toEqual([2]);
 		expect(ids(["30_000"])).toEqual([2]);
 		expect(ids(["3%0"])).toEqual([]);
-		// Kind, dates and the cut narrow it; the total counts past the limit.
 		expect(ids(["ticker"], { kind: "user" })).toEqual([0]);
 		expect(ids([], { after: day(11), before: day(13) })).toEqual([2, 1]);
 		expect(ids(["ticker"], { below: 4 })).toEqual([1, 0]);

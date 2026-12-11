@@ -3,7 +3,6 @@
  * choice then lasting for this page only.
  */
 
-/** The page's localStorage, or undefined where touching it throws. */
 export function safeStorage(): Storage | undefined {
 	try {
 		return localStorage;
@@ -20,7 +19,6 @@ export function readKey(key: string): string | undefined {
 	}
 }
 
-/** Sets `key`, or removes it for undefined. */
 export function writeKey(key: string, value: string | undefined): void {
 	try {
 		if (value === undefined) localStorage.removeItem(key);

@@ -13,12 +13,6 @@ import { hn } from "../../src/plugins/hn/manifest.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
 import { addAllPlugins, addPlugins, API, fakePlugin, useBy } from "./fake.ts";
 
-// pi-term's own agents for integrations (src/agents/scouts.ts): Main asks by integration, and the host hands the request
-// to the agent it is assigned to, the shared Scout unless Settings gives it its own, making it the first time and again
-// after a delete, with pi-term's request for the answer back added in the same turn. An integration set up later joins
-// the Scout, one moved to its own agent leaves it, and neither trips the history rule or lets go of the hold. A user's
-// own agent with an integration is never where Main's requests go.
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
 const model = { provider: "faux", modelId: "chat" };
@@ -88,7 +82,6 @@ async function ask(stub: DurableObjectStub, calls: object[], seen: Seen = { main
 	return seen;
 }
 
-/** A chat's entries, as JSON, to look for what came in. */
 const chatOf = (stub: DurableObjectStub, conversationId: number) =>
 	inside(stub, async (instance) => JSON.stringify((await (await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT)).entries({}, 100, undefined, BACKGROUND_CONTEXT)).items));
 
@@ -397,7 +390,6 @@ describe("an integration set up later", () => {
 		expect(joined.extensions).toEqual(["web", "hn", "fake"]);
 		expect(joined.fixedBrief).toContain("- Fake: a test integration.");
 
-		// Asked by it now, the Scout gets it.
 		const asked = await ask(stub, [{ action: "message", integration: "fake", text: "Second question" }]);
 		expect(asked.results[0]).toContain("Asked Scout: Second question");
 

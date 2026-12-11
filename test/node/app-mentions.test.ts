@@ -8,9 +8,6 @@ import { submit } from "../../public/app/ui/composer/compose.ts";
 import { agentCandidate, type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS, mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
 
-// Tagging with "@" (src/agents/mentions.ts, public/app/ui/composer/mentions.ts): the picker's token, what a pick types,
-// the tags kept at send, the lines under the message, and how the transcript shows them.
-
 beforeEach(() => {
 	resetBridge({ schedule: () => {} });
 	protocol.outbox.clear();
@@ -26,12 +23,10 @@ describe("an agent's row in the picker", () => {
 		expect(agentCandidate({ id: "scout", name: "Scout", avatar: "", face: "fox", paused: false }, "working")).toMatchObject({ detail: "Working", tone: "working", expression: "working" });
 		expect(agentCandidate({ id: "inbox", name: "Inbox", avatar: "", face: "boo", paused: false }, "waiting")).toMatchObject({ detail: "Waiting for your approval", tone: "turn", expression: "turn" });
 		expect(agentCandidate({ id: "price", name: "Price watch", avatar: "", color: "teal", paused: false }, "failed")).toMatchObject({ detail: "Last run failed", tone: "failed" });
-		// Idle: no word, no dot, its face as it is.
 		const idle = agentCandidate({ id: "reader", name: "Reader", avatar: "", face: "prof", paused: false }, undefined);
 		expect(idle.detail).toBeUndefined();
 		expect(idle.tone).toBeUndefined();
 		expect(idle.expression).toBeUndefined();
-		// A letter tile keeps its colour; there is no face to close.
 		expect(agentCandidate({ id: "trip", name: "Trip planner", avatar: "", color: "orange", paused: true }, "paused").tile).toEqual({ name: "Trip planner", avatar: "", color: "orange" });
 	});
 
@@ -84,7 +79,6 @@ describe("sending tags", () => {
 	it("keeps the tags whose @name is still in the text, each once", () => {
 		expect(keptMentions("@Writer look at @notes/plan.md", [writer, plan, writer])).toEqual([writer, plan]);
 		expect(keptMentions("Writer, look", [writer])).toEqual([]);
-		// A tag typed over into a longer name is no longer that tag; punctuation after it is.
 		expect(keptMentions("@Writer2 look", [writer])).toEqual([]);
 		expect(keptMentions("ask @Writer, then @notes/plan.md.", [writer, plan])).toEqual([writer, plan]);
 	});

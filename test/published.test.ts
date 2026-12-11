@@ -58,7 +58,6 @@ it("leaves out an app deleted and made again under the same name, a deleted chat
 	await publishApp(bucket, "again-app", { "index.html": "<h1>second</h1>" });
 	expect((await published(stub, 1)).items).toEqual([]);
 	expect(await inside(stub, (_instance, state) => publishedRecords(state.storage.kv, 1))).toEqual([]);
-	// Published again in this chat: shown again.
 	await inside(stub, (instance) => instance.recordPublished(1, "app", "again-app"));
 	expect((await published(stub, 1)).items.map((item) => item.name)).toEqual(["again-app"]);
 	await deleteApp(bucket, "again-app");

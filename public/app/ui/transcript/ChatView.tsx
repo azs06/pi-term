@@ -17,12 +17,8 @@ import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, landedAnchor, tailOf } from "./tail.ts";
 
 /**
- * #scroller: the chat's transcript (#log) and its empty state. Hidden off the chat. Each row is its own memo'd
- * component (Rows.tsx), keyed by the chat it belongs to as well as its id: entry ids repeat across chats, and a
- * chat opened afresh starts its rows (and their folds) over.
- *
- * A long chat opens with its newest rows drawn (tail.ts, useTail); the older ones come on "Show earlier messages", read
- * from the server (store/history.ts) once the rows here run out and its snapshot left older ones out.
+ * Each row is keyed by the chat it belongs to as well as its id: entry ids repeat across chats, and a chat opened afresh
+ * starts its rows (and their folds) over.
  */
 export function ChatView() {
 	const tab = useTab();
@@ -89,10 +85,8 @@ export function ChatView() {
 const SKELETON: readonly (number | readonly number[])[] = [62, [92, 84, 58], 44, [88, 70], 54, [90, 76, 40]];
 
 /**
- * A chat opened for the first time on this page, until its snapshot comes: placeholder rows shaped like the
- * transcript's (your bubbles on the right, replies' lines on the left), in grey and still, so the wait reads as loading, not
- * as an empty chat. It fades in after a moment (style.css), so a quick answer draws no flash of it. Offline, a line under
- * it says what it waits for, after a moment more. Hidden from screen readers, whom ChatAnnounce tells instead.
+ * Fades in after a moment (style.css), so a quick answer draws no flash of it. Hidden from screen readers, whom
+ * ChatAnnounce tells instead.
  */
 function Skeleton() {
 	const offline = useApp((s) => !s.session.connected);
@@ -114,14 +108,9 @@ function Skeleton() {
 	);
 }
 
-/**
- * The chat the server couldn't send (useChatFailed): said plainly where its rows would be, or under those drawn from
- * what was kept, with a way to ask again.
- */
 function Failed() {
 	const failed = useChatFailed();
 	if (!failed) return null;
-	// The app's one error line (common/Guard.tsx): a box with the words and its ghost buttons.
 	return (
 		<div className="guard chat-failed" role="alert">
 			<p>This chat couldn't be loaded.</p>
@@ -152,10 +141,7 @@ export function ChatAnnounce() {
 	);
 }
 
-/**
- * Under the bar, while the chat shown is drawn as it was last seen here and its fresh copy is on its way: a thin bar
- * moving across, gone once the snapshot lands. Late by a moment too (style.css), so a quick answer shows none.
- */
+/** Late by a moment (style.css), so a quick answer shows none */
 export function ChatSyncing() {
 	const tab = useTab();
 	const loading = useChatLoading();
@@ -163,19 +149,14 @@ export function ChatSyncing() {
 }
 
 /**
- * The chat's tail while it is busy: one line under the newest row, on the reply's left edge, from the moment a message
- * is sent until the run ends, so a chat that is working never looks like one that is idle: the green status dot beside
- * "Working", or "Writing" while a reply streams in. Thinking that is going says so on its own row, and the line steps
- * aside. While the chat waits on the user's approval it is not working and says nothing here: the approval card's
- * header says it is your turn, and the calls waiting on it say "waiting for you" on their own rows. Inside the
- * log, so its coming and going pins the chat like any row; a polite live region, so it is read out once as it appears.
+ * Inside the log, so its coming and going pins the chat like any row; a polite live region, so it is read out once as
+ * it appears.
  *
  * No elapsed time: the store knows only that a run is going (run_start and a snapshot's run carry its inputs, not when
  * it began), and this device's clock at the frame would be wrong after a reload.
  */
 function Working() {
 	const run = useRun();
-	// A reply streaming in: what it is doing, in the mock-up's word.
 	const writing = useConv((c) => {
 		const last = c.items.get(c.ids.at(-1) ?? "");
 		return last?.kind === "assistant" && last.live;
@@ -424,7 +405,6 @@ function start(text: string): void {
 	requestAnimationFrame(() => composerInput.current?.setSelectionRange(text.length, text.length));
 }
 
-/** The empty state: shown while the chat has no rows and isn't busy, in words for the kind of chat it is. */
 function Empty() {
 	const hasItems = useConv((c) => c.hasItems);
 	const busy = useConv((c) => c.busy);
@@ -434,7 +414,6 @@ function Empty() {
 	const loading = waiting || failed;
 	const kind = useConv((c) => (c.focusId === MAIN_CONVERSATION ? "main" : c.focus.kind === "temp" ? "temp" : c.focus.kind === "agent" ? "agent" : "thread"));
 	const several = useConv((c) => severalMachines(c.runners));
-	// An agent's says its name, under its face when it wears one.
 	const title = useConv((c) => c.focus.title);
 	const agent = useShownAgent()?.agent as SummaryAgent | undefined;
 	const expression = useChatFace(agent);
@@ -484,7 +463,7 @@ function Empty() {
  * once they scroll up. It is pinned again when something asks (ui.stick: a send, a note saved, a chat opened), when
  * another chat is opened (session.epoch), and when the chat comes back after another view took its place, if it was
  * pinned when it went. Growth is seen by a ResizeObserver on what the chat holds, so the scroll height is read only
- * then, and only while pinned. Only growth a frame brought pins it (app.js pinned as it drew each frame): a fold the
+ * then, and only while pinned. Only growth a frame brought pins it: a fold the
  * user opened, or the composer growing as they type, leaves the chat where it is until the next frame grows it.
  */
 /** `geometry`: useTail's record of the scroller, kept current here as the reader scrolls. */
@@ -501,7 +480,6 @@ function useStickToBottom(tab: string, epoch: number, geometry: () => RefObject<
 		if (stuck.current && el && !el.hidden) el.scrollTop = el.scrollHeight;
 	};
 
-	// Pinned on request, and on another chat opened.
 	useLayoutEffect(() => {
 		stuck.current = true;
 		pin();

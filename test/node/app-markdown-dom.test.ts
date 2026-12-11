@@ -24,7 +24,6 @@ function attributes(html: string): string[] {
 	return elements(html).flatMap((element) => element.getAttributeNames());
 }
 
-/** No control of the app's, nor anything its handlers or styles key on. */
 function expectInert(html: string): void {
 	const tags = elements(html).map((element) => element.localName);
 	expect(tags).not.toContain("button");
@@ -153,7 +152,6 @@ describe("Markdown", () => {
 		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/open-train-ai-full-stack-engineer")).toBe("weworkremotely.com/…/open-train-ai-full-stack…");
 		expect(shortUrlLabel("https://weworkremotely.com/remote-jobs/elvoro-ai-creative-engineer-social-media")).toBe("weworkremotely.com/…/elvoro-ai-creative-engin…");
 		expect(shortUrlLabel("https://example.com/")).toBe("example.com");
-		// Non-default ports, query parameters, and fragments stay distinct.
 		expect(shortUrlLabel("https://www.youtube.com/watch?v=abc123")).toBe("youtube.com/watch?v=abc123");
 		expect(shortUrlLabel("https://www.youtube.com/watch?v=xyz789")).toBe("youtube.com/watch?v=xyz789");
 		expect(shortUrlLabel("http://localhost:3000/api")).toBe("localhost:3000/api");
@@ -169,10 +167,8 @@ describe("Markdown", () => {
 		expect(links[0]?.textContent).toBe("reddit.com/comments/1y2d2zv");
 		expect(links[0]?.getAttribute("title")).toBe("https://www.reddit.com/comments/1y2d2zv");
 		expect(links[0]?.getAttribute("href")).toBe("https://www.reddit.com/comments/1y2d2zv");
-		// Authored Markdown link keeps its own label and no bare-link class.
 		expect(links[1]?.className).toBe("");
 		expect(links[1]?.textContent).toBe("full docs");
-		// Distinct query parameters keep distinct visible link names.
 		expect(links[2]?.textContent).toBe("youtube.com/watch?v=abc123");
 		expect(links[3]?.textContent).toBe("youtube.com/watch?v=xyz789");
 		expect(links[2]?.textContent).not.toBe(links[3]?.textContent);
@@ -209,7 +205,6 @@ describe("public link capsule", () => {
 		const writeText = vi.fn(async () => {});
 		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
-		// Mount an initial app share trigger matching enhance().
 		const id = "abcdefghijklmnopqrstuv";
 		const fileHtml = markdown(`[report](/files/${id}/report.pdf)`);
 		const fileBox = elements(fileHtml).find((el) => el.classList.contains("file-share")) as HTMLElement;
@@ -218,7 +213,6 @@ describe("public link capsule", () => {
 		document.body.innerHTML = `<div class="body"><span class="file-share" data-app-name="bicycle"><button type="button" class="share-button" data-app-action="status"><span>Public link</span></button></span></div>`;
 		const box = document.querySelector<HTMLElement>(".file-share")!;
 
-		// 1. Check status -> Private capsule with Make public.
 		box.querySelector<HTMLButtonElement>("button[data-app-action='status']")!.click();
 		await flush();
 		expect(box.querySelector(".share-capsule")?.getAttribute("role")).toBe("group");
@@ -226,7 +220,6 @@ describe("public link capsule", () => {
 		const makePublic = box.querySelector<HTMLButtonElement>("button[data-app-action='share']")!;
 		expect(makePublic.textContent).toBe("Make public");
 
-		// 2. Make public -> Public capsule (v1) + Update to v2 + Copied + Stop.
 		makePublic.click();
 		await flush();
 		expect(writeText).toHaveBeenCalledWith("https://pi-artifacts.soikat.dev/p/bicycle/");
@@ -237,13 +230,11 @@ describe("public link capsule", () => {
 		expect(updateBtn.textContent).toBe("Update to v2");
 		expect(box.querySelector(".share-copied")?.textContent).toBe("Copied");
 
-		// 3. Update to v2 -> Public capsule (v2), no update button left.
 		updateBtn.click();
 		await flush();
 		expect(box.querySelector("a.share-live-link")?.textContent).toBe("Publicv2");
 		expect(box.querySelector("button[data-app-action='share']")).toBeNull();
 
-		// 4. Stop -> back to Private capsule.
 		const stopBtn = box.querySelector<HTMLButtonElement>("button[data-app-action='unshare']")!;
 		expect(stopBtn.getAttribute("aria-label")).toBe("Stop sharing");
 		stopBtn.click();
@@ -280,7 +271,6 @@ describe("public link capsule", () => {
 		updateBtn.focus();
 		updateBtn.click();
 
-		// Both mutation buttons are marked aria-disabled and a second click on Stop sends nothing.
 		expect(updateBtn.getAttribute("aria-disabled")).toBe("true");
 		expect(stopBtn.getAttribute("aria-disabled")).toBe("true");
 		expect(box.getAttribute("aria-busy")).toBe("true");
@@ -327,7 +317,6 @@ describe("public link capsule", () => {
 		expect(box.querySelector<HTMLAnchorElement>("a.share-live-link")?.href).toBe("https://pi.example/files/public/abc");
 		expect(document.activeElement).toBe(outside);
 
-		// Stop sharing a file returns cleanly to the Get public link trigger.
 		globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ public: false }), { status: 200 })) as unknown as typeof fetch;
 		const stopBtn = box.querySelector<HTMLButtonElement>("button[data-share-action='unshare']")!;
 		stopBtn.focus();
@@ -356,7 +345,6 @@ describe("public link capsule", () => {
 		box.querySelector<HTMLButtonElement>("button[data-app-action='status']")!.click();
 		await flush();
 
-		// Clicking Copy when clipboard rejects shows Copy failed + selectable URL input.
 		const copyBtn = [...box.querySelectorAll<HTMLButtonElement>("button.share-act")].find((b) => b.textContent?.includes("Copy"))!;
 		copyBtn.click();
 		await flush();
@@ -366,7 +354,6 @@ describe("public link capsule", () => {
 		expect(fallback.value).toBe("https://pi-artifacts.soikat.dev/p/bicycle/");
 		expect(document.getElementById("share-live-region")?.textContent).toContain("Could not copy");
 
-		// Failing Stop with non-JSON 502 shows HTTP 502 (not a JSON parse error), keeps action identity, and preserves focus.
 		const stopBtn = box.querySelector<HTMLButtonElement>("button[data-app-action='unshare']")!;
 		stopBtn.focus();
 		stopBtn.click();
@@ -377,7 +364,6 @@ describe("public link capsule", () => {
 		expect(document.activeElement).toBe(stopBtn);
 		expect(box.querySelector(".share-error-note")?.textContent).toBe("Failed: HTTP 502");
 
-		// Retrying succeeds and clears the error note.
 		stopBtn.click();
 		await flush();
 		expect(box.querySelector(".share-error-note")).toBeNull();

@@ -167,7 +167,6 @@ it("ends a call's line in the block cursor only while a shell command runs", () 
 	expect(shellCursor("bash", "running")).toBe(true);
 	// Not before it starts, while it waits on you, once it is done or failed.
 	for (const state of ["starting", "waiting", "done", "failed"] as const) expect(shellCursor("bash", state)).toBe(false);
-	// No other tool, running or not.
 	for (const name of ["read", "write", "edit", "gmail", "remind", undefined]) expect(shellCursor(name, "running")).toBe(false);
 });
 
@@ -385,7 +384,6 @@ describe("Main waits on you while its proposal does (display only)", () => {
 		expect(mainWaiting([proposal])).toBe(true);
 		expect(mainRun(mainBusy, [proposal])).toBe("waiting");
 		expect(mainRun([{ id: 1, busy: false }], [proposal])).toBe("waiting");
-		// A proposed edit of an agent too.
 		expect(mainRun(mainBusy, [{ id: "agent:e", kind: "agent", edit: { agentId: "a1" }, at: 1 } as Approval])).toBe("waiting");
 	});
 	it("goes back to working once the proposal is answered or parked, and other chats' cards don't count", () => {

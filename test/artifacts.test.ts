@@ -15,9 +15,7 @@ type Repo = {
 	files: Map<string, string>;
 	commits: Commit[];
 	tokens: string[];
-	/** Other branches, each with its own history and files. */
 	branches: Map<string, { commits: Commit[]; files: Map<string, string> }>;
-	/** The refs readFile was asked for. */
 	reads: string[];
 };
 

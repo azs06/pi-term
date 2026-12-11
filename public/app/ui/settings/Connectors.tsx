@@ -1,4 +1,3 @@
-/* Settings → Connectors: the MCP servers the agent may use (src/mcp/). */
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -13,7 +12,6 @@ const TOKEN_NOTE = "Leave it empty to sign in instead, where the server offers t
 const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
 const OFF_NOTE = 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
 
-/** List the connectors again (app.js loadConnectors); a failure is the list's own line. */
 const reload = () => queryClient.invalidateQueries({ queryKey: qk.connectors });
 
 /** What a run in a connector's row answers: false when nothing changed (a sign-in page to go to), so no reload. */
@@ -39,10 +37,6 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 	useEffect(() => {
 		if (errorUpdateCount > 0 && error) setNote({ text: `Could not load connectors: ${error.message}` });
 	}, [errorUpdateCount]);
-	/**
-	 * A button's run in a row: a failure shows on the list's line, then nothing reloads; else the list reloads. false:
-	 * nothing changed (off to a sign-in), so no reload.
-	 */
 	const act = async (run: Run) => {
 		try {
 			if ((await run()) === false) return;
@@ -70,7 +64,6 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 	);
 }
 
-/** A button in a connector's row; a failure shows on the list's line, then the list reloads (app.js connectorButton). */
 function ConnectorButton({ label, run, act, className = "ghost" }: { label: string; run: Run; act: (run: Run) => Promise<void>; className?: string }) {
 	const [running, setRunning] = useState(false);
 	return (
@@ -206,11 +199,9 @@ function ConnectorToolRow({ server, tool, failed }: { server: string; tool: Conn
 	);
 }
 
-/** Add a connector: a URL suggests its name until one is typed; a server that wants a sign-in goes to its page. */
 function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 	const add = useRef<HTMLDetailsElement>(null);
 	const form = useRef<HTMLFormElement>(null);
-	/** Whether the user typed a name, so a URL no longer suggests one. */
 	const nameTyped = useRef(false);
 	const [submit, setSubmit] = useState<"Connect" | "Connecting…" | "Opening sign-in…">("Connect");
 	const [failure, setFailure] = useState<string>();
@@ -226,7 +217,6 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 				method: "POST",
 				body: JSON.stringify({ name: field("name").value.trim(), url: field("url").value.trim(), ...(token.disabled || !token.value ? {} : { token: token.value }) }),
 			});
-			// The server wants a sign-in: its page, then back here.
 			if (answer.signIn) {
 				leaving = true;
 				setSubmit("Opening sign-in…");

@@ -1,8 +1,4 @@
-/* ---------- Loading (ChatView.tsx Skeleton, ChatSyncing; the cold-start splash is index.html's own) ---------- */
-
-/* A chat opened for the first time, until its snapshot comes: rows shaped like the transcript's, in grey and still, as
-   a project's page waits (.project-skeleton: no shimmer to sit through). In after a moment, so a quick answer draws no
-   flash of it. */
+/* Fades in after a moment, so a quick answer draws no flash of it */
 .chat-skeleton {
 	max-width: var(--size-720);
 	margin: 0 auto;
@@ -37,8 +33,7 @@
 	}
 }
 
-/* A chat drawn as it was last seen here, its fresh copy on its way: a thin bar moving along the header's foot. In ink,
-   as the cold-start splash's bar: green is for an agent at work (the status dot, "Working"), not the page loading. */
+/* In ink: green is for an agent at work, not the page loading */
 .chat-syncing {
 	position: absolute;
 	left: 0;
@@ -80,7 +75,7 @@
 	}
 }
 
-/* The skeleton offline: what it waits for, a moment after it shows (a quick reconnect says nothing). */
+/* After a moment, so a quick reconnect says nothing */
 .skeleton-offline {
 	margin: var(--space-1) 0 0;
 	text-align: center;
@@ -89,8 +84,6 @@
 	opacity: 0;
 	animation: skeleton-in var(--duration-moderate) var(--ease-decelerate) var(--delay-notice) forwards;
 }
-/* A chat the server couldn't send: the app's error line (.guard), where its rows would be (or under those kept), in
-   the transcript's column. */
 .guard.chat-failed {
 	width: 100%;
 	max-width: var(--size-720);
@@ -102,11 +95,6 @@
 	}
 }
 
-/*
- * A Markdown field (common/MarkdownEditor.tsx: an agent's brief and notes, a project's instructions and notes): one
- * framed control, its bar (Write and Preview, then the formatting buttons) over the borderless textarea or the preview,
- * and a quiet line of the syntax under it. The frame takes the field's edge, hover and focus.
- */
 .md-editor {
 	display: flex;
 	flex-direction: column;
@@ -283,7 +271,6 @@
 	border-radius: var(--radius-xs);
 	background: var(--color-fill);
 }
-/* Full-document MarkdownEditor inside the File Viewer sheet (.viewer-doc provides the outer elevation and frame). */
 .viewer-doc > .md-editor,
 .viewer-doc > .md-editor:hover:not([data-disabled]),
 .viewer-doc > .md-editor:focus-within {
@@ -330,7 +317,6 @@
 .viewer-doc > .md-editor > .md-editor-foot {
 	padding: var(--space-2) var(--doc-pad);
 }
-/* Inline MarkdownEditor inside a project card's Files viewer (.project-file-inline provides the frame and file bar). */
 .project-file-inline-body > .md-editor,
 .project-file-inline-body > .md-editor:hover:not([data-disabled]),
 .project-file-inline-body > .md-editor:focus-within {
@@ -375,7 +361,6 @@
 .project-file-inline-body > .md-editor > .md-editor-foot {
 	padding: var(--space-1-5) var(--space-4);
 }
-/* CodeEditor (common/CodeEditor.tsx): icon Edit/Preview toggle, synchronized gutter and live Shiki overlay. */
 .code-editor {
 	display: flex;
 	flex-direction: column;
@@ -419,7 +404,6 @@
 .code-editor-panel {
 	min-width: 0;
 }
-/* CodeMirror 6 surface themed exclusively with PiTerm design tokens. */
 .code-editor-cm {
 	min-width: 0;
 	background: var(--color-surface);
@@ -571,7 +555,6 @@
 		padding: var(--space-2) var(--gutter);
 	}
 }
-/* On a touch screen the buttons are a finger's size; those that don't fit the bar scroll sideways. */
 @media (pointer: coarse) {
 	.md-editor-tool {
 		width: var(--touch-target);
@@ -583,8 +566,7 @@
 	}
 }
 
-/* A narrow screen too short for a foot of its own (a phone on its side, a small window): New session is back in the
-   page's flow, after its cards, where it scrolls with them and can't cover its own controls. */
+/* Too short for a foot of its own: New session goes back into the page's flow, where it can't cover its own controls */
 @media (max-width: 719px) and (max-height: 520px) {
 	.session-dock {
 		position: static;
@@ -595,8 +577,6 @@
 	}
 }
 
-/* Machines (docs/multi-device.md, PR4): a machine's name with its Primary / Restricted tags, in the sidebar's Machines
-   list and the machine sheet; the chat's machine chip above the composer (several machines only). */
 .machine-name-line {
 	display: flex;
 	align-items: center;
@@ -697,9 +677,6 @@
 	min-height: 0;
 	padding: var(--space-0-5) var(--space-1-5);
 }
-/* Settings → Machines and Add machine (PR5): a code in the mono face, spaced so it reads as typed; what the machine
-   said of itself in a two-column list; the warning in amber; the presets as the machine sheet's choices, with none
-   picked until the user picks one. A sheet inside Settings keeps its form's card padding, as a device's sheet does. */
 .machine-row .machine-name {
 	font: var(--type-body);
 }
@@ -802,7 +779,6 @@
 		margin-inline: var(--space-2);
 	}
 }
-/* A coding session's repo on the user's other machines (with several): one row each, its machine, branch and changes. */
 .repo-elsewhere {
 	margin-top: var(--space-4);
 	padding-top: var(--space-3);
@@ -823,7 +799,6 @@
 	flex-wrap: wrap;
 	gap: var(--space-1) var(--space-2);
 }
-/* Machine folder grants (Settings → Machines) and per-project local folder (Project page). */
 .machine-folders-editor,
 .project-local-rows {
 	display: grid;
@@ -835,11 +810,9 @@
 	flex-wrap: wrap;
 	gap: var(--space-1-5);
 }
-/* A folder a machine shares: a tag (.tag .tag-wide .tag-small), its path and its mode a little apart. */
 .machine-folder-pill {
 	gap: var(--space-1-5);
 	padding-block: 3px;
-	/* A long path wraps inside the card, as it did before it was a tag. */
 	white-space: normal;
 }
 .machine-folder-mode {
@@ -899,10 +872,8 @@
 }
 
 /*
- * Forced colours (Windows High Contrast): the system draws text, grounds and edges in its own colours and drops
- * backgrounds, gradients and shadows. What is current or picked would vanish with them, so it takes a system outline
- * (in :where(), so a focus ring still wins over it); selects and checks go back to the system's own, which keep their
- * arrow and tick; a status mark is a ring in the text's colour beside its words.
+ * Forced colours drop backgrounds and shadows, so what is current or picked takes a system outline (in :where(), so a
+ * focus ring still wins); selects and checks go back to the system's own, which keep their arrow and tick.
  */
 @media (forced-colors: active) {
 	:where([aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-pressed="true"], .is-active) {
@@ -917,7 +888,6 @@
 	button[aria-busy="true"]::after {
 		border-right-color: Canvas;
 	}
-	/* The boxes that take their field's mark (the composer, a project's new-session box), and the fields, in Highlight. */
 	:root :is(.composer:has(textarea:focus-visible), .session-new:has(.session-task:focus-visible), :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea):focus-visible) {
 		outline-color: Highlight;
 	}
@@ -934,11 +904,7 @@
 	}
 }
 
-/*
- * Disabled buttons, the one look in every context: the roles (tokens.css's disabled block) do most of it, but these
- * draw in a meaning's ink or a section's own fill and shadow (a page's actions, the approval card, Settings, the agent
- * form), so the rule is last and specific enough to win there too. A ghost keeps its own ground.
- */
+/* Last and specific enough to win where pages draw buttons in their own ink, fill and shadow. A ghost keeps its own ground */
 button:is(.primary, .danger, .ghost):not(.menu-row):is(:disabled, [aria-disabled="true"]):not([data-static]) {
 	border-color: var(--color-disabled-border);
 	color: var(--color-disabled-text);
@@ -954,19 +920,13 @@ button:is(.primary, .danger):not(.menu-row):is(:disabled, [aria-disabled="true"]
 .switch:disabled:not(:checked) {
 	background: var(--color-disabled-border);
 }
-/* Busy: working on it, which disabled alone doesn't say (the ring after its words is the button's, components).
-   Here after the pages and !important (like the invalid block below) so heavier page disabled rules
-   (.text-button:disabled, .action-pill:disabled, .agent-ask-toggle:disabled, .link-button:disabled) or a page's
-   button cursor (.save-pill > button) can't override it. */
+/* After the pages and !important so heavier page disabled rules (.text-button:disabled, .action-pill:disabled,
+   .agent-ask-toggle:disabled, .link-button:disabled) or .save-pill > button's cursor can't override it */
 button[aria-busy="true"] {
 	cursor: progress !important;
 }
 
-/*
- * A finger's target on a touch screen (WCAG 2.5.5, tokens.css --touch-target) for the controls a computer draws at
- * 40px or narrower: an icon button, a menu's rows, a one-word segment, a checkbox's or radio's label, and the rest
- * listed below. Last in the file, so a rule that sizes one for a computer doesn't win over it on touch.
- */
+/* Touch targets (WCAG 2.5.5). Last in the file, so a rule that sizes a control for a computer doesn't win on touch */
 @media (pointer: coarse) {
 	.round {
 		width: var(--touch-target);
@@ -988,9 +948,6 @@ button[aria-busy="true"] {
 		align-items: center;
 		min-height: var(--touch-target);
 	}
-	/* The rest a computer draws under 44px: the sidebar's close, its views, Devices, Theme toggle and Settings at its foot, a
-	   project's fold, the save pill, the Markdown editor's tabs and tools, a reply's share buttons, the artifacts'
-	   filter. */
 	.sidebar #sidebar-close,
 	.sidebar .sidebar-nav .view-pill,
 	.sidebar .devices-pill,
@@ -1007,11 +964,7 @@ button[aria-busy="true"] {
 	}
 }
 
-/*
- * An invalid field, anywhere (aria-invalid, which common/Field.tsx sets with its error): its edge in the danger colour,
- * at rest, hovered and focused, and its focus mark too. A state that wins over every page's field edge and hover, as
- * the disabled look does, so it is !important here, at the end of the parts; forced colours keep the system's mark.
- */
+/* aria-invalid (set by common/Field.tsx) wins over every page's field edge and hover, so it is !important at the end of the parts */
 @media not (forced-colors: active) {
 	:root :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea)[aria-invalid="true"] {
 		border-color: var(--color-danger) !important;

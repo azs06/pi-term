@@ -1,8 +1,4 @@
-/*
- * Settings → Devices (General): the browsers, Home Screen apps and `pt` installs the user talks to the agent from
- * (src/push/devices.ts), from GET /devices, newest first. A row opens its sheet: rename it, send it a test
- * notification, or remove it. Not the machines tools run on: those are the sidebar's Machines.
- */
+/* Not the machines tools run on: those are the sidebar's Machines */
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
@@ -27,14 +23,12 @@ const kindOf = (device: Device) => DEVICE_KINDS[device.kind] ?? DEVICE_KINDS.web
 /** What the user called it, else its automatic label ("iPhone · Safari", "pt on studio"). */
 export const deviceName = (device: Device): string => device.name || device.autoLabel || kindOf(device).label;
 
-/** On screen now, connected but not in sight, or when it was last seen. */
 export function lastSeen(device: Device, now = Date.now()): string {
 	if (device.viewing) return "Active now";
 	if (device.online) return "Open";
 	return now - device.lastSeenAt < 60_000 ? "Seen just now" : `Seen ${ago(device.lastSeenAt, now)}`;
 }
 
-/** A row's second line: "This device · Active now · Alerts on". */
 export function deviceAbout(device: Device, now = Date.now(), self = deviceId): string {
 	return [device.id === self && "This device", lastSeen(device, now), device.alerts && "Alerts on"].filter(Boolean).join(" · ");
 }
@@ -95,7 +89,6 @@ export function DevicesSection({ open }: { open: boolean }) {
 
 type Pane = "actions" | "rename";
 
-/** #device-sheet: one device's actions, and its rename form. Remove asks first (confirm.ts), over the sheet. */
 function DeviceSheet({ device, onClose }: { device: Device | undefined; onClose: () => void }) {
 	const [pane, setPane] = useState<Pane>("actions");
 	const [saving, setSaving] = useState(false);
@@ -103,7 +96,6 @@ function DeviceSheet({ device, onClose }: { device: Device | undefined; onClose:
 	const [failure, setFailure] = useState<string>();
 	const field = useRef<HTMLInputElement>(null);
 	const id = device?.id;
-	// Each opening starts on the device's actions.
 	useEffect(() => {
 		setPane("actions");
 		setFailure(undefined);

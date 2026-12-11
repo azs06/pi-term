@@ -43,7 +43,7 @@ describe("a shared file's control", () => {
 
 	it("sends nothing for an id that isn't one, or an action of its own", () => {
 		for (const bad of ["../conversations/12", "..%2Fconversations%2F12", `${id}/x`, `${id}?x`, "abc", `${id}a`, "", undefined]) expect(shareRequest(bad, "share"), String(bad)).toBeUndefined();
-		// Anything but share used to mean DELETE.
+		// Anything but share makes no request, never a DELETE.
 		for (const bad of ["x", "delete", "constructor", "__proto__", "", undefined]) expect(shareRequest(id, bad), String(bad)).toBeUndefined();
 	});
 });

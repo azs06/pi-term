@@ -1,6 +1,4 @@
 /*
- * The sidebar as a drawer on a phone and a panel docked beside the chat on a wide screen: what app.js setSidebar did to
- * the page beyond the state (store/persist.ts keeps that), Escape, the screen widening, and the swipe that slides it.
  * body[data-sidebar] and the inert covering on the bar, the panels and the composer are set here, in the store's own
  * call: the stylesheet slides the drawer by that attribute, and a swipe hands its position over to it on letting go.
  */
@@ -12,7 +10,6 @@ import { closeDrawer, setSidebar, sidebarPref } from "../../store/persist.ts";
 import { refreshSideLists } from "../../store/queries.ts";
 import { isMenuOpen } from "../common/Menu.tsx";
 
-/** The sidebar's own elements, set by the components that draw them (DOM refs, not the store's). */
 export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | null; toggle: HTMLButtonElement | null; close: HTMLButtonElement | null; expand: HTMLButtonElement | null } = {
 	aside: null,
 	backdrop: null,
@@ -21,7 +18,6 @@ export const drawerEls: { aside: HTMLElement | null; backdrop: HTMLElement | nul
 	expand: null,
 };
 
-/** The sidebar's panel button: in the bar while it is shut, in its own head while it is docked open. */
 export { PANEL_ICON } from "../common/icons.ts";
 
 const isOpen = (): boolean => app.getState().prefs.sidebarOpen;
@@ -29,7 +25,6 @@ const isOpen = (): boolean => app.getState().prefs.sidebarOpen;
 /** What an open drawer covers, made inert by App while it is open. */
 const COVERED = "body > .bar, body > .panels, #tickers, #approvals, #composer";
 
-/** The toggle in the bar: open or close it; opening lists the background runs afresh. */
 export function toggleSidebar(): void {
 	const open = !isOpen();
 	// Docked, the bar's button goes as the sidebar opens: focus moves to the one in the sidebar's head that shuts it.
@@ -59,7 +54,6 @@ function applySidebar(): void {
 	}
 }
 
-/** Whether a modal dialog or top-layer popover menu is open and should handle Escape before the drawer does. */
 export function hasOpenOverlay(doc: Document = document): boolean {
 	if (doc.querySelector("dialog[open]") || isMenuOpen()) return true;
 	for (const el of doc.querySelectorAll("[popover]")) {
@@ -76,7 +70,7 @@ export function hasOpenOverlay(doc: Document = document): boolean {
  */
 export function useDrawer(drawer: boolean): void {
 	useEffect(() => {
-		// In the store's own call (app.js setSidebar), not after React's render: what closed it may move focus on at once
+		// In the store's own call, not after React's render: what closed it may move focus on at once
 		// (New chat puts it in the composer), and that must find the page live; and a swipe let go of hands its position to
 		// the stylesheet in the same frame. Focus inside a sidebar about to go inert would fall to the page's top: it goes
 		// back to the toggle instead, once the header is live again.
@@ -252,7 +246,6 @@ function swallowClick(): void {
 	unswallow = done;
 }
 
-/** The swipe's own styles gone, the drawer where the store says. */
 function endSwipe(): void {
 	swipe = undefined;
 	delete document.body.dataset.swiping;

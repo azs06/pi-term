@@ -1,4 +1,3 @@
-/* A select: the inputs' look, its chevron drawn in the muted grey that reads on light and dark alike. */
 :is(.page-view, .sheet, .token) select:not([multiple]) {
 	appearance: none;
 	min-height: var(--control-h-md);
@@ -31,8 +30,8 @@
 	}
 }
 /*
- * One focus mark for every field: its edge in --focus, two pixels, over its own border (an outline standing off a
- * bordered field read as a double ring). Buttons, ticks and choices keep the page's ring standing off them.
+ * Its edge in --focus over its own border: an outline standing off a bordered field read as a double ring. Buttons,
+ * ticks and choices keep the page's ring standing off them.
  */
 :root :is(input:not([type="checkbox"], [type="radio"], .switch), select, textarea):focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
@@ -59,11 +58,6 @@
 .sheet-filter::placeholder {
 	color: var(--color-placeholder);
 }
-/*
- * A modal: Add project and Recently deleted. The whole screen on a phone (.page's, or Add
- * project's own); a dialog in the middle of a wide screen: on the surface colour, its title bar
- * fixed and only its body scrolling, 560px wide; each sets its height in --modal-height.
- */
 @media (min-width: 720px) {
 	.sheet.modal > .panel-head {
 		flex: none;
@@ -87,17 +81,11 @@
 	.modal .body pre code {
 		background: none;
 	}
-	/* On the dialog's own surface the cards go flat: their rows on rules. */
 	.modal .settings-card {
 		background: transparent;
 		border: 1px solid var(--color-border-subtle);
 	}
 }
-/*
- * Memory (MemoryPage.tsx): the live context window carried into every turn — compact budget strip, search + segmented
- * view switcher + Newest / Largest sort, a grouped Summaries list (folds after 5 on All), and Recent turn cards with
- * source badges, KB weight bars, mono tool chips, an inset detail drawer, and direct Edit / Forget actions.
- */
 .memory-page > .memory-section {
 	margin-top: var(--space-6);
 }
@@ -121,7 +109,6 @@
 	margin: 0;
 }
 
-/* Compact context budget card: full-width thin dual-segment meter bar + legend */
 .memory-budget-card {
 	display: grid;
 	gap: var(--space-2);
@@ -228,7 +215,6 @@
 	color: var(--color-text-muted);
 }
 
-/* Empty state card for summaries, recent turns, or empty memory page */
 .memory-empty-card {
 	display: flex;
 	align-items: center;
@@ -264,7 +250,6 @@
 	margin: 0;
 }
 
-/* Search + view switcher toolbar */
 .memory-toolbar {
 	display: flex;
 	align-items: center;
@@ -340,7 +325,6 @@
 	color: var(--color-accent);
 }
 
-/* Section headers */
 .memory-section-head {
 	display: flex;
 	align-items: baseline;
@@ -357,7 +341,6 @@
 	color: var(--color-text-muted);
 }
 
-/* Source filter pills for recent verbatim exchanges */
 .memory-source-pills {
 	display: flex;
 	flex-wrap: wrap;
@@ -396,7 +379,6 @@
 	font-variant-numeric: tabular-nums;
 }
 
-/* Summaries: scannable grouped list card that scales cleanly to dozens of entries */
 .memory-sum-card {
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
@@ -544,7 +526,6 @@
 	font-style: italic;
 }
 
-/* Scannable bullet clauses for dense semicolon-delimited summaries */
 .memory-facts-wrap {
 	display: grid;
 	justify-items: start;
@@ -576,7 +557,6 @@
 	background: var(--color-border-strong);
 }
 
-/* Text cut to its lines (--lines), Show all under it without stealing extra room. */
 .memory-clamp {
 	display: grid;
 	justify-items: start;
@@ -590,7 +570,6 @@
 	max-height: calc(var(--lines, 4) * 1lh);
 	overflow: hidden;
 }
-/* Cut mid-block: its last line fades out rather than being sliced. */
 .memory-clamp > .quoted[data-cut] {
 	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent);
 	mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent);
@@ -608,7 +587,6 @@
 		min-height: var(--touch-target);
 	}
 }
-/* Tool row ⋯ button: quietly visible at rest so call/result actions stay discoverable. */
 .memory-entry-more {
 	min-width: var(--control-h-sm);
 	min-height: var(--control-h-sm);
@@ -621,7 +599,6 @@
 	color: var(--color-text);
 }
 
-/* Recent turns: clean individual expandable cards (no outer timeline rail) */
 .memory-turns {
 	list-style: none;
 	margin: 0;
@@ -763,7 +740,6 @@
 	color: var(--color-text-muted);
 }
 
-/* Opened turn: shaded inset drawer holding crisp message cards and collapsible tool boxes */
 .memory-turn-drawer {
 	padding: var(--space-3) var(--space-5) var(--space-4);
 	border-top: 1px solid var(--color-border-faint);
@@ -812,7 +788,6 @@
 	overflow-wrap: anywhere;
 }
 
-/* A tool call and its result: its name pill and a few words from its arguments; opened, both as they came. */
 .memory-tool-head {
 	display: flex;
 	align-items: center;
@@ -872,7 +847,6 @@
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-md);
 }
-/* Correcting: the line in a box that grows with it, then Save and Cancel (forgetting asks in the confirm dialog). */
 .memory-editor {
 	display: grid;
 	gap: var(--space-2);
@@ -892,7 +866,6 @@
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-md);
 }
-/* A summary is edited in the type it is read in. */
 .memory-sum-row .memory-editor textarea {
 	font: var(--type-body);
 }
@@ -923,11 +896,7 @@
 		gap: var(--space-2);
 	}
 }
-/*
- * A secondary action on a page (Today's Run, Pause and Cancel; a project card's Edit and Upload; a connector's Refresh;
- * an empty list's one action): the outline button, a step lower than a form's, its words in the text's colour. Plain
- * grey words read as labels, not as something to press. A link-like step (Show all, Recently deleted) stays a text button.
- */
+/* Outlined: plain grey words read as labels, not as something to press */
 .page-list button,
 .setting > button:not(.primary, .icon-button),
 :is(.page-view, .settings, .project-sheet) button.ghost {
@@ -947,11 +916,6 @@
 	color: var(--color-text);
 	background: var(--color-tint-subtle);
 }
-/* Token dialog (only before Cloudflare Access is set up) */
-/*
- * The token dialog, and the small confirming dialogs in its look (delete a chat or an agent, leave a temporary chat):
- * the title, a line in the pages' text size, then the buttons at the foot, Cancel before the action.
- */
 .token {
 	border: 1px solid var(--color-border-overlay);
 	border-radius: var(--radius-lg);
@@ -998,7 +962,6 @@
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-3);
 }
-/* Connect at the foot's far edge, where Delete is in the other dialogs. */
 #token-form button[type="submit"] {
 	display: block;
 	margin-left: auto;
@@ -1013,17 +976,6 @@
 	margin: 0;
 }
 
-/* ========================================================================================================================
- * Pages: Today, Files, Artifacts, Memory, Usage, a project's page, and Settings (Today.dc.html … Settings.dc.html).
- * One header and one grid for all of them. The header is the bar itself: the page's name as its title, a short muted
- * summary after it when a value backs one, the page's actions at its far end (pages/PageHead.tsx); narrower, where the
- * bar is the phone's, the summary and actions sit on a line at the top of the page. The column is 1200px at most and
- * centred in the page, as the chat's is; inside it, prose keeps a reading measure (72ch) while lists and tables use the
- * width. Where the column has room for a rail beside a 760px lead (1110px), Today's notes and a project's agent's notes
- * move to a 300px rail on the right; narrower, they are the column's last sections again (container queries, so
- * opening or closing the sidebar decides it). Files and Artifacts are full width: a split view and a grid of tiles.
- * The column's values (--page-*, --measure-prose, --card-pad-*, --section-gap, --col-*) are at the top of 01.
- * ===================================================================================================================== */
 @media (min-width: 720px) {
 	:root {
 		--gutter: 28px;
@@ -1033,19 +985,15 @@
 }
 
 
-/* A quick note the user saved to workspace/inbox.md: their words, set off like the cards. */
 .item.capture {
 	border-left: 2px solid var(--color-border-subtle);
 	padding-left: var(--space-3);
 }
 
-/* Today, Artifacts and Memory: one scrolling page each in the chat's place, its content in the chat's column, in
-   Settings' look: a small muted heading over a card of rows. */
 .page-view {
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	background: var(--color-canvas);
-	/* The one page grid (the pages block at the end of this file): the same box on every page. */
 	padding: var(--page-top) max(var(--page-x), (100% - var(--page-max)) / 2) var(--space-10);
 }
 .files-panel {
@@ -1067,11 +1015,6 @@
 	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
 	box-sizing: border-box;
 }
-/*
- * Today (Today.dc.html): a job running at this moment on the machine's graphite, then Next up (when, in words, at the
- * page's largest size, then what), then the rest by day as ruled rows, the time in a column of its own in the machine's
- * mono, paused jobs, and last the notes waiting for Main.
- */
 #today {
 	container: today / inline-size;
 }
@@ -1087,8 +1030,7 @@
 	display: flex;
 	flex-direction: column;
 }
-/* Room for a rail beside a 760px schedule (760 + 56 + 300), and notes waiting in it: they move to it, so they show
-   without scrolling. With none, the schedule keeps the page's width and the hint stays at its foot. */
+/* Room for a rail beside a 760px schedule (760 + 56 + 300) */
 @container today (min-width: 1116px) {
 	.today-main[data-notes] {
 		display: grid;
@@ -1097,7 +1039,6 @@
 		align-items: start;
 	}
 }
-/* Running now: the graphite block, the green dot beside the words, its one action at the far edge. */
 .today-now {
 	display: flex;
 	flex-wrap: wrap;
@@ -1146,8 +1087,6 @@
 .today-now button.ghost.today-action:focus-visible {
 	outline-color: var(--color-text);
 }
-/* Next up: when, in words, as the section's lead; then its row, laid out as the rows under it are (the time in the
-   time's column), with no second rule between them. */
 .today-next-item {
 	padding-top: var(--space-3);
 	border-top: 1px solid var(--color-border-subtle);
@@ -1221,7 +1160,6 @@
 	color: var(--color-text-muted);
 	margin: 0;
 }
-/* The rows: ruled above, the time in a 72px column, the words, the actions at the far edge. */
 .today-list,
 .today-notes {
 	list-style: none;
@@ -1279,11 +1217,7 @@
 	gap: var(--space-2);
 	align-self: center;
 }
-/*
- * A wide list's rows as columns: the time, the title over what the job does, how its last run went in a column of its
- * own, then the actions, so the actions sit by words that are about them rather than across an empty row. Narrower,
- * the last run is the end of the line under the title (Row draws both; one shows).
- */
+/* Narrower, the last run is the end of the line under the title: Row draws both and one shows */
 .today-schedule {
 	container: today-list / inline-size;
 }
@@ -1293,7 +1227,6 @@
 }
 @container today-list (min-width: 820px) {
 	.today-row {
-		/* The actions' column fits the pill buttons (Run now + Pause; Resume / Cancel), so last runs align cleanly. */
 		grid-template-columns: var(--size-72) minmax(0, 1fr) minmax(0, var(--size-200)) minmax(var(--size-200), auto);
 	}
 	.today-last {
@@ -1322,13 +1255,11 @@
 	align-items: center;
 	gap: var(--space-1-5);
 }
-/* Icons sit beside the label on a computer too, so row actions read immediately as buttons; a phone uses 44px icon-only. */
 .today-action .icon {
 	width: var(--icon-size-sm);
 	height: var(--icon-size-sm);
 	color: var(--color-text-muted);
 }
-/* Row actions as crisp tactile machined buttons; the running block's Pause keeps its own contrast on graphite. */
 :is(.page-view, .settings) button.ghost.today-action:is(.today-actions *) {
 	min-height: max(var(--size-32), var(--control-h-sm));
 	padding: 0 var(--space-3);
@@ -1353,8 +1284,6 @@
 :is(.page-view, .settings) button.ghost.today-action:is(.today-actions *):active:not(:disabled) {
 	box-shadow: none;
 }
-/* The notes waiting for Main, the column's last section: each note ruled above, its words, and when it was saved in the
-   mono at the far edge (TodayWide.dc.html), then Write a note. */
 .today-side {
 	display: flex;
 	flex-direction: column;
@@ -1420,10 +1349,6 @@
 	color: var(--color-text-muted);
 	margin: 0;
 }
-/*
- * Today's Needs attention (at its top, only while anything does) and Recent (after the schedule): rows as the schedule's,
- * the outcome's mark before what happened, where it opens at the far end; a day's merges folded into one line that opens.
- */
 .today-attention .today-row {
 	border-top-color: var(--color-danger-border-hover);
 }
@@ -1502,8 +1427,6 @@
 	}
 }
 
-/* A job's title opens it (TodayPage.tsx JobDetails): a quiet button, the title's own words, a chevron that turns down
-   once open; what opens sits under the row's words, across to its far edge, at the reading measure. */
 .today-open {
 	display: inline-flex;
 	align-items: baseline;
@@ -1555,14 +1478,12 @@
 .today-details .today-detail-text.failed {
 	color: var(--color-danger);
 }
-/* A phone: the title is a finger's 44px tall to tap, as the actions beside it are. */
 @media (max-width: 640px) {
 	.today-open {
 		min-height: var(--touch-target);
 		align-items: center;
 	}
 }
-/* The running block's title opens too: its details across the block, on the graphite's own tint. */
 .today-now > .today-details {
 	flex-basis: 100%;
 	margin-top: 0;
@@ -1576,7 +1497,6 @@
 .today-now .today-open > .icon {
 	color: var(--color-text-muted);
 }
-/* A phone: the time over a narrower column; the actions are 44px icons beside the words, never under them. */
 @media (max-width: 640px) {
 	.today-now {
 		padding: var(--space-4);
@@ -1613,10 +1533,7 @@
 }
 
 /*
- * A list with nothing in it is not a card of rows (a lone grey line in a box reads as a field to type in): a quiet
- * tinted panel, its line saying what the list is for, then the action that fills it at its end (under it on a phone).
- * A title, when it has one, takes a line of its own above. Today's and Memory's lists, Connectors' servers, Artifacts,
- * a project's files, Usage, an empty Memory, and a card of Today's with nothing in it, under its heading. (A whole
+ * An empty list is a tinted panel, not a card of rows: a lone grey line in a box reads as a field to type in. (A whole
  * pane or dialog with nothing: .empty-state.)
  */
 .settings-card.page-list:has(> .today-empty:only-child),
@@ -1649,18 +1566,12 @@
 	font: var(--type-title-3);
 	color: var(--color-text);
 }
-/* Two actions or more: one group, which wraps as one and keeps a control's gap between them. */
 .page-empty-actions {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-2);
 }
 
-/*
- * The sidebar: the views and pages, then the machines, background runs and repos, and Settings along its foot. Kept out of the
- * page's column so the chat keeps its height: a drawer over the chat on a phone, docked beside it on a wide screen. Its
- * widths and slide are set with the other layout values at the top of 01.
- */
 /* How far open the sidebar is, 0 to 1: body[data-sidebar] says, or a finger dragging it (drawer.tsx, inline). Not
    inherited, so moving it restyles nothing inside. */
 @property --drawer-progress {
@@ -1677,8 +1588,7 @@
 	transition: transform var(--sidebar-slide);
 	position: fixed;
 	z-index: var(--z-drawer);
-	/* Flat against the left edge, full height. On a phone a strip of the chat stays in view beside it, as in the
-	ChatGPT and Claude apps: tapping or swiping it closes the drawer. From 960px up it docks as a column (below). */
+	/* On a phone a strip of the chat stays in view beside it: tapping or swiping it closes the drawer */
 	inset: 0 auto 0 0;
 	overflow: hidden;
 	/* Shut, it waits one width off screen, drawn and inert (Sidebar.tsx), never hidden: a drawer hidden until a finger
@@ -1690,7 +1600,6 @@
 body[data-sidebar="open"] .sidebar {
 	--drawer-progress: 1;
 }
-/* Under a finger the drawer goes where it is put; let go, it slides on from there. */
 body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	transition: none;
 }
@@ -1717,9 +1626,7 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 }
 @media (min-width: 960px) {
 	body {
-		/* The sidebar stays docked on a wide screen: full width when open, 56px icon rail when collapsed. */
 		padding-left: var(--sidebar-rail-w);
-		/* The Changes panel makes room on the other side the same way (changes/Changes.tsx). */
 		transition:
 			padding-left var(--sidebar-slide),
 			padding-right var(--sidebar-slide);
@@ -1744,8 +1651,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	align-items: center;
 	color: var(--color-text);
 }
-/* PiTerm's mark (common/Icon.tsx BrandMark): the app icon's tile in the primary's fill, its π in the colour
-   that reads on it (ink on white; in the graphite sidebar, a light tile with a graphite π). */
 .brand-mark {
 	flex: none;
 	width: var(--size-20);
@@ -1761,15 +1666,12 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
-/* Docked on a wide screen, the sidebar always stays visible (expanded or 56px icon rail) and holds its own toggle. */
 @media (min-width: 960px) {
 	.bar #sidebar-toggle {
 		display: none;
 	}
 }
 
-/* A row of the sidebar's list, and of Settings' on a wide screen: an icon, the name, a hint at the far edge; the view
-   or page on screen tinted. */
 .nav-row {
 	font: var(--type-body);
 	display: flex;
@@ -1794,7 +1696,7 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 }
-/* Today's count of what needs the user: a small red pill, as a count of things to fix, not of things to read. */
+/* Red: a count of things to fix, not of things to read */
 .nav-hint.nav-attention {
 	min-width: var(--size-20);
 	padding: 0 var(--space-1-5);
@@ -1823,7 +1725,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	gap: var(--space-0-5);
 	min-width: 0;
 }
-/* The list, Devices, Background and Projects scroll together between the head and the foot. */
 .sidebar-scroll {
 	flex: 1 1 auto;
 	min-height: 0;
@@ -1845,12 +1746,10 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	padding: var(--space-2) var(--space-2);
 }
 
-/* The foot: Settings, on a rule across the sidebar. */
 .sidebar-foot {
 	flex: none;
 }
 
-/* Sidebar headings trail off into a rule, like the repo rows under them. */
 .sidebar-heading {
 	margin: 0 0 var(--space-1);
 	padding: 0 var(--space-2);
@@ -1873,7 +1772,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	margin-right: calc(-1 * var(--space-0-5));
 }
 
-/* A message of photos alone has no words: no empty bubble above them, and wrapped photos stay on the right. */
 .item.user .body:empty {
 	display: none;
 }
@@ -1881,7 +1779,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	justify-content: flex-end;
 }
 
-/* A heading's count sits past its rule, at the far edge. */
 .sidebar-heading .sidebar-count {
 	font: var(--type-small);
 	font-variant-numeric: tabular-nums;
@@ -1913,7 +1810,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	font-variant-numeric: tabular-nums;
 }
 
-/* Devices: the machines the agent's tools run on, each a row with its state at the far edge, lit while it is online. */
 .device {
 	display: flex;
 	gap: var(--space-2);
@@ -1925,7 +1821,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 .device > * {
 	white-space: nowrap;
 }
-/* A narrow sidebar shortens a long machine name, never its state. */
 .device .device-state {
 	flex: none;
 }
@@ -1975,7 +1870,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	padding: var(--space-1-5) var(--space-2) var(--space-2) var(--space-10);
 	overflow-wrap: anywhere;
 }
-/* An artifact's name over what and when, and its public badge (the Artifacts page's cards). */
 .artifact-text {
 	display: grid;
 	gap: var(--space-0-5);
@@ -2001,7 +1895,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* The card's public pill (a link of its own, over the preview's corner) and its muted private pill. */
 .artifact-public,
 .artifact-private {
 	position: absolute;
@@ -2084,7 +1977,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 .artifact-public .icon {
 	transition: transform var(--duration-base) var(--ease-standard);
 }
-/* Private wears a crisp quiet pill matching the card surface; its lock says it opens nothing. */
 .artifact-private {
 	color: var(--color-text-muted);
 	pointer-events: none;
@@ -2094,14 +1986,12 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 }
-/* A finger's 44px for every choice in a tray (the Theme picker's on a phone are taller already). */
 @media (pointer: coarse) {
 	.artifact-filter button,
 	.segmented > button {
 		min-height: var(--touch-target);
 	}
 }
-/* A gallery wider than the reading column: the previews are the page. */
 .artifact-grid {
 	list-style: none;
 	display: grid;
@@ -2163,10 +2053,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	height: 100%;
 	object-fit: cover;
 }
-/*
- * What isn't a picture is drawn as a sheet rising from the preview's foot, cut off by it: a text file's first lines, a
- * CSV's corner, a window for an app or a page (never the page itself), a folded page for a PDF. Greys only.
- */
 .artifact-preview > :is(.preview-md, .preview-table, .preview-code, .tile-window) {
 	align-self: end;
 	justify-self: stretch;
@@ -2184,7 +2070,6 @@ body[data-mac="offline"][data-sidebar="open"] #sidebar-toggle::after {
 	border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 	box-shadow: var(--shadow-1);
 }
-/* Rows as tall as their line: cut off at the sheet's foot, never squeezed to fit it. */
 .preview-md,
 .preview-code,
 .preview-table {

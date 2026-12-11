@@ -20,7 +20,6 @@ it("takes CRLF and lone CR line breaks, a byte-order mark, and a last line with 
 		["1", "2"],
 		["3", "4"],
 	]);
-	// A CRLF inside quotes is kept as written.
 	expect(parseCsv('a\r\n"x\r\ny"\r\n').rows).toEqual([["a"], ["x\r\ny"]]);
 });
 

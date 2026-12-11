@@ -11,11 +11,6 @@ import { agentRunState, faceExpression, waitingOnYou } from "../transcript/live.
 import { openAgentMenu, openMainMenu } from "./AgentMenu.tsx";
 import { useMainName, useMainRun, useMainTile } from "./main.ts";
 
-/**
- * #bar-agent: the bar on an agent's chat: its tile, name and day ("Paused", "$0.12 of $0.50"), which open its menu (its
- * sidebar row's ⋯ is the other way in); Main's otherwise. On an agent's chat and Main's own its name is a button that
- * opens its menu (Main's: Edit, its Profile); on another chat (a thread, a temporary chat) Main's is a plain name.
- */
 export function BarAgent() {
 	const tab = useTab();
 	const shown = useShownAgent();
@@ -36,7 +31,6 @@ export function BarAgent() {
 	const button = Boolean(agent) || mainMenu;
 	const [barEl, setBarEl] = useState<HTMLSpanElement | null>(null);
 	const menuOpen = useMenuOpenFor(barEl);
-	// The agent's name in the bar opens its menu, as its sidebar row's ⋯ does.
 	const open = (bar: HTMLElement) => {
 		if (shown?.agent) openAgentMenu({ id: shown.id, pinned: (shown as { pinned?: boolean }).pinned, agent: shown.agent as SummaryAgent }, bar.getBoundingClientRect(), bar);
 		else if (mainMenu) openMainMenu(bar.getBoundingClientRect(), bar);
@@ -80,10 +74,7 @@ export function BarAgent() {
 	);
 }
 
-/**
- * The face of the agent whose chat is shown (its header, its empty screen), in the state its sidebar row reads
- * (live.ts agentRunState): waiting on you, working, paused, over today's limit.
- */
+/** The shown agent's face, in the same state its sidebar row reads (live.ts agentRunState). */
 export function useChatFace(agent: SummaryAgent | undefined): FaceExpression {
 	const waiting = useConv((c) => waitingOnYou(c.approvals, c.focusId, c.focus.agentId));
 	const busy = useConv((c) => c.busy);
@@ -92,8 +83,7 @@ export function useChatFace(agent: SummaryAgent | undefined): FaceExpression {
 
 /**
  * The agents' records are read once at start; one refused for want of a token (or lost to a failed start) is read again
- * once the socket opens, so a new agent's chat is named from its record before its row is listed. app.js asked again
- * only on opening the sheet (which still does).
+ * once the socket opens, so a new agent's chat is named from its record before its row is listed.
  */
 function useAgentsAfterSignIn(): void {
 	const connected = useConnected();

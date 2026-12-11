@@ -12,8 +12,6 @@ import { REMINDER_KIND, Reminders, REMINDERS_KEY } from "../src/reminders/remind
 import { emptyState, reduce } from "../public/app/state.js";
 import { TICKER_KIND, TICKERS_KEY } from "../src/ticker/tickers.ts";
 
-// Reminders, tickers and background helpers deliver into the chat that set them (docs/threads.md §16.3).
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 /** The job model: helpers' and the one that names chats, told apart by the title prompt. */
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
@@ -68,7 +66,6 @@ async function ask(stub: DurableObjectStub, id: number | undefined, text: string
 	if (settled) await settle(stub);
 }
 
-/** Record pushes instead of sending them. */
 const recordPushes = (stub: DurableObjectStub) =>
 	inside(stub, (instance) => {
 		instance.pushes = [];
@@ -87,7 +84,6 @@ const entries = (stub: DurableObjectStub, id: number | undefined, kind: string) 
 		return page.items.filter((entry: any) => entry.kind === kind) as any[];
 	});
 
-/** Make every stored reminder (or ticker poll) due now. */
 const dueNow = (stub: DurableObjectStub, key: string, field: "at" | "nextAt") =>
 	inside(stub, (_instance, state) => {
 		const list = state.storage.kv.get<Record<string, unknown>[]>(key) ?? [];
@@ -115,7 +111,6 @@ describe("deliverTo", () => {
 			if (names.main.includes(name)) expect(names.thread).toContain(name);
 		}
 		expect(names.thread).toEqual(expect.arrayContaining(["reminders", "ticker", "helpers", "claude-code"]));
-		// Scheduling, memory and projects stay the main chat's.
 		expect(names.thread).not.toContain("schedule");
 		expect(names.kinds).toEqual(["main", "thread", undefined]);
 	});
@@ -132,7 +127,6 @@ describe("deliverTo", () => {
 		const [reminder] = (await call(stub, "/reminders")).body.reminders;
 		expect(reminder).toMatchObject({ text: "Pack the passports", deliverTo: thread });
 
-		// The main chat's list doesn't show it, and can't cancel it.
 		faux.setResponses([
 			fauxAssistantMessage([fauxToolCall("remind", { action: "list" }), fauxToolCall("remind", { action: "cancel", id: reminder.id })], { stopReason: "toolUse" }),
 			(context) => {
@@ -275,7 +269,6 @@ describe("deliverTo", () => {
 		]);
 		cheap.setResponses([helperAnswer("Late answer.", 1_500), ...Array.from({ length: 4 }, () => helperAnswer("A title"))]);
 		await ask(stub, thread, "set everything up", false);
-		// The main chat's own reminder is no thread's.
 		await call(stub, "/reminders", "POST", { text: "Main's own", at: Date.now() + 3_600_000 });
 		const helperConversation = await inside(stub, (instance) => instance.background.running()[0]?.conversationId as number);
 		expect(helperConversation).toBeGreaterThan(0);
@@ -283,7 +276,6 @@ describe("deliverTo", () => {
 		expect((await call(stub, `/conversations/${thread}`, "DELETE")).body).toEqual({ deleted: true });
 		expect((await call(stub, "/reminders")).body.reminders.map((r: any) => r.text)).toEqual(["Main's own"]);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(TICKERS_KEY))).toBeUndefined();
-		// The helper stops, says nothing anywhere, and its conversation goes with the thread at the purge.
 		for (let i = 0; i < 100; i++) {
 			if ((await inside(stub, (instance) => instance.background.running().length)) === 0) break;
 			await new Promise((resolve) => setTimeout(resolve, 30));
@@ -302,7 +294,6 @@ describe("deliverTo", () => {
 		expect((await entries(stub, undefined, REMINDER_KIND)).map((e) => e.data.text)).toEqual([]);
 		expect((await pushes(stub)).filter((p) => p.title === "Reminder")).toEqual([]);
 
-		// The purge takes what a race left for the thread with it.
 		await inside(stub, (_instance, state) => {
 			const list = state.storage.kv.get<object[]>(REMINDERS_KEY) ?? [];
 			state.storage.kv.put(REMINDERS_KEY, [...list, { id: "rlater", text: "Later still", at: Date.now() + 3_600_000, createdAt: Date.now(), deliverTo: thread }]);

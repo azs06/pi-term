@@ -83,7 +83,6 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			stamp: deps.machineStamp(),
 			...(project.kind === "folder" && bucket !== undefined && { listing: await projects.files(project.id) }),
 		});
-	// A GitHub project's coding sessions, the most recent first, for its page and the sidebar (docs/coding-sessions.md §6).
 	const withSessions = async (project: Project) => ({ ...(await view(project)), ...(project.kind === "github" && { sessions: (await deps.sessions(project)).slice(0, MAX_LISTED_SESSIONS) }) });
 
 	if (id === undefined || id === "") {
@@ -279,7 +278,6 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		}
 	}
 
-	// A folder's files: the rest needs R2 and a folder.
 	if (part !== "files" && part !== "file" && part !== "trash") return fail("Not found.", 404);
 	if (project.kind !== "folder") return fail("A GitHub project has no files here: its code is in the repo.");
 	if (bucket === undefined) return fail("File storage is not set up on this deployment.", 503);

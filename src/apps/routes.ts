@@ -9,7 +9,6 @@ import { APP_NAME, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPubli
 export async function appsRoute(request: Request, bucket: R2Bucket, appsUrl: string, path: string, demosUrl?: string): Promise<Response> {
 	const appsBase = appsUrl.replace(/\/$/, "");
 	const demosBase = demosUrl?.replace(/\/$/, "") ?? appsBase;
-	// A demo is served by the demos host, any other app by the apps host.
 	const describe = (name: string, version: number, shared: { version: number } | undefined, demo?: true) => {
 		const base = demo ? demosBase : appsBase;
 		return { name, version, url: `${base}/${name}/`, publicVersion: shared?.version ?? null, publicUrl: shared === undefined ? null : `${base}/${PUBLIC_PREFIX}/${name}/` };

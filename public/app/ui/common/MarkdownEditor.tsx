@@ -1,8 +1,4 @@
 /*
- * A Markdown field (an agent's brief and notes, a project's instructions and notes): the textarea inside a frame with
- * Write and Preview, a few formatting buttons, and the keys a writer expects (⌘B, ⌘I, ⌘E, ⌘K; Enter carries a list on,
- * and on an empty item ends it). Preview draws the text as its page shows it once saved (lib/markdown.ts notesMarkdown).
- *
  * Every edit goes through the browser's own insertText, so it is one step of the field's undo, and it fires the input
  * event React's onChange answers: the field stays the caller's controlled textarea, its value and handlers as they were.
  */
@@ -26,7 +22,6 @@ const MOD = MAC ? "⌘" : "Ctrl+";
 /** A list item's start: its indent, its marker (`-`, `*`, `+`, `1.`, `1)`), and a task's box. */
 const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(\[[ xX]\]\s+)?/;
 
-/** The text, and the selection, an edit leaves. */
 type Edit = { text: string; start: number; end: number; from: number; to: number };
 
 /** Replace `from`..`to` with `text`, then select `start`..`end` (offsets in the new value). */
@@ -115,7 +110,6 @@ export function enterEdit(value: string, from: number, to: number): Edit | undef
 	const [whole, indent = "", marker = "", space = " ", task] = item;
 	// The caret inside the marker itself: a plain new line.
 	if (from - lineStart < whole.length) return undefined;
-	// An item with no words: the marker goes, and the list ends there.
 	if (line.slice(whole.length).trim() === "") return { from: lineStart, to: lineEnd, text: "", start: lineStart, end: lineStart };
 	const numbered = /^(\d+)([.)])$/.exec(marker);
 	const next = numbered ? `${Number(numbered[1]) + 1}${numbered[2]}` : marker;
@@ -159,7 +153,6 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & {
 	ref?: Ref<HTMLTextAreaElement>;
 	/** Starting tab: Write by default (fields), or Preview (viewing a Markdown file). */
 	initialMode?: "write" | "preview";
-	/** What Preview shows with nothing written. */
 	emptyPreview?: string;
 	/** The text as its page draws it once saved (notes by default). */
 	render?: (text: string) => string;

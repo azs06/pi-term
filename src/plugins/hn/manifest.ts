@@ -25,7 +25,6 @@ export const WATCH_PAGES = 4;
 /** Ids a cursor keeps of what it saw within WATCH_LATE_S of its newest post (it is cut at 1,024 characters). */
 const WATCH_SEEN = 100;
 
-/** A refusal for what the APIs answered, else the tool's output. */
 async function answered(work: () => Promise<ToolOutput>): Promise<ToolOutput> {
 	try {
 		return await work();

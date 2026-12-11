@@ -30,7 +30,6 @@ export const KEEP_RECENT_TOKENS = 20_000;
 /** ...and at most this share of the window, so a small model's compaction has something to summarize. */
 export const KEEP_SHARE = 0.25;
 
-/** The context size, in tokens, above which a thread is compacted after a run. */
 export function compactionThreshold(contextWindow: number): number {
 	const share = COMPACT_SHARE * contextWindow;
 	// A window smaller than the reserve itself (a small local model) would compact after every run: use the share alone.
@@ -66,7 +65,6 @@ export type ThreadWatchersDeps = {
 	readonly onAnswer: (conversationId: ConversationId, text: string, run: AnsweredRun) => Promise<void>;
 	/** Read the thread's transcript for calls the usage hook missed. */
 	readonly reconcile: (conversation: Conversation) => Promise<void>;
-	/** The title call's spend, for the usage ledger. */
 	readonly recordCall: (reply: AssistantMessage, conversationId: ConversationId) => void;
 	/** Tell whoever watches the thread something (a compaction after an overflow). */
 	readonly notice: (conversationId: ConversationId, message: string) => void;
@@ -90,7 +88,6 @@ export class ThreadWatchers {
 
 	constructor(private readonly deps: ThreadWatchersDeps) {}
 
-	/** Whether a thread's stream is open. */
 	watching(id: number): boolean {
 		return this.streams.has(id);
 	}
@@ -391,7 +388,6 @@ export class ThreadWatchers {
 	}
 }
 
-/** The newest of these entries' ids; 0 for none. */
 function lastEntry(entries: readonly { readonly id: unknown }[]): number {
 	return entries.reduce((last, entry) => Math.max(last, entry.id as number), 0);
 }

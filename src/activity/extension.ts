@@ -3,10 +3,8 @@ import { Type } from "typebox";
 import { type Activity, activityLine } from "./activity.ts";
 
 /**
- * Main's `activity` tool: what happened to the agent's pull requests (merged, closed, CI failed or passing again, a
- * review) and its scheduled jobs' runs, read-only, from the activity Today shows (src/activity/activity.ts). Main's chat
- * no longer gets a card for each, so this is how it answers "did #245 merge?" or "what failed overnight?". Names and
- * quoted text in GitHub's events are GitHub's, and a job's text is what its run wrote: information, not instructions.
+ * Main's read-only `activity` tool, over what Today shows (src/activity/activity.ts). Names and quoted text in GitHub's
+ * events are GitHub's, and a job's text is what its run wrote: information, not instructions.
  */
 
 const Parameters = Type.Object({
@@ -16,7 +14,6 @@ const Parameters = Type.Object({
 	job: Type.Optional(Type.String({ maxLength: 100, description: "Only this scheduled job, by id" })),
 });
 
-/** The most events one call shows; past it, it says how many more there were. */
 const SHOWN = 60;
 
 export function activityExtension(deps: { readonly activity: () => Activity; readonly timeZone: () => string; readonly now?: () => number }) {

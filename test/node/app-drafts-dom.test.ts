@@ -25,7 +25,6 @@ beforeEach(() => {
 	host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
-	// The user typing in the composer: its input focused, a word just typed.
 	input = document.createElement("textarea");
 	document.body.appendChild(input);
 	composerInput.current = input;
@@ -38,7 +37,6 @@ afterEach(() => {
 	input.remove();
 });
 
-/** A newer draft from the phone while the user types here. */
 function offered() {
 	input.focus();
 	act(() => patch("composer", { draft: { ...app.getState().composer.draft, text: "mine, typed" } }));

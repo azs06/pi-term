@@ -40,9 +40,7 @@ export const MAX_DRAFT_TAGS = 20;
 /** What a draft frame carries (src/clients.ts SentDraft). */
 export type SentDraft = { text: string; mentions?: Mention[]; attachments?: Attachment[]; device?: string; from?: string };
 export type DraftFrame = { type: "draft"; conversationId: number; at: number; draft: SentDraft | null; sent?: boolean; mine?: boolean; refused?: string };
-/** A newer draft from another device, offered for a chat (the chip). */
 export type Offer = SentDraft & { at: number };
-/** What the chip shows for the chat on screen. */
 export type ShownOffer = { conversationId: number; at: number; label: string; preview: string };
 
 /**
@@ -70,8 +68,6 @@ let lastEdit = 0;
 /** Set while this file writes a draft, so the change isn't taken for the user's. */
 let applying = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
-
-/* ---------- The rules (tested without a page) ---------- */
 
 type Content = Pick<Draft, "text" | "attachments" | "mentions">;
 
@@ -109,15 +105,12 @@ export function offerLabel(offer: Pick<Offer, "device" | "from">, self: string =
 	return `Newer draft from ${from}`;
 }
 
-/** The start of an offered draft's words on one line, or its files when it has none. */
 export function offerPreview(offer: Pick<Offer, "text" | "attachments">, max = 120): string {
 	const words = offer.text.replace(/\s+/g, " ").trim();
 	if (words) return words.length > max ? `${words.slice(0, max - 1)}…` : words;
 	const files = offer.attachments ?? [];
 	return files.length === 1 ? (files[0]?.name ?? "") : `${files.length} files`;
 }
-
-/* ---------- This page's drafts ---------- */
 
 /** Whether chat `id`'s draft is handed on: a chat made (not New chat), and not the temporary chat. */
 function handsOn(id: number): boolean {
@@ -132,7 +125,6 @@ function localDraft(id: number): Draft | undefined {
 	return id === current().focusId ? app.getState().composer.draft : protocol.drafts.get(id);
 }
 
-/** Whether the user is typing in chat `id`'s composer now. */
 function active(id: number, now = Date.now()): boolean {
 	const input = composerInput.current;
 	return id === current().focusId && input !== null && typeof document !== "undefined" && document.activeElement === input && now - lastEdit < ACTIVE_MS;
@@ -154,7 +146,6 @@ function setLocal(id: number, draft: SentDraft | null): void {
 	}
 }
 
-/** Chat `id`'s draft was changed here (typed, a file landed, a note took it): sent once the typing pauses. */
 export function draftEdited(id: number): void {
 	if (!handsOn(id)) return;
 	// Changed now: the last write wins, whatever the server has. Offline, this page can't know what the server will have
@@ -171,12 +162,7 @@ function syncSoon(): void {
 	timer = setTimeout(syncDrafts, SYNC_DELAY_MS);
 }
 
-/**
- * Send each draft changed here and not yet sent, unless the server has it already, its chat's last write is still on
- * its way (it goes once that is answered), or it is too big to hand on (too long, or too many files or tags: it stays
- * on this device). Offline, they wait
- * for the socket (connection.ts sends them as it opens).
- */
+/** Offline, drafts wait for the socket: connection.ts sends them as it opens. One too big to hand on stays here. */
 export function syncDrafts(): void {
 	if (timer !== undefined) clearTimeout(timer);
 	timer = undefined;
@@ -254,7 +240,6 @@ export function draftFrame(frame: Frame): void {
 	keepUnsent();
 }
 
-/** A chat's draft as the server has it: taken, offered, or left (decide), and known from now on. */
 function judge(message: DraftFrame): void {
 	const id = message.conversationId;
 	const before = known.get(id);
@@ -293,7 +278,6 @@ export function dropOffer(id: number = current().focusId): void {
 	publishOffer();
 }
 
-/** Show the offer for the chat on screen, or none. */
 export function publishOffer(): void {
 	const id = current().focusId;
 	const offer = offers.get(id);
@@ -318,7 +302,6 @@ export function draftsCutOff(): void {
 	deferred.clear();
 }
 
-/** How a draft kept on this device stands with the server's: see draftSync. */
 export type DraftSync = { synced?: number; edited?: true; differs?: true };
 
 /**
@@ -367,10 +350,6 @@ export function restoreSent(id: number, at: number): void {
 	if (!known.has(id) && id > 0) known.set(id, { at, body: "" });
 }
 
-/**
- * Follow the composer (main.tsx, once): the user's changes to the draft on screen are sent as typing pauses; leaving a
- * chat sends its draft at once and shows the next one's offer; the page going sends what is left.
- */
 export function installDrafts(): void {
 	app.subscribe(
 		(s) => s.composer.draft,

@@ -20,7 +20,6 @@ const STAGING_PREFIX = "notes-media-staging/";
 /** R2 writes a single object (the checked copy) of at most 5 GiB. */
 const MAX_MEDIA_BYTES = 5 * 1024 ** 3;
 export const SHA256 = /^[0-9a-f]{64}$/;
-/** A download link stops working after this long. */
 const DOWNLOAD_TTL_MS = 60 * 60_000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -52,7 +51,6 @@ export class NotesMedia {
 	private readonly tokens: TokenStore;
 	private readonly baseUrl: string;
 	private readonly agent: string;
-	/** Uploads in progress, by token: their staging key. */
 	private readonly staging = new Map<string, string>();
 
 	constructor(bucket: R2Bucket, shares: Pick<FileShares, "begin" | "finish" | "abort">, tokens: TokenStore, baseUrl: string, agent: string) {

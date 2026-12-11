@@ -20,7 +20,6 @@ export type AgentAnswerData = { readonly text: string; readonly at: number };
 const PREFIX = "agent-draft:";
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 
-/** A new agent, as Main proposed it: the POST /agents body it becomes, and the brief Main wrote for it. */
 export type CreateDraft = { readonly kind: "create"; readonly input: AgentInput; readonly brief: string };
 /** New settings for an agent, at least one of which widens it: the PATCH body it becomes. */
 export type EditDraft = { readonly kind: "edit"; readonly agentId: string; readonly changes: AgentInput };
@@ -34,7 +33,6 @@ export type Decided = { readonly decision: "approve" | "reject" | "applied" | "s
 
 export type AgentDraft = (CreateDraft | EditDraft) & { readonly code: string; readonly at: number; readonly requestId: string; readonly decided?: Decided };
 
-/** The decision a decided draft's tool call is told of, when it runs again. */
 export function decidedText(decided: Decided): string {
 	switch (decided.decision) {
 		case "approve":
@@ -127,7 +125,6 @@ export class AgentDrafts {
 		return text !== "" && this.all().some((draft) => draft.kind === "create" && draft.brief.trim() === text);
 	}
 
-	/** The drafts still waiting, oldest first. */
 	list(): AgentDraft[] {
 		return this.all().filter((draft) => draft.decided === undefined);
 	}
@@ -181,7 +178,6 @@ export class AgentDrafts {
 		this.kv.put(key, decided === undefined ? waiting : { ...waiting, decided });
 	}
 
-	/** An agent was deleted: its edits waiting go. */
 	forgetAgent(agentId: string): void {
 		for (const draft of this.list()) if (draft.kind === "edit" && draft.agentId === agentId) this.decide(draft.code, { decision: "deleted", at: this.now() });
 	}

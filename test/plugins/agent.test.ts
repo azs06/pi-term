@@ -12,9 +12,6 @@ import { codemodeExtension, scriptText, UNTRUSTED_NOTE } from "../../src/codemod
 import type { PluginCall } from "../../src/plugins/types.ts";
 import { addPlugins, API, fakePlugin, useBy } from "./fake.ts";
 
-// Integrations in the Durable Object: offered to an agent that names one, and to no other chat; their writes ask, with
-// a card the host builds; a read set to ask first asks, and a tool turned off is refused.
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
 let sent: { url: string; method: string; body?: string }[] = [];

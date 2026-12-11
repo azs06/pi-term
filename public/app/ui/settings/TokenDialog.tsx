@@ -4,10 +4,7 @@ import { submitToken } from "../../store/connection.ts";
 import { useApp } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
 
-/**
- * #token-dialog: the access token, asked when /whoami refuses this browser (store/connection.ts start sets
- * session.tokenAsk). Escape closes it, as app.js's did; the next refusal asks again (app.js askForToken).
- */
+/** Asked when /whoami refuses this browser (store/connection.ts start sets session.tokenAsk); the next refusal asks again */
 export function TokenDialog() {
 	const ask = useApp((s) => s.session.tokenAsk);
 	const [announced, setAnnounced] = useState(false);

@@ -1,10 +1,6 @@
 /*
- * The segmented control: a choice of one, a soft track on the fill with the picked segment raised on it. Settings'
- * theme and sections, Artifacts' kinds, Usage's period and measure, a file's Rendered/Table and Source, Changes' scope,
- * an integration's Used by, an agent's tabs, the avatar kinds. One track and one segment look, under four names:
- * .segmented (buttons), .theme-picker (labelled radios, .theme-option), .artifact-filter (kinds with counts, scrolling
- * sideways when they outgrow a phone) and .changes-scope. The focus mark and the touch sizes stay at the end of the
- * parts, where they win over every page.
+ * One track and segment look under four names: .segmented, .theme-picker, .artifact-filter and .changes-scope. The
+ * focus mark and the touch sizes stay at the end of the parts, where they win over every page.
  */
 @layer components {
 	.theme-picker,
@@ -25,7 +21,6 @@
 		border-radius: calc(var(--radius-md) + 1px);
 		overflow: hidden;
 	}
-	/* Artifacts' kinds carry counts and can outgrow a narrow phone: the row scrolls sideways rather than cutting one off. */
 	.artifact-filter {
 		scrollbar-width: none;
 		overflow-x: auto;
@@ -72,7 +67,6 @@
 		font-weight: 500;
 		box-shadow: var(--shadow-control);
 	}
-	/* A theme's choice is a label round a hidden radio; its icon stays hidden (the words say it). */
 	.theme-option {
 		position: relative;
 	}
@@ -84,7 +78,6 @@
 	.theme-option .icon {
 		display: none;
 	}
-	/* A kind's count, in the caption's tabular figures. */
 	.artifact-filter > button .artifact-count {
 		color: var(--color-text-muted);
 		font: var(--type-caption);

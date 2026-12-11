@@ -12,9 +12,8 @@ export type Instructions = { readonly text: string; readonly mtime: number; read
 const KEY = "instructions";
 
 /**
- * Store a runner's report if it is newer than what is kept. Returns whether it changed what the agent sees. A time in
- * the future (a machine's clock running ahead) counts as `now`, the time it arrived: otherwise that copy would win over
- * every later edit until the clock caught up.
+ * Returns whether it changed what the agent sees. A time in the future (a machine's clock running ahead) counts as
+ * `now`, the time it arrived: otherwise that copy would win over every later edit until the clock caught up.
  */
 export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: InstructionsFrame, now = Date.now()): boolean {
 	if (typeof frame.text !== "string" || typeof frame.mtime !== "number" || !Number.isFinite(frame.mtime)) return false;

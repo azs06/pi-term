@@ -1,12 +1,8 @@
 import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode, useId } from "react";
 
 /**
- * A labelled field: its name, its control, a hint under it, and its error when there is one. The control's
- * aria-labelledby points at the label span (so the wrapping <label> doesn't pull the hint and error into the name),
- * aria-describedby names the hint and the error once, and aria-invalid marks it while there is an error, which also
- * draws it in the danger edge (style/09: the one invalid look for every field). `after`: what follows it. The control
- * is the first element child, given whole (not wrapped in a div); `className` is one class, its label
- * `${className}-label`.
+ * The control's aria-labelledby points at the label span so the wrapping <label> doesn't pull the hint and error into
+ * the name. aria-invalid also draws the danger edge (style/09). `className` is one class, its label `${className}-label`.
  */
 export function Field({ label, error, hint, after, className = "agent-field", children }: { label: string; error?: string; hint?: ReactNode; after?: ReactNode; className?: string; children: ReactNode }) {
 	const id = useId();

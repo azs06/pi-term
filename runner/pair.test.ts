@@ -27,7 +27,7 @@ describe("which machine this runner is", () => {
 	it("is the Mac, exactly as before, with a runner-token and no runner.json", () => {
 		writeFileSync(join(dir, "runner-token"), "ptr_mac\n");
 		expect(identity({}, dir)).toEqual({ runnerId: "mac", url: DEFAULT_URL, agent: "root", token: "ptr_mac" });
-		// The environment still wins, as it did.
+		// The environment wins
 		expect(identity({ PI_TERM_RUNNER: "work", PI_TERM_URL: "https://example.test/", PI_TERM_AGENT: "evals", PI_TERM_RUNNER_TOKEN: "ptr_env" }, dir)).toEqual({ runnerId: "work", url: "https://example.test", agent: "evals", token: "ptr_env" });
 	});
 
@@ -35,7 +35,7 @@ describe("which machine this runner is", () => {
 		writeFileSync(join(dir, "runner.json"), JSON.stringify({ id: "studio", name: "Studio", url: "https://self.example", pairedAt: 1 }));
 		writeFileSync(join(dir, "runner-token"), "ptr_studio\n");
 		expect(identity({}, dir)).toEqual({ runnerId: "studio", name: "Studio", url: "https://self.example", agent: "root", token: "ptr_studio" });
-		// A PI_TERM_RUNNER left over from an old install is used, as before, but said to be wrong for this credential.
+		// A PI_TERM_RUNNER left over from an old install is used, but said to be wrong for this credential.
 		expect(identity({ PI_TERM_RUNNER: "mac" }, dir)).toMatchObject({ runnerId: "mac", warning: expect.stringContaining('says this machine is "studio"') });
 	});
 

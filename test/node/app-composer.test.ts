@@ -14,7 +14,6 @@ const file = { id: "f1", name: "notes.pdf", size: 2048 };
 
 it("names each attached file after the typed text, for the agent's attachment tool", () => {
 	expect(submitText("look", [file])).toBe('look\n[Attached file "notes.pdf" (2 KB), id f1: save it to the machine with the attachment tool to use it]');
-	// Nothing typed: only the files.
 	expect(submitText("", [file])).toBe('[Attached file "notes.pdf" (2 KB), id f1: save it to the machine with the attachment tool to use it]');
 	expect(submitText("hi", [])).toBe("hi");
 });
@@ -83,6 +82,5 @@ it("counts a card the task waits on, not a proposed schedule, whose tool has alr
 	const schedule = { id: "schedule:abc", kind: "schedule", code: "abc", conversationId: "1", at: 1 } as never;
 	expect(taskWaitsOnYou([email], 1)).toBe(true);
 	expect(taskWaitsOnYou([schedule], 1)).toBe(false);
-	// Another chat's card: not this task's.
 	expect(taskWaitsOnYou([email], 2)).toBe(false);
 });

@@ -15,9 +15,6 @@ import { type CallFrame, type FromRunner, GIT_RUN_ENV } from "../src/runner/prot
 // @ts-expect-error plain JS module shared with the browser
 import { agentGrantsPath } from "../public/app/state.js";
 
-// Approvals for dedicated agents (docs/threads.md §18.7, §18.15 decision 1, PR 10): grants per agent, never shared and
-// never Main's; parking in the agent's chat; the per-agent connector allowlist; GitHub's gate by the agent's record.
-
 const review = (trees: string[], workflows = "w1") => ({ workflows, trees, detail: "review", active: ["CI"], versions: [], links: [] });
 const slack = { name: "mcp", arguments: { action: "call", server: "slack", tool: "post_message", arguments: { channel: "#ideas", text: "Today's picks" } } };
 const push = { name: "bash", arguments: { command: "git push origin pi/x" } };
@@ -39,7 +36,6 @@ async function scoped(name: string, body: (approvals: Approvals, kv: SyncKvStora
 	});
 }
 
-/** The pending card for a call, once its `check` has asked. */
 const card = (approvals: Approvals, id: string) => approvals.pending().find((approval) => approval.id === id);
 
 describe("what an agent may be always allowed", () => {
@@ -72,10 +68,8 @@ describe("grants per agent", () => {
 			expect(approvals.grants("a1")).toMatchObject([{ kind: "mcp:slack:post_message", label: "Use slack: post_message" }]);
 			expect(approvals.grants()).toEqual([]);
 
-			// a1 again, and a1's helper: no card.
 			expect(await approvals.check(slack, api(11, "t2"), BACKGROUND_CONTEXT)).toBeUndefined();
 			expect(await approvals.check(slack, api(12, "t3"), BACKGROUND_CONTEXT)).toBeUndefined();
-			// a2 and Main still ask; Main's card offers no Always for a connector tool, and names no agent.
 			void approvals.check(slack, api(21, "t4"), BACKGROUND_CONTEXT);
 			void approvals.check(slack, api(1, "t5"), BACKGROUND_CONTEXT);
 			await new Promise((resolve) => setTimeout(resolve, 0));
@@ -94,21 +88,17 @@ describe("grants per agent", () => {
 			kv.put("approval-grant:push", { kind: "push", at: 1 });
 			expect(approvals.grants()).toMatchObject([{ kind: "push" }]);
 			expect(approvals.grants("a1")).toEqual([]);
-			// An agent starts with none: its push asks, and offers Always for it.
 			void approvals.ask("p1", "11", "Push code", "git push origin pi/x", BACKGROUND_CONTEXT, { kind: "push", agentId: "a1", grant: { key: "push", label: "Plain pushes" } });
 			void approvals.ask("p2", "1", "Push code", "git push origin pi/y", BACKGROUND_CONTEXT, { kind: "push" });
 			void approvals.ask("p3", "21", "Push code", "git push origin pi/z", BACKGROUND_CONTEXT, { kind: "push", agentId: "a2", grant: { key: "push", label: "Plain pushes" } });
 			await new Promise((resolve) => setTimeout(resolve, 0));
-			// Always for a1 approves a1's waiting pushes only: Main's and a2's still wait.
 			expect(approvals.decide("p1", true, true)).toBe(true);
 			expect(approvals.pending().map((a) => a.id)).toEqual(["p2", "p3"]);
 			expect(approvals.grants("a1")).toMatchObject([{ kind: "push" }]);
 			expect(approvals.grants("a2")).toEqual([]);
-			// Main's Always (as before) answers Main's only.
 			expect(approvals.decide("p2", true, true)).toBe(true);
 			expect(approvals.pending().map((a) => a.id)).toEqual(["p3"]);
 			expect(kv.get("approval-grant:main:push")).toMatchObject({ kind: "push" });
-			// Revoking Main's removes the old key too; a1's stays.
 			approvals.revokeGrant("push");
 			expect(approvals.grants()).toEqual([]);
 			expect(kv.get("approval-grant:push")).toBeUndefined();
@@ -133,7 +123,6 @@ describe("grants per agent", () => {
 			expect(approvals.grants("a1")).toEqual([]);
 			expect(approvals.ciRepositories("a1")).toEqual([]);
 			expect(approvals.grants("a2")).toMatchObject([{ kind: "push" }]);
-			// Main's scope is never revoked wholesale.
 			kv.put("approval-grant:push", { kind: "push", at: 1 });
 			approvals.revokeScope(MAIN_SCOPE);
 			expect(approvals.grants()).toMatchObject([{ kind: "push" }]);
@@ -148,7 +137,6 @@ describe("grants per agent", () => {
 			expect(approvals.requestCiRepository("me/repo", review(["a"]), "11")).toBe("requested");
 			const [asked] = approvals.pending();
 			expect(asked).toMatchObject({ agentId: "a1", conversationId: "11" });
-			// Main's pending review doesn't answer a2's, nor a1's a2's.
 			expect(approvals.requestCiRepository("me/repo", review(["a"]), "21")).toBe("requested");
 			expect(approvals.pending()).toHaveLength(2);
 			approvals.decide(asked!.id, true);
@@ -169,19 +157,15 @@ describe("grants per agent", () => {
 			kv.put("approval:old-ci", { id: "old-ci", what: "Allow agent pushes to me/repo", detail: "review", conversationId: "12", at, expiresAt: at + 60_000, ci: { repo: "me/repo", workflows: "w1", trees: ["a"], active: ["CI"], versions: [], links: [] } } satisfies Approval);
 			void approvals.ask("main-push", "1", "Push code", "git push origin pi/y", BACKGROUND_CONTEXT, { kind: "push" });
 			await new Promise((resolve) => setTimeout(resolve, 0));
-			// Shown, and matched, as a1's.
 			expect(card(approvals, "old-push")).toMatchObject({ agentId: "a1" });
 			expect(card(approvals, "old-ci")).toMatchObject({ agentId: "a1" });
 			expect(card(approvals, "main-push")?.agentId).toBeUndefined();
-			// Main's push to the repo isn't answered by a1's old review, nor a1's by a new one of Main's.
 			expect(approvals.requestCiRepository("me/repo", review(["a"]), "11")).toBe("pending");
 			expect(approvals.requestCiRepository("me/repo", review(["a"]), "1")).toBe("requested");
-			// Always on a1's old push card grants a1, and leaves Main's push waiting.
 			expect(approvals.decide("old-push", true, true)).toBe(true);
 			expect(approvals.grants("a1")).toMatchObject([{ kind: "push" }]);
 			expect(approvals.grants()).toEqual([]);
 			expect(card(approvals, "main-push")).toBeDefined();
-			// Approving a1's old review approves the repo for a1, not Main.
 			expect(approvals.decide("old-ci", true)).toBe(true);
 			expect(approvals.ciRepositories("a1")).toMatchObject([{ repo: "me/repo" }]);
 			expect(approvals.ciRepositories()).toEqual([]);
@@ -224,14 +208,12 @@ describe("the Artifacts write window", () => {
 		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("agent-push-window")), async (_instance, state) => {
 			const owners: Record<string, string> = { "11": "a1", "21": "a2" };
 			const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {}, agentOf: (id) => owners[id], machine: async () => "mac" });
-			// a1 may always push: its push goes unasked, and opens a1's window on that machine.
 			state.storage.kv.put("approval-grant:a1:push", { kind: "push", at: 1 });
 			expect(await approvals.check(push, api(11, "w1"), BACKGROUND_CONTEXT)).toBeUndefined();
 			expect(await approvals.pushRecentlyApproved("a1", "mac")).toBe(true);
 			expect(await approvals.pushRecentlyApproved("a2", "mac")).toBe(false);
 			expect(await approvals.pushRecentlyApproved(MAIN_SCOPE, "mac")).toBe(false);
 			expect(await approvals.pushRecentlyApproved("a1", "cloud")).toBe(false);
-			// A push a2's user approved, still running: a2's on that machine only.
 			const asked = approvals.check(push, api(21, "w2"), BACKGROUND_CONTEXT);
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			approvals.decide("w2", true);
@@ -270,7 +252,6 @@ describe("the Artifacts write window", () => {
 			expect(held).toEqual([]);
 			expect(await approvals.pushRecentlyApproved("a1", "mac")).toBe(false);
 			expect(await approvals.pushRecentlyApproved("a1", "cloud")).toBe(false);
-			// The same for a granted push, which doesn't wait.
 			state.storage.kv.put("approval-grant:a2:push", { kind: "push", at: 1 });
 			expect(await approvals.check(push, api(21, "m2"), BACKGROUND_CONTEXT)).toBeUndefined();
 			expect(await approvals.pushRecentlyApproved("a2", "mac")).toBe(true);
@@ -352,13 +333,11 @@ describe("in the AgentDO", () => {
 		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toMatchObject([{ id: "c1", agent: { id: inbox.id, name: "Inbox manager", conversationId: inbox.conversationId } }]);
 		expect((await call(stub, "/approvals/c1", "POST", { approve: true, always: true })).status).toBe(200);
 		expect((await call(stub, `/agents/${inbox.id}/grants`)).body.grants).toMatchObject([{ kind: "mcp:gmail:send", label: "Use gmail: send" }]);
-		// Main's list is Main's: unchanged.
 		expect((await call(stub, "/approval-grants")).body.grants).toEqual([]);
 		expect((await call(stub, "/agents/main/grants")).status).toBe(404);
 		expect((await call(stub, "/agents/nobody/grants")).status).toBe(404);
 		expect((await call(stub, `/agents/${inbox.id}/grants?kind=${encodeURIComponent("mcp:gmail:send")}`, "DELETE")).status).toBe(200);
 		expect((await call(stub, `/agents/${inbox.id}/grants`)).body.grants).toEqual([]);
-		// Its repository approvals are listed and revoked with them; Main's list never shows them.
 		await inside(stub, (_instance, state) => state.storage.kv.put(`github-ci-approved:${inbox.id}:me/repo`, { repo: "me/repo", workflows: "w1", trees: ["a"], at: 1 }));
 		expect((await call(stub, `/agents/${inbox.id}/grants`)).body.grants).toMatchObject([{ kind: "ci:me/repo", label: expect.stringContaining("me/repo") }]);
 		expect((await call(stub, "/github-ci")).body.repositories).toEqual([]);
@@ -398,7 +377,6 @@ describe("in the AgentDO", () => {
 		expect(await has(narrow.conversationId, "github_comment")).toBe(false);
 		expect(await has(plain.conversationId, "github_pr")).toBe(false);
 		expect(await has(thread, "github_pr")).toBe(false);
-		// Paused or not, a deleted agent's chat never passes.
 		await call(stub, `/agents/${coder.id}`, "DELETE");
 		expect(await has(coder.conversationId, "github_comment")).toBe(false);
 	});
@@ -436,7 +414,6 @@ describe("in the AgentDO", () => {
 			expect(await checked(1, "post_message", "e1")).toBeUndefined();
 			expect((await checked(inbox.conversationId, "post_message", "e2"))?.block).toContain("still waits in the app");
 			expect(await checked(inbox.conversationId, "history", "e3")).toBeUndefined();
-			// Its own Always is what lets it run unasked, and a revoke takes that back.
 			await inside(stub, (_instance, state) => state.storage.kv.put(`approval-grant:${inbox.id}:mcp:slack:post_message`, { kind: "mcp:slack:post_message", at: 1 }));
 			expect(await checked(inbox.conversationId, "post_message", "e4")).toBeUndefined();
 			expect((await call(stub, `/agents/${inbox.id}/grants?kind=${encodeURIComponent("mcp:slack:post_message")}`, "DELETE")).status).toBe(200);
@@ -453,21 +430,17 @@ describe("in the AgentDO", () => {
 		const token = await mintRunnerToken(stub);
 		const lend = (run: string | undefined, runnerId = "mac") => (stub as unknown as Lender).artifactsRemote(runnerId, token, "dumps", "write", run);
 		const until = Date.now() + PUSH_WINDOW_MS;
-		// Main's run and the agent's both on the Mac.
 		const runs = { 1: 10, [inbox.conversationId]: 20 };
 		const mainKey = await gitRunKey(stub, runs, 1);
 		const agentKey = await gitRunKey(stub, runs, inbox.conversationId);
-		// The agent's window lends Main's push nothing.
 		await inside(stub, (_instance, state) => state.storage.kv.put(`push-approved-until:${inbox.id}:mac`, until));
 		expect(await lend(mainKey)).toMatchObject({ status: 403 });
-		// Main's on another machine neither.
 		await inside(stub, (_instance, state) => state.storage.kv.put("push-approved-until:main:cloud", until));
 		expect(await lend(mainKey)).toMatchObject({ status: 403 });
 		// Main's on the Mac: past the check (no binding in tests, so 503 from the next one); the agent's own covers its push.
 		await inside(stub, (_instance, state) => state.storage.kv.put("push-approved-until:main:mac", until));
 		expect(await lend(mainKey)).toMatchObject({ status: 503 });
 		expect(await lend(agentKey)).toMatchObject({ status: 503 });
-		// A key minted for the Mac says nothing on the cloud machine, and one made up says nothing anywhere.
 		expect(await lend(mainKey, "cloud")).toMatchObject({ status: 403 });
 		expect(await lend(`1.${"0".repeat(32)}`)).toMatchObject({ status: 403 });
 		expect(await lend(undefined)).toMatchObject({ status: 403 });
@@ -493,26 +466,21 @@ describe("in the AgentDO", () => {
 		// The agent's run on the Mac leaves a process behind (its environment holds the run's key), then ends.
 		const left = await gitRunKey(stub, { [coder.conversationId]: 20 }, coder.conversationId);
 		await gitRunKey(stub, {});
-		// Nobody runs there: neither Main's window nor Main's repository approval covers it, and nobody is asked.
 		expect(await runner.artifactsRemote("mac", token, "dumps", "write", left)).toMatchObject({ status: 403, error: expect.stringContaining("run has ended") });
 		expect(await runner.githubCiApproval("mac", token, "me/repo", review(["a"]), left)).toBe("unowned");
 		expect((await runner.githubToken("mac", token, left)).ciGrants).toEqual([]);
-		// Main runs there next, pinned to the Mac (round 3): the process's push is still nobody's, never Main's.
 		const main = await gitRunKey(stub, { 1: 10 }, 1);
 		await inside(stub, (_instance, state) => state.storage.kv.put("pinned-runner", { runnerId: "mac", run: 10 }));
 		expect(await runner.artifactsRemote("mac", token, "dumps", "write", left)).toMatchObject({ status: 403 });
 		expect(await runner.githubCiApproval("mac", token, "me/repo", review(["a"]), left)).toBe("unowned");
 		expect((await runner.githubToken("mac", token, left)).ciGrants).toEqual([]);
-		// The agent's next run gets a new key: the old one stays dead.
 		const next = await gitRunKey(stub, { 1: 10, [coder.conversationId]: 30 }, coder.conversationId);
 		expect(next).not.toBe(left);
 		expect(await runner.githubCiApproval("mac", token, "me/repo", review(["a"]), left)).toBe("unowned");
 		expect((await call(stub, "/approvals")).body.pending).toEqual([]);
-		// Main's own push in its run: Main's cover it.
 		expect(await runner.artifactsRemote("mac", token, "dumps", "write", main)).toMatchObject({ status: 503 });
 		expect(await runner.githubCiApproval("mac", token, "me/repo", review(["a"]), main)).toBe("granted");
 		expect((await runner.githubToken("mac", token, main)).ciGrants).toMatchObject([{ repo: "me/repo" }]);
-		// The agent's push in its new run: Main's approval doesn't cover it, so it asks in the agent's chat.
 		expect((await runner.githubToken("mac", token, next)).ciGrants).toEqual([]);
 		expect(await runner.githubCiApproval("mac", token, "me/repo", review(["a"]), next)).toBe("requested");
 		expect((await call(stub, "/approvals")).body.pending).toMatchObject([{ conversationId: String(coder.conversationId), agentId: coder.id }]);
@@ -530,7 +498,6 @@ describe("in the AgentDO", () => {
 			if (frame.type !== "call") return;
 			if (frame.method !== "exec") return send({ type: "result", id: frame.id, thrown: `unexpected ${frame.method}` });
 			const key = (frame.args[1] as { env?: Record<string, string> } | undefined)?.env?.[GIT_RUN_ENV];
-			// A push from this command, while its run goes: the run's own (Main's), so it asks in Main's chat.
 			void ci.githubCiApproval("mac", token, "me/repo", review(["a"]), key).then((during) => {
 				seen.push({ key, during });
 				send({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } });
@@ -548,9 +515,7 @@ describe("in the AgentDO", () => {
 		expect(seen[0]!.key).toMatch(/^1\.[0-9a-f]{32}$/);
 		expect(seen[1]!.key).toBe(seen[0]!.key);
 		expect(seen.map((s) => s.during)).toEqual(["requested", "pending"]);
-		// The run has ended: the same key is nobody's.
 		expect(await ci.githubCiApproval("mac", token, "me/repo", review(["a"]), seen[0]!.key)).toBe("unowned");
-		// The next run's commands get another key.
 		await turn();
 		expect(seen[2]!.key).not.toBe(seen[0]!.key);
 		socket.close();
@@ -571,11 +536,9 @@ describe("in the AgentDO", () => {
 		expect(await names()).toEqual([]);
 		await edit({ tools: ["mcp"] });
 		expect(await names()).toEqual(["gmail", "slack"]);
-		// Connectors off the record: none, its list kept for later.
 		await edit({ extensions: ["web"] });
 		expect(await names()).toEqual([]);
 		await edit({ extensions: ["web", "connectors"] });
-		// An edit through the app that drops slack cancels the agent's slack card at once; its gmail card stays.
 		const card = (id: string, server: string): Approval => ({ id, what: `Use ${server}: send`, detail: "{}", conversationId: String(inbox.conversationId), at: Date.now(), agentId: inbox.id, grant: { key: `mcp:${server}:send`, label: `Use ${server}: send` } });
 		await inside(stub, (_instance, state) => {
 			state.storage.kv.put("approval:s1", card("s1", "slack"));

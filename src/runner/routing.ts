@@ -59,7 +59,6 @@ export type RoutingInput = {
 	/** A helper's run: the machine the chat it works for uses now, which it goes to while that machine is usable. */
 	readonly parent?: string;
 	readonly now: number;
-	/** How long a chat's work stays on the cloud machine unused. */
 	readonly cloudIdleMs: number;
 };
 

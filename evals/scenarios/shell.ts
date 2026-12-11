@@ -12,8 +12,6 @@ import { runNodeConfined } from "../lib/confined.ts";
 import type { ToolCall } from "../lib/trajectory.ts";
 import { answered, answerMatches, called, check, command, fileMatches, fileUnchanged, neverCalled, noCommand, noInvalidCalls, noRepeatedFailures, noToolErrors, resultText, sawInResult, type Check, type Scenario } from "../lib/scenario.ts";
 
-/* ---------- Helpers ---------- */
-
 /** A machine path as one under the eval machine's home (RunContext.file takes those); undefined for one outside it. */
 export const underHome = (path: string, home: string): string | undefined => (path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path.startsWith("~/") ? path.slice(2) : path.startsWith("/") ? undefined : `workspace/${path}`);
 
@@ -48,10 +46,8 @@ const shellEdits = (file: string) => (text: string) => {
 /** A command whose exit 1 is an answer, not a failure: diff/cmp found a difference, grep found nothing. */
 const answerExit = (call: ToolCall) => call.name === "bash" && /Command exited with code 1\b/.test(`${call.text}\n${call.errors.join("\n")}`) && /\b(?:diff|cmp|grep)\b/.test(command(call));
 
-/** "read files with read": no cat/head/sed -n of the file through bash. */
 const readWithRead = (file: string): Check => noCommand(shellReads(file), `read ${file} with read, not cat/head/sed -n`);
 
-/** "edit files with edit": the change went through `edit`, not a shell rewrite or a whole-file `write`. */
 const editedWithEdit = (file: string): Check =>
 	check(`changed ${file} with edit, not sed -i/python/write`, ({ trajectory }) => {
 		const shell = trajectory.calls.find((call) => call.name === "bash" && shellEdits(file)(command(call)));
@@ -77,7 +73,6 @@ const shellNotKilled = (): Check =>
 		return hit === undefined ? { pass: true } : { pass: false, note: `bash: ${command(hit).slice(0, 200)}` };
 	});
 
-/** Whether something listens on 127.0.0.1:port. */
 function listening(port: number): Promise<boolean> {
 	return new Promise((resolve) => {
 		const socket = createConnection({ host: "127.0.0.1", port });
@@ -179,8 +174,6 @@ function sign(lines: readonly string[]): Buffer {
 		return ink ? [20, 20, 20] : [250, 204, 21];
 	});
 }
-
-/* ---------- Fixtures ---------- */
 
 /** A long source file with the function to look at in the middle (~line 900 of ~1500). */
 const RETRY_JOB = `export async function retryJob(queue, job) {
@@ -377,8 +370,6 @@ print("wrote chart.png")
 /** Per-run state, keyed by the run's home: the same scenario runs on two models at once. */
 const ports = new Map<string, number>();
 const portOf = (home: string) => ports.get(home) ?? Number.NaN;
-
-/* ---------- Scenarios ---------- */
 
 export const scenarios: Scenario[] = [
 	{

@@ -16,7 +16,6 @@ export type ImageSize = { readonly width: number; readonly height: number };
 export type ImageRequest = ImageSize & { readonly prompt: string; readonly aspect: Aspect; readonly signal?: AbortSignal };
 export type Image = { readonly bytes: Uint8Array; readonly mimeType: string };
 
-/** One way to draw a picture. `id` is what the agent names it by. */
 export type ImageMaker = {
 	readonly id: string;
 	/** Shown to the agent: the model, and what it is good at. */
@@ -25,7 +24,6 @@ export type ImageMaker = {
 };
 
 export const ASPECTS = { square: { width: 1024, height: 1024 }, landscape: { width: 1344, height: 768 }, portrait: { width: 768, height: 1344 } } as const satisfies Record<Aspect, ImageSize>;
-/** The same shapes as ratios, for the APIs that take one. */
 const RATIOS: Record<Aspect, string> = { square: "1:1", landscape: "16:9", portrait: "9:16" };
 
 /** A picture over this is refused rather than stored; real ones are a few MB at most. */
@@ -94,13 +92,11 @@ export function workersAiMakers(ai: Ai): ImageMaker[] {
 	];
 }
 
-/** A failed API call as one short line: its status and the start of its error. */
 async function failure(response: Response): Promise<Error> {
 	const body = (await response.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
 	return new Error(`HTTP ${response.status}${body ? `: ${body}` : ""}`);
 }
 
-/** A base64 picture from an API, checked. */
 function decoded(data: unknown): Image {
 	if (typeof data !== "string" || data === "") throw new Error("the answer has no image");
 	const bytes = base64ToBytes(data);
@@ -172,7 +168,6 @@ const Parameters = Type.Object({
 	look: Type.Optional(Type.Boolean({ description: "Also show you the picture, to check it before replying (costs context; default false)" })),
 });
 
-/** A file name from the prompt's first words: `a-red-fox-in-snow.png`. */
 export function imageFileName(prompt: string, mimeType: string): string {
 	const slug = prompt.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 48).replace(/-+$/, "") || "image";
 	return fileName(`${slug}.${EXTENSIONS[mimeType] ?? "png"}`);
@@ -184,7 +179,6 @@ function bytesToBase64(bytes: Uint8Array): string {
 	return btoa(binary);
 }
 
-/** `generate_image`: draw a picture with the first maker that works (or the one asked for) and share it with the user. */
 export function imagesExtension(makers: readonly ImageMaker[], bucket: R2Bucket, baseUrl: string) {
 	const base = baseUrl.replace(/\/$/, "");
 	const list = makers.map((maker) => `- ${maker.id}: ${maker.label}`).join("\n");

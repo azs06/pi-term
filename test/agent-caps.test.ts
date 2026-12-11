@@ -11,8 +11,6 @@ import { AGENT_NOTICE_KIND, capsTiming } from "../src/agents/caps.ts";
 import { REMINDERS_KEY } from "../src/reminders/reminders.ts";
 import { relayProvider, WAITS_FOR_MAC } from "../src/runner/relay-provider.ts";
 
-// Dedicated agents' daily limits, pauses and waits for the Mac (docs/threads.md §18.3, PR 6): src/agents/caps.ts.
-
 /** The chat's model. Its answers cost nothing: a test's spend is written into the usage ledger as the usage hook would. */
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 /** The job model: helpers' and the one that names chats. */
@@ -65,7 +63,6 @@ const settle = (stub: DurableObjectStub) =>
 		}
 	});
 
-/** The user sends a message and waits for its answer. */
 async function ask(stub: DurableObjectStub, id: number | undefined, text: string) {
 	const submitted = await call(stub, `/submit${id === undefined ? "" : `?conversation=${id}`}`, "POST", { text });
 	expect(submitted.status).toBe(200);
@@ -74,7 +71,6 @@ async function ask(stub: DurableObjectStub, id: number | undefined, text: string
 	return settled;
 }
 
-/** Poll until `check` holds (bounded). */
 async function until(check: () => Promise<boolean>) {
 	for (let i = 0; i < 200; i++) {
 		if (await check()) return;
@@ -95,11 +91,9 @@ const make = async (stub: DurableObjectStub, extra: object = {}) => {
 const deliver = (stub: DurableObjectStub, id: string, n: number) =>
 	inside(stub, (instance) => instance.agentCaps.deliver(instance.agents.live(id), { content: `[report ${n}]`, requestId: `background-report:test-${n}`, what: `report ${n}` })) as Promise<string>;
 
-/** Spend for an agent in the usage ledger, as its calls would record it. */
 const spend = (stub: DurableObjectStub, agentId: string, cost: number, at = Date.now()) =>
 	inside(stub, (instance) => instance.usage.record({ at, source: "agent", model: "faux/chat", input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost, agentId, id: `spend-${at}-${cost}-${Math.random()}` }));
 
-/** The lines pi-term wrote into a conversation. */
 const notices = (stub: DurableObjectStub, conversationId: number) =>
 	inside(stub, async (instance) => {
 		const conversation = await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
@@ -109,7 +103,6 @@ const notices = (stub: DurableObjectStub, conversationId: number) =>
 
 const record = (stub: DurableObjectStub, id: string) => call(stub, `/agents/${id}`).then((r) => r.body);
 
-/** What the chat model was asked, as the last user message of each request. */
 const lastUser = (context: any) => JSON.stringify((context.messages as any[]).findLast((m) => m.role === "user")?.content ?? "");
 
 describe("the reservation before an unattended run", () => {
@@ -131,20 +124,16 @@ describe("the reservation before an unattended run", () => {
 		await settle(stub);
 		expect(seen).toEqual([expect.stringContaining("[report 1]")]);
 		expect(await notices(stub, conversationId)).toEqual(["Reddit scout is near its $0.50 daily limit with other work of its running, so report 2 came in without starting a run."]);
-		// What came in reaches the agent's next turn, as pi-term's words, not the user's.
 		const context = JSON.stringify((await call(stub, `/context?conversation=${conversationId}`)).body);
 		expect(context).toContain("[pi-term, not the user: Reddit scout is near its $0.50 daily limit");
 		expect(context).toContain("[report 2]");
-		// Only for the run in flight: no pause, and its reserve is freed when it ends.
 		expect(await record(stub, id)).toMatchObject({ status: "active", today: { runs: 1, overLimit: false } });
 		expect(await inside(stub, (_instance, state) => Array.from(state.storage.kv.list({ prefix: `agent-run:${id}:` })).length)).toBe(0);
 
-		// The day's spend itself over the limit with one more run's reserve: refused, and paused for the rest of the day.
 		await spend(stub, id, 0.05);
 		expect(await deliver(stub, id, 3)).toBe("refused");
 		expect((await notices(stub, conversationId)).at(-1)).toBe("Reddit scout reached its $0.50 daily limit, so report 3 came in without starting a run.");
 		expect(await record(stub, id)).toMatchObject({ status: "paused", pausedReason: "cap" });
-		// Raising the limit lifts it the same day.
 		expect((await call(stub, `/agents/${id}`, "PATCH", { dailyUsd: 1 })).status).toBe(200);
 		expect(await record(stub, id)).toMatchObject({ status: "active" });
 		faux.setResponses([fauxAssistantMessage("Again.")]);
@@ -257,7 +246,6 @@ describe("helpers", () => {
 		const helpers = rows.filter((row: any) => row.source === "side");
 		expect(new Set(helpers.map((row: any) => row.conversation_id)).size).toBe(2);
 		for (const row of helpers) expect(row).toMatchObject({ agent_id: id });
-		// Its helpers' conversations are recorded as working for it, until the purge takes them.
 		for (const row of helpers) expect(await inside(stub, (_instance, state) => state.storage.kv.get(`conversation-agent:${row.conversation_id}`))).toEqual({ agentId: id });
 	});
 
@@ -278,7 +266,6 @@ describe("helpers", () => {
 			await settle(stub);
 		};
 
-		// Under the limit: the report starts a run, counted as one the agent started on its own.
 		await helped("first");
 		expect(seen).toEqual([expect.stringContaining('[Background helper \\"first\\" finished.')]);
 		expect((await record(stub, id)).today.runs).toBe(1);
@@ -289,7 +276,6 @@ describe("helpers", () => {
 		expect(seen).toHaveLength(1);
 		expect(await notices(stub, conversationId)).toEqual(['Reddit scout is paused, so background helper "second"\'s report came in without starting a run.']);
 
-		// Over the limit: likewise.
 		await call(stub, `/agents/${id}`, "PATCH", { paused: false });
 		await spend(stub, id, 0.6);
 		await helped("third");
@@ -318,7 +304,6 @@ describe("the day", () => {
 		// The pause lifts at the next local midnight, 18:00 UTC: the alarm is set for it.
 		expect(await inside(stub, (instance) => instance.agentCaps.nextDue())).toBe(Date.parse("2026-10-20T18:00:00Z"));
 
-		// A second before it: still the 20th.
 		now = Date.parse("2026-10-20T17:59:59Z");
 		await inside(stub, (instance) => instance.agentCaps.sweep());
 		expect(await record(stub, id)).toMatchObject({ status: "paused" });
@@ -358,7 +343,6 @@ describe("failures", () => {
 		await until(async () => (await record(stub, id)).status === "paused");
 		expect(await record(stub, id)).toMatchObject({ status: "paused", pausedReason: "failures" });
 		expect(await notices(stub, conversationId)).toEqual(["Paused: the last 3 runs Reddit scout started on its own failed (model_error). Resume it to try again."]);
-		// Midnight doesn't lift it.
 		await inside(stub, (instance) => {
 			instance.agentCaps.deps.now = () => Date.now() + 2 * 86_400_000;
 		});
@@ -394,12 +378,10 @@ describe("when the Mac sleeps", () => {
 		expect(await inside(stub, (instance) => instance.agentCaps.nextDue())).toBe(held.heldAt + 6 * 60 * 60_000);
 		expect((await record(stub, id)).today.runs).toBe(0);
 
-		// The user's own turn always falls back.
 		claude.setResponses([fauxAssistantMessage("Claude, for the user.")]);
 		expect((await ask(stub, conversationId, "anything new?")).status).toBe("done");
 		expect(JSON.stringify((await call(stub, `/context?conversation=${conversationId}`)).body)).toContain("Claude, for the user.");
 
-		// Still held within the 6 h; skipped after, with what it was kept for the agent.
 		await inside(stub, (instance) => instance.agentCaps.sweep());
 		expect(await notices(stub, conversationId)).toEqual([]);
 		await inside(stub, (instance) => {
@@ -565,7 +547,6 @@ describe("review fixes", () => {
 		expect(helperSaw).toEqual([expect.stringMatching(/Tool call blocked: Reddit scout, which this work is for, reached its \$0\.50 daily limit/)]);
 		expect(fetched).toEqual([]);
 
-		// The user's own turn, over the limit too: its helper's tools run.
 		cheap.setResponses([
 			async (context: any) => (JSON.stringify(context).includes("You name chats") ? fauxAssistantMessage("A title") : fauxAssistantMessage([fauxToolCall("web_fetch", { url: "https://example.com/mine" })], { stopReason: "toolUse" })),
 			fauxAssistantMessage("Found."),
@@ -647,7 +628,6 @@ describe("review fixes", () => {
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get<any>("agent-held:background-report:test-1"))).toMatchObject({ content: "[report 1]" });
 		restore();
 		claude.setResponses([]);
-		// Tried again once its retryAt is due.
 		const due = await inside(stub, (inner) => inner.agentCaps.nextDue());
 		instance.agentCaps.deps.now = () => due;
 		await inside(stub, (inner) => inner.agentCaps.machineConnected());
@@ -811,7 +791,6 @@ describe("review fixes", () => {
 				return fauxAssistantMessage("Got it.");
 			},
 		]);
-		// The alarm, when it is due.
 		await inside(stub, (inner) => {
 			inner.agentCaps.deps.now = () => due;
 		});
@@ -859,7 +838,6 @@ describe("review fixes", () => {
 		});
 		const asked: string[] = [];
 		const helperSaw = await helperOverLimit(stub, id, asked);
-		// Its first request alone reached the model: the one after its blocked tool was never made.
 		expect(asked).toHaveLength(1);
 		expect(helperSaw).toEqual([]);
 		expect(fetched).toEqual([]);
@@ -918,7 +896,6 @@ describe("review fixes", () => {
 		for (let i = 0; i < 3; i++) await inside(stub, (inner) => inner.agentCaps.sweep());
 		expect(submits).toBe(0);
 		expect(await inside(stub, (inner) => inner.agentCaps.nextDue())).toBe(retryAt);
-		// Due: tried once, and put off a minute from then.
 		await inside(stub, (inner) => {
 			inner.agentCaps.deps.now = () => retryAt;
 		});
@@ -1043,7 +1020,6 @@ describe("review fixes", () => {
 		await inside(stub, (_instance, state) => state.storage.kv.put("agent-held:background-report:test-1", { ...held, heldAt: Date.now() - 7 * 3_600_000 }));
 		expect(await inside(stub, (inner) => inner.agentCaps.nextDue())).toBe(reserved.retryAt);
 		await inside(stub, (_instance, state) => state.storage.kv.put("agent-held:background-report:test-1", held));
-		// Due: the alarm's sweep submits it, and the held work goes.
 		restore();
 		claude.setResponses([]);
 		instance.agentCaps.deps.now = () => reserved.retryAt;
@@ -1118,11 +1094,9 @@ describe("no limit", () => {
 		expect((await call(stub, "/agents", "POST", { ...scout, name: "No spend limit", dailyUsd: null })).body).toMatchObject({ dailyUsd: null, runsPerDay: 24 });
 		const noRuns = (await call(stub, "/agents", "POST", { ...scout, name: "No runs limit", dailyUsd: 2, runsPerDay: null })).body;
 		expect(noRuns).toMatchObject({ dailyUsd: 2, runsPerDay: null });
-		// The ceilings are for a limit: past them is still refused.
 		expect((await call(stub, "/agents", "POST", { ...scout, name: "Too much", dailyUsd: 6 })).status).toBe(400);
 		expect((await call(stub, "/agents", "POST", { ...scout, name: "Too many", runsPerDay: 201 })).status).toBe(400);
 
-		// An edit that leaves a limit out keeps it, none included; null clears it, a number sets it back.
 		expect((await call(stub, `/agents/${noRuns.id}`, "PATCH", { purpose: "Something else" })).body).toMatchObject({ dailyUsd: 2, runsPerDay: null });
 		expect((await call(stub, `/agents/${noRuns.id}`, "PATCH", { dailyUsd: null })).body).toMatchObject({ dailyUsd: null, runsPerDay: null });
 		expect((await call(stub, `/agents/${noRuns.id}`, "PATCH", { runsPerDay: 10 })).body).toMatchObject({ dailyUsd: null, runsPerDay: 10 });
@@ -1209,7 +1183,6 @@ describe("no limit", () => {
 				created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)`);
 			sql.exec("INSERT INTO pt_agents (id, conversation_id, name, purpose, model, extensions, daily_usd, runs_per_day, created_by, rev, applied_rev, created_at, updated_at) VALUES ('aold1', 7, 'Old', 'From PR 5', 'faux/chat', '[]', 1.5, 12, 'user', 3, 3, 1, 2)");
 			const agents = new Agents(state.storage);
-			// A second start finds it done.
 			new Agents(state.storage);
 			const notNull = sql.exec<{ name: string; notnull: number }>("PRAGMA table_info(pt_agents)").toArray().filter((column) => column.notnull === 1).map((column) => column.name);
 			const old = agents.get("aold1");

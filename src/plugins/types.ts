@@ -45,7 +45,7 @@ export type Endpoint = {
 	cost?(res: { readonly items: number; readonly settings: Readonly<Record<string, unknown>> }): number;
 };
 
-/** One field of a plugin's settings: `options` are an enum's choices; a list is of strings. */
+/** `options` are an enum's choices; a list is of strings. */
 export type SettingField = {
 	readonly type: "string" | "number" | "boolean" | "enum" | "secret" | "list";
 	readonly label: string;
@@ -82,7 +82,6 @@ export type AuthSpec =
 	  }
 	| { readonly kind: "custom"; readonly id: "github-app" | "atproto-dpop" };
 
-/** One thing a plugin read (a post, a comment, a story): the host renders and frames these. */
 export type Item = {
 	readonly id: string;
 	readonly url?: string;
@@ -102,7 +101,6 @@ export interface ToolCtx {
 	/** Kept at most a day (`ttlMs`, default an hour), then dropped. */
 	readonly cache: { get<T>(key: string): T | undefined; put(key: string, value: unknown, ttlMs?: number): void };
 	readonly conversationId: string;
-	/** The dedicated agent the call works for, if any. */
 	readonly agentId?: string;
 	/** The signed-in account's own id, which `{me}` in an endpoint's path matches; unset while unknown (and in `status`). */
 	readonly me?: string;
@@ -162,7 +160,6 @@ export interface PluginTool<A extends TSchema = TSchema> {
 /** Other people's words a write answers, for its card: who wrote them ("@alice"), the words as plain text, and a link. */
 export type Quote = { readonly author: string; readonly text: string; readonly url?: string };
 
-/** What a write's `precheck` found: why it can't go out, or what its card quotes and notes. */
 export type Precheck = { readonly refused?: string; readonly quote?: Quote; readonly notes?: readonly string[] };
 
 /**
@@ -202,7 +199,6 @@ export interface Watch<P extends TSchema = TSchema> {
 	read(params: Static<P>, cursor: string | undefined, ctx: ToolCtx): Promise<{ readonly items: readonly Item[]; readonly cursor?: string }>;
 }
 
-/** Types a watch: its parameters from `params`. */
 export function pluginWatch<P extends TSchema>(watch: Watch<P>): Watch {
 	return watch as unknown as Watch;
 }
@@ -251,19 +247,16 @@ export interface Plugin {
 	status?(ctx: ToolCtx): Promise<PluginStatus>;
 }
 
-/** What a plugin's `status` says of its access. */
 export type PluginStatus = { readonly ok: boolean; readonly reason?: string; readonly sunset?: string; readonly me?: string; readonly handle?: string };
 
 /** How a plugin tool may run, as the user set it: reads run unasked by default, writes always ask. Settings only tighten. */
 export type ToolSetting = "auto" | "ask" | "off";
 
-/** What approvals need of a plugin tool's call (src/approvals/approvals.ts). */
 export type PluginCall = {
 	/** The plugin's id: a sign-out or a new account drops its cards. */
 	readonly plugin: string;
 	readonly effect: Effect;
 	readonly setting: ToolSetting;
-	/** A read that sends the model's own words out (`PluginTool.sendsText`). */
 	readonly sendsText?: boolean;
 	/**
 	 * The card, built by the host: the label and the account it acts as, then every argument in full; for a write whose

@@ -1,8 +1,4 @@
-/*
- * Markdown as the words it shows, for a line that can't draw it (a preview, a folded card's first line, a row's summary,
- * a tooltip): parsed by marked, as a reply is, so `**bold**`, `- ` lists, `# ` headings, `[words](url)`, images, code
- * ticks and fences never show as written. A link keeps its words, an image its alt text, code its text.
- */
+// Markdown as the words it shows, parsed by marked as a reply is, so no syntax shows as written
 import { Marked, type Token, type TokenizerObject, type Tokens } from "marked";
 
 // Strikethrough only with double tildes, as lib/markdown.ts draws it: a path like ~/workspace/a.gif keeps its tilde.
@@ -16,7 +12,6 @@ const plain = new Marked({
 	} as unknown as TokenizerObject,
 });
 
-/** Each token's words, its blocks apart by `\n`. */
 function words(tokens: readonly Token[] | undefined): string {
 	if (!tokens) return "";
 	let out = "";
@@ -73,7 +68,6 @@ function decode(text: string): string {
 	return text.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, name: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'" })[name] ?? _);
 }
 
-/** The words of some Markdown, its blocks and lines kept apart by `\n`. */
 export function plainLines(text: string): string[] {
 	let tokens: Token[];
 	try {
@@ -87,12 +81,10 @@ export function plainLines(text: string): string[] {
 		.filter(Boolean);
 }
 
-/** The words of some Markdown on one line. */
 export function plainWords(text: string): string {
 	return plainLines(text).join(" ");
 }
 
-/** The first line of words (a folded card's peek). */
 export function plainFirstLine(text: string): string {
 	return plainLines(text)[0] ?? "";
 }

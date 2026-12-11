@@ -1,4 +1,3 @@
-// The styleguide's shell: the nav, the theme and touch switches, and each example's markup shown under it.
 // Plain JS, no build: open any page from the repository in a browser.
 
 const PAGES = [
@@ -62,7 +61,6 @@ const applyTouch = () => {
 applyTouch();
 touch.addEventListener("change", applyTouch);
 
-// Each example's markup, as written, under it.
 const indent = (html) => {
 	const lines = html.replace(/^\n+|\s+$/g, "").split("\n");
 	const pad = Math.min(...lines.filter((l) => l.trim()).map((l) => l.match(/^\t*/)[0].length));

@@ -8,9 +8,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { OLD_RESULT_KEEP_CHARS, OLD_RESULT_MAX_CHARS, runStart, shortenOldResults, shortenResult } from "../src/agents/old-results.ts";
 
-// An agent's requests send the big tool results of its earlier runs cut short (src/agents/old-results.ts); the stored
-// transcript, and every other chat's requests, keep them whole.
-
 const user = (text: string, timestamp = 1): UserMessage => ({ role: "user", content: text, timestamp });
 const system = (): Message => ({ role: "system", content: "", sections: { a: "b" }, timestamp: 1 });
 const calls = (...ids: string[]): AssistantMessage => ({
@@ -121,10 +118,8 @@ describe("shortenOldResults", () => {
 		for (const index of shortened) expect(textOf(sent[index]).length).toBeLessThan(OLD_RESULT_KEEP_CHARS + 300);
 		expect(textOf(sent[12])).toBe(page);
 		expect(textOf(sent[15])).toBe(page);
-		// Every call still has its result, right after it.
 		const ids = sent.flatMap((message) => (message.role === "toolResult" ? [message.toolCallId] : []));
 		expect(ids).toEqual(["a", "b", "c", "d", "e"]);
-		// The next run cuts the same results to the same bytes, and the one that ended too.
 		const later = shortenOldResults([...messages, answer("three"), user("run 4")])!;
 		expect(JSON.stringify(later.slice(0, 9))).toBe(JSON.stringify(sent.slice(0, 9)));
 		expect(textOf(later[12]).length).toBeLessThan(OLD_RESULT_KEEP_CHARS + 300);
@@ -137,11 +132,8 @@ describe("shortenOldResults", () => {
 	});
 });
 
-// In the object: an agent's second run sends its first run's page cut short; a thread's sends it whole.
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
-/** What web_fetch reads: a long page per URL. */
 const pageOf = (url: string) => `# ${url}\n\n${"word ".repeat(2000)}`;
 
 beforeEach(() => {
@@ -210,7 +202,6 @@ describe("an agent's requests", () => {
 		expect(JSON.stringify(oneNow)).toBe(JSON.stringify(oneThen));
 		expect(textOf(two)).toContain(pageOf("https://example.com/two"));
 
-		// The transcript keeps the page whole, and the request's result is what shortenResult makes of it.
 		const stored = await inside(stub, async (instance) => {
 			const conversation = await instance.harness.conversation(id, BACKGROUND_CONTEXT);
 			const page = await conversation.entries({}, 200, undefined, BACKGROUND_CONTEXT);

@@ -23,7 +23,6 @@ export type ConvView = {
 	ids: readonly string[];
 	/** Each row by id; a row's object is the same while it is unchanged (during streaming only the live rows change). */
 	items: ReadonlyMap<string, TranscriptItem>;
-	/** Whether the chat has any row (the empty state shows while it has none and isn't busy). */
 	hasItems: boolean;
 	/** The server holds entries before the oldest here: its snapshot left them out (state.js readEarlier reads them). */
 	earlier: boolean;
@@ -51,11 +50,9 @@ export type ConvView = {
 };
 
 export type SessionSlice = {
-	/** The socket is open. */
 	connected: boolean;
 	/** This device was removed in Settings on another one: off the line until it is used again (store/connection.ts). */
 	removed: boolean;
-	/** Sends not yet acknowledged (the connection chip counts them while offline). */
 	unsent: number;
 	/** The chat whose snapshot is shown (not one still loading after openChat). */
 	loadedFocus?: number;
@@ -63,7 +60,6 @@ export type SessionSlice = {
 	partial?: boolean;
 	/** The chat the server couldn't send (an `error` naming it as `attach`): its snapshot won't come unless asked again. */
 	attachFailed?: number;
-	/** The temporary chat, while there is one (store/chat.ts). */
 	temp?: Temp;
 	/** A keep sent and not yet answered: the chat stays temporary until its ack. */
 	keeping: boolean;
@@ -84,9 +80,7 @@ export type PrefsSlice = {
 	theme: Theme;
 	/** The sidebar is open (docked on a wide screen, a drawer on a phone): body[data-sidebar]. */
 	sidebarOpen: boolean;
-	/** The Agents section is unfolded. */
 	agentsOpen: boolean;
-	/** The Projects section is unfolded. */
 	projectsOpen: boolean;
 	/** The added projects whose sessions are folded away under their row in the sidebar, by id. */
 	foldedProjects: readonly string[];
@@ -96,7 +90,6 @@ export type PrefsSlice = {
 	changesOpen: boolean;
 };
 
-/** What an agent's page shows (agents region): the New agent form, an agent's settings, or Main's proposal's form. */
 export type AgentSheetTarget = { mode: "new" } | { mode: "settings"; agentId: string } | { mode: "proposal"; approval: Approval };
 
 export type UiSlice = {
@@ -105,7 +98,6 @@ export type UiSlice = {
 	viewAsked: number;
 	/** The added project whose page is shown (#p/<id>), while one is. */
 	projectShown?: string;
-	/** Add project's sheet is open. */
 	projectSheet: boolean;
 	/** Leaving a temporary chat with messages asks first (composer's #temp-end dialog); `keep`: Keep it is offered. */
 	tempLeave?: { keep: boolean };
@@ -137,7 +129,6 @@ export type ChatsSlice = {
 export type AppState = { conv: ConvView; session: SessionSlice; composer: ComposerSlice; chats: ChatsSlice; prefs: PrefsSlice; ui: UiSlice };
 
 let draftKeys = 0;
-/** A draft with nothing in it, under a key of its own. */
 export function newDraft(): Draft {
 	return { key: ++draftKeys, text: "", photos: [], attachments: [] };
 }
@@ -184,12 +175,10 @@ export const app = createStore<AppState>()(
 	})),
 );
 
-/** Merge `change` into one slice. */
 export function patch<K extends keyof AppState>(slice: K, change: Partial<AppState[K]>): void {
 	app.setState((s) => ({ [slice]: { ...s[slice], ...change } }) as Pick<AppState, K>);
 }
 
-/** Pin the chat to its newest message (the transcript scrolls there on its next paint). */
 export function pinToBottom(): void {
 	app.setState((s) => ({ ui: { ...s.ui, stick: s.ui.stick + 1 } }));
 }

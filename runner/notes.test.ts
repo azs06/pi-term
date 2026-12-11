@@ -36,7 +36,6 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-/** One machine: its notes folder (granted read-write, minus `deny`), its protected git dir, and the reports it sent. */
 /**
  * The Worker's media API and the confined helper's file operations, faked over `r2`: an upload copies the file into
  * it, and a download is a `data:` URL, fetched and checked by the real downloadFile.
@@ -1346,8 +1345,7 @@ it("never fetches inside a repository whose gitlink both machines replaced, when
 
 /**
  * The policy for a git repository of its own inside the workspace (a folder holding a `.git` folder, file or link, as
- * the disk says, never the index): it is never synced, either way, and the sync report says so. The cases below are
- * the state table in the pull request, one test each.
+ * the disk says, never the index): it is never synced, either way, and the sync report says so.
  */
 
 const NOT_SYNCED = (path: string) => `${path} (a git repository of its own: not synced)`;

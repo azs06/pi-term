@@ -41,7 +41,6 @@ describe("the vault", () => {
 		expect(await vault.open("plugin:reddit", sealed)).toBeUndefined();
 		// Another domain under the same secret is another key: a plugin's value can't be read as a connector's.
 		expect(await new Vault("pi-term connectors", KEY).open("plugin:x", sealed)).toBeUndefined();
-		// A fresh IV each time.
 		expect((await vault.seal("plugin:x", 1)).iv).not.toBe((await vault.seal("plugin:x", 1)).iv);
 
 		const keyless = new Vault("pi-term plugins", undefined);

@@ -25,7 +25,6 @@ export function confinedProfile(reads: readonly string[], scratch: string): stri
 	return `${seatbeltProfile(strict, [node, canonical(node)])}(deny network*)\n(deny process-fork)\n`;
 }
 
-/** Run `node` with `args` confined (see the top), in `cwd`, reading `reads` too. */
 export function runNodeConfined(args: readonly string[], options: { cwd: string; reads: readonly string[]; timeoutMs?: number }): Confined {
 	if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")) return { ok: false, stdout: "", stderr: "", error: "agent-written code runs only under macOS's sandbox (sandbox-exec), which this computer lacks" };
 	const scratch = mkdtempSync(join(tmpdir(), "pte-check-"));

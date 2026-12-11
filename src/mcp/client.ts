@@ -21,7 +21,6 @@ export type McpServerConfig = {
 /** Connector names: lower-case, short, usable in a URL path. */
 export const SERVER_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 
-/** Why a server's name or URL can't be used, or undefined when both are fine. */
 export function serverProblem(name: string, url: string): string | undefined {
 	if (!SERVER_NAME.test(name)) return "the name must be 1-32 lower-case letters, digits, - or _, starting with a letter";
 	let parsed: URL;
@@ -56,7 +55,6 @@ const ERROR_CHARS = 500;
 /** Same-server redirects followed for one request (a trailing slash added, say); more fails it. */
 const MAX_REDIRECTS = 3;
 
-/** Parse the JSON-RPC message answering `id` from a response body (JSON, or SSE `data:` lines). */
 export function rpcAnswer(body: string, contentType: string, id: number): { result?: unknown; error?: { message?: string; code?: number } } | undefined {
 	const candidates: unknown[] = [];
 	if (contentType.includes("text/event-stream")) {

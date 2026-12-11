@@ -28,7 +28,6 @@ describe("the activity Today shows", () => {
 			now += KEPT_MS + 1;
 			activity.record({ id: "job:j1:2", kind: "job", outcome: "quiet", title: "Brief: nothing new", text: "", jobId: "j1" });
 			expect(activity.list().map((event) => event.id)).toEqual(["job:j1:2"]);
-			// At most MAX_KEPT.
 			for (let i = 0; i < MAX_KEPT + 5; i++) activity.record({ id: `job:n:${i}`, kind: "job", outcome: "quiet", title: "n", text: "", at: now + i });
 			expect(activity.list({ limit: 10_000 })).toHaveLength(500);
 			expect(state.storage.sql.exec("SELECT count(*) AS n FROM pt_activity").one().n).toBe(MAX_KEPT);

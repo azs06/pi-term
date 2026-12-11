@@ -1,7 +1,3 @@
-/*
- * Settings → Git: security policies, pre-defined push approvals (src/approvals/), editable default & per-repo protected
- * branches (src/github/branches.ts), and repositories approved for GitHub Actions CI & workflow inspection.
- */
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -377,7 +373,6 @@ function ProtectedBranches({
 				className="connector-add settings-card"
 				ref={add}
 				onToggle={() => {
-					// A new repo starts from the defaults, to edit from there.
 					if (add.current?.open && !field("protect").value) field("protect").value = defaults.join(", ");
 				}}
 			>

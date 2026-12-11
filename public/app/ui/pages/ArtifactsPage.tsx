@@ -1,4 +1,3 @@
-/* Artifacts: the apps the agent built and the files it shared (src/gallery.ts), counted in the sidebar, all on a page. */
 import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
 import { memo, type ReactNode, useEffect, useState } from "react";
@@ -41,16 +40,13 @@ const STARTERS: readonly { label: string; prompt: string; icon: string }[] = [
 	{ label: "Shareable report", prompt: "Create a clean shareable report page summarizing ", icon: FILE_ICON },
 ];
 
-/** Open a link in a new tab, without handing the page to it (the ⋯ menu's Open rows). */
 function openTab(url: string): void {
 	window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** #artifacts: the apps the agent built and the files it shared. */
 export function ArtifactsPage() {
 	const shown = useTab() === "artifacts";
 	const { data: artifacts = [] } = useQuery(galleryQuery);
-	/** The page's filter: all, app, page, or file. */
 	const [artifactKind, setArtifactKind] = useState<Kind>("all");
 	const [search, setSearch] = useState("");
 	const [publicOnly, setPublicOnly] = useState(false);
@@ -76,7 +72,6 @@ export function ArtifactsPage() {
 					</button>
 				)}
 			</PageHead>
-			{/* Unified search + kind filter + public toggle once there is at least one artifact. */}
 			{artifacts.length > 0 && (
 				<div className="artifact-toolbar">
 					<div className="artifact-search">
@@ -145,7 +140,7 @@ export function ArtifactsPage() {
 					</button>
 				</div>
 			) : (
-				/* Drawn only while the page shows, as before: the sidebar's count is all a hidden page needs. */
+				/* The sidebar's count is all a hidden page needs */
 				<ul id="artifacts-grid" className="artifact-grid">
 					{shown && cards.map((item) => <ArtifactCard key={item.kind === "file" ? `file:${item.id}` : `app:${item.name}`} item={item} />)}
 				</ul>
@@ -154,7 +149,6 @@ export function ArtifactsPage() {
 	);
 }
 
-/** #artifacts-count: how many, after Artifacts in the sidebar's views. */
 export function ArtifactsCount() {
 	const { data: artifacts = [] } = useQuery(galleryQuery);
 	return <span id="artifacts-count" className="nav-hint">{artifacts.length ? String(artifacts.length) : ""}</span>;
@@ -307,7 +301,6 @@ function TextPreview({ kind, name, text }: { kind: PreviewKind; name: string; te
 	);
 }
 
-/** An app or a page, never loaded on the list: a window drawn for it, its name as the title; a page's text lines and picture, an app's fields and button. */
 function SiteTile({ kind, name }: { kind: "app" | "page"; name: string }) {
 	return (
 		<span className="tile-window" data-kind={kind}>
@@ -340,7 +333,6 @@ function SiteTile({ kind, name }: { kind: "app" | "page"; name: string }) {
 	);
 }
 
-/** A PDF: a page with its corner folded, its lines, and its kind. */
 function PdfTile() {
 	return (
 		<span className="tile-sheet">
@@ -352,7 +344,6 @@ function PdfTile() {
 	);
 }
 
-/** Any other file: its extension on a plain sheet, the paperclip over it. */
 function FileTile({ name }: { name: string }) {
 	const ext = extension(name);
 	return (
@@ -363,7 +354,6 @@ function FileTile({ name }: { name: string }) {
 	);
 }
 
-/** Whether the picture at `url` has loaded (none asked: false). It goes in the card only then, in its icon's place. */
 function useLoaded(url: string | undefined): boolean {
 	const [loaded, setLoaded] = useState(false);
 	useEffect(() => {
@@ -380,11 +370,6 @@ function useLoaded(url: string | undefined): boolean {
 	return loaded;
 }
 
-/**
- * An artifact's ⋯ menu, at its card's foot: it opens the public version (when there is one) or the private one in a new
- * tab, copies the public link when there is one (else the private one), makes it public or private again, and deletes it
- * for good, once confirmed (an app goes with every version and its public link; a file with its public link).
- */
 function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (on: boolean) => void }) {
 	async function remove() {
 		setDeleting(true);

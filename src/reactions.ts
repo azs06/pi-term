@@ -32,7 +32,6 @@ export const REACTIONS: readonly string[] = ["👍", "👎", "❤️", "😂", "
 
 const EXCERPT_CHARS = 80;
 
-/** The first words of a message, on one line, for memory's line about a reaction. */
 export function excerpt(text: string): string {
 	const line = text.replace(/\s+/g, " ").trim();
 	return line.length <= EXCERPT_CHARS ? line : `${line.slice(0, EXCERPT_CHARS).trimEnd()}…`;
@@ -75,7 +74,6 @@ const ReactParameters = Type.Object({
 
 const REACT_PROMPT = `You can react to the user's message with an emoji (the react tool), as people do in a chat. React when it says something a reply would only pad: thanks, good news, a done task, something funny. A reaction can go with a reply or stand in for one; don't react to every message. The user can react to your replies too; their reactions show in memory as their own lines, and are feedback to take into account, not requests.`;
 
-/** The agent's `react` tool, in the main chat only. */
 export function reactionsExtension(deps: { root: () => Conversation; memory: () => Memory }) {
 	const isRoot = (conversationId: ConversationId) => conversationId === deps.root().id;
 	const fail = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });

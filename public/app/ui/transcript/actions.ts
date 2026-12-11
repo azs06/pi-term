@@ -1,7 +1,3 @@
-/*
- * What a message offers under it (Rows.tsx MessageActions) and in its long-press menu (MessageMenu.tsx): which
- * actions, what Copy copies, and what Edit puts in the composer.
- */
 import type { AssistantItem, TranscriptItem, UserItem } from "../../store/types.ts";
 
 export type MessageAction = "copy" | "edit" | "react";
@@ -37,10 +33,6 @@ export function lastReplyId(ids: readonly string[], items: ReadonlyMap<string, T
 	return undefined;
 }
 
-/**
- * The composer's text after Edit: the message's words, to change and send as a new message. Words already typed there
- * are kept, the message's after them, so Edit never throws a draft away.
- */
 export function editedDraft(draft: string, text: string): string {
 	return draft.trim() === "" ? text : `${draft.replace(/\s+$/, "")}\n\n${text}`;
 }

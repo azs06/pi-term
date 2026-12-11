@@ -17,10 +17,8 @@ import { closeSheet, discardSheetEdits, followMainRow, MAIN_ID, openAgentSheet, 
 type AgentRoute = Extract<ChatRoute, { kind: "agent-page" }>;
 type Tab = "profile" | "configure";
 
-/** The fields on an agent's Overview tab; every other field is on Configure (a refused one opens its tab). */
 const PROFILE_FIELDS = new Set(["name", "avatar", "color", "face", "purpose"]);
 
-/** Which tabs of an agent's page hold unsaved edits (Overview = PROFILE_FIELDS; Configure = everything else). */
 export function dirtyTabs(fields: Record<string, unknown> | undefined, pristine: Record<string, unknown> | undefined): { profile: boolean; configure: boolean } {
 	let profile = false;
 	let configure = false;
@@ -33,14 +31,6 @@ export function dirtyTabs(fields: Record<string, unknown> | undefined, pristine:
 	return { profile, configure };
 }
 
-/**
- * #agent-page: an agent's page in the chat's place, as Settings is: its fields, always editable, on two tabs, Overview
- * (#a/<id>) and Configure (#a/<id>/configure), saved together by the Save pill; the New agent form (#a/new, from Main's
- * proposal card #a/new?from=<card>), one page with Cancel and Create agent; or Main's own (#a/main), one page with its
- * name, face and model (it can't be paused or deleted). The URL says which; the sheet store (sheet.ts) holds what is
- * read and typed, and follows it. Switching tabs keeps what is typed; leaving with edits not saved asks first
- * (route.ts setLeaveGuard).
- */
 export function AgentPage() {
 	const shown = useTab() === "agent-page";
 	const { chat } = useRoute();
@@ -57,7 +47,6 @@ export function AgentPage() {
 	const last = useRef<AgentRoute | undefined>(undefined);
 	if (chat.kind === "agent-page") last.current = chat;
 	const at = shown ? last.current : undefined;
-	/** Which page this is: an agent's (either tab), or the form (from a card, or not). */
 	const target = at ? (at.new ? `new:${at.from ?? ""}` : `id:${at.id}`) : undefined;
 	const tab: Tab = at?.tab === "configure" ? "configure" : "profile";
 	const proposal = at?.new && at.from ? approvals.find((each) => each.id === at.from && each.kind === "agent") : undefined;
@@ -79,7 +68,6 @@ export function AgentPage() {
 	}, [target, connected, proposal?.id]);
 	if (sheet) hadSheet.current = true;
 
-	// Leaving the page: nothing of it is kept, and nothing guards it.
 	useEffect(() => {
 		if (shown) return;
 		opened.current = undefined;
@@ -183,7 +171,6 @@ export function AgentPage() {
 	// Main's page follows its row (its name, face and model as the rows carry them), and waits for it on a cold link.
 	const mainRow = useConv((c) => (sheet?.id === MAIN_ID ? c.summaries.find((r) => r.kind === "main") : undefined));
 	useEffect(() => followMainRow(), [mainRow, sheet?.key]);
-	// Its record read again when Main has set a new brief.
 	const briefAt = useApp((s) => (sheet?.mode === "settings" ? (s.conv.summaries.find((r) => r.agent?.id === sheet.id)?.agent as { briefAt?: number } | undefined)?.briefAt : undefined));
 	useEffect(() => refreshBriefShown(), [briefAt, sheet?.record?.briefAt]);
 
@@ -214,10 +201,6 @@ export function AgentPage() {
 	);
 }
 
-/**
- * Overview | Configure: unified segmented pill tab control above the agent's sections (matching Settings, Memory,
- * Artifacts, Usage, Files, and Changes; the URL is replaced and focus stays on the tab button).
- */
 export function Tabs({ tab, name, pick, dirty }: { tab: Tab; name: string; pick: (to: Tab) => void; dirty?: { profile: boolean; configure: boolean } }) {
 	return (
 		<nav className="segmented agent-tabs" aria-label={`${name}: overview or configure`}>
@@ -245,10 +228,6 @@ export function Tabs({ tab, name, pick, dirty }: { tab: Tab; name: string; pick:
 	);
 }
 
-/**
- * The page's header: an agent's face, its name (the bar's title) and its state in words beside its dot, then Pause or
- * Resume and Open chat (primary); Main's, the same without Pause; the New agent form, Cancel and Create agent.
- */
 function Head(props: { sheet: Sheet; wide: boolean; onLeave: () => void }) {
 	// Two components, not an early return: the page stays mounted while it turns from an agent's to Main's, and each has
 	// hooks of its own.
@@ -297,7 +276,7 @@ function AgentHead({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** Main's header: its face, its name, its state beside its dot, and Open chat. Main is never paused or deleted. */
+/** No Pause: Main is never paused or deleted. */
 function MainHead() {
 	const tile = useMainTile();
 	const run = useMainRun();

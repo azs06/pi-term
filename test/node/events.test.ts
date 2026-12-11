@@ -27,12 +27,9 @@ it("reads the active transcript as pi-durable 1.0's view held it: the newest hea
 	expect(ids(await activeEntries(conversation, 9 as never, BACKGROUND_CONTEXT))).toEqual([7, 4, 6, 8, 9]);
 	// Up to an earlier entry: the marker before it.
 	expect(ids(await activeEntries(conversation, 6 as never, BACKGROUND_CONTEXT))).toEqual([5, 3, 4, 6]);
-	// Never compacted, or empty.
 	expect(ids(await activeEntries(history([{ id: 1 }, { id: 2 }, { id: 3 }]), 3 as never, BACKGROUND_CONTEXT))).toEqual([1, 2, 3]);
 	expect(await activeEntries(history([]), undefined, BACKGROUND_CONTEXT)).toEqual([]);
 });
-
-// --- Each commit translated by itself, however busy the listener is -------------------------------------------------
 
 type Ops = Parameters<typeof applyImmutable>[1];
 const CONVERSATION = { id: 1 };
@@ -167,7 +164,6 @@ it("keeps a tool's sliding output right across commits that each trim and append
 
 it("sends a whole run's start and end though the run came and went while the listener was busy", async () => {
 	const idle = { conversation: CONVERSATION, entries: [user(1), assistant(2, "earlier")], docs: { "pi.live": {}, "pi.usage": { a: 1 } } };
-	// A run that fails.
 	const failed = await streamOf(idle, { 11: { id: 11, conversationId: 1, status: "unanswered", reason: "model_error", requestId: "r" } });
 	let heard = busyListener(failed.stream);
 	failed.commit([["s", ["docs", "pi.usage", "a"], 2]]);
@@ -180,7 +176,6 @@ it("sends a whole run's start and end though the run came and went while the lis
 	expect(heard.batches.flat().filter((event) => event.type === "run_start" || event.type === "run_end")).toEqual([{ type: "run_start", inputs: [11] }, { type: "run_end", inputs: [11] }]);
 	await failed.stream.stop();
 
-	// A run that answers.
 	const answered = await streamOf(idle, { 11: { id: 11, conversationId: 1, status: "done", requestId: "r" } });
 	heard = busyListener(answered.stream);
 	answered.commit([["s", ["docs", "pi.usage", "a"], 2]]);
@@ -226,7 +221,6 @@ it("ends once: stopped, aborted, when its listener throws, and after the last co
 	expect(stopped.detached()).toBe(1);
 	expect(await stopped.stream.closed).toEqual({ kind: "stopped" });
 
-	// Aborted through the context it was made with.
 	const abort = new AbortController();
 	const aborted = await streamOf(first, {}, { abortSignal: abort.signal } as Context);
 	abort.abort();

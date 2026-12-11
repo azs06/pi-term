@@ -54,7 +54,6 @@ const PREVIEW_PENDING_MS = 10_000;
 const PREVIEW_BACKOFF_MS = 5 * 60_000;
 import { deployStatusExtension } from "./deploy/status-tool.ts";
 
-/** How long a deploy status read is served again (deploy_status, GET /deploys). */
 const DEPLOY_CACHE_MS = 30_000;
 import { type AgentsReadDeps, agentsExtension, agentsReadExtension, setupLink } from "./agents/extension.ts";
 import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
@@ -273,7 +272,6 @@ const SESSION_PHOTOS_SENT_PREFIX = "session-photos-sent:";
  * title), on `pi/session` until its first message names it (nameUnnamedSession).
  */
 const SESSION_UNNAMED_PREFIX = "session-unnamed:";
-/** What the title model is asked for a session's branch (sessionBranchWords). */
 const BRANCH_PROMPT =
 	"You name git branches. Reply with a name for the coding task below: 2 to 5 lowercase English words joined by hyphens, saying what the work is (add-pricing-page, fix-login-redirect). Translate a task that isn't in English. No prefix, no quotes, nothing else.";
 /** The longest a session's start or first message waits for that name before the task's own first words are used. */
@@ -547,7 +545,6 @@ function sanitizeAccess(access: unknown, plain: (value: unknown, max: number) =>
 	};
 }
 
-/** The runner's current socket: the newest one not replaced by a later connection. */
 function currentRunnerSocket(sockets: WebSocket[]): WebSocket | undefined {
 	let best: { socket: WebSocket; acceptedAt: number } | undefined;
 	for (const socket of sockets) {
@@ -566,7 +563,6 @@ function currentRunnerSocket(sockets: WebSocket[]): WebSocket | undefined {
  */
 export const runnerTiming = { staleMs: 70_000, checkMs: 10_000, freshMs: 5_000, quietMs: 30_000, answerMs: 5_000 };
 
-/** Tools that run on a machine; their results say which. */
 const MACHINE_TOOLS = new Set(["read", "write", "edit", "bash"]);
 
 /** One of the user's machines as the prompt lists it: from its last hello, so it reads the same asleep or awake. */
@@ -665,7 +661,6 @@ function machineExtension(
 	});
 }
 
-/** A machine's platform as the prompt says it. */
 function platformText(hello: RunnerHello | undefined): string | undefined {
 	const os = hello?.os ?? hello?.platform;
 	return os === undefined ? undefined : os === "darwin" ? "macOS" : os === "linux" ? "Linux" : os === "wsl" ? "Linux under Windows (WSL)" : os;
@@ -703,7 +698,6 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 	return lines.join("\n");
 }
 
-/** The machine section for a user with several machines: each listed, then how a chat moves between them. */
 function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHello | undefined, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
 	const listed = machines.map(({ id, name, primary, restricted, hello }) => {
 		const about = [`id "${id}"`, platformText(hello), hello?.home === undefined ? undefined : `home ${hello.home}`, primary ? "primary" : undefined, restricted ? "Restricted: only the file and shell tools work there (no GitHub, workspace sync, Artifacts or standing-instruction changes)" : undefined].filter((part) => part !== undefined);
@@ -782,8 +776,7 @@ type Pin = {
 	readonly lost?: true;
 };
 
-/** How a start of the cloud machine ended; `reason` is what the agent is told (no secrets). */
-/** How a start of the cloud machine ended; a failed one says why, and the credential stamp it was made with (none if it never got one). */
+/** How a start of the cloud machine ended; a failed one says why (`reason` is what the agent is told, no secrets), and the credential stamp it was made with (none if it never got one). */
 type CloudStart = { readonly up: true } | { readonly up: false; readonly reason: string; readonly stamp?: number };
 /** How a restore of ~/cloud on a fresh machine ended: `restored`, ready for use (`error`: short, for the agent). */
 type CloudRestore = { readonly restored: true } | { readonly restored: false; readonly error: string };
@@ -882,7 +875,6 @@ const pinned = (key: string) => (key === PIN_PREFIX ? ROOT_CONVERSATION_ID : Num
 const agentPushKey = (conversationId: ConversationId | number) => `agent-push:${conversationId}`;
 const AGENT_PUSHES_KEPT = 50;
 
-/** When an agent runs on its own, as GET /agents and its sidebar row show it (`AgentDO.agentRuns`). */
 type AgentRuns = {
 	readonly schedule: Schedule | null;
 	readonly gate: Gate | null;
@@ -933,7 +925,6 @@ type PendingSignIn = {
 	from?: { addedAt: number; revision: number };
 };
 
-/** The bearer token a stored credential gives. */
 function bearerOf(secret: ConnectorSecret | undefined): string | undefined {
 	if (secret === undefined) return undefined;
 	return secret.kind === "token" ? secret.token : secret.access;
@@ -989,7 +980,6 @@ export type AgentDeps = {
 	pluginFetch?: typeof fetch;
 };
 
-/** A Worker secret (or var) by name, when it is text. */
 function workerSecret(env: Env, name: string): string | undefined {
 	const value = (env as unknown as Record<string, unknown>)[name];
 	return typeof value === "string" ? value : undefined;
@@ -1023,7 +1013,6 @@ function webAccess(env: Env): WebAccess {
  */
 export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120_000, mintMs: 15_000 };
 
-/** A cloud machine's answer to a notes flush (NotesFlushed). */
 type FlushAnswer = Omit<NotesFlushed, "type" | "id">;
 
 /** Builds the model registry. Tests replace it to run on the faux provider. */
@@ -1077,7 +1066,6 @@ const PURGE_RECHECK_MS = 60 * 60_000;
 /** ...until the oldest has waited this long: then it restarts with clients connected (they reconnect), once idle. */
 const PURGE_FORCE_MS = 24 * 60 * 60_000;
 
-/** How long a proposed forget can be confirmed. */
 const PROPOSAL_TTL_MS = 60 * 60_000;
 
 /** Whether pi-durable has work in flight: tasks not yet terminal, or submissions queued or placed (what `inspect` lists). */
@@ -1143,21 +1131,16 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private readonly relaySessions = new Map<string, ConversationId>();
 	private readonly tokens: RunnerTokens;
-	/** Machines waiting to be paired through the web (src/runner/pairing.ts). */
 	private readonly pairings: Pairings;
 	private readonly clients: ClientHub;
 	private memory!: Memory;
-	/** What every model call cost and when (src/usage/), for the Usage view. */
 	private readonly usage: UsageLedger;
-	/** The user's other chats, threads (docs/threads.md), by the index that makes a conversation one. */
 	private readonly conversations: Conversations;
-	/** The user's dedicated agents (docs/threads.md §18, src/agents/agents.ts): what each one is. */
 	private readonly agents: Agents;
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
 	private readonly drafts: AgentDrafts;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
-	/** The chains of messages between agents, and their limits (src/agents/messages.ts). */
 	private messages!: AgentMessages;
 	/** What a chat's conversation gets (`agentFor`), once the extensions are built: a thread's, a temporary chat's, or an agent's. */
 	private agentSpec: ((spec: AgentSpec) => AgentChange) | undefined;
@@ -1191,11 +1174,9 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly tempNotice = tempChatNoticeExtension();
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
-	/** The agent's pull requests, for the sidebar's projects (src/github/prs.ts). */
 	private readonly prs: PullRequests;
 	/** The projects the user added (src/projects/); the open one is the main chat's. */
 	private readonly projects: Projects;
-	/** Coding sessions' records: project, repo, branch, PR (src/sessions/, docs/coding-sessions.md). */
 	private readonly sessions: Sessions;
 	/** What happened to the agent's PRs and jobs, for Today and Main's `activity` tool (src/activity/activity.ts). */
 	private readonly activity: Activity;
@@ -1247,7 +1228,6 @@ export class AgentDO extends DurableObject<Env> {
 	private deployCache: { at: number; status: Promise<DeployStatus> } | undefined;
 	/** A restart is scheduled to apply queued forgets. */
 	private restarting = false;
-	/** The model registry, for the app's model choices. */
 	private registry: MutableModels | undefined;
 	/** The models that answer, in order, while a relayed model can't: the app names them. */
 	private fallbackModels: readonly ModelRef[] = [];
@@ -1294,7 +1274,6 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly shares: FileShares | undefined;
 	/** Notes videos, kept in R2 rather than the notes repo (src/notes/media.ts); undefined without a bucket. */
 	private readonly media: NotesMedia | undefined;
-	/** Notes flushes waiting for the cloud machine's answer, by id. */
 	private readonly flushes = new Map<number, (result: FlushAnswer) => void>();
 	private nextFlush = 1;
 
@@ -1838,13 +1817,11 @@ export class AgentDO extends DurableObject<Env> {
 				sessionTools,
 				...(githubTools === undefined ? [] : [githubTools]),
 				...(deployStatusTools === undefined ? [] : [deployStatusTools]),
-				// What happened to its PRs and jobs (Today's activity): Main's chat no longer gets a card for each.
 				activityExtension({ activity: () => this.activity, timeZone: () => timeZone }),
 				helperTools,
 				advisorTools,
 				...(reviewTools === undefined ? [] : [reviewTools]),
 				scheduleExtension(() => this.jobs, () => this.github, dailyCapUsd, watches),
-				// Main's `agents` tool (§18.9), and its line in Main's prompt.
 				agentsExtension({
 					...agentReads,
 					isRoot: (conversationId) => conversationId === this.root.id,
@@ -2532,7 +2509,6 @@ export class AgentDO extends DurableObject<Env> {
 				const days = Number(url.searchParams.get("days") ?? 30);
 				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
 			}
-			// What happened to the agent's PRs and jobs (Today's Recent), and what of it still needs the user (Needs attention).
 			if (request.method === "GET" && url.pathname === "/activity") {
 				const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
 				return Response.json({ events: this.activity.list({ since: Date.now() - days * 86_400_000 }), attention: this.attention(), timeZone: this.reminders.timeZone });
@@ -2673,7 +2649,6 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/approvals") return Response.json({ pending: this.approvals.pending() });
-			// The sidebar's Background list: what each running helper was asked, where, since when, and which thread it reports to.
 			if (request.method === "GET" && url.pathname === "/helpers") {
 				// With several machines, which one a helper's tools use: where they last ran, else where its chat's work is.
 				const where = (conversationId: ConversationId) => {
@@ -2722,7 +2697,6 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json(this.branches.view());
 				}
 			}
-			// Git push security policy (src/github/branches.ts): editable in Settings → Git with safe defaults.
 			if (url.pathname === "/git-policy") {
 				if (request.method === "GET") return Response.json(this.branches.policy());
 				if (request.method === "PUT") {
@@ -2985,13 +2959,11 @@ export class AgentDO extends DurableObject<Env> {
 		return status;
 	}
 
-	/** What a conversation's agent is made of (docs/threads.md §18.1), once the extensions are built. */
 	private agentFor(spec: AgentSpec): AgentChange {
 		if (this.agentSpec === undefined) throw new Error("not started yet");
 		return this.agentSpec(spec);
 	}
 
-	/** An agent's record as `agentFor` takes it. */
 	private agentChange(record: AgentRecord): AgentChange {
 		// thinkingLevel null clears one the record no longer has; the conversation then follows the host's default.
 		return { thinkingLevel: null, ...this.agentFor({ model: record.model, thinkingLevel: record.thinkingLevel, extensions: record.extensions, tools: record.tools ?? null, scout: this.agentScout(record) }) };
@@ -3833,7 +3805,6 @@ export class AgentDO extends DurableObject<Env> {
 		await this.root.submit({ type: "write", entry: { kind: AGENT_ANSWER_KIND, data }, requestId: `agent-draft-answer:${code}` }, context).catch((error: unknown) => console.warn(`agent draft ${code}: Main wasn't told: ${String(error)}`));
 	}
 
-	/** What an agent may be given here, for `checkAgent`. */
 	private agentChoices(except?: string) {
 		if (this.agentOffer === undefined) throw new Error("not started yet");
 		return {
@@ -4350,13 +4321,6 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The signed-in user's side of pairing: `POST /pairing/check {code}` (what the waiting machine said of itself and
-	 * where it asked from, beside where the user is), `/pairing/approve {code, name, preset, runnerId?, replace?}` and
-	 * `/pairing/refuse {code}`. JSON only, from this origin (crossSiteRefusal). Approving mints nothing: the credential is
-	 * minted when the machine collects it, so it never reaches a browser. The preset has no default, since this is where
-	 * trust widens, and an id already paired is replaced only when asked (the re-mint guard of POST /runner-tokens).
-	 */
-	/**
 	 * User-only routes to add, update, or remove granted folders on a connected machine (`POST`/`DELETE /machines/:id/folders`).
 	 * Behind Cloudflare Access / client auth and same-origin check; never exposed as an agent tool. The runner itself
 	 * enforces its local protections (protected paths, runner checkout, ~/workspace sync) before modifying access.jsonc.
@@ -4415,6 +4379,13 @@ export class AgentDO extends DurableObject<Env> {
 		return Response.json({ ok: true, warnings: value.warnings ?? [], runners: this.runnerStatuses() });
 	}
 
+	/**
+	 * The signed-in user's side of pairing: `POST /pairing/check {code}` (what the waiting machine said of itself and
+	 * where it asked from, beside where the user is), `/pairing/approve {code, name, preset, runnerId?, replace?}` and
+	 * `/pairing/refuse {code}`. JSON only, from this origin (crossSiteRefusal). Approving mints nothing: the credential is
+	 * minted when the machine collects it, so it never reaches a browser. The preset has no default, since this is where
+	 * trust widens, and an id already paired is replaced only when asked (the re-mint guard of POST /runner-tokens).
+	 */
 	private async approvePairing(request: Request, action: string): Promise<Response> {
 		if (request.method !== "POST") return Response.json({ error: "method not allowed" }, { status: 405 });
 		const refusal = crossSiteRefusal(request);
@@ -5448,7 +5419,6 @@ export class AgentDO extends DurableObject<Env> {
 		return pref !== undefined && pref.kind !== "pin" ? pref.machine : this.homeOf(conversationId);
 	}
 
-	/** A coding session's configured per-machine local path (from its project), if any. */
 	private sessionLocalPath(conversationId: ConversationId | undefined, runnerId: string): string | undefined {
 		if (conversationId === undefined || runnerId === CLOUD_RUNNER) return undefined;
 		const session = this.sessions.get(conversationId as unknown as number);
@@ -5553,7 +5523,6 @@ export class AgentDO extends DurableObject<Env> {
 		return pin?.lost === true && pin.run === run && this.cloud !== undefined && this.cloudUnavailable() === undefined;
 	}
 
-	/** The cloud machine's mark after a failed wake, if it has one (and there is a cloud machine). */
 	private cloudUnavailable(): CloudUnavailable | undefined {
 		return this.cloud === undefined ? undefined : this.ctx.storage.kv.get<CloudUnavailable>(CLOUD_UNAVAILABLE_KEY);
 	}
@@ -6091,7 +6060,6 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private moveQuestion(conversationId: ConversationId, target: string): { what: string; detail: string } | undefined {
 		if (target === CLOUD_RUNNER || target === this.freePrimary()) return undefined;
-		// As the app's Machines list names them (machineShown).
 		const named = (id: string) => (id === CLOUD_RUNNER ? "the cloud machine" : this.machineShown(id));
 		const label = named(target);
 		const from = this.workMachine(conversationId);
@@ -6885,7 +6853,6 @@ export class AgentDO extends DurableObject<Env> {
 		if (call !== undefined) this.usage.record({ ...call, conversationId, agentId });
 	}
 
-	/** An agent's sidebar row: its conversation's summary, with its name, avatar and paused state. */
 	private async agentSummary(conversationId: number): Promise<ConversationSummary | undefined> {
 		const row = this.conversations.live(conversationId);
 		const live = row?.agentId === undefined ? undefined : this.agents.live(row.agentId);
@@ -7261,7 +7228,6 @@ export class AgentDO extends DurableObject<Env> {
 		return `The cloud machine could not start (at ${when(mark.at)}: ${mark.reason}), and this chat's work is there, so its tools wait for it rather than run on the user's computer, whose same home path holds other files. Tell the user, with the reason. Two ways out, both theirs: cloud_machine with action "start" asks them to approve a wake (call it once, then wait for their answer); or, if they want to continue on their computer, stay_on_cloud with stay=false and then force=true (which asks them) moves this chat there without its cloud work, which can't be copied while the machine is down.`;
 	}
 
-	/** cloud_machine status. */
 	private async cloudStatus(conversationId: ConversationId): Promise<{ text: string; isError?: boolean }> {
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		// Checked now, not just "heard from in the last minute": the agent asks to know where to work.
@@ -7506,7 +7472,6 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	/** What the routes of Settings → Connectors' built-in integrations need (src/plugins/routes.ts). */
 	private pluginRoutes(url: URL): PluginRoutesDeps {
 		if (this.plugins === undefined || this.pluginGrants === undefined) throw new Error("not started yet");
 		return {
@@ -8157,7 +8122,6 @@ export class AgentDO extends DurableObject<Env> {
 		return new RemoteExecutionEnv(CLOUD_RUNNER, `${home}/cloud`, () => this.link(CLOUD_RUNNER));
 	}
 
-	/** The cloud machine's home and credential stamp while it is connected. */
 	private cloudUp(): { home: string; stamp: number } | undefined {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.alive ? link.hello?.home : undefined;
@@ -8174,7 +8138,6 @@ export class AgentDO extends DurableObject<Env> {
 		return { since: Date.now(), usedAt: Date.now() };
 	}
 
-	/** The `/projects` routes (src/projects/routes.ts). */
 	private projectsRoute(request: Request, url: URL): Promise<Response> {
 		return projectsRoute(request, url, {
 			projects: this.projects,
@@ -8359,7 +8322,6 @@ export class AgentDO extends DurableObject<Env> {
 		return this.started(session, resumed);
 	}
 
-	/** startSession's answer: the session, its conversation as the lists have it, and whether it was there already. */
 	private async started(session: SessionRecord, resumed: boolean): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		const row = this.conversations.live(session.conversationId);
 		return { session, conversation: row === undefined ? undefined : await this.conversations.summary(row), resumed };
@@ -8646,7 +8608,6 @@ export class AgentDO extends DurableObject<Env> {
 		return { conversationId: stored.conversationId, branch: active.branch };
 	}
 
-	/** Release a direct checkout reservation if `conversationId` currently holds it. */
 	private releaseDirectCheckout(conversationId: ConversationId, runnerId: string, dir: string): void {
 		const storedKey = directCheckoutKey(runnerId, dir);
 		const stored = this.ctx.storage.kv.get<DirectCheckoutOwner>(storedKey);
@@ -8771,7 +8732,6 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.broadcastMachines();
 	}
 
-	/** Run a session's preparing script on a machine (sessionCheckout). */
 	private async prepareCheckout(
 		conversationId: ConversationId,
 		runnerId: string,
@@ -8872,7 +8832,6 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	/** Run a project script on the cloud machine: its output, or a thrown error. */
 	private async projectExec(home: string, script: string, timeout: number): Promise<{ out: string; exitCode: number }> {
 		let out = "";
 		const ran = await this.projectShell(home).exec(script, { timeout, onOutput: (text) => (out += text) }, context);
@@ -9416,7 +9375,6 @@ export class AgentDO extends DurableObject<Env> {
 		return Response.json(await this.media.answer(body));
 	}
 
-	/** The saved ~/cloud for the machine restoring it: one-time token, `GET /runner/workspace/<token>`. */
 	/** A one-time URL the cloud machine fetches a saved copy (or delta) from. */
 	private workspaceUrl(key: string): string {
 		const token = randomId(32);
@@ -9630,7 +9588,6 @@ export class AgentDO extends DurableObject<Env> {
 		return owner === undefined ? undefined : { scope: this.approvals.scopeOf(String(owner)), conversationId: owner as ConversationId };
 	}
 
-	/** The Box container behind the cloud machine, when this deployment has one. */
 	private boxCloud(): CloudMachine | undefined {
 		const { BOX, PUBLIC_URL } = this.env;
 		if (BOX === undefined || PUBLIC_URL === undefined) return undefined;
@@ -9663,7 +9620,6 @@ export class AgentDO extends DurableObject<Env> {
 			console.error(`purge check: ${String(error)}`);
 		}
 		const files = this.env.FILES;
-		// Old attachments go once a day (src/attachments.ts).
 		if (files) this.sweepDaily("attachments-pruned", "attachments", () => pruneAttachments(files));
 		// Projects' trash, removed folders' files, and one-time tokens left behind, once a day (src/projects/files.ts).
 		if (files) this.sweepDaily("projects-swept", "projects", () => sweepProjects(files, this.ctx.storage.kv));

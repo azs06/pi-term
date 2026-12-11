@@ -73,7 +73,6 @@ export function leafRules(css: string): Rule[] {
 	return out;
 }
 
-/** A selector list split at its top-level commas. */
 function splitList(sel: string): string[] {
 	const out = [""];
 	let depth = 0;
@@ -241,7 +240,6 @@ function cut(css: string, from: number, close: number): string {
 	return css.slice(0, s) + css.slice(close + 1).replace(/^[ \t]*\n/, "");
 }
 
-/** An at-rule (@media, @supports, @container) left with nothing in it goes. */
 function dropEmptyBlocks(css: string): string {
 	for (;;) {
 		const m = mask(css);

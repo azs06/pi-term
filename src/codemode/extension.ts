@@ -30,7 +30,6 @@ import { runScript, type ScriptResult, ToolBridge } from "./isolate.ts";
 /** Tools a script may call (those this deployment has): they read, and change nothing. */
 export const CODEMODE_TOOLS = ["read", "web_search", "web_fetch", "github_api", "mcp", "zoom", "date", "recall"] as const;
 
-/** Tool calls one script makes at most. */
 export const MAX_CALLS = 50;
 /** Longest a script runs, waiting on its tool calls included. */
 export const SCRIPT_MS = 3 * 60_000;
@@ -57,7 +56,6 @@ export type CodemodeDeps = {
 	readonly pluginRead?: (name: string) => boolean;
 };
 
-/** One tool call of a script: the tool, what it was called on, and how it ended. */
 type CallRecord = { readonly name: string; readonly on: string; status: "running" | "ok" | "failed" | "cancelled" };
 
 /** What a call was on, in a few words: its path, URL, query or other first text argument. */

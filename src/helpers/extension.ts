@@ -30,7 +30,6 @@ export type HelperDeps = {
 	readonly harness: () => Harness;
 	/** The helper's model and extensions, with or without the machine; `parent` is the chat that starts it. */
 	readonly agentFor: (machine: boolean, parent?: ConversationId) => AgentChange;
-	/** Helpers that run in the background (src/helpers/background.ts). */
 	readonly background?: () => { start(id: string, title: string, task: string, machine: boolean, deliverTo?: number): Promise<{ id: string }> };
 	/** Which of the user's chats a conversation is; helpers work in all of them. */
 	readonly chatOf?: ChatOf;
@@ -64,7 +63,6 @@ export async function spendOf(harness: Harness, id: ConversationId, context: Con
 	return sum;
 }
 
-/** The helper's last answer: the text of its newest assistant entry. */
 export async function answerOf(harness: Harness, id: ConversationId, context: Context): Promise<string> {
 	const conversation = await harness.conversation(id, context);
 	const page = await conversation?.entries({}, 50, undefined, context);
@@ -77,7 +75,6 @@ export async function answerOf(harness: Harness, id: ConversationId, context: Co
 	return "";
 }
 
-/** A child conversation's run for a tool call, and how it ended. */
 export type ChildRun = { readonly child: ConversationId; readonly answer: string; readonly usage: Usage; readonly stopped?: string };
 
 /**

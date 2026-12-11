@@ -6,8 +6,8 @@ const NEVER_RAN = new Set(["tool_unavailable", "blocked", "invalid_arguments", "
 const CUT_OFF = new Set(["interrupted", "aborted", "restart_limit"]);
 
 /**
- * Whether the harness wrote `result` itself instead of the tool, and which way. Since pi-durable 1.5 `afterTool` runs
- * for these too (before, only for a call that ran to its end), so a hook that means "the call ran" asks here first.
+ * Whether the harness wrote `result` itself instead of the tool, and which way. `afterTool` runs for these too, so a
+ * hook that means "the call ran" asks here first.
  *
  * - `never-ran`: the call did not start. The harness's result then has no output and its one error diagnostic
  *   (`harnessError`); a tool that vanished while its call ran (`tool_unavailable` built from the slot) keeps the

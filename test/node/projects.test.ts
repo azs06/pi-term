@@ -246,31 +246,26 @@ describe("project icons and colours", () => {
 				deps,
 			);
 
-		// Reject invalid icon/color on create
 		const badCreate = await call("/projects", "POST", { kind: "folder", name: "Docs", icon: "unknown-icon" });
 		expect(badCreate.status).toBe(400);
 
-		// Create with custom icon + color
 		const createdRes = await call("/projects", "POST", { kind: "folder", name: "Reddit integration", icon: "globe", color: "blue" });
 		expect(createdRes.status).toBe(201);
 		const created = (await createdRes.json()) as { project: ReturnType<typeof projectView> };
 		expect(created.project.icon).toBe("globe");
 		expect(created.project.color).toBe("blue");
 
-		// Update to an emoji and clear colour
 		const emojiRes = await call(`/projects/${created.project.id}`, "PUT", { icon: "🚀", color: "" });
 		expect(emojiRes.status).toBe(200);
 		const withEmoji = (await emojiRes.json()) as { project: ReturnType<typeof projectView> };
 		expect(withEmoji.project.icon).toBe("🚀");
 		expect(withEmoji.project.color).toBeUndefined();
 
-		// Reset icon to default
 		const resetRes = await call(`/projects/${created.project.id}`, "PUT", { icon: "" });
 		expect(resetRes.status).toBe(200);
 		const reset = (await resetRes.json()) as { project: ReturnType<typeof projectView> };
 		expect(reset.project.icon).toBeUndefined();
 
-		// Reject invalid color on PUT
 		const badPut = await call(`/projects/${created.project.id}`, "PUT", { color: "magenta" });
 		expect(badPut.status).toBe(400);
 	});

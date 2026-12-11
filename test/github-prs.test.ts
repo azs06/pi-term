@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { gitHubProjects, githubRepo, PullRequests } from "../src/github/prs.ts";
 import type { GitHubNotice } from "../src/github/webhook.ts";
 
-/** The parts of the Durable Object's KV the list uses, in memory. */
 function memoryKv() {
 	const map = new Map<string, unknown>();
 	return {

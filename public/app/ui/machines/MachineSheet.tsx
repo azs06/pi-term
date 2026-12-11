@@ -1,9 +1,7 @@
 /*
- * #machine-sheet: where a chat's tools run (docs/multi-device.md, PR4), opened from its machine chip. It lists the
- * user's machines and the cloud machine; picking one and Move moves the chat (sheet.ts submitMove, the server's
- * use_machine path). A move the agent would need a card for asks the card's question here first, and Move again
- * approves it. A machine can also be made primary. "Automatic" has the chat follow the primary; a machine picked by
- * name is the chat's own, where it stays while that sleeps too.
+ * Where a chat's tools run (docs/multi-device.md). A move the agent would need a card for asks the card's question here
+ * first, and Move again approves it. "Automatic" has the chat follow the primary; a machine picked by name is the
+ * chat's own, where it stays while that sleeps too.
  */
 import { type FormEvent, useEffect } from "react";
 import { useStore } from "zustand";

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
 import { tapOpensCard } from "../../public/app/state.js";
 
-// "Clicking on a thread card does not open it": a card in Main's chat for a coding session or an agent's report was
-// opened only by the small "Open" / "Open chat" link in it, so a tap on the card itself did nothing.
+// A card in Main's chat for a coding session or an agent's report opens on a tap anywhere on it, not only by its small
+// "Open" / "Open chat" link.
 
 const click = (over: object = {}) => ({ button: 0, defaultPrevented: false, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...over });
 

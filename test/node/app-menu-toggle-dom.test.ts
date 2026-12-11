@@ -85,7 +85,6 @@ describe("BarAgent dropdown toggle and hover chevron", () => {
 		expect(bar.getAttribute("aria-expanded")).toBe("false");
 		expect(isMenuOpen()).toBe(false);
 
-		// First click opens the dropdown.
 		browserClick(name, popover);
 		expect(isMenuOpen()).toBe(true);
 		expect(bar.getAttribute("aria-expanded")).toBe("true");
@@ -95,7 +94,6 @@ describe("BarAgent dropdown toggle and hover chevron", () => {
 		expect(isMenuOpen()).toBe(false);
 		expect(bar.getAttribute("aria-expanded")).toBe("false");
 
-		// Third click reopens it cleanly.
 		browserClick(bar, popover);
 		expect(isMenuOpen()).toBe(true);
 		expect(bar.getAttribute("aria-expanded")).toBe("true");

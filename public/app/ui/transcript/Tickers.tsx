@@ -1,4 +1,3 @@
-/* Live tickers pinned under the bar (src/ticker/): a scoreboard card each; the chevron folds one to its headline, × stops it. */
 import { useEffect, useState } from "react";
 import { EVENTS_SHOWN, pinned, view } from "../../ticker.js";
 import { send } from "../../store/connection.ts";
@@ -11,7 +10,6 @@ import { CHEVRON_DOWN, CROSS } from "./text.ts";
 /** A card as ticker.js reads it (the server's, src/ticker/): an ended one says when and how. */
 type Card = { id: string; updatedAt?: number; ended?: { at: number; reason?: string }; [field: string]: unknown };
 
-/** #tickers: live tickers pinned under the bar on every view. */
 export function Tickers() {
 	const tickers = useConv((c) => c.tickers) as unknown as Card[];
 	const skew = useConv((c) => c.tickerSkew);
@@ -54,7 +52,6 @@ function TickerCard({ card, now }: { card: Card; now: number }) {
 	const foldLabel = folded ? "Show the whole card" : "Fold to one line";
 	return (
 		<article className={folded ? "ticker ticker-folded" : "ticker"} data-tone={shown.badge.tone}>
-			{/* Header: state, title, how fresh, fold, stop. */}
 			<div className="ticker-head">
 				<span className="ticker-badge">
 					{shown.badge.live && <span className="ticker-dot" aria-hidden="true"></span>}
@@ -70,7 +67,6 @@ function TickerCard({ card, now }: { card: Card; now: number }) {
 			</div>
 			<h3 className="ticker-title">{plainWords(shown.title)}</h3>
 
-			{/* The scoreboard: one row per side, else the headline; a folded card keeps only the headline. */}
 			<div className="ticker-board" hidden={folded && teams}>
 				{teams ? (
 					<ul className="ticker-teams">

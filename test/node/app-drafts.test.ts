@@ -47,16 +47,13 @@ const { ACTIVE_MS, decide, draftBody, draftFrame, draftsCutOff, dropOffer, insta
 const photo = { url: "data:image/jpeg;base64,AA", mimeType: "image/jpeg", data: "AA" };
 const file = { id: "f1", name: "notes.pdf", size: 2048 };
 
-/** The drafts this page sent, without their type. */
 const draftsSent = () => wire.sent.filter((m) => m.type === "draft").map(({ type: _type, ...rest }) => rest);
 const frame = (fields: Record<string, unknown>) => draftFrame({ type: "draft", conversationId: 1, ...fields } as never);
 const composer = () => app.getState().composer;
-/** The user typing in the composer, its input focused. */
 const type = (text: string) => {
 	page.activeElement = input;
 	setDraftText(text);
 };
-/** The user's attention elsewhere: the input not focused. */
 const away = () => {
 	page.activeElement = null;
 };
@@ -80,14 +77,11 @@ beforeEach(() => {
 	wire.connected = true;
 	away();
 	patch("composer", { draft: newDraft(), offer: undefined });
-	// What an earlier test kept on the device goes.
 	items.clear();
 	keptElsewhere(null, null);
 });
 
-/** Chat `id`'s draft as kept on this device. */
 const keptDraft = (id = 1) => JSON.parse(items.get(`${DRAFT_PREFIX}${id}`) ?? "null") as Record<string, unknown> | null;
-/** The page reloaded: nothing of the last but what it kept on the device. */
 const reload = () => {
 	resetDrafts();
 	protocol.drafts.clear();
@@ -151,7 +145,6 @@ describe("sending", () => {
 		await vi.advanceTimersByTimeAsync(1);
 		expect(draftsSent()).toEqual([{ conversationId: 1, text: "ask @Writer", mentions: [{ kind: "agent", id: "a1", label: "Writer" }], attachments: [file] }]);
 		answer(5);
-		// A photo added or removed changes nothing handed on.
 		patch("composer", { draft: { ...composer().draft, photos: [] } });
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
 		expect(draftsSent()).toHaveLength(1);
@@ -213,7 +206,6 @@ describe("sending", () => {
 		wire.connected = true;
 		syncDrafts();
 		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello there", base: 5 });
-		// Typed online, the last write still wins.
 		frame({ at: 7, draft: null, mine: true, refused: "that chat's draft changed since" });
 		type("hello again");
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
@@ -280,7 +272,6 @@ describe("sending", () => {
 		// Saying which version of the draft it used up: the server empties none written on another device after it.
 		expect([...protocol.outbox.values()][0]).toMatchObject({ type: "submit", text: "send me now", clearsDraft: 5 });
 		expect(draftsSent().map((d) => d.text)).toEqual(["send me"]);
-		// The server empties it everywhere and says so: this page's empty box is that.
 		frame({ at: 6, draft: null, sent: true, mine: true });
 		frame({ at: 6, draft: null, sent: true });
 		expect(composer().draft.text).toBe("");
@@ -319,7 +310,6 @@ describe("hearing another device's draft", () => {
 		// Taken in, not a change of this page's to send back.
 		vi.advanceTimersByTime(SYNC_DELAY_MS);
 		expect(draftsSent()).toEqual([]);
-		// Replaced again while unchanged here.
 		phone("from the phone, more", 6);
 		expect(composer().draft.text).toBe("from the phone, more");
 	});
@@ -454,7 +444,6 @@ describe("hearing another device's draft", () => {
 		expect(composer().draft.text).toBe("the phone's next");
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
 		expect(draftsSent()).toEqual([]);
-		// Saved with its words still there, they come out, on every device.
 		const next = saveNote();
 		saved();
 		await next;
@@ -481,7 +470,6 @@ describe("hearing another device's draft", () => {
 
 	it("empties a draft unchanged here when a message was sent from another device, and keeps one changed since", () => {
 		phone("shared", 5);
-		// Focused, though not typed in lately.
 		page.activeElement = input;
 		frame({ at: 6, draft: null, sent: true });
 		expect(composer().draft.text).toBe("");
@@ -528,7 +516,6 @@ describe("on this device", () => {
 		wire.connected = false;
 		type("");
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		// The page goes (pagehide), offline.
 		keepUnsent();
 		expect(keptDraft()).toMatchObject({ text: "", synced: 5, edited: true });
 		reload();
@@ -582,7 +569,6 @@ describe("on this device", () => {
 		syncDrafts();
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
 		expect(draftsSent()).toHaveLength(3);
-		// Typed in again, it goes up as any change does.
 		type("hello there, again");
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
 		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello there, again" });

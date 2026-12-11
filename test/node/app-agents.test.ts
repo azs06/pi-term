@@ -86,7 +86,6 @@ it("opens settings on the cached record, and a late answer leaves a newer sheet 
 	release();
 	await first;
 	expect(sheetStore.getState().sheet?.mode).toBe("new");
-	// The record read is kept in the list all the same.
 	expect(queryClient.getQueryData(agentsQuery.queryKey)?.agents[0]?.name).toBe("Fresh");
 });
 
@@ -116,9 +115,7 @@ it("knows what leaving its page would lose, and drops it when the person leaves 
 	answers["GET /agents/x/grants"] = () => ({ body: { grants: [] } });
 	await openAgentSheet({ mode: "settings", agentId: "x" });
 	const { key } = sheetStore.getState().sheet!;
-	// Its page, opened: nothing typed.
 	expect(sheetUnsaved()).toBeUndefined();
-	// Typed: the fields against those it was opened with, on both tabs (its name on Profile, its brief on Configure).
 	change(key, (s) => ({ fields: { ...s.fields, name: "Renamed", brief: "Mine.", notes: "Also mine.", extensions: ["web", "github"] } }));
 	expect(sheetUnsaved()).toBe("its name, its brief, its notes and its tools");
 	discardSheetEdits();
@@ -157,7 +154,6 @@ it("marks a chat unread once the server took it, held while it is shown", async 
 	vi.stubGlobal("document", { visibilityState: "visible", querySelector: () => null });
 	vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
 	receive({ type: "summaries", list: [{ id: 7, kind: "agent", title: "X", updatedAt: 1, pinned: false, busy: false, last: { text: "hi", at: 1, from: "assistant", entryId: 12 }, agent: { id: "x", name: "X" } }] });
-	// Chat 7 is the one on screen, loaded.
 	commit((state) => {
 		state.focusId = 7;
 	});

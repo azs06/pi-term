@@ -3,8 +3,6 @@ import { expect, it } from "vitest";
 import { runGuard } from "../../scripts/css-guard.ts";
 import { generate } from "../../scripts/design-tokens.ts";
 
-// The design system's tokens (docs/design-system.md) are generated: tokens.css is what the script writes now, and
-// every colour pair the roles draw, on each surface (page, sidebar, graphite, raised) in both themes, meets its contrast.
 it("public/app/tokens.css is the generator's output", async () => {
 	expect(await readFile("public/app/tokens.css", "utf8")).toBe(generate().css);
 });
@@ -117,7 +115,6 @@ it("dialogs own their surface, and only the sidebar is on the drawer's layer", a
 	expect(drawer.every((sel) => /sidebar/.test(sel)), drawer.join(" | ")).toBe(true);
 });
 
-// The contributor page explains every message the guard can print, so a failing check says what to do.
 it("the contributor page explains every message the guard prints", async () => {
 	const guard = await readFile("scripts/css-guard.ts", "utf8");
 	const page = await readFile("docs/design-contributing.md", "utf8");

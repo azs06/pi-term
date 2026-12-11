@@ -30,7 +30,6 @@ export class Vault {
 		private readonly keyMaterial: string | undefined,
 	) {}
 
-	/** Whether values can be sealed (the CONNECTORS_KEY secret is set). */
 	get canSeal(): boolean {
 		return Boolean(this.keyMaterial);
 	}
@@ -62,7 +61,6 @@ export class Vault {
 	}
 }
 
-/** One value kept by `OneTime`: when, and the value sealed under its key. */
 type Kept = { readonly state: string; readonly at: number; readonly sealed: Sealed };
 
 /**
@@ -72,7 +70,6 @@ type Kept = { readonly state: string; readonly at: number; readonly sealed: Seal
 export class OneTime {
 	constructor(
 		private readonly kv: SyncKvStorage,
-		/** The storage key of the list. */
 		private readonly key: string,
 		private readonly vault: Vault,
 		/** How long a value may wait to be taken. */
@@ -86,7 +83,6 @@ export class OneTime {
 		this.kv.put(this.key, [...kept, { state, at: now, sealed }]);
 	}
 
-	/** The value kept under `state`: once only, and only while it is fresh. */
 	async take<T>(state: string, now = Date.now()): Promise<T | undefined> {
 		const all = this.kv.get<Kept[]>(this.key) ?? [];
 		const found = all.find((each) => each.state === state);

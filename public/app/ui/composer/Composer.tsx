@@ -21,9 +21,8 @@ import { addButton, addFiles, clock, composerPlaceholder, hasSomething, MAX_VOIC
 import { useMainName } from "../agents/main.ts";
 
 /**
- * #composer: the tray, the file pickers, the hint, the input, and under it a row of + and the context meter at one end,
- * the buttons at the other. Hidden off the chat; while it works, the chat's tail says so (ChatView's Working). Each part reads only what it draws, so a streamed reply re-renders none of it and a keystroke only the input
- * and the buttons that depend on there being something to send.
+ * Each part reads only what it draws, so a streamed reply re-renders none of it and a keystroke only the input and
+ * the buttons that depend on there being something to send.
  */
 export function Composer() {
 	const tab = useTab();
@@ -35,16 +34,13 @@ export function Composer() {
 		submit(current().busy && app.getState().session.loadedFocus === current().focusId);
 	};
 	return (
-		// A temporary chat's composer is dashed, as its pill above the chat (TempActive.dc.html).
 		<form id="composer" className={temporary ? "composer composer-temp" : "composer"} autoComplete="off" hidden={tab !== "agent"} onSubmit={onSubmit}>
 			<DraftOffer />
 			<Tray />
-			{/* The + menu's pickers: photos, the camera, any file. */}
 			<input type="file" id="photos-input" className="attach-input" accept="image/*" multiple hidden ref={pickers.photos} onChange={picked} />
 			<input type="file" id="camera-input" className="attach-input" accept="image/*" capture="environment" hidden ref={pickers.camera} onChange={picked} />
 			<input type="file" id="files-input" className="attach-input" multiple hidden ref={pickers.files} onChange={picked} />
 			<ProjectFilesInput />
-			{/* Dedicated agents: an agent over today's limit or paused runs only when the user sends. */}
 			<Hint />
 			<label className="visually-hidden" htmlFor="input">Message</label>
 			<Input tab={tab} />
@@ -60,8 +56,6 @@ function picked(event: ChangeEvent<HTMLInputElement>): void {
 	input.value = "";
 	void addFiles(chosen);
 }
-
-/* ---------- The context meter ---------- */
 
 const Meter = memo(function Meter() {
 	const m = useConv((c) => c.meter);
@@ -115,8 +109,6 @@ function SpendRow({ label, amount }: { label: string; amount: string }) {
 	);
 }
 
-/* ---------- A newer draft from another device ---------- */
-
 /**
  * The chip over the input while another device wrote this chat's draft as the user typed here (store/drafts.ts): it
  * names that device and starts that draft's words; a tap puts that draft in place of what is typed, × keeps what is.
@@ -137,8 +129,6 @@ export const DraftOffer = memo(function DraftOffer() {
 		</div>
 	);
 });
-
-/* ---------- The tray: photos and files going with the next message ---------- */
 
 const Tray = memo(function Tray() {
 	const { photos, attachments } = useApp(useShallow((s) => ({ photos: s.composer.draft.photos, attachments: s.composer.draft.attachments })));
@@ -167,9 +157,6 @@ const Tray = memo(function Tray() {
 	);
 });
 
-/* ---------- The hint over the input ---------- */
-
-/** The fields answerPath reads: who answers the next message (the model, through the Mac or a fallback). */
 function usePath(): ReturnType<typeof answerPath> {
 	const view = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners, machine: c.machine })));
 	return answerPath(view);
@@ -192,8 +179,6 @@ const Hint = memo(function Hint() {
 	);
 });
 
-/* ---------- The input ---------- */
-
 const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const text = useApp((s) => s.composer.draft.text);
 	const { busy, temporary, main } = useConv(useShallow((c) => ({ busy: c.busy, temporary: c.focus.kind === "temp", main: c.focusId === MAIN_CONVERSATION })));
@@ -215,7 +200,6 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const mentions = useApp((s) => s.composer.draft.mentions);
 	const taggedAgents = useMemo(() => keptMentions(text, mentions).flatMap((m) => (m.kind === "agent" ? [m.id] : [])), [text, mentions]);
 	const candidates = useCandidates(open ? token : undefined, taggedAgents);
-	// A new query starts at the top.
 	useEffect(() => setActive(0), [token?.query, token?.start]);
 	// Grows with what is typed (or a draft brought back): measured when the text changes, never per frame. Not while
 	// the composer is hidden, where it measures nothing; again when the chat is back.
@@ -310,8 +294,6 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	);
 });
 
-/* ---------- The buttons ---------- */
-
 const Actions = memo(function Actions() {
 	const busy = useConv((c) => c.busy);
 	const something = useApp((s) => hasSomething(s.composer.draft));
@@ -325,10 +307,8 @@ const Actions = memo(function Actions() {
 				<Icon path={PLUS_ICON} size={20} className="icon icon-open" />
 				<Icon path={CLOSE_ICON} size={20} className="icon icon-close" />
 			</button>
-			{/* What the chat holds and has cost, beside the +: a quiet line that opens over the composer. */}
 			<Meter />
 			<span className="actions-gap"></span>
-			{/* The model this chat answers on, before the microphone: the chip every chat app keeps beside Send. */}
 			<ModelPicker />
 			<Voice hidden={busy || !voiceSupported} primary={!something} />
 			<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
@@ -352,11 +332,8 @@ const Actions = memo(function Actions() {
 	);
 });
 
-/* ---------- Voice notes ---------- */
-
 type Recording = { recorder: MediaRecorder; timer: ReturnType<typeof setInterval> };
 
-/** The voice button is a microphone; while recording it shows the time and stops on a tap. */
 function Voice({ hidden, primary }: { hidden: boolean; primary: boolean }) {
 	const recording = useRef<Recording | undefined>(undefined);
 	const [label, setLabel] = useState({ text: "", name: "Voice note" });

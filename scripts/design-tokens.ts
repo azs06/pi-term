@@ -28,8 +28,6 @@ type Scale = Hex[]; // 12 steps, index 0 = step 1
 type Pins = Partial<Record<number, Hex>>;
 type Theme = "light" | "dark";
 
-// ---------------------------------------------------------------- colour maths (sRGB <-> OKLCH, WCAG 2)
-
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const toGamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
 
@@ -87,8 +85,6 @@ function mixHex(a: Hex, p: number, b: Hex): Hex {
 	return rgbToHex(x.map((v, i) => v * p + y[i] * (1 - p)));
 }
 
-// ---------------------------------------------------------------- the reference curves (Radix Colors 3.0.0)
-
 const RADIX: Record<string, { light: Scale; dark: Scale }> = {
 	slate: {
 		light: ["#fcfcfd", "#f9f9fb", "#f0f0f3", "#e8e8ec", "#e0e1e6", "#d9d9e0", "#cdced6", "#b9bbc6", "#8b8d98", "#80838d", "#60646c", "#1c2024"],
@@ -119,8 +115,6 @@ const RADIX: Record<string, { light: Scale; dark: Scale }> = {
 		dark: ["#14121f", "#1b1525", "#291f43", "#33255b", "#3c2e69", "#473876", "#56468b", "#6958ad", "#6e56cf", "#7d66d9", "#baa7ff", "#e2ddfe"],
 	},
 };
-
-// ---------------------------------------------------------------- PiTerm's families: reference + pins
 
 /**
  * The pins are the colours PiTerm has shipped (style.css before the design system), at the step whose job they do:
@@ -197,8 +191,6 @@ const scales = FAMILIES.map((f) => ({ name: f.name, light: build(RADIX[f.ref].li
 const S = Object.fromEntries(scales.map((s) => [s.name, s]));
 const FAMILY_RE = new RegExp(`^(${FAMILIES.map((f) => f.name).join("|")})-([ld])?(\\d+)$`);
 
-// ---------------------------------------------------------------- colour roles (tier 2), as data
-
 /**
  * A value: a scale step ("gray-12" follows the theme; "gray-d6" is fixed), a literal ("#ffffff", "transparent",
  * "rgb(…)"), or a mix: { mix: value, pct, with: value } (color-mix in srgb; with "transparent" it is a tint).
@@ -253,7 +245,6 @@ const ROLES: Role[] = [
 	role("tint-subtle", tint("gray-12", 0.05)),
 	role("tint-hover", tint("gray-12", 0.07)),
 	role("tint-active", tint("gray-12", 0.1)),
-	// Words.
 	role("text", "gray-12"),
 	role("text-muted", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
 	role("text-faint", "gray-9", "gray-9", { graphite: { dark: "gray-d10" } }),
@@ -280,7 +271,6 @@ const ROLES: Role[] = [
 	// selected fill, where ink would vanish, the ring is the selected fill's words colour.
 	role("mark-edge", "gray-12", "transparent"),
 	role("mark-edge-selected", "#ffffff", "#ffffff", { nav: { light: "sand-2" } }),
-	// Forms.
 	role("input", "#ffffff", "gray-2", { nav: { light: "#ffffff" }, graphite: { light: tint("gray-d12", 0.06), dark: tint("gray-d12", 0.05) }, raised: RAISED_BG }),
 	role("placeholder", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
 	role("disabled-fill", "gray-3", "gray-3", { raised: { dark: "gray-d4" } }),
@@ -407,8 +397,6 @@ const pairCss = (light: Value, dark: Value) => {
 	return l === d ? l : `light-dark(${l}, ${d})`;
 };
 
-// ---------------------------------------------------------------- contrast checks, generated from the roles
-
 type Check = { what: string; fg: Hex; bg: Hex; min: number };
 const SURFACES: Surface[] = ["page", "nav", "graphite", "raised"];
 const ROLE = Object.fromEntries(ROLES.map((r) => [r.name, r]));
@@ -494,8 +482,6 @@ function allChecks(): Check[] {
 		}
 	return out;
 }
-
-// ---------------------------------------------------------------- tokens.css
 
 /** An agent tile's ground and letter, by the colour name the server stores (state.js AGENT_COLOR_NAMES). */
 const AVATARS: Record<string, [Hex, Hex]> = {
@@ -797,8 +783,6 @@ export function generate() {
 	const checks = allChecks().map((c) => ({ ...c, ratio: contrast(c.fg, c.bg) }));
 	return { css: render(), scales, checks, failed: checks.filter((c) => c.ratio < c.min) };
 }
-
-// ---------------------------------------------------------------- command line
 
 const SELF = fileURLToPath(import.meta.url);
 const TARGET = resolve(dirname(SELF), "../public/app/tokens.css");

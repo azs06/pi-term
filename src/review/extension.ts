@@ -27,7 +27,6 @@ export const reviewTiming = { runMs: 10 * 60_000 };
 export const FILE_CHARS = 30_000;
 /** Past this, a file or a diff is too big to read here at all. */
 const READ_LIMIT = 4_000_000;
-/** A folder lists at most this many entries. */
 const LIST_LIMIT = 500;
 
 const API = "https://api.github.com";
@@ -117,7 +116,6 @@ async function get(app: GitHubApp, path: string, accept: string | undefined, sig
 	return response;
 }
 
-/** GitHub's own words for a failed answer. */
 async function why(response: Response): Promise<string> {
 	const body = await response.text().catch(() => "");
 	try {
@@ -127,7 +125,6 @@ async function why(response: Response): Promise<string> {
 	}
 }
 
-/** Why `what` couldn't be read, for the agent: not there (or not the App's), too big for a diff, or GitHub's words. */
 async function refusal(response: Response, what: string): Promise<string> {
 	if (response.status === 404) return `${what} wasn't found. Check the repo and the number or branch; a repo the PiTerm App isn't installed on looks the same (the user can add it at https://github.com/settings/installations).`;
 	// GitHub gives no diff past its limits (about 300 files or 20,000 lines).
@@ -135,13 +132,11 @@ async function refusal(response: Response, what: string): Promise<string> {
 	return `GitHub refused ${what}: ${response.status} ${await why(response)}`;
 }
 
-/** A whole text answer, or undefined when it runs past READ_LIMIT. */
 async function whole(response: Response): Promise<string | undefined> {
 	const { part, total } = await readWindow(response.body, 0, READ_LIMIT, 0);
 	return total === undefined || total > READ_LIMIT ? undefined : part;
 }
 
-/** The change the call names, fixed to its two commits (and a pull request's description), from GitHub; or why not. */
 async function resolve(app: GitHubApp, args: { repo: string; pr?: number; head?: string; base?: string }, signal?: AbortSignal): Promise<Kept | { error: string }> {
 	if (!REPO.test(args.repo)) return { error: "repo must be owner/name, e.g. azs06/pi-term" };
 	if ((args.pr === undefined) === (args.head === undefined)) return { error: "Name the change with pr (a pull request's number), or head (a pushed branch, with base when it isn't the default branch): one of the two." };

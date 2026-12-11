@@ -22,7 +22,6 @@ export type GitHubEventData = {
 	readonly event?: string;
 };
 
-/** What a delivery says, once it passed the filter. */
 export type GitHubNotice = {
 	readonly repo: string;
 	readonly branch: string;
@@ -37,7 +36,6 @@ export type GitHubNotice = {
 	readonly pr?: { readonly number: number; readonly title?: string; readonly url?: string };
 	/** With `closed`: merged rather than closed. */
 	readonly merged?: boolean;
-	/** A review's verdict. */
 	readonly review?: "approved" | "changes_requested" | "commented";
 	/** New commits on the branch: earlier CI results no longer apply. Not news: no card. */
 	readonly pushed?: boolean;
@@ -82,7 +80,6 @@ function outcome(conclusion: unknown): boolean | undefined {
 	return undefined;
 }
 
-/** Whether a payload's repository object is `repo` (owner/name). */
 function sameRepo(value: unknown, repo: string): boolean {
 	return string(object(value).full_name).toLowerCase() === repo.toLowerCase();
 }

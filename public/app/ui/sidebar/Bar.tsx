@@ -27,15 +27,7 @@ import { PublishedList, publishedQuery } from "../changes/PublishedChip.tsx";
 import { hasPreview } from "../changes/published.ts";
 import { refreshSessionLists } from "../../store/queries.ts";
 
-/*
- * The bar's sidebar pieces: the menu toggle, Back to Main, the thread's title and ⋯, the view's title and
- * the connection chip. App.tsx places them in <header class="bar"> among other regions' pieces.
- */
-
-/**
- * #sidebar-toggle: opens and closes the sidebar (a drawer on a phone, docked beside the chat on a wide screen). Docked
- * open, the sidebar's own head has the button instead (style.css hides this one).
- */
+/** Docked open, the sidebar's own head has the button instead (style.css hides this one) */
 export function SidebarToggle() {
 	const open = useApp((s) => s.prefs.sidebarOpen);
 	return (
@@ -56,9 +48,8 @@ export function SidebarToggle() {
 }
 
 /**
- * #bar-new-chat: a new chat with Main from the phone's top bar, at its right end as the ChatGPT and Claude apps have it
- * (style.css shows it on a phone only; the docked sidebar has Main's + instead). Only where New chat exists: with
- * Settings → Experimental → Multiple chats per agent on, on the chat (state.js newChatInBar).
+ * style.css shows it on a phone only. Only where New chat exists: with Settings → Experimental → Multiple chats per agent
+ * on, on the chat (state.js newChatInBar).
  */
 export function BarNewChat() {
 	const tab = useTab();
@@ -73,10 +64,6 @@ export function BarNewChat() {
 	);
 }
 
-/**
- * #chat-back: on a thread, a coding session or an agent's chat, back to the main chat (on a phone: style.css; a computer's
- * docked sidebar has Main's row).
- */
 export function ChatBack() {
 	const tab = useTab();
 	const kind = useConv((c) => c.focus.kind);
@@ -100,18 +87,12 @@ export function ChatBack() {
 	);
 }
 
-/** The chat whose name is being edited in the bar (⋯ → Rename on a coding session), if one is. */
 const renaming = createStore<{ id?: number }>(() => ({}));
 
-/** ⋯ → Rename on a coding session: its name in the bar becomes a field. */
 export function startRename(id: number): void {
 	renaming.setState({ id });
 }
 
-/**
- * #chat-title: the name of the thread or coding session shown, first in its bare header (useBareHeader); the main chat,
- * an agent's and a temporary one say nothing. ⋯ → Rename on a coding session makes it a field in place.
- */
 export function ChatTitle() {
 	const bare = useBareHeader();
 	const focus = useConv((c) => c.focus);
@@ -181,17 +162,12 @@ function TitleField({ id, title }: { id: number; title: string }) {
 	);
 }
 
-/** Rename a coding session: its bar at once, then the sidebar's and project page's lists of sessions, as the server has them. */
 async function renameSession(id: number, title: string): Promise<void> {
 	await patchChat(id, { title }, "Renamed.");
 	refreshSessionLists();
 }
 
-/**
- * Whether the bar is a bare header, as Claude Code's mobile app has (state.js threadHeader): on a thread or a coding
- * session, Back, its name over a small line, and ⋯ for the rest; none of the main chat's bar. App.tsx sets
- * body[data-thread] from it, which style.css keys on.
- */
+/** App.tsx sets body[data-thread] from it (state.js threadHeader), which style.css keys on */
 export function useBareHeader(): boolean {
 	const tab = useTab();
 	const threadsOn = useApp((s) => s.prefs.threadsOn);
@@ -200,11 +176,6 @@ export function useBareHeader(): boolean {
 	return tab === "agent" && focusId !== MAIN_CONVERSATION && threadHeader(focus, threadsOn, undefined).bare;
 }
 
-/**
- * #chat-more: the bare header's ⋯, with what the main chat's bar shows elsewhere. A coding session: Changes, Open PR,
- * Open project, Rename (in the bar). A thread: its sidebar row's menu (Pin, Mark as unread, Delete; renaming stays in the row).
- * Either, once it put something online: Artifacts from this chat, also those past their 24 hours on the strip or hidden.
- */
 export function ChatMore() {
 	const bare = useBareHeader();
 	const session = useShownSession();
@@ -265,11 +236,7 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 
 const VIEW_TITLES: Partial<Record<string, string>> = { files: "Files", today: "Today", artifacts: "Artifacts", memory: "Memory", usage: "Usage" };
 
-/**
- * #view-title: the view's name in the model picker's place (style.css keys it on body[data-tab]); on a project's page,
- * the project's name once it is listed; on Settings, "Settings" (a phone's section: its own name); on an agent's page,
- * its name. Settings and an agent's page put focus on it as they open.
- */
+/** style.css keys it on body[data-tab]. Settings and an agent's page put focus on it as they open */
 export function ViewTitle() {
 	const tab = useTab();
 	const shown = useApp((s) => (s.ui.tab === "project" ? s.ui.projectShown : undefined));
@@ -281,7 +248,6 @@ export function ViewTitle() {
 	);
 }
 
-/** Settings' title: "Settings", the section after it in the summary; on a phone a section's own name, beside its Back. */
 function SettingsTitle() {
 	const { section, plugin } = useSettingsAt();
 	const label = usePluginLabel(section === "integration" ? plugin : undefined);
@@ -308,11 +274,6 @@ function AgentTitle() {
 	return useAgentPage().name;
 }
 
-/**
- * #page-back: a page's Back, a step up from where it is: a built-in connector's page to Connectors (on every screen), a
- * phone's Settings section to General, and on a phone an agent's page or the New agent form back where they were opened
- * from (a computer has the sidebar beside them).
- */
 export function PageBack() {
 	const tab = useTab();
 	const { chat } = useRoute();
@@ -341,7 +302,6 @@ export function PageBack() {
 	);
 }
 
-/** #connection: only while this page is off the line, counting what waits to go. The machines are under Devices. */
 export function ConnectionChip() {
 	const connected = useApp((s) => s.session.connected);
 	const unsent = useApp((s) => s.session.unsent);

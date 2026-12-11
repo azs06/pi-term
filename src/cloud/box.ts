@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../index.ts";
 
-/** The runner id the cloud machine connects as. */
 export const CLOUD_RUNNER = "cloud";
 
 /** The cloud machine's size. `lite` (256 MiB) ran out of memory installing a TypeScript project's packages. */
@@ -74,7 +73,6 @@ const STOP_REDOS = 1;
  */
 export type StopState = { mark(): StopMark | undefined; set(mark: StopMark): void; successor(): Promise<void>; touched(): boolean; done(): Promise<void> };
 
-/** The answer of an RPC, or `fallback` if it failed or took longer than `ms`. */
 async function settled<T>(call: () => Promise<T>, fallback: T, ms: number): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
@@ -92,7 +90,6 @@ export type KeptNotes = { readonly folder: string; readonly files?: number; read
 /** The AgentDO's answer to a flush; `nothingToKeep` when the last one found nothing the repo lacks. */
 export type CloudFlush = { ok: boolean; error?: string; kept?: KeptNotes; nothingToKeep?: boolean; missing?: readonly string[] };
 
-/** What the Box asks of the AgentDO. */
 export type AgentStub = {
 	cloudBusy(): Promise<boolean>;
 	flushCloudNotes(last?: boolean): Promise<CloudFlush>;

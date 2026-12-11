@@ -1,7 +1,3 @@
-/*
- * Tactile machined action buttons (Edit, Ask Main to update, Add, Upload, Write notes): crisp card surface with subtle
- * bottom edge depth at rest, lifting cleanly with subtle icon motion on hover.
- */
 .action-pill,
 .text-button.action-pill {
 	display: inline-flex;
@@ -96,7 +92,6 @@
 .project-files-tree {
 	margin-inline: calc(-1 * var(--space-2));
 }
-/* Inline file viewer & Markdown editor directly inside the project Files card. */
 .project-file-inline {
 	margin-top: var(--space-4);
 	border: 1px solid var(--color-border-subtle);
@@ -239,7 +234,6 @@
 	border-radius: var(--radius-md);
 	background: var(--color-surface);
 }
-/* The instructions and a new session's task grow with what is typed (no grip in the corner); past their cap they scroll. */
 .project-instructions {
 	display: block;
 	font: var(--type-body);
@@ -271,10 +265,7 @@
 	height: var(--control-h-md);
 	box-shadow: var(--shadow-1), var(--shadow-highlight);
 }
-/* The task's files: + before the task, as tall as Start, and over them both the tray (the composer's) on a line of its
-   own, inside the field's round corners. */
 .session-new {
-	/* A new session's task: one elevated field matching the chat composer, with Start inside at its end. */
 	display: flex;
 	align-items: flex-end;
 	gap: var(--space-2);
@@ -310,11 +301,10 @@
 .session-new .session-tray[hidden] {
 	display: none;
 }
-/* The new session's model (the composer's quiet pill, .model) before Start, matching the chat composer's model pill. */
 .session-new .session-model {
 	max-width: 40%;
 }
-/* The pill's own look over a page's selects' (a bordered field with a chevron of its own: .model draws its chevron). */
+/* Over a page's selects' bordered look: .model draws its own chevron */
 .project-page .session-new .session-model select {
 	min-height: var(--control-h-md);
 	padding: 0 var(--space-6) 0 var(--space-3);
@@ -356,7 +346,6 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 }
-/* The repo card: the sidebar's branch, changes and PRs, without the sidebar's indent. */
 .project-card :is(.project-note, .project-branch) {
 	padding: var(--space-1) 0;
 }
@@ -366,11 +355,9 @@
 .project-card .project-more {
 	margin: var(--space-0-5) 0 var(--space-1) var(--space-1-5);
 }
-/* The agent's notes being corrected: full card width, matching the inline file editor above it. */
 textarea.project-notes-field {
 	min-height: var(--size-280);
 }
-/* The agent's notes (a project's, an agent's) and an agent's brief, read as a reply is, cut when long (Show all). */
 .project-notes,
 .agent-markdown {
 	font: var(--type-body);
@@ -399,7 +386,6 @@ textarea.project-notes-field {
 	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 	mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 }
-/* A project's notes fade at the foot only where something is cut: short ones end on a line as legible as the rest. */
 .project-notes.clamped {
 	max-height: var(--size-200);
 }
@@ -410,7 +396,6 @@ textarea.project-notes-field {
 .project-notes-more {
 	margin-top: var(--space-1);
 }
-/* A phone's rows (the folded cards' heads, Recently deleted): hidden on a wide screen, where the cards show in full. */
 .project-fold-toggle {
 	display: none;
 	align-items: center;
@@ -444,7 +429,6 @@ textarea.project-notes-field {
 	grid-column: 1 / -1;
 	box-shadow: var(--shadow-1);
 }
-/* Recently deleted: a modal (the whole screen on a phone, a dialog in the middle of a wide screen). */
 .project-trash-error {
 	display: block;
 	margin-top: var(--space-1-5);
@@ -453,12 +437,10 @@ textarea.project-notes-field {
 .project-trash > .modal-body {
 	padding-inline: var(--space-2);
 }
-/* The line over the files, in line with the cards' text. */
 .project-trash #project-trash-note {
 	font: var(--type-small);
 	padding: var(--space-0-5) 0 var(--space-2);
 }
-/* Each file a card of its own (Settings' surface and corner), with room between them. */
 .trash-cards {
 	display: grid;
 	gap: var(--space-2);
@@ -472,24 +454,20 @@ textarea.project-notes-field {
 	border-top: 0;
 }
 @media (min-width: 720px) {
-	/* On the dialog's own surface, as its other cards: flat, on a rule. */
 	.trash-cards > .project-file {
 		background: transparent;
 		border: 1px solid var(--color-border-subtle);
 	}
 }
-/* A dialog with nothing to list: the empty state (.empty-state), with room around it. */
 .modal-empty {
 	padding: var(--space-12) var(--space-4);
 }
 @media (max-width: 719px) {
-	/* The whole screen: the empty state in its middle. */
 	.project-trash .modal-empty {
 		padding-top: 22vh;
 	}
 }
 @media (min-width: 720px) and (max-width: 959px) {
-	/* The heading's icon, the name and ⋯ on the name's line, the facts under it. */
 	.project-head {
 		align-items: flex-start;
 	}
@@ -497,11 +475,6 @@ textarea.project-notes-field {
 		padding-top: var(--space-0-5);
 	}
 }
-/*
- * A phone (ChatGPT's and Claude's apps): one column. The bar has the back button, the name and ⋯; under it the line of
- * where it lives, Open in chat across the page, the instructions, then Files, the notes and Recently deleted as rows of
- * one card, each unfolding under its row.
- */
 @media (max-width: 719px) {
 	body[data-tab="project"] .bar .bar-project-more {
 		display: inline-grid;
@@ -521,8 +494,6 @@ textarea.project-notes-field {
 	.project-head .project-head-more {
 		display: none;
 	}
-	/* Across the page, under the thumb: the same outlined button, a phone's height; open, the state and Close on one
-	   line. */
 	.project-head :is(.project-open-button, .project-close-button) {
 		min-height: var(--size-48);
 		font-size: var(--font-size-14);
@@ -549,8 +520,6 @@ textarea.project-notes-field {
 		padding: 0;
 		border-radius: 0;
 	}
-	/* One card of rows (Instructions, Files or Repository, the notes, Recently deleted): where a style draws card edges,
-	   none between the rows (the inset divider is theirs). */
 	#project-instructions {
 		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 		border-bottom-width: 0;
@@ -573,7 +542,6 @@ textarea.project-notes-field {
 	#project-notes:has(+ .project-trash-row:not([hidden])) {
 		border-bottom-width: 0;
 	}
-	/* Between the rows, a divider inset to their text, as a phone's list has it. */
 	#project-files,
 	#project-notes,
 	.project-trash-row {
@@ -591,11 +559,9 @@ textarea.project-notes-field {
 		background: var(--color-surface);
 		border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 	}
-	/* The last row rounds the card's foot: the notes', with no trash row (a GitHub project, an empty trash). */
 	#project-notes:has(+ .project-trash-row[hidden]) {
 		border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 	}
-	/* A long name: the bar's sides keep their buttons and the name is cut. */
 	body[data-tab="project"] .bar {
 		grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
 	}
@@ -614,14 +580,10 @@ textarea.project-notes-field {
 		min-height: var(--touch-target);
 		min-width: var(--touch-target);
 	}
-	/* A session's row on two lines, as a phone's lists have them: its title with the row's whole width (two lines of it
-	   at most), then a quiet line of what there is to say: its PR (number and state, a link out to GitHub of its own),
-	   what an open one waits on, and how long ago. An untitled session shows its branch for a title. */
 	.session-list {
 		display: block;
 	}
-	/* The second line's columns: the PR, what it waits on (which gives way first, cut short), the age (never cut), and
-	   what is left over. Its height is the PR link's tap height, so that link's box stays out of the title's line. */
+	/* Its height is the PR link's tap height, so that link's box stays out of the title's line */
 	.session-item {
 		grid-template-columns: auto minmax(0, auto) max-content minmax(0, 1fr);
 		grid-template-rows: auto minmax(var(--size-30), auto);
@@ -668,7 +630,6 @@ textarea.project-notes-field {
 	.session-row > .session-when {
 		grid-column: 3;
 	}
-	/* A dot between the line's parts: before what an open PR waits on, and before the age when something is before it. */
 	.session-row > .session-checks:not(:empty)::before,
 	.session-row:has(+ .session-pr) > .session-when::before {
 		content: "·";
@@ -682,7 +643,6 @@ textarea.project-notes-field {
 	.session-title-branch {
 		display: inline;
 	}
-	/* The PR on that second line, first: plain words and its mark, no box; its own tap, taller than its words. */
 	.session-item > .session-pr {
 		grid-column: 1;
 		grid-row: 2;
@@ -719,8 +679,6 @@ textarea.project-notes-field {
 	.session-item > .session-pr-link.pr-merged .pr-state {
 		color: var(--color-merged);
 	}
-	/* New session, at the page's foot where a phone's composer is: it stays there as the page scrolls under it, and on
-	   a short page it is still at the foot. The page's own foot padding is the dock's. */
 	.project-page:has(> .session-dock) {
 		display: flex;
 		flex-direction: column;
@@ -748,7 +706,6 @@ textarea.project-notes-field {
 	.session-dock .project-error {
 		margin: var(--space-2) var(--space-1) 0;
 	}
-	/* The docked task grows less far than in the card: the page keeps some of the screen. */
 	.session-dock .session-task {
 		max-height: 30vh;
 	}
@@ -771,8 +728,7 @@ textarea.project-notes-field {
 		max-width: 100%;
 		text-overflow: ellipsis;
 	}
-	/* Beside the model a phone's task would have too little room: the task takes the box's first line, the model (under
-	   its words) and Start the next, as the ChatGPT and Claude apps' prompt boxes have them. */
+	/* Beside the model a phone's task has too little room, so the task takes the first line */
 	.session-new:has(.session-model:not([hidden])) {
 		flex-wrap: wrap;
 	}
@@ -787,10 +743,6 @@ textarea.project-notes-field {
 		margin: 0 auto 0 var(--space-1);
 	}
 }
-/*
- * Add project: a modal, not a bottom sheet. The whole screen on a phone, a dialog in the middle of a wide one. Its
- * title bar and search stay put; only the repos scroll.
- */
 .sheet.project-sheet {
 	position: fixed;
 	inset: 0;
@@ -841,7 +793,6 @@ textarea.project-notes-field {
 		margin-bottom: 0;
 	}
 }
-/* The search: a magnifier inside a roomy field. */
 .repo-search {
 	position: relative;
 	flex: none;
@@ -869,7 +820,7 @@ textarea.project-notes-field {
 	font: var(--type-small);
 	padding: var(--space-2) var(--space-1) var(--space-1-5);
 }
-/* As tall as its rows, and no taller than the room left: then it scrolls. (Over .settings-card's margin: 0.) */
+/* Over .settings-card's margin: 0 */
 .project-sheet-github > .project-repos {
 	flex: 0 1 auto;
 	min-height: 0;
@@ -904,11 +855,9 @@ textarea.project-notes-field {
 	align-items: center;
 	gap: var(--space-1) var(--space-1-5);
 }
-/* A repo's words (private, archived): quiet tags (.tag .tag-quiet), without the label's tracking. */
 .repo-badge {
 	letter-spacing: 0;
 }
-/* Add: an outlined pill in the text color (a list's text buttons are muted), filled when pointed at; Added is quiet. */
 .project-repos button.repo-add {
 	flex: none;
 	min-width: var(--size-64);
@@ -931,7 +880,6 @@ textarea.project-notes-field {
 	background: transparent;
 	color: var(--color-text-muted);
 }
-/* The diff view fills the screen: a header, then the changed files and the diff side by side (an editor's layout). */
 .diff {
 	position: fixed;
 	inset: 0;
@@ -1010,7 +958,6 @@ textarea.project-notes-field {
 	.diff-panes {
 		grid-template-columns: minmax(var(--size-240), var(--size-320)) minmax(0, 1fr);
 	}
-	/* Both panes always show here. */
 	.diff[data-view] .diff-files,
 	.diff[data-view] .diff-body {
 		display: block;
@@ -1039,11 +986,6 @@ textarea.project-notes-field {
 	color: var(--color-text-muted);
 }
 
-/*
- * A coding session's changes (changes/Changes.tsx): docked beside its chat on a wide screen as the sidebar is on the
- * other side, the chat making room; a page over the chat on a phone (.diff's full screen). Above the composer, a chip
- * with its counts opens either. Its width, --changes-w, is set with the other layout values at the top of 01.
- */
 .changes-added {
 	color: var(--color-success);
 }
@@ -1103,7 +1045,6 @@ textarea.project-notes-field {
 	border-color: var(--color-text);
 	box-shadow: 0 0 0 3px var(--color-halo);
 }
-/* What the chat put online (PublishedChip): the Artifacts grid and a count; an amber dot breathes while a branch preview builds. */
 .published-chip .live-dot {
 	width: var(--size-8);
 	height: var(--size-8);
@@ -1121,10 +1062,6 @@ textarea.project-notes-field {
 		opacity: 0.45;
 	}
 }
-/*
- * Its popover (PublishedChip.tsx PublishedList): the menu's rows. A list, a row per thing (its kind's tile, its name over
- * what it is, Private or Public, a chevron), and in its place a thing's actions under a row that names it and goes back.
- */
 .published-list {
 	width: min(var(--size-320), calc(100vw - 2 * var(--gutter) - var(--size-10)));
 	/* A long list scrolls inside the popover, which stays on the screen (a phone's above the composer, the keyboard up). */
@@ -1177,7 +1114,6 @@ textarea.project-notes-field {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-/* Public or private beside a thing's name: a tag (.tag .tag-quiet); public in the success tint. */
 .published-badge {
 	flex: none;
 }
@@ -1189,7 +1125,6 @@ textarea.project-notes-field {
 .published-chevron {
 	color: var(--color-text-faint);
 }
-/* The actions' first row: back, and the thing's name as their heading. */
 .published-back .icon {
 	color: var(--color-text-muted);
 }
@@ -1369,7 +1304,6 @@ textarea.project-notes-field {
 	color: var(--color-text-muted);
 }
 
-/* A part of the page that hit an error (common/Guard.tsx): a line in its place, with Try again and Reload. */
 .guard {
 	box-sizing: border-box;
 	width: calc(100% - 2 * var(--gutter));
@@ -1403,8 +1337,6 @@ textarea.project-notes-field {
 	margin: auto;
 }
 
-/* Notices */
-/* Outward actions waiting for the user's approval, above the composer. */
 .approvals {
 	gap: var(--space-2);
 	padding: var(--space-2) var(--gutter) var(--space-1);
@@ -1416,11 +1348,6 @@ textarea.project-notes-field {
 	width: 100%;
 	box-sizing: border-box;
 }
-/*
- * A card is a decision the run is paused on, laid out as ChatGPT's and Claude's permission requests are: a quiet line
- * saying the run waits, the question as the card's title, what it acts on whole in a code box, then the two choices
- * with the primary last, at the card's foot. Calm: ink and the page's own surfaces, no alarm colour, nothing moving.
- */
 .approval {
 	/* A long unbroken word (a URL in a reason) wraps inside the card rather than widening the strip. */
 	min-width: 0;
@@ -1430,8 +1357,6 @@ textarea.project-notes-field {
 	box-shadow: var(--shadow-2);
 	overscroll-behavior: contain;
 }
-/* Another card waiting while one is open (Approvals.tsx): one line, its question cut short and a chevron, at a row's
-   height; a tap opens it and folds the other. */
 .approval-folded {
 	display: flex;
 	align-items: center;
@@ -1452,7 +1377,6 @@ textarea.project-notes-field {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-/* The chevron (a card with more to read) and the question. */
 .approval-row {
 	min-width: 0;
 	display: flex;
@@ -1480,22 +1404,18 @@ textarea.project-notes-field {
 .approval-more[aria-expanded="true"] .icon {
 	transform: rotate(90deg);
 }
-/* The question is the card's title and wraps whole; a post's start follows it on up to three lines while folded. */
 .approval-what {
 	margin: 0;
 	flex: 1 1 12em;
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
-/* A card about a machine leads its question with the machine's icon (the sidebar's Devices have the same). */
 .approval-what-icon {
 	width: var(--icon-size-lg);
 	height: var(--icon-size-lg);
 	margin-right: var(--space-1-5);
 	vertical-align: -3px;
 }
-/* What Approve lets happen (a command, an email, a PR), whole in the code type on an inset fill, legible at the chat's
-   secondary size; a long one scrolls in its box (the strip itself is capped too). */
 .approval-command {
 	margin: 0;
 	white-space: pre-wrap;
@@ -1556,8 +1476,6 @@ textarea.project-notes-field {
 	margin-top: var(--space-1-5);
 	max-height: 12em;
 }
-/* An integration's post (state.js approvalLead): the post as it will read, what it answers quoted under a rule, its
-   cost (amber when a link makes it dear), then the exact request folded. */
 .approval-lead {
 	font: var(--type-body);
 	margin: 0;
@@ -1598,8 +1516,6 @@ textarea.project-notes-field {
 .approval-warn {
 	font: var(--type-small);
 }
-/* A card's folds (the exact request, the workflows, Main's brief) open as the chat's work lines do: muted words and a
-   "›" that turns, never the browser's triangle. */
 :is(.approval-exact, .approval-ci details, .agent-proposal-brief) > summary {
 	display: flex;
 	align-items: center;
@@ -1627,8 +1543,6 @@ textarea.project-notes-field {
 .approval-exact .approval-detail {
 	margin-top: var(--space-1-5);
 }
-/* Every card's choices: one row at its foot, right-aligned, the way out first and the primary last, where the eye ends
-   (ApprovalCards.tsx); the others outlined alike. A gone card's Dismiss stays beside its line. */
 .approval-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -1636,7 +1550,6 @@ textarea.project-notes-field {
 	gap: var(--space-2);
 	margin-left: auto;
 }
-/* A phone: full-width choices in one row at the foot, under the thumb, each a full touch target. */
 @media (max-width: 640px) {
 	/* Equal widths; a label never breaks, so a long one or four buttons take two rows rather than squeeze, the primary
 	   still last. */
@@ -1658,8 +1571,6 @@ textarea.project-notes-field {
 	white-space: normal;
 }
 
-/* Main's proposal of an agent, or of new settings for one (Proposal.dc.html): the tile and what it is, its settings in
-   two columns, Main's brief folded, then Approve, Edit and Reject. */
 .agent-proposal {
 	padding: var(--space-3) var(--space-4);
 	gap: var(--space-3);
@@ -1733,7 +1644,6 @@ textarea.project-notes-field {
 	margin-top: var(--space-1-5);
 	font: var(--type-small);
 }
-/* Live tickers (src/ticker/), pinned under the bar: a scoreboard card each; the chevron folds one to its headline. */
 .tickers {
 	display: grid;
 	gap: var(--space-2);
@@ -1899,7 +1809,6 @@ textarea.project-notes-field {
 	font: var(--type-label);
 	letter-spacing: 0;
 }
-/* The side batting or in possession, and the winner, read at full strength; the other recedes. */
 .ticker-team[data-active],
 .ticker-team[data-winner] {
 	color: var(--color-text);
@@ -1922,7 +1831,6 @@ textarea.project-notes-field {
 	vertical-align: middle;
 	color: var(--color-text-muted);
 }
-/* A card with no scoreboard: the headline is the scoreboard. */
 .ticker-headline {
 	margin: 0;
 	font: var(--type-title-1);
@@ -2069,7 +1977,6 @@ textarea.project-notes-field {
 .toast[hidden] {
 	display: none;
 }
-/* A newer build is out: the toast's look, at the top and staying, with its two answers. */
 .toast.update-notice {
 	/* Under the page's bar (its title and actions stay usable). */
 	top: calc(env(safe-area-inset-top, 0px) + var(--size-68));
@@ -2100,7 +2007,6 @@ textarea.project-notes-field {
 	color: var(--color-danger);
 	border-color: currentColor;
 }
-/* A toast with one answer (Hide's Bring back): its words, then the button. */
 .toast.has-action {
 	display: flex;
 	align-items: center;
@@ -2128,7 +2034,6 @@ textarea.project-notes-field {
 	}
 }
 
-/* Transcript */
 /* The chat fades out over its last few pixels at the top bar and at the composer, instead of being cut against them. Within
    the padding at rest, so the first and last lines read whole; a mask only, so taps go through it. The top's fade is a
    few pixels only: a longer one smeared a bubble scrolling under the bar into a grey haze. */
@@ -2139,9 +2044,7 @@ textarea.project-notes-field {
 	scroll-padding-bottom: var(--space-6);
 	mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 20px), transparent);
 }
-/* Once words have scrolled under it, the chat's bar draws its edge: a hairline on the page's own ground and a shadow
-   that softens what passes under it, so the cut reads as the bar's edge, not as words sliced off. A longer fade in the
-   scroller would smear the bubbles; this leaves them whole. At the top of the chat there is no edge. */
+/* A longer fade in the scroller would smear the bubbles, so the bar draws an edge once words scroll under it */
 body[data-tab="agent"] .bar {
 	position: relative;
 	z-index: var(--z-sticky);
@@ -2177,7 +2080,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	margin-bottom: var(--space-1-5);
 }
 
-/* The user's words: a tinted bubble on the right (Amp's chat); the label is kept for screen readers only. */
 .item.user {
 	display: flex;
 	flex-direction: column;
@@ -2193,7 +2095,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	white-space: nowrap;
 }
 
-/* A message from another agent or Main (Main.dc.html, Phone.dc.html): who sent it, over a bordered bubble on the left. */
 .item.agent-message {
 	display: flex;
 	flex-direction: column;
@@ -2211,7 +2112,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	padding: var(--space-2) var(--space-3);
 	box-shadow: var(--shadow-1);
 }
-/* On a phone it fills the column (Phone.dc.html). */
 @media (max-width: 640px) {
 	.item.agent-message {
 		align-items: stretch;
@@ -2221,11 +2121,6 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	}
 }
 
-/*
- * An agent's message to Main: a card on the page's card surface. Its head is the agent's tile, "Scout answered" (the
- * name in ink, the verb muted), when it came and Open chat as a pill; a hairline under it; then its words as quoted
- * Markdown (common/Quoted.tsx) at the chat's reading size, and the chips for what its integrations read.
- */
 .item.report {
 	padding-top: var(--space-4);
 }

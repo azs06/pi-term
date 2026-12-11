@@ -2,7 +2,6 @@ import { useStore } from "zustand";
 import { Dialog } from "../common/Dialog.tsx";
 import { chatName, deleteChat, deleting } from "./chats.ts";
 
-/** #chat-delete: deleting a chat, confirmed, as ChatGPT and Claude do (a chat's ⋯ menu → Delete). */
 export function ChatDeleteDialog() {
 	const chat = useStore(deleting, (d) => d.chat);
 	const open = useStore(deleting, (d) => d.open);

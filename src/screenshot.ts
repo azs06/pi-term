@@ -21,7 +21,6 @@ const FULL_PAGE_SECONDS = 100;
 /** What the script writes beside a whole page's parts (parts.json). */
 type FullPage = { parts: number; height: number; cut: boolean; pane: boolean };
 
-/** parts.json as read back: undefined unless it is what the script writes. */
 export function fullPageOf(bytes: Uint8Array): FullPage | undefined {
 	try {
 		const { parts, height, cut, pane } = JSON.parse(new TextDecoder().decode(bytes)) as Partial<FullPage>;
@@ -202,7 +201,6 @@ chrome.kill("SIGKILL");
 process.exit(0);
 `;
 
-/** What the model is told then: what's true, what to tell the user, and what not to try; the browser's own words last. */
 export function notSetUpOnMac(details: string): string {
 	return `Screenshots aren't set up on this Mac: there is no browser the runner's sandbox can start. Don't retry, don't install or download a browser, don't start a server for it, and don't describe the page as if you had seen it. Tell the user that screenshots are off on their Mac, and that they can turn them on by running \`./runner/install.sh --browser\` in their pi-term checkout on the Mac (it downloads a headless browser that only the runner uses). Details: ${details || "no output"}`;
 }
@@ -269,7 +267,6 @@ export const markdownPath = (path: string): string => (/[\s()]/.test(path) && !/
 export const machineFilePath = (runnerId: string, path: string): string =>
 	`/file?runner=${encodeURIComponent(runnerId)}&path=${encodeURIComponent(path).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 
-/** What the model is told when an SVG can't be drawn: final, with what works instead, and never another tool to try. */
 export function svgNotShown(path: string, details: string): string {
 	const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/i, "") || "image";
 	return `${path} could not be drawn as a picture for you to look at. Don't try screenshot, a converter or another way to render it. If the details say the SVG doesn't parse, fix the file; otherwise check the drawing by reading its source. To show it to the user, embed it in your reply (![${name}](${markdownPath(path)})): the chat draws SVG itself. Details: ${details || "no output"}`;
@@ -310,7 +307,6 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 			const width = args.width ?? 1280;
 			const height = args.height ?? 800;
 			const full = args.full_page === true;
-			// Where it is kept, as the machine resolves the path, and checked as view_image's is.
 			let saveTo: string | undefined;
 			if (args.save_to !== undefined) {
 				const resolved = await api.env.absolutePath(args.save_to, context);
@@ -333,7 +329,6 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 					);
 				}
 				if (ran.value.exitCode !== 0) return out(said, true);
-				// A whole page: what the script wrote of it (parts.json), else one picture.
 				let page: FullPage | undefined;
 				if (full) {
 					const manifest = await api.env.readBinaryFile(`${dir}/parts.json`, context);
@@ -462,7 +457,6 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(["png", "jpg", "jpeg", "gi
 /** Like a file:// page: keeps the tool to its folders, not a boundary (a symlink there can point anywhere). */
 export const isAllowedImagePath = (path: string): boolean => SAFE_FILE_PATH.test(path) && !/[\\\0]/.test(path) && !path.split("/").includes("..");
 
-/** An image's type from its first bytes; undefined when they are none of png, jpeg, gif or webp. */
 export function imageType(bytes: Uint8Array): string | undefined {
 	const starts = (offset: number, ...expected: number[]) => expected.every((byte, i) => bytes[offset + i] === byte);
 	if (starts(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";

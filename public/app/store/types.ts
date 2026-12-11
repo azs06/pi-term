@@ -26,11 +26,9 @@ export type Frame = {
 	[field: string]: unknown;
 };
 
-/** A message this page sends. */
 export type Outgoing = { type: string; requestId?: string; conversationId?: number; [field: string]: unknown };
 
 export type Reaction = { emoji: string; user: boolean; agent: boolean };
-/** An agent's tile as transcript items carry it (state.js followAgents). */
 /** An agent's tile: its letter (or emoji) and colour, or the face it wears instead (state.js AGENT_FACES). */
 export type Tile = { name: string; avatar?: string; color?: string; face?: string };
 
@@ -97,10 +95,6 @@ export type Photo = { url: string; mimeType: string; data: string };
 export type Attachment = { id: string; name: string; size: number; [field: string]: unknown };
 
 /**
- * A chat's unsent draft. `key` is its identity: a file still uploading lands in the draft it was added to even after
- * another chat is shown (store/chat.ts addToDraft). `request`: a new chat's draft names the `open` making it.
- */
-/**
  * Something tagged with "@" in the composer (ui/composer/mentions.ts): `label` is what follows the "@" in the text. An
  * agent gets the message in its own chat too; the rest are named to the model by a line under the message.
  */
@@ -111,6 +105,10 @@ export type Mention =
 	| { kind: "artifact"; label: string; url: string; what: string }
 	| { kind: "file"; label: string; path: string; machine?: string };
 
+/**
+ * `key` is a draft's identity: a file still uploading lands in the draft it was added to even after another chat is
+ * shown (store/chat.ts addToDraft). `request`: a new chat's draft names the `open` making it.
+ */
 export type Draft = { key: number; text: string; photos: Photo[]; attachments: Attachment[]; mentions?: Mention[]; busy?: number; request?: string };
 
 /** The temporary chat (store/chat.ts): its `open`'s requestId, its id once made, the chat it was started from. */

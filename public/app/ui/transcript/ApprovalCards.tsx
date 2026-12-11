@@ -1,6 +1,5 @@
 /*
- * The approval strip's cards (app.js approvalCard, cloudWakeCard, agentProposalCard). Each holds its own fold, its
- * answer in flight, and whether it is gone (answered elsewhere, or past its deadline): then it says so and offers
+ * Each card holds its own fold, its answer in flight, and whether it is gone (answered elsewhere, or past its deadline): then it says so and offers
  * Dismiss instead of buttons that would do nothing.
  */
 import { useQuery } from "@tanstack/react-query";
@@ -24,7 +23,6 @@ import { CLOUD, DETAILS } from "./text.ts";
 
 /** A repository's CI review (src/approvals/ ci): the workflow files a push would run. */
 type Ci = { repo: string; links?: { label: string; url: string }[]; versions?: string[]; active?: string[] };
-/** What Main's and an agent's cards carry beyond the strip's own fields. */
 type Fields = { at?: number; what?: string; detail?: string; code?: string; ci?: Ci; conversationTitle?: string };
 
 type Props = { approval: Approval; onDismiss: () => void; /** "1 of 2" while other cards wait under it. */ place?: string };
@@ -44,7 +42,6 @@ function answer(id: string, body: { approve: boolean; always?: boolean }): Promi
 	return fetch(`/approvals/${encodeURIComponent(id)}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) }).catch(() => undefined);
 }
 
-/** Main's card, or a dedicated agent's: the question, what it acts on under it, and its buttons; the chevron shows the rest. */
 export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	const a = approval as Approval & Fields;
 	const summaries = useConv((c) => c.summaries);
@@ -63,12 +60,10 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 
 	const ci = a.ci;
 	const schedule = a.kind === "schedule";
-	// A dedicated agent's (docs/threads.md §18.7): "<agent> wants to …", its tile, and Allow once / Always allow for it / Deny.
 	const view = approvalView(a, summaries);
 	// An integration's post: the post first, what it answers, its cost, then the call in full folded (state.js approvalLead).
 	const lead = approvalLead(a);
 
-	// The card is its question and buttons; the chevron (or a tap on the question) shows what it is about.
 	const body: ReactNode[] = [];
 	if (ci) {
 		// Each link opens the workflow files at a commit that has them, the version the approval covers.
@@ -183,7 +178,6 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	// The card's choices, as approvalActions.ts lists them: the way out first, the primary last, at the row's right end.
 	const buttons = approvalActions(a, summaries).map((choice) => <ChoiceButton key={choice.action} choice={choice} busy={busy} onClick={() => void act(choice.action)} />);
 
-	// An integration's post: its start under the question while folded; opened, the post itself follows, whole.
 	const what: ReactNode = lead ? <span className="approval-peek approval-peek-post">{lead.peek}</span> : null;
 	// What anything else acts on (a command, an email, a repository and PR title), whole and in view under the question:
 	// it is what Approve lets happen, so it is read before the buttons, not behind a fold. Long, it scrolls in its box.
@@ -194,7 +188,6 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	const classes = ["approval", ci && "approval-ci", view && "approval-agent", a.parkedAt && "approval-parked", (open || !more) && "approval-open", gone && "approval-gone"].filter(Boolean).join(" ");
 	return (
 		<article className={classes} ref={room.card}>
-			{/* Slack-style bot message header: avatar, bold sender name, APP badge, status, and optional queue place. */}
 			{!gone && <TurnHead approval={a} who={view ? view.agent.name : a.conversationTitle} tile={view?.agent} place={place} />}
 			<div className="approval-attachment">
 				<div className="approval-row">
@@ -247,10 +240,6 @@ export function ApprovalCard({ approval, onDismiss, place }: Props) {
 	);
 }
 
-/**
- * Slack-style header for every waiting approval message: square bot avatar (or agent face), bold sender name,
- * waiting status dot + label, and `place` ("1 of 2") when others wait.
- */
 export function TurnHead({ approval, who, tile, place }: { approval: Approval; who?: string; tile?: Tile; place?: string }) {
 	const asker = useConv((c) => askerName(approval, c.summaries));
 	const name = who || asker || "Main";
@@ -275,7 +264,6 @@ export function TurnHead({ approval, who, tile, place }: { approval: Approval; w
 	);
 }
 
-/** One of a card's choices (approvalActions.ts): its primary amber, the others outlined. */
 function ChoiceButton({ choice, busy, onClick }: { choice: CardAction; busy: boolean; onClick: () => void }) {
 	return (
 		<button type="button" className={choice.primary ? "primary" : `ghost approval-${choice.action}`} disabled={busy} title={choice.title} onClick={onClick}>
@@ -321,7 +309,6 @@ function useRoom(active: boolean): Room {
 	return { room, card, toggle, offered: active && offered, all: active && all, flip: () => setAll(!all) };
 }
 
-/** A card's foot: Show all (or Show less) while its room is cut short, then its choices. */
 function CardFoot({ room, children }: { room?: Room; children: ReactNode }) {
 	return (
 		<div className="approval-foot">
@@ -336,11 +323,8 @@ function CardFoot({ room, children }: { room?: Room; children: ReactNode }) {
 }
 
 /**
- * What Approve lets happen, whole and in view under the question, read before the buttons: a command in the machine's
- * mono (with a structured diff summary and file pills when present); an email, a comment, a pull request or a brief
- * with its header lines (To, Subject; the repository) in mono and its words as prose, in the reading face, a paragraph
- * to each blank line (a fade at its foot then always crosses words, never only the blank line between two paragraphs,
- * so a request cut short never reads as finished).
+ * Prose gets a paragraph to each blank line: a fade at its foot then always crosses words, never only the blank line
+ * between two paragraphs, so a request cut short never reads as finished.
  */
 function Detail({ kind, what, detail, room }: { kind?: string; what?: string; detail: string; room: Room }) {
 	const split = detail.indexOf("\n\n");
@@ -420,7 +404,6 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 			toast("error", cloudWakeAnswerError(response?.status));
 		}
 	};
-	// Not now, then Wake it (approvalActions.ts).
 	const buttons = cloudWakeActions(approval, macOnline).map((choice) => <ChoiceButton key={choice.action} choice={choice} busy={busy} onClick={() => void decide(choice.action === "once")} />);
 	const room = useRoom(!gone);
 	return (
@@ -457,11 +440,7 @@ export function CloudWakeCard({ approval, macOnline, onDismiss, place }: Props &
 /** The agent Main proposes, or the settings it proposes for one (an edit, before → after). */
 type Proposed = { name?: string; avatar?: string; color?: string; face?: string; purpose?: string; brief?: string; agentId?: string; before?: Record<string, unknown>; after?: Record<string, unknown> };
 
-/**
- * Main's proposal (docs/threads.md §18.2, §18.9), as the mockup has it (Proposal.dc.html): a new agent with every field
- * and Main's brief, or an edit of one as a diff. Approve and Reject answer it (`POST /agents/drafts/<code>`); Edit opens
- * the New agent form prefilled, whose Create is the approval.
- */
+/** Edit opens the New agent form prefilled, whose Create is the approval */
 export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 	const a = approval as Approval & { code?: string; edit?: Proposed & { agentId: string; before: Record<string, unknown>; after: Record<string, unknown> }; agent?: Proposed };
 	const edit = a.edit;
@@ -559,7 +538,6 @@ export function AgentProposalCard({ approval, onDismiss, place }: Props) {
 	}
 	return (
 		<article className={approval.parkedAt ? "approval agent-proposal approval-parked" : "approval agent-proposal"} aria-label={ariaLabel} ref={room.card}>
-			{/* The same Slack bot header as every card: Main's run waits on this, as on any card it asked for. */}
 			<TurnHead approval={approval} place={place} />
 			<div className="approval-attachment">
 				<div className="agent-proposal-head">

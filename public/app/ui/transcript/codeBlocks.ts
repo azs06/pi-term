@@ -1,10 +1,7 @@
 /*
- * A reply's code blocks, finished: a header over each (its language, a button that wraps long lines in every block and
- * one that copies it), and colours once
- * the block is complete. lib/markdown.ts draws a fenced block as a bare `<pre><code class="language-…">`; this adds
- * the rest to the drawn nodes, built here with DOM calls (nothing is added to the reply's HTML, which stays as
- * sanitized). The header, and the box the code scrolls in, go inside the `pre`: the transcript's live reply keeps and
- * removes its blocks by their top-level nodes (Rows.tsx LiveBody), and a wrapper around the `pre` would be left behind.
+ * Built with DOM calls on the drawn nodes, so nothing is added to the reply's HTML, which stays as sanitized. The header,
+ * and the box the code scrolls in, go inside the `pre`: the transcript's live reply keeps and removes its blocks by their
+ * top-level nodes (Rows.tsx LiveBody), and a wrapper around the `pre` would be left behind.
  */
 import { Lru } from "../../lib/lru.ts";
 import { codeLabel, copyableText, fenceLanguage, highlightable, overflowSides, readCodeWrap, type Run, runsText, toRuns, writeCodeWrap } from "../../lib/code-blocks.ts";
@@ -51,7 +48,6 @@ function addHeader(pre: HTMLPreElement, code: HTMLElement): void {
 	button.className = "code-copy";
 	button.title = "Copy code";
 	button.setAttribute("aria-label", "Copy code");
-	// What happened, said beside the icon and read out: "Copied", or why not.
 	const status = document.createElement("span");
 	status.className = "code-copy-status";
 	status.setAttribute("aria-live", "polite");
@@ -80,7 +76,6 @@ function addHeader(pre: HTMLPreElement, code: HTMLElement): void {
 	watchOverflow(code);
 }
 
-/** Lines that wrap at the box's edge and turn back: the Wrap button's icon. */
 const WRAP = "M3.5 5.5h13M3.5 10h10a2.75 2.75 0 0 1 0 5.5h-3M12 13.5l-2 2 2 2M3.5 15.5h3";
 
 /** Whether blocks wrap, read from this device once and kept here (streamed blocks are drawn afresh on every delta). */
@@ -292,7 +287,6 @@ async function colourNext(): Promise<void> {
 	if (queue.length > 0) whenIdle(colourNext);
 }
 
-/** Colour `code` with `lines`, if it is still on the page with the text they were made from. */
 function paint(code: HTMLElement, text: string, lines: Run[][]): void {
 	if (!code.isConnected || code.textContent !== text || runsText(lines) !== text) return;
 	// Text the reader has selected in it (or the copy button selected, not able to copy) would be lost: later.

@@ -1,9 +1,7 @@
-/* What a chat put online (GET /published), as PublishedChip.tsx shows it: the rows' words (pure, for the node tests). */
 import type { GalleryItem } from "../pages/artifacts.ts";
 
 /** A coding session's branch preview (src/published.ts BranchPreview). */
 export type BranchPreview = { url: string; name: string; state: "building" | "ready" | "failed"; buildUrl?: string };
-/** An artifact a chat put online: when this chat published it, and when the user hid it from the chat's strip (if they did). */
 export type PublishedItem = GalleryItem & { publishedAt: number; dismissedAt?: number };
 /** `pending`: a session's build runs and its preview has no URL yet. */
 export type Published = { items: PublishedItem[]; preview?: BranchPreview; pending?: boolean };
@@ -16,7 +14,6 @@ export function previewComing(data: Published | undefined): boolean {
 	return data?.pending === true || data?.preview?.state === "building";
 }
 
-/** Whether the item still shows above the composer: published in the last 24 hours and not hidden by the user. */
 export function onStrip(item: PublishedItem, now = Date.now()): boolean {
 	return item.dismissedAt === undefined && now - item.publishedAt < AUTO_HIDE_MS;
 }
@@ -26,17 +23,14 @@ export function hiddenRecently(item: PublishedItem, now = Date.now()): boolean {
 	return item.dismissedAt !== undefined && now - item.publishedAt < AUTO_HIDE_MS;
 }
 
-/** The items the strip shows now. */
 export function stripItems(data: Published | undefined, now = Date.now()): PublishedItem[] {
 	return (data?.items ?? []).filter((item) => onStrip(item, now));
 }
 
-/** Whether there's a branch preview to show (one with a URL, or a build that will bring one). */
 export function hasPreview(data: Published | undefined): boolean {
 	return data?.preview !== undefined || data?.pending === true;
 }
 
-/** How many things the strip shows: its fresh artifacts, and a branch preview (pending counts). */
 export function liveCount(data: Published | undefined, now = Date.now()): number {
 	return stripItems(data, now).length + (hasPreview(data) ? 1 : 0);
 }
@@ -62,7 +56,6 @@ export function publishedMeta(item: GalleryItem): string {
 	return `${item.demo ? "Demo" : item.kind === "page" ? "Page" : "App"} · v${item.version}`;
 }
 
-/** The preview's line: Cloudflare's, and its build's state. That anyone with the link can open it is the row's badge. */
 export function previewMeta(preview: BranchPreview): string {
 	const state = preview.state === "building" ? "building" : preview.state === "failed" ? "last build failed" : "ready";
 	return `Cloudflare preview · ${state}`;

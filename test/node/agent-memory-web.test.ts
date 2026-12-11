@@ -30,15 +30,11 @@ import {
 	// @ts-expect-error plain JS module shared with the browser
 } from "../../public/app/state.js";
 
-// An agent's memory in the web app (docs/threads.md §18.4, PR 8): the form's brief from Main, settings' Brief and
-// Notes, and ask_main's "Asked Main: …" card.
-
 const record = { id: "a1", name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24, brief: "", notes: "" };
 
 describe("the brief from Main on the form", () => {
 	it("is unticked on a new agent's form, sent only as the user ticks it; settings' fields have none, so a save never sends it", () => {
 		const fields = { ...agentFormFields(undefined), name: "Scout", purpose: "p", model: "faux/chat", extensions: ["web"] };
-		// Main isn't asked for a brief unless the user says so.
 		expect(fields.briefFromMain).toBe(false);
 		expect(agentPayload(fields).body.briefFromMain).toBe(false);
 		expect(agentPayload({ ...fields, briefFromMain: true }).body.briefFromMain).toBe(true);
@@ -126,7 +122,6 @@ describe("settings' Brief and Notes", () => {
 	});
 });
 
-/** The chat on screen (an agent's), with these entries. */
 const snapshot = (entries: unknown[]) => {
 	const state = reduce(emptyState(), { type: "opened", conversationId: 9, kind: "agent", title: "Scout", agentId: "a1" });
 	reduce(state, { type: "snapshot", conversationId: 9, snapshot: { entries } });

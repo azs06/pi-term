@@ -119,7 +119,6 @@ const ForgetParameters = Type.Object({
  */
 export function memoryExtension({ memory, harness, root, propose, memoryReader = () => false, log = (m) => console.log(`[memory] ${m}`) }: MemoryExtensionDeps) {
 	const isRoot = (conversationId: ConversationId) => conversationId === root().id;
-	/** Who may read the memory: the main chat, and an agent's reader. */
 	const reads = (conversationId: ConversationId) => isRoot(conversationId) || memoryReader(conversationId);
 
 	/** The root conversation's run underway, and the transcript entry it starts at (its first message). */

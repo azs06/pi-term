@@ -1,8 +1,6 @@
 /*
- * What the server sends the projects region, as the app reads it: GET /git (src/git-status.ts, src/github/prs.ts),
- * GET /projects (src/projects/projects.ts projectView, with each GitHub project's latest sessions), a folder's files and
- * trash, GET /browse (src/browse.ts). Written out here rather than imported: src/ is the Worker's program. The two lists
- * more than the projects region reads (the bar's view title, the sidebar) are here too: GET /git and GET /projects.
+ * GET /git (src/git-status.ts, src/github/prs.ts), GET /projects (src/projects/projects.ts projectView) and GET /browse
+ * (src/browse.ts) as the app reads them. Written out here rather than imported: src/ is the Worker's program.
  */
 import { queryOptions } from "@tanstack/react-query";
 import { api, type ApiError, getOrNothing, qk, queryClient, sideListsReady } from "./queries.ts";
@@ -22,7 +20,6 @@ export type PullRequest = {
 
 /** A clone on a machine. */
 export type Repo = { path: string; github?: string; branch?: string; ahead?: number; behind?: number; changes: Change[]; more?: boolean; prs?: PullRequest[] };
-/** A repo with the agent's PRs. */
 export type GithubRepo = { repo: string; prs: PullRequest[] };
 /** Another of the user's machines that is awake, and its clones (GET /git's `others`, with several machines). */
 export type OtherClones = { runnerId: string; name: string; repos: Repo[] };
@@ -69,10 +66,8 @@ export type Limits = { instructions?: number; notes?: number; fileBytes?: number
 export type Projects = { available: boolean; list: Project[]; open: string | null; github: boolean; folders: boolean; limits: Limits; checkedAt?: number };
 
 export type ProjectFile = { path: string; size: number; updatedAt?: number; by: string };
-/** A folder's files, or why they couldn't be listed. */
 export type FileListing = { files?: ProjectFile[]; bytes?: number; error?: undefined } | { error: string; files?: undefined; bytes?: undefined };
 export type TrashedFile = { key: string; path: string; size: number; deletedAt: number; reason: string };
-/** A folder's trash, or why it couldn't be listed. */
 export type TrashListing = TrashedFile[] | { error: string };
 
 /** A repo the pi-term App can reach (GET /projects/github-repos). */
@@ -129,5 +124,4 @@ export const projectsQuery = queryOptions({
 	enabled: sideListsReady,
 });
 
-/** The projects as last listed (none yet: undefined). */
 export const listedProjects = (): Projects | undefined => queryClient.getQueryData<Projects>(qk.projects);

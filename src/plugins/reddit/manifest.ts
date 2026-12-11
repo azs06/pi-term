@@ -23,7 +23,6 @@ const THREAD = /^\/(?:(r|u|user)\/([A-Za-z0-9_-]{1,32})\/)?comments\/([a-z0-9]{1
 export const REPLY_CHARS = 10_000;
 export const PASTED_CHARS = 40_000;
 
-/** When and how Reddit ends this access, as Settings shows it. */
 export const SUNSET = "March 2027 (no new requests for API access after 2026-10-31; apps without approval cut off from 2027-01-12)";
 
 /**

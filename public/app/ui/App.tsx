@@ -1,8 +1,6 @@
 /*
- * The page: index.html's body as it was, each region's component in its place. Rendered into <body> itself, not a
- * wrapper, because style.css lays the page out with body's own children (body > .panels takes what is left of the
- * column). The body's attributes style.css keys on (data-tab, data-busy, data-mac, data-thread) are set here; data-sidebar is the
- * drawer's (sidebar/drawer.tsx).
+ * Rendered into <body> itself, not a wrapper, because style.css lays the page out with body's own children (body >
+ * .panels takes what is left of the column)
  */
 import { type ComponentType, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { useApp, useShallow } from "../store/hooks.ts";
@@ -38,7 +36,6 @@ import { ChatAnnounce, ChatSyncing, ChatView } from "./transcript/ChatView.tsx";
 import { Notices } from "./transcript/Notices.tsx";
 import { Tickers } from "./transcript/Tickers.tsx";
 
-/** later.ts's parts, once its chunk is in. */
 type Parts = typeof import("./later.ts");
 let parts: Parts | undefined;
 let loading: Promise<void> | undefined;
@@ -65,10 +62,8 @@ const subscribeParts = (told: () => void) => {
 };
 
 /**
- * A part from later.ts, in its place once the chunk is in, and from then on: a page over the chat (a diff, a file), a
- * sheet, and the pages in its place that load rarely first (Files, a project's, Settings, an agent's). They are dialogs
- * and views that show and hide themselves, so each stays mounted once drawn (a dialog closes as it should, a view keeps
- * its state).
+ * Each part stays mounted once drawn: they are dialogs and views that show and hide themselves (a dialog closes as
+ * it should, a view keeps its state).
  */
 function later(name: keyof Parts): ComponentType {
 	return function Later() {
@@ -136,48 +131,32 @@ export function App() {
 	useBodyAttributes();
 	return (
 		<>
-			{/* Each region in a boundary of its own (common/Guard.tsx): an error in one shows a line there, not a blank page. */}
 			<Guard name="the top bar">
 				<header className="bar">
 					<div className="bar-start">
 						<SidebarToggle />
-						{/* On a step below a page (a built-in connector's page, a phone's Settings section, an agent's page on a phone): back up. */}
 						<PageBack />
-						{/* On a thread, a coding session or an agent's chat, on a phone: back to the main chat. */}
 						<ChatBack />
 					</div>
 					<div className="bar-center">
-						{/* The agent this chat is with: its avatar and name, in the bar (the model picker is in the composer). */}
 						<BarAgent />
-						{/* Experimental: the thread shown (its title), after the agent; the main chat says nothing. */}
 						<ChatTitle />
-						{/* A coding session's line: its branch and PR, which says so once merged or closed. */}
 						<ChatStatus />
-						{/* A page's tile before its title (an agent's face, on its page). */}
 						<PageLeadSlot />
 						<ViewTitle />
-						{/* A page's summary after its title, and its actions at the far end (pages/PageHead.tsx): the one page header. */}
 						<PageSummarySlot />
 					</div>
 					<div className="bar-end">
-						{/* The project the chat works in, while one is open: a tap shows its row in the sidebar. */}
 						<ProjectChip />
-						{/* Only while this page is off the line: the machines themselves are under Machines in the sidebar. */}
 						<ConnectionChip />
 						<PageActionsSlot />
-						{/* On a project's page on a phone: its ⋯ menu, in the bar as the ChatGPT and Claude apps put it. */}
 						<BarProjectMore />
 						<TreeRefresh />
-						{/* A scheduled agent's next check on desktop, keeping the transcript footer on mobile. */}
 						<BarAgentNext />
-						{/* A temporary chat with the agent on screen (docs/threads.md §17): a pill on a computer, a round icon on a phone. */}
 						<TempToggle />
-						{/* The bare header's ⋯ (a thread, a coding session): what the main chat's bar shows elsewhere. */}
 						<ChatMore />
-						{/* On a phone, with threads on: New chat with Main, last, under the thumb (the docked sidebar has Main's +). */}
 						<BarNewChat />
 					</div>
-					{/* A chat drawn as it was last seen, its fresh copy on its way: a thin bar along the header's foot. */}
 					<ChatSyncing />
 					<ChatAnnounce />
 				</header>
@@ -224,10 +203,7 @@ export function App() {
 			<Guard name="the approvals">
 				<Approvals />
 			</Guard>
-			{/* The chat's machine (several machines only). A coding session's changes, +added −removed: the Changes panel beside the chat, or its page on a phone. And
-			    what the chat put online (apps, shared files, a branch preview): a tap lists them. */}
 			<div className="changes-chip-row">
-				{/* The machine the chat's tools use, with several machines of the user's: a tap moves it (MachineSheet). */}
 				<Guard name="the machine" quiet>
 					<MachineChip />
 				</Guard>
@@ -258,12 +234,11 @@ export function App() {
 			<Guard name="a dialog">
 				<MachineSheet />
 			</Guard>
-			{/* Asks before what can't be taken back (common/confirm.ts), over any page or dialog. */}
 			<Guard name="a dialog">
 				<ConfirmDialog />
 			</Guard>
 			<LoadParts />
-			{/* The page's one popover menu (a message's, a chat's, an agent's…), last in the body as app.js appended it. */}
+			{/* The page's one popover menu, last in the body */}
 			<MenuHost />
 		</>
 	);

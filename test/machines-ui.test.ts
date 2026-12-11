@@ -8,13 +8,6 @@ import type { ChatMachine, ServerToClient } from "../src/clients.ts";
 import type { RunnerHello } from "../src/runner/protocol.ts";
 import { hello, mintReservedToken, mintRunnerToken, openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
 
-/*
- * The app's and pt's view of machines (docs/multi-device.md, PR4): the `machine` frame a chat's socket is sent (where
- * its tools run, and who relays its models), the user's move of a chat (POST /conversations/<id>/machine, use_machine's
- * own path), a new primary, /git's clones on the other machines, /browse saying which machine listed its folders, and
- * Usage by machine.
- */
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const CODEX_ID = "openai-codex/gpt-6-sol";
 
@@ -58,7 +51,6 @@ async function machine(stub: DurableObjectStub, runnerId: string, extra: Partial
 	return { socket, hostname: greeting.hostname };
 }
 
-/** The app's socket: every frame it was sent, and a wait for one. */
 async function client(stub: DurableObjectStub) {
 	const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
 	const socket = response.webSocket!;
@@ -90,7 +82,6 @@ describe("the machine frame", () => {
 		const app = await client(stub);
 		const view = await app.next((m) => m !== null);
 		expect(view).toMatchObject({ machine: "mac", home: "mac", work: "mac", why: "home", pref: "primary" });
-		// Each relayed model the picker offers, and the machine that relays it for this chat.
 		const relayed = Object.entries(view!.relay);
 		expect(view!.relay[model]).toBe("mac");
 		expect(relayed.filter(([value]) => value !== model).every(([, by]) => by === null)).toBe(true);
@@ -109,7 +100,6 @@ describe("the machine frame", () => {
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
 		const app = await client(stub);
 		expect((await app.next((m) => m !== null))!.relay[model]).toBe("work");
-		// A Restricted machine never relays.
 		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "work", preset: "restricted" }) });
 		expect((await app.next((m) => m?.relay[model] === "mac"))!.relay[model]).toBe("mac");
 		app.socket.close();
@@ -147,7 +137,6 @@ describe("the user's move of a chat", () => {
 		const moved = await move(stub, { machine: "Work laptop", approved: true });
 		expect(moved).toMatchObject({ status: 200, body: { moved: "work", machine: { home: "work", pref: "pin" } } });
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "work" });
-		// The agent is told at its next tool call that the user moved it, not that it did.
 		expect(await kvGet(stub, "machine-move:1")).toEqual({ to: "work", why: "the user moved it there in the app" });
 		expect(await app.next((m) => m?.home === "work")).toMatchObject({ machine: "work", pref: "pin" });
 		// No card was asked: the sheet's question was the approval.
@@ -156,7 +145,6 @@ describe("the user's move of a chat", () => {
 		// The primary by name: the user's own move asks nothing, and the chat is put on it (it stays there while it sleeps).
 		expect(await move(stub, { machine: "primary" })).toMatchObject({ status: 200, body: { moved: "mac" } });
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
-		// Automatic: it follows the primary again, with no machine of its own.
 		expect(await move(stub, { machine: "auto" })).toMatchObject({ status: 200, body: { moved: "auto", machine: { pref: "primary", home: "mac" } } });
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 		app.socket.close();
@@ -200,7 +188,6 @@ describe("the user's move of a chat", () => {
 			await sleep(10);
 		}
 		expect(said).toContain('Call use_machine with machine "mac" now');
-		// Nothing moved yet: the agent's call asks the user, with the hand-off.
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "cloud" });
 	});
 });
@@ -215,11 +202,9 @@ describe("other routes with several machines", () => {
 		const git = (await (await stub.fetch("https://agent/git")).json()) as { runnerId: string; name: string; others: { runnerId: string; name: string; repos: unknown[] }[] };
 		// The Mac with no name of its own is "Mac", as the Machines list calls it, not its hostname.
 		expect(git).toMatchObject({ runnerId: "mac", name: "Mac", others: [{ runnerId: "work", name: "Work laptop", repos: [] }] });
-		// One machine named by ?runner= is read alone, as before.
 		expect(await (await stub.fetch("https://agent/git?runner=work")).json()).not.toHaveProperty("others");
 		const roots = (await (await stub.fetch("https://agent/browse")).json()) as { runnerId: string; machine: string };
 		expect(roots).toMatchObject({ runnerId: "mac", machine: "Mac" });
-		// Read from the other machine, the Mac is among the others by that name too.
 		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "work", primary: true }) });
 		expect(await (await stub.fetch("https://agent/git")).json()).toMatchObject({ runnerId: "work", others: [{ runnerId: "mac", name: "Mac" }] });
 	});
@@ -234,7 +219,6 @@ describe("other routes with several machines", () => {
 
 	it("takes the clones of no Restricted machine for the user's GitHub projects, read first or among the others", async () => {
 		const stub = agent("ui-git-restricted-seen");
-		/** A machine with one folder, a clone of `repo`. */
 		const cloned = async (runnerId: string, repo: string, token?: string) => {
 			const socket = await openRunnerSocket(stub, runnerId, token);
 			socket.addEventListener("message", (event) => {
@@ -257,7 +241,6 @@ describe("other routes with several machines", () => {
 		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: "office", preset: "restricted" }) });
 		await stub.fetch("https://agent/git");
 		expect(await inside(stub, (instance) => instance.projects.seenRepos())).toEqual(["me/app"]);
-		// Read on its own, the same.
 		await stub.fetch("https://agent/git?runner=office");
 		expect(await inside(stub, (instance) => instance.projects.seenRepos())).toEqual(["me/app"]);
 	});
@@ -320,7 +303,6 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 		expect(asked).toMatchObject({ status: 200, body: { ask: { what: "Move this chat to Mac?" } } });
 		expect(asked.body.ask.detail).toContain("Mac is Restricted");
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "office" });
-		// Said yes: pinned there, with no card.
 		expect(await move(stub, { machine: "mac", approved: true })).toMatchObject({ status: 200, body: { moved: "mac" } });
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
 	});
@@ -375,7 +357,6 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 			status: 409,
 			body: { error: "This agent has no files and shell tools, so it isn't moved between machines. Its Claude Code runs on the primary machine, or the one it names: ask it in the chat." },
 		});
-		// One with files and shell moves as any chat does.
 		const shell = await make(["coding-tools"]);
 		const { machine: its } = (await (await stub.fetch(`https://agent/conversations/${shell}/machine`)).json()) as { machine: ChatMachine };
 		expect(its.locked).toBeUndefined();
@@ -417,7 +398,6 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 		const { id } = (await (await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind: "thread" }) })).json()) as { id: number };
 		expect(await move(stub, { machine: "work", approved: true }, id)).toMatchObject({ status: 200, body: { moved: "work", machine: { home: "work", pref: "pin" } } });
 		expect(await kvGet(stub, `machine-pref:${id}`)).toMatchObject({ kind: "pin", machine: "work" });
-		// Main's own machine is untouched.
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 		expect((await move(stub, { machine: "work" }, 9999)).status).toBe(404);
 		expect((await stub.fetch("https://agent/conversations/main/machine", { method: "PUT", body: "{}" })).status).toBe(405);
@@ -469,7 +449,6 @@ describe("the user's move while a run is on the cloud machine", () => {
 		});
 		expect(out.answer).toEqual({ status: 409, body: { error: "The cloud machine is starting for this chat's run. Try again in a minute: the move then copies this chat's work from it first." } });
 		expect(out.pref).toBeUndefined();
-		// Up, the run keeps the chat there, and the sheet's next move is the hand-off.
 		expect(out.afterStart).toMatchObject({ kind: "fallback", machine: "cloud", from: "mac" });
 		expect(out.view).toMatchObject({ handoff: true });
 	});
@@ -511,7 +490,6 @@ describe("the user's move while a run is on the cloud machine", () => {
 		expect(out.moved.untouched).toBeUndefined();
 		expect(out.moved.late.isError).toBeUndefined();
 		expect(out.pref).toMatchObject({ kind: "pin", machine: "box" });
-		// The next run's first tool result says the chat moved, and why.
 		expect(out.move).toEqual({ to: "box", why: "the user moved it there in the app" });
 	});
 
@@ -520,7 +498,6 @@ describe("the user's move while a run is on the cloud machine", () => {
 		const app = await client(stub);
 		expect(await app.next((m) => m !== null)).not.toHaveProperty("handoff");
 		await inside(stub, (instance, state) => startOnCloud(instance, state, async () => {}));
-		// The run is still under way (run 7): the sheet's next move is the hand-off, and it says so.
 		expect(await app.next((m) => m?.handoff === true)).toMatchObject({ machine: "cloud", pref: "fallback" });
 		app.socket.close();
 	});

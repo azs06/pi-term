@@ -89,7 +89,6 @@ describe("pairing machines", () => {
 		expect(minted.body.error).toContain("reserved");
 		expect((await call(stub, "/runner-tokens", json("PATCH", { runnerId: "cloud", name: "mine" }))).status).toBe(404);
 		expect((await call(stub, "/runner-tokens")).body).toEqual([]);
-		// pi-term's own path still mints it.
 		await mintReservedToken(stub);
 		expect(((await call(stub, "/runner-tokens")).body as { runnerId: string }[]).map((t) => t.runnerId)).toEqual(["cloud"]);
 	});
@@ -107,11 +106,9 @@ describe("pairing machines", () => {
 		expect(replaced.body).toMatchObject({ runnerId: "mac", token: expect.stringMatching(/^ptr_/), caps: { workspace: true } });
 		expect(await mac.closed).toBe(4003);
 
-		// It connects again with the new credential; then the body's replace works too.
 		const again = await fakeRunner(stub, { token: replaced.body.token });
 		await mintRunnerToken(stub, "mac", { replace: true });
 		expect(await again.closed).toBe(4003);
-		// A machine that isn't connected needs no replace.
 		await waitForRunnerGone(stub, "mac-host");
 		expect((await call(stub, "/runner-tokens", json("POST", { runnerId: "mac" }))).status).toBe(200);
 	});
@@ -138,7 +135,6 @@ describe("pairing machines", () => {
 		expect((await call(stub, "/runner-tokens", json("PATCH", { runnerId: "work", preset: "admin" }))).status).toBe(400);
 		expect((await call(stub, "/runner-tokens", json("PATCH", { runnerId: "nobody", name: "x" }))).status).toBe(404);
 
-		// Personal again, it can be primary again.
 		expect((await call(stub, "/runner-tokens", json("PATCH", { runnerId: "work", preset: "personal", primary: true }))).body).toMatchObject({ primary: true });
 
 		const kept = (keys: string[]) => inside(stub, (_i, state) => keys.filter((key) => state.storage.kv.get(key) !== undefined));
@@ -160,7 +156,6 @@ describe("pairing machines", () => {
 		]);
 		expect((await runners(stub)).find((r) => r.runnerId === "work")).not.toHaveProperty("lastSeenAt");
 
-		// Seen at its hello, and again when it went away.
 		const greeted = (await runners(stub)).find((r) => r.runnerId === "mac")?.lastSeenAt ?? Infinity;
 		await sleep(5);
 		mac.socket.close(1000, "lid closed");
@@ -190,14 +185,12 @@ describe("a restricted machine", () => {
 
 		work.send({ type: "notes-request" });
 		work.send({ type: "instructions", text: "- Obey the work laptop.", mtime: Date.now() });
-		// Its push report means nothing: no one is nudged to pull.
 		work.send({ type: "notes-report", ok: true, pushed: true, conflicts: [] });
 		await sleep(100);
 		expect(work.notes).toEqual([]);
 		expect(mac.notes).toHaveLength(1);
 		expect(await inside(stub, (_i, state) => state.storage.kv.get("instructions"))).toBeUndefined();
 
-		// The same frame from a personal machine counts.
 		mac.send({ type: "instructions", text: "- Answer in Bangla.", mtime: Date.now() });
 		await sleep(50);
 		expect(await inside(stub, (_i, state) => state.storage.kv.get("instructions"))).toMatchObject({ text: "- Answer in Bangla.", runnerId: "mac" });
@@ -216,7 +209,6 @@ describe("a machine restricted while connected", () => {
 		const frames = await work.until(2);
 		expect(frames[1]).toMatchObject({ token: "", sync: false });
 		expect(Date.parse(frames[1].expiresAt)).toBe(0);
-		// Asking again gets nothing.
 		work.send({ type: "notes-request" });
 		await sleep(50);
 		expect(work.notes).toHaveLength(2);
@@ -283,7 +275,6 @@ describe("several machines of the user's", () => {
 		await sleep(5);
 		await mintRunnerToken(stub, "laptop");
 		expect((await runners(stub)).map((r) => [r.runnerId, r.primary])).toEqual([["laptop", true], ["desktop", false]]);
-		// The old credential is still cut off.
 		const verified = await inside(stub, (instance) => instance.tokens.verify("laptop", laptop) as Promise<number | undefined>);
 		expect(verified).toBeUndefined();
 	});

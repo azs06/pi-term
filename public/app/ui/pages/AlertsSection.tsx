@@ -5,7 +5,6 @@ import { deviceId } from "../../store/device.ts";
 import { authHeaders, postJSON } from "../../store/queries.ts";
 import { alerts, deviceLabel, fromBase64Url, renderAlerts } from "./boot.ts";
 
-/** #setting-alerts: Notifications on this device, drawn in Settings' This device card (shown once push is supported). */
 export function AlertsRow() {
 	const { shown, on, drawn } = useStore(alerts);
 	const [busy, setBusy] = useState(false);

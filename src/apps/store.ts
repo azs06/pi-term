@@ -50,9 +50,7 @@ const PREVIEW_TOKEN = /^[0-9a-f]{32}$/;
 const previewKey = (name: string, token: string) => `apps/${name}/previews/${token}.json`;
 type Preview = { readonly app: AppManifest; readonly expiresAt: number };
 export const fileKey = (name: string, version: number, path: string) => `apps/${name}/v${version}/${path}`;
-/** The folder of an app's files, under apps/<name>/. */
 export const dirOf = (app: Pick<AppManifest, "version" | "dir">) => app.dir ?? `v${app.version}`;
-/** Where one of an app's files is. */
 export const fileKeyOf = (app: Pick<AppManifest, "name" | "version" | "dir">, path: string) => `apps/${app.name}/${dirOf(app)}/${path}`;
 
 export async function currentApp(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
@@ -60,7 +58,7 @@ export async function currentApp(bucket: R2Bucket, name: string): Promise<AppMan
 	return object === null ? undefined : ((await object.json()) as AppManifest);
 }
 
-/** Store a new version of an app and make it live; returns its manifest. Throws with a message for the agent. */
+/** Throws with a message for the agent. */
 export async function publishApp(bucket: R2Bucket, name: string, files: Record<string, string>, now = Date.now()): Promise<AppManifest> {
 	if (!APP_NAME.test(name)) throw new Error("an app name is lower-case letters, digits, and dashes, starting with a letter");
 	if (name === PUBLIC_PREFIX || name === PREVIEW_PREFIX) throw new Error(`"${name}" is reserved (public links and previews live under /${PUBLIC_PREFIX}/ and /${PREVIEW_PREFIX}/)`);
@@ -93,7 +91,6 @@ export async function listApps(bucket: R2Bucket): Promise<AppManifest[]> {
 	return manifests.filter((m): m is AppManifest => m !== undefined).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-/** Remove an app and every version of it. */
 export async function deleteApp(bucket: R2Bucket, name: string): Promise<boolean> {
 	if (!APP_NAME.test(name)) return false;
 	let cursor: string | undefined;
@@ -107,7 +104,6 @@ export async function deleteApp(bucket: R2Bucket, name: string): Promise<boolean
 	return found;
 }
 
-/** The version of an app the user made public, or undefined if it is private. */
 export async function publicApp(bucket: R2Bucket, name: string): Promise<AppManifest | undefined> {
 	if (!APP_NAME.test(name)) return undefined;
 	const object = await bucket.get(publicKey(name));
@@ -129,10 +125,7 @@ export async function makeAppPrivate(bucket: R2Bucket, name: string): Promise<vo
 	if (APP_NAME.test(name)) await bucket.delete(publicKey(name));
 }
 
-/**
- * A preview of the app's current version for the next 30 minutes; returns its token, or undefined if no such app.
- * Expired previews of the app are swept here.
- */
+/** Lasts 30 minutes. Sweeps the app's expired previews too. */
 export async function createPreview(bucket: R2Bucket, name: string, now = Date.now()): Promise<{ app: AppManifest; token: string; expiresAt: number } | undefined> {
 	const app = APP_NAME.test(name) ? await currentApp(bucket, name) : undefined;
 	if (app === undefined) return undefined;
@@ -152,7 +145,6 @@ export async function createPreview(bucket: R2Bucket, name: string, now = Date.n
 	return { app, token, expiresAt };
 }
 
-/** The version a preview shows, or undefined if there is no such preview or it has expired. */
 export async function previewApp(bucket: R2Bucket, name: string, token: string, now = Date.now()): Promise<AppManifest | undefined> {
 	if (!APP_NAME.test(name) || !PREVIEW_TOKEN.test(token)) return undefined;
 	const object = await bucket.get(previewKey(name, token));

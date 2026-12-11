@@ -1,8 +1,3 @@
-/*
- * An error boundary around one part of the page: a render error there shows a line in its place (or nothing, `quiet`)
- * instead of taking the whole page down, as React does with no boundary. Moving to another chat, view or page (the
- * URL's hash) tries the part again, as does its Try again.
- */
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useRoute } from "../../store/route.ts";
 

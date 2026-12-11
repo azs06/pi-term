@@ -69,13 +69,11 @@ export interface RunnerSocket {
 export type RunnerLiveness = {
 	/** A runner silent this long (no heartbeat, no frame) is treated as gone: the Mac is usually asleep. */
 	readonly staleMs: number;
-	/** How often in-flight calls check for staleness. */
 	readonly checkMs: number;
 	/** A runner heard from this recently needs no check before a run picks it (`check`). */
 	readonly freshMs: number;
 	/** Silent this long, a heartbeat was missed: a call checks the runner first, and an in-flight call checks it too. */
 	readonly quietMs: number;
-	/** How long a check waits for the runner's answer before giving up on it. */
 	readonly answerMs: number;
 	/** Newest time the runtime answered the runner's heartbeat on our behalf, if known. */
 	readonly heartbeatAt: () => number | undefined;
@@ -87,7 +85,6 @@ export class RunnerLink {
 	private nextId = 1;
 	private closedReason: string | undefined;
 	private watchdog: ReturnType<typeof setInterval> | undefined;
-	/** The check under way, shared by everyone who asks meanwhile. */
 	private checking: Promise<boolean> | undefined;
 
 	constructor(
@@ -103,7 +100,6 @@ export class RunnerLink {
 		return this.closedReason !== undefined;
 	}
 
-	/** Connected and heard from recently. */
 	get alive(): boolean {
 		if (this.closed) return false;
 		return this.silentFor() <= this.liveness.staleMs;
@@ -143,7 +139,6 @@ export class RunnerLink {
 		return this.request((id) => ({ type: "call", id, method, cwd, args: encode(args) as unknown[] }), context.abortSignal, { onOutput });
 	}
 
-	/** Stream one model request through the runner; `onEvent` sees each event, the promise settles at the end. */
 	model(request: Omit<ModelFrame, "type" | "id">, signal: AbortSignal | undefined, onEvent: (event: Record<string, unknown>) => void): Promise<Settled> {
 		return this.request((id) => ({ type: "model", id, ...request }), signal, { onEvent });
 	}
@@ -323,7 +318,6 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		return link?.alive ? link.hello : undefined;
 	}
 
-	/** The current link, if the runner is reachable through it. */
 	private liveLink(): RunnerLink | undefined {
 		const link = this.link();
 		return link?.alive ? link : undefined;
@@ -392,11 +386,9 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	fileInfo(path: string, context: Context) {
 		return this.file<FileInfo>("fileInfo", [path], context);
 	}
-	/** Up to `length` bytes of a file from `offset` (see `RunnerMethod`). */
 	readRange(path: string, offset: number, length: number, context: Context) {
 		return this.file<Uint8Array>("readRange", [path, offset, length], context);
 	}
-	/** Send a file on this machine to `url` in parts of `partSize` bytes (see `RunnerMethod`). */
 	uploadFile(path: string, url: string, partSize: number, context: Context) {
 		return this.file<UploadResult>("uploadFile", [path, url, partSize], context);
 	}
@@ -452,7 +444,6 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		});
 	}
 
-	/** The live link, after one reconnect if it was gone. */
 	private async origin(context: Context): Promise<RunnerLink | undefined> {
 		if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
 		return this.liveLink();
@@ -582,7 +573,6 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	/** One namespace for every machine this may resolve to: file-mutation ordering then spans them, which is harmless. */
 	readonly id = "runner:machine";
 	private target: Promise<ExecutionEnv> | undefined;
-	/** The env `target` resolved to, once it has. */
 	private resolved: ExecutionEnv | undefined;
 	/** The starting folder before the machine is known: a guess unless the conversation set one. */
 	private readonly guess: string;
@@ -677,7 +667,6 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 		const env = await this.env(context);
 		return env instanceof RemoteExecutionEnv ? env.runnerId : undefined;
 	}
-	/** Upload a file from the chosen machine (see `RemoteExecutionEnv.uploadFile`); also names that machine. */
 	async uploadFile(path: string, url: string, partSize: number, context: Context) {
 		const env = (await this.env(context)) as RemoteExecutionEnv;
 		return { runnerId: env.runnerId, result: await env.uploadFile(path, url, partSize, context) };

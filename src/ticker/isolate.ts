@@ -12,9 +12,7 @@ import { parseState, type TickerState } from "./state.ts";
 export const FETCH_BYTES = 2 * 1024 * 1024;
 /** How long one fetch waits, redirects included. */
 export const FETCH_MS = 10_000;
-/** Fetches one run makes at most. */
 export const MAX_FETCHES = 8;
-/** Redirects a fetch follows, each to a declared host. */
 const MAX_REDIRECTS = 3;
 /** Longest a run takes, its fetches included. */
 export const EXTRACT_MS = 25_000;
@@ -62,7 +60,6 @@ function privateV6(w: readonly number[]): boolean {
 	return (w[0] & 0xfe00) === 0xfc00 || (w[0] & 0xffc0) === 0xfe80 || (w[0] & 0xffc0) === 0xfec0 || (w[0] & 0xff00) === 0xff00; // unique-local, link-local, site-local, multicast
 }
 
-/** Throws for a host a ticker may not reach: localhost, a private or local IP literal, or the Worker itself. */
 export function checkHost(hostname: string, own: readonly string[] = []): void {
 	const host = hostname.toLowerCase().replace(/\.+$/, "");
 	const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
@@ -75,7 +72,6 @@ export function checkHost(hostname: string, own: readonly string[] = []): void {
 	if (own.includes(host)) throw new Error(`${hostname} is PiTerm itself: a ticker reads other sites only`);
 }
 
-/** The hosts of a ticker's declared URLs, lowercased; throws for one that isn't http(s) or is local, private or this Worker. */
 export function hostsOf(urls: readonly string[], own: readonly string[] = []): string[] {
 	return [
 		...new Set(
@@ -94,7 +90,6 @@ export function hostsOf(urls: readonly string[], own: readonly string[] = []): s
 	];
 }
 
-/** The URL, if the script may fetch it: http(s), on one of the declared hosts (exactly, not a subdomain), and not local. */
 export function allowedUrl(text: string, hosts: readonly string[], own: readonly string[] = []): URL {
 	let url: URL;
 	try {
@@ -110,7 +105,6 @@ export function allowedUrl(text: string, hosts: readonly string[], own: readonly
 	return url;
 }
 
-/** GET `url` as text: declared hosts only (redirects too, each checked), at most FETCH_BYTES, within FETCH_MS. */
 export async function fetchAllowed(fetcher: typeof fetch, text: string, hosts: readonly string[], signal?: AbortSignal, own: readonly string[] = []): Promise<string> {
 	let url = allowedUrl(text, hosts, own);
 	return withTimeout(FETCH_MS, `${url.href} took over ${FETCH_MS / 1000} s`, async (timeout) => {

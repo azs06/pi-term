@@ -1,7 +1,6 @@
 /*
- * The "@" picker over the composer's input: the agents, chats, projects, artifacts and files a message may tag, filtered
- * by what is typed after the "@" (ui/composer/mentions.ts). The input keeps the focus: arrows move, Enter or Tab picks,
- * Escape closes; a tap picks without taking the focus from the input (the phone's keyboard stays up).
+ * The input keeps the focus: arrows move, Enter or Tab picks, Escape closes; a tap picks without taking the focus
+ * from the input (the phone's keyboard stays up).
  */
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -90,7 +89,6 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 	}, [open, query, taggedAgents, summaries, approvals, conversations, focusId, projects, artifacts, files?.prefix, files?.base, listing, roots?.machine]);
 }
 
-/** The picker's id, and each row's, for the input's aria-controls and aria-activedescendant. */
 export const MENU_ID = "mention-menu";
 export const rowId = (index: number) => `mention-row-${index}`;
 

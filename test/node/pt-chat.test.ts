@@ -445,7 +445,6 @@ describe("the live printer", () => {
 		const resync = (entries: any[]) => ({ ...snapshot(1), snapshot: { type: "snapshot", entries } });
 		const asked = { id: 3, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "Earlier" }] }] };
 		const { printed, printer: live } = printer();
-		// Idle, with one message already shown.
 		let state = reduce(emptyState(), resync([asked]));
 		live.shown(state);
 		// In the gap: the app sends a message and the whole answer to it is committed; nothing is live.
@@ -453,7 +452,6 @@ describe("the live printer", () => {
 		state = reduce(state, resync([asked, sent, { id: 5, kind: "pi.assistant", model: [answer("Whole", 100)] }]));
 		live.resynced(state);
 		expect(printed()).toBe("\nyou  From the app\n\nWhole\n");
-		// The same snapshot again prints nothing more.
 		live.resynced(state);
 		expect(printed()).toBe("\nyou  From the app\n\nWhole\n");
 	});

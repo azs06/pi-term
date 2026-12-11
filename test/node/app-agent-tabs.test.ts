@@ -10,8 +10,6 @@ import { Field } from "../../public/app/ui/common/Field.tsx";
 import { isSaveShortcut, SavePill, saveShortcutLabel } from "../../public/app/ui/common/SavePill.tsx";
 import { change, discardSheetEdits, grantsQuery, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
-// An agent's page as two tabs of open fields (Profile, Configure) saved together by the Save dock.
-
 describe("what the Save pill says", () => {
 	it("leads with state in the guard's words without their its, and past two says how many", () => {
 		const was = { name: "Scout", brief: "", purpose: "p", dailyUsd: "0.50", noDailyLimit: false };
@@ -19,7 +17,6 @@ describe("what the Save pill says", () => {
 		expect(changedLine({ ...was, brief: "Mine." }, was)).toBe("Unsaved: brief");
 		expect(changedLine({ ...was, name: "S", brief: "Mine." }, was)).toBe("Unsaved: name and brief");
 		expect(changedLine({ ...was, purpose: "q" }, was)).toBe("Unsaved: what it's for");
-		// Two fields of one setting are one change.
 		expect(changedLine({ ...was, dailyUsd: "", noDailyLimit: true }, was)).toBe("Unsaved: limits");
 		expect(changedLine({ ...was, name: "S", brief: "Mine.", purpose: "q" }, was)).toBe("3 unsaved changes");
 		expect(changedWords([])).toBeUndefined();
@@ -179,7 +176,6 @@ describe("one Save for both tabs", () => {
 	});
 
 	it("handles $0 / 0-run caps vs null limits, over-limit independence, >12 runs bar, and pending/failed grants", async () => {
-		// $0 / 0-run caps must not say "No limit" and must not render pips.
 		saved = record({ dailyUsd: 0, runsPerDay: 0, today: { usd: 0, runs: 0, overLimit: false }, extensions: [] });
 		queryClient.setQueryData(agentsQuery.queryKey, { agents: [saved], offered: ["web"], plugins: [], connectors: [] } as never);
 		await openAgentSheet({ mode: "settings", agentId: "x" });
@@ -190,7 +186,6 @@ describe("one Save for both tabs", () => {
 		expect(zeroHtml).not.toContain("agent-pips");
 		expect(zeroHtml).toContain(">None<");
 
-		// Null limits show "No limit".
 		saved = record({ dailyUsd: null, runsPerDay: null, today: { usd: 0.25, runs: 2, overLimit: false } });
 		queryClient.setQueryData(agentsQuery.queryKey, { agents: [saved], offered: ["web"], plugins: [], connectors: [] } as never);
 		await openAgentSheet({ mode: "settings", agentId: "x" });
@@ -198,7 +193,6 @@ describe("one Save for both tabs", () => {
 		expect(nullHtml).toContain("No limit");
 		expect(nullHtml).not.toContain("agent-meter");
 
-		// Hit run cap only (24/24) while spend is low ($0.05/$1.00): spend bar stays "ok", runs use meter bar (not pips) and say "Over limit".
 		saved = record({
 			dailyUsd: 1,
 			runsPerDay: 24,
@@ -217,19 +211,16 @@ describe("one Save for both tabs", () => {
 		expect(overHtml).toContain("View brief");
 		expect(overHtml).toContain("+2");
 
-		// Pending grants (no cached data) never claim write actions require confirmation.
 		queryClient.removeQueries({ queryKey: grantsQuery("x").queryKey });
 		const pendingHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ProfileTab, { sheet: sheetStore.getState().sheet!, onOpenConfigure: () => {} })));
 		expect(pendingHtml).toContain("Checking always-allowed permissions…");
 		expect(pendingHtml).not.toContain("Sending, posting or pushing asks first");
 
-		// Failed grants read reports inability to check permissions rather than claiming confirmation is required.
 		await queryClient.fetchQuery({ queryKey: grantsQuery("x").queryKey, queryFn: async () => { throw new Error("offline"); } }).catch(() => {});
 		const failedHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ProfileTab, { sheet: sheetStore.getState().sheet!, onOpenConfigure: () => {} })));
 		expect(failedHtml).toContain("Couldn&#x27;t read always-allowed permissions");
 		expect(failedHtml).not.toContain("Sending, posting or pushing asks first");
 
-		// Missing record hides Today and Setup at a glance rather than flashing placeholder facts.
 		const loadingSheet = { ...sheetStore.getState().sheet!, record: undefined };
 		const loadingHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ProfileTab, { sheet: loadingSheet, onOpenConfigure: () => {} })));
 		expect(loadingHtml).not.toContain("Setup at a glance");

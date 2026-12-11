@@ -5,14 +5,12 @@
  * The page itself (index.html, which names them) and everything else always come from the network.
  */
 
-/** Where the app's hashed files are kept. */
 const CODE_CACHE = "pi-term-code-v1";
 /**
  * A build's file not asked for in this long is from a build since replaced: it goes, swept once each time the worker
  * starts, on the first code file it serves. Builds ship often, so a week, not more.
  */
 const CODE_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
-/** Whether this run of the worker has swept already. */
 let swept = false;
 /** The same names src/app-shell.ts caches for good. Source maps are left to the browser. */
 const HASHED = /^\/app\/(?:chunks\/)?[^/]+-[A-Z0-9]{8}\.(?:js|css)$/;
@@ -82,7 +80,6 @@ async function touch(cache, request, kept) {
 	await cache.put(request, stamped(kept.clone()));
 }
 
-/** Files of builds since replaced: not asked for in CODE_KEPT_MS. */
 async function sweep(cache) {
 	if (swept) return;
 	swept = true;
@@ -122,7 +119,6 @@ self.addEventListener("push", (event) => {
 const APP_PATHS = new Set(["/", "/index.html"]);
 /** How long an app window has to answer an `open` before it is navigated instead. */
 const ACK_MS = 1000;
-/** The answers awaited, by the nonce their `open` carried. */
 const acks = new Map();
 
 self.addEventListener("message", (event) => {

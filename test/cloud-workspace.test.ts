@@ -91,7 +91,6 @@ describe("saving the cloud workspace", () => {
 		const commands: string[] = [];
 		expect(await restoreDelta(machine(0, commands), "/Users/me", "https://w/runner/workspace/d")).toEqual({ restored: true });
 		expect(commands[0]).toContain("curl -fsS 'https://w/runner/workspace/d' | tar -xzf - -C '/Users/me' || exit 3;");
-		// Then the files it lists as deleted go, only under cloud/ and never with `..` in the path.
 		expect(commands[0]).toContain(`case "$gone" in *..*) ;; cloud/?*) rm -f -- "$gone" ;; esac`);
 	});
 

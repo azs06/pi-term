@@ -174,9 +174,7 @@ describe("a run a scout's report started", () => {
 		expect(opened).toEqual([]);
 		const main = results.filter((each) => each.who === "Main").map((each) => each.text);
 		expect(main.filter((text) => text.includes("No answer from the user"))).toHaveLength(3);
-		// The read ran unasked.
 		expect(main.some((text) => text.includes("No apps yet."))).toBe(true);
-		// The run ended: its mark goes.
 		await until(async () => (await inside(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "scout-told-input:" })].length)) === 0);
 
 		// The user's own message: Main's usual unasked work runs unasked again.

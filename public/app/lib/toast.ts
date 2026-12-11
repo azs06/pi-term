@@ -1,7 +1,3 @@
-/*
- * A passing word about something just done: floats over the page and goes, where a notice would sit in the strip.
- * Any code calls `toast()`; ui/common/Toast.tsx draws it (#toast).
- */
 import { app, patch } from "../store/app.ts";
 
 let seq = 0;

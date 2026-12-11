@@ -10,7 +10,6 @@ import { MAX_SKILLS, SKILLS_DIR, type SkillSummary, type SkillsFrame, WORKSPACE_
 
 const key = (runnerId: string) => `skills:${runnerId}`;
 
-/** Keep a runner's list; which runners' lists the prompt shows is the extension's choice. */
 export function storeSkills(kv: SyncKvStorage, runnerId: string, frame: SkillsFrame): void {
 	if (!Array.isArray(frame.skills)) return;
 	const skills = frame.skills

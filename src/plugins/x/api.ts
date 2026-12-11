@@ -53,10 +53,8 @@ export const ID = /^\d{1,19}$/;
 /** Ids in order, oldest first: as numbers, which are too big for a double (by length, then as text). */
 export const byId = (a: string, b: string) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 
-/** Why an answer can't be used, for the tool's refusal. */
 export class XError extends Error {}
 
-/** A post's page on X: under its author's handle when known. */
 export const postUrl = (id: string, username?: string) => (username ? `https://x.com/${username}/status/${id}` : `https://x.com/i/status/${id}`);
 
 /**
@@ -71,13 +69,11 @@ export const handlesIn = (text: string) => [...new Set([...text.matchAll(/(?<![A
 /** X escapes these three in a post's text. */
 export const unescape = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
-/** `value` within [min, max], whole; `fallback` when it isn't a number. */
 export function clamp(value: unknown, min: number, max: number, fallback: number): number {
 	const number = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : fallback;
 	return Math.min(max, Math.max(min, number));
 }
 
-/** A post as the host renders it: its author by handle, its counts, and what it replies to or quotes. */
 export function itemOf(post: XPost, users: ReadonlyMap<string, XUser>): Item {
 	const author = post.author_id === undefined ? undefined : users.get(post.author_id);
 	const meta: Record<string, string | number> = {};
@@ -108,13 +104,11 @@ export function itemOf(post: XPost, users: ReadonlyMap<string, XUser>): Item {
 	};
 }
 
-/** A page's posts as items, their authors from the page's own `includes`. */
 export function itemsOf(page: XPage): Item[] {
 	const users = new Map((page.includes?.users ?? []).map((user) => [user.id, user]));
 	return (page.data ?? []).filter((post) => typeof post?.id === "string" && ID.test(post.id)).map((post) => itemOf(post, users));
 }
 
-/** GET `url` and parse its JSON; anything but a 200 is an XError saying what X said (cut short). */
 export async function getJson<T>(ctx: ToolCtx, url: string): Promise<T> {
 	const response = await ctx.http(url);
 	if (response.status === 429) throw new XError("X's rate limit for this is used up: try again in a few minutes");

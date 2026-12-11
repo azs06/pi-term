@@ -1,7 +1,3 @@
-/*
- * A patch drawn into an element: each file's diff by @pierre/diffs (highlighted by Shiki), loaded on first use; the
- * patch as colored text when the renderer doesn't load or can't read it. For the diff page and the Changes panel.
- */
 import type { FileDiff } from "@pierre/diffs";
 
 type Diffs = typeof import("@pierre/diffs");
@@ -11,7 +7,6 @@ let diffLib: Promise<Diffs> | undefined;
 const DIFF_CSS = `:host { --diffs-dark-bg: var(--color-bg); --diffs-light-bg: var(--color-bg); --diffs-font-family: var(--font-mono); --diffs-font-size: var(--font-size-12); }
 [data-separator-content], [data-diff-span] { border-radius: var(--radius-md); }`;
 
-/** A line under a diff, or in its place. */
 export const diffNote = (text: string) => Object.assign(document.createElement("p"), { className: "diff-note", textContent: text });
 
 /**

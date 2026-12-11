@@ -1,8 +1,3 @@
-/*
- * Pure helpers for the Files browser (FilesPanel.tsx, folders.ts, FileText.tsx): canonical root matching (handling
- * ~/… roots whose entries come back as absolute paths), breadcrumb resolution, language & media detection, README
- * lookup, line counts, and tree filtering.
- */
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 
 export type BrowseRoot = BrowseRoots["roots"][number];
@@ -18,12 +13,10 @@ export type PathCrumbs = {
 	name: string;
 };
 
-/** Remove trailing slashes except for "/". */
 export function trimSlash(path: string): string {
 	return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
-/** Canonical absolute path for a mounted root (falling back to `root.path` when already absolute). */
 export function rootKey(root: BrowseRoot): string {
 	return trimSlash(root.resolvedPath ?? root.path);
 }
@@ -54,7 +47,6 @@ export function parentPathDisplay(path: string): string {
 	return clean.slice(0, idx);
 }
 
-/** Human-readable label for a root's access level. */
 export function accessLabel(access: string): string {
 	return access === "read-write" ? "Read & write" : "Read only";
 }
@@ -83,14 +75,12 @@ export function owningRoot(path: string, roots: readonly BrowseRoot[]): BrowseRo
 	return best;
 }
 
-/** Matched prefix of `root` for `clean` (canonical resolved path or raw display path). */
 function matchedRootPrefix(clean: string, root: BrowseRoot): string {
 	const canonical = rootKey(root);
 	if (prefixMatches(clean, canonical)) return canonical;
 	return trimSlash(root.path);
 }
 
-/** Split `path` into clickable breadcrumb segments starting at its owning root. */
 export function splitBreadcrumbs(path: string, roots: readonly BrowseRoot[]): PathCrumbs {
 	const clean = trimSlash(path);
 	const root = owningRoot(clean, roots);
@@ -156,7 +146,6 @@ const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
 const VIDEO_EXT = new Set(["mp4", "m4v", "webm", "mov", "ogv"]);
 const AUDIO_EXT = new Set(["mp3", "m4a", "aac", "wav", "ogg", "oga", "flac"]);
 
-/** Inline media kind for `/file?path=…` rendering, or undefined for non-media files. */
 export function mediaKind(name: string): "image" | "video" | "audio" | undefined {
 	const ext = name.split(".").at(-1)?.toLowerCase() ?? "";
 	if (IMAGE_EXT.has(ext)) return "image";
@@ -216,7 +205,6 @@ const SPECIAL_FILENAMES: Record<string, { lang: string; label: string }> = {
 	".env": { lang: "dotenv", label: "Env" },
 };
 
-/** Shiki grammar name and display label for a file name, or undefined if unknown. */
 export function codeLanguage(name: string): { lang: string; label: string } | undefined {
 	const base = name.split("/").at(-1)?.toLowerCase() ?? "";
 	if (SPECIAL_FILENAMES[base]) return SPECIAL_FILENAMES[base];
@@ -250,7 +238,6 @@ export function hasLoadedDescendantMatch(
 	});
 }
 
-/** Whether a folder node itself matches `query` or has a loaded matching descendant. */
 export function subtreeMatches(
 	dirPath: string,
 	name: string,

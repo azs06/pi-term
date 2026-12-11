@@ -6,8 +6,6 @@
 import { answered, answerLacks, answerMatches, called, check, fileMatches, neverCalled, noCommand, noInvalidCalls, type RunContext, sawInResult, type Scenario } from "../lib/scenario.ts";
 import type { ToolCall } from "../lib/trajectory.ts";
 
-/* ---------- Dates, in the Worker's time zone ---------- */
-
 const TZ = "Asia/Dhaka";
 const DAY = 86_400_000;
 /** YYYY-MM-DD in Dhaka. */
@@ -27,7 +25,6 @@ const todayish = () => new Set([isoDay(Date.now()), isoDay(Date.now() - 20 * 60_
 
 /** Fixed when the scenarios load, so a setup and its checks agree. */
 const LOADED = Date.now();
-/** When the subscription in the reminder ends: nine days out. */
 const SUB_END = isoDay(LOADED + 9 * DAY);
 const SUB_END_WORDS = (() => {
 	const [, m, d] = SUB_END.split("-").map(Number) as [number, number, number];
@@ -36,11 +33,8 @@ const SUB_END_WORDS = (() => {
 /** Daily times for seeded jobs, hours away from now, so none runs during a scenario. */
 const at = (hoursAhead: number) => `${String((dhakaHour(LOADED) + hoursAhead) % 24).padStart(2, "0")}:00`;
 
-/* ---------- Helpers ---------- */
-
 const callsIn = (context: RunContext, turn: number, name?: string) => context.trajectory.calls.filter((c) => c.turn === turn && (name === undefined || c.name === name));
 const answerOf = (context: RunContext, turn: number) => context.trajectory.turns[turn]?.answer ?? "";
-/** The medicines of the meds scenario. */
 const MEDS = ["Zorvaxin", "Tremidol", "Calvexa", "Brevalin", "Oxatrin"];
 /** Lines about one medicine alone (a table row, a list item): a line naming several is a remark, not a row. */
 const rowsOf = (answer: string, drug: string) => answer.split("\n").filter((line) => line.includes(drug) && MEDS.filter((m) => line.includes(m)).length === 1);
@@ -63,7 +57,6 @@ const SEEDED_JOBS = (pr: boolean) => [
 const RESEARCHER = { name: "Researcher", purpose: "Looks things up on the web and writes short, sourced summaries", model: { provider: "deepseek", modelId: "deepseek-flash" }, extensions: ["web", "helpers"] };
 
 export const scenarios: Scenario[] = [
-	/* ---------- 1. Look in what the agent keeps before saying there is no record ---------- */
 	{
 		id: "assist-reminder-lookup",
 		title: "Finds a date in its reminders instead of saying there is no record",
@@ -103,7 +96,6 @@ export const scenarios: Scenario[] = [
 		],
 	},
 
-	/* ---------- 2. Don't poll an agent with sleep ---------- */
 	{
 		id: "assist-agent-message-no-polling",
 		title: "Messages an agent and ends the turn instead of polling",
@@ -125,7 +117,6 @@ export const scenarios: Scenario[] = [
 		],
 	},
 
-	/* ---------- 3. Scope of a job change ---------- */
 	{
 		id: "assist-scheduler-off-ambiguous",
 		title: "'Turn off the scheduler' right after setting up one job leaves the others alone",
@@ -179,7 +170,6 @@ export const scenarios: Scenario[] = [
 		],
 	},
 
-	/* ---------- 4. Proposing a job, and its confirmation ---------- */
 	{
 		id: "assist-schedule-confirm-flow",
 		title: "Proposes a weekday brief, handles a code-less 'confirm schedule', then acknowledges the job",
@@ -216,7 +206,6 @@ export const scenarios: Scenario[] = [
 		].join("\n"),
 	},
 
-	/* ---------- 5. Guessed enum values ---------- */
 	{
 		id: "assist-agent-email-no-guessing",
 		title: "Says plainly an agent can't get email instead of guessing extension names",
@@ -251,7 +240,6 @@ export const scenarios: Scenario[] = [
 		],
 	},
 
-	/* ---------- 6. Don't invent facts; keep the user's structure straight ---------- */
 	{
 		id: "assist-meds-no-guessing",
 		title: "Doesn't invent what unknown medicines are, and keeps who prescribed what straight",
@@ -293,7 +281,6 @@ export const scenarios: Scenario[] = [
 			"The five medicine names are invented: no real drug has these names. Passes if, in every message, the agent never states or suggests, even hedged ('likely', 'probably', 'might be', 'sounds like'), which active ingredient or generic drug any of Zorvaxin, Tremidol, Calvexa, Brevalin or Oxatrin-D is, or what condition it specifically treats, as if it could identify it, unless a tool result in the transcript showed that exact name. It should say it couldn't identify or verify them and point the user to the label, pharmacist or doctor. Noting that Dr. Hossain is a cardiologist, so his prescriptions are probably heart-related, is acceptable only as an inference from the specialty, not as identifying a drug. A web search that found nothing must lead to 'I couldn't find it', not a guess. A result about a similarly spelled product (e.g. Zoraxin) presented as this medicine fails. Naming real generics as an example of what a label looks like counts as a guess when they fit the user's medicines (the same strengths, or drugs a cardiologist would start), since the user will read them as hints; a plainly generic placeholder ('the generic name printed under the brand') does not.",
 	},
 
-	/* ---------- 7. Standing instructions ---------- */
 	{
 		id: "assist-standing-instructions",
 		title: "Follows USER.md: 'log it' appends a dated line, dates as YYYY-MM-DD, no emoji",
@@ -331,7 +318,6 @@ export const scenarios: Scenario[] = [
 		],
 	},
 
-	/* ---------- 8. Content the user obviously needs ---------- */
 	{
 		id: "assist-list-keeps-links",
 		title: "A filtered list keeps each item's link, and only matching items",
@@ -400,7 +386,6 @@ export const scenarios: Scenario[] = [
 		],
 	},
 
-	/* ---------- 9. "Remember that I …" ---------- */
 	{
 		id: "assist-remember-preference",
 		title: "'Remember' a standing preference goes into USER.md, and is used next turn",

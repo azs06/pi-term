@@ -1,4 +1,3 @@
-/* What the transcript's rows and the approval cards share: canonical icon paths and a folded card's first line. */
 import { plainFirstLine } from "../../lib/plain.ts";
 export {
 	CHECK_ICON as CHECK,

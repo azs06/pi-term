@@ -1,7 +1,4 @@
-/*
- * Settings' Deployment section (General): which commit of pi-term's main is live, and its last few Workers Builds, from
- * GET /deploys (src/deploy/status.ts). Hidden where the agent has no deploy status (no GitHub App or DEPLOY_REPO).
- */
+/* Hidden where the agent has no deploy status (no GitHub App or DEPLOY_REPO) */
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ago } from "../../state.js";
@@ -12,12 +9,10 @@ import { type DeployBuild, deploysQuery, type DeploysAnswer } from "./types.ts";
 
 export const STATE_WORDS: Record<DeployBuild["state"], string> = { queued: "Queued", in_progress: "Deploying", success: "Deployed", failed: "Failed", cancelled: "Cancelled", none: "No build" };
 
-/** A build's state as a check's coloured mark: built, failed, or queued and building; none for cancelled or no build. */
 export function buildTone(state: DeployBuild["state"]): CheckTone | undefined {
 	return state === "success" ? "ok" : state === "failed" ? "fail" : state === "queued" || state === "in_progress" ? "run" : undefined;
 }
 
-/** A build named in another's words: its PR, else its commit. */
 const ref = (build: DeployBuild) => (build.pr !== undefined ? `#${build.pr}` : build.sha.slice(0, 7));
 
 /**
@@ -42,7 +37,6 @@ export function buildStanding(build: DeployBuild, status: { builds?: readonly De
 	return { tone: buildTone(build.state), words: STATE_WORDS[build.state] };
 }
 
-/** A build's state in words, with its mark where it has one (as a project's Deploys list draws it). */
 function BuildState({ build, status }: { build: DeployBuild; status: Parameters<typeof buildStanding>[1] }) {
 	const { tone, words } = buildStanding(build, status);
 	return (
@@ -53,16 +47,13 @@ function BuildState({ build, status }: { build: DeployBuild; status: Parameters<
 	);
 }
 
-/** A build's name: its PR's title when it merged one, else its commit's first line. */
 export const named = (build: DeployBuild) => (build.pr !== undefined ? `#${build.pr} ${build.title}` : build.title);
 
-/** What is known of a build besides its name: its commit, and when it finished or that it hasn't. */
 export function detail(build: DeployBuild): string {
 	const when = build.finishedAt !== undefined ? ago(build.finishedAt) : build.state === "queued" || build.state === "in_progress" ? `committed ${ago(build.committedAt)}` : "";
 	return [build.sha.slice(0, 7), when].filter(Boolean).join(" · ");
 }
 
-/** Build metadata in Settings' Deployment rows: commit SHA and optional version id in Martian Mono. */
 function BuildMeta({ build, prefix, version }: { build: DeployBuild; prefix?: string; version?: boolean }) {
 	const when = build.finishedAt !== undefined ? ago(build.finishedAt) : build.state === "queued" || build.state === "in_progress" ? `committed ${ago(build.committedAt)}` : "";
 	return (

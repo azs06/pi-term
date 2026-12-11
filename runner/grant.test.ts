@@ -124,7 +124,6 @@ describe("runner/grant.ts", () => {
 		// Refuses removing the read-only guard on ~/code/pi-term while ~/code is read-write, and refuses removing ~/workspace.
 		expect(() => removeGrant(accessFile, "~/code/pi-term", configDir, root, runnerCheckout)).toThrow(/cannot remove read-only grant/);
 		expect(() => removeGrant(accessFile, "~/workspace", configDir, root, runnerCheckout)).toThrow(/cannot remove ~\/workspace/);
-		// Removing ~/code first works, then removing ~/code/pi-term works too.
 		expect(removeGrant(accessFile, "~/code", configDir, root, runnerCheckout).removed).toBe("~/code");
 		expect(removeGrant(accessFile, "~/code/pi-term", configDir, root, runnerCheckout).removed).toBe("~/code/pi-term");
 

@@ -14,7 +14,6 @@ import { Avatar, type DotTone, Icon, StatusDot } from "../common/Icon.tsx";
 import { PLUS_ICON } from "../common/icons.ts";
 import { faceExpression, RUN_TONE, RUN_WORDS } from "../transcript/live.ts";
 
-/** One row's unread count, as its badge shows it (app.js setUnread). */
 export function UnreadBadge({ n, busy, id }: { n: number; busy: boolean; id?: string }) {
 	return (
 		<span id={id} className="agent-unread" hidden={busy || n === 0} aria-label={`${n} unread`}>
@@ -23,10 +22,6 @@ export function UnreadBadge({ n, busy, id }: { n: number; busy: boolean; id?: st
 	);
 }
 
-/**
- * An agent row's far edge, one fixed column on every row: the status dot while the agent has a state (its words are the
- * row's second line), else when it last said something (in the machine's mono), with its unread count under it.
- */
 export function AgentMeta({ id, at, now, unread, tone }: { id?: string; at: number | undefined; now?: number; unread: number; tone: DotTone | undefined }) {
 	return (
 		<span className="agent-meta">
@@ -42,11 +37,6 @@ export function AgentMeta({ id, at, now, unread, tone }: { id?: string; at: numb
 	);
 }
 
-/**
- * Main's row, the first agent: the main chat, the one with memory. Its preview is its last message (the words of a
- * reply as they stream, while it is the chat shown), or its run's state in words beside the dot. With the thread UI on, its + starts a
- * new thread with Main.
- */
 export function MainRow() {
 	const now = useNow(60_000);
 	const { tab, threadsOn } = useApp(useShallow((s) => ({ tab: s.ui.tab, threadsOn: s.prefs.threadsOn })));
@@ -61,7 +51,6 @@ export function MainRow() {
 	const tipSub = run ? RUN_WORDS[run] : main.unread > 0 ? `${main.unread} unread` : relativeTime(main.last?.at, now) || undefined;
 	return (
 		<div className="agent-item" data-agent="main">
-			{/* The main chat: the one with memory. Its preview is its last message; the dot shows it working. */}
 			<button
 				type="button"
 				id="nav-agent"
@@ -70,7 +59,6 @@ export function MainRow() {
 				title={`${name}: ${run ? RUN_WORDS[run] : "your agent, with memory across conversations"}`}
 				data-tip={name}
 				data-tip-sub={tipSub}
-				// A right-click (or a long press on Android) opens its menu where the pointer is, as an agent's row does.
 				onContextMenu={(event) => {
 					event.preventDefault();
 					openMainMenu(pointRect(event.clientX, event.clientY));
@@ -83,7 +71,6 @@ export function MainRow() {
 					showTab("agent");
 				}}
 			>
-				{/* Its face when it wears one (Settings), with corner status/unread badges that survive into the 56px icon rail. */}
 				<span className="agent-avatar-wrap">
 					<Avatar agent={tile} expression={faceExpression(run)} />
 					{tone && <StatusDot tone={tone} className="status-dot avatar-status" />}
@@ -95,12 +82,10 @@ export function MainRow() {
 				</span>
 				<span className="agent-text">
 					<span className="agent-name">{name}</span>
-					{/* Its state in words while it has one (the dot at the far edge beside it), else its last message. */}
 					<span id="agent-main-preview" className="agent-preview">{run ? RUN_WORDS[run] : previewText(main.last) || "Your agent, with memory"}</span>
 				</span>
 				<AgentMeta id="agent-main" at={main.last?.at} now={now} unread={main.unread} tone={tone} />
 			</button>
-			{/* Experimental: a new thread with Main, on the model in the picker. */}
 			<button
 				type="button"
 				id="new-chat"
@@ -117,7 +102,6 @@ export function MainRow() {
 			>
 				<Icon path={PLUS_ICON} size={15} />
 			</button>
-			{/* Its menu, as an agent's row has: only what applies to Main (Edit). */}
 			<button
 				type="button"
 				className="icon-button agent-row-more"

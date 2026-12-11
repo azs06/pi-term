@@ -13,9 +13,6 @@ import { BACKGROUND_REPORT_PREFIX } from "../src/helpers/background.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import { entryToMessages } from "../src/memory/log.ts";
 
-// Main's `agents` tool (docs/threads.md §18.9, PR 9): list, read, message, pause and resume, and what Main proposes
-// (propose_agent, propose_edit), which only the user's card (POST /agents/drafts/<code>) makes real.
-
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
 let compactors = 0;
@@ -111,7 +108,6 @@ describe("agents read", () => {
 		expect(page).toMatch(/#4 Reddit scout, 2026-10-20 08:04:\nmessage 4\n\n#5 the user, 2026-10-20 08:05:\nmessage 5/);
 		expect(page).toContain("(more before: read with around 3)");
 		const before = await readChat(agent, entries as never, { around: 3 }, "UTC");
-		// A message reads as from its sender, without its header and ref (PR 11).
 		expect(before).toContain("#3 from you (Main), not the user, 2026-10-20 08:03:\nCheck r/startups");
 		expect(before).not.toContain("ref x");
 		expect(before).toContain("#1 the user");
@@ -188,7 +184,6 @@ describe("agents message, pause and resume", () => {
 		await ask(stub, undefined, "tell the scout to look at r/startups");
 		await settle(stub);
 		expect(results[0]).toContain("Sent to Reddit scout");
-		// Its answer isn't coming in this turn: Main is told not to wait or poll, but to finish the rest of the user's request first.
 		expect(results[0]).toContain("don't wait, sleep or poll for it in this turn. Do the rest of what the user asked, then end your turn");
 		expect(results[0]).not.toContain("End your turn now");
 		expect(agentSaw.at(-1)).toContain("[Message from agent Main (main), not from the user · ref ");
@@ -242,12 +237,9 @@ describe("propose_agent", () => {
 			agent: { name: "Inbox manager", purpose: "Sort new mail; draft replies, never send.", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], dailyUsd: 0.3, runsPerDay: 24, shareUserMd: true, brief: "Replies to investors within a day." },
 		});
 		expect(card.expiresAt - card.at).toBe(AGENT_DRAFT_TTL_MS);
-		// A tile of its own, as the New agent form gives one: the first colour no agent has.
 		expect(card.agent.color).toBe("orange");
-		// Proposed without a schedule: Main is told it works only when messaged, so it doesn't promise checks; the card says so.
 		expect(results[0]).toContain("It has no schedule");
 		expect(card.agent).toMatchObject({ schedule: null, gate: null, scheduleText: "When you message it" });
-		// What the deployment can't give is refused at once; a proposal without a brief too.
 		await ask(stub, undefined, "and another");
 		expect(results[1]).toContain("unknown extension email");
 		// The refusal names what can be given here, so the next try isn't another guess.
@@ -262,7 +254,6 @@ describe("propose_agent", () => {
 		expect(approved.body.agent.briefAt).toBeGreaterThan(0);
 		expect(approved.body.agent.color).toBe("orange");
 		expect(await cards(stub)).toEqual([]);
-		// Main hears how its card was answered, as a line of the user's that isn't a request.
 		const [answer] = await rootAnswers(stub);
 		expect(answer).toBe(`Approved Main's proposed agent Inbox manager: made (id ${approved.body.agent.id}).`);
 		expect(entryToMessages({ kind: "pt.agent-answer", data: { text: answer, at: 1 } } as never)).toEqual([{ kind: "user", text: `(the user answered your proposal on its card in the app; not a request) ${answer}` }]);
@@ -321,21 +312,17 @@ describe("propose_agent", () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agents-tool-propose-gone"));
 		const proposal = { name: "Trip helper", avatar: "T", purpose: "Plan trips", model: { provider: "faux", modelId: "chat" }, extensions: ["web"] };
 		const draft = await inside(stub, (instance) => instance.proposeAgent(proposal, "Lisbon in May.", "main:call-1"));
-		// The card answered elsewhere (here: rejected), then the form's Create as a plain create, brief untouched.
 		expect((await call(stub, `/agents/drafts/${draft.code}`, "POST", { decision: "reject" })).status).toBe(200);
-		// A client that says so: Main's.
 		const said = await call(stub, "/agents", "POST", { ...proposal, name: "Trip helper", brief: "Lisbon in May.", briefBy: "main" });
 		expect(said.body).toMatchObject({ brief: "Lisbon in May.", briefBy: "main" });
 		// A client that doesn't (an older one): the server knows Main wrote it, for a proposal it still keeps.
 		const stale = await call(stub, "/agents", "POST", { ...proposal, name: "Trip helper two", brief: " Lisbon in May. " });
 		expect(stale.body).toMatchObject({ brief: "Lisbon in May.", briefBy: "main" });
-		// Changed by the user: theirs.
 		const changed = await call(stub, "/agents", "POST", { ...proposal, name: "Trip helper three", brief: "Lisbon, 10-16 May." });
 		expect(changed.body).toMatchObject({ brief: "Lisbon, 10-16 May.", briefBy: "user" });
 		// A client can say text is Main's, never the user's; and only with a brief.
 		expect((await call(stub, "/agents", "POST", { ...proposal, name: "Nope", brief: "x", briefBy: "user" })).body.error).toBe('briefBy can only be "main": a brief sent without it is yours');
 		expect((await call(stub, "/agents", "POST", { ...proposal, name: "Nope", briefBy: "main" })).body.error).toBe("briefBy goes with a brief");
-		// What the agent is told: Main's framing, not the user's words.
 		const told = await inside(stub, (instance) => agentProfileText(instance.agents.get(stale.body.id), "UTC"));
 		expect(told).toContain("From Main,");
 		expect(told).not.toContain("in their words");
@@ -358,7 +345,6 @@ describe("propose_agent", () => {
 		expect(same.body).toMatchObject({ brief: "Main's words.", briefBy: "main", briefAt: before.briefAt });
 		// Said to be Main's (the safe direction): Main's.
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { brief: "Other words of Main's.", briefBy: "main" })).body.briefBy).toBe("main");
-		// Typed by the user: theirs.
 		expect((await call(stub, `/agents/${made.id}`, "PATCH", { brief: "Mine." })).body.briefBy).toBe("user");
 	});
 
@@ -377,9 +363,7 @@ describe("propose_agent", () => {
 		const [trip, other] = await cards(stub);
 		const edited = await call(stub, `/agents/drafts/${trip.code}`, "POST", { decision: "approve", agent: { ...trip.agent, name: "Lisbon planner", briefFromMain: true } });
 		expect(edited.status).toBe(200);
-		// Main's brief sent back as it was stays Main's.
 		expect(edited.body.agent).toMatchObject({ name: "Lisbon planner", brief: "Lisbon in May.", briefBy: "main", createdBy: "main" });
-		// The brief came with the proposal: Main isn't asked again.
 		expect(edited.body.agent.briefAskedAt).toBeUndefined();
 		expect((await call(stub, `/agents/drafts/${other.code}`, "POST", { decision: "reject" })).body).toEqual({ rejected: true });
 		expect(await rootAnswers(stub)).toEqual([`Approved Main's proposed agent Trip helper: made, changed in the New agent form, as Lisbon planner (id ${edited.body.agent.id}).`, "Rejected Main's proposed agent Other."]);
@@ -408,7 +392,6 @@ describe("schedules", () => {
 		const approved = await call(stub, `/agents/drafts/${card.code}`, "POST", { decision: "approve" });
 		expect(approved.status).toBe(200);
 		expect(approved.body.agent).toMatchObject({ schedule: { daily: "09:00" }, gate: { url: "https://status.example.com" } });
-		// Confirmed as made: no schedule proposal waits, and the job targets the agent.
 		const job = await inside(stub, (instance) => ({ proposals: instance.jobs.proposals().length, job: instance.jobs.ofAgent(approved.body.agent.id) }));
 		expect(job.proposals).toBe(0);
 		expect(job.job).toMatchObject({ agentId: approved.body.agent.id, title: "Status watcher", createdBy: "user", status: "active" });
@@ -433,13 +416,11 @@ describe("schedules", () => {
 		const approved = await call(stub, `/agents/drafts/${card.code}`, "POST", { decision: "approve" });
 		expect(approved.body.agent).toMatchObject({ schedule: { daily: "08:30", days: [1, 3, 5] }, scheduleText: "Daily at 08:30 (Mon, Wed, Fri)" });
 		expect(approved.body.agent.nextAt).toBeGreaterThan(Date.now());
-		// Removing it only narrows the agent: applied at once, with no card.
 		await ask(stub, undefined, "stop the morning checks");
 		expect(results[1]).toContain("Only narrowing");
 		expect(await record(stub, made.id)).toMatchObject({ schedule: null, scheduleText: "When you message it" });
 		expect(await cards(stub)).toEqual([]);
 		expect(await inside(stub, (instance) => instance.jobs.list().length)).toBe(0);
-		// Main's list says how each agent runs.
 		mainCalls([{ action: "list" }], results);
 		await ask(stub, undefined, "list them");
 		expect(results[2]).toContain("runs: when you message it");
@@ -612,7 +593,6 @@ describe("drafts", () => {
 		expect(narrows("dailyUsd", null, agent)).toBe(false);
 		expect(narrows("runsPerDay", null, agent)).toBe(true);
 		expect(narrows("dailyUsd", 0.6, agent)).toBe(false);
-		// No limit to a limit narrows.
 		expect(narrows("runsPerDay", 10, agent)).toBe(true);
 		expect(narrows("whenMacSleeps", "wait", agent)).toBe(true);
 		expect(narrows("shareUserMd", false, agent)).toBe(true);

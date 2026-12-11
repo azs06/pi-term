@@ -133,7 +133,6 @@ describe("the pi-term-sandbox package's maintainer scripts", () => {
 				expect(parser()).not.toContain("-R bwrap");
 				expect(parser()).not.toContain("-R unpriv_bwrap");
 				expect(parser()).toContain(`-r -T -W ${join(dest, "bwrap-userns-restrict")}`);
-				// pasta is untouched by it.
 				expect(existsSync(ours("pasta"))).toBe(true);
 			});
 

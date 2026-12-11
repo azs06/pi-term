@@ -15,7 +15,6 @@ import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts
 /** "other": a second model, so a session started on a model picked is told from one on Main's ("tools"). */
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }, { id: "other" }] });
 
-/** Each start of the fake cloud machine: the credential it was given. */
 let starts: { token: string; home: string }[];
 /** The fake GitHub's answers, by API path (a path not here is a 404). */
 let github: Record<string, unknown>;
@@ -105,7 +104,6 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 type Message = { role: string; content: unknown; isError?: boolean };
 const text = (message: Message | undefined) => JSON.stringify(message?.content ?? "");
 
-/** Wait until `check` holds (a few seconds at most). */
 async function until(check: () => Promise<boolean>, what: string) {
 	for (let i = 0; i < 200; i++) {
 		if (await check()) return;
@@ -192,7 +190,6 @@ describe("coding sessions", () => {
 		expect(again.body.session.conversationId).toBe(started.body.session.conversationId);
 		await settle(stub);
 
-		// A second session with the same title gets a branch of its own.
 		faux.setResponses([fauxAssistantMessage("ok")]);
 		const other = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix the drawer swipe" });
 		expect(other.body.session.branch).toBe("pi/fix-the-drawer-swipe-2");
@@ -229,13 +226,11 @@ describe("coding sessions", () => {
 		await settle(stub);
 		const first = await userOf(started.body.session.conversationId);
 		expect(first?.content).toEqual([{ type: "text", text: `Use this logo in the header\n${attached}` }, { type: "image", ...images[0] }]);
-		// The same request again starts no second session and sends nothing twice.
 		const retried = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: `Use this logo in the header\n${attached}`, images, requestId: "files-1" });
 		expect(retried.body.session.conversationId).toBe(started.body.session.conversationId);
 		await settle(stub);
 		expect((await entriesOf(stub, started.body.session.conversationId)).filter((entry) => entry.message?.role === "user")).toHaveLength(1);
 
-		// Photos alone are a task: the session starts untitled and gets them.
 		const seen = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "", images });
 		expect(seen.status).toBe(201);
 		expect(seen.body.session.branch).toBe("pi/session");
@@ -249,7 +244,6 @@ describe("coding sessions", () => {
 		await settle(stub);
 		expect(plain(await userOf(filed.body.session.conversationId))).toBe(attached);
 
-		// Photos that can't be sent refuse the start, and no session is left behind.
 		for (const bad of [[{ data: "not base64!", mimeType: "image/png" }], [{ data: "aGk=", mimeType: "application/pdf" }], Array(5).fill(images[0]), "x"]) {
 			const refused = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Fix it", images: bad });
 			expect(refused.status).toBe(400);
@@ -342,7 +336,6 @@ describe("coding sessions", () => {
 		faux.setResponses([fauxAssistantMessage("use-hero-mockup")]);
 		expect(await words(attached)).toBe("use-hero-mockup");
 		expect(await words("")).toBeUndefined();
-		// Words no branch can be made of, or a failed call: no name.
 		faux.setResponses([fauxAssistantMessage("মূল্য")]);
 		expect(await words("মূল্য পাতা")).toBeUndefined();
 	});
@@ -357,7 +350,6 @@ describe("coding sessions", () => {
 		// The app's own message into it (the client's submit calls this first): its first line names the branch.
 		await inside(stub, (instance) => instance.clients.beforeInput(id, "Fix the footer links\nThey 404.", []));
 		expect(await branchOf(id)).toBe("pi/fix-the-footer-links");
-		// Only once: a later message names nothing.
 		await inside(stub, (instance) => instance.clients.beforeInput(id, "Now the header", []));
 		expect(await branchOf(id)).toBe("pi/fix-the-footer-links");
 		// Main's message into an empty one names it too; with words no branch is made of, the title model does.
@@ -530,7 +522,6 @@ describe("a coding session's model", () => {
 		expect(picked.status).toBe(201);
 		expect(await stored(stub, picked.body.session.conversationId)).toEqual({ model: { provider: "faux", modelId: "other" }, thinkingLevel: undefined });
 		expect(picked.body.conversation.model).toEqual({ provider: "faux", modelId: "other" });
-		// Main's own stays as it was.
 		expect(await stored(stub, 1)).toEqual({ model: { provider: "faux", modelId: "tools" }, thinkingLevel: "high" });
 	});
 
@@ -578,7 +569,6 @@ describe("a coding session's model", () => {
 
 		expect((await stored(stub, id)).model).toEqual({ provider: "faux", modelId: "other" });
 		expect((await stored(stub, 1)).model).toEqual({ provider: "faux", modelId: "tools" });
-		// Still a session, and its project's list still has it.
 		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions.map((each: { conversationId: number }) => each.conversationId)).toEqual([id]);
 	});
 });
@@ -662,7 +652,6 @@ async function ask(stub: DurableObjectStub, text: string) {
 	await settle(stub);
 }
 
-/** A message's text, unescaped. */
 const plain = (message: Message | undefined) => (Array.isArray(message?.content) ? (message.content as { text?: string }[]).map((part) => part.text ?? "").join("") : String(message?.content ?? ""));
 
 const entriesOf = (stub: DurableObjectStub, id: number) =>
@@ -753,7 +742,6 @@ describe("a coding session's changes (the Changes panel)", () => {
 		const diffed = String(mac.calls.find((each) => String(each.args[0]).includes("ls-files --error-unmatch"))?.args[0]);
 		expect(diffed).toContain("from=HEAD");
 		expect(diffed).toContain("-- 'src/a.ts'");
-		// Never a path out of the checkout.
 		expect((await call(stub, `/git?session=${id}&path=${encodeURIComponent("../x")}`)).status).not.toBe(200);
 		expect((await call(stub, "/git?session=999")).status).toBe(404);
 	});
@@ -922,7 +910,6 @@ describe("Main's coding_session for a repo that isn't a project yet", () => {
 		expect(later[0]).toContain("the user's GitHub projects are none yet");
 		expect((await call(stub, "/projects")).body.projects).toEqual([]);
 
-		// The user changes their mind: added, and no longer named as declined.
 		const yes = scriptMainSeeingPrompt([
 			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/scratch", task: "Tidy more.", add_project: true })], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Started."),
@@ -981,7 +968,6 @@ describe("GitHub news of a session", () => {
 			["github:d2", "pr", "merged", id],
 			["github:d1", "ci", "failed", id],
 		]);
-		// A redelivery is recorded once.
 		await inside(stub, (instance) => instance.githubNotice({ repo: "me/app", branch: "pi/drawer", title: "PR #7 merged", text: "merged", url: "u", closed: true, merged: true, pr: { number: 7 } }, "d2"));
 		expect(((await call(stub, "/activity")).body as { events: unknown[] }).events).toHaveLength(3);
 	});
@@ -1012,7 +998,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		const id = (await started).body.session.conversationId as number;
 		await settle(stub);
 
-		// Mac received zero prepare or bash calls; cloud prepared the checkout, ran bash there, and pinned the session.
 		expect(mac.prepared).toEqual([]);
 		expect(mac.calls).toEqual([]);
 		expect(cloud.prepared).toHaveLength(1);
@@ -1042,7 +1027,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		expect(mac.calls).toEqual([]);
 		expect(seen.result?.isError).toBe(true);
 		expect(text(seen.result)).toContain("no read-write folder outside ~/workspace");
-		// Failed checkout must NOT pin the session.
 		const pref = await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`));
 		expect(pref).toBeUndefined();
 	});
@@ -1053,7 +1037,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		const project = await addRepo(stub);
 		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Existing pinned" });
 		const id = started.body.session.conversationId as number;
-		// Simulate an existing session already pinned to `mac` before the fix (like session 18182).
 		await inside(stub, (_instance, state) => state.storage.kv.put(`machine-pref:${id}`, { kind: "pin", machine: "mac", at: Date.now() }));
 
 		// First attempt: must NOT silently move to cloud, must NOT run bash in ~/workspace, must fail clearly.
@@ -1075,7 +1058,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		mac.socket.send(JSON.stringify(fitHello));
 		await until(async () => (await inside(stub, (instance) => instance.runnerStatuses().find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions)) === true, "mac hello updated");
 
-		// Second attempt: checkout prepares and bash executes inside the checkout dir on Mac!
 		const second = scriptBash("pwd");
 		const sub2 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "try again" });
 		await call(stub, `/wait?submission=${sub2.body.submissionId}`);
@@ -1126,14 +1108,12 @@ describe("session checkout preconditions and unfit machines", () => {
 		const id = started.body.session.conversationId as number;
 		await settle(stub);
 
-		// One shared prepare attempt failed; BOTH parallel bash calls failed cleanly; ZERO user commands hit Mac; NOT pinned.
 		expect(prepared).toHaveLength(1);
 		expect(calls).toEqual([]);
 		expect(seenFail.results).toHaveLength(2);
 		expect(seenFail.results!.every((r) => r.isError === true && text(r).includes("git clone failed"))).toBe(true);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`))).toBeUndefined();
 
-		// Retry after clone succeeds -> prepares once more, runs bash in checkout, and pins to Mac!
 		failClone = false;
 		const seenOk = scriptBash("echo ok");
 		const sub = await call(stub, `/submit?conversation=${id}`, "POST", { text: "retry" });
@@ -1223,8 +1203,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		resumeApi();
 		await settle(stub);
 
-		// First call failed offline without running anything; after Mac reconnected mid-run, second call re-resolved,
-		// prepared the checkout, and ran inside it (never falling back to ~/workspace)!
 		expect(resultsSeen[0]?.isError).toBe(true);
 		expect(text(resultsSeen[0])).toContain("offline");
 		expect(reconnectedMac.prepared).toHaveLength(1);
@@ -1247,7 +1225,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		const appProject = await addRepo(stub, "me/app");
 		const otherProject = await addRepo(stub, "me/other");
 
-		// Configure local path for me/app on mac via PUT /projects/:id.
 		const patched = await call(stub, `/projects/${appProject.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/dokane-website" } });
 		expect(patched.status).toBe(200);
 		expect(patched.body.project.localPaths).toEqual({ mac: "~/code/dokane-website" });
@@ -1284,11 +1261,9 @@ describe("session checkout preconditions and unfit machines", () => {
 			});
 			return { status: response.status, body: (await response.json()) as any };
 		};
-		// Offline -> 409
 		const offlineRes = await jsonCall("/machines/mac/folders", "POST", { path: "~/pi-term-sessions", access: "read-write" });
 		expect(offlineRes.status).toBe(409);
 
-		// Cloud -> 400
 		const cloudRes = await jsonCall("/machines/cloud/folders", "POST", { path: "~/extra", access: "read-write" });
 		expect(cloudRes.status).toBe(400);
 
@@ -1311,7 +1286,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		socket.send(JSON.stringify(UNFIT_MAC));
 		await waitForRunner(stub, UNFIT_MAC.hostname);
 
-		// Cross-site Origin -> 403
 		const crossSite = await stub.fetch("https://agent/machines/mac/folders", {
 			method: "POST",
 			headers: { origin: "https://evil.example", "content-type": "application/json" },
@@ -1319,12 +1293,10 @@ describe("session checkout preconditions and unfit machines", () => {
 		});
 		expect(crossSite.status).toBe(403);
 
-		// Valid POST adds ~/pi-term-sessions and updates canHostSessions to true immediately!
 		const added = await jsonCall("/machines/mac/folders", "POST", { path: "~/pi-term-sessions", access: "read-write" });
 		expect(added.status).toBe(200);
 		expect(added.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(true);
 
-		// Valid DELETE removes ~/pi-term-sessions and reverts canHostSessions to false!
 		const removed = await jsonCall("/machines/mac/folders", "DELETE", { path: "~/pi-term-sessions" });
 		expect(removed.status).toBe(200);
 		expect(removed.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(false);
@@ -1364,7 +1336,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		const mac = await runner(stub, codeMac);
 		const project = await addRepo(stub, "me/app");
 
-		// Turn 1 prepares and runs in ~/code/pi-term-sessions/...
 		const turn1 = scriptBash("pwd");
 		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Sticky path" });
 		const id = started.body.session.conversationId as number;
@@ -1497,7 +1468,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		const project = await addRepo(stub, "me/app");
 		await call(stub, `/projects/${project.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/app-v1" } });
 
-		// Turn 1: runs in ~/code/app-v1
 		const turn1 = scriptBash("pwd");
 		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Track localPath" });
 		const id = started.body.session.conversationId as number;
@@ -1505,7 +1475,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		expect(turn1.result?.isError).toBe(false);
 		expect(mac.calls.map((c) => c.cwd)).toEqual(["/Users/test/code/app-v1"]);
 
-		// Change localPath to ~/code/app-v2 -> Turn 2 re-prepares and runs in ~/code/app-v2
 		await call(stub, `/projects/${project.id}`, "PUT", { localPath: { runnerId: "mac", path: "~/code/app-v2" } });
 		const turn2 = scriptBash("pwd");
 		const sub2 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "run again" });
@@ -1513,7 +1482,6 @@ describe("session checkout preconditions and unfit machines", () => {
 		await settle(stub);
 		expect(turn2.result?.isError).toBe(false);
 
-		// Clear localPath -> Turn 3 re-prepares and runs in isolated ~/pi-term-sessions/...
 		await call(stub, `/projects/${project.id}`, "PUT", { localPath: { runnerId: "mac", path: null } });
 		const turn3 = scriptBash("pwd");
 		const sub3 = await call(stub, `/submit?conversation=${id}`, "POST", { text: "run isolated" });

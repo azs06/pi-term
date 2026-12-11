@@ -96,26 +96,22 @@ export class Sessions {
 		return row === undefined ? undefined : fromRow(row);
 	}
 
-	/** The live session on this branch of this repo, if there is one. */
 	byBranch(repo: string, branch: string): SessionRecord | undefined {
 		const row = this.sql<Row>(`SELECT s.* FROM pt_sessions s ${LIVE} WHERE lower(s.repo) = lower(?) AND s.branch = ? ORDER BY s.created_at DESC LIMIT 1`, repo, branch).toArray()[0];
 		return row === undefined ? undefined : fromRow(row);
 	}
 
-	/** The live session that opened this pull request, if there is one. */
 	byPr(repo: string, pr: number): SessionRecord | undefined {
 		const row = this.sql<Row>(`SELECT s.* FROM pt_sessions s ${LIVE} WHERE lower(s.repo) = lower(?) AND s.pr = ? ORDER BY s.created_at DESC LIMIT 1`, repo, pr).toArray()[0];
 		return row === undefined ? undefined : fromRow(row);
 	}
 
-	/** A project's live sessions, the most recently active first. */
 	forProject(projectId: string): SessionListing[] {
 		return this.sql<Row & { title: string; updated_at: number }>(`SELECT s.*, c.title, c.updated_at FROM pt_sessions s ${LIVE} WHERE s.project_id = ? ORDER BY c.updated_at DESC, s.conversation_id DESC`, projectId)
 			.toArray()
 			.map((row) => ({ ...fromRow(row), title: row.title, updatedAt: row.updated_at }));
 	}
 
-	/** A live session with its conversation's title and last activity. */
 	listing(conversationId: number): SessionListing | undefined {
 		const row = this.sql<Row & { title: string; updated_at: number }>(`SELECT s.*, c.title, c.updated_at FROM pt_sessions s ${LIVE} WHERE s.conversation_id = ?`, conversationId).toArray()[0];
 		return row === undefined ? undefined : { ...fromRow(row), title: row.title, updatedAt: row.updated_at };
@@ -129,7 +125,6 @@ export class Sessions {
 		this.sql("UPDATE pt_sessions SET branch = ? WHERE conversation_id = ?", branch, conversationId);
 	}
 
-	/** The pull request `github_pr` opened from this session's branch. */
 	setPr(conversationId: number, pr: number): void {
 		this.sql("UPDATE pt_sessions SET pr = ? WHERE conversation_id = ?", pr, conversationId);
 	}
@@ -253,7 +248,6 @@ export function checkoutPath(
 
 const PROBE_SESSION = { conversationId: 0, repo: "o/r", branch: "pi/probe" } as const;
 
-/** Whether a non-cloud runner's reported hello grants a read-write folder usable for coding-session checkouts. */
 export function hasCheckoutFolder(hello: RunnerHello | undefined, localPath?: string): boolean {
 	return checkoutPath(PROBE_SESSION, hello, false, localPath) !== undefined;
 }
@@ -307,7 +301,6 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 	].join("\n");
 }
 
-/** What a preparing script's `ready` line says, for the next tool result. */
 export function readyText(out: string): string | undefined {
 	const line = out.trim().split("\n").reverse().find((each) => each.startsWith("ready "));
 	if (line === undefined) return undefined;

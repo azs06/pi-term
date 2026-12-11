@@ -73,7 +73,6 @@ async function job(stub: DurableObjectStub, id: string) {
 	return ((await call(stub, "/jobs")).body.jobs as any[]).find((j) => j.id === id);
 }
 
-/** Entries of the main chat that are job reports. */
 async function reports(stub: DurableObjectStub): Promise<{ title: string; text: string }[]> {
 	const json = await inside(stub, async (instance): Promise<string> => {
 		const page = await instance.root.entries({}, 500, undefined, BACKGROUND_CONTEXT);
@@ -86,7 +85,6 @@ const report = (notify: boolean, message: string) => fauxAssistantMessage([fauxT
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Wait (alarms fire on their own) until the job has finished a run or a gate check that started after `since`. */
 /** How long a helper waits for a job; a half-CPU cloud machine running the whole suite needs more than 5s. */
 const PATIENCE_MS = 15_000;
 
@@ -319,7 +317,6 @@ describe("scheduled jobs", () => {
 		}
 		expect(await job(stub, id)).toMatchObject({ status: "paused", failures: 3, last: { outcome: "no-report" } });
 		expect((await reports(stub)).at(-1)?.text).toContain("Paused after 3 runs");
-		// Today: two failures and the pause in Recent, and the paused job under Needs attention until it is resumed.
 		const activity = (await call(stub, "/activity")).body as { events: { outcome: string }[]; attention: { kind: string; jobId?: string; text: string }[] };
 		expect(activity.events.map((event) => event.outcome)).toEqual(["paused", "failed", "failed"]);
 		expect(activity.attention).toEqual([expect.objectContaining({ kind: "job", jobId: id, text: expect.stringContaining("Paused after 3 runs") })]);
@@ -410,7 +407,6 @@ describe("scheduled jobs", () => {
 		expect(results[1]).toContain("Found 3 remote roles today");
 		expect(results[2]).toContain("Validation failed for tool \\\"agents\\\"");
 		expect(results[2]).not.toContain("Sent");
-		// Nothing reached the agent: its chat holds only the user's question and its answer.
 		const entries = await inside(stub, async (instance) => {
 			const conversation = await instance.harness.conversation(remote.conversationId, BACKGROUND_CONTEXT);
 			return (await conversation.entries({}, 50, undefined, BACKGROUND_CONTEXT)).items.filter((entry: any) => entry.kind === "pi.user").length;
@@ -463,8 +459,6 @@ const CLOUD: RunnerHello = {
 	defaultCwd: "/Users/test/notes",
 };
 
-// Scheduled agents (docs/threads.md §18.6, PR 12): a job whose target is a dedicated agent. Its check goes into the
-// agent's own conversation as unattended work, on the agent's model, and its run's end is the agent's watcher's.
 describe("agents' scheduled checks", () => {
 	const scout = { name: "Scout", purpose: "Watch the status page", model: { provider: "faux", modelId: "tools" }, extensions: ["web"] };
 	const makeAgent = async (stub: DurableObjectStub, extra: Record<string, unknown> = {}) => {
@@ -474,7 +468,6 @@ describe("agents' scheduled checks", () => {
 	};
 	const read = async (stub: DurableObjectStub, id: string) => (await call(stub, `/agents/${id}`)).body;
 	const patch = (stub: DurableObjectStub, id: string, body: unknown) => call(stub, `/agents/${id}`, { method: "PATCH", body: JSON.stringify(body) });
-	/** Until the agent's last check is one that finished at or after `since`, with none in flight. */
 	const checked = (stub: DurableObjectStub, id: string, since: number) => until(() => read(stub, id), (a) => a.lastRun !== null && a.lastRun.at >= since && !a.checking);
 	const chat = async (stub: DurableObjectStub, conversationId: number) =>
 		inside(stub, async (instance) => {
@@ -520,7 +513,6 @@ describe("agents' scheduled checks", () => {
 		const after = await checked(stub, made.id, since);
 		expect(after.lastRun).toMatchObject({ outcome: "answered" });
 		expect(after.nextAt).toBeGreaterThan(since + 59 * 60_000);
-		// The same schedule sent again changes nothing: it isn't due at once.
 		expect((await patch(stub, made.id, { schedule: { every: 60 } })).body.nextAt).toBe(after.nextAt);
 		// A second look at a finished tick (the watcher's end and the alarm's sweep at once) counts nothing more.
 		const twice = await inside(stub, async (instance, state) => {
@@ -537,10 +529,8 @@ describe("agents' scheduled checks", () => {
 		const transcript = await chat(stub, made.conversationId);
 		expect(transcript).toContain("Remember the word kiwi.");
 		expect(transcript).toContain("Nothing new on the page.");
-		// Counted as one of the agent's own runs (AgentCaps.deliver), and nothing of it in the main chat.
 		expect(after.today.runs).toBe(1);
 		expect(await reports(stub)).toEqual([]);
-		// Not a job of /jobs or the schedule tool's, and no job conversation: the agent's chat is never a job's.
 		expect((await call(stub, "/jobs")).body.jobs).toEqual([]);
 		const kept = await inside(stub, (instance, state) => ({
 			runs: Array.from(state.storage.kv.list({ prefix: "job-run:" })).length,
@@ -577,13 +567,11 @@ describe("agents' scheduled checks", () => {
 		// Looked at now, as the alarm would (which may wait behind the turn under load).
 		await dueNow(stub, made.id);
 		await until(() => read(stub, made.id), (a) => a.checking === true);
-		// Due again while the first is still queued: skipped, not delivered twice.
 		await dueNow(stub, made.id);
 		expect(await inside(stub, (instance) => instance.jobs.ofAgent(made.id).runs)).toBe(1);
 		release();
 		expect((await call(stub, `/wait?submission=${turn}`)).body.status).toBe("done");
 		expect((await checked(stub, made.id, since)).lastRun).toMatchObject({ outcome: "answered" });
-		// The user's turn ran without the check steering into it; the check came after, in its own run.
 		expect(seen).toHaveLength(2);
 		expect(seen[0]).toBe("Look into this for me.");
 		expect(seen[1]).toMatch(/^\[pi-term, not the user: scheduled check/);
@@ -624,14 +612,12 @@ describe("agents' scheduled checks", () => {
 		const paused = await read(stub, made.id);
 		expect(paused.lastRun).toMatchObject({ outcome: "skipped", text: "Scout is paused" });
 		expect(paused.today.runs).toBe(1);
-		// Nothing written into its chat for a check skipped by its pause.
 		expect(await chat(stub, made.conversationId)).not.toContain("pt.agent-notice");
 		const resumedAt = Date.now();
 		const resumed = (await patch(stub, made.id, { paused: false })).body;
 		expect(resumed.nextAt).toBeGreaterThanOrEqual(resumedAt + 60 * 60_000);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		expect((await read(stub, made.id)).today.runs).toBe(1);
-		// Main's resume starts it from the next slot too.
 		await inside(stub, (instance) => instance.pauseByMain(instance.agents.live(made.id), true));
 		await dueNow(stub, made.id);
 		const at = Date.now();
@@ -652,7 +638,6 @@ describe("agents' scheduled checks", () => {
 		const after = await until(() => read(stub, made.id), (a) => a.lastRun?.outcome === "skipped");
 		expect(after.lastRun.text).toContain("paused or over its limit");
 		expect(await inside(stub, (instance) => instance.jobs.ofAgent(made.id).failures)).toBe(0);
-		// The agent's own line says why (AgentCaps), and it is paused for the day.
 		expect(await chat(stub, made.conversationId)).toContain("reached its 1 runs for today, so a scheduled check came in without starting a run");
 		expect(after).toMatchObject({ status: "paused", pausedReason: "cap" });
 	});
@@ -671,7 +656,6 @@ describe("agents' scheduled checks", () => {
 		expect(asked).toHaveLength(1);
 		expect(asked[0]).toContain("first check of https://status.example.com");
 		expect(asked[0]).toContain("All green");
-		// Unchanged: no run.
 		await dueNow(stub, made.id);
 		expect(asked).toHaveLength(1);
 		page = "<html><body><p>Partial outage</p></body></html>";
@@ -713,14 +697,12 @@ describe("agents' scheduled checks", () => {
 		expect(root).toContain(`[Message from agent Scout (${made.id}), not from the user`);
 		expect(root).toContain("The status page shows an outage.");
 		expect(root).not.toContain("pt.job-report");
-		// A check without agent_report is in the chat, unpushed.
 		const quiet = Date.now();
 		await dueNow(stub, made.id);
 		await checked(stub, made.id, quiet);
 		await inside(stub, (instance) => instance.threads.settled());
 		expect(await chat(stub, made.conversationId)).toContain("Nothing new.");
 		expect(scouts()).toHaveLength(1);
-		// agent_report is an agent's: a job's run has job_report, and the main chat has neither.
 		const tools = await inside(stub, async (instance) => {
 			const conversation = await instance.harness.conversation(made.conversationId, BACKGROUND_CONTEXT);
 			return ((await conversation.agent(BACKGROUND_CONTEXT)).extensions as { tools?: { name: string }[] }[]).flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
@@ -741,7 +723,6 @@ describe("agents' scheduled checks", () => {
 		await checked(stub, other.id, since);
 		expect((await call(stub, `/agents/${other.id}`, { method: "DELETE" })).status).toBe(200);
 		expect(await inside(stub, (instance) => instance.jobs.list().length)).toBe(0);
-		// A delete's purge takes a check's records with the chat.
 		const purge = await inside(stub, async (instance, state) => {
 			state.storage.kv.put("job-run:gone", { jobId: "gone", agentId: other.id, conversationId: other.conversationId, requestId: "tick:gone:1", input: "x", startedAt: 0, usageAtStart: 0 });
 			state.storage.kv.put(`job-conversation:${other.conversationId}`, "gone");
@@ -776,7 +757,6 @@ describe("agents' scheduled checks", () => {
 			else expect(job).toMatchObject({ schedule: { daily: "03:00" }, runs: 1 });
 			expect(await inside(stub, (instance, state) => Array.from(state.storage.kv.list({ prefix: "job-run:" })).length)).toBe(0);
 		}
-		// Only the first check ran: none of the old schedule's was delivered.
 		expect((await read(stub, made.id)).today.runs).toBe(1);
 		expect(await chat(stub, made.conversationId)).not.toContain("changed since the last check");
 	});
@@ -857,10 +837,8 @@ describe("agents' scheduled checks", () => {
 				return pushed.length;
 			});
 		expect(await pushes()).toBe(0);
-		// agent_report {push: true} left its mark: pushed, and the mark goes.
 		expect(await pushes((_instance, state) => state.storage.kv.put(`agent-push:${made.conversationId}`, ["s1"]))).toBe(1);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-push:${made.conversationId}`) ?? null)).toBeNull();
-		// Something the user said in the run's entries: pushed.
 		await call(stub, `/wait?submission=${await ask(stub, made.conversationId, "What's new?")}`);
 		await inside(stub, (instance) => instance.threads.settled());
 		expect(await pushes()).toBe(1);
@@ -883,7 +861,6 @@ describe("agents' scheduled checks", () => {
 				instance.clients.broadcastSummaries = broadcast;
 				return { count, job: instance.jobs.ofAgent(made.id) };
 			});
-		// The page as it was: the gate's check ends without a run.
 		const unchanged = await broadcasts();
 		expect(unchanged.count).toBeGreaterThan(0);
 		expect(unchanged.job.nextAt).toBeGreaterThan(Date.now());

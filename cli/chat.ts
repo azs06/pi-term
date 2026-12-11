@@ -57,7 +57,6 @@ export function parseArgs(argv: readonly string[], env: { readonly PI_TERM_CHAT?
 	return { command, args: rest, ...(chat === undefined ? {} : { chat }) };
 }
 
-/** What a `--chat` value names. */
 export type ChatTarget = "main" | { readonly new: "thread" | "temp" } | { readonly id: number } | { readonly name: string };
 
 /**
@@ -80,7 +79,6 @@ export function chatTarget(value: string): ChatTarget {
 	return { name: text };
 }
 
-/** An agent as GET /agents lists it (the fields `pt` reads). */
 export type AgentRow = {
 	readonly id: string;
 	readonly conversationId: number;
@@ -98,14 +96,12 @@ export type AgentRow = {
 
 const PAUSED_BY: Record<string, string> = { user: "by you", main: "by Main", cap: "over today's limit", failures: "after failed runs" };
 
-/** "paused by you", or "active". */
 export function agentState(agent: AgentRow): string {
 	if (agent.status !== "paused") return "active";
 	const why = agent.pausedReason === undefined ? undefined : PAUSED_BY[agent.pausedReason];
 	return why === undefined ? "paused" : `paused ${why}`;
 }
 
-/** The agents named in an error, one a line: "✍️ Writer (active)". */
 function named(agents: readonly AgentRow[]): string {
 	if (agents.length === 0) return "you have no agents";
 	return agents.map((agent) => `  ${agent.avatar ? `${agent.avatar} ` : ""}${agent.name} (${agentState(agent)})`).join("\n");
@@ -126,7 +122,6 @@ export function resolveAgent(name: string, agents: readonly AgentRow[]): AgentRo
 
 const money = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** `/agents`: one line each, the chat shown marked. */
 export function agentLines(agents: readonly AgentRow[], focusId?: number): string[] {
 	const live = agents.filter((agent) => agent.deletedAt === undefined);
 	if (live.length === 0) return ["no agents yet (make one in the app, or ask Main)"];
@@ -146,7 +141,6 @@ export function agentLines(agents: readonly AgentRow[], focusId?: number): strin
 /** The chat a socket watches, as state.js keeps it. */
 type Focus = { readonly focusId?: number; readonly focus?: { readonly kind: string; readonly title: string } };
 
-/** The chat's name for the prompt and status line: "Main", an agent's or thread's name, "Temp chat". */
 export function chatLabel(state: Focus): string {
 	const focus = state.focus ?? { kind: "main", title: "" };
 	if (focus.kind === "main" || (state.focusId ?? MAIN_CHAT) === MAIN_CHAT) return "Main";
@@ -154,7 +148,6 @@ export function chatLabel(state: Focus): string {
 	return focus.title.trim() || `Chat ${state.focusId}`;
 }
 
-/** The prompt, naming the chat the next line goes to: "Writer › ". */
 export function promptFor(state: Focus): string {
 	return `${chatLabel(state)} › `;
 }
@@ -166,7 +159,6 @@ export function connectPlan(target: "main" | { readonly new: "thread" | "temp" }
 	return { query: `?c=${target.id}` };
 }
 
-/** What the gate says of a frame: keep waiting, the chat asked for is streaming (its snapshot is in), or it won't be. */
 export type GateStep = { readonly step: "wait" } | { readonly step: "ready"; readonly conversationId: number } | { readonly step: "fail"; readonly reason: string };
 
 /**
@@ -265,7 +257,6 @@ export class ChatFocus {
 		return this.into;
 	}
 
-	/** Settles once there is a chat to send to (`conversationId`). */
 	get ready(): Promise<void> {
 		return this.pending;
 	}
@@ -277,12 +268,10 @@ export class ChatFocus {
 		return ticket;
 	}
 
-	/** A line typed with this ticket was meant for a chat that is no longer the one shown. */
 	stale(ticket: number): boolean {
 		return ticket !== this.moves;
 	}
 
-	/** A switch: lines wait for `gate`. */
 	open(gate: OpenGate): Promise<void> {
 		this.gate = gate;
 		this.into = undefined;

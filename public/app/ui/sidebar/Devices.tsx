@@ -16,7 +16,6 @@ const DEVICE_ICONS: Record<string, string> = {
 
 export type DeviceEntry = MachineEntry;
 
-/** Derive each machine's display state from the live runners list and socket connection (machines.ts deriveMachines). */
 export const deriveDevices = deriveMachines;
 
 function useMachines(): MachineEntry[] {
@@ -39,7 +38,6 @@ export function machineMetaLine(machine: MachineEntry): string | undefined {
 	return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
-/** One machine's compact summary text (e.g. "Mac online", "Cloud stopped"). */
 function machineSummary(machine: MachineEntry): string {
 	return `${machine.name} ${machine.label}`;
 }
@@ -86,11 +84,6 @@ function openMachinesMenu(at: Rect): void {
 	openMenu(<MachinesMenu />, at, { closeOnMove: true });
 }
 
-/**
- * #devices: the Machines pill (the user's own devices are Settings → Devices), docked in the sidebar footer alongside
- * Settings. Shows one live status dot per machine (Mac, Cloud, etc.) and opens a live-subscribed popover with every
- * machine's full state on click, so several machines stay readable in both the expanded sidebar and the 56px icon rail.
- */
 export const Devices = memo(function Devices() {
 	const machines = useMachines();
 	const connected = useApp((s) => s.session.connected);

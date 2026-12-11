@@ -170,7 +170,6 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 		flushes,
 		/** Answer the held housekeeping calls (each fails, so the save gives up). */
 		releaseSaves: () => releaseSaves?.(),
-		/** Answer the calls held so far, and later ones at once. */
 		resume() {
 			release?.();
 			hold = Promise.resolve();
@@ -185,7 +184,6 @@ async function cloudStarted(stub: DurableObjectStub, paused = false, { nth = 1, 
 	return runner(stub, CLOUD, starts[nth - 1].token, paused, dieOn, holdSaves, fails, script);
 }
 
-/** Scripts `count` bash calls, then an answer; returns the tool results the model saw. */
 function scriptBash(count: number) {
 	const results: Message[] = [];
 	faux.setResponses([
@@ -361,7 +359,6 @@ it("a run after the Mac went to sleep starts on the cloud machine without saying
 	expect(cloud.calls).toHaveLength(1);
 	expect(text(results[0])).toContain("Ran on the cloud machine.");
 	expect(text(results[0])).not.toContain("went offline during this task");
-	// It says it moved, and what of the computer's is not there, without claiming this task lost anything.
 	expect(text(results[0])).toContain("This chat's tools now run on the cloud machine, not the user's computer: the computer is asleep or offline.");
 	expect(text(results[0])).toContain("Both machines use the same home path");
 });
@@ -431,7 +428,6 @@ it("lets a cloud task go after a day unused, saying its work there is kept; no c
 	await runOnce();
 	expect(cloud.calls).toHaveLength(2);
 
-	// A day unused: it ends, and the first result on the Mac says why, and that the work there is kept.
 	cloudTaskTiming.idleMs = 0;
 	const results = await runOnce();
 	expect(mac.calls).toHaveLength(1);
@@ -486,7 +482,6 @@ it("pushes from the cloud machine when the user approves late, after the Mac cam
 	faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: push })], { stopReason: "toolUse" }), fauxAssistantMessage("Pushed.")]);
 	const decided = await stub.fetch(`https://agent/approvals/${parked!.id}`, { method: "POST", body: JSON.stringify({ approve: true }) });
 	expect(decided.status).toBe(200);
-	// The approval starts the chat again; wait for that run's answer.
 	const answered = async () => text(((await (await stub.fetch("https://agent/context")).json()) as Message[]).at(-1)).includes("Pushed.");
 	for (let i = 0; i < 300 && !(await answered()); i++) await new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -510,7 +505,6 @@ it("starts no cloud machine for a push the user denies before anything ran", asy
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(starts).toEqual([]);
 
-	// Nor is the chat now tied to the cloud machine: with the Mac back, the next run uses it.
 	const mac = await runner(stub, MAC);
 	scriptBash(1);
 	expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
@@ -607,7 +601,6 @@ it("uses a machine whose full copy would not restore with an empty ~/cloud, tell
 	expect(cloud.calls.map((call) => String(call.args[0]))).toContain("step 0");
 	expect(text(results[0])).toContain("nothing here is saved over it");
 	expect(cloud.socket.readyState).toBe(WebSocket.OPEN);
-	// Not a failed start: no failure recorded, no mark.
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-start-failed"))).toBeUndefined();
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-unavailable"))).toBeUndefined();
 	const saved = (stub as unknown as { saveCloudWorkspace(): Promise<{ saved: boolean; error?: string }> }).saveCloudWorkspace();
@@ -689,7 +682,6 @@ it("does not restart the cloud machine a second time in the same run", async () 
 	expect(text(results[3])).toContain("is not restarted again in this run");
 	expect(await markOf(stub)).toBeUndefined();
 
-	// The next run starts it afresh.
 	scriptBash(1);
 	const next = submit(stub, "again");
 	const third = await cloudStarted(stub, false, { nth: 3 });
@@ -762,11 +754,9 @@ it("tries one start a run: a failed one says why, marks the machine at once, and
 	expect(starts).toHaveLength(1);
 	expect(results.every((result) => result.isError)).toBe(true);
 	expect(text(results[0])).toContain("no capacity in this region");
-	// The agent is told to tell the user, and how to ask for another start.
 	expect(text(results[0])).toContain("No machine is available: the cloud machine failed to start at");
 	expect(text(results[0])).toContain('ask with cloud_machine with action \\"start\\" (once; the user approves)');
 	expect((await markOf(stub))?.reason).toBe("no capacity in this region");
-	// No card until the agent asks.
 	expect(await cards(stub)).toEqual([]);
 
 	// The next run doesn't try the cloud machine: with the Mac asleep, its tools fail at once, saying why.
@@ -803,7 +793,6 @@ it("cloud_machine status says what the machine is doing without starting it, and
 	expect(text(results[2])).toContain("This run's tools use the cloud machine");
 	expect(starts).toHaveLength(1);
 	expect(cloud.calls).toHaveLength(0);
-	// Before any start failed, start needs no card.
 	expect(await cards(stub)).toEqual([]);
 });
 
@@ -820,7 +809,6 @@ it("cloud_machine start refuses a run whose tools use the user's computer", asyn
 	expect(starts).toEqual([]);
 });
 
-/** The tools a request offered the model. */
 function toolsOf(context: unknown): string[] {
 	const messages = (context as { messages: ModelMessage[] }).messages;
 	const system = mergeSystemMessages(messages.filter((m): m is SystemMessage => m.role === "system"));
@@ -864,7 +852,6 @@ it("after a failed start, a chat whose work is on the cloud machine waits for it
 	const results = scriptBash(2);
 	expect((await wait(stub, await submit(stub, "push it"))).status).toBe("done");
 	expect(starts).toHaveLength(1);
-	// The one start fails: the machine is marked, and the chat's calls fail rather than reach the Mac's checkout.
 	expect(results.every((result) => result.isError)).toBe(true);
 	expect(text(results[0])).toContain("The cloud machine could not start (at ");
 	expect(text(results[0])).toContain("container failed to start), and this chat's work is there, so its tools wait for it rather than run on the user's computer");
@@ -873,11 +860,9 @@ it("after a failed start, a chat whose work is on the cloud machine waits for it
 	expect(results.map(text).join("")).toContain("Chats whose work is on the cloud machine wait for it: their machine tools fail until the user approves a wake or moves the chat.");
 	expect(mac.calls).toHaveLength(0);
 	expect((await markOf(stub))?.reason).toBe("container failed to start");
-	// Nothing is armed to check it later.
 	expect(await run(stub, (instance) => instance.nextDue())).toBeUndefined();
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("machine-pref"))).toBeDefined();
 
-	// A new run waits too; stay_on_cloud stay=true and status say why.
 	startError = undefined;
 	const later = script([bash("ls"), { name: "stay_on_cloud", args: { stay: true } as unknown as Record<string, string> }, cloudMachine("status")]);
 	expect((await wait(stub, await submit(stub, "and now"))).status).toBe("done");
@@ -938,7 +923,6 @@ it("after a failed start, cloud_machine start asks the user; Approve starts once
 	expect((await markOf(stub))?.reason).toBe("no capacity");
 	expect(await cards(stub)).toEqual([]);
 
-	// Asked again, it starts nothing: it raises a card, and waits for the user.
 	startError = undefined;
 	release();
 	const asked = await card(stub);
@@ -976,13 +960,11 @@ it("Approve whose start fails keeps the mark with the new reason, and nothing tr
 	expect(marked?.reason).toBe("still no capacity");
 	expect(Date.now() - marked!.at).toBeLessThan(5_000);
 
-	// Long after, the alarm starts nothing: only another approved wake does.
 	await mark(stub, 2 * 3_600_000, "still no capacity");
 	await run(stub, (instance) => instance.alarm());
 	expect(starts).toHaveLength(1);
 	expect(await run(stub, (instance) => instance.nextDue())).toBeUndefined();
 
-	// The agent asking again raises a new card.
 	script([cloudMachine("start")]);
 	const again = submit(stub, "try once more");
 	const second = await card(stub);
@@ -1272,7 +1254,6 @@ it("an unanswered card parks; approving it later has the agent ask again, which 
 	const parked = await card(stub, true);
 	expect(starts).toEqual([]);
 
-	// Asked meanwhile, from the same chat: no second card.
 	const meanwhile = script([cloudMachine("start")]);
 	expect((await wait(stub, await submit(stub, "wake it now"))).status).toBe("done");
 	expect(text(meanwhile[0])).toContain("a request to wake it already waits in the app");
@@ -1316,7 +1297,6 @@ it("a hello after its start gave up restores ~/cloud before the machine counts a
 	const late = await runner(stub, CLOUD, starts[0].token, true);
 	for (let i = 0; i < 200 && !commands(late).some((command) => command.includes("--strip-components=1")); i++) await sleep(10);
 	expect(commands(late).some((command) => command.includes("--strip-components=1"))).toBe(true);
-	// Not ready yet: the mark and the failed start stay, and nothing is saved over the saved copy.
 	expect(await markOf(stub)).toBeDefined();
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-start-failed"))).toBeDefined();
 	expect(await (stub as unknown as { saveCloudWorkspace(): Promise<{ saved: boolean; error?: string }> }).saveCloudWorkspace()).toEqual({ saved: false, error: "not restored" });
@@ -1338,7 +1318,6 @@ it("a run's call waits for a late-hello machine's restore, and goes ahead once ~
 	const results = scriptBash(1);
 	const next = submit(stub, "carry on");
 	await sleep(300);
-	// The restore is held: the run's call is not sent before it, and no second start replaced the machine.
 	expect(commands(late)).not.toContain("step 0");
 	expect(starts).toHaveLength(1);
 	late.resume();
@@ -1426,8 +1405,6 @@ it("an already-cancelled start starts nothing; a cancelled caller of a start und
 	expect(starts).toHaveLength(1);
 });
 
-// Each lasting chat keeps its own cloud task; helpers follow the chat they work for (docs/threads.md §18.3).
-
 const submitTo = async (stub: DurableObjectStub, conversationId: number, said: string) =>
 	((await (await stub.fetch(`https://agent/submit?conversation=${conversationId}`, { method: "POST", body: JSON.stringify({ text: said }) })).json()) as { submissionId: number }).submissionId;
 const newChat = async (stub: DurableObjectStub, kind: "thread" | "temp") => ((await (await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind }) })).json()) as { id: number }).id;
@@ -1462,7 +1439,6 @@ it("a thread, a temporary chat and an agent each keep their own cloud task after
 	}
 	expect(cloud.calls).toHaveLength(6);
 	expect(back.calls).toHaveLength(0);
-	// The main chat never used the cloud machine: it has no task, and runs on the Mac.
 	scriptBash(1);
 	expect((await wait(stub, await submit(stub, "list files"))).status).toBe("done");
 	expect(back.calls).toHaveLength(1);
@@ -1516,7 +1492,6 @@ it("an agent's scheduled check on the cloud machine while the Mac sleeps doesn't
 	expect(text(results[1])).toContain("This run is an agent's scheduled check, with nobody there");
 	expect(await kvGet(stub, `machine-pref:${agent}`)).toBeUndefined();
 	await run(stub, (_instance, state) => state.storage.kv.delete("job-run:check"));
-	// The lid opens: its next run uses the Mac.
 	const back = await runner(stub, MAC);
 	scriptBash(1);
 	expect((await wait(stub, await submitTo(stub, agent, "check again"))).status).toBe("done");
@@ -1565,7 +1540,6 @@ it("a helper's tools follow the chat that started it: a thread's helper goes to 
 	expect((await wait(stub, await submit(stub, "have a helper build it"))).status).toBe("done");
 	expect(mac.calls.map((call) => call.args[0])).toEqual(["helper step"]);
 	expect(cloud.calls.filter((call) => call.args[0] === "helper step")).toHaveLength(1);
-	// A helper keeps its owner's task in use, but has none of its own.
 	expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 });
 
@@ -1667,8 +1641,6 @@ it("stay_on_cloud stay=true before any tool call: the run's first machine call g
 	expect(text(results[1])).toContain("Ran on the cloud machine.");
 });
 
-// Only the user moves a chat off the cloud machine, and a move first carries the work found only there (D1, D4).
-
 const MAC_WITH_GIT: RunnerHello = { ...MAC, git: { name: "Test", email: "test@example.com" } };
 const BUSY = "repo\t/Users/test/cloud/app\tpi/fix\t2\t1\t0\t0\t1\nfiles\t0\t0\n";
 /** A fake cloud machine's answers to the hand-off script: what it finds, and what writing the hand-off does. */
@@ -1688,7 +1660,6 @@ const asked = async (stub: DurableObjectStub, what: string) => {
 	}
 	throw new Error(`no card "${what}"`);
 };
-/** The main chat's work on the cloud machine, with the Mac awake again. */
 async function onCloudMacAwake(stub: DurableObjectStub, script: MachineScript) {
 	scriptBash(1);
 	const first = submit(stub, "clone and change it");
@@ -1728,7 +1699,6 @@ it("an approved move carries the cloud machine's work into the synced workspace 
 	expect(text(results[1])).toContain("processes started on the cloud machine (dev servers are not running here)");
 	expect(text(results[1])).toContain("a path from the other machine looks valid here but isn't");
 	expect(await kvGet(stub, "machine-pref")).toBeUndefined();
-	// The next run stays on the Mac, and says nothing more about the move.
 	const next = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "carry on"))).status).toBe("done");
 	expect(mac.calls).toHaveLength(2);
@@ -2023,7 +1993,6 @@ it("a move with nothing to carry still syncs the workspace first, and a sync tha
 it("a move off the cloud machine holds new cloud calls and waits for those running; a held call of the chat that moved isn't sent there", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-release-holds"));
 	await run(stub, async (instance) => {
-		// A command still running after the wait: nothing moves.
 		instance.cloudCalls = 1;
 		expect(await instance.holdingCloud(30, async () => "moved")).toBeUndefined();
 		instance.cloudCalls = 0;
@@ -2065,7 +2034,6 @@ it("a move off the cloud machine holds new cloud calls and waits for those runni
 		await moveAfterSave;
 		expect(await behindSave).toMatchObject({ ok: false });
 		expect(sentAfterSave).toBe(false);
-		// One that didn't wait is sent, and recorded where it went.
 		instance.ctx.storage.kv.put("pinned-runner:7", { runnerId: "cloud", run: 1, up: true });
 		expect(await instance.gateAgentCall(7, async () => ({ ok: true, value: null }))).toEqual({ ok: true, value: null });
 		expect(instance.dispatched.get(7)).toBe("cloud");

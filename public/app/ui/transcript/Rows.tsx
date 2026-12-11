@@ -1,7 +1,6 @@
 /*
- * The transcript's rows (app.js renderItem): one memo'd component per row, reading its own item from the store, so a
- * frame re-renders only the rows that changed (while a reply streams, just the live one). React keeps each row's
- * element, so a <details> the user opened stays open while its row changes: what app.js's wasOpen carried over.
+ * One memo'd component per row, reading its own item from the store, so a frame re-renders only the rows that changed.
+ * React keeps each row's element, so a <details> the user opened stays open while its row changes.
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAskParts, askBody, askNotSent, askNotSentBody, askParts, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
@@ -113,7 +112,7 @@ function useMarkdown(text: string): string {
 
 /**
  * A reply's .body: its HTML once settled; while it streams, block by block (lib/markdown.ts liveBlocks), each block's
- * nodes kept while its HTML is the same, so a delta replaces only the last block's (the whole reply's, app.js). The
+ * nodes kept while its HTML is the same, so a delta replaces only the last block's. The
  * blocks are the body's own children, as style.css's `.body > :first-child` wants them. A reply that streamed here keeps
  * its body when it settles: drawn whole, the same HTML is left as it is (no nodes replaced, no height jump), and only
  * HTML the blocks drew otherwise is drawn again, as a reply loaded finished is.
@@ -128,7 +127,6 @@ function SettledBody({ text }: { text: string }) {
 	return <HtmlBody html={useMarkdown(text)} />;
 }
 
-/** A .body of finished HTML, its code blocks given their header and colours (codeBlocks.ts). */
 function HtmlBody({ html }: { html: string }) {
 	const ref = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
@@ -141,7 +139,6 @@ function LiveBody({ text, live }: { text: string; live: boolean }) {
 	const appsUrl = useApp((s) => s.session.appsUrl);
 	const formerUrls = useApp((s) => s.session.formerUrls);
 	const ref = useRef<HTMLDivElement>(null);
-	/** What is drawn: each block's HTML and its nodes. */
 	const drawn = useRef<{ html: string; nodes: ChildNode[] }[]>([]);
 	useLayoutEffect(() => {
 		const el = ref.current;
@@ -177,7 +174,6 @@ function useAgentName(agentId: unknown): string | undefined {
 	return useConv((c) => (typeof agentId === "string" ? c.summaries.find((row) => row.agent?.id === agentId)?.agent?.name : undefined));
 }
 
-/** An agent's sidebar record by id (referentially stable while summaries don't change), for tile and name before a call settles. */
 function useAgentMeta(agentId: unknown) {
 	return useConv((c) => (typeof agentId === "string" ? c.summaries.find((row) => row.agent?.id === agentId)?.agent : undefined));
 }
@@ -186,7 +182,6 @@ function User({ item }: { item: UserItem }) {
 	return (
 		<li className="item user" {...pressHandlers(item)}>
 			<span className="item-label">You</span>
-			{/* A message the user tagged this agent in, in another chat: said where, over it. */}
 			{item.via !== undefined && <span className="via-label">{`You tagged it in ${item.via}`}</span>}
 			<div className="body">
 				<Tagged text={item.text} tags={item.tags} />
@@ -238,10 +233,7 @@ function tagPieces(text: string, tags: UserItem["tags"]): (string | { kind: stri
 	return out;
 }
 
-/**
- * A message from another agent or Main (Main.dc.html): "from <name>" over a bordered bubble, on the left. Quoted: it is
- * another agent's words, which may quote what it read, so its formatting shows and nothing in it is a link.
- */
+/** Quoted: it is another agent's words, which may quote what it read, so its formatting shows and nothing in it is a link */
 function AgentMessage({ item }: { item: AgentMessageItem }) {
 	return (
 		<li className="item agent-message">
@@ -252,9 +244,8 @@ function AgentMessage({ item }: { item: AgentMessageItem }) {
 }
 
 /**
- * An agent's message to Main: its tile, "Scout answered", when, and Open chat over its words, then chips for what its
- * integrations read that the words cite. Its words are quoted Markdown (common/Quoted.tsx): their formatting shows, and
- * since they quote what it read, only a link to one of its integrations' own hosts is a link.
+ * Its words are quoted Markdown (common/Quoted.tsx): their formatting shows, and since they quote what it read, only a
+ * link to one of its integrations' own hosts is a link.
  */
 function Report({ item }: { item: ReportItem }) {
 	return (
@@ -276,7 +267,6 @@ function Report({ item }: { item: ReportItem }) {
 					</span>
 					<span className="report-meta">
 						<CardTime at={item.at} />
-						{/* Its chat, while the agent is there (transcript's followAgents). */}
 						<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined} aria-label={`Open ${item.name}'s chat`}>
 							Open chat
 							<Icon path={CHEVRON_RIGHT_ICON} size={14} />
@@ -309,12 +299,6 @@ function openOnTap(event: MouseEvent<HTMLElement>, link: string): void {
 	event.currentTarget.querySelector<HTMLAnchorElement>(`a.${link}:not([hidden])`)?.click();
 }
 
-/**
- * Main's message to an agent: a quiet left-ruled disclosure (like Trace) so an outgoing handoff stays lighter than the
- * Report card that answers it. Collapsed: chevron, agent tile, "Asked Name · state", single-line preview, and Open chat
- * as a sibling pill on the right. Expanded: preview hides so the first line isn't duplicated, and what Main sent (or why
- * it wasn't sent) sits along the left rail.
- */
 function AgentAsk({ item }: { item: AgentAskItem }) {
 	const [open, setOpen] = useState(false);
 	const panelId = useId();
@@ -379,10 +363,6 @@ function Assistant({ item, last }: { item: AssistantItem; last: boolean }) {
 	);
 }
 
-/**
- * A settled run of thinking and tool bursts merged into one left-ruled disclosure (live.ts turnTraces): one muted line
- * on the reply's left edge, and opened, each thought and tool call in chronological order along a single rail.
- */
 function Trace({ ids }: { ids: string }) {
 	const list = useMemo(() => ids.split(" "), [ids]);
 	// Re-render only when any of this trace's own items change (not on unrelated streaming rows).
@@ -458,10 +438,7 @@ function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
 	);
 }
 
-/**
- * A burst of tool calls is one muted line on the reply's left edge; tap it for the calls, each foldable as before. Only
- * its "· 2 failed" takes the danger colour, as only a failed call's state word and cross do.
- */
+/** Only its "· 2 failed" takes the danger colour, as only a failed call's state word and cross do */
 function Tools({ item }: { item: ToolsItem }) {
 	const details = useRef<HTMLDetailsElement>(null);
 	// Open while a call runs; once they are done it stays as it was (open, unless the user folded it).
@@ -517,10 +494,6 @@ function toolIcon(name: string): string {
 	return TOOL_ICONS[name] ?? HAMMER_ICON;
 }
 
-/**
- * The mark on a line of work: the brain for thoughts alone, a kind's own mark when every call in it is that kind
- * (all commands, all reads), else the hammer for mixed work.
- */
 function workIcon(hasThinking: boolean, tools: readonly { name: string }[]): string {
 	if (tools.length === 0) return BRAIN_ICON;
 	if (hasThinking) return HAMMER_ICON;
@@ -528,7 +501,6 @@ function workIcon(hasThinking: boolean, tools: readonly { name: string }[]): str
 	return icons.size === 1 ? [...icons][0]! : HAMMER_ICON;
 }
 
-/** Each state's node on the group's line: a ring while it starts or waits, a dot while it runs, a check, a cross. */
 const NODES: Record<ToolState, string> = {
 	starting: "M6 2.75a3.25 3.25 0 1 1 0 6.5a3.25 3.25 0 1 1 0-6.5Z",
 	waiting: "M6 2.75a3.25 3.25 0 1 1 0 6.5a3.25 3.25 0 1 1 0-6.5Z",
@@ -544,7 +516,6 @@ function Tool({ item, standalone = false }: { item: ToolItem; standalone?: boole
 	const state = toolState(item.status, Boolean(item.isError), waiting);
 	// A failure's first words, as the result has them, on the line under the call: the raw output stays folded.
 	const reason = state === "failed" ? failureReason(output) : "";
-	// message_agent's receiver by name, from the sidebar's agent rows.
 	const to = item.name === "message_agent" && item.args && typeof (item.args as { to?: unknown }).to === "string" ? (item.args as { to: string }).to.trim() : undefined;
 	const name = useAgentName(to);
 	const details = useRef<HTMLDetailsElement>(null);
@@ -583,12 +554,6 @@ function Tool({ item, standalone = false }: { item: ToolItem; standalone?: boole
 	);
 }
 
-/**
- * An agent's question to Main's memory (Main.dc.html): a quiet left-ruled disclosure (matching AgentAsk and Trace).
- * Collapsed: chevron, Main's tile, "Asked Main's memory · state", and a state-adaptive preview (the question while
- * asking, the answer's first prose sentence once settled, or the error's first line). Expanded: preview hides, and
- * along the 2px left rail sit the asking agent's turn (with its avatar) and Main's memory's answer.
- */
 function Ask({ item }: { item: AskItem }) {
 	const main = useMainName();
 	const mainTile = useMainTile();
@@ -649,7 +614,6 @@ function AskAnswer({ text, live }: { text: string; live: boolean }) {
 	return <MarkdownBody text={text} live={live} />;
 }
 
-/** Main handed coding work to a session (docs/coding-sessions.md §5): one line, its title and state, with a link. */
 function Session({ item }: { item: SessionItem }) {
 	const card = sessionCard(item);
 	return (
@@ -702,12 +666,6 @@ function CardTime({ at }: { at?: number }) {
 	);
 }
 
-/**
- * pi-term's request to Main (agent brief / refresh, or project-notes update): a white card with a grey border, ruled
- * inside like AgentAsk and Trace. Collapsed: chevron, title, muted single-line purpose/scope peek, and date pill on
- * the right. Expanded: 2px left rail with the purpose/scope up front and large prior briefs/notes + LLM instructions
- * folded into secondary disclosures so system prompts never crowd the transcript.
- */
 function BriefCard({ item, own = false }: { item: CardItem; own?: boolean }) {
 	const main = useMainName();
 	const view = useMemo(() => briefRequestView(item.title, item.text, main), [item.title, item.text, main]);
@@ -740,17 +698,12 @@ function BriefCard({ item, own = false }: { item: CardItem; own?: boolean }) {
 	);
 }
 
-/** A brief section's size beside its label: its words, as a fold says how much it holds. */
 function wordCount(text: string): string {
 	const n = text.split(/\s+/).filter(Boolean).length;
 	return `${n.toLocaleString("en")} word${n === 1 ? "" : "s"}`;
 }
 
-/**
- * One of a brief request's folded sections (a previous brief, the agent's notes, the instructions sent to Main): its
- * label with its date and size, and opened, its text as Markdown, cut at about ten lines with a fade until Show all.
- * The instructions also carry a Copy, which copies all of them however much is shown.
- */
+/** The instructions' Copy copies all of them however much is shown */
 function BriefSection({ section }: { section: ReturnType<typeof briefRequestView>["sections"][number] }) {
 	const [opened, setOpened] = useState(false);
 	const [all, setAll] = useState(false);
@@ -788,10 +741,8 @@ function BriefSection({ section }: { section: ReturnType<typeof briefRequestView
 }
 
 /**
- * A job report, a note, a GitHub event, an integration's notice or a ticker folds to one line:
- * its mark, its label, the first line of its text and, on the right, when it came (always with the date). A tap shows
- * the rest. `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus there
- * holds off a run forming around it (ChatView.tsx useCardRuns).
+ * `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus there holds off a
+ * run forming around it (ChatView.tsx useCardRuns).
  */
 function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: boolean }) {
 	const title = item.kind === "capture" ? "Note" : item.title;
@@ -811,11 +762,6 @@ function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: bool
 	);
 }
 
-/**
- * Job reports that came one after another, as one fold between messages (cards.ts cardRuns): how many and the days they
- * span, and under it which jobs ran and the newest one's first line. Open, each report is its own card, as it would be
- * on its own.
- */
 function CardRun({ ids }: { ids: string }) {
 	const list = useMemo(() => ids.split(" "), [ids]);
 	const items = useConv(useShallow((c) => list.map((id) => c.items.get(id))));
@@ -847,7 +793,6 @@ function JobBody({ text }: { text: string }) {
 	return <HtmlBody html={useMarkdown(text)} />;
 }
 
-/** A card's plain text, and its one link (GitHub's page, an integration's) as a button under it, apart from the words. */
 function CardBody({ item }: { item: CardItem | LinkCardItem }) {
 	const url = "url" in item ? item.url : "";
 	// The server keeps an integration's link only when it goes to one of that integration's own hosts.
@@ -866,11 +811,6 @@ function CardBody({ item }: { item: CardItem | LinkCardItem }) {
 	);
 }
 
-/**
- * A reply that failed: the failed status dot and "Couldn't reply", never the whole error in red. A long error folds to
- * its first clause on one line, as a finished run of tools does (Trace), the whole inside; a short one, or one with no
- * clause to stand for it (text.ts errorHead), shows whole under the label.
- */
 function ErrorRow({ item }: { item: ErrorItem }) {
 	// The error as it came, its whitespace kept (a stack's indent): only the head is trimmed.
 	const text = item.text;
@@ -901,13 +841,7 @@ function ErrorRow({ item }: { item: ErrorItem }) {
 	);
 }
 
-/**
- * Under a message: its reactions, then its actions (actions.ts actionsFor): Copy and React under a settled reply, Copy
- * and Edit under the user's own. With a mouse the actions show on hover or keyboard focus, their row's room kept so
- * nothing moves, and always under the last reply; a phone shows them only there, the rest in the long-press menu
- * (style.css .message-actions). The agent's reactions on the user's messages are only shown; the user's on a reply take
- * it back when tapped.
- */
+/** The agent's reactions on the user's messages are only shown; the user's on a reply take it back when tapped */
 function MessageActions({ item, last }: { item: MenuItem; last: boolean }) {
 	const reactions = item.reactions ?? [];
 	const actions = actionsFor(item);
@@ -947,11 +881,7 @@ function MessageActions({ item, last }: { item: MenuItem; last: boolean }) {
 	);
 }
 
-/**
- * Copy for a block of text in a card (the instructions a brief request sent Main): the code blocks' Copy, on the block's
- * top right, with "Copied" beside its check for a moment. When the browser won't copy, the text beside it is selected
- * instead, so the reader's own copy takes it, and the button says so.
- */
+/** When the browser won't copy, the text beside it is selected instead, so the reader's own copy takes it */
 function TextCopy({ text, label }: { text: string; label: string }) {
 	const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 	useEffect(() => {
@@ -981,11 +911,7 @@ function TextCopy({ text, label }: { text: string; label: string }) {
 	);
 }
 
-/**
- * Copy: the message's words as written onto the clipboard (codeBlocks.ts copyToClipboard, the code blocks' own), its icon
- * a check and "Copied" beside it for a moment. When the browser won't copy, the message's text is selected instead, so
- * the reader's own copy takes it, and the button says so.
- */
+/** When the browser won't copy, the message's text is selected instead, so the reader's own copy takes it */
 function CopyButton({ text }: { text: string }) {
 	const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 	useEffect(() => {

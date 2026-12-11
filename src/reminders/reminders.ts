@@ -20,7 +20,6 @@ export type ReminderData = { readonly reminderId: string; readonly text: string;
 
 export const MAX_REMINDERS = 100;
 export const MAX_REMINDER_CHARS = 500;
-/** How far ahead a reminder may be set. */
 const MAX_AHEAD_MS = 400 * 24 * 3600_000;
 
 export const REMINDERS_KEY = "reminders";
@@ -33,7 +32,6 @@ const KEY = REMINDERS_KEY;
  */
 export const reminderRetry = { firstMs: 60_000, mostMs: 3_600_000 };
 
-/** When a reminder is next due: its time, or its retry after a failed delivery. */
 const dueAt = (reminder: Reminder) => reminder.retryAt ?? reminder.at;
 
 export type ReminderDeps = {
@@ -107,7 +105,6 @@ export class Reminders {
 		return found;
 	}
 
-	/** A thread was deleted: what it set goes with it. */
 	cancelFor(deliverTo: number): Reminder[] {
 		const list = this.list();
 		const gone = list.filter((r) => r.deliverTo === deliverTo);

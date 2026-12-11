@@ -32,7 +32,6 @@ export class BrowseError extends Error {
 	}
 }
 
-/** The folders the agent may use there, the workspace first (with no path), a folder's entries, or a text file (`read`). */
 export async function browse(env: BrowseSource | undefined, hello: RunnerHello | undefined, machine: string, rawPath: string | null, read: boolean): Promise<BrowseResult> {
 	if (env === undefined || hello === undefined) throw new BrowseError("no machine is connected (the Mac is asleep and the cloud machine isn't running)", 503);
 	if (rawPath === null || rawPath === "") {

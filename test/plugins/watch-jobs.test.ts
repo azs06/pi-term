@@ -11,10 +11,6 @@ import { hn } from "../../src/plugins/hn/manifest.ts";
 import type { Plugin } from "../../src/plugins/types.ts";
 import { addPlugins, API, fakePlugin } from "./fake.ts";
 
-// Integrations' watches in the Durable Object: a scheduled job or an agent woken only by something new, the run given
-// the integration's reads; a 429 that pauses nothing; an agent with an integration held to the scout's profile; and a
-// run a watch woke that asks the user nothing.
-
 const main = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
 
@@ -95,7 +91,6 @@ const report = (notify: boolean, message: string) => fauxAssistantMessage([fauxT
 const watch = { plugin: "hn", watch: "search_new", params: { query: "pi-term" } };
 
 describe("watch_plugin in Main's tools", () => {
-	/** What Main's `schedule` and `agents` tools say to the model, as JSON. */
 	const mainTools = (stub: DurableObjectStub) =>
 		inside(stub, async (instance) => {
 			const tools = (await (await instance.harness.conversation(instance.root.id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string; description: string; parameters: unknown }[];
@@ -144,7 +139,6 @@ describe("a scheduled job woken by an integration's watch", () => {
 		expect(runs).toHaveLength(1);
 		expect(runs[0]!.input).toContain("This is the first check of hn's search_new watch");
 		expect(runs[0]!.input).toMatch(/<plugin_data source="hn">\n\[1\] pi-term ships/);
-		// The integration's reads, and none of another's.
 		expect(runs[0]!.tools).toEqual(expect.arrayContaining(["hn_search", "hn_item", "job_report"]));
 		expect(runs[0]!.tools.filter((name) => name.startsWith("fake_"))).toEqual([]);
 		// The user's agents' chats are private: a run that holds outside words doesn't read them.
@@ -154,14 +148,12 @@ describe("a scheduled job woken by an integration's watch", () => {
 		// It reads other people's words and sends its searches out, as a scout does: no USER.md in its prompt.
 		expect(await inside(stub, (instance) => instance.sharesUserMd(kept.conversationId))).toBe(false);
 
-		// Nothing newer: no run.
 		const quiet = Date.now();
 		await call(stub, `/jobs/${created.body.id}/run`, "POST");
 		const unchanged = await settled(stub, created.body.id, quiet);
 		expect(runs).toHaveLength(1);
 		expect(unchanged.last.at).toBe(first.last.at);
 
-		// Something new: a run, shown only that.
 		hits.push({ objectID: "2", title: "A review of pi-term", created_at_i: 2_000 });
 		const fresh = Date.now();
 		await call(stub, `/jobs/${created.body.id}/run`, "POST");
@@ -203,7 +195,6 @@ describe("a scheduled job woken by an integration's watch", () => {
 	it("refuses a watch it can't use", async () => {
 		const stub = agent("watch-job-refused");
 		const bad = async (gate: unknown) => (await call(stub, "/jobs", "POST", { title: "x", prompt: "x", schedule: { every: 15 }, gate })).body.error as string;
-		// Not added: as if there were none.
 		expect(await bad(watch)).toBe('there is no integration "hn"');
 		await addPlugins(stub, "hn", "fake");
 		expect(await bad({ plugin: "hn", watch: "top" })).toMatch(/has no watch "top"/);
@@ -254,7 +245,6 @@ describe("an agent with an integration", () => {
 		expect(tools).toEqual(expect.arrayContaining(["hn_search", "web_search", "agent_notes", "message_agent"]));
 		expect(tools).not.toContain("ask_main");
 		expect(await toolsOf(stub, other.conversationId)).toContain("ask_main");
-		// With an allowlist too.
 		await call(stub, `/agents/${made.id}`, "PATCH", { tools: ["hn_search"] });
 		expect(await toolsOf(stub, made.conversationId)).not.toContain("ask_main");
 		const checked = await inside(stub, async (instance) => {
@@ -267,7 +257,6 @@ describe("an agent with an integration", () => {
 		});
 		expect(checked.refused).toMatch(/you have integrations, so you message Main only/);
 		expect(checked).toMatchObject({ shares: false, otherShares: true });
-		// Its prompt says so.
 		let prompt = "";
 		main.setResponses([
 			(context: any) => {
@@ -378,7 +367,6 @@ describe("an agent with an integration", () => {
 		expect(result).toMatch(/started by a scheduled check that an integration's watch woke/);
 		expect((await call(stub, "/approvals")).body.pending).toEqual([]);
 		expect(sent.filter((each) => each.method === "POST")).toEqual([]);
-		// Its mark goes once that run is over.
 		await until(
 			() => inside(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "watch-woken-report:" })].length),
 			(count) => count === 0,

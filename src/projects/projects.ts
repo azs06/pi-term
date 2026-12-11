@@ -11,7 +11,6 @@ import { listFiles } from "./files.ts";
 
 export type ProjectKind = "github" | "folder";
 
-/** Curated preset icons a project may wear instead of its default folder / GitHub mark. */
 export const PROJECT_ICONS = [
 	"folder",
 	"book",
@@ -36,7 +35,7 @@ export type ProjectIconName = (typeof PROJECT_ICONS)[number];
 export const PROJECT_COLORS = ["", "blue", "green", "amber", "red", "purple"] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 
-/** One project the user added. KV `project:<id>`. */
+/** KV `project:<id>`. */
 export type Project = {
 	readonly id: string;
 	readonly kind: ProjectKind;
@@ -81,7 +80,6 @@ export type RepoContext = {
 	readonly error?: string;
 };
 
-/** A folder project's file, as the app and the agent see it. */
 export type ProjectFile = { readonly path: string; readonly size: number; readonly md5: string; readonly updatedAt: number; readonly by: "user" | "agent" | "machine" };
 
 /**
@@ -102,7 +100,6 @@ export const MAX_PROJECT_NOTES = 8_000;
 /** The page says Main was asked to update the notes this long at most, if it hasn't written them by then. */
 export const NOTES_ASK_MS = 60 * 60_000;
 
-/** Main's ask to update the notes, while it stands: made under NOTES_ASK_MS ago and not answered yet. */
 export function pendingNotesAsk(project: Project, now = Date.now()): Project["notesAsked"] {
 	return project.notesAsked !== undefined && now - project.notesAsked.at < NOTES_ASK_MS ? project.notesAsked : undefined;
 }
@@ -143,7 +140,6 @@ export const SKIPPED_PREFIX = "project-skipped:";
 export const SEEN_REPOS_KEY = "project-seen-repos";
 /** The repos the user said not to add as projects, lower case: Main doesn't ask again (docs/coding-sessions.md §5). */
 export const DECLINED_KEY = "project-declined";
-/** The most repos either list keeps. */
 export const MAX_REMEMBERED_REPOS = 100;
 
 /**
@@ -201,7 +197,6 @@ export function folderSlug(name: string, taken: ReadonlySet<string>): string {
 	return slug;
 }
 
-/** A folder project's name as the user typed it, trimmed, or why it can't be one. */
 export function projectName(raw: unknown): string | { error: string } {
 	const name = typeof raw === "string" ? raw.trim() : "";
 	if (name === "") return { error: "A folder needs a name." };
@@ -210,7 +205,6 @@ export function projectName(raw: unknown): string | { error: string } {
 	return name;
 }
 
-/** A project's icon: "" (clears to default), a preset name from PROJECT_ICONS, or a single emoji; or why it is invalid. */
 export function validProjectIcon(raw: unknown): string | { error: string } {
 	if (raw === null || raw === "") return "";
 	if (typeof raw !== "string") return { error: "icon must be a supported icon name or a single emoji." };
@@ -224,7 +218,6 @@ export function validProjectIcon(raw: unknown): string | { error: string } {
 	return { error: "icon must be a supported icon name or a single emoji." };
 }
 
-/** A project's icon colour: "" (clears to default) or a name from PROJECT_COLORS; or why it is invalid. */
 export function validProjectColor(raw: unknown): string | { error: string } {
 	if (raw === null || raw === "") return "";
 	if (typeof raw !== "string") return { error: "color must be a supported project color." };
@@ -233,7 +226,6 @@ export function validProjectColor(raw: unknown): string | { error: string } {
 	return { error: "color must be a supported project color." };
 }
 
-/** A project's local folder path on a machine, normalized, or why it is invalid. */
 export function validLocalPath(raw: unknown): string | { error: string } {
 	if (typeof raw !== "string") return { error: "path must be text." };
 	const trimmed = raw.trim();
@@ -245,14 +237,12 @@ export function validLocalPath(raw: unknown): string | { error: string } {
 	return trimmed.length > 1 ? trimmed.replace(/\/+$/, "") : trimmed;
 }
 
-/** Where the project is on the cloud machine, as the app and the agent see it. */
 export function projectFolder(project: Project): string {
 	return project.kind === "github" ? `~/cloud/${project.repo}` : `~/cloud/projects/${project.slug}`;
 }
 
 type Kv = Pick<SyncKvStorage, "get" | "put" | "delete" | "list">;
 
-/** A folder's files and their total size, from R2. */
 export type Listing = { readonly files: readonly ProjectFile[]; readonly bytes: number };
 
 export class Projects {
@@ -265,7 +255,6 @@ export class Projects {
 		private readonly now: () => number = Date.now,
 	) {}
 
-	/** Every project, the last opened (or added) first. */
 	list(): Project[] {
 		return [...this.kv.list<Project>({ prefix: PROJECT_PREFIX })].map(([, project]) => project).sort((a, b) => (b.openedAt ?? b.createdAt) - (a.openedAt ?? a.createdAt));
 	}
@@ -403,7 +392,6 @@ export class Projects {
 		this.kv.put(SEEN_REPOS_KEY, { ...seen, [machine]: next });
 	}
 
-	/** The GitHub repos the sidebar last listed on any machine, lower case. */
 	seenRepos(): string[] {
 		const seen = this.kv.get<Record<string, string[]>>(SEEN_REPOS_KEY) ?? {};
 		return [...new Set(Object.values(seen).flat())].slice(0, MAX_REMEMBERED_REPOS);
@@ -448,7 +436,6 @@ export class Projects {
 		if (listing === undefined) {
 			listing = listFiles(this.bucket, id);
 			this.listings.set(id, listing);
-			// A failed listing is not kept.
 			listing.catch(() => this.listings.delete(id));
 		}
 		return listing;
@@ -497,7 +484,6 @@ export function projectView(project: Project, state: { open: boolean; machine: M
 		notesUpdatedAt: project.notesUpdatedAt ?? null,
 		notesUpdatedBy: project.notesUpdatedBy ?? null,
 		notesRevision: project.notesRevision ?? 0,
-		// Main is updating them: asked, under NOTES_ASK_MS ago, and not answered since.
 		notesAskedAt: pendingNotesAsk(project)?.at ?? null,
 		...(project.kind === "github" && {
 			context: project.context === undefined ? null : { files: project.context.files.map((file) => file.name), cachedAt: project.context.cachedAt, error: project.context.error ?? null },

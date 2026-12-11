@@ -42,7 +42,6 @@ export const AGENT_MAX_PAIR_PER_HOUR = 20;
 const HOUR_MS = 60 * 60_000;
 /** How long a message's and a chain's records are kept (KV has no expiry: `prune` drops them). */
 export const AGENT_MESSAGE_KEEP_MS = 7 * 24 * HOUR_MS;
-/** Words of one message, at most. */
 export const AGENT_MESSAGE_CHARS = 8_000;
 
 /** Every message's requestId, and its record's KV key: `agent-msg:<ref>`, the ref its header shows. */
@@ -60,7 +59,6 @@ type ChainRecord = { readonly ids: readonly string[]; readonly at: number };
 /** A name as a header shows it: on one line, with no brackets to end the header early. */
 const headerName = (name: string) => name.replace(/[[\]\s]+/g, " ").trim();
 
-/** How a message starts in the receiver's chat: who sent it, that it isn't the user, and its ref. */
 export function messageHeader(name: string, id: string, ref: string): string {
 	return `[Message from agent ${headerName(name)} (${id}), not from the user · ref ${ref}]`;
 }
@@ -251,7 +249,6 @@ export class AgentMessages {
 }
 
 export type AgentCommsDeps = {
-	/** The live agent whose own conversation (`kind='agent'`) this is; none for any other. */
 	readonly agentOf: (conversationId: ConversationId) => AgentRecord | undefined;
 	/** Every live agent, oldest first, with its pause as it stands now. */
 	readonly list: () => readonly AgentRecord[];

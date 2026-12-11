@@ -1,8 +1,4 @@
-/*
- * The diff view, full screen: the repo's changed files down the left, as in an editor, and the chosen one's diff against
- * HEAD beside them (@pierre/diffs, highlighted by Shiki). On a phone the two take turns, like the Files view. A page in
- * the URL (#diff?repo=…&path=…): its open state is the route's.
- */
+/* A page in the URL (#diff?repo=…&path=…): its open state is the route's */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { MEDIA, mediaQuery } from "../../lib/media.ts";
@@ -18,7 +14,6 @@ import { ChangedTree } from "./trees.tsx";
 
 type Answer = { diff?: string; cut?: boolean };
 
-/** One file's diff against HEAD (GET /git?repo&path), asked afresh each time it is shown. */
 async function fetchDiff(repo: string, path: string): Promise<Answer> {
 	const response = await fetch(`/git?${new URLSearchParams({ repo, path })}`, { headers: authHeaders() });
 	const result = (await response.json()) as Answer & { error?: string };
@@ -26,7 +21,6 @@ async function fetchDiff(repo: string, path: string): Promise<Answer> {
 	return result;
 }
 
-/** #diff: a changed file's diff. */
 export function DiffDialog() {
 	const { name, params } = useRoute();
 	const repo = params.get("repo") ?? "";
@@ -43,7 +37,6 @@ export function DiffDialog() {
 	useEffect(() => {
 		const el = body.current;
 		if (!open || !el) return;
-		/** Takes the diff on screen down, before the next file's replaces it. */
 		let clear = () => {};
 		let gone = false;
 		const message = (text: string) => {
@@ -99,7 +92,6 @@ export function DiffDialog() {
 					<p className="diff-repo" title={on ? (git?.machine ? `${on.repo} on ${git.machine}` : on.repo) : undefined}>
 						{on?.repo.split("/").at(-1)}
 					</p>
-					{/* The changed files down the left; again when the repos are listed afresh (after a reload, they come in later). Made once a diff is first shown. */}
 					{on && (
 						<ChangedTree
 							changes={listed?.changes ?? [{ code: "", path: on.path }]}

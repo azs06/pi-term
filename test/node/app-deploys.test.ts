@@ -26,6 +26,5 @@ it("says a build newer than the one the Worker runs is deployed but not running 
 	expect(deploysSettling({ configured: true, builds, live: b255 }, now)).toBe(false);
 	expect(deploysSettling({ configured: true, builds, live: b254 }, now + 11 * 60_000)).toBe(false);
 	expect(deploysSettling({ configured: true, builds, live: b255, guessed: true }, now)).toBe(false);
-	// A build still running is asked about in any case.
 	expect(deploysSettling({ configured: true, builds: [build("bbbbbbb", "in_progress"), b254], live: b254 }, now)).toBe(true);
 });

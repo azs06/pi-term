@@ -4,10 +4,8 @@
  * (RFC 7009), and keeping a sign-in's access token current by renewing it one caller at a time.
  */
 
-/** A client registration at an authorization server. */
 export type OAuthClient = { readonly clientId: string; readonly clientSecret?: string; readonly basicAuth: boolean };
 
-/** What a grant gives: the access token, and the refresh token and lifetime when the server sends them. */
 export type Tokens = {
 	readonly access: string;
 	readonly refresh?: string;
@@ -40,20 +38,14 @@ function base64Url(bytes: Uint8Array): string {
 	return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** A random URL-safe string with `bytes` bytes of entropy. */
 export function randomToken(bytes = 32): string {
 	return base64Url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
-/** The PKCE challenge (S256) for a verifier. */
 export async function challengeOf(verifier: string): Promise<string> {
 	return base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
-/**
- * Where to send the user to sign in: the authorization-code request with its PKCE challenge, then `params` (a resource
- * indicator, the scope) in order, leaving out those undefined.
- */
 export async function authorizeUrl(authorizationEndpoint: string, clientId: string, redirectUri: string, state: string, verifier: string, params: Record<string, string | undefined> = {}): Promise<string> {
 	const url = new URL(authorizationEndpoint);
 	url.searchParams.set("response_type", "code");
@@ -66,7 +58,6 @@ export async function authorizeUrl(authorizationEndpoint: string, clientId: stri
 	return url.href;
 }
 
-/** The client's credentials on a request to the authorization server: in the form, or as HTTP Basic. */
 function authenticate(client: OAuthClient, form: URLSearchParams, headers: Record<string, string>): void {
 	if (client.clientSecret && !client.basicAuth) form.set("client_secret", client.clientSecret);
 	if (client.basicAuth) headers.authorization = `Basic ${btoa(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret ?? "")}`)}`;
@@ -95,12 +86,10 @@ export async function grant(tokenEndpoint: string, client: OAuthClient, params: 
 	};
 }
 
-/** Swap the code the user came back with for tokens; `params` adds to the request (a resource indicator). */
 export function exchangeCode(tokenEndpoint: string, client: OAuthClient, code: string, verifier: string, redirectUri: string, fetcher: typeof fetch, now: number, params: Record<string, string> = {}): Promise<Tokens> {
 	return grant(tokenEndpoint, client, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri, ...params }, fetcher, now);
 }
 
-/** New tokens from the refresh token; `params` adds to the request (a resource indicator). */
 export function refreshTokens(tokenEndpoint: string, client: OAuthClient, refresh: string, fetcher: typeof fetch, now: number, params: Record<string, string> = {}): Promise<Tokens> {
 	return grant(tokenEndpoint, client, { grant_type: "refresh_token", refresh_token: refresh, ...params }, fetcher, now, refresh);
 }
@@ -148,7 +137,6 @@ export class TokenTurns {
 	}
 }
 
-/** What renewing one sign-in's tokens needs from whoever keeps them. */
 export type Renewal<T extends Tokens> = {
 	/** Whose tokens these are, for the log. */
 	readonly what: string;

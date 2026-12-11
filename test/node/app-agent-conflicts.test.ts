@@ -109,7 +109,6 @@ describe("Main's proposal's brief, its card gone before Create", () => {
 		await openAgentSheet({ mode: "proposal", approval: proposal as never });
 		await submitSheet();
 		expect(sheetStore.getState().sheet?.proposal).toBeUndefined();
-		// Create again, the brief untouched: a plain create, the brief said to be Main's.
 		await submitSheet();
 		const create = calls.filter((c) => c.path === "/agents" && c.method === "POST").at(-1);
 		expect(create?.body).toMatchObject({ brief: "Lisbon in May.", briefBy: "main" });

@@ -49,7 +49,6 @@ export class Captures {
 		return this.deps.kv.get<CaptureData[]>(QUEUE_KEY) ?? [];
 	}
 
-	/** Save a capture: into the chat at once, and into the inbox now or once a machine connects. */
 	async capture(text: string, requestId?: string): Promise<{ id: string; written: boolean }> {
 		const trimmed = text.trim();
 		if (trimmed === "") throw new Error("nothing to capture");

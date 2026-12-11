@@ -105,7 +105,6 @@ export type UsageReport = {
 	readonly countedDays: number;
 };
 
-/** The longest span `report` shows, in days. */
 export const MAX_REPORT_DAYS = 366;
 /**
  * How long a call is kept: the longest report, with a month to spare (time zones, a late backfill). Nothing reads
@@ -165,7 +164,7 @@ export class UsageLedger {
 		storage.sql.exec(AGENT_INDEX);
 	}
 
-	/** Keep one call. False when it was already there. Which conversation made it doesn't make it another call. */
+	/** False when it was already there. Which conversation made it doesn't make it another call. */
 	record(call: UsageCall): boolean {
 		// The provider's response id when there is one; otherwise the figures, which only collide for identical calls in one millisecond.
 		const key = call.id !== undefined ? `id:${call.model}:${call.id}` : `${call.at}:${call.model}:${call.input}:${call.output}:${call.cacheRead}:${call.cacheWrite}`;

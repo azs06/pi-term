@@ -1,7 +1,6 @@
 /*
- * The user's machines as the app shows them (docs/multi-device.md, PR4): the sidebar's Machines list, a chat's machine
- * chip and its sheet, and Usage's By machine. Pure, so the node tests read them. With one machine of the user's (the
- * Mac) and the cloud machine, every word here is what the app said before machines had names.
+ * With one machine of the user's (the Mac) and the cloud machine, every word here matches what the app said before
+ * machines had names (docs/multi-device.md)
  */
 import { ago, machineLabel, ownMachines, severalMachines } from "../../state.js";
 import type { Git } from "../../store/projects.ts";
@@ -134,7 +133,6 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 	const primary = personal.find((r) => r.primary)?.runnerId ?? (personal.some((r) => r.runnerId === "mac") ? "mac" : personal[0]?.runnerId);
 	const where = machine.work;
 	const locked = machine.locked === "project" ? "A project is open" : machine.locked === "helper" ? "A helper follows its chat" : machine.locked === "tools" ? "This agent has no files and shell tools" : undefined;
-	/** Why a machine of the user's can't be picked, besides a lock. */
 	const refused = (runner: Runner) =>
 		machine.session && runner.restricted
 			? "Restricted: no GitHub for a coding session"
@@ -180,7 +178,7 @@ export function canMove(options: readonly SheetOption[], picked: string | undefi
 
 /**
  * A project's "Active on" badges: the machine GET /git read (`local`, while it is online: by its id when the server
- * says it, else any machine of the user's online, as before), and each other machine with a clone of the repo, once
+ * says it, else any machine of the user's online), and each other machine with a clone of the repo, once
  * each, only while it is online now (one asleep since /git was read is left out).
  */
 export function projectMachines(repo: string | undefined, git: Git | undefined, runners: readonly Runner[], connected: boolean): { local: Runner | undefined; elsewhere: { runnerId: string; name: string }[] } {

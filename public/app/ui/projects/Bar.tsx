@@ -1,4 +1,3 @@
-/* The bar's project pieces: the project chip, a settled session's status, a project page's ⋯ on a phone, and Files' Reload. */
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { threadHeader } from "../../state.js";
@@ -65,7 +64,6 @@ export function useShownSession(): { project: Project; session: Session } | unde
 	return inSession ? findShown(projects, focusId, fullOf) : undefined;
 }
 
-/** #project-chip: the open project's name, or a coding session's project, branch and PR; a tap shows its page. */
 export function ProjectChip() {
 	const { data: projects } = useQuery(projectsQuery);
 	const shown = useShownSession();
@@ -84,7 +82,6 @@ export function ProjectChip() {
 	);
 }
 
-/** #bar-project-more: on a project's page on a phone, its ⋯ menu in the bar. */
 export function BarProjectMore() {
 	return (
 		<button type="button" id="bar-project-more" className="icon-button bar-project-more" aria-label="More for this project" aria-haspopup="menu" title="Upload, remove" onClick={(event) => openProjectMenu(event.currentTarget)}>
@@ -93,7 +90,6 @@ export function BarProjectMore() {
 	);
 }
 
-/** #tree-refresh: Files' Reload the folders (icon button on phones, labelled pill on desktop). */
 export function TreeRefresh() {
 	return (
 		<button
@@ -124,10 +120,6 @@ export function useSettledSession(): { status: string; url?: string } {
 	return { status, url: status && shown?.project.repo ? `https://github.com/${shown.project.repo}/pull/${shown.session.pr}` : undefined };
 }
 
-/**
- * #chat-status: a coding session's line under its name in the bare header: its branch and PR ("pi/x · #182"), and once
- * that PR is merged or closed, "PR #182 merged" in place of the model picker, a link to the PR.
- */
 export function ChatStatus() {
 	const tab = useTab();
 	const shown = useShownSession();

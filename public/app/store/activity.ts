@@ -1,9 +1,4 @@
-/*
- * GET /activity (src/activity/activity.ts, src/agent-do.ts attention): what happened to the agent's pull requests and
- * scheduled jobs, newest first, for Today's Recent; and what needs the user now, for Today's Needs attention and the
- * count beside Today in the sidebar. Asked again whenever the server says something was recorded (the "activity"
- * frame: queries.ts invalidateFor), with the sidebar's other lists.
- */
+// GET /activity (src/activity/activity.ts), asked again on the server's "activity" frame (queries.ts invalidateFor)
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk, sideListsReady } from "./queries.ts";
 
@@ -28,7 +23,6 @@ export type AttentionItem = { kind: "pr" | "job"; id: string; title: string; tex
 
 export type ActivityAnswer = { events: ActivityEvent[]; attention: AttentionItem[]; timeZone?: string };
 
-/** The days Recent shows. */
 export const RECENT_DAYS = 7;
 
 export const activityQuery = queryOptions({

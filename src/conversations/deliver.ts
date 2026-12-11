@@ -21,7 +21,6 @@ export type ChatOf = (conversationId: ConversationId) => ChatKind | undefined;
 /** Without the AgentDO's index of chats (tests, a bare extension): the main chat only. */
 export const mainChatOnly: ChatOf = (id) => (id === ROOT_CONVERSATION_ID ? "main" : undefined);
 
-/** The `deliverTo` a record set from this conversation keeps: none for the main chat. */
 export function deliverToOf(conversationId: ConversationId): number | undefined {
 	return conversationId === ROOT_CONVERSATION_ID ? undefined : (conversationId as unknown as number);
 }

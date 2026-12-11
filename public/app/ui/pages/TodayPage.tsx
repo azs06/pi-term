@@ -44,7 +44,6 @@ const todayQuery = {
 	},
 };
 
-/** The lists again, once something on them changed. */
 const reloadToday = () => queryClient.invalidateQueries({ queryKey: qk.today });
 
 /**
@@ -77,7 +76,6 @@ function Action({ label, name, icon, run }: { label: string; name: string; icon:
 	);
 }
 
-/** Cancel a reminder, once confirmed: it won't be sent. */
 function cancelReminder(reminder: Reminder, zone: string | undefined): void {
 	askToConfirm({
 		title: "Cancel this reminder?",
@@ -91,7 +89,7 @@ function cancelReminder(reminder: Reminder, zone: string | undefined): void {
 	});
 }
 
-/** A job's actions: Run now and Pause, or Resume while it is paused. Running, only Pause (there is no stopping a run). */
+/** Running, only Pause: there is no stopping a run */
 function JobActions({ job }: { job: JobLine }) {
 	const paused = job.status === "paused";
 	return (
@@ -111,22 +109,17 @@ function ReminderActions({ reminder, zone }: { reminder: Reminder; zone: string 
 	);
 }
 
-/** What an item is, under its words: a reminder, or a job's schedule and how its last run went. */
 function itemDetail(item: AgendaItem, zone: string | undefined, now: number): string {
 	return item.kind === "reminder" ? "Reminder" : jobDetail(item.job, zone, now);
 }
 
-/** When an item comes, in Next up's words; a job waiting for the Mac says so instead. */
 function itemWhen(item: AgendaItem, zone: string | undefined, now: number): string {
 	if (item.kind === "job" && item.job.waitingSince !== undefined) return "Waiting for the Mac";
 	const words = fromNow(item.at, zone, now);
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/**
- * A job running at this moment, on the machine's graphite: the green dot beside "Running now", its title, what it does
- * and how it last went, and Pause (its later runs; this one finishes).
- */
+/** Pause stops its later runs; this one finishes */
 function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; now: number }) {
 	const [state, ...rest] = runningLine(job, zone, now).split(" · ");
 	const [open, setOpen] = useState(false);
@@ -149,10 +142,6 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 	);
 }
 
-/**
- * The first thing coming: when, in words, as the section's lead; then its row laid out as every other row is, the time
- * in the time's column, what it is, and its one quiet action.
- */
 function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
 	const text = item.kind === "reminder" ? item.reminder.text : item.job.title;
 	const words = itemWhen(item, zone, now);
@@ -190,7 +179,6 @@ function Row({ time, quiet = false, paused = false, main, sub, columns, job, zon
 			</span>
 			<div className="today-text">
 				{details ? (
-					// The title opens what the job asks and how its last run went, under the row, in place.
 					<OpenTitle text={main} open={open} controls={detailsId} onToggle={() => setOpen((was) => !was)} />
 				) : (
 					<span>
@@ -222,13 +210,8 @@ function OpenTitle({ text, open, controls, onToggle }: { text: string; open: boo
 	);
 }
 
-/** Whether a job has anything to open: a report or a reason from its last run, its prompt, or why it paused. */
 const hasDetails = (job: JobLine) => Boolean(job.last?.text?.trim() || job.prompt?.trim() || job.pausedReason);
 
-/**
- * A job opened in its row: how its last run went in its own words (the report it sent, or why it failed or was
- * skipped), why it paused itself, and what it asks each run, all from GET /jobs.
- */
 function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: string | undefined; now: number }) {
 	const report = job.last?.text?.trim();
 	const prompt = job.prompt?.trim();
@@ -261,7 +244,6 @@ function JobDetails({ id, job, zone, now }: { id: string; job: JobLine; zone: st
 	);
 }
 
-/** A job's row line in its two parts, for Row's `columns`. */
 const columnsOf = (item: AgendaItem, zone: string | undefined, now: number) => (item.kind === "job" ? jobColumns(item.job, zone, now) : undefined);
 
 function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
@@ -280,7 +262,6 @@ function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefin
 	);
 }
 
-/** Where an event or an item opens: its coding session's chat when it has one, else its page on GitHub. */
 function Opens({ session, url, label }: { session?: number; url?: string; label: string }) {
 	if (session !== undefined)
 		return (
@@ -335,7 +316,6 @@ function NeedsAttention({ items }: { items: readonly AttentionItem[] }) {
 	);
 }
 
-/** One event of Recent: its outcome's mark, the time, what happened, where it opens. */
 function EventRow({ event, zone }: { event: ActivityEvent; zone: string | undefined }) {
 	const tone = outcomeTone(event);
 	return (
@@ -346,7 +326,6 @@ function EventRow({ event, zone }: { event: ActivityEvent; zone: string | undefi
 					{tone ? <StatusIcon tone={tone} /> : <span className="check-icon" aria-hidden="true"></span>}
 					<KeepWords text={event.title} />
 				</span>
-				{/* A job's whole report, or a review's words: their Markdown as words, in the row's two lines. */}
 				<small>{plainWords(event.text)}</small>
 			</div>
 			<span className="today-last"></span>
@@ -357,7 +336,6 @@ function EventRow({ event, zone }: { event: ActivityEvent; zone: string | undefi
 	);
 }
 
-/** A row of Recent: one event, or a day's merges in a repo folded into one line that opens onto them. */
 function RecentLine({ row, zone }: { row: RecentRow; zone: string | undefined }) {
 	if (row.kind === "event") return <EventRow event={row.event} zone={zone} />;
 	return (
@@ -380,10 +358,6 @@ function RecentLine({ row, zone }: { row: RecentRow; zone: string | undefined })
 	);
 }
 
-/**
- * Recent, after the schedule: the last week of what happened to the agent's PRs (merged, closed, CI, reviews) and its
- * jobs' runs (a quiet one aside), by day, newest first. Main's chat no longer has a card for each: they are here.
- */
 function Recent({ events, zone, now }: { events: readonly ActivityEvent[]; zone: string | undefined; now: number }) {
 	const days = recentDays(events, zone, now);
 	return (
@@ -409,7 +383,6 @@ function Recent({ events, zone, now }: { events: readonly ActivityEvent[]; zone:
 	);
 }
 
-/** The header's +: a reminder or a job, each asked of Main in its chat, as the empty list's buttons do. */
 function openAddMenu(at: Rect): void {
 	const ask = (text: string) => () => {
 		closeMenu();
@@ -424,7 +397,6 @@ function openAddMenu(at: Rect): void {
 	);
 }
 
-/** Main's chat, its composer started with the words: what fills an empty list. */
 function AskButton({ label, ask, variant = "ghost", icon }: { label: string; ask: string; variant?: "primary" | "ghost"; icon?: string }) {
 	return (
 		<button type="button" className={variant} onClick={() => askMain(ask)}>
@@ -434,11 +406,6 @@ function AskButton({ label, ask, variant = "ghost", icon }: { label: string; ask
 	);
 }
 
-/**
- * #today, one column: the jobs running now on graphite (only while one runs), Next up (the soonest reminder or job run,
- * when in words), then the rest by day, soonest first, paused jobs, and last the notes waiting for Main. The date is
- * the header's summary.
- */
 export function TodayPage() {
 	const shown = useTab() === "today";
 	// Asked for once the socket is open: before the token is entered it would be a 401, kept as the page's answer.
@@ -459,7 +426,6 @@ export function TodayPage() {
 	const { data: activity } = useQuery(activityQuery);
 	return (
 		<section id="today" className="page-view today-page" aria-label="Today" hidden={!shown}>
-			{/* The bar names the page; the date is its summary, then New (Main sets reminders and jobs: it asks there). */}
 			<PageHead shown={shown} summary={dayHeading(zone, now)}>
 				<button type="button" className="primary today-head-add" aria-label="Set a reminder or schedule a job" aria-haspopup="menu" title="Set a reminder or schedule a job" onClick={(event) => openAddMenu(event.currentTarget.getBoundingClientRect())}>
 					<Icon path={PLUS_ICON} size={15} />
@@ -529,7 +495,6 @@ export function TodayPage() {
 						)}
 						<Recent events={activity?.events ?? []} zone={zone ?? activity?.timeZone} now={now} />
 					</div>
-					{/* Saved notes: the column's last section, or a rail beside the schedule on a wide page. */}
 					<section className="today-side" aria-labelledby="today-inbox-title">
 						<div className="today-side-head">
 							<h2 id="today-inbox-title" className="page-sec-head">

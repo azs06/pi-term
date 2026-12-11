@@ -5,10 +5,8 @@ import { Icon } from "./Icon.tsx";
 import { CLOSE_ICON } from "./icons.ts";
 
 /**
- * #update-notice: a newer build of the app is out (lib/version.ts) and this page still runs the one it loaded. It
- * stays until answered: Reload loads the new one (what is typed is kept, as over any reload: store/unsent.ts), the ×
- * puts it off until the next build. A popover, so it shows over an open page (Settings, a diff) too, at the top, clear
- * of the composer and of the passing words above it (Toast).
+ * A newer build is out (lib/version.ts). Reload keeps what is typed (store/unsent.ts). A popover so it shows over an
+ * open page (Settings, a diff) too
  */
 export function UpdateNotice() {
 	const update = useApp((s) => s.ui.update);

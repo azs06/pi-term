@@ -40,9 +40,8 @@ export const OUTBOX_PREFIX = "pi-term.outbox.";
 export const MAX_DRAFTS = 20;
 /** A draft longer than this (a pasted log) stays on this page only: twenty of them still fit in localStorage. */
 export const MAX_DRAFT_CHARS = 50_000;
-/** A draft left untouched this long is dropped at load. */
 export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
-/** At most this many unacknowledged messages are kept, the oldest first (the rest stay on this page only, as before). */
+/** At most this many unacknowledged messages are kept, the oldest first (the rest stay on this page only). */
 export const MAX_OUTBOX = 20;
 /**
  * A message kept longer than this before a page could send it is not sent unasked: it goes back to its chat's draft,
@@ -74,8 +73,6 @@ const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60_000;
  * before a reload isn't sent unasked after it, when another may be waiting by then.
  */
 export const BARE_APPROVAL = /^(approve|approved|confirm)\.?$/i;
-
-/* ---------- The rules, on a given storage (tested without a page) ---------- */
 
 /** The keys under `prefix`, gathered before any is removed (removing while going through them would skip the next). */
 function keysUnder(storage: Storage, prefix: string): string[] {
@@ -132,7 +129,6 @@ const isMention = (m: unknown): m is Mention => typeof (m as Mention | null)?.ki
 /** A record's time: a number, and not ahead of the clock by more than MAX_CLOCK_AHEAD_MS (it would never expire). */
 const validAt = (at: unknown, now: number): at is number => typeof at === "number" && Number.isFinite(at) && at <= now + MAX_CLOCK_AHEAD_MS;
 
-/** A kept draft read back, or undefined for anything malformed. */
 function readDraft(value: string | null, now: number): DraftRecord | undefined {
 	const kept = parse(value) as DraftRecord | undefined;
 	if (!kept || typeof kept !== "object" || typeof kept.text !== "string" || !validAt(kept.at, now)) return undefined;
@@ -200,7 +196,6 @@ export function writeDrafts(storage: Storage, drafts: ReadonlyMap<number, Omit<D
 	}
 }
 
-/** Whether a message is one this file keeps: a submit to a chat by id, whose words aren't too long. */
 function keepable(message: Outgoing): message is SentRecord["message"] {
 	return message.type === "submit" && typeof message.requestId === "string" && typeof message.text === "string" && message.text.length <= MAX_DRAFT_CHARS && Number.isSafeInteger(message.conversationId) && (message.conversationId ?? 0) > 0;
 }
@@ -282,7 +277,6 @@ export function goneDrafts(ids: Iterable<number>, kinds: ReadonlyMap<number, str
 	});
 }
 
-/** What the page says at load about what it brought back but could not keep whole, or undefined for nothing. */
 export function restoreNotice(back: { late: number; withPhotos: number; photos: number; approvals?: number }): string | undefined {
 	const lines: string[] = [];
 	const one = (n: number, single: string, plural: string) => (n === 1 ? single : plural.replace("#", String(n)));
@@ -298,8 +292,6 @@ export function restoreNotice(back: { late: number; withPhotos: number; photos: 
 	if ((back.approvals ?? 0) > 0) lines.push("An approval that hadn't reached PiTerm wasn't sent again on its own, as it would approve whatever waits now: it's back in the message box.");
 	return lines.length > 0 ? lines.join(" ") : undefined;
 }
-
-/* ---------- This page's drafts and outbox, kept as they change ---------- */
 
 /** What this page wrote (or took in at load), so it rewrites only what changed and removes only its own keys. */
 const draftsWritten = new Map<number, DraftRecord>();
@@ -359,7 +351,6 @@ function heldDrafts(): Map<number, Omit<DraftRecord, "at">> {
 /** Messages to the temporary chat aren't kept: a reload ends it, so a replay would only land in what is being deleted. */
 const toTemp = (message: Outgoing): boolean => protocol.temp?.id !== undefined && message.conversationId === protocol.temp.id;
 
-/** Write what changed now: the drafts and the outbox (sent, acknowledged, the composer emptied, the page leaving). */
 export function keepUnsent(): void {
 	if (timer !== undefined) clearTimeout(timer);
 	timer = undefined;
@@ -373,7 +364,6 @@ export function keepUnsent(): void {
 	}
 }
 
-/** Typing: written once it pauses. */
 function keepSoon(): void {
 	if (timer !== undefined) clearTimeout(timer);
 	timer = setTimeout(keepUnsent, WRITE_DELAY_MS);
@@ -396,7 +386,6 @@ export function pruneDrafts(): void {
 	keepUnsent();
 }
 
-/** Put `text` back into chat `id`'s draft (`drafts`, being built at load), after what is typed there. */
 function addBack(drafts: Map<number, Draft>, id: number, text: string): void {
 	const into = drafts.get(id) ?? newDraft();
 	drafts.set(id, { ...into, text: [into.text.trim(), text].filter(Boolean).join("\n\n") });

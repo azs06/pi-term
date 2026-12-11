@@ -5,7 +5,6 @@
  */
 import { createServer, type Server } from "node:http";
 
-/** A page of a scenario's web. */
 export type WebPage = {
 	readonly url: string;
 	readonly title: string;

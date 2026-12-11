@@ -1,8 +1,6 @@
 /*
- * What Settings does as the page starts, before the first route (main.tsx calls it): back from a connector's or an
- * integration's sign-in, Settings opens on Connectors or on the integration's page (its URL, in the returned one's place),
- * with what happened. What a sign-in left to say waits here, outside React, until the page takes it (SettingsPage on
- * arriving at the integration's page, Connectors and Integrations as their lists load).
+ * Runs before the first route (main.tsx). What a sign-in left to say waits here, outside React, until the page takes it
+ * (SettingsPage on arriving at the integration's page, Connectors and Integrations as their lists load).
  */
 import { settingsHash } from "../../state.js";
 import { replaceUrl } from "../../store/route.ts";
@@ -22,7 +20,6 @@ export const connectorsOpen = new Set<string>();
 /** Which integrations' tool lists are open, kept across refreshes. */
 export const integrationsOpen = new Set<string>();
 
-/** Back from a sign-in: open Settings on the connector, or the integration, with what happened (app.js signInReturn). */
 export function signInReturn(): void {
 	const params = new URLSearchParams(location.search);
 	if (params.has("plugin") || params.has("plugin-error")) {

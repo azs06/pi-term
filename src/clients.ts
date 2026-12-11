@@ -82,13 +82,10 @@ export type ClientToServer =
 	 */
 	| { readonly type: "seen"; readonly conversationId: number; readonly entryId: number; readonly requestId?: string };
 
-/** What `open` asks for. */
 export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; readonly model?: ModelRef; readonly thinkingLevel?: string };
 
-/** What kind of conversation a socket watches. */
 export type FocusKind = "main" | "thread" | "temp" | "agent" | "session";
 
-/** The conversation a socket now watches, as `open` found it; an agent's says which agent. */
 export type Opened = { readonly conversation: Conversation; readonly kind: FocusKind; readonly title: string; readonly agentId?: string };
 
 /**
@@ -99,7 +96,6 @@ const NEW_OPENS_KEY = "clients.new-thread-opens";
 const NEW_OPENS_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const NEW_OPENS_KEPT = 1000;
 
-/** A new-thread `open`'s thread, by its requestId, and when it was made. */
 type NewOpens = Record<string, { readonly id: number; readonly at: number }>;
 
 export type RunnerStatus = {
@@ -107,7 +103,6 @@ export type RunnerStatus = {
 	readonly hostname: string;
 	readonly online: boolean;
 	readonly models: readonly string[];
-	/** The name the user gave the machine, if any. */
 	readonly name?: string;
 	/** The machine tools and the workspace default to. */
 	readonly primary?: boolean;
@@ -124,7 +119,6 @@ export type RunnerStatus = {
 	readonly canHostSessions?: boolean;
 };
 
-/** A model offered in the app's picker. */
 export type ModelChoice = {
 	/** `provider/modelId`. */
 	readonly value: string;
@@ -173,7 +167,6 @@ export type ChatMachine = {
 	readonly relay: Readonly<Record<string, string | null>>;
 };
 
-/** An integration as the app names it: an agent's chip for it says its name. */
 export type PluginChoice = { readonly id: string; readonly label: string };
 
 export type ServerToClient =
@@ -305,24 +298,20 @@ type ClientAttachment = {
 
 const attachmentOf = (socket: WebSocket) => socket.deserializeAttachment() as ClientAttachment | null;
 
-/** Keep what the socket watches (none: the main chat), and whatever else it said on connecting. */
 function setFocus(socket: WebSocket, focus: ConversationId | undefined): void {
 	const { focus: _old, ...rest } = attachmentOf(socket) ?? {};
 	const attachment: ClientAttachment = { ...rest, ...(focus === undefined ? {} : { focus }) };
 	socket.serializeAttachment(Object.keys(attachment).length === 0 ? null : attachment);
 }
 
-/** Whether the socket takes a large snapshot in two frames. */
 function takesParts(socket: WebSocket): boolean {
 	return attachmentOf(socket)?.parts === true;
 }
 
-/** Whether the socket takes drafts. */
 function takesDrafts(socket: WebSocket): boolean {
 	return attachmentOf(socket)?.drafts === true;
 }
 
-/** The conversation a socket watches. */
 function focusOf(socket: WebSocket): ConversationId {
 	return attachmentOf(socket)?.focus ?? ROOT_CONVERSATION_ID;
 }
@@ -363,13 +352,11 @@ function heavyImage(block: unknown): boolean {
 	return image?.type === "image" && typeof image.data === "string" && image.data !== "";
 }
 
-/** A snapshot's entries as clients get them (lightEntry). */
 function lightSnapshot(snapshot: AgentEvent & { type: "snapshot" }): AgentEvent & { type: "snapshot" } {
 	const entries = snapshot.entries.map(lightEntry);
 	return entries.every((entry, i) => entry === snapshot.entries[i]) ? snapshot : { ...snapshot, entries };
 }
 
-/** A tool result's message as clients get it: its images without their data (lightEntry); any other message as it is. */
 function lightMessage<T>(message: T): T {
 	const content = (message as { role?: unknown; content?: unknown } | null)?.content;
 	if ((message as { role?: unknown } | null)?.role !== "toolResult" || !Array.isArray(content) || !content.some(heavyImage)) return message;
@@ -456,7 +443,6 @@ export async function readHistoryPage(conversation: Pick<Conversation, "entries"
 	return { entries: !more && marker !== undefined ? [lightEntry(marker), ...page] : page, more };
 }
 
-/** How many entries one read of a history page asks storage for. */
 const HISTORY_READ = 100;
 
 /**
@@ -468,7 +454,6 @@ export function viewHead(snapshot: AgentEvent & { type: "snapshot" }): number | 
 	return first?.head !== undefined ? (first.id as unknown as number) : undefined;
 }
 
-/** Strip internal observation metadata (`tail`, `before`) from a snapshot before sending it on the wire. */
 function wireSnapshot(snapshot: SnapshotEvent, entries: readonly Entry[]): SnapshotEvent {
 	const { tail: _tail, before: _before, ...rest } = snapshot;
 	return { ...rest, entries };
@@ -632,7 +617,6 @@ export class ClientHub {
 	 */
 	private readonly attaching = new Map<WebSocket, { readonly generation: number; readonly requestId?: string }>();
 	private attaches = 0;
-	/** Each chat's draft, kept for the user's other devices (src/drafts.ts). */
 	readonly drafts: Drafts;
 
 	constructor(
@@ -723,12 +707,12 @@ export class ClientHub {
 	/** Set by the AgentDO: a socket watches this conversation now (a temporary chat is shown again). */
 	onWatched: (id: ConversationId) => void = () => {};
 
-	/** Set by the AgentDO: end a temporary chat (`end`); throws for anything else. */
+	/** Set by the AgentDO. */
 	end: (id: ConversationId) => Promise<void> = async () => {
 		throw new Error("only a temporary chat can be ended");
 	};
 
-	/** Set by the AgentDO: keep a temporary chat as a thread (`keep`); throws for anything else. */
+	/** Set by the AgentDO. */
 	keep: (id: ConversationId) => Promise<void> = async () => {
 		throw new Error("only a temporary chat can be kept");
 	};
@@ -845,7 +829,6 @@ export class ClientHub {
 		return { type: "draft", conversationId, at: record?.at ?? 0, draft: record === undefined ? null : this.sentDraft(record), ...(record?.sent && { sent: true as const }) };
 	}
 
-	/** A chat's draft changed: every other socket that takes drafts and shows that chat hears it. */
 	private broadcastDraft(conversationId: number, record: DraftRecord, except: WebSocket): void {
 		const frame = this.draftFrame(conversationId, record);
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
@@ -908,7 +891,6 @@ export class ClientHub {
 		this.broadcastDraft(id, record, socket);
 	}
 
-	/** A chat was deleted: its draft goes with it. */
 	forgetDraft(id: number): void {
 		this.drafts.delete(id);
 	}
@@ -917,10 +899,10 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "approvals", pending });
 	}
 
-	/** Set by the AgentDO: the approvals waiting now, for a client that attaches. */
+	/** Set by the AgentDO. */
 	pendingApprovals: () => readonly unknown[] = () => [];
 
-	/** Set by the AgentDO: what memory's compactor has spent, for a client that attaches. */
+	/** Set by the AgentDO. */
 	memorySpend: () => number = () => 0;
 
 	/** Something was recorded in the activity (src/activity/activity.ts): Today and its count ask for it again. */
@@ -933,16 +915,15 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "memory_spend", usd });
 	}
 
-	/** Set by the AgentDO: the integrations this build has, for a client's snapshot. */
+	/** Set by the AgentDO. */
 	plugins: () => readonly PluginChoice[] = () => [];
 
 	/** Set by the AgentDO: the live ticker cards pinned in a conversation (each chat shows its own), for a client that attaches. */
 	tickers: (conversationId: ConversationId) => readonly unknown[] = () => [];
 
-	/** Set by the AgentDO: stops a ticker from the app. */
+	/** Set by the AgentDO. */
 	stopTicker: (id: string) => Promise<unknown> = async () => undefined;
 
-	/** Every socket gets the cards of the chat it shows. */
 	broadcastTickers(): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
 			const conversationId = focusOf(socket);
@@ -950,8 +931,6 @@ export class ClientHub {
 		}
 	}
 
-	/** A notice to every client, or only to those watching `conversationId`. */
-	/** A coding session's new name, to every device (the `renamed` frame). */
 	broadcastRenamed(conversationId: number, title: string): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "renamed", conversationId, kind: "session", title });
 	}
@@ -960,7 +939,7 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (conversationId === undefined || focusOf(socket) === conversationId) send(socket, { type: "notice", message });
 	}
 
-	/** Set by the AgentDO: the user's threads as the sidebar lists them. */
+	/** Set by the AgentDO. */
 	conversations: () => Promise<readonly ConversationSummary[]> = async () => [];
 
 	/** Set by the AgentDO: the conversation `open` asks for, made first for a new thread; throws for one it may not open. */
@@ -969,7 +948,7 @@ export class ClientHub {
 		return { conversation: await this.resolve(ROOT_CONVERSATION_ID), kind: "main", title: "" };
 	};
 
-	/** Set by the AgentDO: what `opened` says about a conversation a socket watches. */
+	/** Set by the AgentDO. */
 	describe: (id: ConversationId) => Pick<Opened, "kind" | "title" | "agentId"> = () => ({ kind: "main", title: "" });
 
 	/** Set by the AgentDO: make an agent for `create-agent` (once per requestId). */
@@ -1005,7 +984,7 @@ export class ClientHub {
 		this.broadcastMachines();
 	}
 
-	/** Set by the AgentDO: where a chat runs its tools and who relays its models (ChatMachine), or none. */
+	/** Set by the AgentDO. */
 	chatMachine: (id: ConversationId) => ChatMachine | undefined = () => undefined;
 
 	/** The `machine` frame each socket was sent last, as JSON (lost on hibernation, which costs one resend). */

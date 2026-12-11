@@ -1,9 +1,7 @@
 /*
- * A box that scrolls says whether there is more of it below what shows (data-more-below) and whether it has been
- * scrolled (data-scrolled), and the same sideways (data-more-right, data-more-left), so its style can fade its foot while there is more: Settings' pages, cut off at the
- * dialog's foot, read as cut off rather than finished. Kept up to date as it scrolls, resizes, or what is in it changes
- * size (another page shown, a list come in). Its whole height is kept as --content-height, for a floor no style can
- * otherwise say: "a few lines, or all of it when it is shorter".
+ * Marks a scrolling box with data-more-below, data-scrolled, data-more-right and data-more-left so its style can fade
+ * an edge while there is more. Its whole height is kept as --content-height, for a floor no style can otherwise say:
+ * "a few lines, or all of it when it is shorter".
  */
 import { type RefObject, useLayoutEffect, useRef } from "react";
 
@@ -37,7 +35,6 @@ export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boole
 		const update = () => {
 			box.toggleAttribute("data-more-below", box.scrollHeight - box.clientHeight - box.scrollTop > 2);
 			box.toggleAttribute("data-scrolled", box.scrollTop > 2);
-			// Sideways too (a wide table): more to its right, or scrolled away from its start.
 			box.toggleAttribute("data-more-right", box.scrollWidth - box.clientWidth - box.scrollLeft > 2);
 			box.toggleAttribute("data-more-left", box.scrollLeft > 2);
 		};

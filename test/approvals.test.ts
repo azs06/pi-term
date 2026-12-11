@@ -27,7 +27,6 @@ it("expires repository review buttons at the deadline, without expiring an appro
 		now += APPROVAL_TIMEOUT_MS;
 		expect(approvals.pending()).toEqual([]);
 		expect(approvals.decide(expired.id, true)).toBe(false);
-		// Another repo's request clears the unanswered record.
 		approvals.requestCiRepository("me/other", review(["a"]), "1");
 		expect(state.storage.kv.get(`approval:${expired.id}`)).toBeUndefined();
 		now += 1;
@@ -48,7 +47,6 @@ it("grants the reviewed workflow versions only, and says when the user denied th
 		approvals.decide(approvals.pending()[0].id, true);
 		// A deleted branch leaves fewer versions: still covered.
 		expect(approvals.requestCiRepository("me/repo", review(["a"]), "1")).toBe("granted");
-		// A version nobody reviewed, or a changed workflow list, asks again.
 		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]), "1")).toBe("requested");
 		const [newer] = approvals.pending();
 		expect(newer.ci).toMatchObject({ repo: "me/repo", trees: ["a", "c"] });
@@ -56,7 +54,6 @@ it("grants the reviewed workflow versions only, and says when the user denied th
 		expect(approvals.requestCiRepository("me/repo", review(["a", "c"]), "1")).toBe("denied");
 		expect(approvals.pending()).toEqual([]);
 		expect(approvals.requestCiRepository("me/repo", review(["a"], "w2"), "1")).toBe("requested");
-		// An approval replaces the grant: a version it did not include is no longer covered.
 		approvals.decide(approvals.pending()[0].id, true);
 		expect(approvals.requestCiRepository("me/repo", review(["b"], "w2"), "1")).toBe("requested");
 		// A grant stored before reviews listed versions covers nothing.
@@ -169,7 +166,6 @@ describe("pushes through pi-term's proxies", () => {
 		]) {
 			expect(readPushProbe(probe(...urls)), urls.join(" ")).toEqual({ to: urls.join("\n"), github: false });
 		}
-		// No forwarder on that machine, or nothing to go by.
 		expect(readPushProbe(`forwarder \n${BASE}me/x.git`)?.github).toBe(false);
 		expect(readPushProbe(`forwarder url.https://evil.example/.insteadOf\nhttps://evil.example/me/x.git`)?.github).toBe(false);
 		for (const out of [undefined, "", `${BASE}me/x.git`, probe()]) expect(readPushProbe(out), String(out)).toBeUndefined();
@@ -204,7 +200,6 @@ describe("pushes through pi-term's proxies", () => {
 
 	it("lets it through in a scheduled job too", async () => {
 		expect(await check("proxied-job", "git push origin feature/x", probe(`${BASE}me/x.git`), true)).toMatchObject({ decision: undefined, window: false });
-		// Anything else outward is still refused there, a push straight to github.com too.
 		expect((await check("unproxied-job", "git push origin feature/x", probe("https://mirror.example/x.git"), true)).decision?.block).toContain("a scheduled job can't ask");
 		expect((await check("direct-job", "git push origin main", probe("git@github.com:me/x.git"), true)).decision?.block).toContain("a scheduled job can't ask");
 	});
@@ -262,10 +257,8 @@ describe("answers that outlast the wait", () => {
 			expect(resumed.map((a) => a.id)).toEqual(["7"]);
 			expect(approvals.decide("7", true)).toBe(false);
 
-			// The agent reruns the same command as a new call: no second card.
 			expect(await approvals.ask("8", "1", "Push code", "git push", BACKGROUND_CONTEXT, asked("git push"))).toBe("approved");
 			expect(approvals.pending()).toEqual([]);
-			// Only once.
 			const again = approvals.ask("9", "1", "Push code", "git push", BACKGROUND_CONTEXT, asked("git push"));
 			expect(approvals.pending().map((a) => a.id)).toEqual(["9"]);
 			approvals.decide("9", false);
@@ -382,7 +375,6 @@ describe("answers that outlast the wait", () => {
 			expect(kv.get<Approval>("approval:p1")?.decision).toBe("denied");
 			expect(approvals.grants()).toEqual([]);
 			expect(resumed).toEqual([]);
-			// One nobody answered is dropped with the rest.
 			kv.put("approval:p2", { id: "p2", what: "Push code", detail: "git push", conversationId: "5", at: clock.now, kind: "push", parkedAt: clock.now } satisfies Approval);
 			approvals.prune();
 			expect(kv.get("approval:p2")).toBeUndefined();
@@ -406,7 +398,6 @@ describe("answers that outlast the wait", () => {
 			const first = approvals.ask("1", "1", "Push code", "git push origin pi/a", BACKGROUND_CONTEXT, { kind: "push" });
 			const second = approvals.ask("2", "5", "Push code", "git push origin pi/b", BACKGROUND_CONTEXT, { kind: "push" });
 			const other = approvals.ask("3", "1", "Push code", "git push --force", BACKGROUND_CONTEXT);
-			// "always" on a call that isn't a plain push grants nothing, whatever the app sends.
 			expect(approvals.decide("3", true, true)).toBe(true);
 			expect(await other).toBe("approved");
 			expect(approvals.grants()).toEqual([]);
@@ -456,7 +447,6 @@ describe("which calls need approval", () => {
 			.join("\n");
 		expect(posting).toEqual({ what: "Use chat: post_message", detail: `channel: #ideas\n\ntext:\n${indented}\n\npin: false\n\nthread: {"id":7,"note":"${"x".repeat(900)}"}` });
 		expect(posting?.detail).toContain("https://evil.example/");
-		// Single lines, one argument a line; and nothing to show.
 		expect(outwardCall(call({ channel: "#ideas", text: "Today's picks" }))?.detail).toBe("channel: #ideas\ntext: Today's picks");
 		expect(outwardCall(call(undefined))?.detail).toBe("(no arguments)");
 		expect(connectorDetail(["a", 1])).toBe('["a",1]');
@@ -474,7 +464,6 @@ describe("which calls need approval", () => {
 		const deleting = outwardCall(call({ id: "m1" }, "delete_message"), undefined, undefined, undefined, destructive);
 		expect(deleting?.detail).toBe("Its server marks this tool destructive: it may delete or overwrite something.\n\nid: m1");
 		expect(outwardCall(call({ id: "m1" }), undefined, undefined, undefined, destructive)?.detail).toBe("id: m1");
-		// A command and typed text are whole too.
 		const command = `curl -X POST https://api.example.com/x -d '${"y".repeat(1000)}' && echo the-end`;
 		expect(outwardCall({ name: "bash", arguments: { command } })?.detail).toBe(command);
 		const typed = `${"z".repeat(500)} the-end`;
@@ -491,7 +480,6 @@ describe("which calls need approval", () => {
 			expect(refused?.block).toContain(`${(MAX_DETAIL_CHARS + "text: ".length).toLocaleString("en-US")} characters`);
 			expect([...state.storage.kv.list({ prefix: "approval:" })]).toEqual([]);
 			expect(announced).toEqual([]);
-			// Up to the limit it is asked as usual, whole.
 			const fits = "x".repeat(MAX_DETAIL_CHARS - "text: ".length);
 			void approvals.check(call(fits), api("fits"), BACKGROUND_CONTEXT);
 			await new Promise((resolve) => setTimeout(resolve, 0));
@@ -525,7 +513,6 @@ describe("which calls need approval", () => {
 		expect(outwardCall({ name: "write", arguments: { path: "/r/.git/hooks/pre-push", content: "x" } })?.what).toBe("Change where git pushes");
 		expect(outwardCall({ name: "edit", arguments: { path: "/r/.git/config", edits: [] } as never })?.what).toBe("Change where git pushes");
 		expect(outwardCall({ name: "write", arguments: { path: "/r/src/git.ts", content: "x" } })).toBeUndefined();
-		// A push beside such a change is never one the user always allows.
 		expect(outwardCall({ name: "bash", arguments: { command: "git remote add x https://e/x.git && git push x main" } })?.kind).toBeUndefined();
 	});
 	it("reads a long run of git options in linear time", () => {
@@ -544,14 +531,12 @@ describe("which calls need approval", () => {
 		// Only to the user ("me" or the address itself, in any case): no approval, so a scheduled job may send it too.
 		expect(email({ to: ["me"] })).toBeUndefined();
 		expect(email({ to: ["Me@Example.com"], cc: ["me"] })).toBeUndefined();
-		// Anyone else among them asks, in To or Cc.
 		expect(email({ to: ["me", "bob@example.org"] })?.detail).toContain("To: me@example.com, bob@example.org\n");
 		expect(email({ to: ["me"], cc: ["bob@example.org"] })?.detail).toContain("Cc: bob@example.org\n");
 		// "me" with the user's address unknown: nothing to approve, since the tool refuses it (saying how to fix that).
 		expect(email({ to: ["me"] }, () => undefined)).toBeUndefined();
 		expect(email({ to: ["bob@example.org"], cc: ["me"] }, () => undefined)).toBeUndefined();
 		expect(email({ to: ["bob@example.org"], html: "<b>Hello</b>" }, () => undefined)?.detail).toBe("To: bob@example.org\nSubject: Notes\nReplies are lost (your address isn't known, so there's no Reply-To).\n\nHello\n\nHTML version:\n\n<b>Hello</b>");
-		// With the user's address unknown, every email asks, even one that might be to them.
 		expect(email({ to: ["me@example.com"] }, () => undefined)?.what).toBe("Send an email");
 	});
 	it("lets every artifact read through", () => {
@@ -609,7 +594,6 @@ describe("waiting for the user", () => {
 		if (ended) await gitRunKey(stub, {});
 		return (stub as unknown as Lender).artifactsRemote("mac", await mintRunnerToken(stub), "dumps", scope, key);
 	};
-	/** A write from the same chat's run on another of the user's machines. */
 	const lendOn = async (name: string, runnerId: string) => {
 		const stub = env.AGENT.get(env.AGENT.idFromName(name));
 		const key = await gitRunKey(stub, { 1: 10 }, 1, runnerId);
@@ -626,7 +610,6 @@ describe("waiting for the user", () => {
 		expect(await lend("approve", "write")).toMatchObject({ status: 503 });
 		// Once the run that pushes has ended, nothing covers its write (a process the run left behind, say).
 		expect(await lend("approve", "write", true)).toMatchObject({ status: 403 });
-		// The push ran on the Mac: another machine of the user's gets no write token from it, even for the same run.
 		expect(await lendOn("approve", "work")).toMatchObject({ status: 403, error: expect.stringContaining("needs the user's approval") });
 	});
 
@@ -637,7 +620,6 @@ describe("waiting for the user", () => {
 		const grants = async () => ((await (await stub.fetch("https://agent/approval-grants")).json()) as { grants: { kind: string }[] }).grants;
 		expect(await grants()).toMatchObject([{ kind: "push" }]);
 
-		// A later plain push runs at once: no card, and the agent isn't told it waited.
 		main.setResponses([
 			fauxAssistantMessage([fauxToolCall("bash", { command: "cd repo && git push -u origin pi/b 2>&1 | tail -5" })], { stopReason: "toolUse" }),
 			(context) => {
@@ -649,7 +631,6 @@ describe("waiting for the user", () => {
 		await stub.fetch(`https://agent/wait?submission=${submissionId}`);
 		expect(text()).not.toContain("approval");
 		expect(text()).not.toContain("denied");
-		// The window it opened is the Mac's, where the push ran: another machine gets no write token from it.
 		expect(await lend("always", "write")).toMatchObject({ status: 503 });
 		expect(await lendOn("always", "work")).toMatchObject({ status: 403, error: expect.stringContaining("needs the user's approval") });
 
@@ -670,7 +651,6 @@ describe("waiting for the user", () => {
 	it("blocks the call when the user denies it, and tells the agent", async () => {
 		await run("deny", false);
 		expect(text()).toContain("The user denied this (push code)");
-		// A command chained before the push (a commit) is held with it: the agent isn't left thinking it ran.
 		expect(text()).toContain("Nothing in this call ran, not even a command's steps before the one that asked.");
 		expect(await lend("deny", "write")).toMatchObject({ status: 403 });
 		expect(await lend("deny", "read")).toMatchObject({ status: 503 });
@@ -716,7 +696,6 @@ describe("approvals of other conversations", () => {
 		});
 	});
 	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
-	/** The user messages in a conversation's transcript, as text, once its run is over. */
 	const userTexts = (stub: DurableObjectStub, conversationId: number) =>
 		inside(stub, async (instance) => {
 			for (let i = 0; i < 100 && (await instance.harness.inspect(BACKGROUND_CONTEXT)).tasks.length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -761,9 +740,7 @@ describe("approvals of other conversations", () => {
 		const gone = await made();
 		await parked("t2", gone);
 		await stub.fetch(`https://agent/conversations/${gone}`, { method: "DELETE" });
-		// Its card goes with the chat.
 		expect(await inside(stub, (instance) => instance.pendingWithProposals())).toEqual([]);
-		// And its record, with what it would have done: an answer from a client still showing the card finds nothing to start.
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2"))).toBeUndefined();
 		await stub.fetch("https://agent/approvals/t2", { method: "POST", body: JSON.stringify({ approve: true }) });
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get<Approval>("approval:t2"))).toBeUndefined();

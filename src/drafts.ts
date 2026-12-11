@@ -38,13 +38,11 @@ export type DraftTag =
 	| { readonly kind: "artifact"; readonly label: string; readonly url: string; readonly what: string }
 	| { readonly kind: "file"; readonly label: string; readonly path: string; readonly machine?: string };
 
-/** What a draft holds, as a client sends it and gets it. */
 export type DraftContent = { readonly text: string; readonly mentions?: readonly DraftTag[]; readonly attachments?: readonly DraftFile[] };
 
 /** A chat's record: its draft (no words once emptied), when it was written, and from which device. */
 export type DraftRecord = DraftContent & { readonly at: number; readonly device?: string; readonly sent?: true };
 
-/** A string field of at most `max` characters, or undefined. */
 const str = (value: unknown, max: number): string | undefined => (typeof value === "string" && value.length <= max ? value : undefined);
 
 function cleanFile(value: unknown): DraftFile | undefined {
@@ -143,7 +141,6 @@ export class Drafts {
 		return record;
 	}
 
-	/** Chat `id`'s record goes (the chat was deleted). */
 	delete(id: number): void {
 		this.kv.delete(draftKey(id));
 	}

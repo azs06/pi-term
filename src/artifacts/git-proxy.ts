@@ -16,7 +16,6 @@ export const ARTIFACTS_GIT_TOKEN_TTL_S = 5 * 60;
 
 /** Request headers git sends that the remote needs; everything else (the runner's credential above all) stays here. */
 const FORWARDED = ["accept", "content-type", "content-encoding", "git-protocol", "user-agent"];
-/** Response headers git needs back. */
 const RETURNED = ["content-type", "cache-control", "expires", "pragma"];
 
 export type ArtifactsGitRoute = { readonly repo: string; readonly path: "info/refs" | "git-upload-pack" | "git-receive-pack" };
@@ -64,7 +63,6 @@ export async function lendArtifactsRemote(artifacts: TokenMinter, repo: string, 
 	}
 }
 
-/** Forward one smart-HTTP request to the repo's remote with the lent token. */
 export async function proxyArtifactsGit(request: Request, route: ArtifactsGitRoute, lent: { remote: string; token: string }, fetcher: typeof fetch): Promise<Response> {
 	const target = new URL(`${lent.remote.replace(/\/+$/, "")}/${route.path}`);
 	for (const [key, value] of new URL(request.url).searchParams) if (key !== "agent" && key !== "runner") target.searchParams.append(key, value);

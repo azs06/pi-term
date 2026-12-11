@@ -14,7 +14,6 @@ export type TickerTeam = { readonly name: string; readonly score?: string; reado
 
 export type TickerState = {
 	readonly status: TickerStatus;
-	/** One line: "BAN 182/4 (31.2) v IND". */
 	readonly headline: string;
 	readonly lines?: readonly string[];
 	/** The scoreboard the card draws large (up to four sides); `headline` is still the one-line summary for notifications. */
@@ -36,7 +35,6 @@ export const EVENT_KEY_CHARS = 64;
 export const EVENT_CHARS = 160;
 export const NOTE_CHARS = 200;
 
-/** One line of text, at most `max` characters; undefined for anything that isn't a string with something in it. */
 function line(value: unknown, max: number): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const flat = value.replace(/\s+/g, " ").trim();
@@ -91,7 +89,6 @@ export function validateState(value: unknown): TickerState {
 	};
 }
 
-/** The script's returned text (JSON) as a state. */
 export function parseState(text: string | undefined): TickerState {
 	if (text === undefined) throw new Error("the script returned nothing: return { status, headline, … }");
 	let value: unknown;

@@ -45,6 +45,5 @@ it("gives the browser's bar and the installed app the page's own colours", async
 	const tokens = await read("public/app/tokens.css");
 	expect(tokens).toContain(`--color-bg: light-dark(${PAGE_COLORS.light}, var(--gray-d2));`);
 	expect(tokens).toContain(`--gray-d2: ${PAGE_COLORS.dark};`);
-	// No preset is left in the stylesheet.
 	expect(css).not.toContain("data-palette");
 });

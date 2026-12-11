@@ -21,7 +21,6 @@ export const WATCH_PAGES = 3;
 /** X's search covers the last seven days, and a query is at most this long. */
 const QUERY_CHARS = 512;
 
-/** A refusal for what X answered, else the tool's output (or a precheck's). */
 async function answered<T extends ToolOutput | Precheck>(work: () => Promise<T>): Promise<T | { readonly refused: string }> {
 	try {
 		return await work();
@@ -113,7 +112,6 @@ const search = pluginTool({
 		}),
 });
 
-/** What a post costs to send: one with a link (or what X may take for one) far more than any other, then a reply. */
 const postUsd = (args: { readonly text: string; readonly reply_to?: string }) => (hasLink(args.text) ? LINK_POST_USD : args.reply_to !== undefined ? REPLY_USD : POST_USD);
 
 /** X's own page to write the same post by hand, filled in (a reply under its post): nothing is sent until the user sends it. */
@@ -162,7 +160,6 @@ async function replyTarget(id: string, owner: string, ctx: ToolCtx): Promise<{ r
 	return { page: found, read: true };
 }
 
-/** The post a reply answers, and why X wouldn't take the reply (none when it would). */
 async function replyCheck(args: { readonly text: string; readonly reply_to: string }, ctx: ToolCtx): Promise<{ readonly parent?: XPost; readonly page: XPage; readonly read: boolean; readonly why?: string }> {
 	const owner = me(ctx);
 	const { page, read } = await replyTarget(args.reply_to, owner, ctx);

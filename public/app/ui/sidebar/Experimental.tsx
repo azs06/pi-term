@@ -2,7 +2,6 @@ import { mainLabel } from "../../state.js";
 import { setThreads } from "../../store/chat.ts";
 import { useApp } from "../../store/hooks.ts";
 
-/** Settings → This device (per device: features still being tried out), drawn in Settings' General page. */
 export function ExperimentalRow() {
 	const threadsOn = useApp((s) => s.prefs.threadsOn);
 	return (

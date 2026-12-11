@@ -58,7 +58,6 @@ describe("hosted apps", () => {
 		expect(Object.keys(code.modules)).toEqual(["worker.js"]);
 		expect((await handleApps(new Request("https://apps.example/calc/worker.js"), { FILES: bucket(), LOADER: loader })).status).toBe(200);
 
-		// Opened publicly or as a preview, the worker sees the same path (and the method, body and query) as privately.
 		await makeAppPublic(bucket(), "calc", 1);
 		const preview = (await createPreview(bucket(), "calc"))!;
 		for (const [handle, path] of [
@@ -83,7 +82,6 @@ describe("hosted apps", () => {
 		const route = (method: string, path: string) => appsRoute(new Request("https://pi.example", { method }), bucket(), "https://apps.example/", path);
 		expect(await (await route("GET", "meds")).json()).toMatchObject({ version: 1, publicVersion: null, publicUrl: null });
 		expect(await (await route("POST", "meds/public")).json()).toMatchObject({ version: 1, publicVersion: 1, publicUrl: "https://apps.example/p/meds/" });
-		// The sidebar's list: every app, each with its links.
 		const listed = (await (await route("GET", "")).json()) as { apps: { name: string }[] };
 		expect(listed.apps.find((app) => app.name === "meds")).toMatchObject({ version: 1, url: "https://apps.example/meds/", publicUrl: "https://apps.example/p/meds/" });
 		expect((await route("POST", "")).status).toBe(405);
@@ -94,11 +92,9 @@ describe("hosted apps", () => {
 		expect(bare.headers.get("location")).toBe("https://apps.example/p/meds/");
 		expect((await handleApps(new Request("https://apps.example/meds/"), { FILES: bucket() })).headers.get("x-robots-tag")).toBeNull();
 
-		// The agent's next publish stays private until the user moves the public link.
 		await publishApp(bucket(), "meds", { "index.html": "<h1>v2</h1>" });
 		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v1</h1>");
 		expect(await (await route("GET", "meds")).json()).toMatchObject({ version: 2, publicVersion: 1 });
-		// The agent's share names the version the user approved; a newer publish since then is refused.
 		await expect(makeAppPublic(bucket(), "meds", 1)).rejects.toThrow("at v2 now");
 		expect(await (await pub("/p/meds/")).text()).toBe("<h1>v1</h1>");
 		await makeAppPublic(bucket(), "meds", 2);
@@ -134,18 +130,15 @@ describe("hosted apps", () => {
 		expect(bare.headers.get("location")).toBe(`https://apps.example${base}`);
 		expect(bare.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
 
-		// A later publish doesn't change what an existing preview shows; a new preview shows it.
 		await publishApp(bucket(), "board", { "index.html": "<h1>v2</h1>" });
 		expect(await (await look(base)).text()).toBe("<h1>v1</h1>");
 		const second = (await createPreview(bucket(), "board", at))!;
 		expect(await (await look(`/preview/board/${second.token}/`)).text()).toBe("<h1>v2</h1>");
 
-		// Wrong token, another app's name, a malformed token, or past its time: no such preview.
 		expect((await look(`/preview/board/${"0".repeat(32)}/`)).status).toBe(404);
 		await publishApp(bucket(), "other", { "index.html": "o" });
 		expect((await look(`/preview/other/${first.token}/`)).status).toBe(404);
 		expect((await look("/preview/board/../")).status).toBe(404);
-		// Encoded ways out of the preview don't reach another app's files either.
 		await publishApp(bucket(), "secret", { "index.html": "<h1>secret</h1>" });
 		for (const path of [`${base}..%2F..%2Fsecret%2Findex.html`, `${base}%2e%2e/%2e%2e/secret/index.html`, `/preview/secret/${first.token}/`, `/preview/board/${first.token}%2F..%2F/`]) {
 			const res = await look(path);
@@ -154,7 +147,6 @@ describe("hosted apps", () => {
 		expect((await look(base, at + PREVIEW_MS)).status).toBe(404);
 		expect((await look(base, at + PREVIEW_MS - 1)).status).toBe(200);
 
-		// Making a preview sweeps the app's expired ones; deleting the app takes the rest.
 		await createPreview(bucket(), "board", at + PREVIEW_MS);
 		const left = await bucket().list({ prefix: "apps/board/previews/" });
 		expect(left.objects).toHaveLength(1);
@@ -185,7 +177,6 @@ describe("hosted apps", () => {
 		expect(await (await call(`/preview/gate/${preview.token}/`, access)).text()).toBe("<h1>gate</h1>");
 		expect(await (await call(`/preview/gate/${preview.token}/`)).text()).toBe("<h1>gate</h1>");
 		expect((await call("/p/gate/", access)).status).toBe(404);
-		// Only the exact prefixes skip sign-in.
 		expect((await call(`/previewx/gate/${preview.token}/`, access)).status).toBe(401);
 		expect((await call("/gate/preview/", access)).status).toBe(401);
 	});

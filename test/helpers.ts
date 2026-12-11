@@ -8,7 +8,6 @@ export async function mintRunnerToken(stub: DurableObjectStub, runnerId = "mac",
 	return minted.token;
 }
 
-/** Open a runner WebSocket to the AgentDO, minting a credential unless one is given. */
 export async function openRunnerSocket(stub: DurableObjectStub, runnerId = "mac", token?: string): Promise<WebSocket> {
 	const credential = token ?? (await mintRunnerToken(stub, runnerId));
 	const response = await stub.fetch(`https://agent/runner?runner=${runnerId}`, {
@@ -20,7 +19,6 @@ export async function openRunnerSocket(stub: DurableObjectStub, runnerId = "mac"
 	return socket;
 }
 
-/** Wait until the AgentDO has processed a runner's hello (it is listed with its hostname). */
 export async function waitForRunner(stub: DurableObjectStub, hostname: string): Promise<void> {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		const runners = (await (await stub.fetch("https://agent/runners")).json()) as { hostname?: string }[];
@@ -30,7 +28,6 @@ export async function waitForRunner(stub: DurableObjectStub, hostname: string): 
 	throw new Error(`runner ${hostname} never said hello`);
 }
 
-/** Wait until the AgentDO has noticed a runner's socket closed (it is no longer listed online). */
 export async function waitForRunnerGone(stub: DurableObjectStub, hostname: string): Promise<void> {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		const runners = (await (await stub.fetch("https://agent/runners")).json()) as { hostname?: string; online?: boolean }[];
@@ -67,7 +64,6 @@ export function hello(runnerId: string, extra: Partial<RunnerHello> = {}): Runne
 export type FakeRunner = {
 	readonly socket: WebSocket;
 	readonly send: (frame: FromRunner) => void;
-	/** Every call the runner was sent, and every notes frame. */
 	readonly calls: CallFrame[];
 	readonly notes: NotesFrame[];
 	/** Wait until at least `count` notes frames arrived; returns them all. */

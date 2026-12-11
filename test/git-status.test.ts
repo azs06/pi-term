@@ -134,7 +134,6 @@ it("reports the repos in the agent's folders on the connected machine, each once
 	expect(body.machine).toBe("git-mac");
 	expect(body.repos).toHaveLength(1);
 	expect(body.repos[0]).toMatchObject({ path: "~/code/pi-term", github: "azs06/pi-term", branch: "main", ahead: 2, behind: 1 });
-	// The repo's PR goes with the repo; the other repo's stays a project of its own.
 	expect(body.repos[0].prs.map((pr) => pr.number)).toEqual([4]);
 	expect(body.github).toMatchObject([{ repo: "me/other", prs: [{ number: 2 }] }]);
 	expect(body.repos[0].changes).toHaveLength(5);

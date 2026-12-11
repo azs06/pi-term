@@ -1,5 +1,3 @@
-/* What an artifact's card says (ArtifactsPage.tsx): its kind and age, its public badge, and what deleting it loses. */
-
 /** One of GET /gallery's items, newest first: an app (a page if it has no script or worker), or a shared file. */
 export type GalleryItem =
 	| { kind: "app" | "page"; demo?: boolean; name: string; version: number; url: string; publicUrl: string | null; publicVersion?: number | null; updatedAt: number }
@@ -15,13 +13,11 @@ export function sinceText(at: number, now = Date.now()): string {
 	return `${Math.round(minutes / 1440)}d ago`;
 }
 
-/** The page's summary in its header: how many, and how many of them anyone with the link can open ("9 artifacts, 3 public"). */
 export function galleryCount(items: readonly GalleryItem[]): string {
 	const open = items.filter((item) => item.publicUrl).length;
 	return `${items.length} ${items.length === 1 ? "artifact" : "artifacts"}${open ? `, ${open} public` : ""}`;
 }
 
-/** The card's line under its name: what it is and when it last changed ("App · 2h ago"). */
 export function artifactMeta(item: GalleryItem, now = Date.now()): string {
 	return `${item.kind !== "file" && item.demo ? "Demo" : KIND_NAMES[item.kind]} · ${sinceText(item.updatedAt, now)}`;
 }
@@ -51,7 +47,6 @@ export function publicBadge(item: GalleryItem): { text: string; hint?: string; l
  */
 export type PreviewKind = "image" | "markdown" | "table" | "text" | "pdf" | "app" | "page" | "file";
 
-/** The bytes a text preview reads from the start of the file. */
 export const PREVIEW_BYTES = 2048;
 /** Text files past this size get the file tile: a preview of a large log isn't worth the request. */
 const PREVIEW_MAX_SIZE = 1024 * 1024;
@@ -109,14 +104,12 @@ export function markdownExcerpt(text: string, count = 8): { text: string; headin
 	return out;
 }
 
-/** A text file's first lines, leading blank lines skipped, tabs as two spaces. */
 export function textExcerpt(text: string, count = 9): string[] {
 	const lines = text.replace(/\r\n?/g, "\n").replaceAll("\t", "  ").split("\n");
 	while (lines.length && !lines[0]!.trim()) lines.shift();
 	return lines.slice(0, count);
 }
 
-/** The question before deleting it, and what goes with it. */
 export function artifactDeleteAsk(item: GalleryItem): { title: string; body: string } {
 	const link = item.publicUrl ? " and its public link stops working" : "";
 	const body = item.kind === "file" ? `The file is deleted${link}. This can't be undone.` : `Every version is deleted${link}. This can't be undone.`;

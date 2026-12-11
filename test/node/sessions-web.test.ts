@@ -50,7 +50,6 @@ describe("a coding session's link", () => {
 		// @ts-expect-error plain JS module shared with the browser
 		const { parseRoute, urlFollowsOpened } = await import("../../public/app/state.js");
 		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "session", conversationId: 12 })).toBe(true);
-		// Already right: left as it is.
 		expect(urlFollowsOpened(parseRoute("#s/12"), { kind: "session", conversationId: 12 })).toBe(false);
 		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "thread", conversationId: 12 })).toBe(false);
 		expect(urlFollowsOpened(parseRoute("#c/12"), { kind: "agent", conversationId: 12 })).toBe(false);

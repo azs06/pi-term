@@ -27,7 +27,6 @@ beforeEach(() => {
 	});
 });
 
-/** Runs one tool call and returns the tool result text the model saw next. */
 async function toolResult(name: string, args: Record<string, string | number>, agent: string) {
 	let seen: { content: { text?: string }[]; isError?: boolean } | undefined;
 	faux.setResponses([

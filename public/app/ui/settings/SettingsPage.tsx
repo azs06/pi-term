@@ -1,12 +1,3 @@
-/*
- * Settings: a page in the chat's place, as Today is (#settings…): the sidebar beside it with its Settings row picked, the
- * one page header naming it, and one column of sections. Its sections are in the URL (state.js settingsRoute): General,
- * Connectors and Approvals, picked in the header on a wider screen (replaced, as views are) or from the Agent rows on
- * a phone (pushed, with Back in the bar), the access token a section of its own on a phone only, and a built-in
- * connector's own page under Connectors (pushed, with Back to Connectors). What it sets saves at once. Notifications
- * (pages) and Experimental (sidebar) are other regions' sections in its General, beside the user's Machines (and
- * Add machine, which approves a new machine's pairing code) and the user's Devices.
- */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { settingsHash } from "../../state.js";
@@ -49,7 +40,6 @@ const THEME_OPTIONS: [Theme, string][] = [
 ];
 const CHEVRON = <Icon path={CHEVRON_RIGHT_ICON} size={16} />;
 
-/** Focus `el`, a heading or a row, once it is drawn (without scrolling the page to it). */
 const focusSoon = (find: () => HTMLElement | null | undefined) => requestAnimationFrame(() => find()?.focus({ preventScroll: true }));
 const heading = () => document.getElementById("view-title");
 
@@ -58,9 +48,7 @@ export function SettingsPage() {
 	const { section, plugin: shownPlugin } = useSettingsAt();
 	const main = useMainName();
 	const theme = useApp((s) => s.prefs.theme);
-	/** A wider screen picks a section in the header (the token sits on General); a phone, from the Agent rows. */
 	const twoPanes = useMediaQuery(MEDIA.twoPanes);
-	/** What happened last on an integration's page, shown there until another page opens. */
 	const [notice, setNotice] = useState<IntegrationNotice>();
 	const [hasToken, setHasToken] = useState(false);
 	const page = useRef<HTMLElement>(null);
@@ -71,7 +59,6 @@ export function SettingsPage() {
 	const count = connectors.data?.servers.length ?? 0;
 	const plugin = section === "integration" ? plugins.data?.plugins.find((each) => each.id === shownPlugin) : undefined;
 
-	/** Open an integration's page, over Connectors (its Back returns there). */
 	const openIntegration = (id: string) => {
 		setNotice((last) => (last?.plugin === id ? last : undefined));
 		goTo(settingsHash("integration", id));
@@ -150,7 +137,6 @@ export function SettingsPage() {
 	const listed = section === "integration" ? "connectors" : section;
 	return (
 		<section id="settings" className="page-view settings" aria-label="Settings" data-page={section} hidden={!shown} ref={page}>
-			{/* The header: the section switcher on a wider screen (a phone has the Agent rows instead); the summary only names a connector subpage. */}
 			<PageHead shown={shown && twoPanes} summary={summary}>
 				<nav className="segmented settings-sections" aria-label="Settings sections">
 					{SECTIONS.map(([to, label]) => (
@@ -201,11 +187,8 @@ export function SettingsPage() {
 								<ExperimentalRow />
 							</div>
 						</section>
-						{/* The machines tools run on, and Add machine (web pairing, docs/multi-device.md PR5). */}
 						<MachinesSection />
-						{/* Where the user talks to the agent from (src/push/devices.ts); a tap opens a device's sheet. */}
 						<DevicesSection open={ready} />
-						{/* On a phone, the Agent rows open the sections a wider screen picks in the header (PhoneSettings.dc.html). */}
 						{!twoPanes && (
 							<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
 								<h2 id="agent-title" className="settings-head">
@@ -234,7 +217,6 @@ export function SettingsPage() {
 						<DeploySection open={ready} />
 					</div>
 					<aside className="settings-general-rail" data-page={twoPanes ? "general" : "general token"} aria-label="Browser and status reference">
-						{/* General on a wider screen; a section of its own on a phone. */}
 						<section id="setting-token" data-page={twoPanes ? "general" : "token"} aria-labelledby="browser-title" hidden={!hasToken}>
 							<h2 id="browser-title" className="settings-head">
 								This browser
@@ -245,7 +227,6 @@ export function SettingsPage() {
 										<span>Access token</span>
 										<small>Saved in this browser. Forgetting signs you out.</small>
 									</span>
-									{/* Forgetting the token asks for it again, as on a browser that never had it. */}
 									<button
 										type="button"
 										id="token-forget"
@@ -267,7 +248,6 @@ export function SettingsPage() {
 								</div>
 							</div>
 						</section>
-						{/* Agent status indicators (dots.ts). */}
 						<section data-page="general" aria-labelledby="dots-title">
 							<h2 id="dots-title" className="settings-head">
 								Agent status
@@ -292,11 +272,9 @@ export function SettingsPage() {
 							</div>
 						</section>
 					</aside>
-					{/* Built into PiTerm (src/plugins/): a row each, drawn from GET /plugins, opening its own page. Shown once the
-					     list names one: a build with none looks as if there were no such group. */}
+					{/* Shown once the list names one: a build with none looks as if there were no such group */}
 					<IntegrationsGroup />
 					<ConnectorsSection open={ready} />
-					{/* A built-in connector's own page, opened from its row: its setup checklist until it is signed in, then its settings. */}
 					<section id="integration-page" className="integration-page" data-page="integration">
 						{section === "integration" && shownPlugin !== undefined && <IntegrationPage key={shownPlugin} />}
 					</section>

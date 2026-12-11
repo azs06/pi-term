@@ -9,7 +9,6 @@ import type { ClaudeCodeState } from "./protocol.ts";
 /** The cloud machine's runner id (src/cloud/box.ts), repeated so this stays importable outside the Worker. */
 const CLOUD_RUNNER = "cloud";
 
-/** One of the user's machines as the relay sees it, for one model. */
 export type RelayMachine = {
 	readonly id: string;
 	/** It may relay at all (the `relay` cap): a Restricted machine never does. */
@@ -50,7 +49,6 @@ export function relayOrder(input: RelayInput): string[] {
 	return [...order, ...others.filter(same).map((m) => m.id), ...others.filter((m) => !same(m)).map((m) => m.id)];
 }
 
-/** One of the user's machines as claude_code sees it. */
 export type CodeMachine = {
 	readonly id: string;
 	/** It may run Claude Code (the `claudeCode` cap): a Restricted machine never does. */
@@ -65,7 +63,6 @@ export type CodeInput = {
 	readonly machines: readonly CodeMachine[];
 	/** The machine the agent named (`machine`), resolved to an id ("cloud" for the cloud machine); undefined: none named. */
 	readonly asked?: string;
-	/** The agent named a machine that isn't paired. */
 	readonly unknownAsked?: true;
 	/** A resume, and the machine its session ran on (undefined: a session from before machines were recorded). */
 	readonly resume?: { readonly machine?: string };

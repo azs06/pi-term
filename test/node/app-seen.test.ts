@@ -55,7 +55,6 @@ it("calls a chat drawn whole once its whole snapshot is in, or while it is drawn
 	expect(drawnWhole(5, { loadedFocus: 5, partial: false })).toBe(true);
 	// Another chat's state says nothing of this one.
 	expect(drawnWhole(5, { loadedFocus: 4 })).toBe(false);
-	// Drawn from what was kept.
 	keepSeen(chat(5), 5, false);
 	recallSeen(5);
 	expect(drawnWhole(5, {})).toBe(true);

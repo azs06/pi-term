@@ -1,15 +1,9 @@
 /*
- * The Save dock: on a page whose form has unsaved changes, an ink dot and state-first summary ("Unsaved: brief",
- * "3 unsaved changes": state.js changedWords), with Discard and Save (plus a ⌘S / Ctrl+S shortcut). One component and
- * one CSS block (style.css .save-dock) for every page saved by a button. It floats centered at the foot of the page's
- * column while the page scrolls and settles into the page's flow after its last section (sticky, so it never covers the
- * end of the form, and the page's scroll padding keeps a field focused under it in view); a phone has it as a full-width
- * bar at the foot. Placed as the form's last child, it comes after the form's fields in the keyboard's order. A polite
- * live region says "Unsaved changes" once when it appears.
+ * One component and one CSS block (style.css .save-dock) for every page saved by a button. Place it as the form's last
+ * child so it comes after the form's fields in keyboard order
  */
 import { useEffect, useRef } from "react";
 
-/** Platform-appropriate Save shortcut hint ("⌘S" on Apple platforms, "Ctrl+S" on Windows/Linux). */
 export function saveShortcutLabel(nav: Pick<Navigator, "platform" | "userAgent"> | null = typeof navigator === "undefined" ? null : navigator): string {
 	const hint = `${nav?.platform ?? ""} ${nav?.userAgent ?? ""}`;
 	if (/(Mac|iPhone|iPad|iPod)/i.test(hint)) return "⌘S";

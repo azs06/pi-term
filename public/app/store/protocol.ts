@@ -8,7 +8,6 @@ import type { Draft, Outgoing, Temp } from "./types.ts";
 /** The focus while a new chat is being made: no conversation has this id, so every frame naming one is dropped. */
 export const PENDING_CHAT = 0;
 
-/** An `open` (state.js resendOnOpen reads its `conversation`). */
 export type Open = { type: "open"; conversation: number | "main" | { new: "thread" | "temp"; model?: { provider: string; modelId: string } }; requestId: string };
 export type End = { type: "end"; conversationId: number; requestId: string; at?: number };
 export type Keeping = { id: number; requestId: string; proceed: () => void };
@@ -34,7 +33,7 @@ export const protocol = {
 	heldForChat: new Map<string | undefined, Outgoing[]>(),
 	/** Each chat's unsent draft but the one on screen (that one is `composer.draft`), by chat id; kept on this device by store/unsent.ts. */
 	drafts: new Map<number, Draft>(),
-	/** The temporary chat, while there is one (published as session.temp). */
+	/** Published as session.temp. */
 	temp: undefined as Temp | undefined,
 	/**
 	 * Ends asked for and not yet answered, by the temporary chat's id (state.js queueEnd): sent again on each new socket,

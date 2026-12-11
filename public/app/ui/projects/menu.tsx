@@ -1,4 +1,3 @@
-/* A project's ⋯ menu, from its page's head and, on a phone, the bar: Upload (a folder's), Remove; and a file's Delete. */
 import { app } from "../../store/app.ts";
 import { api } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
