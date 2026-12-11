@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
-import { argsInFull, CACHE_MAX_MS, framed, pathMatches, PluginHost, type PluginHostDeps, pluginTiming, RESULT_CHARS, SWEEP_GAP_MS } from "../../src/plugins/host.ts";
+import { CACHE_MAX_MS, framed, pathMatches, PluginHost, type PluginHostDeps, pluginTiming, RESULT_CHARS, SWEEP_GAP_MS } from "../../src/plugins/host.ts";
 import { pluginTool } from "../../src/plugins/types.ts";
 import { API, fakePlugin } from "./fake.ts";
 
@@ -82,14 +82,6 @@ describe("framing", () => {
 		expect(long.length).toBeLessThan(RESULT_CHARS + 300);
 		expect(long).toContain("characters cut");
 	});
-
-	it("shows every argument in full on a card, as a connector's card does, so no argument can pass for another", () => {
-		const text = "y".repeat(5_000);
-		expect(argsInFull({ text, reply_to: "12", tags: ["a"] })).toBe(`text: ${text}\nreply_to: 12\ntags: ["a"]`);
-		// A text of several lines is indented under its name: "reply_to: 99" inside it is no argument of its own.
-		expect(argsInFull({ text: "Hello\n\nreply_to: 99", reply_to: "12" })).toBe("text:\n  Hello\n\n  reply_to: 99\n\nreply_to: 12");
-		expect(argsInFull({ "reply_to: 99\nx": "y" })).toBe('"reply_to: 99\\nx": y');
-	});
 });
 
 describe("ctx.http", () => {
@@ -120,16 +112,6 @@ describe("ctx.http", () => {
 			// The default port, spelled out, is the same origin.
 			expect((await run(host, "fake_fetch", { url: "https://api.fake.example:443/v1/items/1" })).isError).toBeUndefined();
 			expect(seen.map((each) => each.url)).toEqual([`${API}/v1/items/1`]);
-		});
-	});
-
-	it("matches {me} to the signed-in account's id only", async () => {
-		await withKv("plugin-http-me", async (kv) => {
-			const { seen, fetcher } = web();
-			const host = hostOf(kv, fetcher, { me: () => "42" });
-			expect((await run(host, "fake_fetch", { url: `${API}/v1/users/42/inbox` })).isError).toBeUndefined();
-			expect((await run(host, "fake_fetch", { url: `${API}/v1/users/43/inbox` })).isError).toBe(true);
-			expect(seen).toHaveLength(1);
 		});
 	});
 

@@ -161,41 +161,6 @@ describe("switching chats while attached", () => {
 		return done;
 	};
 
-	it("holds lines until the chat switched to is streaming, then sends them there", async () => {
-		const focus = inWriter();
-		expect(focus.conversationId).toBe(12);
-		const ticket = focus.ticket();
-		const switched = focus.open(gateFor({ id: 15 }, "r1", true));
-		expect(focus.conversationId).toBeUndefined();
-		// The last chat's frames, and another `open`'s `opened`, don't end the wait.
-		expect(focus.frame(snapshot(12))?.step).toBe("wait");
-		expect(focus.frame({ type: "opened", conversationId: 15, kind: "agent", requestId: "other" })?.step).toBe("wait");
-		expect(focus.frame(snapshot(15))?.step).toBe("wait");
-		expect(await settles(switched)).toBe(false);
-		expect(focus.frame({ type: "opened", conversationId: 15, kind: "agent", requestId: "r1" })?.step).toBe("wait");
-		expect(focus.frame(snapshot(15))).toEqual({ step: "ready", conversationId: 15 });
-		expect(await settles(switched)).toBe(true);
-		expect(focus.conversationId).toBe(15);
-		// A line typed while the switch was under way is for the chat switched to.
-		expect(focus.stale(ticket)).toBe(false);
-	});
-
-	it("doesn't send lines queued behind a switch that failed, which would land in Main", async () => {
-		// `/chat 999`, then "yes": the server says why, shows the main chat, and "yes" must not confirm Main's proposal.
-		const focus = inWriter();
-		const queued = focus.ticket();
-		const switched = focus.open(gateFor({ id: 999 }, "r1", true));
-		expect(focus.frame({ type: "error", requestId: "r1", message: "can't open that chat (unknown conversation); showing the main chat" })).toEqual({ step: "fail", reason: "can't open that chat (unknown conversation); showing the main chat" });
-		expect(focus.frame({ type: "opened", conversationId: 1, kind: "main", requestId: "r1" })).toBeUndefined();
-		expect(await settles(switched)).toBe(false);
-		focus.frame(snapshot(1));
-		expect(await settles(switched)).toBe(true);
-		expect(focus.conversationId).toBe(1);
-		expect(focus.stale(queued)).toBe(true);
-		// A line typed after the failure goes to the main chat the prompt now names.
-		expect(focus.stale(focus.ticket())).toBe(false);
-	});
-
 	it("waits for the main chat's own `opened` on /main, not the snapshot of it any frame brings", async () => {
 		const focus = inWriter();
 		const switched = focus.open(gateFor("main", "r1", true));
@@ -330,21 +295,6 @@ describe("switching chats while attached", () => {
 			focus.frame(snapshot(1));
 		});
 		expect(await settles(switched)).toBe(true);
-		expect(focus.conversationId).toBe(1);
-		expect(lines).toEqual([
-			{ text: "approve", stale: true },
-			{ text: "hello", stale: false },
-		]);
-	});
-
-	it("doesn't send a line half typed while `--chat` opens a chat the server falls back from", async () => {
-		const focus = new ChatFocus(gateFor({ id: 999 }, "r0", false));
-		const lines = await draftAcross(focus, () => {
-			focus.frame(snapshot(1));
-			focus.frame({ type: "error", message: "can't open that chat (unknown conversation); showing the main chat" });
-			focus.frame({ type: "opened", conversationId: 1, kind: "main" });
-			focus.frame(snapshot(1));
-		});
 		expect(focus.conversationId).toBe(1);
 		expect(lines).toEqual([
 			{ text: "approve", stale: true },

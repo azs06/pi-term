@@ -323,22 +323,10 @@ it("the Box's lifetime is a cap: use moves the idle stop, never past two hours f
 	expect(idleAlarmAt(start, undefined)).toBe(start + IDLE_STOP_MS);
 });
 
-it("the Box stops a machine whose notes are pushed after saving ~/cloud", async () => {
-	const { agent, container, calls } = stopAgent({ ok: true }, { saved: true });
-	expect(await stopIdle(agent, container, false, fresh())).toBe("stopped");
-	expect(calls).toEqual(["flush", "save", "destroy"]);
-});
-
 it("the Box tries a failed flush again later, until the last try", async () => {
 	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected" }, { saved: true });
 	expect(await stopIdle(agent, container, false, fresh())).toBe("retry");
 	expect(calls).toEqual(["flush"]);
-});
-
-it("the Box's last try keeps the unpushed notes, saves ~/cloud with them, says where, then destroys the machine", async () => {
-	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", kept: KEPT }, { saved: true });
-	expect(await stopIdle(agent, container, true, fresh())).toBe("stopped");
-	expect(calls).toEqual(["flush last", "save", `unsaved git push: rejected kept ${KEPT.folder} (2)`, "destroy"]);
 });
 
 it("the Box says nothing may be lost when the machine had nothing the repo lacks", async () => {

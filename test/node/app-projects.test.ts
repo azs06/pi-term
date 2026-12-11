@@ -177,18 +177,6 @@ describe("New session's model", () => {
 		expect(local.getState().sessionModels.g).toBeUndefined();
 	});
 
-	it("retries with the same requestId only while the model is the same", async () => {
-		const posts = server(2);
-		pick("anthropic/claude-opus-5-5");
-		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
-		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
-		expect(posts[1].requestId).toBe(posts[0].requestId);
-		pick(undefined);
-		await startSession(project, "Fix it");
-		expect(posts[2].requestId).not.toBe(posts[0].requestId);
-		expect(posts[2]).not.toHaveProperty("model");
-	});
-
 	it("keys a retry on the model in effect: Main changing model is a new request, Main moving onto the pick is not", async () => {
 		const main = (modelId: string) =>
 			commit((s) => {

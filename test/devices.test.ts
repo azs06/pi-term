@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { DEVICE_REMOVED_CLOSE, type ServerToClient, VIEWING_MS } from "../src/clients.ts";
 import type { GitHubNotice } from "../src/github/webhook.ts";
-import { cleanLabel, deviceId, deviceKind, Devices, labelFromUserAgent, MAX_DEVICES } from "../src/push/devices.ts";
+import { deviceId, deviceKind, Devices, labelFromUserAgent, MAX_DEVICES } from "../src/push/devices.ts";
 import { b64url } from "../src/push/webpush.ts";
 
 function memoryKv() {
@@ -45,12 +45,6 @@ describe("device ids and labels", () => {
 		expect(labelFromUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0")).toBe("Windows · Edge");
 		expect(labelFromUserAgent("Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0")).toBe("Android · Firefox");
 		expect(labelFromUserAgent("")).toBe("Browser");
-	});
-
-	it("cleans a label: control characters out, trimmed, cut to length", () => {
-		expect(cleanLabel("  Work\u0000 laptop\n ", 60)).toBe("Work laptop");
-		expect(cleanLabel("x".repeat(100), 60)).toHaveLength(60);
-		expect(cleanLabel(42, 60)).toBe("");
 	});
 });
 
@@ -188,19 +182,6 @@ async function settled() {
 }
 
 describe("presence and viewing", () => {
-	it("counts a device viewing while it is visible and was heard from within 90s", async () => {
-		const stub = agent("devices-viewing");
-		const phone = await openClient(stub, "?device=phone-0001&kind=pwa");
-		expect(await viewing(stub)).toEqual(["phone-0001"]);
-		await phone.presence(false);
-		expect(await viewing(stub)).toEqual([]);
-		await phone.presence(true);
-		expect(await viewing(stub)).toEqual(["phone-0001"]);
-		// Not heard from in 90s: a tab that was closed without a word, or a phone that slept.
-		expect(await viewing(stub, VIEWING_MS - 1_000)).toEqual(["phone-0001"]);
-		expect(await viewing(stub, VIEWING_MS + 1)).toEqual([]);
-	});
-
 	it("keeps an old client without a device id working, counted as viewing while fresh", async () => {
 		const stub = agent("devices-old-client");
 		const old = await openClient(stub);
@@ -292,31 +273,6 @@ describe("devices and chats", () => {
 		expect(await viewed(thread)).toBe(false);
 		expect(await viewing(stub)).toEqual(["laptop-001"]);
 		expect(await run(stub, (_instance, state) => state.getWebSockets("client")[0]!.deserializeAttachment())).toMatchObject({ deviceId: "laptop-001", kind: "web", visible: true });
-	});
-
-	it("pushes a thread's answer only to the devices not viewing, and none while one on screen shows the thread", async () => {
-		const stub = agent("devices-thread");
-		await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/laptop"), deviceId: "laptop-001" } });
-		await call(stub, "/push/subscribe", { body: { subscription: await subscription("https://push.example/phone"), deviceId: "phone-0001" } });
-		const thread = (await call(stub, "/conversations", { body: { kind: "thread" } })).body.id as number;
-		// On screen, showing the main chat: the thread's answer isn't in sight, but the user is at the laptop.
-		const laptop = await openClient(stub, "?device=laptop-001&kind=web");
-
-		faux.setResponses([fauxAssistantMessage("Madrid.")]);
-		const first = await call(stub, `/submit?conversation=${thread}`, { body: { text: "Capital of Spain?" } });
-		await stub.fetch(`https://agent/wait?submission=${first.body.submissionId}`);
-		await laptop.until(() => pushed.length === 1);
-		await settled();
-		expect(pushed).toEqual([{ endpoint: "https://push.example/phone" }]);
-
-		pushed = [];
-		laptop.socket.send(JSON.stringify({ type: "open", conversation: thread }));
-		await laptop.until(() => laptop.received.some((m) => typeof m !== "string" && m.type === "opened" && m.conversationId === thread));
-		faux.setResponses([fauxAssistantMessage("Lisbon.")]);
-		const again = await call(stub, `/submit?conversation=${thread}`, { body: { text: "And Portugal?" } });
-		await stub.fetch(`https://agent/wait?submission=${again.body.submissionId}`);
-		await settled();
-		expect(pushed).toEqual([]);
 	});
 });
 

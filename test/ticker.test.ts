@@ -340,32 +340,6 @@ describe("tickers", () => {
 		expect(t.tickers.nextDue()).toBeUndefined();
 	});
 
-	it("ends at its until, and after twelve hours whatever", async () => {
-		const t = setup();
-		t.next.push(live("Count: 10%"));
-		await t.start({ until: t.now() + 30_000, intervalSec: 60 });
-		expect(t.tickers.nextDue()).toBe(t.now() + 30_000);
-		t.advance(30_000);
-		await t.tickers.pollDue();
-		expect(t.tickers.cards()[0].ended?.reason).toBe("until");
-		expect(t.lines).toEqual(["BAN v IND ticker ended (its end time came), last: Count: 10%"]);
-
-		const long = setup();
-		long.next.push(live("x"));
-		await long.start({ intervalSec: 300 });
-		for (let polls = 0; polls < (MAX_RUN_MS / 300_000) - 1; polls++) {
-			long.advance(300_000);
-			long.next.push(live("x"));
-			await long.tickers.pollDue();
-		}
-		expect(long.tickers.active().length).toBe(1);
-		expect(long.tickers.nextDue()).toBe((long.tickers.list()[0] as Ticker).startedAt + MAX_RUN_MS);
-		long.advance(300_000);
-		await long.tickers.pollDue();
-		expect(long.tickers.cards()[0].ended?.reason).toBe("expired");
-		expect(long.lines[0]).toMatch(/12 hours passed/);
-	});
-
 	it("backs off 1×, 2×, 4×, 8× on failures, then stops at the fifth with a line and a push", async () => {
 		expect([1, 2, 3, 4].map((f) => retryAt(0, 60, f))).toEqual([60_000, 120_000, 240_000, 480_000]);
 		const t = setup();

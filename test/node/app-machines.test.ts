@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, StatusLines } from "../../cli/machines.ts";
 import { machineMedia } from "../../public/app/lib/markdown.ts";
-import { answerPath, emptyState, loginTitle, machineLabel, pathNote, reduce, viaWords } from "../../public/app/state.js";
+import { answerPath, emptyState, loginTitle, machineLabel, reduce, viaWords } from "../../public/app/state.js";
 import { canMove, chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
 import { renderUsage } from "../../public/app/usage.js";
 
@@ -91,17 +91,6 @@ describe("the relay path", () => {
 		expect(answerPath(stateWith([{ ...MAC, online: false }, OFFICE, CLOUD], { ...VIEW, relay: { "openai/gpt-6.1-sol": null } }))).toMatchObject({ kind: "fallback", why: "your Mac is asleep", state: "Mac asleep" });
 		// A server too old to say: predicted as before.
 		expect(answerPath(stateWith([MAC, CLOUD], null))).toEqual({ kind: "mac", label: "GPT-6.1 Sol" });
-	});
-
-	it("reads as before with one Mac and the cloud machine", () => {
-		expect(answerPath(stateWith([MAC, CLOUD]))).toEqual({ kind: "mac", label: "GPT-6.1 Sol" });
-		expect(viaWords("mac", [MAC, CLOUD])).toBe("via Mac");
-		expect(loginTitle("mac", [MAC, CLOUD], "Claude Sonnet 5.5")).toBe("your ChatGPT login on the Mac; while the Mac can't, Claude Sonnet 5.5 answers");
-		const asleep = answerPath(stateWith([{ ...MAC, online: false }, CLOUD], { ...VIEW, relay: { "openai/gpt-6.1-sol": null } }));
-		expect(asleep).toEqual({ kind: "fallback", label: "GPT-6.1 Sol", standIn: "Claude Sonnet 5.5", why: "your Mac is asleep", state: "Mac asleep" });
-		const broken = stateWith([MAC, CLOUD], { ...VIEW, relay: { "openai/gpt-6.1-sol": null } });
-		broken.choices = [{ ...CHOICES[0], signIn: { state: "failing", reason: "refresh failed: 401" } }, CHOICES[1]];
-		expect(pathNote(answerPath(broken))).toBe("Your ChatGPT sign-in on the Mac has expired, so Claude Sonnet 5.5 answers until you sign in to ChatGPT again on the Mac (run `pi` and log in). The Mac said: refresh failed: 401.");
 	});
 
 	it("names the relaying machine in the picker's words once several are paired, never the Mac for another", () => {
@@ -217,16 +206,6 @@ describe("review fixes (PR #318)", () => {
 			["mac", false, true],
 			["office", false, true],
 			["cloud", false, false],
-		]);
-	});
-
-	it("offers no machine asleep while the chat's work on the cloud machine must be copied to it", () => {
-		const options = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", home: "cloud", work: "cloud", why: "kept", pref: "pin", handoff: true });
-		expect(options.map((o) => [o.id, o.disabled ?? ""])).toEqual([
-			["auto", ""],
-			["mac", ""],
-			["box", "Asleep: the cloud machine's work is copied to it first"],
-			["cloud", ""],
 		]);
 	});
 

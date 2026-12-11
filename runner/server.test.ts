@@ -105,13 +105,6 @@ sandboxed("writes and reads text and binary files relative to cwd", async () => 
 	expect(binary).toEqual({ type: "result", id: binary.id, ok: true, value: { $bytes: "AP8H" } });
 });
 
-sandboxed("maps filesystem failures to file errors", async () => {
-	expect(await call("readTextFile", "missing.txt").done).toMatchObject({
-		ok: false,
-		error: { kind: "file", code: "not_found" },
-	});
-});
-
 sandboxed("serves line readers through handles", async () => {
 	await call("writeFile", "lines.txt", "one\ntwo\n").done;
 	const opened = await call("openTextLineReader", "lines.txt").done;

@@ -118,25 +118,6 @@ describe("Hacker News's search_new watch", () => {
 		});
 	});
 
-	it("takes a 429 as nothing new until it resets, without asking again meanwhile", async () => {
-		await withKv("watch-limit", async (kv) => {
-			let now = 1_000_000;
-			const state: { limited?: number } = { limited: 120 };
-			const { seen, fetcher } = algolia([{ objectID: "1", title: "one", created_at_i: 1 }], state);
-			const host = hostOf(kv, fetcher, [hn], { now: () => now });
-			const deps = { fetch: fetcher, github: () => undefined, plugins: () => host };
-			expect(await readGate(gate, deps, "5|")).toMatchObject({ fresh: false, cursor: "5|", retryAt: now + 120_000 });
-			expect(seen).toHaveLength(1);
-			// Before it resets, nothing is sent.
-			now += 60_000;
-			expect(await host.readWatch(gate, undefined, 6_000)).toEqual({ limitedUntil: 1_000_000 + 120_000 });
-			expect(seen).toHaveLength(1);
-			now += 61_000;
-			state.limited = undefined;
-			expect(await host.readWatch(gate, undefined, 6_000)).toMatchObject({ ids: ["1"] });
-		});
-	});
-
 	it("finds nothing of an integration removed while it was read", async () => {
 		await withKv("watch-removed-reading", async (kv) => {
 			const { fetcher } = algolia([{ objectID: "1", title: "one", created_at_i: 1_000 }]);

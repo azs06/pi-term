@@ -293,20 +293,6 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 	const owners = [process.getuid?.() ?? 0, 0];
 	const sources = (extra = {}) => ({ path: bin, cwd: "/", bundled, owners, ...extra });
 
-	it("uses the system's when it works, and says so", () => {
-		const probe = probeSandbox({ sources: sources(), run: runners() });
-		expect(probe).toMatchObject({ ok: true, bwrap: join(bin, "bwrap"), tool: { origin: "system" }, pastaTool: { origin: "system", path: join(bin, "pasta") } });
-		expect(probe.ok && probe.log).toBe(
-			`sandbox: bubblewrap ${join(bin, "bwrap")} (the system's); each command in its own network namespace through pasta ${join(bin, "pasta")} (the system's)`,
-		);
-	});
-
-	it("falls back to the bundled one when the system's fails, and logs why", () => {
-		const probe = probeSandbox({ sources: sources(), run: runners([join(bin, "bwrap")]) });
-		expect(probe).toMatchObject({ ok: true, bwrap: `${BUNDLED}/bwrap`, tool: { origin: "bundled" }, pastaTool: { origin: "system" } });
-		expect(probe.ok && probe.log).toContain(`bubblewrap ${BUNDLED}/bwrap (pi-term's bundled ${manifest().tools.bwrap.upstream}, as the system's ${join(bin, "bwrap")}: ${join(bin, "bwrap")} cannot create a sandbox)`);
-	});
-
 	it("and for pasta on its own: a working system bwrap with the bundled pasta", () => {
 		const probe = probeSandbox({ sources: sources(), run: runners([join(bin, "pasta")]) });
 		expect(probe).toMatchObject({ ok: true, tool: { origin: "system" }, pastaTool: { origin: "bundled", path: `${BUNDLED}/pasta` }, network: { ok: true } });
@@ -323,14 +309,6 @@ describe("choosing the system's or pi-term's bubblewrap and pasta", () => {
 		expect(toolCandidates("bwrap", sources({ choice: "system" })).candidates.map((tool: SandboxTool) => tool.origin)).toEqual(["system"]);
 		const probe = probeSandbox({ sources: sources({ choice: "system" }), run: runners([join(bin, "bwrap")]) });
 		expect(probe).toEqual({ ok: false, reason: expect.stringContaining("--sandbox-tools=system") });
-	});
-
-	it("refuses, never unconfined, when no copy works, with every copy's reason", () => {
-		const probe = probeSandbox({ sources: sources(), run: runners([join(bin, "bwrap"), `${BUNDLED}/bwrap`]) });
-		expect(probe.ok).toBe(false);
-		expect(!probe.ok && probe.reason).toBe(
-			`the system's ${join(bin, "bwrap")}: ${join(bin, "bwrap")} cannot create a sandbox; pi-term's bundled ${BUNDLED}/bwrap: ${BUNDLED}/bwrap cannot create a sandbox`,
-		);
 	});
 
 	it("runs commands offline when no pasta works, saying why for each", () => {

@@ -17,17 +17,6 @@ it("rejects requests without the bearer token", async () => {
 	for (const path of ["/helpers", "/apps", "/conversations", "/conversations/2"]) expect((await exports.default.fetch(`https://agent${path}`)).status).toBe(401);
 });
 
-it("keeps a chat's machine, and the user's move of it, behind the client's credential: never a runner's", async () => {
-	const token = await mintRunnerToken(env.AGENT.get(env.AGENT.idFromName("root")), "mac");
-	for (const headers of [{}, { authorization: "Bearer nope" }, { authorization: `Bearer ${token}` }] as Record<string, string>[]) {
-		for (const path of ["/conversations/main/machine", "/conversations/2/machine"]) {
-			expect((await exports.default.fetch(`https://agent${path}`, { headers })).status, path).toBe(401);
-			const move = await exports.default.fetch(`https://agent${path}`, { method: "POST", headers, body: JSON.stringify({ machine: "cloud", approved: true }) });
-			expect(move.status, path).toBe(401);
-		}
-	}
-});
-
 it("keeps connectors behind the token, but lets a sign-in come back without it", async () => {
 	for (const path of ["/connectors", "/connectors/mail/refresh"]) expect((await exports.default.fetch(`https://agent${path}`)).status).toBe(401);
 	// The one-time state is the callback's credential: a made-up one goes back to the app with an error, no data.

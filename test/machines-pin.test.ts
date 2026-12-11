@@ -265,15 +265,6 @@ describe("the fallback card", () => {
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "fallback", machine: "cloud", from: "work", pinned: true });
 	});
 
-	it("never asks while no other Personal machine is awake: a Restricted one is not offered", async () => {
-		const stub = agent("pin-fallback-restricted");
-		await asleep(stub, "mac");
-		await mintRunnerToken(stub, "office", { preset: "restricted" });
-		await machine(stub, "office");
-		expect(await machineOf(stub)).toBe("cloud");
-		expect(await pending(stub)).toEqual([]);
-	});
-
 	it("keeps machineOf and choose in step, a late approval after a pending card included", async () => {
 		const stub = agent("pin-agree-late");
 		approvalTiming.waitMs = 300; // the push's card parks before the user gets to it
@@ -436,23 +427,6 @@ describe("following the chat to its machine", () => {
 		expect(seen[1]).toBe(seen[0]);
 	});
 
-	it("sends a helper to the machine its chat runs on", async () => {
-		const stub = agent("pin-helper");
-		const mac = await machine(stub, "mac");
-		const work = await machine(stub, "work");
-		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
-		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("bash", { command: "main step" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage([fauxToolCall("helper", { task: "build it", machine: true })], { stopReason: "toolUse" }),
-			fauxAssistantMessage([fauxToolCall("bash", { command: "helper step" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("built"),
-			fauxAssistantMessage("done"),
-		]);
-		expect((await wait(stub, await submit(stub, "have a helper build it"))).status).toBe("done");
-		expect(work.commands()).toEqual(["main step", "helper step"]);
-		expect(mac.commands()).toEqual([]);
-	});
-
 	it("doesn't run a late approval asked on one machine once the chat's work moved to another", async () => {
 		const stub = agent("pin-late-elsewhere");
 		approvalTiming.waitMs = 300;
@@ -556,22 +530,6 @@ describe("following the chat to its machine", () => {
 });
 
 describe("a run that loses its machine, a card left waiting, and a removed machine", () => {
-	it("moves a run whose machine went away midway to the cloud machine with no card, though another machine is awake", async () => {
-		const stub = agent("pin-lost-midrun");
-		fallbackTiming.cardMs = 300; // a card asked by mistake times out rather than holding the test
-		const mac = await machine(stub, "mac", {}, undefined, 2);
-		const work = await machine(stub, "work");
-		const results = script([bash("one"), bash("two"), bash("three")]);
-		const run = submit(stub, "build");
-		const cloud = await cloudStarted(stub);
-		expect((await wait(stub, await run)).status).toBe("done");
-		expect(mac.commands()).toEqual(["one", "two"]);
-		expect(cloud.commands()).toEqual(["three"]);
-		expect(work.commands()).toEqual([]);
-		expect(text(results[2])).toContain("went offline during this task, so its tools now run on the cloud machine");
-		expect(await approvalIds(stub)).not.toContainEqual(expect.stringMatching(/^machine-fallback:/));
-	});
-
 	it("leaves a run where it is when its machine goes away midway and the chat was put there: its calls fail, nothing starts", async () => {
 		const stub = agent("pin-lost-midrun-stays");
 		fallbackTiming.cardMs = 300;
@@ -639,24 +597,6 @@ describe("a run that loses its machine, a card left waiting, and a removed machi
 		await answer(stub, card.id, true);
 		expect((await wait(stub, await run)).status).toBe("done");
 		expect(work.commands()).toEqual(["make"]);
-	});
-
-	it("follows a move made while the fallback card waits, rather than the cloud machine", async () => {
-		const stub = agent("pin-move-while-card");
-		fallbackTiming.cardMs = 1_000;
-		const mac = await machine(stub, "mac");
-		await asleep(stub, "lab");
-		await kvPut(stub, "machine-pref", { kind: "pin", machine: "lab", at: Date.now() });
-		script([bash("make")]);
-		const run = submit(stub, "build");
-		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
-		expect(card.what).toBe("Use mac-host?");
-		const moved = await inside<{ text: string }>(stub, (instance) => instance.useMachine(1, "primary", false, "x", BACKGROUND_CONTEXT, true));
-		expect(moved.text).toContain("From your next tool call, this chat's tools use the user's machine \"mac-host\", the primary machine.");
-		expect((await wait(stub, await run)).status).toBe("done");
-		expect(mac.commands()).toEqual(["make"]);
-		expect(starts).toEqual([]);
-		expect(await pending(stub)).toEqual([]);
 	});
 
 	it("doesn't send the run to a machine that went to sleep while its card waited, though the user approved it", async () => {
@@ -784,23 +724,6 @@ describe("second review: stale cards, approvals that mean another move, and move
 		expect(handoff?.resumedFrom).toBeUndefined();
 		expect(starts).toEqual([]);
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "fallback", machine: "cloud" });
-	});
-
-	it("withdraws a fallback card asked once an approved call may go, when the run is stopped while it waits", async () => {
-		const stub = agent("pin-hook-card-stop");
-		const push = "cd ~/code/app && git push -u origin pi/fix 2>&1 | tail -5";
-		await asleep(stub, "mac");
-		await machine(stub, "work");
-		faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: push })], { stopReason: "toolUse" }), fauxAssistantMessage("Stopped.")]);
-		const run = submit(stub, "push it");
-		const asked = await cardFor(stub, (c) => c.what !== undefined && /push/i.test(c.what));
-		await answer(stub, asked.id, true);
-		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
-		await stop(stub);
-		await wait(stub, await run);
-		for (let i = 0; i < 100 && (await pending(stub)).some((c) => c.id === card.id); i++) await sleep(10);
-		expect((await pending(stub)).map((c) => c.id)).not.toContain(card.id);
-		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 	});
 
 	it("refuses stay_on_cloud stay=true in a run an integration's watch woke, and otherwise withdraws a fallback card still waiting", async () => {

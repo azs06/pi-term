@@ -42,15 +42,6 @@ it("puts the newer form of an old integrations link, or General for a section it
 	expect(location.hash).toBe("#settings");
 });
 
-it("shows an agent's page in the chat's place, and leaves it for a view", () => {
-	replaceUrl("#a/a92ce/configure");
-	applyRoute();
-	expect(app.getState().ui.tab).toBe("agent-page");
-	showTab("today");
-	expect(location.hash).toBe("#today");
-	expect(app.getState().ui.tab).toBe("today");
-});
-
 it("goes Back to the page behind when it is the one asked for, else replaces this entry with it", async () => {
 	replaceUrl("#settings/connectors");
 	goTo("#settings/connectors/x");

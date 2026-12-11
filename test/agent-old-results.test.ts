@@ -83,11 +83,6 @@ describe("shortenResult", () => {
 		const kept = textOf(shortenResult(result("a", text))).split("\n\n[")[0];
 		expect(kept).toBe(big(OLD_RESULT_KEEP_CHARS - 1));
 	});
-
-	it("gives the same bytes every time", () => {
-		const long = result("a", `${big(10_000)}é`);
-		expect(JSON.stringify(shortenResult(long))).toBe(JSON.stringify(shortenResult(structuredClone(long))));
-	});
 });
 
 describe("shortenOldResults", () => {

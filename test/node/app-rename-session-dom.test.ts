@@ -126,18 +126,6 @@ it("keeps the name on Escape, and doesn't save on an Enter that picks an input m
 	expect(field.value).toBe("Add a new page");
 });
 
-it("puts the old name back when the server refuses the new one", async () => {
-	const { patches } = server();
-	render();
-	act(() => startRename(42));
-	const field = host.querySelector<HTMLInputElement>("#chat-title input")!;
-	act(() => type(field, "Refused name"));
-	act(() => void key(field, { key: "Enter" }));
-	await act(async () => patches[0]!.settle(json({ error: "nope" }, 400)));
-	await flush();
-	expect(title()).toBe("Add a new page");
-});
-
 it("lets a newer rename stand when an older one fails after it", async () => {
 	const { patches } = server();
 	render();

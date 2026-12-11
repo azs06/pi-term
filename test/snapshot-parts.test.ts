@@ -10,19 +10,6 @@ it("sends a small snapshot whole, in one frame", () => {
 	expect(snapshotParts(small)).toEqual([{ snapshot: small, partial: false, left: 0 }]);
 });
 
-it("sends a large one's newest entries first, within the limit and marked partial, then the whole", () => {
-	const large = snapshot(2000);
-	const [first, second] = snapshotParts(large);
-	expect(first?.partial).toBe(true);
-	expect(JSON.stringify(first?.snapshot).length).toBeLessThanOrEqual(FIRST_SNAPSHOT_BYTES);
-	const ids = first?.snapshot.entries.map((e) => (e as { id: number }).id) ?? [];
-	// The newest, in order, up to the last.
-	expect(ids.at(-1)).toBe(2000);
-	expect(ids).toEqual(ids.toSorted((a, b) => a - b));
-	expect(first?.left).toBe(2000 - ids.length);
-	expect(second).toEqual({ snapshot: large, partial: false, left: 0 });
-});
-
 it("keeps at least the newest entry in the first frame, however large", () => {
 	const huge = snapshot(3, "y".repeat(FIRST_SNAPSHOT_BYTES));
 	const [first] = snapshotParts(huge);

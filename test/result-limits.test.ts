@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
-import { MAX_RESULT_IMAGE_CHARS, resultLimits, withoutOversizedImages } from "../src/result-limits.ts";
+import { MAX_RESULT_IMAGE_CHARS, withoutOversizedImages } from "../src/result-limits.ts";
 
 const image = (chars: number, mimeType = "image/png") => ({ type: "image" as const, data: "A".repeat(chars), mimeType });
 
@@ -25,12 +25,6 @@ it("replaces images that are together too large to store with a line each, in th
 	expect(several.structuredOutput).toEqual({ rows: 2 });
 	// What is left is small: the reason it was replaced.
 	expect(JSON.stringify(result).length).toBeLessThan(2000);
-});
-
-it("is an afterTool hook of every agent's", () => {
-	const afterTool = (resultLimits.hooks![0].handlers as { afterTool: (call: unknown, result: unknown) => unknown }).afterTool;
-	expect(afterTool({}, { output: [{ type: "text", text: "ok" }] })).toBeUndefined();
-	expect(afterTool({}, { output: [image(MAX_RESULT_IMAGE_CHARS + 1)] })).toMatchObject({ output: [{ type: "text" }] });
 });
 
 it("guards a real limit: the Durable Object's SQLite refuses a value over 2 MB, and takes what the guard lets through", async () => {

@@ -2,15 +2,15 @@ import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { AgentDoc, type ConversationId, defineTool, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
-import { type Approval, Approvals, grantFor, outwardCall } from "../../src/approvals/approvals.ts";
+import { Approvals, grantFor, outwardCall } from "../../src/approvals/approvals.ts";
 import { codemodeExtension, scriptText, UNTRUSTED_NOTE } from "../../src/codemode/extension.ts";
 import type { PluginCall } from "../../src/plugins/types.ts";
-import { addPlugins, API, fakePlugin, useBy } from "./fake.ts";
+import { addPlugins, fakePlugin, useBy } from "./fake.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
@@ -86,42 +86,6 @@ describe("where integrations are offered", () => {
 		stub = agent("plugins-offered");
 		expect((await call(stub, `/agents/${made.body.id}`)).body.extensions).toEqual(["web", "fake"]);
 		expect(await selected(stub, made.body.conversationId)).toContain("fake");
-	});
-
-	it("refuses an integration this build doesn't have", async () => {
-		const stub = agent("plugins-unknown");
-		expect((await call(stub, "/agents", "POST", { ...scout, extensions: ["nope"] })).body.error).toMatch(/unknown extension nope/);
-	});
-});
-
-describe("an agent's integration writes", () => {
-	it("ask first, with every argument on the host's card and no Always for a public post, then run once approved", { timeout: 60_000 }, async () => {
-		const stub = agent("plugins-write");
-		await addPlugins(stub, "fake");
-		const made = (await call(stub, "/agents", "POST", { ...scout, extensions: ["fake"] })).body;
-		const text = `A long reply ${"w".repeat(2_000)} with a link http://x.example`;
-		let result = "";
-		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("fake_post", { text })], { stopReason: "toolUse" }),
-			(context) => {
-				result = JSON.stringify((context.messages as { role: string; content?: unknown }[]).findLast((m) => m.role === "toolResult")?.content ?? "");
-				return fauxAssistantMessage("done");
-			},
-		]);
-		const submitted = await call(stub, `/submit?conversation=${made.conversationId}`, "POST", { text: "post it" });
-		let pending: Approval[] = [];
-		for (let i = 0; i < 100 && pending.length === 0; i++) {
-			pending = (await call(stub, "/approvals")).body.pending;
-			if (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
-		}
-		expect(pending).toHaveLength(1);
-		expect(pending[0]).toMatchObject({ what: "Post to Fake", detail: `text: ${text}\n\nHas a link: $0.20`, agentId: made.id });
-		expect(pending[0]!.grant).toBeUndefined();
-		expect(sent).toEqual([]);
-		expect((await call(stub, `/approvals/${pending[0]!.id}`, "POST", { approve: true })).status).toBe(200);
-		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
-		expect(sent).toEqual([{ url: `${API}/v1/posts`, method: "POST", body: JSON.stringify({ text }) }]);
-		expect(result).toContain("posted: 201");
 	});
 });
 

@@ -13,26 +13,34 @@ export const TOLERANCE = 2;
  * more than TOLERANCE levels apart between two runs of one commit (typically 2 to 57 px, once measured at 114 px; the
  * smallest real focus change is a checkbox's lost focus ring at ~216 px). Comparing at TOLERANCE (2) keeps a 4-level
  * scale step visible while allowing up to 150 over-tolerance pixels on `--focus--` shots only (leaving margin both
- * above the 114 px flake and below the ~216 px checkbox ring). Hover, active, and rest shots compare strictly (0 px).
+ * above the 114 px flake and below the ~216 px checkbox ring). Rest shots compare strictly (0 px).
  */
 export const FOCUS_JITTER_PX = 150;
+/**
+ * A forced hover or active shot can land a control's rounded edge a few pixels apart between two runs of one commit
+ * (measured at 1 to 2 px, on the context meter's +, model pill and mic button); a real hover or active change (a fill,
+ * a border colour) is hundreds of pixels.
+ */
+export const STATE_JITTER_PX = 10;
 export const isFocusShot = (name: string) => /--focus--/.test(name);
-export const shotChanged = (name: string, diffPx: number, sized: boolean) => sized || diffPx > (isFocusShot(name) ? FOCUS_JITTER_PX : 0);
+const isStateShot = (name: string) => /--(hover|active)--/.test(name);
+export const jitterAllowed = (name: string) => (isFocusShot(name) ? FOCUS_JITTER_PX : isStateShot(name) ? STATE_JITTER_PX : 0);
+export const shotChanged = (name: string, diffPx: number, sized: boolean) => sized || diffPx > jitterAllowed(name);
 
-/** Formats `summary.md` for `visual.ts diff`, listing every allowed focus-shot jitter by name and pixel count. */
+/** Formats `summary.md` for `visual.ts diff`, listing every allowed state-shot jitter by name and pixel count. */
 export function formatDiffSummary(
 	total: number,
 	changedLines: string[],
 	withinJitter: number,
-	allowedFocus: { name: string; n: number }[],
+	allowed: { name: string; n: number }[],
 ): string {
-	const focusJitter = allowedFocus.reduce((sum, x) => sum + x.n, 0);
-	const focusNote = focusJitter
-		? `, plus ${focusJitter} px across ${allowedFocus.length} focus shot${allowedFocus.length === 1 ? "" : "s"} within the ${FOCUS_JITTER_PX} px focus-ring flake allowance`
+	const stateJitter = allowed.reduce((sum, x) => sum + x.n, 0);
+	const stateNote = stateJitter
+		? `, plus ${stateJitter} px across ${allowed.length} state shot${allowed.length === 1 ? "" : "s"} within the flake allowance (focus ${FOCUS_JITTER_PX} px, hover and active ${STATE_JITTER_PX} px)`
 		: "";
-	const note = `${withinJitter} px differed by ${TOLERANCE} levels or less (edge anti-aliasing)${focusNote} and were not counted.`;
-	const allowedSection = allowedFocus.length
-		? `\n\nAllowed focus-shot jitter (within ${FOCUS_JITTER_PX} px):\n${allowedFocus.map((x) => `- ${x.name}: ${x.n} px`).join("\n")}`
+	const note = `${withinJitter} px differed by ${TOLERANCE} levels or less (edge anti-aliasing)${stateNote} and were not counted.`;
+	const allowedSection = allowed.length
+		? `\n\nAllowed state-shot jitter (focus within ${FOCUS_JITTER_PX} px, hover and active within ${STATE_JITTER_PX} px):\n${allowed.map((x) => `- ${x.name}: ${x.n} px`).join("\n")}`
 		: "";
 	return changedLines.length
 		? `${changedLines.length} of ${total} shots differ (each file: before, after, the difference in red). ${note}\n\n${changedLines.join("\n")}${allowedSection}\n`

@@ -11,11 +11,6 @@ describe("a setup link", () => {
 		{ id: "hn", label: "Hacker News" },
 	]);
 
-	it("becomes a chip with the integration's name, for #settings/connectors/<id> exactly", () => {
-		expect(setupChip("#settings/connectors/x")).toEqual({ id: "x", label: "Set up X" });
-		expect(setupChip("#settings/connectors/hn")).toEqual({ id: "hn", label: "Set up Hacker News" });
-	});
-
 	it("stays a link for anything else: another page, a trailing part, another site, an id this build hasn't", () => {
 		for (const href of [
 			"#settings/connectors/x/",

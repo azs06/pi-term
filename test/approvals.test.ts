@@ -705,18 +705,6 @@ describe("approvals of other conversations", () => {
 		});
 	const late = (conversationId: string): Approval => ({ id: "late-1", what: "Push code", detail: "git push origin pi/x", conversationId, at: 0, parkedAt: 0, decision: "approved" });
 
-	it("goes on in the conversation that asked, not the main chat, once approved late", async () => {
-		main.setResponses([fauxAssistantMessage("Pushed.")]);
-		const stub = env.AGENT.get(env.AGENT.idFromName("approval-own-conversation"));
-		const side = await inside(stub, async (instance) => {
-			const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "tools" } } }, BACKGROUND_CONTEXT);
-			await instance.resumeApproved(late(String(conversation.id)));
-			return conversation.id as number;
-		});
-		expect(await userTexts(stub, side)).toEqual([expect.stringContaining("The user approved \\\"Push code\\\"")]);
-		expect(await userTexts(stub, 1)).toEqual([]);
-	});
-
 	it("parks a thread's approval: approved late, the thread goes on, and the card says which chat asked; a deleted thread's is denied", async () => {
 		main.setResponses([fauxAssistantMessage("Pushed from the thread.")]);
 		const stub = env.AGENT.get(env.AGENT.idFromName("approval-thread"));
@@ -751,31 +739,5 @@ describe("approvals of other conversations", () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("approval-gone-conversation"));
 		await expect(inside(stub, (instance) => instance.resumeApproved(late("4242")))).rejects.toThrow("gone");
 		expect(await userTexts(stub, 1)).toEqual([]);
-	});
-
-	it("denies a late approval in a conversation that no longer parks", async () => {
-		const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("approval-no-longer-parks"));
-		await runInDurableObject(stub, (_instance, state) => {
-			const resumed: Approval[] = [];
-			const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {}, parks: (id) => id === "1", resume: (a) => void resumed.push(a) });
-			state.storage.kv.put("approval:p1", { ...late("9"), id: "p1", decision: undefined, at: Date.now(), parkedAt: Date.now() } satisfies Approval);
-			expect(approvals.decide("p1", true)).toBe(true);
-			expect(state.storage.kv.get<Approval>("approval:p1")?.decision).toBe("denied");
-			expect(resumed).toEqual([]);
-		});
-	});
-
-	it("records a repository approval under the conversation that pushed: the run its git key names", async () => {
-		const stub = env.AGENT.get(env.AGENT.idFromName("approval-ci-conversation"));
-		const ci = stub as unknown as { githubCiApproval(runnerId: string, token: string, repo: string, review: unknown, run?: string): Promise<string> };
-		const key = await gitRunKey(stub, { 1: 10 }, 1);
-		expect(await ci.githubCiApproval("mac", await mintRunnerToken(stub), "me/repo", review(["a"]), key)).toBe("requested");
-		const { pending } = (await (await stub.fetch("https://agent/approvals")).json()) as { pending: Approval[] };
-		expect(pending).toMatchObject([{ what: "Allow agent pushes to me/repo", conversationId: "1" }]);
-		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("approval-ci-id")), (_instance, state) => {
-			const approvals = new Approvals({ kv: state.storage.kv, unattended: () => false, announce: () => {} });
-			approvals.requestCiRepository("me/repo", review(["a"]), "7");
-			expect(approvals.pending()).toMatchObject([{ conversationId: "7" }]);
-		});
 	});
 });

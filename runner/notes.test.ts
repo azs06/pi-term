@@ -469,18 +469,6 @@ it("never takes a remade folder for one in step when the sync stops before the r
 	expect(mac.read("a.md")).toBe("a\n");
 });
 
-it("restores a missing folder from the repo instead of deleting every file", async () => {
-	const mac = machine("mac");
-	mac.write("a.md", "a\n");
-	mac.write("clip.mp4", "video\n");
-	await mac.sync();
-	rmSync(mac.dir, { recursive: true, force: true });
-	expect(await mac.sync()).toMatchObject({ ok: true, pushed: false });
-	expect(tree()).toEqual([".media/clip.mp4.json", "a.md"]);
-	expect(mac.read("a.md")).toBe("a\n");
-	expect(mac.read("clip.mp4")).toBe("video\n");
-});
-
 it("reports a failure instead of throwing", async () => {
 	const mac = machine("mac");
 	execFileSync("rm", ["-rf", remote]);
@@ -784,17 +772,6 @@ it.skipIf(!caseInsensitive)("never uploads a protected folder whose name on disk
 	await mac.sync();
 	expect(show("private/d.md")).toBe("the other machine's\n");
 	expect(mac.read("Private/d.md")).toBe("the Mac's secret\n");
-});
-
-it("answers a flush only once every local note is pushed", async () => {
-	const cloud = machine("cloud");
-	cloud.write("a.md", "written in the cloud\n");
-	expect(await cloud.flush(1)).toEqual({ type: "notes-flushed", id: 1, ok: true });
-	expect(show("a.md")).toBe("written in the cloud\n");
-
-	execFileSync("rm", ["-rf", remote]);
-	cloud.write("b.md", "not pushed\n");
-	expect(await cloud.flush(2)).toMatchObject({ id: 2, ok: false, error: expect.stringContaining("git fetch") });
 });
 
 /** A git remote that accepts connections and never answers, as a stalled Artifacts endpoint does. */

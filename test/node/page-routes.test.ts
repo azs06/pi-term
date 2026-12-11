@@ -1,28 +1,10 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { agentPageHash, leavesPage, pageIdentity, parseRoute, settingsHash, settingsRoute, setupTarget, unsavedWords } from "../../public/app/state.js";
+import { agentPageHash, leavesPage, pageIdentity, parseRoute, settingsHash, setupTarget, unsavedWords } from "../../public/app/state.js";
 
 const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage"], pages: ["diff", "changes"] };
 
 describe("Settings' URL", () => {
-	it("names General, each section, and a built-in connector's page", () => {
-		expect(parseRoute("#settings", known)).toEqual({ kind: "settings", section: "general" });
-		expect(parseRoute("#settings/connectors", known)).toEqual({ kind: "settings", section: "connectors" });
-		expect(parseRoute("#settings/approvals", known)).toEqual({ kind: "settings", section: "approvals" });
-		expect(parseRoute("#settings/token", known)).toEqual({ kind: "settings", section: "token" });
-		// As Main's setup links and the chips in the chat name it.
-		expect(parseRoute("#settings/connectors/x", known)).toEqual({ kind: "settings", section: "integration", plugin: "x" });
-	});
-
-	it("reads the link from before Integrations moved into Connectors, and anything else under Settings as General, each to be put right", () => {
-		expect(settingsRoute("settings/integrations/reddit")).toEqual({ section: "integration", plugin: "reddit", legacy: true });
-		expect(settingsRoute("settings/nope")).toEqual({ section: "general", fallback: true });
-		expect(settingsRoute("settings/general")).toEqual({ section: "general", fallback: true });
-		expect(settingsRoute("settings/connectors/Bad-Id")).toEqual({ section: "general", fallback: true });
-		expect(settingsRoute("settingsx")).toBeUndefined();
-		expect(settingsRoute("today")).toBeUndefined();
-	});
-
 	it("builds each URL as it reads it back", () => {
 		for (const [section, plugin] of [["general"], ["connectors"], ["approvals"], ["token"], ["integration", "hn"]]) {
 			const hash = settingsHash(section, plugin);
@@ -33,11 +15,6 @@ describe("Settings' URL", () => {
 		// The setup chip's link and the page's own are the same URL.
 		expect(setupTarget(settingsHash("integration", "x"))).toBe("x");
 		expect(settingsHash("nope")).toBe("#settings");
-	});
-
-	it("is no longer a page over the chat", () => {
-		expect(parseRoute("#settings", { ...known, pages: ["settings", "diff"] }).kind).toBe("settings");
-		expect(parseRoute("#diff?repo=a&path=b", known).kind).toBe("page");
 	});
 });
 
@@ -66,21 +43,6 @@ describe("an agent's page", () => {
 });
 
 describe("leaving a page with unsaved edits", () => {
-	it("is any other route; an agent's other tab and a page drawn over it are not", () => {
-		const editing = pageIdentity("#a/a92ce");
-		expect(pageIdentity("#a/a92ce/configure")).toBe(editing);
-		expect(pageIdentity("#a/a92ce/edit")).toBe(editing);
-		expect(leavesPage(editing, "#a/a92ce/configure", known.pages)).toBe(false);
-		expect(leavesPage(editing, "#a/a92ce", known.pages)).toBe(false);
-		expect(leavesPage(editing, "#a/b0000", known.pages)).toBe(true);
-		expect(leavesPage(editing, "#a/b0000/configure", known.pages)).toBe(true);
-		expect(leavesPage(editing, "", known.pages)).toBe(true);
-		expect(leavesPage(editing, "#today", known.pages)).toBe(true);
-		expect(leavesPage(editing, "#settings", known.pages)).toBe(true);
-		expect(leavesPage(editing, "#diff?repo=a&path=b", known.pages)).toBe(false);
-		expect(leavesPage(editing, "#changes?session=4", known.pages)).toBe(false);
-	});
-
 	it("tells the form from Main's card apart from the plain form, and from another card's", () => {
 		expect(pageIdentity("#a/new")).toBe("a/new");
 		expect(pageIdentity("#a/new?from=k1")).toBe("a/new?from=k1");

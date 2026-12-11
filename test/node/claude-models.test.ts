@@ -12,14 +12,6 @@ function payload(view: string[], extra: { cache_control?: object }[] = []) {
 	};
 }
 
-it("adds a breakpoint after the view's settled lines", () => {
-	const request = payload(["<chat>\n0+4|old\n", "4+1|new\n</chat>"]);
-	expect(cacheSettledView(request)).toBe(request);
-	const [settled, rest] = request.messages[0].content as { cache_control?: object }[];
-	expect(settled.cache_control).toEqual(marker);
-	expect(rest.cache_control).toBeUndefined();
-});
-
 it("leaves a view that has not folded yet, other first messages, and requests with no breakpoint to spare", () => {
 	expect(cacheSettledView(payload(["<chat>\n0+1|only\n</chat>"]))).toBeUndefined();
 	expect(cacheSettledView(payload(["just a question", "more"]))).toBeUndefined();

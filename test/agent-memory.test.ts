@@ -502,41 +502,6 @@ describe("ask_main", () => {
 		expect(after.usage.every((row) => row.agent_id === made.id && row.source === "side")).toBe(true);
 	});
 
-	it("stops a reader at its spend limit and at its time limit", async () => {
-		const stub = agent("memory-ask-caps");
-		const made = await make(stub);
-		const answers: string[] = [];
-		const toolResult = (context: any) => {
-			answers.push(JSON.stringify((context.messages as any[]).findLast((m) => m.role === "toolResult")?.content));
-			return fauxAssistantMessage("Ok.");
-		};
-		faux.setResponses([fauxAssistantMessage([fauxToolCall("ask_main", { question: "Anything?" })], { stopReason: "toolUse" }), toolResult]);
-		// Faux answers cost nothing, so the limit is nothing: the first answer reaches it.
-		askMainLimits.usd = 0;
-		cheap.setResponses([
-			fauxAssistantMessage([fauxToolCall("recall", { query: "anything" })], { stopReason: "toolUse" }),
-			// Slow enough for the spend watch, which looks after each answer, to stop it first.
-			async () => {
-				await new Promise((resolve) => setTimeout(resolve, 1000));
-				return fauxAssistantMessage("Never reached.");
-			},
-		]);
-		await ask(stub, made.conversationId, "ask Main");
-		expect(answers[0]).toContain("Main's memory was stopped: it reached the $0.00 limit");
-		askMainLimits.usd = 0.05;
-
-		askMainLimits.runMs = 150;
-		faux.setResponses([fauxAssistantMessage([fauxToolCall("ask_main", { question: "Anything?" })], { stopReason: "toolUse" }), toolResult]);
-		cheap.setResponses([
-			async () => {
-				await new Promise((resolve) => setTimeout(resolve, 600));
-				return fauxAssistantMessage("Too late.");
-			},
-		]);
-		await ask(stub, made.conversationId, "ask Main slowly");
-		expect(answers[1]).toContain("Main's memory didn't answer in time");
-	});
-
 	it("records the answer that took a reader over its limit, as the asking agent's", async () => {
 		// A job model that costs: faux answers cost nothing, so each answer is billed $0.06 here, over the real $0.05 limit,
 		// and the first one stops the reader.

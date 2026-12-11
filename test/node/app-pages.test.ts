@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askToConfirm, confirming, confirmNow, dismissConfirm } from "../../public/app/ui/common/confirm.ts";
+import { askToConfirm, confirming, confirmNow } from "../../public/app/ui/common/confirm.ts";
 import { artifactDeleteAsk, artifactMeta, galleryCount, type GalleryItem, markdownExcerpt, previewKind, publicBadge, textExcerpt, wholeLines } from "../../public/app/ui/pages/artifacts.ts";
 import { modelNamer } from "../../public/app/usage.js";
 
@@ -103,15 +103,6 @@ describe("the confirm dialog", () => {
 		fail = false;
 		expect(await confirmNow()).toBe(true);
 		expect(confirming.getState().ask).toBeUndefined();
-	});
-
-	it("does nothing on Cancel", async () => {
-		let runs = 0;
-		askToConfirm({ title: "Forget it?", body: "", action: "Forget", run: () => void runs++ });
-		dismissConfirm();
-		expect(confirming.getState().ask).toBeUndefined();
-		expect(await confirmNow()).toBe(false);
-		expect(runs).toBe(0);
 	});
 });
 

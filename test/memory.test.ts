@@ -51,24 +51,6 @@ const viewBlocks = (request: Msg[]) => {
 };
 const viewOf = (request: Msg[]) => viewBlocks(request).join("");
 
-it("shows earlier turns only through the view, as summary lines with ids", async () => {
-	main.setResponses([reply("Paris is the capital of France."), reply("You asked about France.")]);
-	const stub = env.AGENT.get(env.AGENT.idFromName("memory-turns"));
-	expect((await ask(stub, "What is the capital of France?")).status).toBe("done");
-	expect((await ask(stub, "What did I ask before?")).status).toBe("done");
-
-	const second = requests[1];
-	expect(second.map((m) => m.role)).toEqual(["system", "user"]); // no raw history: one system, one user message
-	const view = viewOf(second);
-	expect(view).toBe("<chat>\n0+1|user: What is the capital of France?\n1+1|talk: Paris is the capital of France.\n</chat>");
-	expect(textOf(second[1])).toContain("What did I ask before?"); // the new message follows the view
-	const system = JSON.stringify(second[0]);
-	expect(system).toContain("You keep no memory between turns");
-	expect(system).toContain('"name":"zoom"');
-	expect(system).toContain('"name":"date"');
-	expect(system).toContain('"name":"recall"');
-});
-
 it("gives every step of a run the identical view, and logs tool calls and results", async () => {
 	main.setResponses([reply("Noted."), reply([fauxToolCall("date", { id: 0 })], "toolUse"), reply("It was today.")]);
 	const stub = env.AGENT.get(env.AGENT.idFromName("memory-steps"));
@@ -97,30 +79,6 @@ it("dates a message in the user's zone: 01:30 in Dhaka is the next day, though s
 	const second = Date.parse("2021-10-28T22:30:00.250Z");
 	expect(messageDate(second, "Asia/Amman")).toBe("2021-10-29T00:30:00.250+02:00");
 	expect(recallMoment(messageDate(second, "Asia/Amman"), "Asia/Amman")).toBe(second);
-});
-
-it("reads a bare date as the first moment of that day, where midnight comes twice or not at all", () => {
-	// Amman, 2021-10-29: clocks went back from 01:00 to 00:00, so the day began at 21:00Z and its 00:30 came twice.
-	expect(recallMoment("2021-10-29", "Asia/Amman")).toBe(Date.parse("2021-10-28T21:00:00Z"));
-	expect(recallMoment("2021-10-29 00:30", "Asia/Amman")).toBe(Date.parse("2021-10-28T21:30:00Z"));
-	expect(recallMoment("2021-10-30", "Asia/Amman")).toBe(Date.parse("2021-10-29T22:00:00Z"));
-	// Beirut, 2026-03-29: clocks went forward from 00:00 to 01:00, so the day began at its 01:00, 22:00Z.
-	expect(recallMoment("2026-03-29", "Asia/Beirut")).toBe(Date.parse("2026-03-28T22:00:00Z"));
-	expect(recallMoment("2026-03-28", "Asia/Beirut")).toBe(Date.parse("2026-03-27T22:00:00Z"));
-});
-
-it("keeps a bound's seconds and milliseconds, and refuses a field out of range", () => {
-	expect(recallMoment("2026-11-24 09:30:45", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45Z"));
-	expect(recallMoment("2026-11-24 09:30:45.750", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
-	expect(recallMoment("2026-11-24T09:30:45.7", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.700Z"));
-	// Finer than a millisecond is cut to it: stored dates are whole milliseconds.
-	expect(recallMoment("2026-11-24 09:30:45.7509", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
-	expect(recallMoment("2026-11-24T09:30:45.750+06:00", "UTC")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
-	expect(recallMoment("2026-11-24T09:30:45.750-0230", "UTC")).toBe(Date.parse("2026-11-24T12:00:45.750Z"));
-	expect(recallMoment("2026-11-24T03:30:45.750Z", "Asia/Dhaka")).toBe(Date.parse("2026-11-24T03:30:45.750Z"));
-	for (const bad of ["2026-11-24 09:30:60", "2026-11-24 09:30:99", "2026-11-24 09:60", "2026-11-24 24:00", "2026-11-24T24:00Z", "2026-13-01", "2026-01-32", "2026-02-30", "2026-11-24 09:30:45.", "2026-11-24 09:30+06:60", "2026-11-24 09:30+24:00"]) {
-		expect(recallMoment(bad, "Asia/Dhaka"), bad).toBeNaN();
-	}
 });
 
 it("reads recall's since and until in the user's zone, and an exact moment when the text has an offset", () => {

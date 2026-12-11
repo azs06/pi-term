@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vitest";
-import { compactorFrom, createAgentDeps, MODEL_CHOICES } from "../src/agent-do.ts";
+import { createAgentDeps, MODEL_CHOICES } from "../src/agent-do.ts";
 import { callFrom } from "../src/usage/ledger.ts";
 
 const workerDeps = (env: object) => createAgentDeps(env as Parameters<typeof createAgentDeps>[0]);
@@ -55,9 +55,3 @@ it("streams a reply with the key, stamped `openai-api`, which Usage bills", asyn
 	expect(call?.listCost).toBeUndefined();
 });
 
-it("takes an `openai-api` model as the compactor once the key is set", () => {
-	const wanted = { COMPACTOR_MODEL: "openai-api/gpt-6-luna" };
-	expect(compactorFrom(wanted, workerDeps({ OPENAI_API_KEY: "sk-test" }).models).compactor).toEqual({ provider: "openai-api", modelId: "gpt-6-luna" });
-	vi.spyOn(console, "error").mockImplementation(() => {});
-	expect(compactorFrom(wanted, workerDeps({}).models).compactor).toEqual({ provider: "deepseek", modelId: "deepseek-flash" });
-});

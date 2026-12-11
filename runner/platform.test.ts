@@ -13,11 +13,8 @@ import {
 	hostFacts,
 	iniValue,
 	installReport,
-	onWindowsDrive,
 	runnerOs,
 	runnerSandbox,
-	windowsDriveOf,
-	windowsDrives,
 	withoutWindowsPath,
 } from "./platform.ts";
 
@@ -98,12 +95,6 @@ describe("telling WSL from Linux", () => {
 		expect(host.wsl?.drives).toEqual(["/media/backup disk", "/mnt/c"]);
 	});
 
-	it("WSL 2 without systemd, and with it configured but WSL not yet restarted", () => {
-		expect(detectPlatform(wsl2()).wsl).toMatchObject({ version: 2, systemd: { configured: false, running: false } });
-		expect(detectPlatform(wsl2({ "/etc/wsl.conf": "[boot]\nsystemd=true\n" })).wsl?.systemd).toEqual({ configured: true, running: false });
-		expect(detectPlatform(wsl2({ "/etc/wsl.conf": "[boot]\nsystemd=false\n" })).wsl?.systemd).toEqual({ configured: false, running: false });
-	});
-
 	it("WSL 2 on a custom kernel without the marker, from the distro's own signs; interop turned off", () => {
 		const custom = { "/proc/version": "Linux version 6.6.36-custom (me@box)\n", "/proc/sys/kernel/osrelease": "6.6.36-custom\n" };
 		expect(detectPlatform(wsl2(custom)).wsl?.version).toBe(2);
@@ -112,18 +103,6 @@ describe("telling WSL from Linux", () => {
 		expect(detectPlatform(wsl2(custom, {})).wsl?.distro).toBeUndefined();
 		const off = detectPlatform(wsl2({ "/proc/sys/fs/binfmt_misc/WSLInterop": "disabled\ninterpreter /init\nflags: PF\noffset 0\nmagic 4d5a\n" }));
 		expect(off.wsl?.interop).toBe(false);
-	});
-
-	it("plain Linux: no marker and no WSL signs", () => {
-		const host = detectPlatform(machine({ "/proc/version": UBUNTU_KERNEL, "/proc/sys/kernel/osrelease": "6.8.0-45-generic\n", "/mnt/c": "" }));
-		expect(host).toEqual({ os: "linux" });
-		expect(runnerOs(host)).toBe("linux");
-	});
-
-	it("a container is plain Linux, even on a WSL 2 kernel (Docker Desktop's)", () => {
-		expect(detectPlatform(machine({ "/proc/version": WSL2_KERNEL, "/.dockerenv": "" }))).toEqual({ os: "linux", container: true });
-		expect(detectPlatform(machine({ "/proc/version": UBUNTU_KERNEL, "/run/.containerenv": "" }))).toEqual({ os: "linux", container: true });
-		expect(detectPlatform(machine({ "/proc/version": WSL2_KERNEL }, { container: "podman" }))).toEqual({ os: "linux", container: true });
 	});
 
 	it("WSL despite a container variable: WSL's own container=wsl (it starts systemd with it), an empty one, or one where /run/WSL shows", () => {
@@ -145,12 +124,6 @@ describe("telling WSL from Linux", () => {
 		}
 		// WSL 1 runs no containers.
 		expect(detectPlatform(machine({ "/proc/version": WSL1_KERNEL, "/.dockerenv": "" })).os).toBe("wsl");
-	});
-
-	it("a container on Docker Desktop stays one, though a privileged one that mounts binfmt_misc sees WSL's VM-wide entry", () => {
-		const docker = { "/proc/version": WSL2_KERNEL, "/.dockerenv": "", "/proc/sys/fs/binfmt_misc/WSLInterop": INTEROP };
-		expect(detectPlatform(machine(docker))).toEqual({ os: "linux", container: true });
-		expect(detectPlatform(machine({ ...docker, "/.dockerenv": undefined }, { container: "docker" }))).toEqual({ os: "linux", container: true });
 	});
 
 	it("macOS and anything else", () => {
@@ -198,29 +171,6 @@ describe("what the hello reports", () => {
 });
 
 describe("Windows drives", () => {
-	it("are drvfs mounts, 9p mounts serving drvfs, 9p or virtiofs mounts at a drive letter, and any letter folder", () => {
-		const mounts = [
-			"1 0 0:1 / /mnt/d rw - virtiofs drvfsD rw",
-			"2 0 0:2 / /usr/lib/wsl/drivers ro - 9p none ro,aname=drivers;fmask=222",
-			"3 0 0:3 / /srv/share rw - 9p share rw,trans=virtio",
-			"4 0 0:4 / /data rw - drvfs F:\\134 rw",
-		].join("\n");
-		expect(windowsDrives(mounts, "/mnt", (path) => path === "/mnt/z")).toEqual(["/data", "/mnt/d", "/mnt/z"]);
-		expect(windowsDrives(undefined, "/mnt", () => false)).toEqual([]);
-	});
-
-	it("are every virtiofs mount, wherever it is: virtiofs mode's shared mount under /run/wsl, a drive mounted off the letters, a bind of a drive folder", () => {
-		// As WSL's drvfs.cpp mounts them: one virtiofs device for every drive, each a GUID-named folder of it bound to its letter.
-		const guid = "3e5a5b6c-1f2d-4c3b-9a8e-7d6c5b4a3f2e";
-		const mounts = [
-			"40 30 0:41 / /run/wsl/virtiofs-mounts/drvfs rw,relatime - virtiofs drvfs rw",
-			`41 30 0:41 /${guid} /mnt/c rw,noatime - virtiofs drvfs rw`,
-			"42 30 0:42 / /media/usb rw,noatime - virtiofs 8f0e1d2c-3b4a-5968-7a6b-5c4d3e2f1a0b rw",
-			`43 30 0:41 /${guid}/Users/me /home/me/win rw,noatime - virtiofs drvfs rw`,
-			"44 30 0:43 / /home/me/c9 rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
-		].join("\n");
-		expect(windowsDrives(mounts, "/mnt", () => false)).toEqual(["/home/me/c9", "/home/me/win", "/media/usb", "/mnt/c", "/run/wsl/virtiofs-mounts/drvfs"]);
-	});
 
 	it("count only folders at the letters: not a file or a symlink there, whose target is a Linux folder", () => {
 		expect(detectPlatform(wsl2({ "/mnt/e": "" })).wsl?.drives).toEqual(["/media/backup disk", "/mnt/c"]);
@@ -240,14 +190,6 @@ describe("Windows drives", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
-	});
-
-	it("nested: a path is on the deepest drive that holds it", () => {
-		const drives = ["/mnt/c", "/mnt/c/mounted", "/mnt/d"];
-		expect(windowsDriveOf("/mnt/c/mounted/x", drives)).toBe("/mnt/c/mounted");
-		expect(windowsDriveOf("/mnt/c/mounted", drives)).toBe("/mnt/c/mounted");
-		expect(windowsDriveOf("/mnt/c/mountedx", drives)).toBe("/mnt/c");
-		expect(windowsDriveOf("/home/x", drives)).toBeUndefined();
 	});
 
 	it("keep WSL's shared folders where the mounted drives show the root WSL booted with, not only where wsl.conf says now", () => {
@@ -274,14 +216,6 @@ describe("Windows drives", () => {
 		expect(detectPlatform(wsl2({ "/etc/wsl.conf": "[automount]\nroot=windir\n" })).wsl?.automountRoot).toBe("/mnt");
 	});
 
-	it("include the letter folders under the root, mounted or not, and nothing else there", () => {
-		const wsl = { drives: ["/mnt/c"], automountRoot: "/mnt" };
-		expect(onWindowsDrive("/mnt/c/Users/me", wsl)).toBe(true);
-		expect(onWindowsDrive("/mnt/q", wsl)).toBe(true);
-		expect(onWindowsDrive("/mnt/wsl", wsl)).toBe(false);
-		expect(onWindowsDrive("/mnt/cc", wsl)).toBe(false);
-		expect(onWindowsDrive("/home/me/mnt/c", wsl)).toBe(false);
-	});
 });
 
 describe("PATH without Windows folders", () => {

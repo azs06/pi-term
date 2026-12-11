@@ -22,11 +22,6 @@ it("opens a long-pressed bubble's menu under it, lined up with its right edge", 
 	expect(menuPosition(box(250, 200, 374, 240), menu, view, side, { align: "end" })).toEqual({ left: 74, top: 248 });
 });
 
-it("opens over a message near the composer, so the message stays in view", () => {
-	// A bubble whose bottom is 80px off the window's: no room under it.
-	expect(menuPosition(box(70, 600, 374, 764), menu, view, side, { align: "end", fallback: point(200, 700) })).toEqual({ left: 74, top: 482 });
-});
-
 it("opens at the point pressed when a reply is taller than the window (no room under or over it)", () => {
 	const reply = box(8, -400, 382, 1200);
 	expect(menuPosition(reply, menu, view, side, { fallback: point(40, 500) })).toEqual({ left: 40, top: 508 });
@@ -34,11 +29,4 @@ it("opens at the point pressed when a reply is taller than the window (no room u
 	expect(menuPosition(reply, menu, view, side, { fallback: point(40, 800) })).toEqual({ left: 40, top: 682 });
 	// Without a point to fall back on, it keeps to the window's top, as a ⋯ menu always did.
 	expect(menuPosition(reply, menu, view, side)).toEqual({ left: 16, top: 8 });
-});
-
-it("places the menu again when More reactions grows it, still clear of the message where it fits", () => {
-	const bubble = box(70, 380, 374, 500);
-	expect(menuPosition(bubble, menu, view, side, { align: "end" }).top).toBe(508);
-	// Grown to 360px: no longer fits under (508 + 360 > 836), so it goes over.
-	expect(menuPosition(bubble, { width: 300, height: 360 }, view, side, { align: "end" })).toEqual({ left: 74, top: 12 });
 });

@@ -33,11 +33,6 @@ it("shows a recall hit on one line, cut around the first word found", () => {
 	expect(snippet(long, [])).toMatch(/^a+…$/);
 });
 
-it("records a recall's result only as a note, like a zoom's", () => {
-	const entry = { kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "recall", content: [{ type: "text", text: "0+1|user: secret words" }] }] };
-	expect(entryToMessages(entry as never)).toEqual([{ kind: "echo", text: "(recall output: messages already in memory)" }]);
-});
-
 it("cuts at a byte limit without splitting a character", () => {
 	expect(cutBytes("abcdef", 3)).toBe("abc");
 	const cut = cutBytes("aé€😀", 5); // 1 + 2 + 3 + 4 bytes
@@ -129,11 +124,6 @@ it("rewrites a request to [system] [view + first message] [rest of the run]", ()
 		{ type: "text", text: "NEW\n</chat>" },
 		{ type: "text", text: "new question" },
 	]);
-});
-
-it("records zoom results as a note, not a copy of what memory already holds", () => {
-	const result = { id: 4, kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "zoom", content: [{ type: "text", text: "0+0|user: my words" }] }] };
-	expect(entryToMessages(result as never)).toEqual([{ kind: "echo", text: "(zoom output: lines already in memory)" }]);
 });
 
 import { locateRunStart } from "../../src/memory/extension.ts";

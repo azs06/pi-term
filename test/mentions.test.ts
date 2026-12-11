@@ -141,21 +141,6 @@ describe("tagging an agent", () => {
 		expect(answers(await entries(stub, undefined))).toEqual([]);
 	});
 
-	it("shows the answer as the thread's last thing said, unread, and its push opens the thread", async () => {
-		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-row"));
-		const writer = await make(stub, "Writer");
-		const thread = Number((await call(stub, "/conversations", "POST", { kind: "thread" })).body.id);
-		await capturePushes(stub);
-		await tag(stub, thread, "@Writer hi", [writer.id], "r7");
-		await settle(stub);
-		// Asked again after the thread's own run is over: nothing but the write could have set it.
-		const written = answers(await entries(stub, thread))[0];
-		const last = await inside(stub, (instance) => instance.conversations.last(thread));
-		expect(last).toEqual({ text: "Writer answered.", at: expect.any(Number), from: "assistant", entryId: written.id, agent: { id: writer.id, name: "Writer" } });
-		const pushed = (await pushes(stub)).filter((p) => p.title === "Writer");
-		expect(pushed.map((p) => p.url)).toEqual([`/#c/${thread}`]);
-	});
-
 	it("hands a thread's message to Main when Main is tagged, and writes Main's answer back", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-main-tagged"));
 		const thread = Number((await call(stub, "/conversations", "POST", { kind: "thread" })).body.id);

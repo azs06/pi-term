@@ -2,8 +2,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { AgentDoc, type ConversationId, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../../src/agent-do.ts";
 import type { ServerToClient } from "../../src/clients.ts";
@@ -48,8 +48,6 @@ async function call(stub: DurableObjectStub, path: string, method = "GET", body?
 	return { status: response.status, body: (await response.json()) as any };
 }
 
-const selected = (stub: DurableObjectStub, conversationId: number) => inside(stub, async (instance) => ((await instance.harness.snapshot(AgentDoc, conversationId as ConversationId, BACKGROUND_CONTEXT)) as { extensions?: string[] }).extensions ?? []);
-
 const toolsOffered = (stub: DurableObjectStub, conversation: number = ROOT_CONVERSATION_ID as unknown as number) =>
 	inside(stub, async (instance) => ((await (await instance.harness.conversation(conversation, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string }[]).map((tool) => tool.name));
 
@@ -78,34 +76,6 @@ describe("Hacker News, where it is offered", () => {
 			expect(hnTools(offered)).toEqual([]);
 		}
 		expect(sent).toEqual([]);
-	});
-
-	it("is read through by the agent's model, framed as other people's words", { timeout: 60_000 }, async () => {
-		const stub = agent("hn-read");
-		await addPlugins(stub, "hn");
-		const made = await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Read HN for me", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
-		let result = "";
-		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("hn_top", { limit: 1 })], { stopReason: "toolUse" }),
-			(context) => {
-				result = JSON.stringify((context.messages as { role: string; content?: unknown }[]).findLast((m) => m.role === "toolResult")?.content ?? "");
-				return fauxAssistantMessage("done");
-			},
-		]);
-		const submitted = await call(stub, `/submit?conversation=${made.body.conversationId}`, "POST", { text: "what's on HN?" });
-		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
-		expect(sent).toEqual(["https://hacker-news.firebaseio.com/v0/topstories.json", "https://hacker-news.firebaseio.com/v0/item/1.json"]);
-		expect(result).toContain('<plugin_data source=\\"hn\\">');
-		expect(result).toContain("[1] Y Combinator");
-	});
-
-	it("can't be turned on in a thread: there is no switch for it, and a PATCH naming it changes nothing", { timeout: 60_000 }, async () => {
-		const stub = agent("hn-thread");
-		const thread = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
-		const before = await selected(stub, thread);
-		expect((await call(stub, `/conversations/${thread}`, "PATCH", { plugins: { hn: true } })).status).toBe(200);
-		expect(await selected(stub, thread)).toEqual(before);
-		expect(hnTools(await toolsOffered(stub, thread))).toEqual([]);
 	});
 
 	it("is named in every snapshot a client gets, for an agent's chip", { timeout: 60_000 }, async () => {

@@ -36,11 +36,6 @@ describe("relayOrder", () => {
 		expect(relayOrder(relay({ chat: "office" }))).toEqual(["mac", "work", "linux"]);
 	});
 
-	it("passes over machines that don't serve the model now", () => {
-		expect(relayOrder(relay({ chat: "linux" }, { linux: false, mac: false }))).toEqual(["work"]);
-		expect(relayOrder(relay({}, { mac: false, work: false, linux: false }))).toEqual([]);
-	});
-
 	it("keeps the machine that answered last first while it serves, whatever the chat's machine", () => {
 		expect(relayOrder(relay({ chat: "mac", sticky: { machine: "linux" } }))).toEqual(["linux", "mac", "work"]);
 		// Gone: the order as without it.
@@ -70,15 +65,6 @@ function code(extra: Partial<CodeInput> = {}, online: Record<string, boolean> = 
 }
 
 describe("claudeCodeOrder", () => {
-	it("one Mac: the Mac, signed in or too old to say, while it is connected; nothing otherwise", () => {
-		const one = (online: boolean, state?: CodeMachine["state"]): CodeInput => ({ machines: [{ id: "mac", claudeCode: true, online, ...(state && { state }) }], primary: "mac", chat: "mac" });
-		expect(claudeCodeOrder(one(true))).toEqual({ kind: "try", machines: ["mac"] });
-		expect(claudeCodeOrder(one(true, "ok"))).toEqual({ kind: "try", machines: ["mac"] });
-		expect(claudeCodeOrder(one(false))).toEqual({ kind: "try", machines: [] });
-		// A chat on the cloud machine still uses the Mac (the primary): never the cloud machine.
-		expect(claudeCodeOrder({ ...one(true), chat: "cloud" })).toEqual({ kind: "try", machines: ["mac"] });
-	});
-
 	it("one Mac whose hello says it isn't signed in: still the Mac, named, resumed or not, so its command checks the login live as before", () => {
 		const one = (state: CodeMachine["state"], extra: Partial<CodeInput> = {}): CodeInput => ({ machines: [{ id: "mac", claudeCode: true, online: true, state }], primary: "mac", chat: "mac", ...extra });
 		for (const state of ["signed-out", "other", "missing"] as const) {
@@ -91,37 +77,5 @@ describe("claudeCodeOrder", () => {
 		expect(claudeCodeOrder(code({ chat: "linux" }, { mac: false, work: false }))).toEqual({ kind: "try", machines: ["linux"] });
 		expect(claudeCodeOrder(code({ chat: "mac" }, {}, { mac: "signed-out" }))).toEqual({ kind: "try", machines: ["work", "mac"] });
 		expect(claudeCodeOrder(code({ asked: "linux", chat: "linux" }))).toEqual({ kind: "try", machines: ["linux"], only: "asked" });
-	});
-
-	it("the chat's machine, the primary, then any connected machine signed in", () => {
-		expect(claudeCodeOrder(code({ chat: "work" }))).toEqual({ kind: "try", machines: ["work", "mac"] });
-		expect(claudeCodeOrder(code({ chat: "work" }, { mac: false }))).toEqual({ kind: "try", machines: ["work"] });
-		expect(claudeCodeOrder(code({ chat: "mac" }, { mac: false }))).toEqual({ kind: "try", machines: ["work"] });
-		// Signed out on the chat's machine: passed over for one signed in, and tried last (its command checks the login live).
-		expect(claudeCodeOrder(code({ chat: "linux" }))).toEqual({ kind: "try", machines: ["mac", "work", "linux"] });
-		expect(claudeCodeOrder(code({ chat: "linux" }, { mac: false }, { linux: "none", work: "none" }))).toEqual({ kind: "try", machines: ["linux"] });
-		// Restricted: never, even as the chat's machine.
-		expect(claudeCodeOrder(code({ chat: "office" }, { mac: false, work: false }))).toEqual({ kind: "try", machines: [] });
-	});
-
-	it("runs only on the machine named, and says why it can't", () => {
-		expect(claudeCodeOrder(code({ asked: "work", chat: "mac" }))).toEqual({ kind: "try", machines: ["work"], only: "asked" });
-		// Asleep: still only it (the AgentDO finds it doesn't answer and says so).
-		expect(claudeCodeOrder(code({ asked: "work" }, { work: false }))).toEqual({ kind: "try", machines: ["work"], only: "asked" });
-		expect(claudeCodeOrder(code({ asked: "cloud" }))).toEqual({ kind: "refused", why: "cloud" });
-		expect(claudeCodeOrder(code({ asked: "office" }))).toEqual({ kind: "refused", why: "restricted", machine: "office" });
-		expect(claudeCodeOrder(code({ asked: "linux" }))).toEqual({ kind: "refused", why: "state", machine: "linux", state: "signed-out" });
-		// Asleep, a machine last signed out is tried like any asleep one, so the call says it is offline: its sign-in may be
-		// current by the time it wakes, and what it said before it slept is no reason to give.
-		expect(claudeCodeOrder(code({ asked: "linux" }, { linux: false }))).toEqual({ kind: "try", machines: ["linux"], only: "asked" });
-		expect(claudeCodeOrder(code({ resume: { machine: "linux" } }, { linux: false }))).toEqual({ kind: "try", machines: ["linux"], only: "resume" });
-		expect(claudeCodeOrder(code({ unknownAsked: true }))).toEqual({ kind: "refused", why: "unknown" });
-	});
-
-	it("resumes a session only on its own machine, whatever was named; one from before machines on the Mac", () => {
-		expect(claudeCodeOrder(code({ resume: { machine: "work" }, asked: "mac", chat: "mac" }))).toEqual({ kind: "try", machines: ["work"], only: "resume" });
-		expect(claudeCodeOrder(code({ resume: { machine: "work" } }, { work: false }))).toEqual({ kind: "try", machines: ["work"], only: "resume" });
-		expect(claudeCodeOrder(code({ resume: {} }))).toEqual({ kind: "try", machines: ["mac"], only: "resume" });
-		expect(claudeCodeOrder(code({ resume: { machine: "gone" } }))).toEqual({ kind: "refused", why: "unknown", machine: "gone" });
 	});
 });

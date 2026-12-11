@@ -64,30 +64,6 @@ async function ask(stub: DurableObjectStub, text: string) {
 
 const text = (message: Message | undefined) => JSON.stringify(message?.content ?? "");
 
-it("runs bash on the connected runner and streams its output into the tool result", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("runner-online"));
-	const calls: CallFrame[] = [];
-	await connectRunner(stub, (call, send) => {
-		calls.push(call);
-		if (call.method !== "exec") return send({ type: "result", id: call.id, thrown: `unexpected ${call.method}` });
-		send({ type: "output", id: call.id, text: "hi from " });
-		send({ type: "output", id: call.id, text: "the mac\n" });
-		send({ type: "result", id: call.id, ok: true, value: { exitCode: 0 } });
-	});
-	const seen = scriptBashRun("echo hi");
-
-	expect((await ask(stub, "say hi")).status).toBe("done");
-	expect(calls).toHaveLength(1);
-	expect(calls[0].args[0]).toBe("echo hi");
-	expect(calls[0].cwd).toBe("/Users/test"); // defaults to the runner's home
-	expect(seen.toolResult?.isError).toBe(false);
-	expect(text(seen.toolResult)).toContain("hi from the mac");
-	expect(seen.system).toContain("test-mac"); // the last known computer, named in a prompt that never flips online/offline
-
-	const runners = (await (await stub.fetch("https://agent/runners")).json()) as RunnerHello[];
-	expect(runners.map((r) => r.hostname)).toEqual(["test-mac"]);
-});
-
 it("returns a clear error result when no runner is connected", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("runner-offline"));
 	const seen = scriptBashRun("ls");

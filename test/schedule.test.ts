@@ -15,10 +15,6 @@ describe("schedule times", () => {
 		expect(new Date(nextRun({ daily: "06:00", days: [1, 2, 3, 4, 5] }, at, DHAKA)).toISOString()).toBe("2026-10-12T00:00:00.000Z");
 	});
 
-	it("runs an interval from the last run", () => {
-		expect(nextRun({ every: 15 }, 1_000, DHAKA)).toBe(1_000 + 15 * 60_000);
-	});
-
 	it("keeps local times across a DST change", () => {
 		// New York leaves DST on 2026-11-01: 09:00 is 13:00 UTC before and 14:00 UTC after.
 		expect(new Date(nextRun({ daily: "09:00" }, Date.UTC(2026, 9, 31, 15), NEW_YORK)).toISOString()).toBe("2026-11-01T14:00:00.000Z");

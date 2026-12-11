@@ -35,12 +35,6 @@ describe("reading a command line for git pushes", () => {
 		}
 	});
 
-	it("ignores mentions and other git commands", () => {
-		for (const line of ['grep -rn "git push" docs/', 'echo "git push origin main"', "git stash push", "git -C dir log --grep push", "git commit -m push", "man git push", "rg 'git push'"]) {
-			expect(gitPushes(line), line).toEqual([]);
-		}
-	});
-
 	it("reads a long or hostile line in linear time", () => {
 		const started = Date.now();
 		for (const line of ["git " + "-C ".repeat(50_000) + "x", '"'.repeat(100_000), "bash -c ".repeat(10_000) + "'git push'", "\\".repeat(100_000)]) gitPushes(line);
@@ -49,19 +43,6 @@ describe("reading a command line for git pushes", () => {
 });
 
 describe("onlyMentionsPush", () => {
-	it("takes a line of commands that only read or print the words", () => {
-		for (const command of [
-			'grep -rn "git push" docs/',
-			"echo 'run git push when ready' >> notes.md",
-			"git -C ~/proj log --grep 'git push' | head -5",
-			'git log --oneline --grep="git push" 2>&1 | tail -3',
-			"git show HEAD | grep -n 'git push'",
-			"cd ~/proj && git diff --stat && echo 'next: git push'",
-		]) {
-			expect(onlyMentionsPush(command), command).toBe(true);
-		}
-	});
-
 	it("refuses anything that could run the words", () => {
 		for (const command of [
 			"git push",

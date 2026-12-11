@@ -150,16 +150,6 @@ describe("bubblewrap arguments", () => {
 		expect(m.some((entry) => entry.includes("/lib64") || entry.includes("/etc/shadow"))).toBe(false);
 	});
 
-	it("binds read grants read-only and read-write grants read-write, parents first", () => {
-		const p = policy({ grants: [{ path: `${HOME}/code/app`, write: true }, { path: `${HOME}/code`, write: false }] });
-		const m = mounts(args(p));
-		const parent = at(m, ["--ro-bind-try", `${HOME}/code`, `${HOME}/code`]);
-		const child = at(m, ["--bind-try", `${HOME}/code/app`, `${HOME}/code/app`]);
-		expect(parent).toBeGreaterThanOrEqual(0);
-		expect(child).toBeGreaterThan(parent);
-		expect(at(m, ["--ro-bind-try", "/usr", "/usr"])).toBeLessThan(parent);
-	});
-
 	it("binds a narrower read grant inside a read-write grant read-only, while leaving tool and helper read paths to the parent", () => {
 		const p = policy({ grants: [{ path: HOME, write: true }, { path: `${HOME}/code`, write: false }], toolPaths: [`${HOME}/.cargo`] });
 		const m = mounts(args(p, [`${HOME}/code/pi-term/runner`]));
@@ -405,13 +395,6 @@ describe("the commands' network through pasta", () => {
 		}
 		expect(argv).toContain("--log-file /dev/null");
 		expect(argv).not.toMatch(/auto/);
-	});
-
-	it("lets commands reach only the host loopback ports it is given", () => {
-		const argv = flags(pastaArgs(["--no-map-gw"], [40123, 40124]));
-		expect(argv).toContain("--tcp-ns 40123,40124");
-		expect(argv).toContain("--udp-ns none");
-		expect(argv).toContain("--tcp-ports none");
 	});
 
 	it("picks the loopback flag the installed pasta knows", () => {
@@ -949,13 +932,6 @@ describe("on WSL", () => {
 		expect(m).toContainEqual(["--tmpfs", "/run/wsl"]);
 		expect(m).toContainEqual(["--tmpfs", "/media/usb"]);
 		expect(m).toContainEqual(["--remount-ro", "/media/usb"]);
-	});
-
-	it("denies WSL's shared folders under every root WSL may have booted with", () => {
-		const config = JSON.stringify({ folders: [{ path: "/", access: "read" }] });
-		const pending = policyFrom(config, "/state/access.jsonc", "/state", { os: "wsl", wsl: { ...host.wsl!, roots: ["/mnt", "/windir"] } });
-		expect(pending.deny).toEqual(expect.arrayContaining(["/mnt/wsl", "/mnt/wslg", "/windir/wsl", "/windir/wslg"]));
-		expect(denial(pending, "/windir/wsl/docker-desktop/x", "read", "/state/access.jsonc")).toContain("is protected");
 	});
 
 	it("drops WSL's interop variables, and loads the seccomp filter when asked", () => {

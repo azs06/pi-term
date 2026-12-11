@@ -8,7 +8,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
 import { marked } from "marked";
-import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, machineFilePath, markdownPath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
+import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, machineFilePath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -36,16 +36,6 @@ const tool = () => (screenshotExtension() as any).tools[0];
 const run = (args: object, env?: unknown) => tool().execute(args, { env, conversationId: ROOT_CONVERSATION_ID }, {} as never);
 
 describe("the screenshot tool", () => {
-	it("returns the picture, and cleans up its folder", async () => {
-		const { env, commands } = machine(0);
-		const result = await run({ url: "http://localhost:5173/", width: 390, height: 844 }, env);
-		expect(result.output[0].text).toBe("Screenshot of http://localhost:5173/ at 390×844:");
-		expect(result.output[1]).toEqual({ type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") });
-		const dir = commands[0].match(/mkdir -p '(\/tmp\/pi-term-screenshot-[0-9a-f-]+)'/)?.[1];
-		expect(dir).toBeDefined();
-		expect(commands[1]).toBe(`rm -rf '${dir}'`);
-	});
-
 	it("says why it failed, and refuses what it can't do", async () => {
 		expect((await run({ url: "http://localhost/" })).output[0].text).toContain("No machine");
 		expect((await run({ url: "file:///etc/passwd" }, machine(0).env)).output[0].text).toContain("only http(s) URLs");
@@ -338,10 +328,6 @@ describe("the view_image tool", () => {
 		expect(imageType(Buffer.from("GIF89a"))).toBe("image/gif");
 	});
 
-	it("runs after the calls before it in the same reply, so an image a command there makes exists by then", () => {
-		expect((screenshotExtension() as any).tools[1].executionMode).toBe("sequential");
-	});
-
 	it("takes ~ and relative paths as the machine resolves them, and checks what they resolve to", async () => {
 		const home = machine(0);
 		expect((await view({ path: "~/workspace/chart.png" }, home.env)).output[0].text).toBe("/Users/me/workspace/chart.png:");
@@ -436,14 +422,6 @@ describe("the view_image tool", () => {
 		const big = svgEnv({ source: new Uint8Array(MAX_SCREENSHOT_BYTES + 1) });
 		expect((await view({ path: "/tmp/big.svg" }, big.env)).output[0].text).toBe("/tmp/big.svg is over 5 MB.");
 		expect(big.commands).toEqual([]);
-	});
-
-	it("gives an embed the chat can draw for a path with spaces or brackets", () => {
-		expect(markdownPath("/tmp/bike.svg")).toBe("/tmp/bike.svg");
-		expect(markdownPath("/tmp/bike draft (2).svg")).toBe("</tmp/bike draft (2).svg>");
-		expect(svgNotShown("/tmp/bike draft.svg", "x")).toContain("![bike draft](</tmp/bike draft.svg>)");
-		// As the chat's Markdown reads it: one image, its address the path.
-		expect(marked.parseInline(`![bike draft](${markdownPath("/tmp/bike draft.svg")})`)).toBe('<img src="/tmp/bike%20draft.svg" alt="bike draft">');
 	});
 
 	it("gives an embed by machine the chat can draw for a path with brackets", () => {

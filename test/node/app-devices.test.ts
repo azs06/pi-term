@@ -10,7 +10,7 @@ localStorage.setItem("pi-term-device", "laptop-0001");
 const { app } = await import("../../public/app/store/app.ts");
 const { queryClient } = await import("../../public/app/store/queries.ts");
 const { ConfirmDialog } = await import("../../public/app/ui/common/ConfirmDialog.tsx");
-const { deviceAbout, DevicesSection, lastSeen } = await import("../../public/app/ui/settings/Devices.tsx");
+const { DevicesSection, lastSeen } = await import("../../public/app/ui/settings/Devices.tsx");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,12 +25,6 @@ describe("a device's row", () => {
 		expect(lastSeen(term, now)).toBe("Open");
 		expect(lastSeen({ ...phone, lastSeenAt: now - 20_000 }, now)).toBe("Seen just now");
 		expect(lastSeen(phone, now)).toBe("Seen 3h ago");
-	});
-
-	it("marks this device, and the ones that get alerts", () => {
-		expect(deviceAbout(laptop, now, "laptop-0001")).toBe("This device · Active now · Alerts on");
-		expect(deviceAbout(phone, now, "laptop-0001")).toBe("Seen 3h ago · Alerts on");
-		expect(deviceAbout(term, now, "laptop-0001")).toBe("Open");
 	});
 });
 

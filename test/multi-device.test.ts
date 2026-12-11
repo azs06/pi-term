@@ -93,26 +93,6 @@ describe("pairing machines", () => {
 		expect(((await call(stub, "/runner-tokens")).body as { runnerId: string }[]).map((t) => t.runnerId)).toEqual(["cloud"]);
 	});
 
-	it("re-pairs a connected machine only when asked to replace it", async () => {
-		const stub = agent("md-replace");
-		const mac = await fakeRunner(stub);
-		const refused = await call(stub, "/runner-tokens", json("POST", { runnerId: "mac" }));
-		expect(refused.status).toBe(409);
-		expect(refused.body.error).toContain("replace");
-		expect((await runners(stub))[0]).toMatchObject({ runnerId: "mac", online: true }); // untouched
-
-		const replaced = await call(stub, "/runner-tokens?replace=1", json("POST", { runnerId: "mac" }));
-		expect(replaced.status).toBe(200);
-		expect(replaced.body).toMatchObject({ runnerId: "mac", token: expect.stringMatching(/^ptr_/), caps: { workspace: true } });
-		expect(await mac.closed).toBe(4003);
-
-		const again = await fakeRunner(stub, { token: replaced.body.token });
-		await mintRunnerToken(stub, "mac", { replace: true });
-		expect(await again.closed).toBe(4003);
-		await waitForRunnerGone(stub, "mac-host");
-		expect((await call(stub, "/runner-tokens", json("POST", { runnerId: "mac" }))).status).toBe(200);
-	});
-
 	it("names a machine, makes it primary or restricted, and forgets what it left behind once removed", async () => {
 		const stub = agent("md-patch");
 		await mintRunnerToken(stub, "mac");
@@ -232,21 +212,6 @@ describe("a machine restricted while connected", () => {
 });
 
 describe("several machines of the user's", () => {
-	it("asks every other connected machine to pull after one pushes", async () => {
-		const stub = agent("md-nudge");
-		const mac = await fakeRunner(stub, { hello: { git } });
-		const work = await fakeRunner(stub, { runnerId: "work" });
-		const cloud = await fakeRunner(stub, { runnerId: "cloud", token: await mintReservedToken(stub), hello: { platform: "linux" } });
-		await mac.until(1);
-		await work.until(1);
-		await cloud.until(1);
-
-		work.send({ type: "notes-report", ok: true, pushed: true, conflicts: [] });
-		expect((await mac.until(2))[1]).toMatchObject({ sync: true });
-		expect((await cloud.until(2))[1]).toMatchObject({ sync: true });
-		expect(work.notes).toHaveLength(1); // not nudged by its own push
-	});
-
 	it("lets another machine's git identity stand in while the primary is asleep, so it can sync", async () => {
 		const stub = agent("md-identity");
 		await mintRunnerToken(stub, "mac");

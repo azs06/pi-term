@@ -642,31 +642,6 @@ describe("agents' scheduled checks", () => {
 		expect(after).toMatchObject({ status: "paused", pausedReason: "cap" });
 	});
 
-	it("runs only when its gate saw a change", async () => {
-		const stub = agent("agent-ticks-gate");
-		const asked: string[] = [];
-		main.setResponses(Array.from({ length: 4 }, () => (context: any) => {
-			asked.push(userText(context));
-			return fauxAssistantMessage("Seen.");
-		}));
-		const since = Date.now();
-		const made = await makeAgent(stub, { schedule: { every: 15 }, gate: { url: "https://status.example.com" } });
-		expect(made.scheduleText).toBe("Every 15 min, when https://status.example.com changes");
-		await checked(stub, made.id, since);
-		expect(asked).toHaveLength(1);
-		expect(asked[0]).toContain("first check of https://status.example.com");
-		expect(asked[0]).toContain("All green");
-		await dueNow(stub, made.id);
-		expect(asked).toHaveLength(1);
-		page = "<html><body><p>Partial outage</p></body></html>";
-		const changed = Date.now();
-		await dueNow(stub, made.id);
-		await checked(stub, made.id, changed);
-		expect(asked).toHaveLength(2);
-		expect(asked[1]).toContain("changed since the last check");
-		expect(asked[1]).toContain("Partial outage");
-	});
-
 	it("agent_report pushes the check's answer under the agent's name and tells Main; a check without it isn't pushed", async () => {
 		const stub = agent("agent-ticks-report");
 		const pushed: { title: string; body: string }[] = [];

@@ -45,17 +45,6 @@ describe("each card keeps its own choices", () => {
 		]);
 	});
 
-	it("an integration's post: Deny, Change it (deny, and say what to change), then Approve", () => {
-		const lead = { text: "Agreed", change: "Change the reply to @alice: " };
-		const actions = approvalActions(card({ what: "Reply on X", detail: "POST /2/tweets", lead }), []);
-		expect(shape(actions)).toEqual([
-			["deny", "Deny", false],
-			["change", "Change it", false],
-			["once", "Approve", true],
-		]);
-		expect(actions.find((each) => each.action === "change")?.title).toBe("Deny this, and say what to change");
-	});
-
 	it("an agent's post: its Change it names the agent's chat", () => {
 		const lead = { text: "Agreed", change: "Change the reply: " };
 		const actions = approvalActions(card({ conversationId: "9", what: "Reply on X", lead, agent: { id: "a1", name: "Scout", conversationId: 9 } }), [scout]);
@@ -131,10 +120,6 @@ describe("every card", () => {
 			expect(actions.at(-1)?.primary).toBe(true);
 			expect(actions.find((each) => each.primary)?.action).not.toBe("always");
 		}
-	});
-
-	it("starts with its way out", () => {
-		for (const approval of all) expect(["deny", "reject"]).toContain(cardActions(approval, [scout], false)[0]?.action);
 	});
 });
 

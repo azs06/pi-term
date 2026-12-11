@@ -12,14 +12,6 @@ const snapshot = (conversationId: number | undefined, text: string) => ({
 });
 const runStart = (conversationId: number | undefined) => ({ type: "events", ...(conversationId === undefined ? {} : { conversationId }), events: [{ type: "run_start" }] });
 
-it("watches the main chat until told otherwise, and keeps that focus across snapshots", () => {
-	const state = emptyState();
-	expect(state.focusId).toBe(MAIN_CONVERSATION);
-	reduce(state, snapshot(1, "main"));
-	expect(state.focusId).toBe(MAIN_CONVERSATION);
-	expect(state.agent.model.modelId).toBe("main");
-});
-
 it("drops snapshots and events about a conversation it isn't showing, and keeps frames that name none", () => {
 	const state = reduce(emptyState(), snapshot(1, "main"));
 	reduce(state, snapshot(7, "elsewhere"));

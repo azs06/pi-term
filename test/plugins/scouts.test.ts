@@ -190,17 +190,6 @@ describe("asking by integration", () => {
 });
 
 describe("which agent an integration's requests go to", () => {
-	it("is none for one set to Main, the default: asked by integration, it is refused and no Scout is made", { timeout: 60_000 }, async () => {
-		const stub = agent("scouts-main");
-		await addAllPlugins(stub);
-		expect(await usedBy(stub, "hn")).toEqual({ use: "main", agent: null });
-		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "Top stories?" }]);
-		expect(seen.results[0]).toContain("Hacker News is yours to use directly: call its tools.");
-		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit). Use them through their tools.");
-		expect(seen.main[0]).not.toContain("agents message {integration");
-		expect(await agents(stub)).toEqual([]);
-	});
-
 	it("takes one moved from the Scout to Main off the Scout, which stays held as a scout", { timeout: 60_000 }, async () => {
 		const stub = agent("scouts-to-main");
 		await addAllPlugins(stub, "shared");

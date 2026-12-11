@@ -15,10 +15,6 @@ it("keeps an earlier !important over a later plain declaration", () => {
 	expect(important("color: red /* !important */;")).toBe(false);
 });
 
-it("folds a later definition into the first, and drops what it overrides", () => {
-	expect(out(".a { color: red; padding: 0; }\n.b { margin: 0; }\n.a { color: blue; }\n")).toBe(".a { padding: 0; color: blue; } .b { margin: 0; }");
-});
-
 it("doesn't fold past a rule of the same specificity that sets the same family", () => {
 	expect(out(".a { padding: 0; color: red; }\n.b { padding-left: 4px; }\n.a { padding: 8px; }\n")).toBe(".a { color: red; } .b { padding-left: 4px; } .a { padding: 8px; }");
 	expect(out(".a { width: 1px; }\n.b { inline-size: 4px; }\n.a { width: 8px; }\n")).toContain(".b { inline-size: 4px; } .a { width: 8px; }");

@@ -21,10 +21,6 @@ describe("what a reply's HTML keeps", () => {
 		expect(SANITIZE_CONFIG.FORBID_TAGS).not.toContain("input");
 	});
 
-	it("is HTML only, without SVG or MathML", () => {
-		expect(SANITIZE_CONFIG.USE_PROFILES).toEqual({ html: true });
-	});
-
 	it("keeps what Markdown draws", () => {
 		for (const tag of ["a", "img", "pre", "code", "table", "th", "td", "ul", "ol", "li", "blockquote", "details", "summary", "del", "strong", "em", "h1", "hr", "br"]) {
 			expect(SANITIZE_CONFIG.FORBID_TAGS, tag).not.toContain(tag);

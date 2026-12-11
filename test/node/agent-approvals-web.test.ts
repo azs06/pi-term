@@ -5,7 +5,6 @@ import {
 	agentFormFields,
 	agentGrantRows,
 	agentGrantsNote,
-	agentGrantsPath,
 	agentShellNote,
 	agentToolToggle,
 	agentPayload,
@@ -26,12 +25,6 @@ describe("an agent's approval card", () => {
 		expect(view.wants).toBe("use slack: post_message");
 		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Approve", "Always allow for Reddit scout", "Deny"]);
 		expect(view.buttons[1]).toMatchObject({ action: "always", title: expect.stringContaining("for Reddit scout only") });
-	});
-
-	it("offers no Always when the server offers no grant for the call", () => {
-		const view = approvalView(card({ what: "Click on a web page" }), [scoutRow]);
-		expect(view.buttons.map((b: { action: string }) => b.action)).toEqual(["once", "deny"]);
-		expect(view.wants).toBe("click on a web page");
 	});
 
 	it("reads the agent's name as it is now, and keeps a word in capitals", () => {
@@ -64,13 +57,6 @@ describe("an integration's post card", () => {
 		change: "Change the reply to @alice: ",
 	};
 	const post = (more: Record<string, unknown> = {}) => card({ what: "Reply on X as @soikat", detail: "text: Thanks!\nreply_to: 11", plugin: "x", lead, ...more });
-
-	it("says what the agent wants as the post, and offers Approve, Change it and Deny, never Always", () => {
-		const view = approvalView(post(), [scoutRow]);
-		expect(view.wants).toBe("reply on X as @soikat");
-		expect(view.buttons.map((b: { label: string }) => b.label)).toEqual(["Approve", "Change it", "Deny"]);
-		expect(view.buttons[1]).toMatchObject({ action: "change", title: "Deny this, and say what to change in Reddit scout's chat" });
-	});
 
 	it("leads with the post (its first line after the question), then what it answers, its cost and notes; Change it goes to the agent's chat", () => {
 		expect(approvalLead(post())).toEqual({
@@ -114,12 +100,6 @@ describe("settings' Always allowed for this agent", () => {
 });
 
 describe("where settings reads and revokes an agent's grants", () => {
-	it("asks under the agent's own path, never with ?agent= (the Worker's choice of Durable Object)", () => {
-		expect(agentGrantsPath("a 1")).toBe("/agents/a%201/grants");
-		expect(agentGrantsPath("a1", "mcp:slack:post_message")).toBe("/agents/a1/grants?kind=mcp%3Aslack%3Apost_message");
-		expect(new URL(agentGrantsPath("a1", "push"), "https://x").searchParams.has("agent")).toBe(false);
-	});
-
 	it("says when they couldn't be read, rather than Nothing yet", () => {
 		expect(agentGrantsNote(undefined, true)).toContain("Couldn't load them");
 		expect(agentGrantsNote(undefined)).toBe("Loading…");

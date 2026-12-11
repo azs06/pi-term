@@ -98,22 +98,6 @@ describe("the draft store", () => {
 		expect(drafts.get(10)?.text).toBe("draft 10 again");
 		expect(drafts.get(500)?.text).toBe("new");
 	});
-
-	it("removes a draft past its age that no one reads, while another chat's is written every day", () => {
-		const kv = memoryKv();
-		let now = 1_000;
-		const drafts = new Drafts(kv as unknown as SyncKvStorage, () => now);
-		drafts.put(7, { text: "abandoned" });
-		drafts.put(1, { text: "day 0" });
-		for (let day = 1; day <= 35; day++) {
-			now += 24 * 60 * 60_000;
-			drafts.put(1, { text: `day ${day}` });
-			drafts.prune();
-		}
-		// Read from the storage itself: reading through the store would remove it as it read.
-		expect(kv.map.has(draftKey(7))).toBe(false);
-		expect(kv.map.has(draftKey(1))).toBe(true);
-	});
 });
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });

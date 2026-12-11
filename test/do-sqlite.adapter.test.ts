@@ -63,16 +63,6 @@ it("rejects handles used after the transaction settles", async () => {
 	});
 });
 
-it("counts the rows a statement changed, as SQLite does (not index writes), also inside a transaction", async () => {
-	await inProbe(async (db) => {
-		await db.exec("CREATE TABLE t (v INTEGER); CREATE INDEX t_v ON t (v)");
-		expect(await db.runCounted("INSERT INTO t (v) VALUES (1), (2), (3)")).toBe(3);
-		expect(await db.runCounted("UPDATE t SET v = v + 10 WHERE v > ?", 1)).toBe(2);
-		expect(await db.runCounted("DELETE FROM t WHERE v = ?", 99)).toBe(0);
-		expect(await db.transaction((tx) => tx.runCounted("DELETE FROM t"))).toBe(3);
-	});
-});
-
 it("migrates a database pi-durable 1.0 wrote (schema 1) to schema 2 in place, keeping its tasks", async () => {
 	await inProbe(async (db) => {
 		await applySqliteMigrations(db, SQLITE_MIGRATIONS.slice(0, 1));

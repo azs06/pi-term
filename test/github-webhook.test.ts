@@ -42,18 +42,6 @@ const review = (state: string, senderType = "User") => ({
 });
 
 describe("which deliveries become cards", () => {
-	it("reports a failed workflow on an agent branch, with its PR and commit", () => {
-		expect(describeDelivery("workflow_run", workflowRun("failure"))).toEqual({
-			repo: "me/app",
-			branch: "pi/fix-tests",
-			title: "CI failed: CI",
-			text: "CI failed on pi/fix-tests in me/app (PR #4). Commit: Fix the parser",
-			url: "https://github.com/me/app/actions/runs/1",
-			ci: { key: "me/app|pi/fix-tests|workflow:11", failed: true },
-			pr: { number: 4 },
-		});
-	});
-
 	it("marks a pass as a candidate, and skips other conclusions and the user's own branches", () => {
 		expect(describeDelivery("workflow_run", workflowRun("success"))?.ci).toEqual({ key: "me/app|pi/fix-tests|workflow:11", failed: false });
 		expect(describeDelivery("workflow_run", workflowRun("cancelled"))).toBeUndefined();

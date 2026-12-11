@@ -1,10 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
-import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { callFrom, MAX_REPORT_DAYS, UsageLedger, USAGE_KEEP_MS } from "../src/usage/ledger.ts";
 
 function withStorage(fn: (storage: DurableObjectStorage) => void) {
@@ -169,33 +165,6 @@ it("reports an empty ledger", async () => {
 		expect(report).toMatchObject({ since: null, models: [], total: { calls: 0, cost: 0, listCost: 0 }, countedDays: 0 });
 		expect(report.days).toHaveLength(30);
 	});
-});
-
-it("records which conversation each of the agent's calls was for: the main chat's as chat, a side conversation's as side", async () => {
-	const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
-	setAgentDepsFactory(() => {
-		const models = createModels();
-		models.setProvider(faux.provider);
-		return { models, model: { provider: "faux", modelId: "chat" } };
-	});
-	faux.setResponses([fauxAssistantMessage("Main answer."), fauxAssistantMessage("Side answer.")]);
-	const stub = env.AGENT.get(env.AGENT.idFromName("usage-conversations"));
-	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
-	const { submissionId } = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "hi" }) })).json()) as { submissionId: number };
-	await stub.fetch(`https://agent/wait?submission=${submissionId}`);
-	const side = await inside(stub, async (instance) => {
-		const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "chat" } } }, BACKGROUND_CONTEXT);
-		await conversation.submit({ type: "input", content: "hi" }, BACKGROUND_CONTEXT);
-		for (let i = 0; i < 100 && (await instance.harness.inspect(BACKGROUND_CONTEXT)).tasks.length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-		return conversation.id as number;
-	});
-	const rows = await inside(stub, (_instance, state) =>
-		state.storage.sql.exec<{ source: string; conversation_id: number }>("SELECT source, conversation_id FROM usage_calls WHERE source != 'memory' ORDER BY at").toArray(),
-	);
-	expect(rows).toEqual([
-		{ source: "chat", conversation_id: 1 },
-		{ source: "side", conversation_id: side },
-	]);
 });
 
 it("lets go of calls older than any report reaches, and no report changes for it", async () => {

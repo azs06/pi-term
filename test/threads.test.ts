@@ -158,7 +158,9 @@ describe("the conversation index", () => {
 		expect(await inside(stub, (instance) => [instance.parks(second.body.id), instance.parks(first.body.id), instance.parks(1)])).toEqual([false, true, true]);
 		expect(await inside(stub, (instance) => [instance.conversationUrl(second.body.id), instance.conversationUrl(first.body.id), instance.conversationUrl(1)])).toEqual(["/", `/#c/${first.body.id}`, "/"]);
 	});
+});
 
+describe("a thread's runs", () => {
 	it("lets clients and routes reach the main chat and the user's threads only, never a helper's or job's conversation", async () => {
 		const stub = agent("threads-narrow");
 		const side = await inside(stub, async (instance) => {
@@ -171,9 +173,6 @@ describe("the conversation index", () => {
 		await expect(inside(stub, (instance) => instance.conversationFor(side))).rejects.toThrow("unknown conversation");
 		expect(await inside(stub, async (instance) => (await instance.conversationFor(1)).id)).toBe(1);
 	});
-});
-
-describe("a thread's runs", () => {
 	it("answers in the thread, names it, indexes its words for search, and counts its spend as the thread's, leaving memory alone", async () => {
 		const stub = agent("threads-run");
 		const optchatRows = () =>

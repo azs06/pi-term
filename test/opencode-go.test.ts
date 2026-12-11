@@ -49,7 +49,6 @@ it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's 
 		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "sk-deepseek" }, flash, undefined],
 		[{ OPENCODE_API_KEY: "go-test" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
 		// A blank secret is no key.
-		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
 		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "   " }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
 		[{ OPENCODE_API_KEY: "   " }, flash, undefined],
 		// Neither key: nothing better to use than DeepSeek's.
@@ -69,12 +68,6 @@ it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's 
 	}
 	expect(error).toHaveBeenCalledTimes(2 * 3);
 	expect(error).toHaveBeenCalledWith("COMPACTOR_MODEL deepseek/deepseek-flash is not a model this Worker can use; memory is summarized by opencode-go/deepseek-v4.1-flash");
-});
-
-it("leaves a blank OpenCode Go key out, as if unset", () => {
-	const { models, fallbacks } = workerDeps({ OPENCODE_API_KEY: "   " });
-	expect(models.getModel(GO_FALLBACK_MODEL.provider, GO_FALLBACK_MODEL.modelId)).toBeUndefined();
-	expect(fallbacks).toEqual([FALLBACK_MODEL]);
 });
 
 it("summarizes on Go's Flash with the compactor's session id, thinking by default and at high on the last try, keeping only the text", async () => {

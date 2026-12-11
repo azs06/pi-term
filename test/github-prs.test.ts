@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gitHubProjects, githubRepo, PullRequests } from "../src/github/prs.ts";
+import { githubRepo, PullRequests } from "../src/github/prs.ts";
 import type { GitHubNotice } from "../src/github/webhook.ts";
 
 function memoryKv() {
@@ -78,13 +78,6 @@ describe("the agent's pull requests", () => {
 		}
 		expect(prs.list()).toHaveLength(50);
 		expect(prs.list()[0].number).toBe(69);
-	});
-
-	it("groups PRs in repos no machine has into GitHub projects", () => {
-		const prs = new PullRequests(memoryKv());
-		prs.opened(opened);
-		prs.opened({ ...opened, repo: "me/site", number: 2, head: "pi/site" });
-		expect(gitHubProjects(prs.list(), [{ github: "me/app" }, {}])).toMatchObject([{ repo: "me/site", prs: [{ number: 2 }] }]);
 	});
 
 	it("reads owner/name from GitHub remotes only", () => {

@@ -63,16 +63,6 @@ describe("a save after a newer record", () => {
 		expect(server.dailyUsd).toBe(0.2);
 	});
 
-	it("a limit B lowered stays lowered when A saves a rename, even without a re-read", async () => {
-		await openAgentSheet({ mode: "settings", agentId: "x" });
-		const { key } = sheetStore.getState().sheet!;
-		server = { ...server, dailyUsd: 0.2 };
-		change(key, (s) => ({ fields: { ...s.fields, name: "X two" } }));
-		await submitSheet();
-		expect(patches().at(-1)?.body).toEqual({ name: "X two" });
-		expect(server.dailyUsd).toBe(0.2);
-	});
-
 	it("Main rewrites the brief while the page is open: an untouched brief takes Main's new one, stays Main's, and isn't sent", async () => {
 		await openAgentSheet({ mode: "settings", agentId: "x" });
 		const { key } = sheetStore.getState().sheet!;

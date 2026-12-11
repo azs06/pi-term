@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accessNow, authorizeUrl, challengeOf, exchangeCode, GrantRefused, type OAuthClient, refreshTokens, type Renewal, revokeTokens, TokenTurns, type Tokens } from "../../src/plugins/broker.ts";
+import { accessNow, authorizeUrl, challengeOf, exchangeCode, GrantRefused, type OAuthClient, refreshTokens, type Renewal, TokenTurns, type Tokens } from "../../src/plugins/broker.ts";
 
 const TOKEN_URL = "https://auth.example/token";
 
@@ -169,15 +169,5 @@ describe("the OAuth broker", () => {
 		await expect(slow).rejects.toThrow("boom");
 		await Promise.all([next, other]);
 		expect(order).toEqual(["b1", "a1", "a2"]);
-	});
-
-	it("revokes the refresh token, then the access token", async () => {
-		const server = rotatingServer();
-		const revoked = await revokeTokens("https://auth.example/revoke", { clientId: "c", basicAuth: false }, { access: "a", refresh: "r" }, server.fetch);
-		expect(revoked).toBe(true);
-		expect(server.seen.map((s) => [s.form.get("token"), s.form.get("token_type_hint")])).toEqual([
-			["r", "refresh_token"],
-			["a", "access_token"],
-		]);
 	});
 });

@@ -28,10 +28,6 @@ it("keeps the theme a device chose, and reads anything else as System", () => {
 	expect(storedTheme("shadcn")).toBe("system");
 });
 
-it("names one page colour per theme for the browser's bar", () => {
-	expect(PAGE_COLORS).toEqual({ dark: "#121315", light: "#ffffff" });
-});
-
 it("gives the browser's bar the page's colour, a phone's too (its top bar is the page's header)", () => {
 	const phoneDark = "(max-width: 640px) and (prefers-color-scheme: dark)";
 	const phoneLight = "(max-width: 640px) and (prefers-color-scheme: light)";

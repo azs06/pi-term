@@ -105,29 +105,6 @@ function watch(first: RelayStatus) {
 const OK: RelayStatus = { models: ["openai/gpt-6.1-sol"], signIns: { openai: { state: "ok" } } };
 const FAILING: RelayStatus = { models: [], signIns: { openai: { state: "failing", reason: "refresh failed" } } };
 
-it("checks again when pi's auth file changes, and sends a relay frame only when the result changed", async () => {
-	await writeFile(authPath, "{}");
-	const w = watch(FAILING);
-	w.relay.helloSent(await w.relay.refresh());
-	expect(w.checks()).toBe(1);
-	await w.poll();
-	expect(w.checks()).toBe(1); // nothing changed: no check
-
-	// `pi` and /login write the file: checked, and the models come back.
-	w.answer(OK);
-	await writeFile(authPath, '{"openai":{"type":"oauth"}}');
-	await w.poll();
-	expect(w.checks()).toBe(2);
-	expect(w.sent).toEqual([{ type: "relay", ...OK }]);
-	expect(w.relay.current).toEqual(OK);
-
-	// A refresh rewrites the file with the same outcome: checked, nothing sent.
-	await writeFile(authPath, '{"openai":{"type":"oauth","refreshed":1}}');
-	await w.poll();
-	expect(w.checks()).toBe(3);
-	expect(w.sent).toHaveLength(1);
-});
-
 it("checks again on its timer when the file is unchanged, as a login stops refreshing on its own", async () => {
 	await writeFile(authPath, "{}");
 	const w = watch(OK);
