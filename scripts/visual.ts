@@ -283,7 +283,7 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 	const browser = await chromium.launch();
 	const changed: string[] = [];
 	const lines: string[] = [];
-	const allowedFocus: { name: string; n: number }[] = [];
+	const allowed: { name: string; n: number }[] = [];
 	let jitter = 0;
 	try {
 		const p = await browser.newPage();
@@ -337,7 +337,7 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 			);
 			jitter += res.within;
 			if (!shotChanged(name, res.n, res.sized)) {
-				if (res.n > 0) allowedFocus.push({ name, n: res.n });
+				if (res.n > 0) allowed.push({ name, n: res.n });
 				continue;
 			}
 			changed.push(name);
@@ -347,7 +347,7 @@ export async function diff(a: string, b: string, out: string): Promise<string[]>
 	} finally {
 		await browser.close();
 	}
-	writeFileSync(join(out, "summary.md"), formatDiffSummary(names.length, lines, jitter, allowedFocus));
+	writeFileSync(join(out, "summary.md"), formatDiffSummary(names.length, lines, jitter, allowed));
 	return changed;
 }
 
