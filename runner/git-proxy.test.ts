@@ -100,7 +100,7 @@ let checkedCi = new Set<string>();
 let ciSha = "1".repeat(40);
 let ciApproval: ((repo: string, review: CiReview) => Promise<CiRequest>) | undefined;
 /** The user's own rules per repo, and the branches GitHub took. */
-let saved: Record<string, string[]> = {};
+const saved: Record<string, string[]> = {};
 const pushed: { repo: string; branches: string[] }[] = [];
 const branchRules: BranchRules = { protect: (repo) => saved[repo], onPushed: async (repo, branches) => void pushed.push({ repo, branches }) };
 const workerSeen: { url: string; authorization: string | undefined; run?: string }[] = [];
