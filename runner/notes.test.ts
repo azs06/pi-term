@@ -400,8 +400,7 @@ it("says which files a flush was asked to carry the pushed repo doesn't hold: on
 });
 
 it("keeps a video that appears during a sync out of the repo, and anything too large under .media", async () => {
-	let mac: ReturnType<typeof machine>;
-	mac = machine("mac", [], false, true, () => mac.write("late.mp4", "late video\n"));
+	const mac: ReturnType<typeof machine> = machine("mac", [], false, true, () => mac.write("late.mp4", "late video\n"));
 	mac.write("clip.mp4", "video\n");
 	mac.write(".media/huge.mp4.json", "x".repeat(5000));
 	const report = await mac.sync();

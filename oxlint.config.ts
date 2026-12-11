@@ -6,6 +6,8 @@ export default defineConfig({
 	env: cloudflare.env,
 	ignorePatterns: [...cloudflare.ignorePatterns, "dist/**", "public/app/tokens.css"],
 	rules: {
+		// A closure made before the one assignment may read it: `const` there would throw
+		"prefer-const": ["error", { ignoreReadBeforeAssign: true }],
 		// Effects here run on purpose for a subset of what they read; adding the rest would re-run them
 		"react/exhaustive-deps": "off",
 		// Failing when the preset was adopted: each is enabled with its fixes, or kept off with a reason
@@ -30,11 +32,9 @@ export default defineConfig({
 		"no-promise-executor-return": "off",
 		"no-unsafe-optional-chaining": "off",
 		"no-unused-expressions": "off",
-		"no-useless-assignment": "off",
 		"no-useless-escape": "off",
 		"object-shorthand": "off",
 		"oxc/no-accumulating-spread": "off",
-		"prefer-const": "off",
 		"preserve-caught-error": "off",
 		"quality/no-array-filter-map": "off",
 		"quality/no-chained-type-assertions": "off",

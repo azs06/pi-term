@@ -188,7 +188,7 @@ function scanChildren(src: string, isHtml: boolean, children: Map<string, Set<st
 			i++;
 			i = skipGap(i, src.length);
 			const c = src[i];
-			let val = "";
+			let val: string;
 			if (c === '"' || c === "'") {
 				const next = skipString(src, i);
 				val = src.slice(i, next);

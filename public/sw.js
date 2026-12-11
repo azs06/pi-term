@@ -92,7 +92,7 @@ async function sweep(cache) {
 }
 
 self.addEventListener("push", (event) => {
-	let message = {};
+	let message;
 	try {
 		message = event.data?.json() ?? {};
 	} catch {

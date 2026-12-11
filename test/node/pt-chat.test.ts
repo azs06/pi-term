@@ -397,9 +397,9 @@ describe("the live printer", () => {
 
 	it("counts the live answer a snapshot printed, so only what streams after it prints", () => {
 		const { printed, printer: live } = printer();
-		let state = reduce(opened(emptyState(), 12), snapshot(12, "Half an"));
+		const state = reduce(opened(emptyState(), 12), snapshot(12, "Half an"));
 		live.shown(state);
-		state = live.event(state, delta(" answer"));
+		live.event(state, delta(" answer"));
 		expect(printed()).toBe(" answer");
 	});
 
@@ -436,7 +436,7 @@ describe("the live printer", () => {
 		state = reduce(state, resync([entry(7, answer("Hello there", 100))], answer("Next", 200)));
 		two.printer.resynced(state);
 		expect(two.printed()).toBe("\nHello there\n\nNext");
-		state = two.printer.event(state, delta(" one"));
+		two.printer.event(state, delta(" one"));
 		expect(two.printed()).toBe("\nHello there\n\nNext one");
 	});
 

@@ -1072,7 +1072,7 @@ export function sessionCard(item) {
 	const result = item.result ?? "";
 	// The title is a JSON string, so one with quotes in it reads back whole.
 	const named = /^Session (\d+) ("(?:[^"\\]|\\.)*") \(([^)]*)\)/.exec(result);
-	let quoted = "";
+	let quoted;
 	try {
 		quoted = named ? String(JSON.parse(named[2])) : "";
 	} catch {
