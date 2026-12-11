@@ -394,7 +394,7 @@ function useEntry(): {
 					try {
 						await memoryApi("/memory/forget", target.forget);
 					} catch (error) {
-						throw new Error(`Not forgotten: ${message(error)}`);
+						throw new Error(`Not forgotten: ${message(error)}`, { cause: error });
 					}
 					setMode({ kind: "forgetting" });
 				},

@@ -1419,7 +1419,7 @@ export function pathNote(path) {
 /**
  * A relayed model's words in a picker: "via Mac" with one machine of the user's; with several, the machine that relays
  * it for this chat (the server's `relay`, from the chat's `machine` frame), else "via your machines".
- * @param {string | null | undefined} [runnerId]
+ * @param {string | null} [runnerId]
  * @param {Runner[]} [runners]
  */
 export function viaWords(runnerId = undefined, runners = undefined) {

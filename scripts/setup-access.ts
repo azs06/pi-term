@@ -113,6 +113,7 @@ async function ensurePolicy(name: string, wanted: { decision: string; include: R
 			throw new Error(
 				`the Access policy "${name}" is not what PiTerm needs (${drift.join("; ")}) and could not be updated ` +
 					`(${error instanceof Error ? error.message : error}). ${hint}`,
+				{ cause: error },
 			);
 		}
 		console.log(`policy "${name}": updated (${drift.join("; ")})`);
@@ -121,7 +122,7 @@ async function ensurePolicy(name: string, wanted: { decision: string; include: R
 	try {
 		return (await cf<Policy>("POST", "/access/policies", { name, ...wanted })).id;
 	} catch (error) {
-		throw new Error(`could not create the Access policy "${name}" (${error instanceof Error ? error.message : error}). ${hint}`);
+		throw new Error(`could not create the Access policy "${name}" (${error instanceof Error ? error.message : error}). ${hint}`, { cause: error });
 	}
 }
 

@@ -56,7 +56,7 @@ export function acquireSuiteLock(path = join(SUITES, "lock")): () => void {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			const holder = Number(readFileSync(path, "utf8"));
-			if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && alive(holder)) throw new Error(`another eval is running (pid ${holder}): wait for it, or stop it. Two at once could read each other's machines (lock: ${path})`);
+			if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && alive(holder)) throw new Error(`another eval is running (pid ${holder}): wait for it, or stop it. Two at once could read each other's machines (lock: ${path})`, { cause: error });
 			rmSync(path, { force: true });
 		}
 	}
