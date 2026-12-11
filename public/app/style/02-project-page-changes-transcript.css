@@ -1121,17 +1121,19 @@ textarea.project-notes-field {
 		opacity: 0.45;
 	}
 }
-/* Its list, in the popover: a row per thing, its name a link over what it is and its address, its actions on the right. */
+/*
+ * Its popover (PublishedChip.tsx PublishedList): the menu's rows. A list, a row per thing (its kind's tile, its name over
+ * what it is, Private or Public, a chevron), and in its place a thing's actions under a row that names it and goes back.
+ */
 .published-list {
-	width: min(var(--size-420), calc(100vw - 2 * var(--gutter) - var(--size-10)));
+	width: min(var(--size-320), calc(100vw - 2 * var(--gutter) - var(--size-10)));
 	/* A long list scrolls inside the popover, which stays on the screen (a phone's above the composer, the keyboard up). */
 	max-height: min(var(--size-480), 60dvh);
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: var(--space-1) var(--space-0-5);
 }
 .published-head {
-	margin: var(--space-0-5) var(--space-2) var(--space-1-5);
+	margin: var(--space-1-5) var(--space-2) var(--space-1);
 	font: var(--type-small);
 	color: var(--color-text-muted);
 }
@@ -1140,123 +1142,63 @@ textarea.project-notes-field {
 	font: var(--type-small);
 	color: var(--color-text-muted);
 }
-.published-row {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	align-items: start;
-	column-gap: var(--space-2);
-	row-gap: var(--space-1-5);
-	padding: var(--space-2);
-	border-radius: var(--radius-md);
-}
-.published-row + .published-row {
-	border-top: 1px solid var(--color-border-subtle);
-	border-radius: 0;
+.message-menu .menu-row.published-row {
+	gap: var(--space-3);
+	min-height: var(--size-52);
+	padding-block: var(--space-1-5);
 }
 .published-icon {
 	display: inline-grid;
 	place-items: center;
-	width: var(--size-32);
-	height: var(--size-32);
+	flex: none;
+	width: var(--size-28);
+	height: var(--size-28);
 	border-radius: var(--radius-md);
 	color: var(--color-text-muted);
-	background: var(--color-bg);
-	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
 }
 .published-text {
 	display: grid;
-	min-width: 0;
-	gap: 1px;
-}
-.published-title {
-	display: flex;
-	align-items: center;
-	gap: var(--space-2);
+	flex: 1;
 	min-width: 0;
 }
-/* Public or private beside a published page's name: a tag (.tag .tag-small .tag-quiet), a hairline lower. */
+.published-name {
+	min-width: 0;
+	font: var(--type-label);
+	color: var(--color-text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.published-meta {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* Public or private beside a thing's name: a tag (.tag .tag-quiet); public in the success tint. */
 .published-badge {
 	flex: none;
-	padding-block: 1px;
 }
 .published-badge.public {
 	border-color: var(--color-success-border);
 	background: var(--color-success-bg);
 	color: var(--color-success);
 }
-.published-name {
-	min-width: 0;
+.published-chevron {
+	color: var(--color-text-faint);
+}
+/* The actions' first row: back, and the thing's name as their heading. */
+.published-back .icon {
+	color: var(--color-text-muted);
+}
+.published-back .published-name {
+	flex: 1;
 	font: var(--type-title-3);
-	color: var(--color-text);
-	text-decoration: none;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
-.published-name:hover {
-	text-decoration: underline;
-}
-.published-meta {
-	font: var(--type-small);
-	color: var(--color-text-muted);
-}
-.published-url {
-	font-size: var(--font-size-12);
-	color: var(--color-text-muted);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-/* Under the row's words, each action named (no icon to guess): copy, who can open it, hide, delete. */
-.published-actions {
-	grid-column: 2;
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-1);
-}
-.published-action,
-.published-all {
-	min-height: var(--size-28);
-	padding: 0 var(--space-2);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-full);
-	background: transparent;
-	color: var(--color-text);
-	font: var(--type-small);
-	cursor: pointer;
-}
-@media (hover: hover) {
-	.published-action:hover,
-	.published-all:hover {
-		background: var(--color-fill);
-		border-color: var(--color-border-hover);
-	}
-}
-.published-action.takes-down {
-	color: var(--color-danger);
-}
-@media (pointer: coarse) {
-	.published-action,
-	.published-all {
-		min-height: var(--size-36);
-	}
-}
-.published-foot {
-	display: flex;
-	align-items: center;
+.message-menu .menu-row.published-all {
 	justify-content: space-between;
-	gap: var(--space-2);
-	margin-top: var(--space-1);
-	padding: var(--space-2) var(--space-2) var(--space-1);
-	border-top: 1px solid var(--color-border-subtle);
-}
-.published-note {
-	font: var(--type-small);
-	color: var(--color-text-muted);
-}
-.published-all {
-	margin-left: auto;
-	border-color: transparent;
 }
 
 .changes-panel {

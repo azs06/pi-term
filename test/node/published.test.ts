@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { aliasLabel, branchPreview, dropPublished, MAX_PUBLISHED, previewPending, publishedRecords, recordPublished, sameIncarnation, setPublishedDismissed } from "../../src/published.ts";
-import { AUTO_HIDE_MS, chipLabel, hiddenRecently, liveCount, nextHideIn, onStrip, previewComing, previewMeta, publishedMeta, shortUrl, stripItems } from "../../public/app/ui/changes/published.ts";
+import { AUTO_HIDE_MS, chipLabel, hiddenRecently, liveCount, nextHideIn, onStrip, previewComing, previewMeta, publishedMeta, stripItems } from "../../public/app/ui/changes/published.ts";
 
 const kv = () => {
 	const map = new Map<string, unknown>();
@@ -39,9 +39,7 @@ it("words the strip's rows", () => {
 	expect(publishedMeta(app)).toBe("App · v4");
 	expect(publishedMeta({ ...app, demo: true })).toBe("Demo · v4");
 	expect(publishedMeta({ kind: "file", id: "x", name: "a.pdf", url: "u", publicUrl: null, contentType: "", size: 1, updatedAt: 0 })).toBe("Shared file");
-	expect(previewMeta({ url: "u", name: "n", state: "building" })).toBe("Cloudflare preview · building · public, managed on Cloudflare");
-	expect(shortUrl("https://pi-session-site.acct.workers.dev/")).toBe("pi-session-site.acct.workers.dev");
-	expect(shortUrl("https://apps.example/demo/")).toBe("apps.example/demo");
+	expect(previewMeta({ url: "u", name: "n", state: "building" })).toBe("Cloudflare preview · building");
 	expect(liveCount({ items: [app], preview: { url: "u", name: "n", state: "ready" } })).toBe(2);
 	expect(liveCount(undefined)).toBe(0);
 	// A build with no URL yet counts: the chip says a preview is coming.
