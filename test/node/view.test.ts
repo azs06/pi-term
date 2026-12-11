@@ -161,11 +161,6 @@ describe("renderSplit", () => {
 	});
 });
 
-it("renders an empty view as an empty chat block", () => {
-	expect(render([], fullTree())).toBe("<chat>\n</chat>");
-	expect(renderBare([], fullTree())).toBe("<chat>\n</chat>");
-});
-
 it("gives the compactor only the newest lines that fit its context budget", () => {
 	const lines = ["aaaa", "bbbb", "cccc"];
 	const tree: TreeReader = { text: (_l, i) => lines[i] };

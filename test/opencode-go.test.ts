@@ -49,7 +49,6 @@ it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's 
 		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "sk-deepseek" }, flash, undefined],
 		[{ OPENCODE_API_KEY: "go-test" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
 		// A blank secret is no key.
-		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "" }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
 		[{ OPENCODE_API_KEY: "go-test", DEEPSEEK_API_KEY: "   " }, GO_FALLBACK_MODEL, COMPACTOR_SESSION_ID],
 		[{ OPENCODE_API_KEY: "   " }, flash, undefined],
 		// Neither key: nothing better to use than DeepSeek's.

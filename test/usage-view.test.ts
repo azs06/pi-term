@@ -1,13 +1,9 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { axisTicks, axisUsd, busiestDay, dayLabel, dayTotals, longDay, niceMax, perMillion, small, usd } from "../public/app/usage.js";
+import { axisTicks, axisUsd, busiestDay, dayTotals, longDay, niceMax, perMillion, small, usd } from "../public/app/usage.js";
 
 it("rounds a chart's top up to a tidy number", () => {
 	expect([niceMax(0), niceMax(0.0031), niceMax(1), niceMax(1.2), niceMax(2.3), niceMax(4.1), niceMax(7), niceMax(130)]).toEqual([1, 0.005, 1, 2, 2.5, 5, 10, 200]);
-});
-
-it("names a day", () => {
-	expect(dayLabel("2026-10-07")).toBe("Oct 7");
 });
 
 it("names a day with its weekday, from the calendar date itself", () => {

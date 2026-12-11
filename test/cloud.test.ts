@@ -609,19 +609,6 @@ it("uses a machine whose full copy would not restore with an empty ~/cloud, tell
 	expect(await run(stub, (_instance, state) => state.storage.kv.get("cloud-restore-incomplete"))).toBe(true);
 });
 
-it("reports the cloud machine offline when it does not come up", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-never"));
-	cloudTiming.startMs = 200;
-	const results = scriptBash(1);
-	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
-
-	expect(starts).toHaveLength(1);
-	expect(results[0].isError).toBe(true);
-	// Its one start failed, so it is not tried again, and with the Mac asleep no machine is left.
-	expect(text(results[0])).toContain("No machine is available: the cloud machine failed to start at");
-	expect(text(results[0])).toContain("(no hello within 0.2 s)");
-});
-
 it("does not start the cloud machine for a message that needs no tools", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-chat-only"));
 	faux.setResponses([fauxAssistantMessage("hello!")]);

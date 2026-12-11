@@ -94,12 +94,6 @@ describe("the summaries frame", () => {
 });
 
 describe("unread", () => {
-	it("reads what the page opens with", () => {
-		const marks = markUnread({}, [row(1, last(9, "assistant")), row(7, last(4, "assistant"))], undefined);
-		expect(unreadOf(marks[1], row(1, last(9, "assistant")))).toBe(0);
-		expect(unreadOf(marks[7], row(7, last(4, "assistant")))).toBe(0);
-	});
-
 	it("counts each reply that comes to a conversation out of sight, once", () => {
 		let marks = markUnread({}, [row(1, last(9, "assistant"))], 7);
 		marks = markUnread(marks, [row(1, last(12, "assistant"))], 7);

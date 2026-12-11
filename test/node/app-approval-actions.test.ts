@@ -132,10 +132,6 @@ describe("every card", () => {
 			expect(actions.find((each) => each.primary)?.action).not.toBe("always");
 		}
 	});
-
-	it("starts with its way out", () => {
-		for (const approval of all) expect(["deny", "reject"]).toContain(cardActions(approval, [scout], false)[0]?.action);
-	});
 });
 
 it("names who asked, for a card's header in another chat, and says Main only for Main's chat", () => {

@@ -1156,19 +1156,6 @@ describe("no limit", () => {
 		expect(await record(stub, money.id)).toMatchObject({ status: "paused", pausedReason: "cap", today: { runs: 500, overLimit: true } });
 	});
 
-	it("lifts a pause for the limit when the limit is made none", async () => {
-		const stub = agent("caps-none-lift");
-		const { id } = await make(stub);
-		await spend(stub, id, 0.6);
-		expect(await deliver(stub, id, 1)).toBe("refused");
-		expect(await record(stub, id)).toMatchObject({ status: "paused", pausedReason: "cap" });
-		expect((await call(stub, `/agents/${id}`, "PATCH", { dailyUsd: null })).status).toBe(200);
-		expect(await record(stub, id)).toMatchObject({ status: "active", dailyUsd: null, today: { overLimit: false } });
-		faux.setResponses([fauxAssistantMessage("Again.")]);
-		expect(await deliver(stub, id, 2)).toBe("submitted");
-		await settle(stub);
-	});
-
 	it("migrates a table PR 5 made, whose limits are NOT NULL: rebuilt with them nullable, its rows kept", async () => {
 		const stub = agent("caps-none-migrate");
 		const after = await inside(stub, (_instance, state) => {

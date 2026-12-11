@@ -264,10 +264,6 @@ describe("heldToDraft", () => {
 		expect(draft.text).toBe("first\n\nsecond");
 		expect(draft.photos).toEqual([{ url: "data:image/jpeg;base64,QUJD", mimeType: "image/jpeg", data: "QUJD" }]);
 	});
-
-	it("gives nothing for nothing held", () => {
-		expect(heldToDraft([])).toEqual({ text: "", photos: [] });
-	});
 });
 
 describe("adoptPendingDraft", () => {

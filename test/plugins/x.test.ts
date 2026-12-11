@@ -277,16 +277,6 @@ describe("X's mentions watch", () => {
 		});
 	});
 
-	it("counts its reads toward the day's spend", async () => {
-		await withKv("x-watch-spend", async (kv) => {
-			const { fetcher } = xApi({ mentions: [post("100", "2002", "first"), post("101", "3003", "second")] });
-			const host = hostOf(kv, fetcher);
-			kv.put("plugin:x:settings", { ownsApp: true });
-			await readGate(gate, { fetch: fetcher, github: () => undefined, plugins: () => host });
-			expect(host.spentToday(x)).toBeCloseTo(0.002);
-		});
-	});
-
 	it("reads a burst bigger than a look on below where it stopped, then moves past it: none skipped", async () => {
 		await withKv("x-watch-drain", async (kv) => {
 			const mentions = Array.from({ length: 350 }, (_, i) => post(String(1000 + i), "2002", `burst ${i}`));

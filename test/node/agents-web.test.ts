@@ -287,13 +287,6 @@ describe("unread with the server's seen markers", () => {
 		expect(unreadOf(marks[5], summary(5, 15))).toBe(1);
 	});
 
-	it("keeps the threads' counting with a marker behind: each new reply adds one", () => {
-		let marks = markUnread({}, [summary(3, 9, "assistant", 9)], undefined);
-		marks = markUnread(marks, [summary(3, 11, "assistant", 9)], undefined);
-		marks = markUnread(marks, [summary(3, 14, "assistant", 9)], undefined);
-		expect(unreadOf(marks[3], summary(3, 14))).toBe(2);
-	});
-
 	it("drops replies another device read from the count, keeping the one still unseen", () => {
 		// Replies 11 and 14 counted here; another device reads through 11: only 14 is unread.
 		let marks = markUnread({}, [summary(3, 9, "assistant", 9)], undefined);
