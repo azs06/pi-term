@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { type Dirent, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { basename, dirname, extname, join, relative } from "node:path";
 import { type FromRunner, INSTRUCTIONS_FILE, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, RECOVERED_NOTES, SKILLS_DIR } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
 import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, NESTED_REPO, POINTERS, repoAt, SKIPPED_DIRS, type Scan, scanNotes } from "./media.ts";

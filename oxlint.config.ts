@@ -13,8 +13,6 @@ export default defineConfig({
 		// A closure made before the one assignment may read it: `const` there would throw
 		"prefer-const": ["error", { ignoreReadBeforeAssign: true }],
 
-		// Effects here run on purpose for a subset of what they read; adding the rest would re-run them
-		"react/exhaustive-deps": "off",
 		// createElement types a required children prop as a prop, not as its third argument
 		"react/no-children-prop": "off",
 		// The CLI, the scripts, the runner and the Worker log on purpose
@@ -61,6 +59,9 @@ export default defineConfig({
 		"unicorn/prefer-structured-clone": "off",
 		"unicorn/prefer-top-level-await": "off",
 
+		// Each of its 28 findings needs checking in the app: adding a dependency changes when the effect runs
+		"react/exhaustive-deps": "off",
+
 		// Not adopted yet (type safety and the quality rules): each to be enabled with its fixes in a later change
 		"@nkzw/no-instanceof": "off",
 		"@nkzw/require-use-effect-arguments": "off",
@@ -97,14 +98,6 @@ export default defineConfig({
 			files: ["test/node/app-*.test.ts"],
 			rules: {
 				"react/rules-of-hooks": "error",
-			},
-		},
-		{
-			// runner/*.ts is hashed into the cloud image: fix these with the next runner change and its `npm run image`
-			files: ["runner/notes.ts", "runner/platform.ts"],
-			rules: {
-				"no-unused-vars": "off",
-				"@typescript-eslint/no-misused-spread": "off",
 			},
 		},
 	],
