@@ -161,6 +161,18 @@ describe("the conversation index", () => {
 });
 
 describe("a thread's runs", () => {
+	it("lets clients and routes reach the main chat and the user's threads only, never a helper's or job's conversation", async () => {
+		const stub = agent("threads-narrow");
+		const side = await inside(stub, async (instance) => {
+			const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "chat" } } }, BACKGROUND_CONTEXT);
+			return conversation.id as number;
+		});
+		expect((await call(stub, `/submit?conversation=${side}`, "POST", { text: "hi" })).status).toBe(404);
+		expect((await call(stub, `/context?conversation=${side}`)).status).toBe(404);
+		expect((await call(stub, "/context?conversation=main")).status).toBe(200);
+		await expect(inside(stub, (instance) => instance.conversationFor(side))).rejects.toThrow("unknown conversation");
+		expect(await inside(stub, async (instance) => (await instance.conversationFor(1)).id)).toBe(1);
+	});
 	it("answers in the thread, names it, indexes its words for search, and counts its spend as the thread's, leaving memory alone", async () => {
 		const stub = agent("threads-run");
 		const optchatRows = () =>

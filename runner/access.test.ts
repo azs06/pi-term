@@ -49,6 +49,13 @@ afterEach(async () => {
 const policy = (config: unknown) => policyFrom(JSON.stringify(config), "/cfg/access.jsonc", join(dir, "state"));
 
 describe("policy", () => {
+	it("allows granted folders and denies everything else", () => {
+		const p = policy({ folders: [{ path: outside, access: "read" }] });
+		expect(denial(p, outsideFile, "read", "cfg")).toBeUndefined();
+		expect(denial(p, outsideFile, "write", "cfg")).toContain("read-only");
+		expect(denial(p, "/etc/hosts", "read", "cfg")).toContain("outside the folders granted");
+	});
+
 	it("on the cloud machine, refuses home itself but allows ~/cloud (where the AgentDO's save and restore start)", () => {
 		// The cloud machine is a container, whatever runs these tests (a WSL distro refuses the container shell).
 		const config = { folders: [{ path: "~/workspace", access: "read-write" }, { path: "~/cloud", access: "read-write" }], shell: "container" };
@@ -374,6 +381,22 @@ describe("runner calls", () => {
 		expect(await call("createTempDir", granted, "")).toMatchObject(refused);
 		const made = await call("createTempFile", granted, { prefix: "out-", suffix: ".log" });
 		expect(made).toMatchObject({ ok: true, value: expect.stringMatching(/out-.*\.log$/) });
+	});
+
+	sandboxed("runs file methods confined, so a path swapped after the check stays protected", async () => {
+		// Straight to the helper, skipping the runner's own checks, as a symlink swapped in after them would.
+		const helper = confinedFiles(access).helper();
+		const read = (path: string) => helper.call("readTextFile", dir, encode([path]) as unknown[], BACKGROUND_CONTEXT);
+		// Seatbelt refuses a protected path; bubblewrap masks it with an empty folder, where the file is not found.
+		const hidden = { ok: false, error: { code: process.platform === "linux" ? "not_found" : "permission_denied" } };
+		expect(await read(join(dir, "granted/note.md"))).toMatchObject({ ok: true, value: "hello\n" });
+		expect(await read(join(dir, "granted/project/private/secret.md"))).toMatchObject(hidden);
+		await mkdir(join(dir, "state"), { recursive: true });
+		await writeFile(join(dir, "state/runner-token"), "token\n");
+		await symlink(join(dir, "state/runner-token"), join(dir, "granted/swapped"));
+		expect(await read(join(dir, "granted/swapped"))).toMatchObject(hidden);
+		const write = await helper.call("writeFile", dir, encode([join(outside, "pwned.txt"), "x"]) as unknown[], BACKGROUND_CONTEXT);
+		expect(write).toMatchObject({ ok: false });
 	});
 
 	sandboxed("hashes and downloads notes media confined, never through a symlink to the runner's state", async () => {

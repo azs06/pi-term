@@ -323,6 +323,12 @@ it("the Box's lifetime is a cap: use moves the idle stop, never past two hours f
 	expect(idleAlarmAt(start, undefined)).toBe(start + IDLE_STOP_MS);
 });
 
+it("the Box tries a failed flush again later, until the last try", async () => {
+	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected" }, { saved: true });
+	expect(await stopIdle(agent, container, false, fresh())).toBe("retry");
+	expect(calls).toEqual(["flush"]);
+});
+
 it("the Box says nothing may be lost when the machine had nothing the repo lacks", async () => {
 	const { agent, container, calls } = stopAgent({ ok: false, error: "git push: rejected", nothingToKeep: true }, { saved: true });
 	expect(await stopIdle(agent, container, true, fresh())).toBe("stopped");
