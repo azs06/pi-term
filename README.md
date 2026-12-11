@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<p align="center"><strong>Your always-on personal agent, on your own Cloudflare account.</strong></p>
+<p align="center"><strong>A self-hosted personal agent running on your Cloudflare account.</strong></p>
 
 <p align="center">
   <a href="#quick-start"><strong>Quick start</strong></a> ·
-  <a href="#how-it-fits-together">Architecture</a> ·
+  <a href="#architecture">Architecture</a> ·
   <a href="#security">Security</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
@@ -25,26 +25,18 @@
   </picture>
 </p>
 
-## What is PiTerm
+PiTerm is a self-hosted personal agent built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/). It runs in a Cloudflare Durable Object backed by SQLite, keeps one continuous conversation across your phone, browser, and terminal, and runs tools in a Cloudflare Container out of the box.
 
-PiTerm is a personal assistant that never sleeps. Its brain lives in a Cloudflare Durable Object with SQLite, keeps one endless conversation, and answers from your phone, the web or a terminal, using cloud models and a cloud sandbox out of the box.
+If you want it to work on local files, pair a Mac, Linux, or WSL machine. While that machine is online, the agent can run tools in the folders you allow; when it goes offline, work continues in the cloud container.
 
-Pair your Mac, Linux or WSL machine and the agent works there too, in the folders you grant, while that machine is awake. When it sleeps, the work carries on in the cloud.
+## What it does
 
-Built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/).
-
-## Highlights
-
-- **Always on.** Runs resume after a crash or eviction, and nothing depends on a laptop staying open. [Architecture](docs/architecture.md)
-- **One endless memory.** The main chat never resets: an [OptChat](docs/memory.md) summary tree keeps the whole history in view, and you can make it forget or correct a line.
-- **Phone first.** An installable web app with streaming answers, steer, queue and stop, voice notes, photos and Web Push. [Clients](docs/clients.md)
-- **A cloud machine by default.** Tools run in the agent's own container, which keeps its files between starts. [Cloud machine](docs/cloud-machine.md)
-- **Your machines, when you want them.** Paired machines run tools inside a sandbox, limited to the folders you list. [Runner](docs/runner.md)
-- **Asks before acting outward.** Deploys, publishing, posts, risky pushes and mail to other people wait on an approval card. [Approvals](docs/approvals.md)
-- **Agents, threads and schedules.** Dedicated agents, side chats, scheduled jobs, reminders and live tickers. [Chats and agents](docs/chats-and-agents.md) · [Automation](docs/automation.md)
-- **Projects and pull requests.** It works in your repos through a GitHub App and tracks the PRs it opens. [Files and projects](docs/files-and-projects.md)
-- **Builds and hosts small apps.** Trackers, dashboards and pages, private by default, public when you say so. [Apps](docs/apps.md)
-- **Connects to your tools.** Remote MCP servers, built-in integrations, Telegram and email. [Integrations](docs/integrations.md)
+- **Continuous memory**: The main chat doesn't reset. An [OptChat](docs/memory.md) summary tree keeps older history accessible, and you can edit or delete memories directly.
+- **Durable execution**: Runs resume after crashes or Durable Object evictions, so nothing depends on a laptop staying open ([architecture](docs/architecture.md)).
+- **Cloud and local machines**: Tools run in a persistent [cloud container](docs/cloud-machine.md) by default, or on [paired machines](docs/runner.md) inside a folder-scoped sandbox.
+- **Agents, threads, and schedules**: Create dedicated agents and side threads, or set up scheduled jobs, reminders, and live tickers ([chats and agents](docs/chats-and-agents.md), [automation](docs/automation.md)).
+- **GitHub projects and small apps**: Works in your repos through a GitHub App and tracks the PRs it opens ([files and projects](docs/files-and-projects.md)). Can also build and host private or public pages, trackers, and dashboards ([apps](docs/apps.md)).
+- **Integrations**: Connects to remote MCP servers, built-in plugins, Telegram, and email ([integrations](docs/integrations.md)).
 
 ## Screenshots
 
@@ -55,14 +47,14 @@ Built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/).
         <source media="(prefers-color-scheme: dark)" srcset=".github/assets/shot-projects-dark.png">
         <img src=".github/assets/shot-projects-light.png" alt="A project with its branch, changes and pull requests" width="100%">
       </picture>
-      <br><b>Projects and pull requests.</b> Each repo's branch, changes and the PRs the agent opened.
+      <br><b>Projects and pull requests</b> — Repo branches, diffs, and PRs opened by the agent.
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/assets/shot-today-dark.png">
         <img src=".github/assets/shot-today-light.png" alt="The Today view with reminders and scheduled jobs" width="100%">
       </picture>
-      <br><b>Today and scheduled jobs.</b> What's next, your reminders and what the jobs reported.
+      <br><b>Today</b> — Upcoming reminders and scheduled job reports.
     </td>
   </tr>
   <tr>
@@ -71,19 +63,19 @@ Built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/).
         <source media="(prefers-color-scheme: dark)" srcset=".github/assets/shot-artifacts-dark.png">
         <img src=".github/assets/shot-artifacts-light.png" alt="The Artifacts view with hosted apps and shared files" width="100%">
       </picture>
-      <br><b>Artifacts and hosted apps.</b> Everything the agent built or shared, in one grid.
+      <br><b>Artifacts</b> — Hosted apps and shared files in one place.
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/assets/shot-usage-dark.png">
         <img src=".github/assets/shot-usage-light.png" alt="The Usage view with cost per day and per model" width="100%">
       </picture>
-      <br><b>Usage and cost.</b> What every model cost, per day and per call.
+      <br><b>Usage</b> — Daily and per-call model costs.
     </td>
   </tr>
 </table>
 
-## How it fits together
+## Architecture
 
 <p align="center">
   <picture>
@@ -92,18 +84,20 @@ Built on [`@earendil-works/pi-durable`](https://earendil.com/posts/pi-durable/).
   </picture>
 </p>
 
-- **Brain.** A Cloudflare Worker routes to one Durable Object. It holds the transcript, memory, jobs and usage in SQLite, and uses alarms to keep runs alive.
-- **Models.** The Worker calls models with its own keys, so the agent answers with no machine awake. [Models](docs/models.md)
-- **Machines.** Tools run on a cloud container or a paired machine. Each one connects outbound over a WebSocket, so it needs no open ports. [Machines](docs/machines.md)
-- **Clients.** The web app and the `pt` CLI speak one protocol. Telegram, email and Web Push reach you elsewhere.
-- **Storage.** Shared files, hosted apps and the cloud machine's saved files live in R2. [Architecture](docs/architecture.md)
+A Cloudflare Worker routes requests to a single Durable Object, which stores the transcript, memory, jobs, and usage in SQLite and uses alarms to keep long runs going. The Worker calls [model providers](docs/models.md) directly with its own API keys, so the agent can reply even when none of your machines are online.
+
+Tools run either in a Cloudflare Container or on a paired [machine](docs/machines.md). Runners connect outbound over WebSocket, so you don't need to open any inbound ports. Shared files, hosted apps, and persistent container files live in R2. The web app and `pt` CLI speak the same protocol, with Telegram, email, and Web Push for notifications. See [docs/architecture.md](docs/architecture.md) for details.
 
 ## Quick start
 
 > [!NOTE]
-> PiTerm is self-hosted and has no installer. `wrangler.jsonc` describes the author's own deployment, so you adapt it before the first deploy. These steps have not been tested on a fresh Cloudflare account.
+> PiTerm is self-hosted and has no installer. `wrangler.jsonc` is configured for the author's deployment, so you'll need to edit it before deploying. These steps haven't been tested on a fresh Cloudflare account.
 
-**You need:** a Cloudflare account with Workers, Durable Objects, Containers, R2 and Zero Trust (Access) · your own domain on Cloudflare · Node 24 · Docker, for the cloud machine's image · a DeepSeek API key.
+**Prerequisites:**
+- A Cloudflare account with Workers, Durable Objects, Containers, R2, and Zero Trust (Access)
+- A domain on Cloudflare
+- Node 24 and Docker (to build the cloud container image)
+- A DeepSeek API key
 
 **1. Clone and install**
 
@@ -112,13 +106,13 @@ git clone https://github.com/azs06/pi-term.git
 cd pi-term && npm ci
 ```
 
-**2. Make `wrangler.jsonc` yours**
+**2. Update `wrangler.jsonc`**
 
 | Setting | Change it to |
 |---|---|
 | `routes` and `PUBLIC_URL` | Your own domain |
 | `r2_buckets` | An R2 bucket you created |
-| Container `image` | Your own: `npm run image -- --force` builds it, pushes it and writes its digest |
+| Container `image` | Your own: `npm run image -- --force` builds it, pushes it, and writes its digest |
 | `send_email` and `EMAIL_FROM` | Your sender address, or remove them |
 | `APPS_URL` and `DEMOS_URL` | Remove them until you set up [hosted apps](docs/apps.md) |
 | `TIMEZONE` | Your time zone |
@@ -130,45 +124,47 @@ npm run image -- --force                    # first time: push the image to your
 npx wrangler deploy
 npx wrangler secret put DEEPSEEK_API_KEY    # chat fallback and memory summaries
 npx wrangler secret put ANTHROPIC_API_KEY   # optional: Claude models
-npx wrangler secret put PI_TERM_TOKEN       # the bearer token, until Access is set up
+npx wrangler secret put PI_TERM_TOKEN       # bearer token, until Access is set up
 ```
 
-**4. Put Cloudflare Access in front**
+**4. Set up Cloudflare Access**
 
 ```bash
 CF_ACCOUNT_ID=<account id> PI_TERM_HOST=<your domain> ALLOW_EMAIL=you@example.com node scripts/setup-access.ts
 ```
 
-The script reads a Cloudflare API token from `~/.config/pi-term/cf-api-token`. Its header comment lists the permissions the token needs. More in [docs/auth.md](docs/auth.md).
+This script reads a Cloudflare API token from `~/.config/pi-term/cf-api-token` (see the script's header comment for required permissions). More in [docs/auth.md](docs/auth.md).
 
-**5. Open your domain.** Sign in with your email. On a phone, choose **Add to Home Screen**.
+**5. Open your domain**
+
+Sign in with your email. On mobile, use **Add to Home Screen** to install it as a web app.
 
 <details>
-<summary><b>Optional: pair your own machine</b></summary>
+<summary><b>Optional: pair a local machine</b></summary>
 
-Run this on the Mac, Linux or WSL machine you want the agent to use:
+Run this on the Mac, Linux, or WSL machine you want the agent to use:
 
 ```bash
 PI_TERM_URL=https://<your domain> ./runner/install.sh --pair
 ```
 
-It prints a code. Approve it in **Settings → Machines → Add machine**, name the machine, and choose Personal or Restricted. The runner then starts at login (launchd on macOS, a systemd user unit on Linux and WSL).
+It prints a pairing code. Approve it in **Settings → Machines → Add machine**, give the machine a name, and choose Personal or Restricted. The runner starts automatically at login (`launchd` on macOS, a `systemd` user unit on Linux/WSL).
 
-The agent can use only the folders listed in `~/.config/pi-term/access.jsonc` on that machine.
+The agent can only access folders listed in `~/.config/pi-term/access.jsonc` on that machine.
 
 Guides: [Runner](docs/runner.md) · [Linux and WSL](docs/runner-linux-wsl.md) · [Several machines](docs/machines.md)
 
 </details>
 
-Secrets, the two app-hosting Workers and day-to-day deploys are in [docs/deployment.md](docs/deployment.md).
+Secrets, the two app-hosting Workers, and day-to-day deploys are covered in [docs/deployment.md](docs/deployment.md).
 
 ## Clients
 
-| Client | What it is |
+| Client | Details |
 |---|---|
-| **Web app** | Open your domain on any device. On a phone it installs to the Home Screen and gets push alerts. |
-| **`pt` CLI** | Attach to any chat from a terminal, or send one message and stream the run. |
-| **Telegram and email** | Message the agent through your own Telegram bot. It can email you its reports. |
+| **Web app** | Open your domain on any device. Installable as a PWA on mobile, with streaming, voice notes, photos, steer/queue/stop controls, and Web Push. |
+| **`pt` CLI** | Attach to any chat from a terminal, or send a one-off prompt and stream the response. |
+| **Telegram and email** | Message the agent through your own Telegram bot, or have it email you reports. |
 
 ```bash
 npm link                              # once, for a global `pt`
@@ -178,33 +174,32 @@ pt send "what's on today?"            # one message, then exit
 pt --chat Writer "draft the intro"    # talk to a dedicated agent
 ```
 
-`pt` and the runner default to the author's Worker, so set `PI_TERM_URL`. More in [docs/clients.md](docs/clients.md).
+`pt` and the runner default to the author's Worker, so make sure to set `PI_TERM_URL`. More in [docs/clients.md](docs/clients.md).
 
 ## Security
 
-- **Access in front.** Cloudflare Access guards the hostname, and the Worker verifies the Access token itself. [Auth](docs/auth.md)
-- **A credential per machine.** Each paired machine has its own revocable credential and is Personal or Restricted.
-- **Folders you grant.** A machine's `access.jsonc` lists what the agent may read and write. The cloud can't change that file.
-- **Sandboxed commands.** `sandbox-exec` on macOS. `bubblewrap` with `pasta` on Linux and WSL, with a network namespace per command.
-- **Approval before outward actions.** Deploys, publishing, posts, force pushes, pushes outside GitHub and mail to other people wait for your OK. [Approvals](docs/approvals.md)
-- **Subscription sign-ins stay home.** ChatGPT-subscription models are relayed through your machine's own `pi` login, so those tokens never leave it.
-- **Hosted apps are kept apart.** Apps and demos are served by separate Workers on their own hostnames.
+- **Authentication**: Cloudflare Access protects the hostname, and the Worker verifies the Access JWT itself ([docs/auth.md](docs/auth.md)).
+- **Machine credentials and folder limits**: Each paired machine has its own revocable token and is marked Personal or Restricted. Allowed read/write paths live in `~/.config/pi-term/access.jsonc` on the machine itself, which the cloud side cannot edit.
+- **Command sandboxing**: Local commands run under `sandbox-exec` on macOS, and `bubblewrap` with `pasta` (using a per-command network namespace) on Linux and WSL.
+- **Approval prompts**: External or risky actions—deploys, publishing, posts, force pushes, pushes outside GitHub, and emails to other people—pause for your confirmation ([docs/approvals.md](docs/approvals.md)).
+- **Local subscription relay**: ChatGPT subscription models are proxied through your machine's own `pi` login so those tokens never leave it.
+- **Isolated app hosting**: Hosted apps and demos are served by separate Workers on their own hostnames.
 
 > [!IMPORTANT]
-> Approvals read command lines, so they are a checkpoint and not a wall. Read the [runner guide](docs/runner.md) before you grant broad folders such as `~`.
+> Approvals inspect command lines, so they're a safeguard rather than a hard security boundary. Read the [runner guide](docs/runner.md) before granting access to broad directories like `~`.
 
 ## Documentation
 
 | Guide | Covers |
 |---|---|
-| [Models](docs/models.md) | Which model answers, fallbacks and subscription relay |
+| [Models](docs/models.md) | Which model answers, fallbacks, and subscription relay |
 | [Memory](docs/memory.md) | OptChat, forget and correct, standing instructions, skills |
 | [Runner](docs/runner.md) · [Linux and WSL](docs/runner-linux-wsl.md) | Installing a runner, folder access, the sandbox, Claude Code delegation |
-| [Cloud machine](docs/cloud-machine.md) · [Machines](docs/machines.md) | The cloud sandbox, and how chats move between machines |
+| [Cloud machine](docs/cloud-machine.md) · [Machines](docs/machines.md) | The cloud sandbox and how chats move between machines |
 | [Chats and agents](docs/chats-and-agents.md) · [Automation](docs/automation.md) | Threads, helpers, the advisor, jobs, reminders, tickers |
 | [Integrations](docs/integrations.md) · [Tools](docs/tools.md) | MCP connectors, plugins, Telegram, email, web search, browser, images |
-| [Files and projects](docs/files-and-projects.md) · [Apps](docs/apps.md) | Shared files, projects, hosted apps and demos |
-| [Usage](docs/usage.md) · [HTTP API](docs/http-api.md) | The cost ledger and the routes |
+| [Files and projects](docs/files-and-projects.md) · [Apps](docs/apps.md) | Shared files, projects, hosted apps, and demos |
+| [Usage](docs/usage.md) · [HTTP API](docs/http-api.md) | The cost ledger and HTTP routes |
 
 Design notes: [threads](docs/threads.md) · [multi-device](docs/multi-device.md) · [cloud sandbox](docs/cloud-sandbox.md) · [coding sessions](docs/coding-sessions.md) · [GitHub App](docs/github-app.md) · [agent evals](docs/agent-eval.md) · [compactor eval](docs/compactor-eval.md)
 
@@ -213,18 +208,18 @@ Design notes: [threads](docs/threads.md) · [multi-device](docs/multi-device.md)
 ## Development
 
 ```bash
-npm test             # Worker tests in workerd, then the runner's Node tests
+npm test             # Worker tests in workerd, then runner Node tests
 npm run typecheck
-npm run dev          # local Worker at http://localhost:8787, bearer token `dev`
-npm run eval         # the real agent on real models, through scenarios from daily use
+npm run dev          # local Worker at http://localhost:8787 (bearer token: `dev`)
+npm run eval         # run end-to-end eval scenarios against real models
 ```
 
 `npm run dev` runs the Worker locally with containers disabled. Model calls still go to the providers whose keys are in `.dev.vars`, so they cost money.
 
-Every pull request runs the typecheck and tests in GitHub Actions. More in [docs/development.md](docs/development.md) and [docs/deployment.md](docs/deployment.md).
+Every pull request runs `typecheck` and tests in GitHub Actions. More in [docs/development.md](docs/development.md) and [docs/deployment.md](docs/deployment.md).
 
 ## Credits
 
-PiTerm stands on [pi-durable](https://earendil.com/posts/pi-durable/) and the pi agent packages from Earendil. Its memory follows the [OptChat](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449) design.
+Built on [pi-durable](https://earendil.com/posts/pi-durable/) and the `pi` agent packages from Earendil. Memory compaction follows the [OptChat](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449) design.
 
-This repository has no `LICENSE` file yet.
+No `LICENSE` file yet.
