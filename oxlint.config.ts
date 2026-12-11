@@ -54,7 +54,6 @@ export default defineConfig({
 		"react/preserve-manual-memoization": "off",
 		"react/purity": "off",
 		"react/refs": "off",
-		"react/rules-of-hooks": "off",
 		"react/set-state-in-effect": "off",
 		"typescript/consistent-type-imports": "off",
 		"typescript/no-explicit-any": "off",
@@ -91,6 +90,19 @@ export default defineConfig({
 		"unicorn/prefer-top-level-await": "off",
 	},
 	overrides: [
+		{
+			// Only the web app is React: elsewhere a use* name is not a hook
+			files: ["src/**", "runner/**", "cli/**", "evals/**", "scripts/**", "test/**"],
+			rules: {
+				"react/rules-of-hooks": "off",
+			},
+		},
+		{
+			files: ["test/node/app-*.test.ts"],
+			rules: {
+				"react/rules-of-hooks": "error",
+			},
+		},
 		{
 			// runner/*.ts is hashed into the cloud image: fix these with the next runner change and its `npm run image`
 			files: ["runner/notes.ts"],
