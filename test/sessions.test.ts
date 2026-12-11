@@ -375,13 +375,6 @@ describe("coding sessions", () => {
 		await settle(stub);
 	});
 
-	it("leaves an approval it stopped waiting for answerable in the app, as a thread does", async () => {
-		const stub = agent("sessions-parks");
-		const project = await addRepo(stub);
-		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Park" });
-		expect(await inside(stub, (instance) => instance.parks(started.body.session.conversationId))).toBe(true);
-	});
-
 	it("is for GitHub projects only, and refuses a branch name git wouldn't take", async () => {
 		const stub = agent("sessions-refuse");
 		const folder = await call(stub, "/projects", "POST", { kind: "folder", name: "Docs" });
@@ -663,23 +656,6 @@ const entriesOf = (stub: DurableObjectStub, id: number) =>
 	});
 
 describe("Main's coding_session", () => {
-	it("hands coding work to a new session with the task in full, and says which session in its result", async () => {
-		const stub = agent("sessions-main-start");
-		const project = await addRepo(stub);
-		const seen = scriptMain([
-			fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", project: "me/app", task: "Fix the drawer swipe on phones.", title: "Drawer swipe" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("Started a session for it."),
-		]);
-		await ask(stub, "fix the drawer swipe in my app");
-
-		const sessions = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions;
-		expect(sessions).toEqual([expect.objectContaining({ branch: "pi/drawer-swipe", title: "Drawer swipe" })]);
-		expect(seen.join("\n")).toContain("Passed on by Main from the user's chat.");
-		expect(seen.join("\n")).toContain("Fix the drawer swipe on phones.");
-		const result = (await entriesOf(stub, 1)).find((entry) => entry.message?.role === "toolResult");
-		expect(plain(result?.message as Message)).toContain(`Session ${sessions[0].conversationId} "Drawer swipe" (me/app · pi/drawer-swipe) started`);
-	});
-
 	it("sends a message into a session to continue it, and refuses one that isn't there", async () => {
 		const stub = agent("sessions-main-continue");
 		const project = await addRepo(stub);

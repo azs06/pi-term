@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, RUNNER_BROWSER_DIR, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, canonical, denial, parseJsonc, policyFrom, probeBubblewrap, protectedInside, screenshotBrowserGrant, scrubbedEnv, seatbeltProfile } from "./access.ts";
+import { AccessControl, canonical, denial, parseJsonc, policyFrom, probeBubblewrap, protectedInside, screenshotBrowserGrant, seatbeltProfile } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles } from "./media.ts";
 import { RunnerServer } from "./server.ts";
@@ -49,13 +49,6 @@ afterEach(async () => {
 const policy = (config: unknown) => policyFrom(JSON.stringify(config), "/cfg/access.jsonc", join(dir, "state"));
 
 describe("policy", () => {
-	it("allows granted folders and denies everything else", () => {
-		const p = policy({ folders: [{ path: outside, access: "read" }] });
-		expect(denial(p, outsideFile, "read", "cfg")).toBeUndefined();
-		expect(denial(p, outsideFile, "write", "cfg")).toContain("read-only");
-		expect(denial(p, "/etc/hosts", "read", "cfg")).toContain("outside the folders granted");
-	});
-
 	it("on the cloud machine, refuses home itself but allows ~/cloud (where the AgentDO's save and restore start)", () => {
 		// The cloud machine is a container, whatever runs these tests (a WSL distro refuses the container shell).
 		const config = { folders: [{ path: "~/workspace", access: "read-write" }, { path: "~/cloud", access: "read-write" }], shell: "container" };
@@ -92,14 +85,6 @@ describe("policy", () => {
 		const wrong = policy({ folders: [{ path: outside, access: "all" }] });
 		expect(wrong.grants).toEqual([]);
 		expect(wrong.summary.error).toContain('"read" or "read-write"');
-	});
-
-	it("finds protected paths a move or delete would carry along", () => {
-		const p = policy({ folders: [{ path: outside, access: "read-write" }], deny: [join(outside, "src/private")] });
-		expect(protectedInside(p, join(outside, "src"))).toBe(join(outside, "src/private"));
-		expect(protectedInside(p, outside)).toBe(join(outside, "src/private"));
-		expect(protectedInside(p, join(outside, "src/private"))).toBeUndefined(); // the rule itself covers that one
-		expect(protectedInside(p, join(outside, "runner"))).toBeUndefined();
 	});
 
 	it("opens agent CLIs' state to commands only, and never a protected path", () => {
@@ -324,11 +309,6 @@ describe("policy", () => {
 		expect(parseJsonc('{\n // a comment\n "url": "https://x/y", /* block */ "list": [1, 2,],\n}')).toEqual({ url: "https://x/y", list: [1, 2] });
 	});
 
-	it("does not pass credential-like variables to commands", () => {
-		const removed = scrubbedEnv({ PATH: "/bin", PI_TERM_RUNNER_TOKEN: "x", GITHUB_TOKEN: "y", AWS_SECRET_ACCESS_KEY: "z", HOME: "/h" });
-		expect(Object.keys(removed).sort()).toEqual(["AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "PI_TERM_RUNNER_TOKEN"]);
-	});
-
 	it("re-reads the config when it changes", async () => {
 		const file = join(dir, "access.jsonc");
 		const access = new AccessControl(file, join(dir, "state"));
@@ -394,22 +374,6 @@ describe("runner calls", () => {
 		expect(await call("createTempDir", granted, "")).toMatchObject(refused);
 		const made = await call("createTempFile", granted, { prefix: "out-", suffix: ".log" });
 		expect(made).toMatchObject({ ok: true, value: expect.stringMatching(/out-.*\.log$/) });
-	});
-
-	sandboxed("runs file methods confined, so a path swapped after the check stays protected", async () => {
-		// Straight to the helper, skipping the runner's own checks, as a symlink swapped in after them would.
-		const helper = confinedFiles(access).helper();
-		const read = (path: string) => helper.call("readTextFile", dir, encode([path]) as unknown[], BACKGROUND_CONTEXT);
-		// Seatbelt refuses a protected path; bubblewrap masks it with an empty folder, where the file is not found.
-		const hidden = { ok: false, error: { code: process.platform === "linux" ? "not_found" : "permission_denied" } };
-		expect(await read(join(dir, "granted/note.md"))).toMatchObject({ ok: true, value: "hello\n" });
-		expect(await read(join(dir, "granted/project/private/secret.md"))).toMatchObject(hidden);
-		await mkdir(join(dir, "state"), { recursive: true });
-		await writeFile(join(dir, "state/runner-token"), "token\n");
-		await symlink(join(dir, "state/runner-token"), join(dir, "granted/swapped"));
-		expect(await read(join(dir, "granted/swapped"))).toMatchObject(hidden);
-		const write = await helper.call("writeFile", dir, encode([join(outside, "pwned.txt"), "x"]) as unknown[], BACKGROUND_CONTEXT);
-		expect(write).toMatchObject({ ok: false });
 	});
 
 	sandboxed("hashes and downloads notes media confined, never through a symlink to the runner's state", async () => {

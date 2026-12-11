@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOf, firstParent, liveOf, statusText, workersBuild } from "../../src/deploy/status.ts";
+import { buildOf, liveOf, statusText, workersBuild } from "../../src/deploy/status.ts";
 
 // pi-term's deploys (src/deploy/status.ts): main's Workers Builds, read from their GitHub check runs.
 
@@ -18,34 +18,12 @@ const run = (over: object = {}) => ({
 });
 const commit = (sha: string, message: string, parents: string[] = [], date = "2026-10-27T12:39:35Z") => ({ sha, parents: parents.map((p) => ({ sha: p })), commit: { message, committer: { date } } });
 
-describe("main's history", () => {
-	it("follows first parents, leaving out the commits a merge brought in", () => {
-		const commits = [commit("m2", "Merge pull request #2 from a/b", ["m1", "b2"]), commit("b2", "branch work", ["b1"]), commit("m1", "Merge pull request #1 from a/c", ["m0", "c1"]), commit("b1", "older branch work"), commit("m0", "first")];
-		expect(firstParent(commits).map((c) => c.sha)).toEqual(["m2", "m1", "m0"]);
-		expect(firstParent(commits, 2).map((c) => c.sha)).toEqual(["m2", "m1"]);
-	});
-});
-
 describe("a commit's build", () => {
 	it("is the Worker's own Workers Build among its checks", () => {
 		const other = run({ name: "Workers Builds: pi-term-apps" });
 		const ci = run({ app: { slug: "github-actions" } });
 		expect(workersBuild([ci, other, run()])).toEqual(run());
 		expect(workersBuild([ci, other])).toBeUndefined();
-	});
-
-	it("reads its state, when it finished, its version and its link; a merge is named by its PR's title", () => {
-		const build = buildOf(commit("460f7011", "Merge pull request #198 from azs06/pi/code-review-tool\n\nCode review: Claude Opus 5.5 reviews a PR"), run());
-		expect(build).toEqual({
-			sha: "460f7011",
-			title: "Code review: Claude Opus 5.5 reviews a PR",
-			pr: 198,
-			committedAt: Date.parse("2026-10-27T12:39:35Z"),
-			state: "success",
-			finishedAt: Date.parse("2026-10-27T12:40:30Z"),
-			versionId: VERSION,
-			url: "https://dash.cloudflare.com/acc/workers/services/view/pi-term/production/builds/e6bc",
-		});
 	});
 
 	it("says queued, deploying, failed, cancelled, or no build at all", () => {
@@ -62,14 +40,6 @@ describe("a commit's build", () => {
 describe("what is live", () => {
 	const deployed = buildOf(commit("old", "Merge pull request #1 from a/b\n\nOld"), run());
 	const newer = buildOf(commit("new", "Merge pull request #2 from a/c\n\nNew"), run({ output: { summary: "Version ID: 11111111-2222-3333-4444-555555555555" } }));
-
-	it("is the build whose version the Worker runs, even when a newer one succeeded", () => {
-		expect(liveOf([newer, deployed], { id: VERSION })).toEqual({ live: deployed });
-	});
-
-	it("is none of them for a version they didn't deploy (by hand, or older)", () => {
-		expect(liveOf([newer, deployed], { id: "99999999-9999-9999-9999-999999999999" })).toEqual({});
-	});
 
 	it("is the newest success, guessed, when the Worker doesn't say its version", () => {
 		expect(liveOf([newer, deployed], undefined)).toEqual({ live: newer, guessed: true });

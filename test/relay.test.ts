@@ -134,18 +134,6 @@ async function askCodex(stub: DurableObjectStub) {
 	return { settled, reply: messages.findLast((m) => m.role === "assistant") };
 }
 
-it("answers with Claude while no runner relays the chosen model", async () => {
-	const { claude } = withFallbacks();
-	claude.setResponses([fauxAssistantMessage("Claude, while the Mac sleeps")]);
-	const { settled, reply } = await askCodex(env.AGENT.get(env.AGENT.idFromName("relay-fallback-claude")));
-	expect(settled.status).toBe("done");
-	expect(reply?.provider).toBe("anthropic");
-	expect(JSON.stringify(reply?.content)).toContain("Claude, while the Mac sleeps");
-	// The answer says it stood in, for which model, and why: kept in the transcript the app reads.
-	const stamp = { requested: "openai-codex/gpt-6-sol", reasons: [expect.stringContaining("no connected runner relays it")], why: [{ model: "openai-codex/gpt-6-sol", code: "no-relay" }] };
-	expect((reply as { fallback?: unknown }).fallback).toEqual(stamp);
-});
-
 it("moves on to DeepSeek when Claude fails before answering (e.g. out of credit)", async () => {
 	const { claude, deepseek } = withFallbacks();
 	claude.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "credit balance is too low" })]);

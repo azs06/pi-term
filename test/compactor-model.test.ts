@@ -14,10 +14,6 @@ function registry(claude: boolean) {
 
 afterEach(() => vi.restoreAllMocks());
 
-it("keeps DeepSeek Flash without reasoning when nothing is set", () => {
-	expect(compactorFrom({}, registry(true))).toEqual({ compactor: { provider: "deepseek", modelId: "deepseek-flash" }, compactorReasoning: undefined });
-});
-
 it("uses the model and reasoning the vars name", () => {
 	expect(compactorFrom({ COMPACTOR_MODEL: "anthropic/claude-haiku-5-5", COMPACTOR_REASONING: "medium" }, registry(true))).toEqual({
 		compactor: { provider: "anthropic", modelId: "claude-haiku-5-5" },

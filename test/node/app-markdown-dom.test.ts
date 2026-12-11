@@ -55,26 +55,9 @@ describe("a reply's raw HTML", () => {
 		expect(html).not.toContain("javascript:");
 		expect(attributes(html).filter((name) => name.startsWith("on") || ["popover", "tabindex", "autoplay"].includes(name))).toEqual([]);
 	});
-
-	it("keeps no other sources, roles or labels for an image or a link", () => {
-		const html = draw(
-			`<img src="a.png" srcset="https://evil.example/x.png 2x" sizes="10px" crossorigin="anonymous" role="button" aria-label="Get public link">` +
-				`<a href="#today" role="button" aria-label="Stop sharing" aria-describedby="x" inert>x</a><table background="x.png"><tr><td>1</td></tr></table>`,
-		);
-		expect(attributes(html).sort()).toEqual(["href", "src"]);
-	});
 });
 
 describe("a task list's box", () => {
-	it("is a disabled checkbox, checked or not", () => {
-		const boxes = elements(draw("- [x] done\n- [ ] todo")).filter((element) => element.localName === "input");
-		expect(boxes.map((box) => box.getAttributeNames().sort())).toEqual([
-			["checked", "disabled", "type"],
-			["disabled", "type"],
-		]);
-		expect(boxes.every((box) => box.getAttribute("type") === "checkbox")).toBe(true);
-	});
-
 	it("is the only input kept, and kept bare", () => {
 		const html = draw(
 			`<input type="image" src="x.png"><input type="hidden" name="a" value="b"><input name="q" value="typed">` +

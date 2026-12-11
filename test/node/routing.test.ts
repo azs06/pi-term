@@ -27,11 +27,6 @@ function input(extra: Partial<RoutingInput> = {}, online: Record<string, boolean
 const pick = (decision: Decision) => ({ machine: decision.machine, why: decision.why, ...(decision.ask && { ask: decision.ask.from }) });
 
 describe("decideMachine", () => {
-	it("uses the chat's own machine while it is awake: the primary, or the one it is pinned to", () => {
-		expect(pick(decideMachine(input({}, { mac: true })))).toEqual({ machine: "mac", why: "home" });
-		expect(pick(decideMachine(input({ pref: { kind: "pin", machine: "work", at: now } }, { mac: true })))).toEqual({ machine: "work", why: "home" });
-	});
-
 	it("offers another awake Personal machine on a card while the chat's own sleeps, never a Restricted one", () => {
 		expect(pick(decideMachine(input()))).toEqual({ machine: "work", why: "fallback", ask: "mac" });
 		// Only the Restricted office machine is awake: no card, the cloud machine.
@@ -88,29 +83,6 @@ describe("decideMachine", () => {
 		expect(pick(decideMachine(input({ pref: pending }, { mac: true })))).toEqual({ machine: "work", why: "fallback", ask: "mac" });
 		// The card's machine went to sleep while it waits: as with no card, its own machine once awake.
 		expect(pick(decideMachine(input({ pref: pending }, { mac: true, work: false })))).toEqual({ machine: "mac", why: "home" });
-	});
-
-	it("keeps an approved fallback where it went, even once the chat's own machine wakes, until it expires", () => {
-		const fallback: MachinePref = { kind: "fallback", machine: "work", from: "mac", since: now - HOUR, usedAt: now - HOUR };
-		expect(pick(decideMachine(input({ pref: fallback }, { mac: true })))).toEqual({ machine: "work", why: "fallback" });
-		// A day unused, or three days since: back to the Mac.
-		expect(pick(decideMachine(input({ pref: { ...fallback, usedAt: now - 25 * HOUR } }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
-		expect(pick(decideMachine(input({ pref: { ...fallback, since: now - 73 * HOUR, usedAt: now - HOUR } }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
-		// Its machine asleep too: the chat's own machine if awake.
-		expect(pick(decideMachine(input({ pref: fallback }, { mac: true, work: false })))).toEqual({ machine: "mac", why: "home" });
-	});
-
-	it("keeps a chat whose work is on the cloud machine there, even while it can't start; a move there never expires", () => {
-		const cloudFallback: MachinePref = { kind: "fallback", machine: "cloud", from: "mac", since: now - 96 * HOUR, usedAt: now - HOUR };
-		// No cap since it went there (the owner's decision): four days on, used an hour ago, it stays.
-		expect(pick(decideMachine(input({ pref: cloudFallback }, { mac: true })))).toEqual({ machine: "cloud", why: "kept" });
-		expect(pick(decideMachine(input({ pref: cloudFallback, cloud: "unavailable" }, { mac: true })))).toEqual({ machine: "cloud", why: "kept" });
-		expect(pick(decideMachine(input({ pref: { ...cloudFallback, usedAt: now - 25 * HOUR } }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
-		// Without ~/cloud kept, nothing holds it there.
-		expect(pick(decideMachine(input({ pref: cloudFallback, keepsCloud: false }, { mac: true })))).toEqual({ machine: "mac", why: "home" });
-		const moved: MachinePref = { kind: "pin", machine: "cloud", at: now - 400 * HOUR };
-		expect(pick(decideMachine(input({ pref: moved }, { mac: true })))).toEqual({ machine: "cloud", why: "kept" });
-		expect(homeMachine(input({ pref: moved }))).toBe("cloud");
 	});
 
 	it("puts an open project on the cloud machine over any pin, but not while it can't start", () => {

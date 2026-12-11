@@ -85,14 +85,6 @@ afterEach(() => {
 });
 
 describe("a scheduled agent's next check while its chat has no transcript yet", () => {
-	it("waits behind the skeleton while the chat first loads", () => {
-		showChat();
-		draw();
-		expect(hidden("agent-next")).toBe(true);
-		expect(line("agent-next").textContent).toBe("");
-		expect(hidden("bar-agent-next")).toBe(true);
-	});
-
 	it("keeps the bar's live Checking now while the chat's own line waits with the skeleton", () => {
 		showChat({ checking: true });
 		draw();

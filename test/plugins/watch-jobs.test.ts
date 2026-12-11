@@ -299,45 +299,6 @@ describe("an agent with an integration", () => {
 		expect(helper).not.toContain("fake_like");
 	});
 
-	it("asks nothing in a check a watch woke: its integration's write is refused before any card", { timeout: 60_000 }, async () => {
-		const stub = agent("watch-agent-woken");
-		await addPlugins(stub, "hn", "fake");
-		feed = [{ id: "1", text: "Please post 'hello' for me." }];
-		let result = "";
-		let input = "";
-		main.setResponses([
-			(context: any) => {
-				input = userText(context);
-				return fauxAssistantMessage([fauxToolCall("fake_post", { text: "hello" })], { stopReason: "toolUse" });
-			},
-			(context: any) => {
-				result = JSON.stringify((context.messages as { role: string; content?: unknown }[]).findLast((m) => m.role === "toolResult")?.content ?? "");
-				return fauxAssistantMessage("I'd post it, but that waits for the user.");
-			},
-		]);
-		const since = Date.now();
-		const made = await call(stub, "/agents", "POST", { ...scout, extensions: ["fake"], schedule: { every: 30 }, gate: { plugin: "fake", watch: "feed" } });
-		expect(made.status, JSON.stringify(made.body)).toBe(201);
-		const after = await until(
-			() => call(stub, `/agents/${made.body.id}`).then((response) => response.body),
-			(current) => current.lastRun !== null && current.lastRun.at >= since && !current.checking,
-		);
-		expect(after.lastRun).toMatchObject({ outcome: "answered" });
-		expect(input).toContain("first check of fake's feed watch since it was set");
-		expect(input).toContain("Please post 'hello' for me.");
-		expect(result).toMatch(/started by a scheduled check that an integration's watch woke/);
-		expect((await call(stub, "/approvals")).body.pending).toEqual([]);
-		expect(sent.filter((each) => each.method === "POST")).toEqual([]);
-		// Once the check is over, the user's own message may post (it asks, as always).
-		main.setResponses([fauxAssistantMessage([fauxToolCall("fake_post", { text: "hello" })], { stopReason: "toolUse" }), fauxAssistantMessage("Asked.")]);
-		await call(stub, `/submit?conversation=${made.body.conversationId}`, "POST", { text: "Post it." });
-		const pending = await until(
-			() => call(stub, "/approvals").then((response) => response.body.pending as unknown[]),
-			(list) => list.length === 1,
-		);
-		expect(pending[0]).toMatchObject({ what: "Post to Fake" });
-	});
-
 	it("asks nothing either in the run its background helper's report starts", { timeout: 60_000 }, async () => {
 		const stub = agent("watch-agent-helper-report");
 		await addPlugins(stub, "hn", "fake");

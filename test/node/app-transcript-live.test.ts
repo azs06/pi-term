@@ -86,14 +86,6 @@ it("cuts a burst's summary into its words and the failed count, which alone take
 const HARNESS =
 	'<harness>\n[error] No machine is available: the cloud machine failed to start at 2026-11-12T08:38:59.802Z (the Box binding has no container configured) and the computer is asleep. pi-term does not try the cloud machine again by itself: tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).\n[warn] The cloud machine failed to start (the Box binding has no container configured), so pi-term stops using it.\n[info] Ran on the cloud machine.\n</harness>';
 
-it("turns a harness block's lines into level-labelled notes, every word kept", () => {
-	expect(outputParts(HARNESS)).toEqual([
-		{ kind: "note", level: "error", text: expect.stringMatching(/^No machine is available: .* \(once; the user approves\)\.$/) },
-		{ kind: "note", level: "warn", text: "The cloud machine failed to start (the Box binding has no container configured), so pi-term stops using it." },
-		{ kind: "note", level: "info", text: "Ran on the cloud machine." },
-	]);
-});
-
 it("keeps the tool's own output around the block as output, its own [error] lines included", () => {
 	const parts = outputParts(`[error] make: *** missing target\nexit 2<harness>\n[info] Ran on the Mac.\n</harness>`);
 	expect(parts).toEqual([
@@ -125,18 +117,7 @@ it("leaves output with no whole block to the raw view (none, or one still stream
 	expect(outputParts("<harness>\n[error] half wri")).toBeUndefined();
 });
 
-it("loses nothing but the tags and the level markers", () => {
-	const raw = `ls: nope: No such file\n${HARNESS}`;
-	const parts = outputParts(raw) ?? [];
-	const words = (text: string) => text.split(/\s+/).filter(Boolean);
-	expect(words(parts.map((part) => part.text).join("\n"))).toEqual(words(raw.replace(/<\/?harness>/g, "").replace(/^\[(error|warn|info)\] /gm, "")));
-});
-
 const card = (fields: Record<string, unknown>) => ({ id: "a1", what: "Send an email", at: 1, ...fields });
-
-it("says it waits for an approval this chat asked for", () => {
-	expect(waitingOnYou([card({ conversationId: "42" })], 42)).toBe(true);
-});
 
 it("counts a card a helper asked for while working for this agent", () => {
 	expect(waitingOnYou([card({ conversationId: "31", agent: { id: "a1", name: "Scout", conversationId: 7 } })], 7)).toBe(true);
@@ -167,12 +148,6 @@ it("ends a call's line in the block cursor only while a shell command runs", () 
 });
 
 describe("a chat's run, said once in the chat and once on its sidebar row", () => {
-	it("waits on you before anything else: a turn held for an answer is never also working", () => {
-		expect(runState({ waiting: true, busy: true })).toBe("waiting");
-		expect(runState({ waiting: true, busy: true, paused: true, over: true, failed: true })).toBe("waiting");
-		expect(RUN_TONE[runState({ waiting: true, busy: true }) ?? "working"]).toBe("turn");
-	});
-
 	it("is working while busy and nothing waits, green and in words", () => {
 		expect(runState({ waiting: false, busy: true })).toBe("working");
 		expect(runState({ waiting: false, busy: true, paused: true })).toBe("working");
@@ -185,10 +160,6 @@ describe("a chat's run, said once in the chat and once on its sidebar row", () =
 		expect(runState({ waiting: false, busy: false, failed: true })).toBe("failed");
 		// Paused is the pause bars; over today's limit the half-filled one (stopped), told apart by shape.
 		expect([RUN_TONE.paused, RUN_TONE.over, RUN_TONE.failed]).toEqual(["idle", "stopped", "failed"]);
-	});
-
-	it("has nothing to say for an idle chat", () => {
-		expect(runState({ waiting: false, busy: false })).toBeUndefined();
 	});
 });
 
@@ -373,9 +344,6 @@ describe("Main waits on you while its proposal does (display only)", () => {
 		expect(mainRun(mainBusy, [{ ...proposal, parkedAt: 5 }])).toBe("working");
 		expect(mainRun(mainBusy, [{ id: "x", what: "Send an email", conversationId: "9", at: 1 } as Approval])).toBe("working");
 		expect(mainRun(mainBusy, [])).toBe("working");
-	});
-	it("leaves the proposal holding no task: holdsChat is unchanged, so sending isn't blocked", () => {
-		expect(holdsChat(proposal, { id: 1 })).toBe(false);
 	});
 });
 

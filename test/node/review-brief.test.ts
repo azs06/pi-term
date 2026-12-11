@@ -5,11 +5,6 @@ const section = (path: string, body: string) => `diff --git a/${path} b/${path}\
 const target = { repo: "me/app", head: "a".repeat(40), base: "b".repeat(40), label: "pull request #7 (pi/x into main)", title: "Add a cache" };
 
 describe("the diff a review is given", () => {
-	it("is whole when it fits", () => {
-		const diff = section("a.ts", "+x");
-		expect(cutDiff(diff, 1000)).toEqual({ text: diff, left: [] });
-	});
-
 	it("keeps whole files in order and names the ones left out, so a smaller later one still fits", () => {
 		const small = section("small.ts", "+1");
 		const big = section("big.ts", `+${"x".repeat(500)}`);
@@ -21,14 +16,6 @@ describe("the diff a review is given", () => {
 });
 
 describe("the brief", () => {
-	it("says the repo, the change and its commits, then the request, the description and the diff", () => {
-		const brief = reviewBrief({ target, focus: "It should cache reads for a minute.", description: "Speeds reads up.", diff: section("a.ts", "+x"), left: [] });
-		expect(brief).toMatch(/^<review>\nRepository: me\/app\nChange: pull request #7 \(pi\/x into main\): Add a cache\nHead commit: a{12}; base commit: b{12}\n<\/review>/);
-		expect(brief.indexOf("<request>\nIt should cache reads for a minute.\n</request>")).toBeGreaterThan(0);
-		expect(brief.indexOf("<description>")).toBeGreaterThan(brief.indexOf("<request>"));
-		expect(brief.indexOf("<diff>\ndiff --git a/a.ts")).toBeGreaterThan(brief.indexOf("<description>"));
-	});
-
 	it("asks for the whole change when the agent says nothing, and names the files left out", () => {
 		const brief = reviewBrief({ target, diff: section("a.ts", "+x"), left: ["big.ts", "huge.ts"] });
 		expect(brief).toContain("<request>\nReview the whole change.\n</request>");

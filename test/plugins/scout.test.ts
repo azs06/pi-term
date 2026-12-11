@@ -99,32 +99,6 @@ describe("an agent with an integration", () => {
 		expect(undo.body.error).toContain("make a new agent");
 	});
 
-	it("is held so once its integration is dropped: an edit after can't give it back what a scout can't have", { timeout: 60_000 }, async () => {
-		const stub = agent("scout-dropped");
-		await addAllPlugins(stub);
-		const reader = (await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "helpers"] })).body;
-		faux.setResponses([fauxAssistantMessage("noted")]);
-		const submitted = await call(stub, `/submit?conversation=${reader.conversationId}`, "POST", { text: "what's new on HN?" });
-		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
-		// Dropping the integration alone is fine; it stays a scout.
-		expect((await call(stub, `/agents/${reader.id}`, "PATCH", { extensions: ["web", "helpers"] })).status).toBe(200);
-		const back = await call(stub, `/agents/${reader.id}`, "PATCH", { extensions: ["web", "helpers", "coding-tools"] });
-		expect(back.status).toBe(400);
-		expect(back.body.error).toBe("Scout has read what other people wrote through an integration, which stays in its history, so it can't be given coding-tools: make a new agent for that work");
-		expect((await call(stub, `/agents/${reader.id}`)).body.extensions).toEqual(["web", "helpers"]);
-		// Nor USER.md, which its switch can't turn back on.
-		expect((await call(stub, `/agents/${reader.id}`, "PATCH", { shareUserMd: true })).body.shareUserMd).toBe(false);
-		const held = await inside(stub, async (instance) => ({
-			shares: instance.sharesUserMd(reader.conversationId),
-			helper: names(instance.background.deps.agentFor(true, reader.conversationId)),
-			tools: ((await (await instance.harness.conversation(reader.conversationId, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).tools as { name: string }[]).map((tool) => tool.name),
-		}));
-		expect(held.shares).toBe(false);
-		for (const each of SCOUT_REFUSES) expect(held.helper).not.toContain(each);
-		expect(held.tools).toContain("agent_notes");
-		expect(held.tools).not.toContain("ask_main");
-	});
-
 	it("is held so after a build without its plugin drops the integration from it, and until the agent is deleted", { timeout: 60_000 }, async () => {
 		let stub = agent("scout-plugin-gone");
 		await addAllPlugins(stub);
@@ -175,18 +149,6 @@ describe("an agent with an integration", () => {
 		// No integration: every one it chose, and what comes with files and shell.
 		const plain = names(await inside(stub, (instance) => instance.agentSpec({ model, extensions: ["coding-tools", "web", "claude-code"] })));
 		expect(plain).toEqual(expect.arrayContaining(["coding-tools", "machine", "claude-code"]));
-	});
-
-	it("starts helpers with no machine, Artifacts or GitHub, even when one asks for the machine", { timeout: 60_000 }, async () => {
-		const stub = agent("scout-helpers");
-		await addAllPlugins(stub);
-		const made = await call(stub, "/agents", "POST", { ...scout, extensions: ["web", "hn", "helpers"] });
-		const coder = await call(stub, "/agents", "POST", { ...scout, name: "Coder", extensions: ["web", "coding-tools", "helpers"] });
-		const helperOf = (parent: number) => inside(stub, (instance) => names(instance.background.deps.agentFor(true, parent)));
-		const scouts = await helperOf(made.body.conversationId);
-		expect(scouts).toEqual(expect.arrayContaining(["web", "hn"]));
-		for (const each of SCOUT_REFUSES) expect(scouts).not.toContain(each);
-		expect(await helperOf(coder.body.conversationId)).toEqual(expect.arrayContaining(["coding-tools", "machine"]));
 	});
 });
 

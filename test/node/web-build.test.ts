@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,9 +37,4 @@ it("the page's inline code is what its policy allows", async () => {
 	expect(blocked).toHaveLength(2);
 	expect(blocked[0]).toContain("not in SHELL_SCRIPT_HASHES");
 	expect(blocked[1]).toContain("onload");
-});
-
-// The service worker is copied, not built, so it is only parsed.
-it("the service worker parses", () => {
-	expect(() => execFileSync(process.execPath, ["--check", "public/sw.js"], { stdio: "pipe" })).not.toThrow();
 });

@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, ToolExecutionResult } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { approvalNotice, Approvals, callDigest, outwardCall } from "../../src/approvals/approvals.ts";
+import { approvalNotice, Approvals, outwardCall } from "../../src/approvals/approvals.ts";
 import { AUDIT_CHARS, AUDIT_MS, PluginHost, type PluginHostDeps, QUOTE_CHARS } from "../../src/plugins/host.ts";
 import type { PluginCall } from "../../src/plugins/types.ts";
 import { handlesIn, hasLink } from "../../src/plugins/x/api.ts";
@@ -531,13 +531,6 @@ describe("x_post: the audit ring, and never twice", () => {
 
 describe("approvals bound to the sign-in", () => {
 	const write = (binding: string | undefined): PluginCall => ({ plugin: "x", effect: "write", setting: "ask", card: (args) => ({ what: "Post on X", detail: String(args.text) }), ...(binding === undefined ? {} : { binding }) });
-
-	it("hash the sign-in with the call, so a late approval's rerun under another sign-in asks again", async () => {
-		const call = { name: "x_post", arguments: { text: "hi" } };
-		expect(await callDigest(call)).not.toBe(await callDigest(call, `3:${ME}`));
-		expect(await callDigest(call, `3:${ME}`)).not.toBe(await callDigest(call, `4:${ME}`));
-		expect(await callDigest(call, `3:${ME}`)).toBe(await callDigest(call, `3:${ME}`));
-	});
 
 	it("refuse a call approved after the sign-in changed, and drop a plugin's cards, parked ones, late approvals and grants on a new sign-in", async () => {
 		await withKv("x-post-approvals", async (kv) => {

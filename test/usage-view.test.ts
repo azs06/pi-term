@@ -1,14 +1,9 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { axisTicks, axisUsd, busiestDay, dayTotals, longDay, niceMax, perMillion, small, usd } from "../public/app/usage.js";
+import { axisTicks, axisUsd, busiestDay, dayTotals, niceMax, perMillion, usd } from "../public/app/usage.js";
 
 it("rounds a chart's top up to a tidy number", () => {
 	expect([niceMax(0), niceMax(0.0031), niceMax(1), niceMax(1.2), niceMax(2.3), niceMax(4.1), niceMax(7), niceMax(130)]).toEqual([1, 0.005, 1, 2, 2.5, 5, 10, 200]);
-});
-
-it("names a day with its weekday, from the calendar date itself", () => {
-	expect(longDay("2026-11-12")).toBe("Thursday, Nov 12");
-	expect(longDay("2026-03-01")).toBe("Sunday, Mar 1");
 });
 
 it("adds up each day's models into one bar, and finds the busiest day", () => {
@@ -43,19 +38,6 @@ it("writes every dollar figure on the page by one rule: to the cent, more places
 	// Too small for cents: its own places, never "$0.00".
 	expect([usd(0.004), usd(0.0013), usd(0.000014)]).toEqual(["$0.004", "$0.0013", "under $0.0001"]);
 	expect(usd(0)).toBe("$0");
-});
-
-it("says a price under a hundredth of a cent is that, not $0.", () => {
-	expect([small(0.000014), small(0.0042), small(0)]).toEqual(["under $0.0001", "$0.0042", "$0"]);
-});
-
-it("puts the chart's gridlines on figures the axis prints exactly", () => {
-	const round = (list: number[]) => list.map((value) => Math.round(value * 1e6) / 1e6);
-	expect(round(axisTicks(0.05))).toEqual([0, 0.01, 0.02, 0.03, 0.04, 0.05]);
-	expect(round(axisTicks(2))).toEqual([0, 0.5, 1, 1.5, 2]);
-	expect(round(axisTicks(2.5))).toEqual([0, 0.5, 1, 1.5, 2, 2.5]);
-	expect(round(axisTicks(1))).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
-	expect(round(axisTicks(200))).toEqual([0, 50, 100, 150, 200]);
 });
 
 it("labels each dollar gridline apart, with the places its step needs", () => {

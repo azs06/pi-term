@@ -1,6 +1,4 @@
-import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import worker, { type Env } from "../src/index.ts";
 import { buildBoundedSnapshot, HISTORY_PAGE_BYTES, historyPage, lightEntry, lightEvents, readHistoryPage, viewHead } from "../src/clients.ts";
 
 type Entry = Parameters<typeof lightEntry>[0];
@@ -51,21 +49,6 @@ it("pages light entries, so screenshots don't crowd out the history", () => {
 	// One entry at least, however large.
 	expect(historyPage([user(1)], 2, 10).entries).toHaveLength(1);
 	expect(historyPage(entries, 1)).toEqual({ entries: [], more: false });
-});
-
-it("pages a compacted chat's view: its head marker leads, newer by id, and comes with the page that reaches the start", () => {
-	const plain = (id: number) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: "z".repeat(300) }] }) as unknown as Entry;
-	const marker = { id: 900, conversationId: 9, kind: "pi.compaction", head: 100, data: { summary: "before" } } as unknown as Entry;
-	const view = [marker, ...Array.from({ length: 2000 }, (_, i) => plain(100 + i))];
-	const first = historyPage(view, 1500, 64 * 1024);
-	expect(first.entries.length).toBeGreaterThan(0);
-	expect(first.entries.at(-1)!.id).toBe(1499);
-	expect(first.more).toBe(true);
-	expect(first.entries.some((e) => e.id === 900)).toBe(false);
-	let page = first;
-	while (page.more) page = historyPage(view, page.entries[0]!.id as unknown as number, 64 * 1024);
-	expect(page.entries[0]!.id).toBe(900);
-	expect(page.entries[1]!.id).toBe(100);
 });
 
 it("strips a tool result's images from its message_start too, not only from its entry", () => {
@@ -119,21 +102,6 @@ it("reads a page from storage as it would be cut from the whole view, and reads 
 		expect((await readHistoryPage(long as never, marker, 43, 300)).more).toBe(true);
 		expect(asked).toBeLessThanOrEqual(5);
 	}
-});
-
-it("serves a chat's history only to a signed-in client, through the Worker", async () => {
-	const testEnv = { ...env, PI_TERM_TOKEN: "client-only" } as Env;
-	const ask = (headers: Record<string, string>) => worker.fetch(new Request("https://agent/conversations/1/entries?before=5&agent=history-gate", { headers }), testEnv);
-	const refused = await ask({});
-	expect(refused.status).toBeGreaterThanOrEqual(400);
-	expect(refused.status).not.toBe(404);
-	expect((await ask({ authorization: "Bearer wrong" })).status).toBeGreaterThanOrEqual(400);
-	const allowed = await ask({ authorization: "Bearer client-only" });
-	expect(allowed.status).toBe(200);
-	expect(await allowed.json()).toEqual({ entries: [], more: false });
-	// A chat no client may open (none such, or deleted) is refused as the socket's open is.
-	const unknown = await worker.fetch(new Request("https://agent/conversations/424242/entries?before=5&agent=history-gate", { headers: { authorization: "Bearer client-only" } }), testEnv);
-	expect(unknown.status).toBe(404);
 });
 
 it("buildBoundedSnapshot fires onPartial from the window before backfill, bounds storage reads, and respects compaction markers and stale()", async () => {

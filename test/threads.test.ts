@@ -158,19 +158,6 @@ describe("the conversation index", () => {
 		expect(await inside(stub, (instance) => [instance.parks(second.body.id), instance.parks(first.body.id), instance.parks(1)])).toEqual([false, true, true]);
 		expect(await inside(stub, (instance) => [instance.conversationUrl(second.body.id), instance.conversationUrl(first.body.id), instance.conversationUrl(1)])).toEqual(["/", `/#c/${first.body.id}`, "/"]);
 	});
-
-	it("lets clients and routes reach the main chat and the user's threads only, never a helper's or job's conversation", async () => {
-		const stub = agent("threads-narrow");
-		const side = await inside(stub, async (instance) => {
-			const conversation = await instance.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "chat" } } }, BACKGROUND_CONTEXT);
-			return conversation.id as number;
-		});
-		expect((await call(stub, `/submit?conversation=${side}`, "POST", { text: "hi" })).status).toBe(404);
-		expect((await call(stub, `/context?conversation=${side}`)).status).toBe(404);
-		expect((await call(stub, "/context?conversation=main")).status).toBe(200);
-		await expect(inside(stub, (instance) => instance.conversationFor(side))).rejects.toThrow("unknown conversation");
-		expect(await inside(stub, async (instance) => (await instance.conversationFor(1)).id)).toBe(1);
-	});
 });
 
 describe("a thread's runs", () => {

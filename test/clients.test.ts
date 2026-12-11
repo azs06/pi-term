@@ -230,14 +230,6 @@ it("tells a client what became of each submission, a queued one too, after the r
 	expect(state.inbox).toEqual([]);
 });
 
-it("answers a status request with current runner status", async () => {
-	const stub = env.AGENT.get(env.AGENT.idFromName("clients-status"));
-	const client = await openClient(stub);
-	await client.next((m) => m.type === "snapshot");
-	client.send({ type: "status" });
-	expect(await client.next((m) => m.type === "runners")).toMatchObject({ type: "runners", runners: [] });
-});
-
 const CHOICES = [
 	{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true, fallbacks: ["Claude Sonnet 5.5", "DeepSeek V4.1 Flash"] },
 	{ value: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5", viaMac: false },

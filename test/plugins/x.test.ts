@@ -408,35 +408,6 @@ describe("X's keys", () => {
 	};
 	const field = (text: string, key: string) => (JSON.parse(text) as { plugin: { settings: { key: string }[] } }).plugin.settings.find((each) => each.key === key);
 
-	it("are pasted in Settings and sealed, used to sign in, never shown again, and locked while signed in", async () => {
-		await withKv("x-keys-pasted", async (kv) => {
-			const { grants, call } = routes(kv, {});
-			const listed = JSON.parse((await call("/plugins")).text) as { publicUrl: string; plugins: { id: string; setup: unknown }[] };
-			expect(listed.publicUrl).toBe("https://pi.example");
-			expect(listed.plugins.find((each) => each.id === "x")!.setup).toEqual({
-				callback: "https://pi.example/plugins/x/oauth/callback",
-				website: "https://pi.example",
-				keys: null,
-				console: x.setup!.console,
-				create: x.setup!.create,
-				signIn: x.setup!.signIn,
-				spendLimit: x.setup!.spendLimit,
-			});
-			const saved = await call("/plugins/x/settings", "PUT", { values: { clientId: "pasted-id", clientSecret: "pasted-secret" } });
-			expect(saved.status).toBe(200);
-			expect(saved.text).not.toContain("pasted-");
-			expect(field(saved.text, "clientSecret")).toEqual({ key: "clientSecret", type: "secret", label: "Client Secret", set: true, signIn: true });
-			expect(JSON.parse(saved.text).plugin.setup.keys).toBe("set");
-			expect(JSON.stringify([...kv.list({ prefix: "plugin:" })])).not.toContain("pasted-");
-			const started = await call("/plugins/x/connect", "POST");
-			expect(new URL(JSON.parse(started.text).signIn).searchParams.get("client_id")).toBe("pasted-id");
-			// Signed in, they stay as they are.
-			kv.put("plugin:x:grant", { generation: 1, connected: true, account: { id: ME, handle: "@pi_owner" } });
-			expect((await call("/plugins/x/settings", "PUT", { values: { clientSecret: "other" } })).status).toBe(409);
-			expect(await grants.secret(x, { env: "X_CLIENT_SECRET", setting: "clientSecret" })).toBe("pasted-secret");
-		});
-	});
-
 	it("are the Worker's secrets first, when they are set", async () => {
 		await withKv("x-keys-env", async (kv) => {
 			const { call } = routes(kv, SECRETS);

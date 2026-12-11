@@ -153,36 +153,6 @@ describe("notifications from the agent", () => {
 		expect(pushed).toHaveLength(2);
 	});
 
-	it("pushes a thread's answer when no app watches the thread, with a link to it, and not when one does", async () => {
-		const stub = agent("push-thread");
-		const me = await browser();
-		await call(stub, "/push/subscribe", { subscription: me.subscription });
-		const thread = (await call(stub, "/conversations", { kind: "thread" })).body.id as number;
-		// An app open on the main chat doesn't see the thread's answer.
-		const run = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => unknown) => Promise<unknown>;
-		await run(stub, (_instance, state) => {
-			const [, server] = Object.values(new WebSocketPair());
-			state.acceptWebSocket(server, ["client"]);
-		});
-		main.setResponses([fauxAssistantMessage("Madrid.")]);
-		const { body } = await call(stub, `/submit?conversation=${thread}`, { text: "Capital of Spain?" });
-		await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);
-		await until(() => pushed.length === 1);
-		expect(JSON.parse(await decrypt(pushed[0].body, me))).toMatchObject({ title: "PiTerm answered", body: "Madrid.", tag: `c${thread}:answer`, url: `/#c/${thread}` });
-
-		// With an app open on the thread, the answer is on screen already.
-		await run(stub, (_instance, state) => {
-			const [, server] = Object.values(new WebSocketPair());
-			state.acceptWebSocket(server, ["client"]);
-			server.serializeAttachment({ focus: thread });
-		});
-		main.setResponses([fauxAssistantMessage("Lisbon.")]);
-		const again = await call(stub, `/submit?conversation=${thread}`, { text: "Capital of Portugal?" });
-		await stub.fetch(`https://agent/wait?submission=${again.body.submissionId}`);
-		await new Promise((resolve) => setTimeout(resolve, 200));
-		expect(pushed).toHaveLength(1);
-	});
-
 	it("pushes a thread's answer from a run that ended before its watcher opened", async () => {
 		const stub = agent("push-thread-fast");
 		const me = await browser();

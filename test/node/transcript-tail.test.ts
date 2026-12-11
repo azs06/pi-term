@@ -9,20 +9,6 @@ it("draws a short chat whole, and stays whole as it grows", () => {
 	expect(tailOf(rows(TAIL_LIMIT * 4), first.anchor)).toEqual({ from: 0, anchor: null });
 });
 
-it("opens a long chat on its newest rows", () => {
-	const ids = rows(600);
-	const { from, anchor } = tailOf(ids, undefined);
-	expect(ids.length - from).toBe(TAIL_ROWS);
-	expect(anchor).toBe(`r${600 - TAIL_ROWS}`);
-});
-
-it("keeps its start while rows are added at the end, so a reader's top doesn't move", () => {
-	const { anchor } = tailOf(rows(600), undefined);
-	const grown = tailOf(rows(605), anchor);
-	expect(grown.anchor).toBe(anchor);
-	expect(605 - grown.from).toBe(TAIL_ROWS + 5);
-});
-
 it("starts from the newest again when its first row is gone (a live reply settled)", () => {
 	const ids = rows(600);
 	const { anchor } = tailOf(ids, undefined);

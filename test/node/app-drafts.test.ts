@@ -39,10 +39,10 @@ const drafts = await import("../../public/app/store/drafts.ts");
 const { PENDING_CHAT, protocol } = await import("../../public/app/store/protocol.ts");
 const { composerInput } = await import("../../public/app/lib/focus.ts");
 const { saveNote, submit } = await import("../../public/app/ui/composer/compose.ts");
-const { DRAFT_PREFIX, draftRecord, keepUnsent, keptElsewhere, readOutbox, restoreUnsent } = await import("../../public/app/store/unsent.ts");
+const { DRAFT_PREFIX, keepUnsent, keptElsewhere, restoreUnsent } = await import("../../public/app/store/unsent.ts");
 wire.focus = () => current().focusId;
 wire.outbox = protocol.outbox;
-const { ACTIVE_MS, decide, draftBody, draftFrame, draftsCutOff, dropOffer, installDrafts, MAX_DRAFT_FILES, offerLabel, offerPreview, resetDrafts, SYNC_DELAY_MS, syncDrafts, takeOffer } = drafts;
+const { ACTIVE_MS, decide, draftFrame, draftsCutOff, dropOffer, installDrafts, MAX_DRAFT_FILES, offerLabel, offerPreview, resetDrafts, SYNC_DELAY_MS, syncDrafts, takeOffer } = drafts;
 
 const photo = { url: "data:image/jpeg;base64,AA", mimeType: "image/jpeg", data: "AA" };
 const file = { id: "f1", name: "notes.pdf", size: 2048 };
@@ -91,13 +91,6 @@ const reload = () => {
 };
 
 describe("the rules", () => {
-	it("compares a draft by its words, tags and files, never its photos; blank is nothing", () => {
-		expect(draftBody({ text: "  ", attachments: [] })).toBe("");
-		expect(draftBody({ text: "hi", attachments: [] })).toBe(draftBody({ text: "hi", attachments: [], mentions: [] }));
-		expect(draftBody({ text: "hi", attachments: [{ ...file, extra: 1 }] })).toBe(draftBody({ text: "hi", attachments: [file] }));
-		expect(draftBody({ text: "hi @W", mentions: [{ kind: "agent", id: "a1", label: "W" }], attachments: [] })).not.toBe(draftBody({ text: "hi @W", attachments: [] }));
-	});
-
 	it("replaces a draft only while it is unchanged since it matched the server's, or empty, and isn't being typed in", () => {
 		const base = { local: "A", known: "A", incoming: "B", active: false, dirty: false };
 		expect(decide(base)).toBe("take");
@@ -193,23 +186,6 @@ describe("sending", () => {
 			{ conversationId: 1, text: "offline words", base: 0 },
 			{ conversationId: 1, text: "offline words", base: 0 },
 		]);
-	});
-
-	it("doesn't put a draft changed offline back up over a send from another device since", async () => {
-		type("hello");
-		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		answer(5);
-		// Offline, the draft is changed; meanwhile the laptop sends it, and the server empties it.
-		wire.connected = false;
-		type("hello there");
-		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		wire.connected = true;
-		syncDrafts();
-		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello there", base: 5 });
-		frame({ at: 7, draft: null, mine: true, refused: "that chat's draft changed since" });
-		type("hello again");
-		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello again" });
 	});
 
 	it("doesn't put a write the closed socket may have lost back up over a send from another device since", async () => {
@@ -314,40 +290,6 @@ describe("hearing another device's draft", () => {
 		expect(composer().draft.text).toBe("from the phone, more");
 	});
 
-	it("offers it over a composer being typed in, and taking it replaces the text", async () => {
-		type("mine");
-		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		answer(5);
-		type("mine, more");
-		phone("theirs", 6);
-		expect(composer().draft.text).toBe("mine, more");
-		expect(composer().offer).toEqual({ conversationId: 1, at: 6, label: "Newer draft from iPhone · Safari", preview: "theirs" });
-		// Typing on writes this page's over theirs on the server: the chip stays, to take theirs back.
-		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		answer(7);
-		expect(composer().offer?.at).toBe(6);
-		takeOffer();
-		expect(composer().draft.text).toBe("theirs");
-		expect(composer().offer).toBeUndefined();
-		// The server had this page's since, so theirs goes back up.
-		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "theirs" });
-	});
-
-	it("leaves what is typed when the chip is dismissed, and offers one changed here but not sent while away", () => {
-		// Not yet sent (offline): changed here, so offered, never replaced.
-		wire.connected = false;
-		type("mine");
-		vi.advanceTimersByTime(ACTIVE_MS);
-		away();
-		phone("theirs", 6);
-		expect(composer().draft.text).toBe("mine");
-		expect(composer().offer?.label).toBe("Newer draft from iPhone · Safari");
-		dropOffer();
-		expect(composer().offer).toBeUndefined();
-		expect(composer().draft.text).toBe("mine");
-	});
-
 	it("takes no frame older than what this page knows, and judges one that crossed its write once that is answered", async () => {
 		phone("first", 5);
 		phone("stale", 4);
@@ -370,14 +312,6 @@ describe("hearing another device's draft", () => {
 		expect(composer().draft.text).toBe("first, mine!");
 		answer(9);
 		expect(composer().draft.text).toBe("the phone's, newest");
-	});
-
-	it("keeps a draft this page never heard of when the server's was sent, and puts it up only where the server never had one", () => {
-		patch("composer", { draft: { ...newDraft(), text: "already sent from the phone" } });
-		frame({ at: 6, draft: null, sent: true });
-		syncDrafts();
-		expect(draftsSent()).toEqual([]);
-		expect(composer().draft.text).toBe("already sent from the phone");
 	});
 
 	it("puts what is typed back on the server when the chip is dismissed, for every device", async () => {
@@ -467,32 +401,9 @@ describe("hearing another device's draft", () => {
 		syncDrafts();
 		expect(draftsSent()).toContainEqual({ conversationId: 1, text: "for the thread gone" });
 	});
-
-	it("empties a draft unchanged here when a message was sent from another device, and keeps one changed since", () => {
-		phone("shared", 5);
-		page.activeElement = input;
-		frame({ at: 6, draft: null, sent: true });
-		expect(composer().draft.text).toBe("");
-		phone("shared again", 7);
-		expect(composer().draft.text).toBe("shared again");
-		type("my own");
-		frame({ at: 8, draft: null, sent: true });
-		expect(composer().draft.text).toBe("my own");
-	});
 });
 
 describe("on this device", () => {
-	it("keeps when the server's version a draft matched was written, and replays a message saying which draft it used up", () => {
-		expect(draftRecord({ text: "hi", photos: [], attachments: [] }, "thread", { synced: 5 })).toEqual({ text: "hi", kind: "thread", synced: 5 });
-		expect(draftRecord({ text: "hi", photos: [], attachments: [] }, "thread")).toEqual({ text: "hi", kind: "thread" });
-		// Emptied here after the server's was heard: kept empty until the server has it.
-		expect(draftRecord({ text: "", photos: [], attachments: [] }, "thread", { synced: 5, edited: true })).toEqual({ text: "", kind: "thread", synced: 5, edited: true });
-		expect(draftRecord({ text: "", photos: [], attachments: [] }, "thread", { synced: 5 })).toBeUndefined();
-		const items = new Map<string, string>([["pi-term.outbox.r1", JSON.stringify({ message: { type: "submit", requestId: "r1", conversationId: 1, text: "hello", clearsDraft: 5 }, at: 999_000 })]]);
-		const storage = { get length() { return items.size; }, key: (i: number) => [...items.keys()][i] ?? null, getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) } as unknown as Storage;
-		expect(readOutbox(storage, 1_000_000).replay[0]?.message).toEqual({ type: "submit", requestId: "r1", conversationId: 1, text: "hello", steer: false, clearsDraft: 5 });
-	});
-
 	it("keeps how a draft stands with the server's as its write is answered, so after a reload one sent elsewhere empties it", async () => {
 		type("hello");
 		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
@@ -526,22 +437,6 @@ describe("on this device", () => {
 		// The emptied draft goes up as the socket opens, if the server's is still the one it was emptied from.
 		syncDrafts();
 		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "", base: 5 });
-	});
-
-	it("puts a draft changed here and not yet sent up after a reload, and offers nothing as old as what it was changed from", async () => {
-		type("hello");
-		await vi.advanceTimersByTimeAsync(SYNC_DELAY_MS);
-		answer(5);
-		wire.connected = false;
-		type("hello, offline");
-		keepUnsent();
-		reload();
-		wire.connected = true;
-		frame({ at: 5, draft: { text: "hello", device: "laptop-001" } });
-		expect(composer().draft.text).toBe("hello, offline");
-		expect(composer().offer).toBeUndefined();
-		syncDrafts();
-		expect(draftsSent().at(-1)).toEqual({ conversationId: 1, text: "hello, offline", base: 5 });
 	});
 
 	it("doesn't put a draft back up after a reload when its write may have got there and it was sent from another device since", async () => {

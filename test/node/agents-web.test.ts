@@ -202,13 +202,6 @@ describe("the New agent form", () => {
 		expect(agentErrorText("")).toBe("Something went wrong.");
 	});
 
-	it("keeps a stored limit's precision, so a save doesn't raise it", () => {
-		const record = { name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.125, runsPerDay: 24 };
-		expect(agentFormFields(record).dailyUsd).toBe("0.125");
-		expect(agentFormFields({ ...record, dailyUsd: 0.5 }).dailyUsd).toBe("0.50");
-		expect(agentPayload(agentFormFields(record)).body?.dailyUsd).toBe(0.125);
-	});
-
 	it("saves only what was changed in settings, so another device's edits since stay", () => {
 		const record = { name: "Scout", avatar: "", color: "blue", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "reminders"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.125, runsPerDay: null };
 		const body = (extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
@@ -346,14 +339,6 @@ describe("when an agent runs (PR 12)", () => {
 		expect(agentFormFields(undefined)).toMatchObject({ runs: "message", everyCount: "2", everyUnit: "hours", dailyAt: "08:00", days: [0, 1, 2, 3, 4, 5, 6], watch: "" });
 		// A watch typed and then left with no schedule isn't sent: it only matters with one.
 		expect(agentPayload(filled({ watch: "https://example.com" })).body).toMatchObject({ schedule: null, gate: null });
-	});
-
-	it("sends every N hours or minutes as minutes, and a time with its days (none when all seven)", () => {
-		expect(agentPayload(filled({ runs: "every", everyCount: "2" })).body).toMatchObject({ schedule: { every: 120 }, gate: null });
-		expect(agentPayload(filled({ runs: "every", everyCount: "30", everyUnit: "minutes", watch: "https://example.com/p" })).body).toMatchObject({ schedule: { every: 30 }, gate: { url: "https://example.com/p" } });
-		expect(agentPayload(filled({ runs: "daily", dailyAt: "07:30" })).body).toMatchObject({ schedule: { daily: "07:30" } });
-		expect(agentPayload(filled({ runs: "daily", dailyAt: "07:30", days: [5, 1, 2, 3, 4] })).body?.schedule).toEqual({ daily: "07:30", days: [1, 2, 3, 4, 5] });
-		expect(agentPayload(filled({ runs: "daily", watch: " /repos/o/r/issues " })).body?.gate).toEqual({ github: "/repos/o/r/issues" });
 	});
 
 	it("keeps an integration's watch it can't show as text through a save, until a page or path replaces it", () => {

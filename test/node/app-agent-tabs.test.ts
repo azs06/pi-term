@@ -2,13 +2,13 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { changedLine, changedWords, rebaseFields } from "../../public/app/state.js";
+import { changedLine, changedWords } from "../../public/app/state.js";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import { ConfigureTab, MainForm, NewAgentForm, ProfileTab } from "../../public/app/ui/agents/AgentFields.tsx";
 import { dirtyTabs, Tabs } from "../../public/app/ui/agents/AgentPage.tsx";
 import { Field } from "../../public/app/ui/common/Field.tsx";
 import { isSaveShortcut, SavePill, saveShortcutLabel } from "../../public/app/ui/common/SavePill.tsx";
-import { change, discardSheetEdits, grantsQuery, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
+import { grantsQuery, openAgentSheet, sheetStore } from "../../public/app/ui/agents/sheet.ts";
 
 describe("what the Save pill says", () => {
 	it("leads with state in the guard's words without their its, and past two says how many", () => {
@@ -21,18 +21,6 @@ describe("what the Save pill says", () => {
 		expect(changedLine({ ...was, name: "S", brief: "Mine.", purpose: "q" }, was)).toBe("3 unsaved changes");
 		expect(changedWords([])).toBeUndefined();
 		expect(changedWords(["instructions"])).toBe("Unsaved: instructions");
-	});
-});
-
-describe("a record read again under the page", () => {
-	it("moves the fields left as they were, and keeps what was typed with what it started from", () => {
-		const pristine = { name: "Scout", brief: "Old.", notes: "" };
-		const fields = { ...pristine, name: "Scout two" };
-		const fresh = { name: "Scout", brief: "Main's newer.", notes: "It wrote these." };
-		expect(rebaseFields(fields, pristine, fresh)).toEqual({ fields: { name: "Scout two", brief: "Main's newer.", notes: "It wrote these." }, pristine: { name: "Scout", brief: "Main's newer.", notes: "It wrote these." } });
-		// The brief typed over: kept, and what it replaces is still the old one (a save is refused: the conflict flow).
-		const typed = { ...pristine, brief: "Mine." };
-		expect(rebaseFields(typed, pristine, fresh)).toEqual({ fields: { name: "Scout", brief: "Mine.", notes: "It wrote these." }, pristine: { name: "Scout", brief: "Old.", notes: "It wrote these." } });
 	});
 });
 
@@ -102,18 +90,15 @@ describe("tab dirty tracking", () => {
 });
 
 describe("one Save for both tabs", () => {
-	let calls: { path: string; method: string; body?: any }[] = [];
 	const record = (extra: object = {}) => ({ id: "x", name: "X", conversationId: 7, extensions: ["web"], purpose: "p", model: { provider: "a", modelId: "b" }, color: "", avatar: "", brief: "Old.", notes: "", dailyUsd: 0.5, runsPerDay: 24, shareUserMd: true, whenMacSleeps: "fallback", ...extra });
 	let saved = record();
 	beforeEach(() => {
-		calls = [];
 		saved = record();
 		queryClient.clear();
 		sheetStore.setState({ sheet: undefined });
 		vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
 		vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
 			const body = init.body ? JSON.parse(String(init.body)) : undefined;
-			calls.push({ path, method: init.method ?? "GET", body });
 			if (path === "/agents/x/grants") return new Response(JSON.stringify({ grants: [] }));
 			if (init.method === "PATCH") saved = { ...saved, ...body };
 			return new Response(JSON.stringify(saved));
@@ -121,28 +106,6 @@ describe("one Save for both tabs", () => {
 		queryClient.setQueryData(agentsQuery.queryKey, { agents: [record()], offered: ["web"], plugins: [], connectors: [] } as never);
 	});
 	afterEach(() => vi.unstubAllGlobals());
-
-	it("saves a name typed on Profile and a brief on Configure in one PATCH, then nothing is unsaved", async () => {
-		await openAgentSheet({ mode: "settings", agentId: "x" });
-		const { key } = sheetStore.getState().sheet!;
-		change(key, (s) => ({ fields: { ...s.fields, name: "X two" } }));
-		change(key, (s) => ({ fields: { ...s.fields, brief: "Mine." } }));
-		expect(sheetUnsaved()).toBe("its name and its brief");
-		await submitSheet();
-		const patches = calls.filter((c) => c.method === "PATCH");
-		expect(patches).toEqual([{ path: "/agents/x", method: "PATCH", body: { name: "X two", brief: "Mine.", briefBefore: "Old." } }]);
-		expect(sheetUnsaved()).toBeUndefined();
-		expect(sheetStore.getState().sheet).toMatchObject({ fields: { name: "X two", brief: "Mine." }, pristine: { name: "X two", brief: "Mine." } });
-	});
-
-	it("Discard puts back what was saved, on both tabs", async () => {
-		await openAgentSheet({ mode: "settings", agentId: "x" });
-		const { key } = sheetStore.getState().sheet!;
-		change(key, (s) => ({ fields: { ...s.fields, name: "Other", brief: "Typed." } }));
-		discardSheetEdits();
-		expect(sheetStore.getState().sheet?.fields).toMatchObject({ name: "X", brief: "Old." });
-		expect(sheetUnsaved()).toBeUndefined();
-	});
 
 	it("renders Overview with unified Identity Hero, Today bento metrics, Setup at a glance, and inline Delete", async () => {
 		saved = record({

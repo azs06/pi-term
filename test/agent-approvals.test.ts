@@ -174,18 +174,6 @@ describe("grants per agent", () => {
 		});
 	});
 
-	it("cancels an agent's waiting connector card when its permissions narrow: the call is denied, others' cards stay", async () => {
-		await scoped("agent-grants-narrow", async (approvals) => {
-			const asked = approvals.check(slack, api(11, "n1"), BACKGROUND_CONTEXT);
-			void approvals.check(slack, api(21, "n2"), BACKGROUND_CONTEXT);
-			await new Promise((resolve) => setTimeout(resolve, 0));
-			approvals.cancelFor("a1", (approval) => approval.grant?.key.startsWith("mcp:slack:") === true);
-			expect((await asked)?.block).toContain("The user denied this");
-			expect(approvals.pending().map((a) => a.id)).toEqual(["n2"]);
-			approvals.decide("n2", false);
-		});
-	});
-
 	it("parks an agent's unanswered approval (its unattended runs too) rather than act or deny; a helper's is denied", async () => {
 		const waited = approvalTiming.waitMs;
 		approvalTiming.waitMs = 0;

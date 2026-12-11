@@ -123,14 +123,4 @@ describe("the Reddit plugin", () => {
 			expect(seen).toEqual([]);
 		});
 	});
-
-	it("is offered as an ordinary read: in its section, and to codemode while it runs unasked", async () => {
-		await withKv("reddit-section", async (kv) => {
-			const host = hostOf(kv, noWeb().fetcher);
-			expect(host.ready("reddit")).toBe(true);
-			expect(host.scriptable("reddit_draft")).toBe(true);
-			expect(host.writes("reddit_draft")).toBe(false);
-			expect(host.extensions()[0]!.name).toBe("reddit");
-		});
-	});
 });

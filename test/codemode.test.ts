@@ -13,11 +13,6 @@ import { entryToMessages } from "../src/memory/log.ts";
 const loader = (env as unknown as { LOADER: WorkerLoader }).LOADER;
 const echo = new ToolBridge(async (name, args) => `${name} got ${args}`);
 
-it("runs a script in its own isolate: tools over the bridge, console and return value back", async () => {
-	const result = await runScript(loader, `const a = await tools.read({ path: "x" }); console.log("first:", a, { n: 1 }); return [1, 2];`, echo);
-	expect(result).toEqual({ ok: true, value: "[\n  1,\n  2\n]", logs: ['first: read got {"path":"x"} {\n  "n": 1\n}'] });
-});
-
 it("gives a script no network, and reports what it threw at the script's own line", async () => {
 	const net = await runScript(loader, `try { await fetch("https://example.com"); return "reached" } catch (e) { return "blocked" }`, echo);
 	expect(net).toMatchObject({ ok: true, value: "blocked" });

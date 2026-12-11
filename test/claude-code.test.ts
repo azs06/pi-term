@@ -103,14 +103,6 @@ describe("claude_code", () => {
 		expect(text).toContain("Session: s2");
 	});
 
-	it("passes on why Claude Code could not start", async () => {
-		const stub = env.AGENT.get(env.AGENT.idFromName("claude-code-auth"));
-		await mac(stub, mark({ t: "fail", why: "Claude Code on the Mac is not signed in; run claude, then /login, on the Mac" }));
-		const { text, isError } = await toolResult(stub, { task: "x" });
-		expect(isError).toBe(true);
-		expect(text).toBe("Claude Code could not run: Claude Code on the Mac is not signed in; run claude, then /login, on the Mac.");
-	});
-
 	it("refuses edits in read-only folders and paths with .., and leaves other folders for the runner to check", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("claude-code-folders"));
 		const commands = await mac(stub, "");

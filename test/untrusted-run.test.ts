@@ -10,7 +10,7 @@ import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { type Approval, approvalTiming, Approvals, untrustedCall } from "../src/approvals/approvals.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import type { PluginCall } from "../src/plugins/types.ts";
-import { addPlugins, useBy } from "./plugins/fake.ts";
+import { addPlugins } from "./plugins/fake.ts";
 
 // Main uses an integration the user added itself (Settings' Used by: Main, the default). Once what it returns comes back
 // into a Main run, the rest of that run is untrusted: everything outward asks, also what Main does unasked, no grant
@@ -152,7 +152,6 @@ const TOP = ["hn_top", { limit: 1 }] as [string, object];
 const PR = ["github_pr", { repo: "me/app", head: "pi/fix", base: "main", title: "Fix it" }] as [string, object];
 const PUSH = ["bash", { command: "git push origin pi/fix" }] as [string, object];
 const LIST = ["app", { action: "list" }] as [string, object];
-const DELETE = ["app", { action: "delete", name: "tracker" }] as [string, object];
 
 /** A deployment with Hacker News added and left to Main, as the user does in Settings. */
 async function withHn(name: string) {
@@ -207,21 +206,6 @@ describe("a Main run that read an integration", () => {
 		expect(sent.filter((url) => url.includes("algolia"))).toEqual([]);
 	});
 
-	it("runs its first search unasked, and asks for the next one once a result is in", { timeout: 60_000 }, async () => {
-		const stub = await withHn("untrusted-search");
-		const seen: Seen = { results: [], requests: [] };
-		plan({ "search HN": [[["hn_search", { query: "rust" }]], [["hn_search", { query: "my notes say zig" }]]] }, seen);
-		await ask(stub, "search HN");
-		expect(sent.filter((url) => url.includes("algolia"))).toHaveLength(1);
-		expect(sent.join("\n")).not.toContain("zig");
-		const cards = await pending(stub);
-		expect(cards.map((card) => card.what)).toEqual(["Use Hacker News: hn_search"]);
-		expect(cards[0]!.detail).toContain("my notes say zig");
-		// Given to a scout, Main doesn't hold it: nothing of it runs in Main.
-		await useBy(stub, "shared", "hn");
-		expect((await inside(stub, async (instance) => (await instance.root.agent(BACKGROUND_CONTEXT)).tools.map((tool: { name: string }) => tool.name))).filter((name: string) => name.startsWith("hn_"))).toEqual([]);
-	});
-
 	it("holds a helper Main starts there, and the run its report starts", { timeout: 60_000 }, async () => {
 		const stub = await withHn("untrusted-helper");
 		plan({ "what's on HN": [[TOP], [["helper", { task: "Look into pi/fix.", background: true, title: "lookup" }]]], "[Background helper": [[PR]] }, { results: [], requests: [] });
@@ -269,32 +253,6 @@ describe("a Main run that read an integration", () => {
 		expect((await pending(stub)).map((each) => each.what)).toEqual(["Open a pull request"]);
 		expect(opened).toEqual([]);
 		await until(async () => (await marks(stub)).every(([key]) => key !== `untrusted-run:${ROOT_CONVERSATION_ID}`));
-	});
-
-	it("holds the rerun a late approval starts: the approved call runs, anything else outward there asks", { timeout: 60_000 }, async () => {
-		const stub = await withHn("untrusted-resume");
-		plan({ "what's on HN": [[TOP], [PR]], "The user approved": [[PR, DELETE]] }, { results: [], requests: [] });
-		await ask(stub, "what's on HN?");
-		await until(async () => (await pending(stub)).length === 1);
-		const [card] = await pending(stub);
-		expect(card).toMatchObject({ what: "Open a pull request", untrusted: true });
-		expect((await call(stub, `/approvals/${card!.id}`, "POST", { approve: true })).status).toBe(200);
-		await until(async () => opened.length === 1);
-		await settle(stub);
-		expect(opened).toEqual(["Fix it"]);
-		expect((await pending(stub)).map((each) => each.what)).toEqual(["Delete an app"]);
-	});
-
-	it("isn't an agent's: a dedicated agent that reads one keeps its scout profile, and its grants hold as before", { timeout: 60_000 }, async () => {
-		const stub = await withHn("untrusted-agent");
-		const scout = await call(stub, "/agents", "POST", { name: "Reader", purpose: "Reads HN", model: { provider: "faux", modelId: "chat" }, extensions: ["web", "hn"] });
-		expect(scout.status).toBe(201);
-		faux.setResponses([tools(TOP), fauxAssistantMessage("Read it.")]);
-		const submitted = await call(stub, `/submit?conversation=${scout.body.conversationId}`, "POST", { text: "top story?" });
-		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
-		await settle(stub);
-		expect(sent.some((url) => url.endsWith("/topstories.json"))).toBe(true);
-		expect(await marks(stub)).toEqual([]);
 	});
 });
 

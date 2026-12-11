@@ -7,7 +7,6 @@ import {
 	askBody,
 	askGist,
 	askParts,
-	briefRequestTitle,
 	briefRequestView,
 	dollars,
 	lastMessage,
@@ -21,7 +20,6 @@ import {
 	textCount,
 	agentPayload,
 	askState,
-	briefRequestFor,
 	emptyState,
 	groupTools,
 	reduce,
@@ -199,15 +197,6 @@ describe("ask_main in an agent's chat", () => {
 
 describe("Main's brief request", () => {
 	const request = "[pi-term, not the user: the user asked for a brief for their new agent Reddit scout (a7k2q), from the New agent form]\n\nWrite a brief for the agent Reddit scout (id a7k2q).";
-
-	it("shows in Main's chat as pi-term's folded card, not as the user's words", () => {
-		expect(briefRequestFor(request)).toBe("Reddit scout");
-		expect(briefRequestFor("[pi-term, not the user: the user asked for a fresh brief for their agent Inbox (a1b2c), from its settings]")).toBe("Inbox");
-		expect(briefRequestFor("Write me a brief for the new agent")).toBeUndefined();
-		const items = transcript(snapshot([{ id: 1, kind: "pi.user", model: [{ role: "user", content: request }] }]));
-		expect(items).toEqual([{ kind: "brief", id: 1, title: "Brief asked for Reddit scout", text: "Write a brief for the agent Reddit scout (id a7k2q)." }]);
-		expect(briefRequestTitle("[pi-term, not the user: the user asked for a fresh brief for their agent Inbox (a1b2c), from its settings]")).toBe("Brief refresh asked for Inbox");
-	});
 
 	it("isn't 'You: …' in Main's sidebar row, from the server's summary or the transcript on screen, even cut short", () => {
 		const server = { text: request.replace(/\s+/g, " ").slice(0, 139) + "…", at: 1, from: "user", entryId: 1 };

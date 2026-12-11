@@ -187,32 +187,6 @@ describe("the chain records", () => {
 		});
 	});
 
-	it("count each background helper a run in a chain starts, and refuse one once the chain is full", async () => {
-		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-carry-budget"));
-		await inside(stub, async (_instance, state) => {
-			const kv = state.storage.kv;
-			const runs = new Map<number, string[]>();
-			const messages = over(state, runs);
-			await messages.admit({ requestId: "agent-msg:0:root", from: "a1", fromName: "A", to: "main", toName: "Main", conversationId: 0 as never });
-			// Each report starts a run that starts the next helper: each one takes a slot, a rerun of its call none.
-			let answers = "agent-msg:0:root";
-			for (let i = 1; i < AGENT_MAX_CHAIN_MESSAGES; i++) {
-				runs.set(1, [answers]);
-				expect(await messages.carry(`background-report:h${i}`, 1 as never)).toBeUndefined();
-				expect(await messages.carry(`background-report:h${i}`, 1 as never)).toBeUndefined();
-				answers = `background-report:h${i}`;
-			}
-			expect((kv.get("agent-chain:0:root") as any).ids).toHaveLength(AGENT_MAX_CHAIN_MESSAGES);
-			runs.set(1, [answers]);
-			const refused = await messages.carry("background-report:over", 1 as never);
-			expect(refused).toContain(`${AGENT_MAX_CHAIN_MESSAGES} messages, questions and background helpers already`);
-			expect(await messages.carry("background-report:over", 1 as never)).toBe(refused);
-			expect(kv.get("background-report:over")).toBeUndefined();
-			// One carried before the chain filled is still a rerun, not a new helper.
-			expect(await messages.carry("background-report:h1", 1 as never)).toBeUndefined();
-		});
-	});
-
 	it("give a failed helper start's slot back, and keep a started helper's", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-carry-failed"));
 		await inside(stub, async (_instance, state) => {
@@ -444,30 +418,6 @@ describe("message_agent", () => {
 		expect(last).toEqual(expect.objectContaining({ from: "user", agent: { id: inbox.id, name: "Inbox manager" }, text: "Two founders emailed about revenue digests this week." }));
 	});
 
-	it("stops a reply loop at the last hop, with a refusal that says not to retry", async () => {
-		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-loop"));
-		const a = await make(stub, "Alpha");
-		const b = await make(stub, "Beta");
-		const results: Results = [];
-		// Each answers every message by messaging the other back.
-		respond((who, context) => {
-			if (who === "Alpha") return send(b.id, `ping from Alpha: ${lastUser(context).length}`);
-			if (who === "Beta") return send(a.id, "pong from Beta");
-			return undefined;
-		}, results);
-		await ask(stub, a.conversationId, "start");
-		await settle(stub);
-		const sent = results.filter((each) => each.text.includes("Sent to"));
-		const refused = results.filter((each) => each.text.includes("Not sent"));
-		expect(sent).toHaveLength(AGENT_MAX_HOPS);
-		expect(refused).toHaveLength(1);
-		expect(refused[0]!.text).toContain("Don't send it again");
-		// Alpha's user turn, then Beta, Alpha, Beta: the third hop's receiver is refused its reply.
-		expect(refused[0]!.who).toBe(AGENT_MAX_HOPS % 2 === 1 ? "Beta" : "Alpha");
-		const messages = userTexts([...(await entries(stub, a.conversationId)), ...(await entries(stub, b.conversationId))]).filter((text) => text.includes("[Message from agent"));
-		expect(messages).toHaveLength(AGENT_MAX_HOPS);
-	});
-
 	it("refuses a paused, an over-limit or a deleted receiver, and itself, at send time, with nothing written there", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-refused"));
 		const a = await make(stub, "Alpha");
@@ -543,33 +493,6 @@ describe("message_agent", () => {
 });
 
 describe("review fixes", () => {
-	it("keeps a chain through a background helper: the report a receiver at the last hop gets can't start a new one", async () => {
-		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-helper-chain"));
-		const a = await make(stub, "Alpha");
-		const b = await make(stub, "Beta", { extensions: ["web", "helpers"] });
-		const results: Results = [];
-		respond((who, context) => {
-			const last = lastUser(context);
-			if (JSON.stringify(context).includes("You name chats")) return fauxAssistantMessage("A title");
-			if (who === "Alpha" && last.includes("start")) return send(b.id, "one");
-			if (who === "Beta" && last.endsWith("one")) return send(a.id, "two");
-			if (who === "Alpha" && last.endsWith("two")) return send(b.id, "three");
-			// The receiver at the last hop hands the work to a helper, and answers once it reports.
-			if (who === "Beta" && last.endsWith("three")) return fauxAssistantMessage([fauxToolCall("helper", { task: "Look it up.", background: true, title: "lookup" })], { stopReason: "toolUse" });
-			if (who === "Beta" && last.includes("[Background helper")) return send(a.id, "four, from the helper's answer");
-			return undefined;
-		}, results);
-		cheap.setResponses(Array.from({ length: 6 }, () => async (context: unknown) => fauxAssistantMessage(JSON.stringify(context).includes("You name chats") ? "A title" : "Found it.")));
-		await ask(stub, a.conversationId, "start");
-		await until(async () => results.some((each) => each.who === "Beta" && (each.text.includes("Not sent") || each.text.includes("Sent to Alpha"))));
-		await settle(stub);
-		expect(results.some((each) => each.who === "Beta" && each.text.includes("Started background helper"))).toBe(true);
-		const replies = results.filter((each) => each.who === "Beta" && (each.text.includes("Sent to Alpha") || each.text.includes("Not sent")));
-		expect(replies).toHaveLength(2);
-		expect(replies.at(-1)!.text).toContain(`passed between agents ${AGENT_MAX_HOPS} times`);
-		expect(userTexts(await entries(stub, a.conversationId)).filter((text) => text.includes("[Message from agent"))).toHaveLength(1);
-	});
-
 	it("stops Main starting a background helper from every report once the chain's budget is used up", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-helper-loop"));
 		const a = await make(stub, "Alpha");

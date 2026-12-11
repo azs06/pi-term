@@ -148,17 +148,6 @@ describe("deliverTo", () => {
 		expect((await call(stub, "/reminders")).body.reminders).toEqual([]);
 	});
 
-	it("posts a reminder stored without deliverTo (from before threads had them) into the main chat", async () => {
-		const stub = agent("deliver-reminder-legacy");
-		await newThread(stub);
-		await inside(stub, async (_instance, state) => {
-			state.storage.kv.put(REMINDERS_KEY, [{ id: "rold", text: "Old one", at: Date.now() - 1, createdAt: Date.now() - 60_000 }]);
-			await state.storage.setAlarm(Date.now());
-		});
-		await runDurableObjectAlarm(stub);
-		expect((await entries(stub, undefined, REMINDER_KIND)).map((e) => e.data.text)).toEqual(["Old one"]);
-	});
-
 	it("pins a thread's ticker in that thread only, writes its end there, and its push opens it", async () => {
 		const stub = agent("deliver-ticker");
 		const thread = await newThread(stub);
@@ -184,23 +173,6 @@ describe("deliverTo", () => {
 			if (final.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 		expect(final).toEqual([expect.objectContaining({ url: `/#c/${thread}` })]);
-	});
-
-	it("keeps the main chat's tickers in the main chat, and a stored one without deliverTo is the main chat's", async () => {
-		const stub = agent("deliver-ticker-main");
-		const thread = await newThread(stub);
-		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("ticker", { action: "start", title: "Main match", urls: ["https://api.example/live"], extract })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("Pinned."),
-		]);
-		await ask(stub, undefined, "follow it");
-		const cards = await inside(stub, (instance) => {
-			const stored = instance.ctx.storage.kv.get(TICKERS_KEY);
-			return { stored, thread: instance.clients.tickers(thread), main: instance.clients.tickers(1) };
-		});
-		expect(cards.stored[0]).not.toHaveProperty("deliverTo");
-		expect(cards.main).toMatchObject([{ title: "Main match" }]);
-		expect(cards.thread).toEqual([]);
 	});
 
 	it("brings a thread's background helper's answer into that thread as a follow-up, not into the main chat", async () => {

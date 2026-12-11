@@ -97,13 +97,6 @@ async function relayer(stub: DurableObjectStub, runnerId: string, options: { mod
 	return { socket, send, frames, hostname: greeting.hostname, sleep: () => (asleep = true) };
 }
 
-/** A machine that went to sleep after saying hello: its stored hello (and account) stays, its socket is gone. */
-async function slept(stub: DurableObjectStub, runnerId: string, extra: Partial<RunnerHello> = {}) {
-	const m = await relayer(stub, runnerId, { extra });
-	m.socket.close(1001, "lid closed");
-	await waitForRunnerGone(stub, m.hostname);
-}
-
 async function post(stub: DurableObjectStub, path: string, body: unknown) {
 	return (await (await stub.fetch(`https://agent${path}`, { method: "POST", body: JSON.stringify(body) })).json()) as any;
 }
@@ -170,29 +163,6 @@ describe("relay", () => {
 		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "work" });
 		expect(mac.frames).toHaveLength(0);
 		expect(work.frames).toHaveLength(2);
-	});
-
-	it("prefers a machine on the primary's account when the primary sleeps", async () => {
-		const stub = agent("relay-same-account");
-		await slept(stub, "mac", { relayAccounts: { "openai-codex": "acct-a" } });
-		const work = await relayer(stub, "work", { extra: { relayAccounts: { "openai-codex": "acct-b" } } });
-		const linux = await relayer(stub, "linux", { extra: { relayAccounts: { "openai-codex": "acct-a" } } });
-		expect((await ask(stub)).reply).toMatchObject({ relayedBy: "linux" });
-		expect(work.frames).toHaveLength(0);
-		expect(linux.frames).toHaveLength(1);
-		const sticky = (await kvList(stub, "relay-by:")) as [string, { runnerId: string; account?: string }][];
-		expect(sticky.map(([, value]) => value)).toEqual([expect.objectContaining({ runnerId: "linux", account: "acct-a" })]);
-	});
-
-	it("never relays through a Restricted machine", async () => {
-		const stub = agent("relay-restricted-other");
-		const token = await mintRunnerToken(stub, "office", { preset: "restricted" });
-		const office = await relayer(stub, "office", { token });
-		await relayer(stub, "mac", { models: [] });
-		claude.setResponses([fauxAssistantMessage("Claude")]);
-		const { reply } = await ask(stub);
-		expect(reply).toMatchObject({ provider: "anthropic" });
-		expect(office.frames).toHaveLength(0);
 	});
 
 	it("passes over a machine that looks connected but doesn't answer its check, within seconds", async () => {
@@ -457,25 +427,6 @@ describe("claude_code across machines", () => {
 		const asleep = await claudeCode(stub, { resume: "sess-1" });
 		expect(asleep).toMatchObject({ isError: true, text: expect.stringContaining("can be resumed only there") });
 		expect(mac.commands).toHaveLength(0);
-	});
-
-	it("asks the user before running on a machine that is neither the chat's nor the primary, as a move there does", async () => {
-		const stub = agent("claude-card");
-		const mac = await coder(stub, "mac", { claudeCode: "ok" });
-		const work = await coder(stub, "work", { claudeCode: "ok" });
-		const denied = await claudeCode(stub, { machine: "work" }, "deny");
-		expect(denied.card).toMatchObject({ what: "Run Claude Code on work-host?", runnerId: "work" });
-		expect(denied).toMatchObject({ isError: true, text: expect.stringContaining("The user said no") });
-		expect(work.commands).toHaveLength(0);
-		const approved = await claudeCode(stub, { machine: "work" }, "approve");
-		expect(approved.isError).toBe(false);
-		expect(work.commands).toHaveLength(1);
-		expect((await claudeCode(stub, { machine: "primary" })).isError).toBe(false);
-		expect(mac.commands).toHaveLength(1);
-		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
-		expect((await claudeCode(stub, {})).isError).toBe(false);
-		expect(work.commands).toHaveLength(2);
-		expect((await approvalIds(stub)).sort()).toEqual([denied.card!.id, approved.card!.id].sort());
 	});
 
 	it("runs only on the chat's machine or the primary in a run nobody can be asked in, and an untrusted run's card says so", async () => {

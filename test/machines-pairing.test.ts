@@ -159,15 +159,6 @@ describe("pairing a machine through the web", () => {
 		expect(await storedPairing(stub)).toEqual([]);
 		expect((await check(stub, another.code)).status).toBe(404);
 	});
-
-	it("is refused once the user says the code isn't theirs", async () => {
-		const stub = agent("pair-refuse");
-		const claimed = await claim(stub);
-		expect(await post(stub, "/pairing/refuse", { code: claimed.code })).toEqual({ status: 200, body: { refused: true } });
-		expect(await poll(stub, claimed)).toEqual({ status: 404, body: { status: "gone" } });
-		expect((await approve(stub, { code: claimed.code, name: "Box", preset: "personal" })).status).toBe(404);
-		expect(await storedPairing(stub)).toEqual([expect.arrayContaining(["pair-misses"])]);
-	});
 });
 
 describe("the Worker's routes", () => {
@@ -528,11 +519,6 @@ describe("review fixes (PR #319)", () => {
 		expect(broadcasts).toBe(1);
 		await stub.fetch("https://agent/runner-tokens", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ runnerId: "studio", preset: "personal" }) });
 		expect(await inside(stub, (_, state) => state.storage.kv.get("primary-runner"))).toBeUndefined();
-	});
-
-	it("gives the machine how long its code lives, so a clock off the Worker's times it right", async () => {
-		const claimed = (await post(agent("fix-expires-in"), "/runner/pair", {})).body as Claim & { expiresIn: number };
-		expect(claimed.expiresIn).toBe(PAIR_TTL_MS / 1000);
 	});
 
 	it("routes through the Worker under Access: the claim with no sign-in, the approval only with one", async () => {

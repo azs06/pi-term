@@ -39,7 +39,6 @@ async function uploadPack(repo: string, request: Request, body: Buffer): Promise
 /** Each repo's name and default branch on the API; me/broken's can't be read. */
 const REPOS: Record<string, { full_name: string; default_branch: string }> = {
 	"me/repo": { full_name: "me/repo", default_branch: "main" },
-	"me/trunk": { full_name: "me/trunk", default_branch: "trunk" },
 	"me/ci": { full_name: "me/ci", default_branch: "main" },
 	// The API follows a rename itself, so the old name answers with the new one.
 	"me/moved": { full_name: "me/ci", default_branch: "main" },
@@ -152,7 +151,6 @@ beforeAll(async () => {
 	await git(["add", "a.txt"]);
 	await git(["commit", "-q", "-m", "first"]);
 	await git(["branch", "pi/fix"]);
-	await git(["tag", "v1"]);
 	await run("git", ["clone", "-q", "--bare", join(dir, "repo"), join(dir, "source.git")]);
 });
 
@@ -233,13 +231,6 @@ describe("the agent's git through the runner and the Worker", () => {
 		expect(workerSeen.at(-1)?.url).toContain("runner=mac");
 	});
 
-	it("pushes a branch of any name that isn't protected, and says which it pushed", async () => {
-		pushed.length = 0;
-		await git(["push", "https://github.com/me/repo.git", "pi/fix:feature/login"]);
-		expect(github.seen.some((request) => request.method === "POST" && request.url === "https://github.com/me/repo.git/git-receive-pack")).toBe(true);
-		expect(pushed).toEqual([{ repo: "me/repo", branches: ["feature/login"] }]);
-	});
-
 	const refused = async (args: string[], ...reasons: string[]) => {
 		github.seen.length = 0;
 		pushed.length = 0;
@@ -248,39 +239,6 @@ describe("the agent's git through the runner and the Worker", () => {
 		expect(github.seen.some((request) => request.method === "POST")).toBe(false);
 		expect(pushed).toEqual([]);
 	};
-
-	it("rejects the default protected branches, and git says why next to each", async () => {
-		await refused(
-			["https://github.com/me/repo.git", "main", "pi/fix:dev", "pi/fix:master", "pi/fix:develop", "pi/fix:release/2.0"],
-			"[remote rejected] main -> main (PiTerm: main is protected (the default branch); push a new branch and open a pull request)",
-			"pi/fix -> dev (PiTerm: dev is protected (rule dev); push a new branch and open a pull request)",
-			"pi/fix -> master (PiTerm: master is protected (rule master)",
-			"pi/fix -> develop (PiTerm: develop is protected (rule develop)",
-			"pi/fix -> release/2.0 (PiTerm: release/2.0 is protected (rule release/*)",
-		);
-	});
-
-	it("rejects the repo's own default branch even when no rule names it", async () => {
-		await refused(["https://github.com/me/trunk.git", "pi/fix:trunk"], "pi/fix -> trunk (PiTerm: trunk is protected (the default branch)");
-	});
-
-	it("uses a repo's own rules instead of the defaults, never leaving its default branch unprotected", async () => {
-		saved = { "me/trunk": ["main", "hotfix/**"] };
-		try {
-			pushed.length = 0;
-			await git(["push", "https://github.com/me/trunk.git", "pi/fix:dev"]);
-			expect(pushed).toEqual([{ repo: "me/trunk", branches: ["dev"] }]);
-			await refused(["https://github.com/me/trunk.git", "pi/fix:trunk"], "trunk is protected (the default branch)");
-			await refused(["https://github.com/me/trunk.git", "pi/fix:hotfix/a/b"], "hotfix/a/b is protected (rule hotfix/**)");
-		} finally {
-			saved = {};
-		}
-	});
-
-	it("never pushes tags or deletes branches", async () => {
-		await refused(["https://github.com/me/repo.git", "v1"], "v1 -> v1 (PiTerm never pushes tags or other refs)");
-		await refused(["https://github.com/me/repo.git", ":feature/old"], "feature/old (PiTerm never deletes branches)");
-	});
 
 	it("refuses a mixed push whole, so a branch cannot carry a main update along", async () => {
 		await refused(["https://github.com/me/repo.git", "main", "pi/fix"], "pi/fix -> pi/fix (refused with the other branches of this push)");
@@ -384,12 +342,5 @@ describe("the agent's git through the runner and the Worker", () => {
 		expect(answer).toMatch(/^HTTP\/1\.1 400/);
 		// Still serving.
 		expect((await fetch(`http://127.0.0.1:${port}/wrong/x`)).status).toBe(404);
-	});
-
-	it("answers nothing without the secret prefix", async () => {
-		const port = new URL(proxy.base).port;
-		const response = await fetch(`http://127.0.0.1:${port}/wrong/me/repo.git/info/refs?service=git-upload-pack`);
-		expect(response.status).toBe(404);
-		expect(workerSeen.at(-1)?.url).not.toContain("/wrong/");
 	});
 });

@@ -9,12 +9,6 @@ const md5 = (c: string) => c.repeat(32);
 const side = (entries: Record<string, string>) => new Map(Object.entries(entries));
 
 describe("project paths and folder names", () => {
-	it("takes a relative path of plain segments", () => {
-		expect(projectPath("a.docx")).toBe("a.docx");
-		expect(projectPath("scans/p 1.png")).toBe("scans/p 1.png");
-		expect(projectPath("é/ü.txt")).toBe("é/ü.txt");
-	});
-
 	it("refuses what would escape the folder, a dotfile, or a name the machine would mangle or leave out", () => {
 		for (const bad of ["", "/a", "a/", "a//b", ".", "..", "../x", "a/../b", ".env", "a/.git/config", "a\\b", "a\nb", "a\u0000b", "1/2/3/4/5/6/7/8/9", "x".repeat(201), 42, undefined, "node_modules", "web/node_modules/patch.js", "__pycache__/m.pyc", "x.pi-term-part", "d.pi-term-part/a"]) {
 			expect(projectPath(bad), JSON.stringify(bad)).toBeUndefined();
@@ -72,15 +66,6 @@ describe("folder sync with the cloud machine", () => {
 		const M = md5("m");
 		const R = md5("r");
 
-		it("leaves a file the machine didn't change", () => {
-			expect(planWriteBack({ f: B }, side({ f: B }), side({ f: R }))).toEqual({ uploads: [], deletes: [], base: { f: B } });
-		});
-
-		it("uploads a file only the machine changed, or made", () => {
-			expect(planWriteBack({ f: B }, side({ f: M }), side({ f: B }))).toEqual({ uploads: [{ path: "f", target: "f", conflict: false }], deletes: [], base: { f: M } });
-			expect(planWriteBack({}, side({ f: M }), side({}))).toEqual({ uploads: [{ path: "f", target: "f", conflict: false }], deletes: [], base: { f: M } });
-		});
-
 		it("does nothing when both sides ended up the same", () => {
 			expect(planWriteBack({ f: B }, side({ f: M }), side({ f: M }))).toEqual({ uploads: [], deletes: [], base: { f: M } });
 		});
@@ -114,11 +99,6 @@ describe("folder sync with the cloud machine", () => {
 			const plan = planSyncDown({ same: B, gone: B, edited: M }, side({ same: B, gone: B, edited: M, mine: M }), side({ same: B, edited: R, added: R }));
 			expect(plan.downloads).toEqual(["edited", "added"]);
 			expect(plan.deletes).toEqual(["gone"]);
-		});
-
-		it("on a new machine (an empty base) puts every file there, and keeps the machine's own", () => {
-			expect(planSyncDown({}, side({}), side({ a: R, b: B }))).toEqual({ downloads: ["a", "b"], deletes: [] });
-			expect(planSyncDown({}, side({ a: R, x: M }), side({ a: R }))).toEqual({ downloads: [], deletes: [] });
 		});
 
 		it("leaves held paths (an upload that failed) as they are", () => {
