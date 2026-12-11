@@ -8,6 +8,7 @@
     "test": "vitest run && vitest run -c vitest.node.config.ts",
     "dev": "wrangler dev --local --enable-containers=false --var PI_TERM_TOKEN:dev",
     "typecheck": "tsc && tsc -p runner && tsc -p public && tsc -p evals",
+    "lint": "oxlint --type-aware",
     "eval": "node evals/run.ts",
     "runner": "node runner/main.ts",
     "pt": "node cli/pt.ts",
@@ -27,6 +28,7 @@
     "typebox": "^1.4.7"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261129.1",
     "@codemirror/autocomplete": "^6.20.4",
@@ -59,9 +61,11 @@
     "esbuild": "0.28.2",
     "jsdom": "29.1.1",
     "marked": "18.3.0",
+    "oxlint": "1.97.0",
     "playwright": "1.65.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "tsrs": "7.1.0-rc.3",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",
     "wrangler": "^4.169.1",

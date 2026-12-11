@@ -1025,7 +1025,6 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 		field.current?.focus({ preventScroll: true });
 		actions.current?.scrollIntoView({ behavior: mediaQuery(MEDIA.reducedMotion).matches ? "auto" : "smooth", block: "nearest" });
 		// Only as editing starts or ends.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [editing === undefined]);
 	// "Ask Main to update": Main rewrites them from the sessions' PRs and its memory; the page shows them once it has.
 	const main = useMainName();
