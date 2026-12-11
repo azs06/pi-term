@@ -15,7 +15,7 @@ const otherKeys = (await crypto.subtle.generateKey(
 	true,
 	["sign", "verify"],
 )) as CryptoKeyPair;
-const publicJwk = { ...(await crypto.subtle.exportKey("jwk", keys.publicKey)), kid: "k1" };
+const publicJwk = { ...((await crypto.subtle.exportKey("jwk", keys.publicKey)) as JsonWebKey), kid: "k1" };
 
 let fetches = 0;
 const fetcher: JwksFetcher = async (url) => {

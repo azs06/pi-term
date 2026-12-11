@@ -59,7 +59,7 @@ it("sends a file in parts from one open descriptor, retrying a failed part", asy
 	await writeFile(join(dir, "big.bin"), bytes);
 	failOnce.add(2);
 	expect(await uploadFile(join(dir, "big.bin"), url, 1000)).toEqual({ ok: true, value: { size: 2500, parts: 3 } });
-	expect([...parts.keys()].sort()).toEqual([1, 2, 3]);
+	expect([...parts.keys()].sort((a, b) => a - b)).toEqual([1, 2, 3]);
 	expect(Buffer.concat([parts.get(1)!, parts.get(2)!, parts.get(3)!]).equals(bytes)).toBe(true);
 });
 

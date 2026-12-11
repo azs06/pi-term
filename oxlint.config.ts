@@ -12,6 +12,11 @@ export default defineConfig({
 		"prefer-const": ["error", { ignoreReadBeforeAssign: true }],
 		// createElement types a required children prop as a prop, not as its third argument
 		"react/no-children-prop": "off",
+		// Spreading a string to its code points is what the code here means
+		"@typescript-eslint/no-misused-spread": ["error", { allow: [{ from: "lib", name: "string" }] }],
+		// React Compiler rules: the app is not built with the compiler
+		"react/globals": "off",
+		"react/purity": "off",
 		// Effects here run on purpose for a subset of what they read; adding the rest would re-run them
 		"react/exhaustive-deps": "off",
 		// Failing when the preset was adopted: each is enabled with its fixes, or kept off with a reason
@@ -20,8 +25,6 @@ export default defineConfig({
 		"@typescript-eslint/array-type": "off",
 		"@typescript-eslint/no-empty-object-type": "off",
 		"@typescript-eslint/no-import-type-side-effects": "off",
-		"@typescript-eslint/no-misused-spread": "off",
-		"@typescript-eslint/require-array-sort-compare": "off",
 		"curly": "off",
 		"import-x/no-namespace": "off",
 		"import/consistent-type-specifier-style": "off",
@@ -40,11 +43,9 @@ export default defineConfig({
 		"quality/no-reflect-get": "off",
 		"quality/no-unknown-returns": "off",
 		"quality/no-unsafe-dictionary-type": "off",
-		"react/globals": "off",
 		"react/immutability": "off",
 		"react/no-unescaped-entities": "off",
 		"react/preserve-manual-memoization": "off",
-		"react/purity": "off",
 		"react/refs": "off",
 		"react/set-state-in-effect": "off",
 		"typescript/consistent-type-imports": "off",
@@ -93,9 +94,10 @@ export default defineConfig({
 		},
 		{
 			// runner/*.ts is hashed into the cloud image: fix these with the next runner change and its `npm run image`
-			files: ["runner/notes.ts"],
+			files: ["runner/notes.ts", "runner/platform.ts"],
 			rules: {
 				"no-unused-vars": "off",
+				"@typescript-eslint/no-misused-spread": "off",
 			},
 		},
 	],

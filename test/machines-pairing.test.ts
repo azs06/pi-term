@@ -241,7 +241,7 @@ describe("the threat model", () => {
 		expect(await approve(stub, { code: claimed.code, name: "Other", preset: "personal" })).toMatchObject({ status: 409, body: { error: expect.stringContaining("approved already") } });
 		await unthrottle(stub);
 		const both = await Promise.all([poll(stub, claimed), poll(stub, claimed)]);
-		expect(both.map((answer) => answer.body.status).sort()).toEqual(["approved", "gone"]);
+		expect(both.map((answer) => String(answer.body.status)).sort((a, b) => a.localeCompare(b))).toEqual(["approved", "gone"]);
 		expect(await tokens(stub)).toHaveLength(1);
 		expect(await poll(stub, claimed)).toEqual({ status: 404, body: { status: "gone" } });
 		expect((await approve(stub, { code: claimed.code, name: "Box", preset: "personal" })).status).toBe(404);
@@ -478,7 +478,7 @@ describe("review fixes (PR #319)", () => {
 			const both: Response[] = await Promise.all([instance.collectPairing(ask(second)), instance.collectPairing(ask(third))]);
 			return Promise.all(both.map(async (response) => ({ status: response.status, body: (await response.json()) as any })));
 		});
-		expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+		expect(answers.map((answer) => answer.status).sort((a, b) => a - b)).toEqual([200, 409]);
 		const won = answers.find((answer) => answer.status === 200)!;
 		await fakeRunner(stub, { runnerId: "box", token: won.body.token });
 	});
