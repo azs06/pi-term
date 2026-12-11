@@ -167,7 +167,7 @@ function Facts({ project }: { project: Project | undefined }) {
 	const facts: [ReactNode, boolean][] = github
 		? [
 				[
-					<span className="project-repo">
+					<span key="repo" className="project-repo">
 						<Icon path={GITHUB_ICON} />
 						{project.repo ? <span className="mono">{project.repo}</span> : "GitHub"}
 					</span>,
