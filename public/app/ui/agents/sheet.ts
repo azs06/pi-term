@@ -336,7 +336,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 		if (!isOpen(key)) return;
 		const record = { ...mainRecord(), ...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}), ...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}), ...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}), ...(model ? { model } : {}) } as Agent;
 		saved(key, sheet.fields, record);
-		if (Object.keys(body).length > 0 || model) toast("info", "Saved.");
+		if (Object.keys(body).length > 0 || model) toast("success", "Saved.");
 	} catch (error) {
 		const message = (error as Error)?.message ?? String(error);
 		const field = agentErrorField(message);
@@ -373,7 +373,7 @@ export async function submitSheet(): Promise<void> {
 		if (!isOpen(key)) return;
 		if (settings) {
 			saved(key, sheet.fields, record);
-			toast("info", "Saved.");
+			toast("success", "Saved.");
 		} else {
 			// Its chat, in the form's place: the page does it (AgentPage), as only it knows where the form was opened from.
 			sheetStore.setState({ sheet: undefined, created: { conversationId: record.conversationId } });

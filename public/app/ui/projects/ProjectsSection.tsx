@@ -9,7 +9,8 @@ import { goTo } from "../../store/route.ts";
 import { Icon, ProjectGlyph } from "../common/Icon.tsx";
 import { CHEVRON_DOWN_ICON, PLUS_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { goToProject, plural } from "./data.ts";
+import { viewProjectFile } from "./viewing.ts";
+import { failed, filesQuery, goToProject, plural } from "./data.ts";
 import { type GithubRepo, gitQuery, type Project, projectsQuery, type PullRequest, type Repo } from "../../store/projects.ts";
 import { EXTERNAL_ICON, GITHUB_ICON, openCount, projectIcon, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
 
@@ -159,53 +160,44 @@ export function ProjectsSection() {
 	const added = projects?.available === true;
 	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
 	const canAdd = added && (projects.github || projects.folders);
-	const hidden = !repos.length && !github.length && !(added && projects.list.length) && !canAdd;
+	if (!repos.length && !github.length && !(added && projects.list.length) && !canAdd) return null;
 	const shownSession = focusKind === "session" ? focusId : undefined;
 	return (
-		<>
-			<section id="git" className="sidebar-section git" aria-label="Projects" hidden={hidden}>
-				{!hidden && (
-					<>
-						<div className="agents-head projects-head">
-							<button type="button" id="projects-toggle" className="nav-row agents-toggle projects-toggle" aria-expanded={projectsOpen} aria-controls="project-list" onClick={() => setProjectsOpen(!projectsOpen)}>
-								<span>Projects</span>
-								<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
-							</button>
-							{canAdd && (
-								<button
-									type="button"
-									className="icon-button project-add"
-									aria-label="Add project"
-									title="Add project"
-									data-tip="Add project"
-									onClick={() => {
-										// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
-										closeDrawer();
-										patch("ui", { projectSheet: true });
-									}}
-								>
-									<Icon path={PLUS_ICON} />
-								</button>
-							)}
-						</div>
-						<div id="project-list" className="agent-list project-list" hidden={!projectsOpen && !rail}>
-							{rowsOf(added ? projects.list : [], git).map((row) =>
-								row.project ? (
-									<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} rail={rail} />
-								) : row.repo ? (
-									<RepoRow key={row.key} repo={row.repo} machine={machine} machineName={machineName} open={open.has(row.key)} onToggle={toggled} rail={rail} />
-								) : row.ghProject ? (
-									<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} rail={rail} />
-								) : null,
-							)}
-						</div>
-					</>
+		<section id="git" className="sidebar-section git" aria-label="Projects">
+			<div className="agents-head projects-head">
+				<button type="button" id="projects-toggle" className="nav-row agents-toggle projects-toggle" aria-expanded={projectsOpen} aria-controls="project-list" onClick={() => setProjectsOpen(!projectsOpen)}>
+					<span>Projects</span>
+					<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
+				</button>
+				{canAdd && (
+					<button
+						type="button"
+						className="icon-button project-add"
+						aria-label="Add project"
+						title="Add project"
+						data-tip="Add project"
+						onClick={() => {
+							// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
+							closeDrawer();
+							patch("ui", { projectSheet: true });
+						}}
+					>
+						<Icon path={PLUS_ICON} />
+					</button>
 				)}
-			</section>
-			<p id="git-empty" className="sidebar-empty" hidden={!hidden}>
-				Projects the agent works in show up here: their branch, changes, and the agent's pull requests.
-			</p>
-		</>
+			</div>
+			<div id="project-list" className="agent-list project-list" hidden={!projectsOpen && !rail}>
+				{rowsOf(added ? projects.list : [], git).map((row) =>
+					row.project ? (
+						<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} rail={rail} />
+					) : row.repo ? (
+						<RepoRow key={row.key} repo={row.repo} machine={machine} machineName={machineName} open={open.has(row.key)} onToggle={toggled} rail={rail} />
+					) : row.ghProject ? (
+						<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} rail={rail} />
+					) : null,
+				)}
+			</div>
+		</section>
 	);
 }
 
@@ -289,7 +281,11 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 	const prs = repo?.prs ?? ghProject?.prs ?? [];
 	const hasFlyout = sessions.length > 0 || prs.some((pr) => pr.state === "open");
 	const sessionShownHere = sessions.some((each) => each.conversationId === session);
-	const list = `project-sessions-${id}`;
+	const [filesOpen, setFilesOpen] = useState(false);
+	const folder = project.kind === "folder" && !!project.files;
+	const expanded = folder ? filesOpen : !folded;
+	const contents = folder ? "files" : "sessions";
+	const list = `project-${contents}-${id}`;
 	const [stateClass, stateText] = project.open
 		? ["project-open", "in chat"]
 		: project.kind === "github"
@@ -331,20 +327,24 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</a>
-			{sessions.length > 0 && (
+			{(folder || sessions.length > 0) && (
 				<button
 					type="button"
 					className="project-row-fold"
-					aria-expanded={!folded}
+					aria-expanded={expanded}
 					aria-controls={list}
-					aria-label={`${folded ? "Show" : "Hide"} ${project.name}'s sessions`}
-					title={folded ? "Show sessions" : "Hide sessions"}
-					onClick={() => setProjectFolded(id, !folded)}
+					aria-label={`${expanded ? "Hide" : "Show"} ${project.name}'s ${contents}`}
+					title={`${expanded ? "Hide" : "Show"} ${contents}`}
+					onClick={() => folder ? setFilesOpen(!filesOpen) : setProjectFolded(id, !folded)}
 				>
 					<Icon path={CHEVRON_DOWN_ICON} size={16} />
 				</button>
 			)}
-			{sessions.length > 0 && (
+			{folder ? (
+				<div id={list} className="project-sessions" hidden={!expanded}>
+					{expanded && !rail && <FolderFiles id={id} />}
+				</div>
+			) : sessions.length > 0 && (
 				<div id={list} className="project-sessions" hidden={folded}>
 					{sessions.map((each) => (
 						<a
@@ -366,4 +366,23 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 			)}
 		</div>
 	);
+}
+
+function FolderFiles({ id }: { id: string }) {
+	const { data } = useQuery(filesQuery(id));
+	if (!data?.files?.length) return <span className="chat-empty" role="status">{!data ? "Loading…" : data.error || "No files"}</span>;
+	return data.files.map(({ path }) => (
+		<button
+			key={path}
+			type="button"
+			className="nav-row project-file-link"
+			title={path}
+			onClick={() => {
+				closeDrawer();
+				void viewProjectFile(id, path).catch(failed);
+			}}
+		>
+			<span className="git-name">{path}</span>
+		</button>
+	));
 }

@@ -1,5 +1,8 @@
 @layer components {
 	.icon-button {
+		transition:
+			background-color var(--duration-fast) var(--ease-standard),
+			color var(--duration-fast) var(--ease-standard);
 		display: inline-grid;
 		place-items: center;
 		flex: none;
@@ -28,6 +31,15 @@
 			border-color var(--duration-fast) var(--ease-standard),
 			color var(--duration-fast) var(--ease-standard),
 			box-shadow var(--duration-fast) var(--ease-standard);
+	}
+	/* Press the glyph, keeping the hit area and focus ring still. */
+	@media (prefers-reduced-motion: no-preference) {
+		:where(.round, .icon-button) > .icon {
+			transition: scale var(--duration-fast) var(--ease-standard);
+		}
+		:where(.round, .icon-button):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) > .icon {
+			scale: 0.9;
+		}
 	}
 	button:where(.ghost) {
 		min-height: var(--control-h-md);

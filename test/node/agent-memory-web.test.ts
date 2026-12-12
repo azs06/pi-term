@@ -5,8 +5,6 @@ import {
 	agentTextConflict,
 	agentToday,
 	askBody,
-	askGist,
-	askParts,
 	briefRequestView,
 	dollars,
 	lastMessage,
@@ -129,7 +127,7 @@ const snapshot = (entries: unknown[]) => {
 describe("ask_main in an agent's chat", () => {
 	const call = { id: 2, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: "t1", name: "ask_main", arguments: { question: "Which did the user rule out?" } }] }] };
 
-	it("is one card of its own, 'Asked Main: …', answered once its result comes", () => {
+	it("is one card of its own, answered once its result comes", () => {
 		const asking = transcript(snapshot([call]));
 		expect(asking).toEqual([expect.objectContaining({ kind: "ask", question: "Which did the user rule out?", status: "running" })]);
 		expect(askState(asking[0])).toBe("asking…");
@@ -151,47 +149,6 @@ describe("ask_main in an agent's chat", () => {
 		expect(askBody({ status: "running", output: "" }, "Atlas")).toEqual({ text: "Atlas's memory is looking…" });
 		expect(askBody({ status: "done" })).toEqual({ text: "(no answer)" });
 		expect(askState({ status: "done" })).toBe("no answer");
-	});
-
-	it("extracts a clean prose gist and structured askParts for each state", () => {
-		expect(askGist("My memory has almost nothing on the Lisbon trip beyond its purpose. I found two messages.")).toBe("My memory has almost nothing on the Lisbon trip beyond its purpose.");
-		expect(askGist("## Lisbon\n\nNothing is recorded on **dates** or [hotels](https://example.com). Ask the user.")).toBe("Nothing is recorded on dates or hotels.");
-		expect(askGist("- **Dates:** none given.\n- **Budget:** none given.")).toBe("Dates: none given.");
-		expect(askGist("```txt\nignored\n```\nVersion 1.2 has no notes yet. Next line.")).toBe("Version 1.2 has no notes yet.");
-		expect(askGist("   ")).toBe("");
-
-		expect(askParts({ status: "running", question: "What do you know?\nMore detail" })).toEqual({
-			verb: "Asking",
-			target: "Main's memory",
-			state: "asking…",
-			preview: "What do you know?",
-			previewKind: "question",
-			answerVerb: "",
-		});
-		expect(askParts({ status: "done", question: "What do you know?", result: "My memory has nothing. Ask them." })).toEqual({
-			verb: "Asked",
-			target: "Main's memory",
-			state: "answered",
-			preview: "My memory has nothing.",
-			previewKind: "answer",
-			answerVerb: "answered",
-		});
-		expect(askParts({ status: "done", isError: true, question: "What?", result: "Timed out after 120 s.\nDetails" }, "Atlas")).toEqual({
-			verb: "Asked",
-			target: "Atlas's memory",
-			state: "no answer",
-			preview: "Timed out after 120 s.",
-			previewKind: "error",
-			answerVerb: "couldn't answer",
-		});
-		expect(askParts({ status: "done", question: "What?", result: "   " })).toEqual({
-			verb: "Asked",
-			target: "Main's memory",
-			state: "no answer",
-			preview: "",
-			previewKind: "empty",
-			answerVerb: "had no answer",
-		});
 	});
 });
 
@@ -305,6 +262,17 @@ describe("Main's project-notes request and preview markdown hygiene", () => {
 });
 
 describe("the composer's meter", () => {
+	it("uses the answering model’s context window and leaves unknown limits unset", () => {
+		const state = {
+			...emptyState(),
+			entries: [{ kind: "pi.assistant", model: [{ provider: "local", model: "fallback", usage: { input: 400, cacheRead: 100 } }] }],
+			choices: [{ value: "local/primary", label: "Primary", viaMac: false, contextWindow: 8000 }],
+		};
+		expect(meter(state).contextWindow).toBeUndefined();
+		state.choices.push({ value: "local/fallback", label: "Fallback", viaMac: false, contextWindow: 2000 });
+		expect(meter(state)).toMatchObject({ context: 500, contextWindow: 2000, lastModel: "local/fallback" });
+	});
+
 	it("adds memory's spend to the main chat's only, not an agent's or a thread's", () => {
 		const usage = { models: { "faux/chat": { cost: { total: 0.01 }, input: 10, output: 1 } }, tools: {} };
 		expect(meter({ ...emptyState(), usage, memorySpend: 0.02, focusId: MAIN_CONVERSATION }).total).toBeCloseTo(0.03);

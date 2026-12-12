@@ -59,6 +59,8 @@ body:not([data-tab="agent"]) .agent-next {
 	min-width: 0;
 }
 .agent-sec > .agent-section {
+	font: var(--type-title-2);
+	letter-spacing: var(--tracking-title);
 	margin: 0;
 }
 .agent-field-head {
@@ -74,14 +76,6 @@ body:not([data-tab="agent"]) .agent-next {
 .agent-field-action {
 	margin-left: auto;
 }
-.agent-form > nav.segmented.agent-tabs {
-	display: inline-flex;
-	width: fit-content;
-	box-sizing: border-box;
-}
-.agent-form > nav.segmented.agent-tabs > button {
-	padding-inline: var(--space-3);
-}
 .agent-tab-dirty {
 	width: var(--size-6);
 	height: var(--size-6);
@@ -90,12 +84,8 @@ body:not([data-tab="agent"]) .agent-next {
 	flex: none;
 }
 @media (max-width: 640px) {
-	.agent-form > nav.segmented.agent-tabs {
-		display: flex;
+	.agent-form > .agent-tabs {
 		width: 100%;
-	}
-	.agent-form > nav.segmented.agent-tabs > button {
-		flex: 1;
 	}
 }
 .agent-delete {
@@ -778,6 +768,7 @@ a.setup-chip:hover {
 	gap: var(--space-2);
 }
 .sidebar-title {
+	margin-right: auto;
 	font: var(--type-title-3);
 	line-height: 1;
 	gap: var(--space-2);
@@ -787,7 +778,14 @@ a.setup-chip:hover {
 	height: var(--size-26);
 	box-shadow: var(--shadow-1);
 }
-.sidebar #sidebar-close {
+.sidebar-head .chat-search {
+	min-width: 0;
+	margin: 0;
+}
+.sidebar-head .icon-button {
+	flex: none;
+}
+.sidebar :is(#sidebar-close, .sidebar-search) {
 	min-width: var(--size-32);
 	min-height: var(--size-32);
 	width: var(--size-32);
@@ -798,7 +796,7 @@ a.setup-chip:hover {
 		background-color var(--duration-fast) var(--ease-standard),
 		color var(--duration-fast) var(--ease-standard);
 }
-.sidebar #sidebar-close:hover {
+.sidebar :is(#sidebar-close, .sidebar-search):hover {
 	color: var(--color-text);
 	background: var(--color-fill-hover);
 }
@@ -842,8 +840,11 @@ a.setup-chip:hover {
 }
 
 .sidebar-scroll {
-	gap: var(--space-3);
+	gap: var(--space-4);
 	padding-bottom: var(--space-2);
+}
+.sidebar-scroll[hidden] {
+	display: none;
 }
 .sidebar-scroll[data-scrolled] {
 	mask-image: linear-gradient(to bottom, transparent, #000 10px);
@@ -866,7 +867,7 @@ a.setup-chip:hover {
 	flex: none;
 }
 
-/* Only the active view expands its label, so chatting with an agent never shows two things selected */
+/* Equal slots keep the five destinations stationary as the active view changes. */
 .sidebar .sidebar-nav {
 	display: flex;
 	align-items: center;
@@ -880,13 +881,11 @@ a.setup-chip:hover {
 }
 .sidebar .sidebar-nav .nav-row.view-pill {
 	position: relative;
-	flex: 0 0 auto;
-	width: auto;
-	min-width: var(--size-30);
-	min-height: var(--size-30);
-	height: var(--size-30);
-	padding: 0 var(--space-1-5);
-	gap: var(--space-1);
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: var(--size-32);
+	height: var(--size-32);
+	padding: 0;
 	justify-content: center;
 	border: 1px solid transparent;
 	border-radius: var(--radius-md);
@@ -899,40 +898,37 @@ a.setup-chip:hover {
 		color var(--duration-fast) var(--ease-standard),
 		box-shadow var(--duration-fast) var(--ease-standard);
 }
-.sidebar .sidebar-nav:not(:has(.view-pill[aria-current="page"])) .view-pill {
-	flex: 1 1 0;
-	padding: 0;
-}
 .sidebar .sidebar-nav .view-pill > .icon {
+	color: inherit;
 	display: block;
-	width: var(--icon-size-md);
-	height: var(--icon-size-md);
+	width: var(--icon-size-xl);
+	height: var(--icon-size-xl);
 }
-.sidebar .sidebar-nav .view-pill .view-pill-label {
-	display: none;
-	flex: 0 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+@media (max-width: 959px) {
+	.sidebar .sidebar-nav .nav-row.view-pill {
+		min-height: var(--touch-target);
+	}
+	.sidebar .sidebar-nav .view-pill:has(.nav-hint:not(:empty)) > .icon {
+		translate: calc(-1 * var(--space-1)) var(--space-0-5);
+	}
+	.sidebar .sidebar-nav .view-pill .nav-hint {
+		top: 0;
+		right: 0;
+	}
+	.sidebar .sidebar-nav .view-pill > .icon {
+		width: var(--icon-size-2xl);
+		height: var(--icon-size-2xl);
+	}
 }
 .sidebar .sidebar-nav .view-pill:hover {
 	background: var(--color-tint-hover);
 	color: var(--color-text);
 }
-.sidebar .sidebar-nav .view-pill[aria-current="page"] {
-	flex: 1 1 0;
-	min-width: 0;
-	padding: 0 var(--space-2);
+.sidebar .sidebar-nav .nav-row.view-pill[aria-current="page"] {
 	background: var(--color-raised);
 	border-color: var(--color-border-subtle);
-	box-shadow: var(--shadow-1);
-	color: var(--color-text);
-	font-weight: 600;
-	overflow: hidden;
-}
-.sidebar .sidebar-nav .view-pill[aria-current="page"] .view-pill-label {
-	display: inline;
+	box-shadow: var(--shadow-control);
+	color: var(--color-accent);
 }
 .sidebar .view-pill .nav-hint:empty {
 	display: none;
@@ -956,16 +952,6 @@ a.setup-chip:hover {
 	background: var(--color-danger-solid);
 	color: var(--color-on-danger);
 }
-.sidebar .view-pill[aria-current="page"] .nav-hint {
-	position: static;
-	flex: none;
-	min-width: var(--size-18);
-	height: var(--size-18);
-	padding: 0 var(--space-1);
-	font: var(--type-badge);
-	margin-left: 1px;
-}
-
 /* 28px in both states so avatars never shift vertically on collapse */
 .sidebar .agents-head {
 	height: var(--size-28);
@@ -974,9 +960,9 @@ a.setup-chip:hover {
 }
 .sidebar .sidebar-heading,
 .sidebar .nav-row.agents-toggle {
-	font: var(--type-overline);
-	letter-spacing: var(--tracking-overline);
-	text-transform: uppercase;
+	font: var(--type-label-xs);
+	letter-spacing: normal;
+	text-transform: none;
 	color: var(--color-text-muted);
 	min-height: var(--size-28);
 	height: var(--size-28);
@@ -1001,7 +987,7 @@ a.setup-chip:hover {
 .sidebar .agents-toggle > span {
 	flex: none;
 }
-.sidebar .agents-toggle:hover {
+.sidebar .nav-row.agents-toggle:hover {
 	color: var(--color-text);
 	background: transparent;
 }
@@ -1042,14 +1028,21 @@ a.setup-chip:hover {
 }
 .sidebar :is(.nav-row[aria-current="page"], .agent-item:has(.agent-row[aria-current="page"]), a.side-row[aria-current="page"]) {
 	background: var(--color-raised);
-	box-shadow: inset 0 0 0 1px var(--color-border-subtle), var(--shadow-1);
+	box-shadow: inset 0 0 0 1px var(--color-border-faint), var(--shadow-1);
 	color: var(--color-text);
 }
 .sidebar .nav-row[aria-current="page"],
+.sidebar a.side-row[aria-current="page"] .git-name,
 .sidebar .agent-row[aria-current="page"] .agent-name {
 	font-weight: 600;
 }
 
+@keyframes agent-finished {
+	from { background-color: var(--color-accent-bg); }
+}
+.sidebar .agent-item[data-finished] {
+	animation: agent-finished var(--duration-slow) var(--ease-standard);
+}
 .sidebar .agent-item {
 	border-radius: var(--radius-md);
 	transition:
@@ -1057,7 +1050,7 @@ a.setup-chip:hover {
 		box-shadow var(--duration-fast) var(--ease-standard);
 }
 .sidebar .agent-row {
-	min-height: var(--size-48);
+	min-height: var(--size-52);
 	padding: var(--space-1-5) var(--space-2);
 	gap: var(--space-2);
 	border-radius: var(--radius-md);
@@ -1083,7 +1076,7 @@ a.setup-chip:hover {
 	color: var(--color-text);
 }
 .avatar-status {
-	display: none;
+	display: inline-block;
 	position: absolute;
 	right: -3px;
 	bottom: -3px;
@@ -1117,8 +1110,6 @@ a.setup-chip:hover {
 	height: var(--size-16);
 	padding: 0 var(--space-1);
 	border-radius: var(--radius-full);
-	background: var(--color-text);
-	color: var(--color-bg);
 	font: var(--type-badge);
 	font-variant-numeric: tabular-nums;
 	text-align: center;
@@ -1128,7 +1119,8 @@ a.setup-chip:hover {
 	box-shadow: 0 0 0 2px var(--color-raised);
 }
 .sidebar .agent-text {
-	gap: 1px;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-0-5);
 }
 .sidebar .agent-name {
 	font: var(--type-label-sm);
@@ -1138,7 +1130,12 @@ a.setup-chip:hover {
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 }
-/* Fixed width so names align */
+/* Leave space for the hover actions without squeezing names on touch screens. */
+@media (pointer: fine) {
+	.sidebar .agent-item:has(.agent-new-thread:not([hidden])) .agent-meta {
+		min-width: var(--size-56);
+	}
+}
 .agent-meta {
 	flex: none;
 	min-width: var(--size-44);
@@ -1149,14 +1146,14 @@ a.setup-chip:hover {
 	color: var(--color-text-muted);
 }
 .agent-meta .agent-time {
-	font: var(--type-code-sm);
+	font: var(--type-caption);
 	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 	white-space: nowrap;
 }
-.agent-meta .agent-unread {
-	background: var(--color-text);
-	color: var(--color-bg);
+.sidebar :is(.agent-unread, .avatar-unread) {
+	background: var(--color-accent-bg);
+	color: var(--color-accent);
 }
 .sidebar .agent-row-more,
 .sidebar .agent-new-thread {
@@ -1265,16 +1262,21 @@ a.setup-chip:hover {
 .project-rail-dot[data-tone="dirty"] {
 	background: var(--color-warning-solid);
 }
-.sidebar a.side-row.session-link {
-	padding-left: var(--space-8);
+.sidebar .project-sessions {
+	margin-left: var(--space-5);
+	padding-left: var(--space-1);
+	border-left: 1px solid var(--color-border);
+}
+.sidebar :is(a.side-row.session-link, .project-file-link) {
+	padding-left: var(--space-2);
 	min-height: var(--size-30);
 }
-.sidebar a.side-row.session-link .git-name {
+.sidebar :is(a.side-row.session-link, .project-file-link) .git-name {
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 }
 .sidebar a.side-row.session-link[aria-current="page"] .git-name,
-.sidebar a.side-row.session-link:hover .git-name {
+.sidebar :is(a.side-row.session-link, .project-file-link):hover .git-name {
 	color: var(--color-text);
 }
 .sidebar :is(.git, .runs) {
@@ -1282,11 +1284,16 @@ a.setup-chip:hover {
 	color: var(--color-text-muted);
 }
 .sidebar .git-name {
+	white-space: nowrap;
 	font: var(--type-label-sm);
 	color: var(--color-text);
 }
+.sidebar .project-link :is(.git-clean, .git-dirty) {
+	flex-shrink: 0;
+	max-width: 40%;
+}
 .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
-	font: var(--type-code-sm);
+	font: var(--type-caption);
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 }
@@ -1477,20 +1484,6 @@ a.setup-chip:hover {
 		min-height: var(--size-32);
 		padding: 0;
 	}
-	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill[aria-current="page"] .view-pill-label {
-		display: none;
-	}
-	body:not([data-sidebar="open"]) .sidebar .sidebar-nav .view-pill[aria-current="page"] .nav-hint {
-		position: absolute;
-		top: 2px;
-		right: 2px;
-		min-width: var(--size-16);
-		height: var(--size-16);
-		padding: 0 var(--space-1);
-		font: var(--type-badge);
-		margin: 0;
-	}
-
 	body:not([data-sidebar="open"]) .sidebar .sidebar-section {
 		width: 100%;
 		justify-items: center;
@@ -1537,9 +1530,6 @@ a.setup-chip:hover {
 	body:not([data-sidebar="open"]) .sidebar :is(.agent-text, .agent-meta, .agent-row-more, .agent-new-thread, .agent-threads) {
 		display: none;
 	}
-	body:not([data-sidebar="open"]) .sidebar .avatar-status {
-		display: inline-block;
-	}
 	body:not([data-sidebar="open"]) .sidebar .avatar-unread {
 		display: block;
 	}
@@ -1563,7 +1553,7 @@ a.setup-chip:hover {
 		background: transparent;
 		border-color: transparent;
 	}
-	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task, .sidebar-empty) {
+	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task) {
 		display: none;
 	}
 	body:not([data-sidebar="open"]) .sidebar .project-rail-dot {
@@ -1623,11 +1613,19 @@ a.setup-chip:hover {
 	}
 }
 
-/* Rendered outside .sidebar-scroll so its overflow never clips it */
-.rail-tooltip {
+/* The shared hint sits above the originating dialog or popover. */
+@keyframes tip-in {
+	from { opacity: 0; }
+}
+.app-tooltip:not([popover]),
+.app-tooltip:popover-open {
+	animation: tip-in var(--duration-fast) var(--ease-standard);
 	position: fixed;
-	left: calc(var(--sidebar-rail-w) + var(--space-2));
-	transform: translateY(-50%);
+	inset: auto;
+	margin: 0;
+	border: 0;
+	max-width: min(var(--size-320), calc(100vw - var(--space-4)));
+	overflow-wrap: anywhere;
 	z-index: var(--z-popover);
 	display: inline-flex;
 	align-items: baseline;
@@ -1637,11 +1635,12 @@ a.setup-chip:hover {
 	background: var(--color-tooltip);
 	color: var(--color-on-tooltip);
 	font: var(--type-label-xs);
-	white-space: nowrap;
+	white-space: normal;
 	box-shadow: var(--shadow-3);
 	pointer-events: none;
 }
-.rail-tooltip-sub {
+.app-tooltip-sub {
+	white-space: nowrap;
 	font-weight: 400;
 	font-size: var(--font-size-11);
 }

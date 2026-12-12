@@ -1,10 +1,13 @@
+import { PageSkeleton } from "./PageSkeleton.tsx";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { EmptyFace } from "./EmptyFace.tsx";
+import { USAGE_ICON } from "../common/icons.ts";
 import { useApp, useConv, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { modelNamer, renderUsage } from "../../usage.js";
 import { usageMachineNamer } from "../machines/machines.ts";
-import { PageHead } from "./PageHead.tsx";
 
 /** GET /usage's report (src/usage/ledger.ts): usage.js reads the rest. */
 type UsageReport = { days: string[]; [field: string]: unknown };
@@ -31,6 +34,7 @@ export function UsagePage() {
 	const machineName = useMemo(() => usageMachineNamer(runners), [runners]);
 	// Mutable, as usage.js keeps the picked day in it between draws.
 	const view = useRef<UsageView>({ days, metric });
+	const [illustration] = useState(() => document.createElement("span"));
 	const lead = useRef<HTMLDivElement>(null);
 	const rail = useRef<HTMLElement>(null);
 	// Asked afresh each time the page shows. Only the period on screen draws (it is the key), and the last report stays
@@ -42,20 +46,17 @@ export function UsagePage() {
 		placeholderData: keepPreviousData,
 	});
 	useShownAgain("usage", () => void queryClient.refetchQueries({ queryKey: qk.usage(days) }, { cancelRefetch: false }));
-	/** Whether a report was ever drawn: "Loading…" shows only before the first. */
-	const drawn = useRef(false);
 	const drawnWidth = useRef(0);
 
 	useEffect(() => {
 		if (!report || !lead.current || !rail.current) return;
-		drawn.current = true;
 		view.current.days = days;
 		view.current.metric = metric;
 		// Today is picked first: it is the day most likely to be asked about.
 		if (!view.current.day || !report.days.includes(view.current.day)) view.current.day = report.days.at(-1);
-		renderUsage(lead.current, rail.current, report, view.current, name, machineName);
+		renderUsage(lead.current, rail.current, report, view.current, name, machineName, illustration);
 		drawnWidth.current = lead.current.clientWidth;
-	}, [report, metric, name, machineName]);
+	}, [report, metric, name, machineName, illustration]);
 
 	// The chart is drawn at the lead's width: drawn again when that changes (the sidebar opened or closed, the window
 	// resized, the rail coming or going), the day picked kept, and the focus on it if it had it.
@@ -72,7 +73,7 @@ export function UsagePage() {
 				const width = box.clientWidth;
 				if (!last || !rail.current || width === 0 || width === drawnWidth.current) return;
 				const held = box.querySelector(".usage-figure-chart")?.contains(document.activeElement) ?? false;
-				renderUsage(box, rail.current, last, view.current, named, machines);
+				renderUsage(box, rail.current, last, view.current, named, machines, illustration);
 				drawnWidth.current = box.clientWidth;
 				if (held) box.querySelector<SVGElement>(".usage-day.picked")?.focus();
 			});
@@ -82,12 +83,13 @@ export function UsagePage() {
 			observer.disconnect();
 			cancelAnimationFrame(frame);
 		};
-	}, []);
+	}, [illustration]);
 
-	const status = isFetching ? (drawn.current || report ? "" : "Loading…") : error ? `Could not load usage: ${error.message ?? error}` : "";
+	const loading = isFetching && !report;
+	const status = !isFetching && error ? `Could not load usage: ${error.message ?? error}` : "";
 	return (
 		<section id="usage" className="page-view" aria-label="Usage" hidden={!shown}>
-			<PageHead shown={shown}>
+			<div className="usage-toolbar">
 				<div className="artifact-filter" role="group" aria-label="Period">
 					{PERIODS.map((n) => (
 						<button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)}>
@@ -102,9 +104,11 @@ export function UsagePage() {
 						</button>
 					))}
 				</div>
-			</PageHead>
+			</div>
 			<p id="usage-status" className="sheet-note">{status}</p>
+			{loading && <PageSkeleton layout="usage" label="Loading usage" />}
 			<div className="usage-column page-lead">
+				{createPortal(<EmptyFace icon={USAGE_ICON} />, illustration)}
 				<div id="usage-body" ref={lead}></div>
 				<section id="usage-rail" aria-label="By source" ref={rail} hidden></section>
 			</div>

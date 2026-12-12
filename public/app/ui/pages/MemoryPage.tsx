@@ -1,3 +1,5 @@
+import { PageSkeleton } from "./PageSkeleton.tsx";
+import { EmptyFace } from "./EmptyFace.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
@@ -115,19 +117,16 @@ export function MemoryPage() {
 	const floor = data?.floor ?? DEFAULT_FLOOR;
 	const unbuilt = data?.unbuilt ?? 0;
 
-	const stats =
-		isFetching && !data
-			? "Loading…"
-			: error
-				? `Could not load memory: ${message(error)}`
-				: data && data.messages > 0
-					? `${formatKB(data.bytes)} / ${formatKB(budget)} · ${messageCount(data.messages)}${unbuilt > 0 ? ` · ${unbuilt} summarizing` : ""}`
-					: "";
+	const stats = error
+		? `Could not load memory: ${message(error)}`
+		: data && data.messages > 0
+			? `${formatKB(data.bytes)} / ${formatKB(budget)} · ${messageCount(data.messages)}${unbuilt > 0 ? ` · ${unbuilt} summarizing` : ""}`
+			: "";
 
 	return (
 		<section id="memory" className="page-view memory-page page-solo" aria-label="Memory" hidden={!shown}>
 			<PageHead shown={shown} summary={stats ? <span id="memory-stats">{stats}</span> : undefined}>
-				{!empty && (
+				{data && !empty && (
 					<button
 						type="button"
 						id="memory-compact"
@@ -141,15 +140,13 @@ export function MemoryPage() {
 				)}
 			</PageHead>
 
-			{empty ? (
-				<div className="memory-empty-card is-page">
-					<span className="setting-icon-tile" aria-hidden="true">
-						<Icon path={COMPACT_ICON} size={18} />
-					</span>
-					<div className="memory-empty-text">
-						<h2 className="memory-empty-title">No memory yet</h2>
-						<p className="memory-empty-copy">Context from your chats with {mainLabel()} appears here and summarizes automatically past {formatKB(budget)}.</p>
-					</div>
+			{!data && isFetching ? (
+				<PageSkeleton layout="memory" label="Loading memory" />
+			) : empty ? (
+				<div className="empty-panel">
+					<EmptyFace icon={SEARCH_ICON} />
+					<h2 className="empty-panel-title">No memory yet</h2>
+					<p className="empty-panel-copy">Context from your chats with {mainLabel()} appears here and summarizes automatically past {formatKB(budget)}.</p>
 				</div>
 			) : data ? (
 				<>
@@ -575,7 +572,7 @@ const GroupRow = memo(function GroupRow({ group, maxBytes, startOpen }: { group:
 									{tool}
 								</span>
 							))}
-							{rest && <span className="memory-group-rest">· {rest}</span>}
+							{rest && <span className="memory-group-rest">{tools.length > 0 && "· "}{rest}</span>}
 						</span>
 					)}
 				</span>
@@ -698,6 +695,7 @@ function Editor({ target, onDone }: { target: Target; onDone: () => void }) {
 		setFailed(undefined);
 		try {
 			await memoryApi("/memory/correct", { id: target.line.id, n: target.line.n, text: `${target.prefix}${value.trim()}` });
+			toast("success", "Memory updated.");
 			await queryClient.invalidateQueries({ queryKey: qk.memory });
 			onDone();
 		} catch (error) {

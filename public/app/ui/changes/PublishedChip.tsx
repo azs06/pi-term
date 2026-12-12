@@ -289,7 +289,7 @@ async function copy(url: string): Promise<void> {
 	closeMenu();
 	try {
 		await navigator.clipboard.writeText(url);
-		toast("info", "Link copied.");
+		toast("success", "Link copied.");
 	} catch {
 		toast("error", "Couldn't copy the link.");
 	}

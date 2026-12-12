@@ -27,7 +27,7 @@ import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegra
 import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
 import { useSettingsAt } from "./where.ts";
 
-/** The sections the header picks between (a built-in connector's page is Connectors'; the token is a phone's only). */
+/** The sections the tabs pick between (a built-in connector's page is Connectors'; the token is a phone's only). */
 const SECTIONS: [SettingsSection, string][] = [
 	["general", "General"],
 	["connectors", "Connectors"],
@@ -65,7 +65,7 @@ export function SettingsPage() {
 		void reloadIntegrations();
 	};
 	/**
-	 * The header's sections: one in the place of another, replaced as views are (Back doesn't walk through them).
+	 * The section tabs: one in the place of another, replaced as views are (Back doesn't walk through them).
 	 * Connectors from a built-in connector's page is its Back.
 	 */
 	const pick = (to: SettingsSection) => {
@@ -92,7 +92,7 @@ export function SettingsPage() {
 	}, [shown]);
 
 	// Between sections: an integration's page and a phone's section open at their top with focus on the bar's title; back
-	// from one, focus on the row that opened it. The header's choice keeps focus where it is.
+	// from one, focus on the row that opened it. The selected tab keeps focus where it is.
 	const was = useRef<{ section: SettingsSection; plugin?: string }>({ section });
 	useLayoutEffect(() => {
 		const before = was.current;
@@ -100,7 +100,7 @@ export function SettingsPage() {
 		if (!shown || (before.section === section && before.plugin === shownPlugin)) return;
 		if (section !== "integration") setNotice(undefined);
 		const into = section === "integration" || (!twoPanes && before.section === "general");
-		if (into && page.current) page.current.scrollTop = 0;
+		if ((into || (twoPanes && before.section !== "integration")) && page.current) page.current.scrollTop = 0;
 		if (into) focusSoon(heading);
 		else if (before.section === "integration" && before.plugin) focusSoon(() => page.current?.querySelector<HTMLElement>(`.integration-row[data-plugin="${before.plugin}"]`));
 		else if (!twoPanes && section === "general") focusSoon(() => page.current?.querySelector<HTMLElement>(`.settings-agent .setting-link[data-page="${before.section}"]`));
@@ -137,7 +137,8 @@ export function SettingsPage() {
 	const listed = section === "integration" ? "connectors" : section;
 	return (
 		<section id="settings" className="page-view settings" aria-label="Settings" data-page={section} hidden={!shown} ref={page}>
-			<PageHead shown={shown && twoPanes} summary={summary}>
+			<PageHead shown={shown && twoPanes} summary={summary} />
+			{twoPanes && (
 				<nav className="segmented settings-sections" aria-label="Settings sections">
 					{SECTIONS.map(([to, label]) => (
 						<button key={to} type="button" aria-current={listed === to ? "page" : undefined} onClick={() => pick(to)}>
@@ -145,7 +146,7 @@ export function SettingsPage() {
 						</button>
 					))}
 				</nav>
-			</PageHead>
+			)}
 			<div className="settings-body page-lead">
 				<IntegrationsProvider
 					value={{

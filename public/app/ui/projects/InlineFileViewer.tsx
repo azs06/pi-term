@@ -1,4 +1,6 @@
+import { toast } from "../../lib/toast.ts";
 import { type KeyboardEvent, useEffect, useState } from "react";
+import { useDiscardFile } from "../common/confirm.ts";
 import { markdown } from "../../lib/markdown.ts";
 import { sizeLabel } from "../../state.js";
 import { CodeEditor } from "../common/CodeEditor.tsx";
@@ -86,6 +88,7 @@ export function InlineFileViewer({
 		setState((prev) => (prev.status === "text" ? { ...prev, saving: true, saveError: undefined } : prev));
 		try {
 			await saveProjectFile(projectId, path, content);
+			toast("success", "File saved.");
 			setState((prev) => (prev.status === "text" ? { ...prev, saved: content, saving: false, saveError: undefined } : prev));
 		} catch (error: unknown) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -93,14 +96,13 @@ export function InlineFileViewer({
 		}
 	};
 
-	const guardDiscard = () => !saving && (!dirty || window.confirm("Discard unsaved changes?"));
-
+	const discard = useDiscardFile(`${projectId}/${path}`);
 	const handleClose = () => {
-		if (guardDiscard()) onClose();
+		if (!saving) discard(path, dirty, onClose);
 	};
 
 	const handleExpand = () => {
-		if (guardDiscard()) onExpand();
+		if (!saving) discard(path, dirty, onExpand);
 	};
 
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -121,7 +123,7 @@ export function InlineFileViewer({
 					{editable && (dirty || saving) && (
 						<>
 							{!saving && <span className="viewer-dirty">Unsaved</span>}
-							<button type="button" className="primary viewer-save" disabled={saving} onClick={() => void save()}>
+							<button type="button" className="primary viewer-save" disabled={saving} aria-busy={saving || undefined} onClick={() => void save()}>
 								{saving ? "Saving…" : "Save"}
 							</button>
 						</>

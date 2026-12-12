@@ -164,7 +164,7 @@ export async function saveNote(): Promise<void> {
 			if (app.getState().composer.draft.text.trim() === text) setDraftText("");
 		} else dropNoteFrom(from, text);
 		pinToBottom();
-		toast("info", result.written ? "Saved to workspace/inbox.md." : `Noted; it goes into workspace/inbox.md when ${wakes()}.`);
+		toast(result.written ? "success" : "info", result.written ? "Saved to workspace/inbox.md." : `Noted; it goes into workspace/inbox.md when ${wakes()}.`);
 	} catch (error) {
 		toast("error", `Could not save the note: ${why(error)}`);
 	} finally {
@@ -192,7 +192,7 @@ export async function saveVoice(blob: Blob): Promise<void> {
 		const result = (await response.json()) as { written?: boolean; error?: string };
 		if (!response.ok) throw new Error(result.error ?? String(response.status));
 		pinToBottom();
-		toast("info", result.written ? "Voice note saved to workspace/inbox.md." : `Voice note noted; it goes into workspace/inbox.md when ${wakes()}.`);
+		toast(result.written ? "success" : "info", result.written ? "Voice note saved to workspace/inbox.md." : `Voice note noted; it goes into workspace/inbox.md when ${wakes()}.`);
 	} catch (error) {
 		toast("error", `Could not save the voice note: ${why(error)}`);
 	}

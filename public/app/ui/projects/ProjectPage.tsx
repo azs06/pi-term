@@ -1,6 +1,8 @@
 /* Each refresh of the bar draws it again in place: the scroll stays, and so does an edit in progress */
+import { EmptyFace } from "../pages/EmptyFace.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDiscardFile } from "../common/confirm.ts";
 import { instructionsMarkdown, notesMarkdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { useNow } from "../../lib/time.ts";
@@ -19,7 +21,7 @@ import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectPrsQuery, refetchProjects, saveProjectFile, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
@@ -30,7 +32,7 @@ import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { projectMachines } from "../machines/machines.ts";
 import { machineLabel, ownMachines } from "../../state.js";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
-import { openViewer, projectFileType, viewerKind } from "./viewing.ts";
+import { viewProjectFile, projectFileType, viewerKind } from "./viewing.ts";
 import { InlineFileViewer } from "./InlineFileViewer.tsx";
 import { FilesTree } from "./trees.tsx";
 
@@ -587,7 +589,10 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 					})}
 				</ul>
 			) : full !== undefined ? (
-				<p className="project-hint">No sessions yet. Each piece of work gets one: its own chat and branch, then its pull request.</p>
+				<div className="page-empty project-empty">
+					<EmptyFace icon={PLUS_ICON} />
+					<p>No sessions yet. Each session gets its own chat, branch, and pull request.</p>
+				</div>
 			) : !failed ? (
 				<p className="project-hint">Listing the sessions…</p>
 			) : null}
@@ -679,6 +684,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 		// Kept as the draft while it saves (none when the listed text changed under it), so what was sent is known.
 		local.setState((s) => ({ drafts: { ...s.drafts, [id]: sent } }));
 		await api(`/projects/${id}`, { method: "PUT", body: JSON.stringify({ instructions: sent }) });
+		toast("success", "Instructions saved.");
 		// Typed on while it saved, or Cancel then Edit: that editing is left as it is, its draft kept (Save follows it once listed).
 		endSaved(id, session, sent, listedProjects()?.list.find((p) => p.id === id)?.instructions ?? "");
 		// Shown as saved now, before the list comes back with it.
@@ -745,23 +751,6 @@ function limitLabel(bytes: number): string {
 	return bytes >= 1024 ** 3 ? `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB` : sizeLabel(bytes);
 }
 
-/**
- * A file the viewer can show (a picture, video, audio, a PDF, text) opens there; any other downloads. An SVG downloads
- * too: the agent or the machine may have written it, and on a blob URL of the app's own origin, opened as a page
- * ("Open image in new tab"), its scripts would run beside the token.
- */
-async function viewProjectFile(id: string, path: string): Promise<void> {
-	const name = path.split("/").at(-1) ?? path;
-	const type = projectFileType(path) ?? "";
-	const kind = viewerKind(type);
-	if (!kind) return downloadProjectFile(id, path);
-	const blob = await projectFileBlob(id, path);
-	openViewer(URL.createObjectURL(blob.slice(0, blob.size, type)), name, type, {
-		revoke: true,
-		onSave: kind === "text" ? (content) => saveProjectFile(id, path, content) : undefined,
-	});
-}
-
 function isViewableProjectFile(path: string): boolean {
 	const type = projectFileType(path);
 	return Boolean(type && viewerKind(type));
@@ -794,6 +783,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 	const roomy = useMediaQuery(MEDIA.twoPanes);
 	const [openPath, setOpenPath] = useState<string | undefined>(undefined);
 	const dirtyRef = useRef(false);
+	const discard = useDiscardFile(`${id}/${openPath ?? ""}`);
 
 	useEffect(() => {
 		if (openPath && listed?.files && !listed.files.some((file) => file.path === openPath)) {
@@ -807,8 +797,8 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 			return;
 		}
 		if (openPath === path) return;
-		if (openPath && dirtyRef.current && !window.confirm("Discard unsaved changes?")) return;
-		setOpenPath(path);
+		if (!openPath) return setOpenPath(path);
+		discard(openPath, dirtyRef.current, () => setOpenPath(path));
 	};
 
 	return (
@@ -827,6 +817,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 					<p className="project-hint">Could not list the files: {listed.error}</p>
 				) : !listed.files?.length ? (
 					<div className="page-empty project-empty">
+						<EmptyFace icon={FILE_ICON} />
 						<p>Files you upload, and files the agent makes while it works here, are kept in this project.</p>
 						<button type="button" className="ghost" onClick={() => pickProjectFiles(id)}>
 							Upload files
@@ -1076,6 +1067,7 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 			const sent = (field.current?.value ?? editing).trim();
 			try {
 				const { project: saved } = await api<{ project: Project }>(`/projects/${project.id}`, { method: "PUT", body: JSON.stringify({ notes: sent, notesRevision: revision }) });
+				toast("success", "Notes saved.");
 				// Shown as saved now, before the list comes back with it.
 				queryClient.setQueryData<Projects>(qk.projects, (was) => was && { ...was, list: was.list.map((p) => (p.id === project.id ? { ...p, ...saved } : p)) });
 				setEditing(undefined);
@@ -1230,13 +1222,13 @@ function LocalFolder({ project }: { project: Project }) {
 					body: JSON.stringify({ path: raw, access: "read-write", note: `Project: ${project.repo ?? project.name}` }),
 				});
 				const warn = granted.warnings?.[0];
-				toast("info", warn ? `Saved & granted ${raw}. ${warn}` : `Saved & granted ${raw} (read-write).`);
+				toast(warn ? "info" : "success", warn ? `Saved & granted ${raw}. ${warn}` : `Saved & granted ${raw} (read-write).`);
 			} else if (raw === "") {
 				toast("info", "Cleared local folder.");
 			} else if (!online) {
 				toast("info", "Saved local folder. Connect the machine to grant read-write access.");
 			} else {
-				toast("info", `Saved local folder ${raw}.`);
+				toast("success", `Saved local folder ${raw}.`);
 			}
 			setDrafts((prev) => {
 				const next = { ...prev };

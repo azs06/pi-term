@@ -61,7 +61,7 @@ export function Threads() {
 	);
 }
 
-function useSearchHits(query: string): Hit[] | undefined {
+export function useSearchHits(query: string): Hit[] | undefined {
 	const [asked, setAsked] = useState("");
 	useEffect(() => {
 		const timer = setTimeout(() => setAsked(query), 250);

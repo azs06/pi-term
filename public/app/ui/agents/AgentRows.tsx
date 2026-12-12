@@ -1,4 +1,4 @@
-import { memo, type MouseEvent, useMemo } from "react";
+import { memo, type MouseEvent, useEffect, useMemo, useRef } from "react";
 import { agentPreview, agentRows, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { goToChat } from "../../store/chat.ts";
@@ -54,8 +54,16 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 	const row = useChatSummary(summary);
 	const agent = row.agent;
 	const now = useNow(60_000);
-	if (!agent) return null;
 	const run = rowRun({ busy: row.busy, state: rowState, agent });
+	const item = useRef<HTMLDivElement>(null);
+	const wasWorking = useRef(false);
+	useEffect(() => {
+		if (wasWorking.current && !run && !current && item.current) {
+			item.current.dataset.finished = "";
+		}
+		wasWorking.current = run === "working";
+	}, [current, run]);
+	if (!agent) return null;
 	const words = runWords(run, agent.pausedReason);
 	const tone = run && RUN_TONE[run];
 	const menu = { id: row.id, pinned: row.pinned, unread: row.unread, agent };
@@ -68,7 +76,15 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 	};
 	const tipSub = words ?? (row.unread > 0 ? `${row.unread} unread` : relativeTime(row.last?.at, now) || undefined);
 	return (
-		<div className="agent-item" data-agent={agent.id} data-state={rowState}>
+		<div
+			ref={item}
+			className="agent-item"
+			data-agent={agent.id}
+			data-state={rowState}
+			onAnimationEnd={(event) => {
+				if (event.animationName === "agent-finished") delete event.currentTarget.dataset.finished;
+			}}
+		>
 			<a
 				className="agent-row"
 				href={`#c/${row.id}`}

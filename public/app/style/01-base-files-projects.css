@@ -15,9 +15,9 @@
 	--page-rail: 300px;
 	--measure-prose: 72ch;
 	--tile-min: 260px;
-	--card-pad-y: 18px;
-	--card-pad-x: 20px;
-	--section-gap: 20px;
+	--card-pad-y: var(--space-5);
+	--card-pad-x: var(--space-5);
+	--section-gap: var(--space-6);
 	/* The column's edges, for what lines up with it from outside the page (the header's title and actions, the docked
 	   approval bar): its start is the page's own left padding, its end that plus the lead, as measured in a box as wide
 	   as the page (each is resolved where it is used, against that element's containing block). */
@@ -61,6 +61,9 @@ body {
  * Each element says so of itself, not by inheritance, so pointing at the sidebar doesn't show the chat's. The thumb is
  * the text's colour, faint, so it suits the page and the graphite sidebar alike.
  */
+.page-view, .sidebar-scroll, .scroller {
+	scrollbar-width: thin;
+}
 *:not(:hover, :focus-within) {
 	scrollbar-color: transparent transparent;
 }
@@ -70,8 +73,8 @@ body {
 /* Safari, which draws its own from these instead. */
 @supports not (scrollbar-color: auto) {
 	::-webkit-scrollbar {
-		width: var(--size-10);
-		height: var(--size-10);
+		width: var(--size-8);
+		height: var(--size-8);
 	}
 	::-webkit-scrollbar-track {
 		background: transparent;
@@ -100,6 +103,9 @@ body {
 	flex-direction: column;
 }
 
+/* A successful copy swaps icons in place. Keep the live announcement without shifting adjacent actions. */
+.message-copy[data-state="copied"] .message-copy-status,
+.code-copy[data-state="copied"] .code-copy-status,
 .visually-hidden {
 	position: absolute;
 	width: 1px;
@@ -1271,8 +1277,8 @@ a.side-row:hover {
 .project-item > :is(.project-link, .project-row-fold) {
 	grid-area: 1 / 1;
 }
-.project-item:has(> .project-row-fold) > .project-link {
-	padding-right: var(--space-6);
+.sidebar .project-item > .project-link {
+	padding-right: var(--space-8);
 }
 .project-sessions[hidden] {
 	display: none;
@@ -1303,10 +1309,7 @@ a.side-row:hover {
 .project-row-fold:focus-visible .icon {
 	color: inherit;
 }
-/* On the chevron itself, a step more than the row's hover (and than the "on screen" fill it may sit on): what a click
-   there does differs from the row's. A tint of the row's own ink, so it suits the sidebar in either theme. */
 .project-row-fold:is(:hover, :focus-visible) {
-	background: var(--color-tint-active);
 	color: var(--color-text);
 }
 .project-row-fold[aria-expanded="false"] .icon {
@@ -1316,8 +1319,8 @@ a.side-row:hover {
 	.project-row-fold {
 		width: var(--size-40);
 	}
-	.project-item:has(> .project-row-fold) > .project-link {
-		padding-right: var(--space-10);
+	.sidebar .project-item > .project-link {
+		padding-right: calc(var(--touch-target) + var(--space-1));
 	}
 }
 a.side-row[aria-current="page"] {

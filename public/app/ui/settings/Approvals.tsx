@@ -1,3 +1,4 @@
+import { toast } from "../../lib/toast.ts";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -24,6 +25,7 @@ export function ApprovalsSection({ open }: { open: boolean }) {
 		try {
 			const next = await api<GitPolicy>("/git-policy", { method: "PUT", body: JSON.stringify(patch) });
 			queryClient.setQueryData(qk.gitPolicy, next);
+			toast("success", "Git policy saved.");
 		} catch (failed) {
 			setPolicyError((failed as Error).message);
 		} finally {
@@ -69,6 +71,7 @@ function SecurityAndApprovals({
 				: await api<{ grants?: Grant[] }>("/approval-grants?kind=push", { method: "DELETE" });
 			if (res?.grants) queryClient.setQueryData(qk.approvalGrants, { grants: res.grants });
 			else await queryClient.invalidateQueries({ queryKey: qk.approvalGrants });
+			toast("success", "Push approval saved.");
 		} catch (failed) {
 			setFailure((failed as Error).message);
 		} finally {
@@ -237,6 +240,7 @@ function ProtectedBranches({
 		try {
 			const rules = await api<BranchRules>("/branch-rules", { method: "PUT", body: JSON.stringify({ defaults: next }) });
 			answered(rules);
+			toast("success", "Branch rules saved.");
 			return true;
 		} catch (failed) {
 			setDefaultsError((failed as Error).message);
@@ -264,6 +268,7 @@ function ProtectedBranches({
 		try {
 			const rules = await api<BranchRules>("/branch-rules?defaults=1", { method: "DELETE" });
 			answered(rules);
+			toast("success", "Branch rules saved.");
 		} catch (failed) {
 			setDefaultsError((failed as Error).message);
 		} finally {
@@ -280,6 +285,7 @@ function ProtectedBranches({
 			form.current?.reset();
 			if (add.current) add.current.open = false;
 			answered(rules);
+			toast("success", "Branch rules saved.");
 		} catch (failed) {
 			setFailure((failed as Error).message);
 		} finally {
@@ -416,6 +422,7 @@ function BranchRule({ repo, protect }: { repo: string; protect: string[] }) {
 		setFailure(undefined);
 		try {
 			answered(await api<BranchRules>(init.method === "DELETE" ? `/branch-rules?repo=${encodeURIComponent(repo)}` : "/branch-rules", init));
+			toast("success", "Branch rules saved.");
 		} catch (failed) {
 			setFailure((failed as Error).message);
 			setRunning(undefined);
@@ -425,7 +432,7 @@ function BranchRule({ repo, protect }: { repo: string; protect: string[] }) {
 		<li className="branch-rule">
 			<span className="branch-rule-repo">{repo}</span>
 			<input ref={input} defaultValue={protect.join(", ")} autoComplete="off" spellCheck={false} autoCapitalize="off" aria-label={`Protected branches in ${repo}`} />
-			<button type="button" className="primary" disabled={running === "save"} onClick={() => run("save", { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.current?.value ?? "") }) })}>
+			<button type="button" className="primary" aria-busy={running === "save" || undefined} disabled={running === "save"} onClick={() => run("save", { method: "PUT", body: JSON.stringify({ repo, protect: patternList(input.current?.value ?? "") }) })}>
 				Save
 			</button>
 			<button

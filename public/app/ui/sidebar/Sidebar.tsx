@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { activityQuery } from "../../store/activity.ts";
@@ -10,7 +10,7 @@ import { goTo, showTab } from "../../store/route.ts";
 import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
 import { BrandMark, Icon } from "../common/Icon.tsx";
-import { CHEVRON_DOWN_ICON, CLOSE_ICON } from "../common/icons.ts";
+import { CHEVRON_DOWN_ICON, CLOSE_ICON, SEARCH_ICON, USAGE_ICON } from "../common/icons.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { ArtifactsCount, galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
@@ -20,9 +20,8 @@ import { chatName } from "./chats.ts";
 import { Devices } from "./Devices.tsx";
 import { DrawerSwipe, drawerEls, PANEL_ICON, useDrawer } from "./drawer.tsx";
 import { MainRow } from "./MainRow.tsx";
+import { SidebarSearch } from "./SidebarSearch.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
-
-type RailTip = { label: string; sub?: string; top: number };
 
 export function Sidebar() {
 	const open = useApp((s) => s.prefs.sidebarOpen);
@@ -31,26 +30,16 @@ export function Sidebar() {
 	const drawer = open && !wide;
 	const rail = wide && !open;
 	useDrawer(drawer);
-
-	const [tip, setTip] = useState<RailTip>();
-	const clearTip = useCallback(() => setTip(undefined), []);
-	const showTipFrom = useCallback(
-		(target: EventTarget | null) => {
-			if (!rail || !(target instanceof Element)) return;
-			const host = target.closest<HTMLElement>("[data-tip]");
-			const label = host?.dataset.tip?.trim();
-			if (!host || !label) {
-				setTip(undefined);
-				return;
-			}
-			const rect = host.getBoundingClientRect();
-			setTip({ label, sub: host.dataset.tipSub || undefined, top: rect.top + rect.height / 2 });
-		},
-		[rail],
-	);
+	const [search, setSearch] = useState<string>();
+	const searchButton = useRef<HTMLButtonElement>(null);
+	const query = search?.trim();
 	useEffect(() => {
-		if (!rail) setTip(undefined);
-	}, [rail]);
+		if (!open) setSearch(undefined);
+	}, [open]);
+	const finishSearch = () => {
+		setSearch(undefined);
+		searchButton.current?.focus({ preventScroll: true });
+	};
 
 	const expandRail = () => {
 		setSidebar(true);
@@ -69,13 +58,14 @@ export function Sidebar() {
 				aria-label="Sidebar"
 				data-rail={rail ? "" : undefined}
 				inert={!open && !wide}
+				onKeyDown={(event) => {
+					if (event.key === "Escape" && search !== undefined && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+						event.preventDefault();
+						event.stopPropagation();
+						finishSearch();
+					}
+				}}
 				ref={(el) => void (drawerEls.aside = el)}
-				onPointerOver={(event) => showTipFrom(event.target)}
-				onPointerLeave={clearTip}
-				onFocus={(event) => showTipFrom(event.target)}
-				onBlur={clearTip}
-				onClick={clearTip}
-				onScrollCapture={clearTip}
 			>
 				<div className="sidebar-head">
 					{rail ? (
@@ -94,14 +84,22 @@ export function Sidebar() {
 							<BrandMark />
 							<Icon path={PANEL_ICON} size={18} className="icon sidebar-expand-icon" />
 						</button>
+					) : search !== undefined ? (
+						<input type="text" role="searchbox" className="chat-search" aria-label="Search sidebar" placeholder="Search…" autoFocus autoComplete="off" value={search} onChange={(event) => setSearch(event.target.value)} />
 					) : (
 						<span className="sidebar-title">
 							<BrandMark />
 							<span>PiTerm</span>
 						</span>
 					)}
+					{!rail && (
+						<button type="button" ref={searchButton} className="icon-button sidebar-search" aria-label={search === undefined ? "Search sidebar" : "Close search"} title={search === undefined ? "Search sidebar" : "Close search"} onClick={() => search === undefined ? setSearch("") : finishSearch()}>
+							<Icon path={search === undefined ? SEARCH_ICON : CLOSE_ICON} />
+						</button>
+					)}
 					<button
 						type="button"
+						hidden={!wide && search !== undefined}
 						id="sidebar-close"
 						className="icon-button"
 						aria-label={wide ? "Collapse sidebar" : "Close menu"}
@@ -113,7 +111,8 @@ export function Sidebar() {
 						<Icon path={wide ? PANEL_ICON : CLOSE_ICON} size={20} />
 					</button>
 				</div>
-				<SidebarLists />
+				{query && open && <SidebarSearch query={query} done={finishSearch} />}
+				<SidebarLists hidden={!!query && open} />
 				<div className="sidebar-foot">
 					<Devices />
 					<div className="sidebar-foot-actions">
@@ -122,12 +121,6 @@ export function Sidebar() {
 					</div>
 				</div>
 			</aside>
-			{rail && tip && (
-				<span className="rail-tooltip" role="tooltip" style={{ top: `${Math.round(tip.top)}px` }}>
-					<span>{tip.label}</span>
-					{tip.sub && <span className="rail-tooltip-sub">{tip.sub}</span>}
-				</span>
-			)}
 			<WindowTitle />
 			<DrawerSwipe />
 		</>
@@ -158,12 +151,12 @@ function SettingsRow() {
 }
 
 /** The sidebar's lists, each kept by its own part of the store: opening and closing it draws none of them again. */
-const SidebarLists = memo(function SidebarLists() {
+const SidebarLists = memo(function SidebarLists({ hidden }: { hidden: boolean }) {
 	// Scrolled, rows pass under the brand's header and over the footer: their edges fade there (style.css).
 	const scroll = useRef<HTMLDivElement>(null);
-	useScrollEdges(scroll, true);
+	useScrollEdges(scroll, !hidden);
 	return (
-		<div className="sidebar-scroll" ref={scroll}>
+		<div className="sidebar-scroll" hidden={hidden} ref={scroll}>
 			<Views />
 			<div className="sidebar-rail-rule" aria-hidden="true"></div>
 			<Agents />
@@ -210,7 +203,23 @@ function TodayCount() {
 	);
 }
 
+const viewKeys = ["today", "files", "artifacts", "memory", "usage"] as const;
+
 function Views() {
+	useEffect(() => {
+		const shortcut = (event: KeyboardEvent) => {
+			if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing || event.defaultPrevented) return;
+			if (!/^Digit[1-5]$/.test(event.code) || document.querySelector('dialog[open], [popover="auto"]:popover-open')) return;
+			if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+			const name = viewKeys[Number(event.code.slice(-1)) - 1];
+			if (!name) return;
+			event.preventDefault();
+			closeDrawer();
+			showTab(name);
+		};
+		window.addEventListener("keydown", shortcut);
+		return () => window.removeEventListener("keydown", shortcut);
+	}, []);
 	const tab = useTab();
 	const { data: activity } = useQuery(activityQuery);
 	const { data: artifacts = [] } = useQuery(galleryQuery);
@@ -220,9 +229,9 @@ function Views() {
 		id: `nav-${name}`,
 		"aria-current": tab === name ? ("page" as const) : undefined,
 		"aria-label": sub ? `${label} (${sub})` : label,
-		title: sub ? `${label} · ${sub}` : label,
-		"data-tip": label,
-		"data-tip-sub": sub,
+		"aria-keyshortcuts": `Alt+Shift+${viewKeys.indexOf(name) + 1}`,
+		"data-tip": sub ? `${label} · ${sub}` : label,
+		"data-tip-sub": `Alt+Shift+${viewKeys.indexOf(name) + 1}`,
 		// Picking a view closes the drawer on a phone; a docked sidebar stays.
 		onClick: () => {
 			closeDrawer();
@@ -233,25 +242,20 @@ function Views() {
 		<nav className="sidebar-nav" aria-label="Views">
 			<button type="button" className="nav-row view-pill" {...row("today", "Today", attentionCount ? `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention` : undefined)}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5" /></svg>
-				<span className="view-pill-label">Today</span>
 				<TodayCount />
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("files", "Files")}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5.5 3.5h6l3.5 3.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5V5a1.5 1.5 0 0 1 1.5-1.5ZM11 3.5V7h3.5M7 10.5h6M7 13.5h4" /></svg>
-				<span className="view-pill-label">Files</span>
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("artifacts", "Artifacts", artifactsCount ? String(artifactsCount) : undefined)}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z" /></svg>
-				<span className="view-pill-label">Artifacts</span>
 				<ArtifactsCount />
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("memory", "Memory")}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5C9.8 3.4 8.8 2.8 7.7 3C6.6 3.1 5.8 4 5.8 5C4.5 5.2 3.6 6.3 3.8 7.6C3 8.3 2.8 9.7 3.5 10.7C2.9 11.9 3.4 13.4 4.6 13.8C4.8 15.2 6.1 16.2 7.5 16C8.5 16.8 10 16.5 10 15.2ZM10 4.5C10.2 3.4 11.2 2.8 12.3 3C13.4 3.1 14.2 4 14.2 5C15.5 5.2 16.4 6.3 16.2 7.6C17 8.3 17.2 9.7 16.5 10.7C17.1 11.9 16.6 13.4 15.4 13.8C15.2 15.2 13.9 16.2 12.5 16C11.5 16.8 10 16.5 10 15.2" /></svg>
-				<span className="view-pill-label">Memory</span>
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("usage", "Usage")}>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 16V10M10 16V4.5M15.5 16V7.5M3 16h14" /></svg>
-				<span className="view-pill-label">Usage</span>
+				<Icon path={USAGE_ICON} />
 			</button>
 		</nav>
 	);

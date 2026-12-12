@@ -251,17 +251,12 @@ function figure(label, value, big = false) {
 	return box;
 }
 
-function emptyCard(days) {
-	const box = html("div", "usage-empty");
-	const tile = html("span", "usage-empty-icon");
-	tile.setAttribute("aria-hidden", "true");
-	const icon = svg("svg", { class: "icon", viewBox: "0 0 20 20", width: 20, height: 20, "aria-hidden": "true" });
-	icon.append(svg("path", { d: "M4.5 16V10M10 16V4.5M15.5 16V7.5M3 16h14" }));
-	tile.append(icon);
+function emptyCard(days, illustration) {
+	const box = html("div", "empty-panel");
+	if (illustration) box.append(illustration);
 	box.append(
-		tile,
-		html("h2", "usage-empty-title", `No usage in the last ${days} days`),
-		html("p", "usage-empty-copy", "Spend, token counts, and daily model activity will appear here once you start chatting."),
+		html("h2", "empty-panel-title", `No usage in the last ${days} days`),
+		html("p", "empty-panel-copy", "Spend, token counts, and daily model activity will appear here once you start chatting."),
 	);
 	return box;
 }
@@ -270,8 +265,9 @@ function emptyCard(days) {
  * The whole view: the KPI stat cards, chart and models in `lead`; By source / By machine breakdowns in `rail` (only
  * when present so single-source and empty views span full width). `state` is { days, metric, day }.
  * @param {(runnerId: string) => string} [machineName]
+ * @param {HTMLElement} [illustration]
  */
-export function renderUsage(lead, rail, report, state, name = rawName, machineName) {
+export function renderUsage(lead, rail, report, state, name = rawName, machineName, illustration) {
 	const { total, models } = report;
 	const kids = [];
 	const byTokens = state.metric === "tokens";
@@ -295,7 +291,7 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 	kids.push(figures);
 
 	if (total.calls === 0) {
-		kids.push(emptyCard(state.days));
+		kids.push(emptyCard(state.days, illustration));
 	}
 	if (total.listCost > 0) {
 		const note = html("p", "usage-note");

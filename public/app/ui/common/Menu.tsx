@@ -2,6 +2,7 @@
 import { type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { useExitContent } from "./useExitContent.ts";
 import { Icon } from "./Icon.tsx";
 import { menuPosition, type Placement, type Rect } from "./menuPlace.ts";
 
@@ -91,11 +92,12 @@ export function closeMenu(): void {
 export function MenuHost() {
 	const { content, at, focus, place, spot, closeOnMove, seq, placed } = useStore(menu);
 	const ref = useRef<HTMLDivElement>(null);
+	const visibleContent = useExitContent(content, ref);
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el || seq === 0) return;
 		if (!el.matches(":popover-open")) el.showPopover();
-		if (focus === "first") el.querySelector<HTMLElement>("button, [role='menuitem']")?.focus();
+		if (focus === "first") el.querySelector<HTMLElement>("button:not(:disabled, [hidden]), a[href][role='menuitem']")?.focus({ preventScroll: true });
 	}, [seq]);
 	useLayoutEffect(() => {
 		const el = ref.current;
@@ -153,23 +155,23 @@ export function MenuHost() {
 	// the popover beside the wrong row. Scrolling inside the menu itself is preserved.
 	const dismissOnMove = content !== undefined && (spot !== undefined || closeOnMove);
 	useEffect(() => {
-		if (!dismissOnMove) return;
+		if (!open) return;
 		const moved = (event: Event) => {
 			if (event.target instanceof Node && ref.current?.contains(event.target)) return;
 			closeMenu();
 		};
-		document.addEventListener("scroll", moved, true);
+		if (dismissOnMove) document.addEventListener("scroll", moved, true);
 		addEventListener("resize", moved);
 		return () => {
 			document.removeEventListener("scroll", moved, true);
 			removeEventListener("resize", moved);
 		};
-	}, [dismissOnMove, seq]);
+	}, [open, dismissOnMove, seq]);
 	const keys = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 		event.preventDefault();
 		// A row may be a link (a list's item opens in a new tab: PublishedChip): one marked as a menu item is a row too.
-		const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not([hidden]), a[href][role='menuitem']")].filter((row) => row.offsetParent);
+		const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not([hidden], :disabled), a[href][role='menuitem']")].filter((row) => row.offsetParent);
 		const step = event.key === "ArrowDown" ? 1 : -1;
 		rows[(rows.indexOf(document.activeElement as HTMLElement) + step + rows.length) % rows.length]?.focus();
 	};
@@ -183,6 +185,7 @@ export function MenuHost() {
 			)}
 			<div
 				className="message-menu surface-raised"
+				inert={!open}
 				role="menu"
 				popover="auto"
 				ref={(el) => {
@@ -191,7 +194,7 @@ export function MenuHost() {
 				}}
 				onKeyDown={keys}
 			>
-				<MenuContent key={seq}>{content}</MenuContent>
+				<MenuContent key={seq}>{visibleContent}</MenuContent>
 			</div>
 		</>
 	);

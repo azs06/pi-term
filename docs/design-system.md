@@ -81,8 +81,8 @@ is derived from step 9 (6% darker in light, 4% lighter in dark, OKLCH lightness)
 
 | Family | Reference | Light pins | Dark pins | Used for |
 |---|---|---|---|---|
-| gray | Radix slate | 2 `#f5f6f8` canvas, 3 `#f1f3f6` pill, 4 `#e7eaee`, 5 `#dee2e7`, 6 `#d9dde3` card edge, 7 `#cfd4dc` pill edge, 8 `#b6bec9`, 9 `#868d96` control edge, 11 `#5c626b`, 12 `#101214` | 1 `#0d0e10`, 2 `#121315`, 3 `#1c1e21`, 4 `#26292d`, 5 `#2b2e34`, 6 `#2d3138`, 7 `#363b44`, 8 `#5d626a`, 9 `#6f7680`, 11 `#a0a6af`, 12 `#f1f2f3` | everything neutral |
-| sand | Radix sand | 2 `#faf9f7`, 3 `#f5f3ef`, 4 `#efece6`, 5 `#e8e4db`, 6 `#e2ded5`, 9 `#8b877e`, 11 `#625f59`, 12 `#1e1d1b` | none (the dark sidebar is gray) | the light sidebar |
+| gray | Radix slate | 2 `#f6f6f5` canvas, 3 `#f1f1ef` pill, 4 `#eaeae8`, 5 `#e2e2df`, 6 `#e7e7e5` card edge, 7 `#d4d4d1` pill edge, 8 `#babbb6`, 9 `#858580` control edge, 11 `#5e5e5b`, 12 `#1c1c1c` | 1 `#10100f`, 2 `#161615`, 3 `#1e1e1d`, 4 `#2a2a28`, 5 `#30302e`, 6 `#323230`, 7 `#393936`, 8 `#62625e`, 9 `#757572`, 11 `#a6a6a2`, 12 `#f2f2f0` | everything neutral |
+| sand | Radix sand | 2 `#f8f8f7`, 3 `#f1f1ef`, 4 `#eaeae8`, 5 `#e2e2df`, 6 `#e7e7e5`, 9 `#8b877e`, 11 `#625f59`, 12 `#1e1d1b` | none (the dark sidebar is gray) | the light sidebar |
 | blue | Radix indigo | 9 `#2456d6` | 9 `#3562d4`, 10 `#456fde`, 11 `#7fa8ff` | accent |
 | green | Radix grass | 9 `#17a34a`, 11 `#0b6e33` | 9 `#17a34a`, 11 `#3ddc84` | success, live |
 | red | Radix red | 9 `#c4281c`, 11 `#b21f06` | 9 `#c23528`, 10 `#d73e30`, 11 `#ff6b5e` | danger |
@@ -94,11 +94,8 @@ Changed from today's values, and why:
   red-11 (under 4.5:1 on its hover tint), sand-11 (`#706d67`, 4.21:1 on a picked row), sand-9 (`#9b978e`, 2.77:1 as a
   control edge), dark blue and red 9 and 10 (`#2456d6`, `#c4281c` were under 3:1 against a dialog, and white on a
   lighter hover under 4.5:1).
-- **Fill states that show:** today a hovered pill (`#e5e8ed`) and a pressed one are 1.03:1 apart, and the sidebar's
-  hover and picked row 1.065:1. Spreading 3→4→5 darkens light card edges (`#e2e5ea` → `#d9dde3`), pill edges
-  (`#d5dae2` → `#cfd4dc`) and the sidebar's picked row (`#ebe8e0` → `#e8e4db`) by a step.
-- **Dark, smaller shifts:** pill fill `#22252b` → `#1c1e21`, pill hover edge `#4d5461` → `#5d626a`, cards `#16181c`
-  → `#121315` (told from the `#0d0e10` canvas by their edge), sidebar `#111214` → `#0d0e10`.
+- **Fill states** use distinct resting, hovered and pressed shades. The warm gray canvas and sidebar share
+  neutral borders, with stronger edges for fields and blue outlines for keyboard focus.
 
 ### 3.2 Surfaces
 
@@ -108,7 +105,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | Surface | Where | Light | Dark |
 |---|---|---|---|
 | `:root`, `.surface-page` | the page; `.surface-page` returns to it inside another surface | ink on white | near-white on gray-2 |
-| `.surface-nav` | the sidebar | sand ground, sand ink and fills; accent is ink, as today | gray-1 ground; accent ink |
+| `.surface-nav` | the sidebar | sand ground, sand ink and fills | gray-1 ground |
 | `.surface-graphite` | Today's running block | the dark roles on `#17181a` | the dark roles on gray-5 |
 | `.surface-raised` | menus, popovers, dialogs, the avatar picker, the Save bar, toasts and the update notice | as the page (white) | gray-3 ground, fills a step up (gray-4/5/6); a sheet under 720px (full-screen or a bottom sheet) is the page there, as on main |
 
@@ -137,7 +134,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-tint-subtle` / `-hover` / `-active` | gray-12 at 5% / 7% / 10% | same | a quiet ground (an empty state, a code span), a hover, and what is current or pressed, on a transparent control; re-declared on every surface from its own words, and checked: text and muted text on each tint over bg, canvas and surface. They replace 49 `color-mix()` tints at 11 strengths (4 to 13%), each moved to its nearest step, so a few hovers read `-subtle` and a few static grounds `-hover`: the names say the strength's usual use, not a rule. |
 | `--color-text` | gray-12 | gray-12 | content |
 | `--color-text-muted` | gray-11 | gray-11 | hints, metadata, descriptions; ≥4.5:1 on every ground and fill |
-| `--color-text-faint` | gray-9 | gray-9 | decorative words and icons: a row's chevron until pointed at, an arrow out, a resting sync bar; checked at 3:1 on the page (a graphic's minimum; gray-d10 on graphite in dark). Words to read are `--color-text-muted` |
+| `--color-text-faint` | gray-10 | gray-10 | decorative words and icons: a row's chevron until pointed at, an arrow out, a resting sync bar; checked at 3:1 on the page (a graphic's minimum; gray-d10 on graphite in dark). Words to read are `--color-text-muted` |
 | `--color-border-subtle` | gray-6 | gray-6 | dividers, card edges, the bar's rule, a segmented track |
 | `--color-border` | gray-7 | gray-7 | pills |
 | `--color-border-hover` | gray-8 | gray-8 | a hovered pill or card |
@@ -145,7 +142,7 @@ sits, and surfaces nest in any order (the innermost wins):
 | `--color-border-overlay` | gray-6 | gray-8 | a dialog's or popover's edge against the scrim |
 | `--color-primary` / `-hover` / `--color-on-primary` | ink | ink | the primary button, Stop |
 | `--color-tooltip` / `--color-on-tooltip` | ink / white | gray-7 / near-white | a tooltip (in dark a lighter grey, not an inverted near-white) |
-| `--color-focus` | gray-12 | gray-12 | focus rings |
+| `--color-focus` | blue-11 | blue-11 | focus rings |
 | `--color-selected` / `--color-on-selected` / `--color-selected-edge` | ink / white / ink | gray-8 / white / gray-12 | the picked segment, chip, menu row or file |
 | `--color-mark-edge` | ink | transparent | the ring round a status dot that lets amber and bright green reach 3:1 on light grounds |
 | `--color-mark-edge-selected` | white | white | that ring on a selected fill, where ink would vanish |
@@ -163,7 +160,7 @@ sits, and surfaces nest in any order (the innermost wins):
 
 | Role | Hue | Means |
 |---|---|---|
-| `accent` | blue (ink in the sidebar) | Send, links, checked switches |
+| `accent` | blue (solid sidebar controls use ink) | Send, links, checked switches |
 | `success` | green | working, live, passed, added lines |
 | `danger` | red | failed, destructive, removed lines |
 | `warning` | amber | your turn: an agent waits on you |
@@ -225,7 +222,7 @@ Seven sizes, the same on every screen and pointer: 11, 12, 13, 14, 16, 20, 28. L
 |---|---|---|
 | `--type-display` | 600 28/36, −0.02em | an empty chat's greeting, at most once per screen |
 | `--type-figure` | mono 500 28/36 | a figure the page is about (Usage's total) |
-| `--type-title-1` | 600 20/28, −0.01em | a page's or dialog's title, in the bar, on every width |
+| `--type-title-1` | 600 22/28, −0.02em | a page's or dialog's title, in the bar, on every width |
 | `--type-title-2` | 600 16/24 | a section's heading; the chat bar's agent name |
 | `--type-figure-sm` | mono 500 16/24 | a figure in a card or row (a metric's value) |
 | `--type-title-3` | 600 14/20 | a card's or a group's heading inside a section |
@@ -303,7 +300,7 @@ Rules:
   (cards, composer, bubbles), `-xl` 16 (sheets), `-full` (pills, dots). Today's 5, 7, 10 and 13px corners go.
 - **Elevation:** `--shadow-1` card, `-2` hovered control or pill, `-3` menu, popover, approval card, `-4` dialog;
   `--shadow-control` a raised control on a fill; `--shadow-up` a bar docked at the foot; `--shadow-highlight` a
-  solid button's top edge; `--shadow-3-up` a menu that opens upward (+, @, the context meter);
+  solid button's top edge; `--shadow-composer` and `--shadow-composer-focus` for the composer; `--shadow-3-up` a menu that opens upward (+, @, the context meter);
   `--shadow-edge-down` / `-edge-up` a scroll edge where content passes under a bar. Dark mode raises a surface by
   lightening it too (`.surface-raised`).
 - **Motion:** durations `--duration-fast` 120ms (a hover, a press), `-base` 150ms (a state change), `-moderate`
@@ -321,7 +318,7 @@ Rules:
   `::before` and `::after` too. A test holds every transition to those four durations, so a new one can't keep
   moving. A rule whose animation leaves a resting state (a skeleton fading in) sets that state under its own
   `prefers-reduced-motion` block.
-- **Tracking:** `--tracking-display` −0.02em, `-title` −0.01em, `-overline` 0.06em, `-code` 0.08em (a code read out
+- **Tracking:** `--tracking-display` −0.02em, `-title` −0.02em, `-overline` 0.06em, `-code` 0.08em (a code read out
   and typed on another device: the pairing code). Otherwise none: the −0.005em, 0.01em and 0.02em nudges went.
 - **Layers:** a backdrop sits one below what it backs (`calc(var(--z-dialog) - 1)`). The composer's popups (the
   context meter's spend, the @ picker) sit at `--z-popover` − 2: over the drawer and the page's bars, under a
@@ -484,4 +481,4 @@ draws no colours; that is accepted.
 - **Browser floor** Safari / iOS 17.5, Chrome 123, Firefox 120 (§7).
 - **Times, amounts and counts stay mono** (§4.1); badge counts are Geist, tabular.
 - **Martian Mono stays**, semi-condensed, rather than Geist Mono.
-- **The sidebar's accent stays ink** (§3.2).
+- **Solid sidebar controls stay ink** (§3.2).

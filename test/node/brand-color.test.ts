@@ -11,7 +11,7 @@ it("the accent is ultramarine cobalt", () => {
 	expect(blue.light[8]).toBe("#2456d6");
 });
 
-it("keeps brand winning on reply links, approval links, and checked switches without leaking to focus rings", async () => {
+it("keeps brand winning on reply links, approval links, and checked switches with a separate focus token", async () => {
 	const css = await readCss();
 	const bodyLinkBlocks = [...css.matchAll(/^\.body a\s*\{([^}]*)\}/gm)].map((m) => m[1] ?? "");
 	expect(bodyLinkBlocks.length).toBeGreaterThan(0);
@@ -27,7 +27,7 @@ it("keeps brand winning on reply links, approval links, and checked switches wit
 	expect(switchBlocks).toMatch(/--color-primary:\s*var\(--color-accent-solid\)\s*;/);
 	expect(switchBlocks).toMatch(/--color-on-primary:\s*var\(--color-on-accent\)\s*;/);
 
-	// No accent rule for the theme icon, and file-table focus stays ink via --focus.
+	// No accent rule for the theme icon, and file-table focus uses the shared focus token.
 	expect(css).not.toContain(".theme-option:has(:checked) .icon");
 	expect(css).toMatch(/\.file-table:focus-visible\s*\{[^}]*outline:\s*var\(--focus-ring-width\) solid var\(--color-focus/);
 });

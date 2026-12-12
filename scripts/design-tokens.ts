@@ -3,7 +3,7 @@
  *
  * Each colour family is a 12-step scale (Radix Colors' model: 1–2 backgrounds, 3–5 component fills, 6–8 borders,
  * 9–10 solid fills, 11–12 text). A scale starts from a Radix reference scale's lightness/chroma curve in OKLCH, takes
- * PiTerm's hue, and is bent through "pins": the colours PiTerm already uses (ink #101214, brand #2456d6, …), so the
+ * PiTerm's hue, and is bent through "pins": the colours PiTerm already uses (ink #1c1c1c, brand #2456d6, …), so the
  * system keeps the app's look. Between pins the offset is interpolated; at an unpinned end it fades to the reference.
  * Step 10 (a solid's hover) is derived from step 9 by a fixed lightness step unless pinned, so a hover always shows.
  *
@@ -134,10 +134,10 @@ const FAMILIES: { name: string; ref: keyof typeof RADIX; light: Pins; dark: Pins
 	{
 		name: "gray",
 		ref: "slate",
-		light: { 2: "#f5f6f8", 3: "#f1f3f6", 4: "#e7eaee", 5: "#dee2e7", 6: "#d9dde3", 7: "#cfd4dc", 8: "#b6bec9", 9: "#868d96", 11: "#5c626b", 12: "#101214" },
-		dark: { 1: "#0d0e10", 2: "#121315", 3: "#1c1e21", 4: "#26292d", 5: "#2b2e34", 6: "#2d3138", 7: "#363b44", 8: "#5d626a", 9: "#6f7680", 11: "#a0a6af", 12: "#f1f2f3" },
+		light: { 2: "#f6f6f5", 3: "#f1f1ef", 4: "#eaeae8", 5: "#e2e2df", 6: "#e7e7e5", 7: "#d4d4d1", 8: "#babbb6", 9: "#858580", 11: "#5e5e5b", 12: "#1c1c1c" },
+		dark: { 1: "#10100f", 2: "#161615", 3: "#1e1e1d", 4: "#2a2a28", 5: "#30302e", 6: "#323230", 7: "#393936", 8: "#62625e", 9: "#757572", 11: "#a6a6a2", 12: "#f2f2f0" },
 	},
-	{ name: "sand", ref: "sand", light: { 2: "#faf9f7", 3: "#f5f3ef", 4: "#efece6", 5: "#e8e4db", 6: "#e2ded5", 9: "#8b877e", 11: "#625f59", 12: "#1e1d1b" }, dark: {} },
+	{ name: "sand", ref: "sand", light: { 2: "#f8f8f7", 3: "#f1f1ef", 4: "#eaeae8", 5: "#e2e2df", 6: "#e7e7e5", 9: "#8b877e", 11: "#625f59", 12: "#1e1d1b" }, dark: {} },
 	{ name: "blue", ref: "indigo", light: { 9: "#2456d6" }, dark: { 9: "#3562d4", 10: "#456fde", 11: "#7fa8ff" } },
 	{ name: "green", ref: "grass", light: { 9: "#17a34a", 11: "#0b6e33" }, dark: { 9: "#17a34a", 11: "#3ddc84" } },
 	{ name: "red", ref: "red", light: { 9: "#c4281c", 11: "#b21f06" }, dark: { 9: "#c23528", 10: "#d73e30", 11: "#ff6b5e" } },
@@ -247,7 +247,7 @@ const ROLES: Role[] = [
 	role("tint-active", tint("gray-12", 0.1)),
 	role("text", "gray-12"),
 	role("text-muted", "gray-11", "gray-11", { graphite: { light: "gray-d11", dark: GRAPHITE_MUTED } }),
-	role("text-faint", "gray-9", "gray-9", { graphite: { dark: "gray-d10" } }),
+	role("text-faint", "gray-10", "gray-10"),
 	// Lines: a divider or card's edge; a pill's or tab track's; hovered; a control's 3:1 edge and its hover; a dialog's.
 	role("border-subtle", "gray-6", "gray-6", { graphite: both(tint("gray-d12", 0.12)), raised: { dark: "gray-d7" } }),
 	role("border", "gray-7", "gray-7", { graphite: both(tint("gray-d12", 0.18)), raised: { dark: "gray-d7" } }),
@@ -255,7 +255,7 @@ const ROLES: Role[] = [
 	role("border-strong", "gray-9", "gray-9", { graphite: { light: "gray-d9", dark: "gray-d11" } }),
 	role("border-strong-hover", "gray-10", "gray-10", { graphite: { light: "gray-d10", dark: "gray-d12" } }),
 	role("border-overlay", "gray-6", "gray-8"),
-	// Ink actions: the primary button and its hover; focus; what is picked (a segment, chip, menu row, the open file).
+	// Ink actions: the primary button and its hover; what is picked (a segment, chip, menu row, the open file).
 	role("primary", "gray-12"),
 	role("primary-hover", { mix: "gray-12", pct: 0.86, with: "#ffffff" }, { mix: "gray-12", pct: 0.86, with: "gray-2" }, {
 		nav: { light: { mix: "sand-12", pct: 0.86, with: "sand-2" }, dark: { mix: "gray-d12", pct: 0.86, with: "gray-d1" } },
@@ -263,7 +263,7 @@ const ROLES: Role[] = [
 		raised: { dark: { mix: "gray-d12", pct: 0.86, with: "gray-d3" } },
 	}),
 	role("on-primary", "#ffffff", "gray-1", { nav: { light: "sand-2" }, graphite: { light: "#17181a", dark: "gray-d1" } }),
-	role("focus", "gray-12"),
+	role("focus", "blue-11", "blue-11", { graphite: both("blue-d11") }),
 	role("selected", "gray-12", "gray-8", { graphite: { light: "gray-d8", dark: "gray-d9" } }),
 	role("on-selected", "#ffffff", "#ffffff", { nav: { light: "sand-2" } }),
 	role("selected-edge", "gray-12", "gray-12"),
@@ -303,8 +303,7 @@ function override(name: string, surface: Exclude<Surface, "page">, o: Override) 
 	if (!r) throw new Error(`no role ${name}`);
 	r[surface] = { ...r[surface], ...o };
 }
-// The sidebar's accent is ink, as today (style.css .sidebar sets --brand to its ink): links, a checked switch.
-override("accent", "nav", { light: "sand-12", dark: "gray-d12" });
+// Solid controls stay ink in the sidebar.
 override("accent-solid", "nav", { light: "sand-12", dark: "gray-d12" });
 override("accent-solid-hover", "nav", { light: { mix: "sand-12", pct: 0.86, with: "sand-2" }, dark: { mix: "gray-d12", pct: 0.86, with: "gray-d1" } });
 override("on-accent", "nav", { light: "sand-2", dark: "gray-d1" });
@@ -347,7 +346,7 @@ ROLES.push(
 // Tier 3: syntax colours (Shiki's CSS-variables theme), kept from style.css; outside the meaning hues, code only.
 // Graphite takes their dark halves (it is dark in both themes); the comment is the surface's muted words.
 ROLES.push(
-	role("code-keyword", "#b42371", "#f47fae"),
+	role("code-keyword", "#b42371", "#f682b0"),
 	role("code-string", "#2f7a3e", "#7cc78d"),
 	role("code-function", "#6e48c4", "#c4a2f5"),
 	role("code-constant", "#0b5cad", "#7cb4f2"),
@@ -578,7 +577,7 @@ function render(): string {
 	 *   badge     a count or state in a pill (unread, a tab's count); with .tabular
 	 */
 	--type-display: 600 28px/36px var(--font-sans);
-	--type-title-1: 600 20px/28px var(--font-sans);
+	--type-title-1: 600 22px/28px var(--font-sans);
 	--type-title-2: 600 16px/24px var(--font-sans);
 	--type-title-3: 600 14px/20px var(--font-sans);
 	--type-label: 500 14px/20px var(--font-sans);
@@ -614,7 +613,7 @@ function render(): string {
 	--glyph-size-30: 30px;
 	--glyph-size-38: 38px;
 	--tracking-display: -0.02em;
-	--tracking-title: -0.01em;
+	--tracking-title: -0.02em;
 	--tracking-overline: 0.06em;
 	/* A code read out and typed on another device (the pairing code): its characters spaced apart. */
 	--tracking-code: 0.08em;
@@ -665,6 +664,8 @@ ${SIZES.map((n) => `\t--size-${n}: ${n}px;`).join("\n")}
 	   control: a raised control on a fill (a thumb, a knob) · up: a bar docked at the foot · highlight: a solid's top. */
 	--shadow-1: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3));
 	--shadow-2: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3)), 0 3px 8px light-dark(rgb(16 18 20 / 0.09), rgb(0 0 0 / 0.42));
+	--shadow-composer: 0 1px 3px light-dark(rgb(28 28 28 / 0.05), rgb(0 0 0 / 0.24)), 0 6px 24px light-dark(rgb(28 28 28 / 0.08), rgb(0 0 0 / 0.32));
+	--shadow-composer-focus: 0 0 0 4px light-dark(rgb(36 86 214 / 0.09), rgb(127 168 255 / 0.13)), var(--shadow-composer);
 	--shadow-3: 0 4px 16px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.5)), 0 1px 2px light-dark(rgb(16 18 20 / 0.04), rgb(0 0 0 / 0.4));
 	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.14), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
 	--shadow-control: 0 0 0 1px light-dark(rgb(16 18 20 / 0.08), rgb(255 255 255 / 0.1)), 0 1px 3px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.45));

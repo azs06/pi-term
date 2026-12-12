@@ -82,7 +82,7 @@ function MessageMenu({ item, at }: { item: MenuItem; at: Rect }) {
 	const copy = async () => {
 		closeMenu();
 		// The menu is gone, so the toast says what happened.
-		if (await copyToClipboard(copyText(item))) toast("info", "Copied.");
+		if (await copyToClipboard(copyText(item))) toast("success", "Copied.");
 		else toast("error", "Couldn't copy.");
 	};
 	const editable = actionsFor(item).includes("edit");

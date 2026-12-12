@@ -2,6 +2,7 @@
  * The action runs while the dialog waits, and a failure stays in the dialog so the person can try again or cancel.
  * App renders <ConfirmDialog/> once.
  */
+import { useLayoutEffect, useRef } from "react";
 import { createStore } from "zustand/vanilla";
 
 export type ConfirmAsk = {
@@ -43,4 +44,33 @@ export async function confirmNow(): Promise<boolean> {
 /** Cancel, Escape, or the dialog closed: nothing is done (an action already running finishes on its own). */
 export function dismissConfirm(): void {
 	if (confirming.getState().ask) confirming.setState({ ask: undefined, busy: false, failed: undefined });
+}
+
+/** A pending choice belongs to the file or rule shown when it was asked. Navigation or replacement cancels it. */
+export function useScopedConfirm(identity: string | number | undefined) {
+	const pending = useRef<ConfirmAsk>(undefined);
+	useLayoutEffect(() => {
+		return () => {
+			if (pending.current && confirming.getState().ask === pending.current) dismissConfirm();
+			pending.current = undefined;
+		};
+	}, [identity]);
+	return (ask: ConfirmAsk) => {
+		pending.current = ask;
+		askToConfirm(ask);
+	};
+}
+
+export function useDiscardFile(identity: string | number | undefined) {
+	const confirm = useScopedConfirm(identity);
+	return (name: string, dirty: boolean, proceed: () => void) => {
+		if (!dirty) return proceed();
+		confirm({
+			title: "Discard unsaved changes?",
+			body: `Your edits to ${name} will be lost.`,
+			keep: "Keep editing",
+			action: "Discard",
+			run: proceed,
+		});
+	};
 }

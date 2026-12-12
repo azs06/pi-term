@@ -5,7 +5,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 	<title>PiTerm</title>
 	<meta name="apple-mobile-web-app-title" content="PiTerm" />
-	<meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)" />
+	<meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)" />
 	<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
 	<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
 	<link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -41,7 +41,7 @@
 			gap: 20px;
 			background: var(--boot-bg);
 			--boot-bg: #ffffff;
-			--boot-ink: #101214;
+			--boot-ink: #1c1c1c;
 			--boot-track: #e9ebee;
 			--boot-muted: #5c626b;
 		}
@@ -78,15 +78,15 @@
 			}
 		}
 		:root[data-theme="dark"] .boot {
-			--boot-bg: #121315;
-			--boot-ink: #f1f2f3;
+			--boot-bg: #161615;
+			--boot-ink: #f2f2f0;
 			--boot-track: #26292d;
 			--boot-muted: #a0a6af;
 		}
 		@media (prefers-color-scheme: dark) {
 			:root:not([data-theme="light"]) .boot {
-				--boot-bg: #121315;
-				--boot-ink: #f1f2f3;
+				--boot-bg: #161615;
+				--boot-ink: #f2f2f0;
 				--boot-track: #26292d;
 				--boot-muted: #a0a6af;
 			}

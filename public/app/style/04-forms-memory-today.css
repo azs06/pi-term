@@ -148,7 +148,7 @@
 	background: var(--color-fill);
 	border: 1px solid var(--color-border-faint);
 	font: var(--type-code-sm);
-	color: var(--color-text-muted);
+	color: var(--color-accent);
 }
 .memory-budget-inline.is-over .memory-budget-pct {
 	background: var(--color-warning-bg);
@@ -225,11 +225,6 @@
 	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 }
-.memory-empty-card.is-page {
-	flex-direction: column;
-	text-align: center;
-	padding: var(--space-10) var(--space-6);
-}
 .memory-empty-text {
 	display: grid;
 	gap: var(--space-0-5);
@@ -239,10 +234,6 @@
 	font: var(--type-label);
 	color: var(--color-text);
 	margin: 0;
-}
-.memory-empty-card.is-page .memory-empty-title {
-	font: var(--type-title-2);
-	letter-spacing: var(--tracking-title);
 }
 .memory-empty-copy {
 	font: var(--type-small);
@@ -256,12 +247,12 @@
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: var(--space-2) var(--space-3);
-	margin-top: var(--space-4);
+	margin-top: var(--section-gap);
 }
 .memory-search {
 	position: relative;
-	flex: 1 1 var(--size-280);
-	min-width: var(--size-200);
+	flex: 1 1 var(--size-240);
+	min-width: min(100%, var(--size-200));
 }
 .memory-search-icon {
 	position: absolute;
@@ -287,6 +278,13 @@
 /* Its id outweighs the every-field focus mark: the mark's edge, given back. */
 .memory-search #memory-filter:focus-visible {
 	border-color: var(--color-focus);
+}
+.memory-view-tabs {
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.memory-view-tabs > button {
+	flex: none;
 }
 .memory-view-tabs .memory-tab-count {
 	font: var(--type-code-sm);
@@ -331,7 +329,7 @@
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: var(--space-1) var(--space-3);
-	margin: 0 0 var(--space-2);
+	margin: 0 0 var(--space-3);
 }
 .memory-section-head .settings-head {
 	margin: 0;
@@ -604,20 +602,20 @@
 	margin: 0;
 	padding: 0;
 	display: grid;
-	gap: var(--space-3);
-}
-.memory-turn-card {
+	grid-template-columns: minmax(0, 1fr);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-xl);
-	box-shadow: var(--shadow-1);
-	overflow: hidden;
-	transition: border-color var(--duration-fast) var(--ease-standard);
+	overflow: clip;
 }
-@media (hover: hover) {
-	.memory-turn-card:hover {
-		border-color: var(--color-border-hover);
-	}
+.memory-turn-card + .memory-turn-card {
+	border-top: 1px solid var(--color-border-subtle);
+}
+.memory-turn-head:focus-visible {
+	outline-offset: calc(-1 * var(--focus-ring-width));
+}
+.memory-turn-head[aria-expanded="true"] {
+	background: var(--color-tint-subtle);
 }
 .memory-turn-head {
 	display: block;
@@ -740,6 +738,19 @@
 	color: var(--color-text-muted);
 }
 
+.memory-turn-drawer,
+.memory-tool-detail,
+.today-details,
+.today-list > .today-row,
+.session-list > .session-item {
+	animation: reveal-details var(--duration-moderate) var(--ease-decelerate);
+}
+@keyframes reveal-details {
+	from {
+		opacity: 0;
+		translate: 0 calc(-1 * var(--space-1));
+	}
+}
 .memory-turn-drawer {
 	padding: var(--space-3) var(--space-5) var(--space-4);
 	border-top: 1px solid var(--color-border-faint);
@@ -994,7 +1005,43 @@
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	background: var(--color-canvas);
-	padding: var(--page-top) max(var(--page-x), (100% - var(--page-max)) / 2) var(--space-10);
+	padding: var(--page-top) var(--col-start) var(--space-10);
+}
+@media (prefers-reduced-motion: no-preference) {
+	/* Fade the newly visible content only. Leave sticky controls and scroll coordinates in place. */
+	.panels > :is(.page-view:not(.settings, .project-page), .files-panel, .scroller),
+	.settings-body > [data-page],
+	.project-grid {
+		animation: page-in var(--duration-base) var(--ease-decelerate);
+	}
+}
+@media (max-width: 719px) {
+	.page-view {
+		--card-pad-x: var(--space-4);
+		--card-pad-y: var(--space-4);
+	}
+}
+@keyframes page-in {
+	from { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+	/* The browser retains native disclosure semantics and skips this in older engines. */
+	@supports (interpolate-size: allow-keywords) {
+		:is(.connector-tools, .connector-add, .today-fold details, .ask-disclosure)::details-content {
+			interpolate-size: allow-keywords;
+			height: 0;
+			overflow: clip;
+			transition:
+				height var(--duration-moderate) var(--ease-standard),
+				content-visibility var(--duration-moderate) allow-discrete;
+		}
+		:is(.connector-tools, .connector-add, .today-fold details, .ask-disclosure)[open]::details-content {
+			height: auto;
+		}
+		:is(.connector-tools, .connector-add, .today-fold details)[open]::details-content {
+			overflow: visible;
+		}
+	}
 }
 .files-panel {
 	background: var(--color-canvas);
@@ -1178,7 +1225,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1-5);
-	font: var(--type-code-sm);
+	font: var(--type-caption);
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
@@ -1583,7 +1630,7 @@
 	display: flex;
 	flex-direction: column;
 	border: 0;
-	width: min(calc(100% - var(--size-56)), var(--size-360));
+	width: min(calc(100% - var(--touch-target)), var(--size-360));
 	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
 	transition: transform var(--sidebar-slide);
 	position: fixed;
@@ -1739,13 +1786,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 .sidebar-scroll > * {
 	flex: none;
 }
-.sidebar-empty {
-	font: var(--type-body);
-	color: var(--color-text-muted);
-	margin: 0;
-	padding: var(--space-2) var(--space-2);
-}
-
 .sidebar-foot {
 	flex: none;
 }

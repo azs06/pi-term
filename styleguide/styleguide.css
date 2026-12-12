@@ -302,7 +302,7 @@ body.sg {
 
 /* Drawn in place: what floats in the app (a toast, a tooltip, the sidebar) sits in the example's flow instead. Only
    its place changes: its size, padding and edges stay the app's. */
-.sg-static :is(.toast, .rail-tooltip) {
+.sg-static :is(.toast, .app-tooltip) {
 	position: static;
 	transform: none;
 }

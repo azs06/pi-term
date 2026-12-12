@@ -329,21 +329,29 @@
 							<details class="ask-disclosure">
 								<summary>
 									<svg class="icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 5l5 5-5 5"/></svg>
-									<span class="agent-avatar agent-tile ask-tile" aria-hidden="true">M</span>
-									<span class="ask-who"><span class="ask-verb">Asked</span> <span class="ask-target">Main's memory</span></span>
-									<span class="ask-state">· answered</span>
-									<span class="ask-preview" data-kind="answer">My memory has almost nothing on the Lisbon trip beyond its initial brief…</span>
+									<span class="ask-participants">
+										<span class="agent-avatar agent-tile ask-tile" data-color="blue" aria-hidden="true">T</span>
+										<span class="ask-name">Trip helper</span>
+										<span aria-hidden="true" class="ask-direction">→</span>
+										<span class="visually-hidden"> asks </span>
+										<span class="agent-avatar agent-tile ask-tile" aria-hidden="true">M</span>
+										<span class="ask-name">Main's memory</span>
+									</span>
+									<span class="ask-state" role="status">
+										<svg class="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>
+										<span class="visually-hidden">Answered</span>
+									</span>
+									<span class="ask-preview">What do you remember about the May Lisbon trip?</span>
 								</summary>
 								<div class="ask-rail">
 									<div class="ask-turn">
-										<div class="ask-turn-head">
-											<span class="agent-avatar agent-tile ask-asker-tile" data-color="blue" aria-hidden="true">T</span>
-											<span class="ask-turn-label"><span class="ask-turn-actor">Trip helper</span> asked</span>
-										</div>
+										<span class="agent-avatar agent-tile ask-tile" data-color="blue" aria-hidden="true">T</span>
+										<span class="ask-turn-actor">Trip helper</span>
 										<p class="ask-prompt">What do you remember about the May Lisbon trip?</p>
 									</div>
 									<div class="ask-turn ask-answer">
-										<div class="ask-turn-head"><span class="ask-turn-label"><span class="ask-turn-actor">Main's memory</span> answered</span></div>
+										<span class="agent-avatar agent-tile ask-tile" aria-hidden="true">M</span>
+										<span class="ask-turn-actor">Main's memory</span>
 										<div class="body"><p>Only the brief written on <code>2026-10-20</code>: plan a May trip covering places to see, bookings, and day plans.</p></div>
 									</div>
 								</div>
@@ -371,12 +379,13 @@
 									<li><span>memory summaries</span><span>$0.02</span></li>
 								</ul>
 							</details>
-							<span class="actions-gap"></span>
 							<label class="model">
 								<span class="visually-hidden">Model</span>
 								<select aria-label="Model"><option>Claude Sonnet 5.5</option></select>
 							</label>
-							<button type="button" class="round primary" aria-label="Voice note"><svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3ZM5.5 9.5a4.5 4.5 0 0 0 9 0M10 14v3"/></svg></button>
+							<div class="send-actions">
+								<button type="button" class="round primary" aria-label="Voice note"><svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3ZM5.5 9.5a4.5 4.5 0 0 0 9 0M10 14v3"/></svg></button>
+							</div>
 						</div>
 					</form>
 				</div>
@@ -392,7 +401,7 @@
 						<div class="toast surface-raised" role="status" data-level="info"><span>Chat deleted.</span></div>
 						<div class="toast surface-raised" role="status" data-level="error"><span>Couldn't copy the link.</span></div>
 						<div class="toast surface-raised has-action" role="status" data-level="info"><span>Hidden from this chat. Still in Artifacts.</span><button type="button" class="toast-action">Bring back</button></div>
-						<span class="rail-tooltip" role="tooltip"><span>Today</span><span class="rail-tooltip-sub">2 need attention</span></span>
+						<span class="app-tooltip" role="tooltip"><span>Today</span><span class="app-tooltip-sub">2 need attention</span></span>
 					</div>
 				</div>
 			</div>

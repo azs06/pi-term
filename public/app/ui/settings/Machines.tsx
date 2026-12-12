@@ -7,6 +7,7 @@ import { toast } from "../../lib/toast.ts";
 import { useConv, useTab } from "../../store/hooks.ts";
 import { api, type ApiError } from "../../store/queries.ts";
 import type { Runner } from "../../store/types.ts";
+import { useScopedConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CLOSE_ICON, CLOUD_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
@@ -47,28 +48,31 @@ function MachineFolders({ runner }: { runner: Runner }) {
 		return c !== p && (p === "/" ? c.startsWith("/") : c.startsWith(`${p}/`));
 	};
 
-	const remove = async (folder: { path: string; access: "read" | "read-write" }) => {
-		if (folder.access === "read") {
-			const writableParent = folders.find((other) => other.access === "read-write" && withinFolder(folder.path, other.path));
-			if (
-				writableParent !== undefined &&
-				typeof window !== "undefined" &&
-				!window.confirm(`Removing the read-only rule on ${folder.path} will make it writable via ${writableParent.path}. Continue?`)
-			) {
-				return;
-			}
+	const confirm = useScopedConfirm(JSON.stringify([runner.runnerId, canEdit, folders]));
+	const requestRemoval = (folder: { path: string; access: "read" | "read-write" }) => {
+		const parent = folders.find((other) => other.access === "read-write" && withinFolder(folder.path, other.path));
+		if (folder.access === "read" && parent) {
+			confirm({
+				title: "Remove read-only access?",
+				body: `Removing the read-only rule on ${folder.path} will make it writable via ${parent.path}.`,
+				action: "Remove rule",
+				run: () => remove(folder.path),
+			});
+		} else {
+			void remove(folder.path).catch((failed: Error) => setError(failed.message));
 		}
+	};
+
+	const remove = async (folderPath: string) => {
 		setBusy(true);
 		setError(undefined);
 		try {
 			const res = await api<{ warnings?: string[] }>(`/machines/${encodeURIComponent(runner.runnerId)}/folders`, {
 				method: "DELETE",
-				body: JSON.stringify({ path: folder.path }),
+				body: JSON.stringify({ path: folderPath }),
 			});
 			const warn = res.warnings?.[0];
-			toast("info", warn ? `Removed ${folder.path}. ${warn}` : `Removed ${folder.path}.`);
-		} catch (failed) {
-			setError((failed as Error).message);
+			toast("info", warn ? `Removed ${folderPath}. ${warn}` : `Removed ${folderPath}.`);
 		} finally {
 			setBusy(false);
 		}
@@ -95,7 +99,7 @@ function MachineFolders({ runner }: { runner: Runner }) {
 										className="machine-folder-remove"
 										aria-label={`Remove ${folder.path}`}
 										disabled={busy}
-										onClick={() => void remove(folder)}
+										onClick={() => requestRemoval(folder)}
 									>
 										×
 									</button>

@@ -1,3 +1,4 @@
+import { useExitContent } from "../common/useExitContent.ts";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AGENT_COLOR_NAMES, AGENT_COLORS, avatarKind, avatarText, emojiAvatar } from "../../state.js";
 import { EXPRESSION_WORDS, FACE_EXPRESSIONS, FACE_IDS, FACES, type FaceExpression, type FaceId, faceLabel, faceOf } from "../common/faces.ts";
@@ -21,6 +22,7 @@ export function AvatarPicker({ tile, colors, main = false, hero = false, error, 
 	const name = tile.name.trim() || (main ? "Main" : "this agent");
 	const button = useRef<HTMLButtonElement>(null);
 	const pop = useRef<HTMLDivElement>(null);
+	const visible = useExitContent(open || undefined, pop);
 	const [kind, setKind] = useState<Kind>(() => avatarKind(tile));
 	useLayoutEffect(() => {
 		if (!open) return;
@@ -72,10 +74,10 @@ export function AvatarPicker({ tile, colors, main = false, hero = false, error, 
 					</span>
 				)}
 			</button>
-			{open && (
+			{visible && (
 				<>
-					<div className="avatar-scrim" aria-hidden="true" onClick={close}></div>
-					<div className="avatar-pop surface-raised" role="dialog" aria-label={`Change ${name}'s face`} ref={pop} onKeyDown={keys}>
+					<div hidden={!open} className="avatar-scrim" aria-hidden="true" onClick={close}></div>
+					<div inert={!open} className="avatar-pop surface-raised" role="dialog" aria-label={`Change ${name}'s face`} ref={pop} onKeyDown={keys}>
 						<div className="avatar-pop-head">
 							<div className="segmented avatar-kinds" role="group" aria-label="Kind">
 								{(

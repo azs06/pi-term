@@ -42,8 +42,8 @@
 		height: auto;
 	}
 	.sidebar .sidebar-nav .nav-row.view-pill {
-		min-height: var(--size-40);
-		height: var(--size-40);
+		min-height: var(--touch-target);
+		height: var(--touch-target);
 	}
 	.sidebar :is(.agent-add, .project-add) {
 		width: var(--touch-target);
@@ -300,8 +300,51 @@ body:has(#mention-menu) .starters {
 	border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
 }
 .item.assistant .body {
-	font-size: var(--font-size-16);
-	line-height: 1.62;
+	font: var(--type-reading);
+}
+.item.assistant .body :is(p, ul, ol) {
+	margin-block: var(--space-3);
+}
+.item.assistant .body :is(h1, h2, h3, h4, h5, h6) {
+	margin-block: var(--space-6) var(--space-2);
+}
+.item.assistant .body :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol) {
+	margin-top: 0;
+}
+.item.assistant .body li {
+	margin-block: var(--space-1);
+	padding-inline-start: var(--space-0-5);
+}
+.item.assistant .body li > :is(ul, ol, p) {
+	margin-block: var(--space-1);
+}
+.item.assistant .body :is(li, blockquote) > :first-child,
+.item.assistant .body > :first-child {
+	margin-top: 0;
+}
+.item.assistant .body :is(li, blockquote) > :last-child,
+.item.assistant .body > :last-child {
+	margin-bottom: 0;
+}
+.item.assistant .body :not(pre) > code {
+	background: var(--color-fill);
+	border: 0;
+	padding: 1px var(--space-1);
+	border-radius: var(--radius-xs);
+	font-size: 0.875em;
+	overflow-wrap: anywhere;
+}
+.item.assistant + .item.assistant {
+	padding-top: var(--space-1);
+}
+@media (max-width: 640px) {
+	.item.assistant .body :is(ul, ol) {
+		padding-inline-start: var(--space-5);
+	}
+	.item.user .body {
+		max-width: 92%;
+		padding: var(--space-2) var(--space-3);
+	}
 }
 .body code {
 	font-size: 0.825em;
@@ -811,7 +854,7 @@ body:has(#mention-menu) .starters {
 .composer {
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-xl);
-	padding: var(--space-3) var(--space-4) var(--space-2) var(--space-5);
+	padding: var(--space-4) var(--space-4) var(--space-3) var(--space-5);
 }
 .composer:hover {
 	border-color: var(--color-border-strong-hover);
@@ -820,7 +863,7 @@ body:has(#mention-menu) .starters {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: -1px;
 	border-color: var(--color-focus);
-	box-shadow: var(--shadow-3);
+	box-shadow: var(--shadow-composer-focus);
 }
 /* A temporary chat's composer is dashed: so is its mark, alone over the edge (two dash patterns would clash). */
 .composer.composer-temp:has(textarea:focus-visible) {
@@ -1920,30 +1963,27 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	.bar .page-actions {
 		margin-right: var(--space-2);
 	}
-	body[data-tab="project"] .bar {
+	body:is([data-tab="project"], [data-tab="today"], [data-tab="memory"], [data-tab="usage"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
 		padding-left: var(--col-start);
 		padding-right: var(--col-end-pad);
 	}
-	body:is([data-tab="files"], [data-tab="today"], [data-tab="artifacts"], [data-tab="memory"], [data-tab="usage"], [data-tab="settings"], [data-tab="agent-page"]) .bar {
+	body:is([data-tab="files"], [data-tab="artifacts"]) .bar {
 		padding-left: var(--page-x);
 		padding-right: var(--page-x);
 	}
-	/* Keep the section switcher from sliding over the title if a side panel squeezes the bar. */
-	body[data-tab="settings"] .bar .page-actions {
-		min-width: 0;
-	}
 	body:is([data-tab="agent-page"], [data-tab="settings"]) .bar:has(.page-back) {
-		padding-left: max(var(--gutter), var(--page-x) - var(--space-10));
+		padding-left: max(var(--gutter), var(--col-start) - var(--space-10));
 	}
 }
 .settings-sections {
-	flex-shrink: 1;
-	min-width: 0;
-	overflow-x: auto;
-	scrollbar-width: none;
+	margin-bottom: var(--section-gap);
 }
-.settings-sections > button {
-	flex: none;
+.usage-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-3);
+	margin-bottom: var(--section-gap);
 }
 .page-head-inline {
 	display: flex;
@@ -1962,12 +2002,8 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	flex-wrap: wrap;
 }
 @media (max-width: 640px) {
-	.page-head-inline .page-actions:has(> [aria-label="Period"]) {
-		flex-wrap: nowrap;
-		margin-left: 0;
-	}
-	.page-actions:has(> [aria-label="Period"]) .artifact-filter > button {
-		padding-inline: var(--space-2);
+	.usage-toolbar .artifact-filter {
+		width: 100%;
 	}
 }
 
@@ -2096,7 +2132,7 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	font: var(--type-title-2);
 	color: var(--color-text);
 }
-:is(.page-view, .settings) :is(.settings-head, .page-sec-head) {
+:is(.page-view, .settings) :where(.settings-head, .page-sec-head) {
 	margin: 0 0 var(--space-3);
 	padding: 0;
 }
@@ -2177,23 +2213,8 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	}
 }
 
-#memory.page-view {
-	padding-inline: var(--page-x);
-}
-#memory.page-solo > * {
-	max-width: none;
-	width: 100%;
-}
-
 #usage {
 	container: usage / inline-size;
-}
-#usage.page-view {
-	padding-inline: var(--page-x);
-}
-#usage .usage-column {
-	max-width: none;
-	width: 100%;
 }
 @container usage (min-width: 1116px) {
 	.usage-column:has(> #usage-rail:not([hidden])) {
@@ -2217,14 +2238,9 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 #settings {
 	container: settings / inline-size;
 }
-#settings.page-view {
-	padding-inline: var(--page-x);
-}
-#settings .settings-body {
+.settings .settings-body {
 	grid-template-columns: minmax(0, 1fr);
-	gap: var(--space-6);
-	max-width: none;
-	width: 100%;
+	gap: var(--section-gap);
 }
 @container settings (min-width: 1116px) {
 	.settings[data-page="general"] .settings-body {

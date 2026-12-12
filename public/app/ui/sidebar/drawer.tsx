@@ -56,7 +56,7 @@ function applySidebar(): void {
 
 export function hasOpenOverlay(doc: Document = document): boolean {
 	if (doc.querySelector("dialog[open]") || isMenuOpen()) return true;
-	for (const el of doc.querySelectorAll("[popover]")) {
+	for (const el of doc.querySelectorAll('[popover]:not([role="tooltip"])')) {
 		try {
 			if (el.matches(":popover-open")) return true;
 		} catch {}

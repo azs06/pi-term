@@ -294,11 +294,11 @@ it("offers the short model list this deployment can serve, keeping the current m
 	// The short list only, never every model a provider lists; no Anthropic key here, so no Claude. OpenAI's API is
 	// the Worker's own key, not the Mac: no fallbacks, no sign-in.
 	expect(snapshot.choices).toEqual([
-		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
-		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
-		{ value: "openai-api/gpt-6-luna", label: "GPT-6 Luna (API)", viaMac: false },
-		{ value: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro", viaMac: false },
-		{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", viaMac: false },
+		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", contextWindow: 272_000, viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
+		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", contextWindow: 272_000, viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
+		{ value: "openai-api/gpt-6-luna", label: "GPT-6 Luna (API)", contextWindow: 128_000, viaMac: false },
+		{ value: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro", contextWindow: 128_000, viaMac: false },
+		{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", contextWindow: 128_000, viaMac: false },
 	]);
 	const state = reduce(emptyState(), snapshot);
 	expect(state.choices).toHaveLength(5);

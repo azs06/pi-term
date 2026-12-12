@@ -5,7 +5,7 @@
  */
 import { sizeLabel } from "../../state.js";
 import { when } from "../pages/when.ts";
-import { local } from "./data.ts";
+import { downloadProjectFile, local, projectFileBlob, saveProjectFile } from "./data.ts";
 
 export const FILE_TYPES: Record<string, string> = {
 	png: "image/png",
@@ -138,4 +138,21 @@ export function fileFacts(facts: { size?: number; modified?: number } | undefine
 		...(facts?.modified !== undefined && { modified: when(facts.modified, undefined, now, locale) }),
 		...(facts?.size !== undefined && { size: sizeLabel(facts.size) }),
 	};
+}
+
+/**
+ * A file the viewer can show (a picture, video, audio, a PDF, text) opens there; any other downloads. An SVG downloads
+ * too: the agent or the machine may have written it, and on a blob URL of the app's own origin, opened as a page
+ * ("Open image in new tab"), its scripts would run beside the token.
+ */
+export async function viewProjectFile(id: string, path: string): Promise<void> {
+	const name = path.split("/").at(-1) ?? path;
+	const type = projectFileType(path) ?? "";
+	const kind = viewerKind(type);
+	if (!kind) return downloadProjectFile(id, path);
+	const blob = await projectFileBlob(id, path);
+	openViewer(URL.createObjectURL(blob.slice(0, blob.size, type)), name, type, {
+		revoke: true,
+		onSave: kind === "text" ? (content) => saveProjectFile(id, path, content) : undefined,
+	});
 }

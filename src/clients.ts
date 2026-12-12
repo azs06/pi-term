@@ -123,6 +123,7 @@ export type ModelChoice = {
 	/** `provider/modelId`. */
 	readonly value: string;
 	readonly label: string;
+	readonly contextWindow?: number;
 	/** Runs through the Mac's own login (a ChatGPT subscription), with a fallback while it sleeps. */
 	readonly viaMac: boolean;
 	/** For a model via the Mac: the models that answer instead, in order, while the Mac can't (their labels). */
