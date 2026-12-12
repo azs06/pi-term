@@ -1,6 +1,8 @@
 /* 20×20 stroke-1.5 SVG paths, kept in one place so an action or concept draws the same shape everywhere */
 
-export const USAGE_ICON = "M4.5 16V10M10 16V4.5M15.5 16V7.5M3 16h14";
+export const TODAY_ICON = "M5.5 4.5h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM3.5 8.5h13M7 3v3M13 3v3M7 12h2";
+export const MEMORY_ICON = "M5.5 3.5h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM10 3.5V10l2-1.5 2 1.5V3.5M6.5 13h5";
+export const USAGE_ICON = "M5 16v-5M10 16V7.5M15 16V4M3 16h14";
 export const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
 /** A repo cloned on a machine, whatever its host: GitHub's book with its bookmark. */
 export const REPO_ICON = "M5 3.5h10v13H5A1.5 1.5 0 0 1 3.5 15V5A1.5 1.5 0 0 1 5 3.5ZM3.5 15A1.5 1.5 0 0 1 5 13.5h10M7 3.5v6l1.5-1 1.5 1v-6";
@@ -28,7 +30,7 @@ export const SEARCH_ICON = "M13.5 13.5L17 17M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 
 export const REFRESH_ICON = "M15.5 10a5.5 5.5 0 1 1-1.6-3.9M15.5 4v3h-3";
 export const EXTERNAL_ICON = "M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7";
 export const GLOBE_ICON = "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM3 10h14M10 3c2 2 2.8 4.4 2.8 7s-.8 5-2.8 7c-2-2-2.8-4.4-2.8-7S8 5 10 3Z";
-export const ARTIFACTS_ICON = "M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z";
+export const ARTIFACTS_ICON = "M3 6.5 10 3l7 3.5-7 3.5ZM3 10l7 3.5 7-3.5M3 13.5l7 3.5 7-3.5";
 export const LINK_ICON = "M8.5 11.5a3 3 0 0 0 4.2 0l2.5-2.5a3 3 0 0 0-4.2-4.2l-.8.8M11.5 8.5a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.8-.8";
 export const DOWNLOAD_ICON = "M10 3.5V13M6 9l4 4 4-4M4 16.5h12";
 export const UPLOAD_ICON = "M10 13V3.5M6 7.5l4-4 4 4M4 16.5h12";
