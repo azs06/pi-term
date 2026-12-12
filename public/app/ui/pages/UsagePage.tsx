@@ -2,8 +2,7 @@ import { PageSkeleton } from "./PageSkeleton.tsx";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EmptyFace } from "./EmptyFace.tsx";
-import { USAGE_ICON } from "../common/icons.ts";
+import { EmptyIllustration } from "./EmptyIllustration.tsx";
 import { useApp, useConv, useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { modelNamer, renderUsage } from "../../usage.js";
@@ -108,7 +107,7 @@ export function UsagePage() {
 			<p id="usage-status" className="sheet-note">{status}</p>
 			{loading && <PageSkeleton layout="usage" label="Loading usage" />}
 			<div className="usage-column page-lead">
-				{createPortal(<EmptyFace icon={USAGE_ICON} />, illustration)}
+				{createPortal(<EmptyIllustration kind="usage" />, illustration)}
 				<div id="usage-body" ref={lead}></div>
 				<section id="usage-rail" aria-label="By source" ref={rail} hidden></section>
 			</div>

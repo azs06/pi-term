@@ -1,5 +1,5 @@
 import { PageSkeleton } from "./PageSkeleton.tsx";
-import { EmptyFace } from "./EmptyFace.tsx";
+import { EmptyIllustration } from "./EmptyIllustration.tsx";
 import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
 import { memo, type ReactNode, useEffect, useState } from "react";
@@ -8,7 +8,7 @@ import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
-import { ARTIFACTS_ICON, EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, PLUS_ICON, PROJECT_ICON_PATHS, SEARCH_ICON, TRASH_ICON } from "../common/icons.ts";
+import { EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, PLUS_ICON, PROJECT_ICON_PATHS, SEARCH_ICON, TRASH_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
@@ -110,7 +110,7 @@ export function ArtifactsPage() {
 			{!data && isFetching && <PageSkeleton layout="artifacts" label="Loading artifacts" />}
 			{!data && error && <p className="sheet-note" role="alert">Could not load artifacts.</p>}
 			<div id="artifacts-empty" className="empty-panel" hidden={!data || artifacts.length > 0}>
-				<EmptyFace icon={ARTIFACTS_ICON} />
+				<EmptyIllustration kind="artifacts" />
 				<h2 className="empty-panel-title">No artifacts yet</h2>
 				<p className="empty-panel-copy">Pages, small apps, and shared files from {mainLabel()} appear here with links to open or share.</p>
 				<button type="button" className="primary artifact-empty-cta" onClick={() => askMain("Make me a page that ")}>

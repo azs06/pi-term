@@ -1,5 +1,5 @@
 import { PageSkeleton } from "./PageSkeleton.tsx";
-import { EmptyFace } from "./EmptyFace.tsx";
+import { EmptyIllustration } from "./EmptyIllustration.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
@@ -144,7 +144,7 @@ export function MemoryPage() {
 				<PageSkeleton layout="memory" label="Loading memory" />
 			) : empty ? (
 				<div className="empty-panel">
-					<EmptyFace icon={SEARCH_ICON} />
+					<EmptyIllustration kind="memory" />
 					<h2 className="empty-panel-title">No memory yet</h2>
 					<p className="empty-panel-copy">Context from your chats with {mainLabel()} appears here and summarizes automatically past {formatKB(budget)}.</p>
 				</div>
