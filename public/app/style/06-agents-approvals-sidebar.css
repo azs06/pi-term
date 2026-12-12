@@ -756,7 +756,7 @@ a.setup-chip:hover {
 	.sidebar {
 		width: var(--sidebar-w);
 		transform: none;
-		transition: width var(--sidebar-slide);
+		transition: none;
 		border-right: 1px solid var(--color-border-subtle);
 		box-shadow: none;
 	}

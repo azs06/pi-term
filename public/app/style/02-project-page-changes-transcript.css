@@ -2003,7 +2003,7 @@ textarea.project-notes-field {
 	background: transparent;
 	color: var(--color-text-muted);
 }
-.toast[data-level="success"]:not([hidden]) {
+.toast:is([data-level="success"], [data-level="error"]):not([hidden]) {
 	display: flex;
 	align-items: center;
 	gap: var(--space-1-5);
@@ -2018,6 +2018,15 @@ textarea.project-notes-field {
 .setting-saved .icon path {
 	stroke-dasharray: 24;
 	animation: check-draw var(--duration-slow) var(--ease-decelerate);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.toast[data-level="error"] .icon,
+	.message-copy[data-state="failed"] .icon {
+		animation: error-in var(--duration-moderate) var(--ease-decelerate);
+	}
+	@keyframes error-in {
+		from { opacity: 0; translate: 0 calc(-1 * var(--space-1)); }
+	}
 }
 .toast[data-level="error"] {
 	color: var(--color-danger);

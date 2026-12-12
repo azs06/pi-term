@@ -1008,11 +1008,21 @@
 	padding: var(--page-top) var(--col-start) var(--space-10);
 }
 @media (prefers-reduced-motion: no-preference) {
-	/* Fade the newly visible content only. Leave sticky controls and scroll coordinates in place. */
+	/* On pages with placeholders, fade the results separately. Persistent filters and headers
+	   must not blink a second time when a slow request completes. */
 	.panels > :is(.page-view:not(.settings, .project-page), .files-panel, .scroller),
 	.settings-body > [data-page],
 	.project-grid {
 		animation: page-in var(--duration-base) var(--ease-decelerate);
+	}
+	.page-view > :is(.today-main, .memory-budget-card, .empty-panel, #artifacts-grid),
+	.page-view:not(:has(> .page-skeleton)) > .usage-column,
+	.files-alone-stage > .files-alone-card,
+	.connectors > .connectors-list {
+		animation: results-in var(--duration-base) var(--ease-decelerate);
+	}
+	@keyframes results-in {
+		from { opacity: .65; }
 	}
 }
 @media (max-width: 719px) {
@@ -1687,9 +1697,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 @media (min-width: 960px) {
 	body {
 		padding-left: var(--sidebar-rail-w);
-		transition:
-			padding-left var(--sidebar-slide),
-			padding-right var(--sidebar-slide);
 	}
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);
