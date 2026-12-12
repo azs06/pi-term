@@ -21,7 +21,7 @@ export type Frame = {
 	conversationId?: number;
 	kind?: string;
 	message?: string;
-	events?: { type: string; toolName?: string; entry?: { kind?: string } }[];
+	events?: { type: string; changes?: { type: string; contentIndex?: number; [key: string]: unknown }[]; toolName?: string; entry?: { kind?: string } }[];
 	runners?: Runner[];
 	[field: string]: unknown;
 };

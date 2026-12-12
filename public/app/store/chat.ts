@@ -29,7 +29,7 @@ import {
 } from "../state.js";
 import { composerInput, focusComposer } from "../lib/focus.ts";
 import { toast } from "../lib/toast.ts";
-import { app, newDraft, patch, pinToBottom } from "./app.ts";
+import { app, newDraft, patch } from "./app.ts";
 import { isConnected, publishOutbox, send, sendRaw } from "./connection.ts";
 import { draftEdited } from "./drafts.ts";
 import { commit, current } from "./conversation.ts";
@@ -227,8 +227,7 @@ export function openChat(target: ChatTarget): void {
 		},
 		{ sync: true },
 	);
-	patch("session", { loadedFocus: undefined, partial: false, attachFailed: undefined, epoch: app.getState().session.epoch + 1 });
-	pinToBottom();
+	patch("session", { loadedFocus: undefined, partial: false, attachFailed: undefined, restore: seen?.place, epoch: app.getState().session.epoch + 1 });
 	protocol.lastOpen = crypto.randomUUID();
 	protocol.pendingOpen = { type: "open", conversation: id === PENDING_CHAT ? (target as Exclude<ChatTarget, number>) : id === MAIN_CONVERSATION ? "main" : id, requestId: protocol.lastOpen } satisfies Open;
 	protocol.pendingOpenAt = Date.now();

@@ -212,6 +212,7 @@ function openChatMenu(chat: MenuChat, at: Rect, rename: (chat: MenuChat) => void
 			/>
 		</>,
 		at,
+		{ closeOnMove: true },
 	);
 }
 

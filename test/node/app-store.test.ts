@@ -176,3 +176,43 @@ it("distinguishes reconnect history from a new message or streamed delta", () =>
 	receive(snapshot([user(1, "hi"), user(2, "again"), reply(3, [{ type: "text", text: "Hello" }])]), { sync: true });
 	expect(view().historyVersion).toBeGreaterThan(initial);
 });
+
+it("publishes batched text and thinking updates without rebuilding settled rows", () => {
+	receive(snapshot(chat), { sync: true });
+	receive(events({ type: "message_start", message: { role: "assistant", content: [{ type: "thinking", thinking: "Plan" }, { type: "text", text: "Hi" }] } }), { sync: true });
+	const before = view();
+	receive(update({ type: "text_delta", contentIndex: 1, delta: " there" }));
+	receive(update({ type: "text_delta", contentIndex: 1, delta: "!" }));
+	nextFrame();
+	expect(view().structureVersion).toBe(before.structureVersion);
+	expect(view().ids).toBe(before.ids);
+	expect(view().items.get("live:1")).toMatchObject({ text: "Hi there!" });
+	expect(view().last?.text).toBe("Hi there!");
+	expect(before.items.get("live:1")).toMatchObject({ text: "Hi" });
+	receive(update({ type: "thinking_delta", contentIndex: 0, delta: " more" }), { sync: true });
+	expect(view().structureVersion).toBe(before.structureVersion);
+	expect(view().items.get("live:0")).toMatchObject({ text: "Plan more" });
+	receive({ ...update({ type: "text_delta", contentIndex: 1, delta: "wrong" }), conversationId: 99 }, { sync: true });
+	expect(view().items.get("live:1")).toMatchObject({ text: "Hi there!" });
+});
+
+it("uses the whole reducer view for new blocks, multiple blocks and commits mixed with deltas", () => {
+	receive(snapshot(chat));
+	receive(events({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "" }, { type: "text", text: "B" }] } }));
+	nextFrame();
+	const before = view();
+	receive(update({ type: "text_delta", contentIndex: 0, delta: "A" }), { sync: true });
+	expect(view().ids).not.toBe(before.ids);
+	expect(view().items.get("live:0")).toMatchObject({ text: "A" });
+	receive(update({ type: "text_delta", contentIndex: 0, delta: "1" }));
+	receive(update({ type: "text_delta", contentIndex: 1, delta: "2" }));
+	nextFrame();
+	expect(view().items.get("live:0")).toMatchObject({ text: "A1" });
+	expect(view().items.get("live:1")).toMatchObject({ text: "B2" });
+	receive(update({ type: "text_delta", contentIndex: 0, delta: "!" }));
+	commit((s) => { s.busy = true; });
+	receive(update({ type: "text_delta", contentIndex: 0, delta: "!" }));
+	nextFrame();
+	expect(view().busy).toBe(true);
+	expect(view().items.get("live:0")).toMatchObject({ text: "A1!!" });
+});

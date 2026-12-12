@@ -1,8 +1,9 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAIN_CONVERSATION, mainLabel, severalMachines, type SummaryAgent } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
-import { app } from "../../store/app.ts";
+import { app, type ConvView } from "../../store/app.ts";
 import { retryChat, setDraftText } from "../../store/chat.ts";
+import { setReadingPlace } from "../../store/seen.ts";
 import { loadEarlier } from "../../store/history.ts";
 import { useApp, useChatFailed, useChatLoading, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
@@ -26,7 +27,7 @@ export function ChatView() {
 	const all = useTranscriptIds();
 	// The newest reply, while it is the chat's last word: its actions always show (a string, so only a change re-renders).
 	const lastReply = useConv((c) => lastReplyId(c.ids, c.items));
-	const scroller = useStickToBottom(tab, epoch, () => tail.geometry);
+	const scroller = useStickToBottom(tab, () => tail.geometry, () => tail.ids[0]);
 	const loading = useChatLoading();
 	// Whether the rows are the server's whole copy of the chat: not while drawn from what was kept, or from a partial
 	// snapshot, nor after the server said it couldn't send it (the loaders stop then; the rows are still not its copy).
@@ -199,6 +200,19 @@ function useRun(): RunState | undefined {
 	return useConv((c) => runState({ waiting: c.focusId === MAIN_CONVERSATION ? mainWaiting(c.approvals) : waitingOnYou(c.approvals, c.focusId, c.focus.agentId), busy: c.busy }));
 }
 
+/** Grouping needs row kinds and activity, never the words of a streamed reply. */
+function byStructure<T>(select: (view: ConvView) => T) {
+	let version = -1;
+	let value: T;
+	return (view: ConvView) => {
+		if (version !== view.structureVersion) {
+			value = select(view);
+			version = view.structureVersion;
+		}
+		return value;
+	};
+}
+
 /**
  * One trace rail per contiguous run of finished thinking and tool bursts in a settled turn (live.ts turnTraces): the
  * run's first row holds all of its thoughts and tool calls in order, and the later rows aren't drawn. Read as a string
@@ -206,7 +220,7 @@ function useRun(): RunState | undefined {
  * (tail.ts), or whose rows currently hold keyboard focus (`focusedRow`), keeps its rows as they are.
  */
 function useTurnTraces(shown: readonly string[], focusedRow: string | undefined): { merged: Map<string, string>; hidden: Set<string> } {
-	const signature = useConv((c) => {
+	const selectTraces = useMemo(() => byStructure((c) => {
 		const rows = c.ids.map((id) => {
 			const item = c.items.get(id);
 			return {
@@ -219,7 +233,8 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
 		const pinned = focusedRow !== undefined ? new Set([focusedRow]) : undefined;
 		const { merged } = turnTraces(rows, c.busy, pinned);
 		return JSON.stringify([...merged.values()]);
-	});
+	}), [focusedRow]);
+	const signature = useConv(selectTraces);
 	return useMemo(() => {
 		const visible = new Set(shown);
 		const merged = new Map<string, string>();
@@ -242,7 +257,8 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
  */
 function useCardRuns(shown: readonly string[], focusedRow: string | undefined, open: ReadonlySet<string>): { merged: Map<string, string>; hidden: Set<string> } {
 	const all = useTranscriptIds();
-	const mask = useConv((c) => reportMask(c.ids, (id) => c.items.get(id)));
+	const reportRows = useMemo(() => byStructure((c) => reportMask(c.ids, (id) => c.items.get(id))), []);
+	const mask = useConv(reportRows);
 	return useMemo(() => {
 		const pinned = new Set(open);
 		if (focusedRow !== undefined) pinned.add(focusedRow);
@@ -303,7 +319,7 @@ function useOpenCards(epoch: number): { ref: RefObject<HTMLOListElement | null>;
  * Render only reads the refs: what the render decided is kept by its commit (a layout effect), so a render React
  * throws away changes nothing.
  */
-function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObject<HTMLDivElement | null>; isStuck: () => boolean }, stale: boolean, earlier: boolean) {
+function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObject<HTMLDivElement | null>; isStuck: () => boolean; restore: (top?: number) => void }, stale: boolean, earlier: boolean) {
 	/** What the last committed render decided: for which chat, from which row, and whether its rows were the whole. */
 	const kept = useRef<{ epoch: number; anchor: string | null | undefined; stale: boolean; expanded: boolean }>({ epoch, anchor: undefined, stale, expanded: false });
 	/** The scroller as the last commit left it: its rows' height and where the reader was. */
@@ -318,13 +334,19 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 	const [loading, setLoading] = useState(false);
 	const [, redraw] = useState(0);
 	const same = kept.current.epoch === epoch;
+	const place = useApp((s) => s.session.restore?.focusId === s.conv.focusId ? s.session.restore : undefined);
+	const resume = !same && place && all.includes(place.first) ? place : undefined;
 	// The whole copy has just come, after rows drawn from what was kept or from a partial snapshot.
 	const settling = same && kept.current.stale && !stale;
 	const asking = reading.current;
 	// The server's page has come in above the rows that were first.
 	const landed = same && asking !== undefined && asking.epoch === epoch && all.length > 0 && all[0] !== asking.first;
-	const expanded = landed || (same && kept.current.expanded);
+	// A snapshot after compaction can replace the entire cached window. A pixel offset into
+	// unrelated rows is meaningless, so reopen at the newest message if the anchor was lost.
+	const lost = settling && kept.current.expanded && !!kept.current.anchor && !all.includes(kept.current.anchor);
+	const expanded = !!resume || landed || (same && kept.current.expanded && !lost);
 	let base = !same || (settling && !expanded) ? undefined : kept.current.anchor;
+	if (resume) base = resume.first;
 	if (landed) base = landedAnchor(all, asking);
 	// Nothing to decide on before its rows come (the snapshot).
 	const { from, anchor } = all.length === 0 ? { from: 0, anchor: undefined } : tailOf(all, base);
@@ -342,7 +364,10 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 		// Rows came above: the scroller moves by what they added (or took away), so what the reader sees stays put. Asked
 		// for, always (the server's page as it lands, from where the reader is then); brought by the whole snapshot, only
 		// for a reader who scrolled up (pinned, the chat pins itself).
-		const was = asked.current ?? (landed ? geometry.current : undefined) ?? (settling && !scroller.isStuck() ? geometry.current : undefined);
+		// An anchored cached window keeps its top when the snapshot adds messages below it.
+		const adjust = settling && !expanded && !lost && !scroller.isStuck();
+		const was = same ? asked.current ?? (landed || adjust ? geometry.current : undefined) : undefined;
+		if (!same || lost) scroller.restore(resume?.top);
 		asked.current = undefined;
 		if (el && was) el.scrollTop = was.top + (el.scrollHeight - was.height);
 		if (el) geometry.current = { height: el.scrollHeight, top: el.scrollTop };
@@ -481,35 +506,38 @@ function Empty() {
 
 /**
  * Keep the chat pinned to its newest message while the user is at the bottom (within 80px), and leave it where it is
- * once they scroll up. It is pinned again when something asks (ui.stick: a send, a note saved, a chat opened), when
- * another chat is opened (session.epoch), and when the chat comes back after another view took its place, if it was
+ * once they scroll up. It is pinned again when something asks (ui.stick: a send or a note saved), when
+ * another chat opens without a saved place, and when the chat comes back after another view took its place, if it was
  * pinned when it went. Growth is seen by a ResizeObserver on what the chat holds, so the scroll height is read only
- * then, and only while pinned. Only growth a frame brought pins it: a fold the
+ * then, and only while pinned. Growth brought by a frame or a keyboard resize pins it: a fold the
  * user opened, or the composer growing as they type, leaves the chat where it is until the next frame grows it.
  */
 /** `geometry`: useTail's record of the scroller, kept current here as the reader scrolls. */
-function useStickToBottom(tab: string, epoch: number, geometry: () => RefObject<{ height: number; top: number } | undefined>) {
+function useStickToBottom(tab: string, geometry: () => RefObject<{ height: number; top: number } | undefined>, first: () => string | undefined) {
 	const ref = useRef<HTMLDivElement>(null);
 	const stuck = useRef(true);
 	/** Whether the chat was pinned to its newest message when another view took its place. */
 	const stuckBefore = useRef(true);
 	const shownTab = useRef(tab);
 	const stick = useApp((s) => s.ui.stick);
-
+	const focusId = useConv((c) => c.focusId);
+	const temporary = useConv((c) => c.focus.kind === "temp");
 	const pin = () => {
 		const el = ref.current;
 		if (stuck.current && el && !el.hidden) el.scrollTop = el.scrollHeight;
 	};
 
+	const restore = (top?: number) => {
+		stuck.current = stuckBefore.current = top === undefined;
+		if (top === undefined) {
+			setReadingPlace();
+			pin();
+		} else if (ref.current) ref.current.scrollTop = top;
+	};
+
 	useLayoutEffect(() => {
-		stuck.current = true;
-		pin();
+		restore();
 	}, [stick]);
-	useLayoutEffect(() => {
-		stuck.current = true;
-		stuckBefore.current = true;
-		pin();
-	}, [epoch]);
 
 	// The chat's snapshot drawn (its first rows, or the whole after its newest): pinned, if it was, in the render that drew
 	// them, whatever the frame they came in.
@@ -532,26 +560,34 @@ function useStickToBottom(tab: string, epoch: number, geometry: () => RefObject<
 	// A frame came in: what it drew this frame (the observer's answer comes after layout, this frame) may pin the chat.
 	// Two frames on it is over, so a frame that changed no size leaves nothing for a later fold to pin with.
 	const framed = useRef(true);
-	useEffect(
-		() =>
-			app.subscribe(
-				(s) => s.conv.version,
-				() => {
-					framed.current = true;
-					// Over after the next frame's layout. A frame published in a frame's own callback (the usual flush) is drawn
-					// in that frame; one published straight from a socket message (a snapshot, connection.ts) is drawn in the next,
-					// whose callbacks run before its layout: a single frame on would end it before its growth was seen.
-					requestAnimationFrame(() => requestAnimationFrame(() => void (framed.current = false)));
-				},
-			),
-		[],
-	);
+	useEffect(() => {
+		let pending = 0;
+		const stop = app.subscribe(
+			(s) => s.conv.version,
+			() => {
+				framed.current = true;
+				cancelAnimationFrame(pending);
+				// Keep the latest frame eligible through layout. An older callback must not clear it mid-stream.
+				pending = requestAnimationFrame(() => {
+					pending = requestAnimationFrame(() => { framed.current = false; });
+				});
+			},
+		);
+		return () => {
+			stop();
+			cancelAnimationFrame(pending);
+		};
+	}, []);
 
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const observer = new ResizeObserver(() => {
-			if (!framed.current) return;
+		let keyboard = false;
+		const observer = new ResizeObserver((entries) => {
+			const open = document.body.hasAttribute("data-chat-keyboard");
+			const resized = (open || keyboard) && entries.some((entry) => entry.target === el);
+			keyboard = open;
+			if (!framed.current && !resized) return;
 			pin();
 		});
 		// The chat's own box (the composer, the keyboard, the window) and each thing in it: the log, the empty state, the
@@ -567,9 +603,11 @@ function useStickToBottom(tab: string, epoch: number, geometry: () => RefObject<
 		const { scrollTop, scrollHeight, clientHeight } = el;
 		stuck.current = scrollHeight - scrollTop - clientHeight < 80;
 		geometry().current = { height: scrollHeight, top: scrollTop };
+		const row = first();
+		setReadingPlace(stuck.current || temporary || !row ? undefined : { focusId, first: row, top: scrollTop });
 		// Words have gone under the bar: it draws its edge (style.css .scroller[data-scrolled]).
 		el.toggleAttribute("data-scrolled", scrollTop > 2);
 	};
 
-	return { ref, onScroll, isStuck: () => stuck.current };
+	return { ref, onScroll, restore, isStuck: () => stuck.current };
 }

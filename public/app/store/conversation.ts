@@ -1,11 +1,11 @@
 /*
  * The bridge between state.js's reducer and React. `reduce` mutates one State in place (the CLI and its tests rely on
- * that), so reference equality says nothing about it. Every change goes through `commit()`, which runs it on the
+ * that), so reference equality says nothing about it. Each change runs on the
  * private State, bumps a version and schedules one flush per animation frame. The flush builds the transcript's rows
  * once and publishes an immutable view (`conv`, store/app.ts): a row that didn't change keeps its object, so only the
  * rows that did re-render (during streaming, just the live reply).
  *
- * Nothing outside this file touches the State but through `commit`. `current()` reads it live for imperative code (what
+ * Changes go through `commit` or `receive`. `current()` reads it live for imperative code (what
  * to send, which chat is shown) that must not wait for a frame.
  */
 import { emptyState, groupTools, lastMessage, meter, reduce, transcript } from "../state.js";
@@ -16,6 +16,8 @@ let state = emptyState() as State;
 let version = 0;
 let published = 0;
 let queued = false;
+/** Defined only when every change since publication appended words to the same live block. */
+let pendingBlock: number | undefined;
 
 type Schedule = (run: () => void) => void;
 /** One flush per frame; outside a browser (tests), a timer. */
@@ -28,6 +30,11 @@ let schedule: Schedule = (run) => (typeof requestAnimationFrame === "function" ?
  */
 export function commit(change: (state: State) => void, { sync = false } = {}): void {
 	change(state);
+	scheduleFlush(sync);
+}
+
+function scheduleFlush(sync: boolean, block?: number): void {
+	pendingBlock = published === version || pendingBlock === block ? block : undefined;
 	version++;
 	if (sync) return flush();
 	if (queued) return;
@@ -39,7 +46,22 @@ export function commit(change: (state: State) => void, { sync = false } = {}): v
 }
 
 export function receive(message: Frame, { sync = false } = {}): void {
-	commit((s) => void reduce(s, message), { sync });
+	reduce(state, message);
+	scheduleFlush(sync, deltaBlock(message));
+}
+
+function deltaBlock(message: Frame): number | undefined {
+	if (message.type !== "events" || !message.events) return;
+	let index: number | undefined;
+	for (const event of message.events) {
+		if (event.type !== "message_update" || !event.changes) return;
+		for (const change of event.changes) {
+			if (change.type !== "text_delta" && change.type !== "thinking_delta") return;
+			if (change.contentIndex === undefined || (index !== undefined && index !== change.contentIndex)) return;
+			index = change.contentIndex;
+		}
+	}
+	return index;
 }
 
 export function current(): Readonly<State> {
@@ -77,6 +99,26 @@ function isLive(item: TranscriptItem): boolean {
 	return String(item.id).startsWith("live") || (item.kind === "tools" && (item as ToolsItem).tools.some((tool) => String(tool.id).startsWith("live")));
 }
 
+/** The first words can create a row. Once it exists, subsequent deltas need neither a history
+ * walk nor tool regrouping. Read the reduced block so ignored frames never append anything. */
+function publishWords(index: number): boolean {
+	if (inputs?.sending !== state.sending) return false;
+	const key = `live:${index}`;
+	const old = rows.get(key);
+	if (!old || (old.kind !== "assistant" && old.kind !== "thinking") || !old.live) return false;
+	const block = state.live?.content[index] as { type: string; text?: string; thinking?: string } | undefined;
+	const text = block?.type === "text" ? block.text : block?.thinking;
+	if (!text) return false;
+	if (old.text !== text) rows = new Map(rows).set(key, { ...old, text });
+	if (verifyFastPath) {
+		const full = groupTools(transcript(state));
+		if (!same(full, [...rows.values()])) throw new Error("streamed row differs from full transcript");
+	}
+	const before = app.getState().conv;
+	app.setState({ conv: { ...before, version, items: rows, last: keep(before.last, lastMessage(state.entries, state.live) as LastMessage | undefined) } });
+	return true;
+}
+
 /**
  * Publish the view. A row keeps its previous object when it is equal to it. While the settled inputs are the same
  * objects as last time (no entry appended, no new summaries, reactions or choices: a streamed delta, a tool's output),
@@ -87,6 +129,7 @@ function isLive(item: TranscriptItem): boolean {
 export function flush(): void {
 	if (published === version) return;
 	published = version;
+	if (pendingBlock !== undefined && publishWords(pendingBlock)) return;
 	const replaced = inputs?.entries !== state.entries;
 	const items = groupTools(transcript(state)) as TranscriptItem[];
 	const calls = new Set(state.tools.keys());
@@ -124,6 +167,7 @@ export function flush(): void {
 	const before = app.getState().conv;
 	const view: ConvView = {
 		version,
+		structureVersion: version,
 		historyVersion: replaced ? version : before.historyVersion,
 		ids,
 		items: rows,
@@ -204,10 +248,11 @@ export function resetBridge(options: { schedule?: Schedule; verify?: boolean } =
 	version = 0;
 	published = 0;
 	queued = false;
+	pendingBlock = undefined;
 	inputs = undefined;
 	rows = new Map();
 	ids = [];
 	verifyFastPath = options.verify ?? false;
 	if (options.schedule) schedule = options.schedule;
-	app.setState({ conv: { ...app.getState().conv, version: 0, ids: [], items: new Map(), hasItems: false, earlier: false } });
+	app.setState({ conv: { ...app.getState().conv, version: 0, structureVersion: 0, historyVersion: 0, ids: [], items: new Map(), hasItems: false, earlier: false } });
 }

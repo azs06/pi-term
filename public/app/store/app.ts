@@ -11,6 +11,7 @@
  * write, never changed in place, or no selector sees it.
  */
 import { subscribeWithSelector } from "zustand/middleware";
+import type { ReadingPlace } from "./seen.ts";
 import { createStore } from "zustand/vanilla";
 import { emptyState, MAIN_CONVERSATION } from "../state.js";
 import type { Approval, ChatMachine, Draft, Focus, LastMessage, Mark, Meter, Notice, Runner, State, Summary, Tab, Temp, Ticker, TranscriptItem } from "./types.ts";
@@ -21,6 +22,8 @@ export type ConvView = {
 	version: number;
 	/** Changes when history is replaced (including reconnects and prepends), never for a streamed delta. */
 	historyVersion: number;
+	/** Unchanged while only the words of an existing live row are growing. */
+	structureVersion: number;
 	/** The rows' ids in order; the same array while the sequence is unchanged. */
 	ids: readonly string[];
 	/** Each row by id; a row's object is the same while it is unchanged (during streaming only the live rows change). */
@@ -72,7 +75,9 @@ export type SessionSlice = {
 	formerUrls: Record<string, string>;
 	/** Bumped when the server refused a model: the picker goes back to the chat's own. */
 	pickerReset: number;
-	/** Bumped each time another chat is opened: the transcript starts over (scroll pinned, folds forgotten). */
+	/** Reading position to restore once, when this epoch opens from the in-memory cache. */
+	restore?: ReadingPlace;
+	/** Bumped each time another chat is opened. */
 	epoch: number;
 };
 
@@ -103,7 +108,7 @@ export type UiSlice = {
 	projectSheet: boolean;
 	/** Leaving a temporary chat with messages asks first (composer's #temp-end dialog); `keep`: Keep it is offered. */
 	tempLeave?: { keep: boolean };
-	/** Bumped to pin the chat to its newest message (after a send, a note saved, a chat opened). */
+	/** Bumped to pin the chat to its newest message (after a send or a note saved). */
 	stick: number;
 	/** The passing word over the page (lib/toast.ts); `seq` tells two equal ones apart, optional `action` offers one-tap undo. */
 	toast?: { level: "info" | "success" | "error"; text: string; seq: number; action?: { label: string; run: () => void } };
@@ -139,6 +144,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 	return {
 		version: 0,
 		historyVersion: 0,
+		structureVersion: 0,
 		ids: [],
 		items: new Map(),
 		hasItems: false,

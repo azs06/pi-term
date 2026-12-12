@@ -1752,6 +1752,13 @@
 	border-radius: var(--radius-md);
 	background: var(--color-surface);
 }
+.tray .file-chip[role="status"] {
+	flex: none;
+	color: var(--color-text-muted);
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	padding-inline: var(--space-3);
+}
 .tray .file-chip span {
 	overflow: hidden;
 	text-overflow: ellipsis;

@@ -5,7 +5,7 @@ import { confirmAgentDelete, MAIN_ID, openAgentPage, pauseAgent } from "./sheet.
 export function openAgentMenu(row: MenuTarget & { agent: NonNullable<MenuTarget["agent"]> }, at: Rect, trigger?: HTMLElement): void {
 	// Only a reply can be unread again, and only one not unread already (as the rows are when the menu opens).
 	const unread = lastReply(row.id) !== undefined && !((row.unread ?? 0) > 0);
-	openMenu(<AgentMenu row={row} unread={unread} />, at, { trigger });
+	openMenu(<AgentMenu row={row} unread={unread} />, at, { trigger, closeOnMove: true });
 }
 
 function AgentMenu({ row, unread }: { row: MenuTarget & { agent: NonNullable<MenuTarget["agent"]> }; unread: boolean }) {
@@ -29,5 +29,5 @@ function AgentMenu({ row, unread }: { row: MenuTarget & { agent: NonNullable<Men
 
 /** Only Edit: Main is always pinned first, never paused and never deleted. */
 export function openMainMenu(at: Rect, trigger?: HTMLElement): void {
-	openMenu(<MenuRow icon={PENCIL_ICON} label="Edit" onClick={() => (closeMenu(), openAgentPage(MAIN_ID))} />, at, { trigger });
+	openMenu(<MenuRow icon={PENCIL_ICON} label="Edit" onClick={() => (closeMenu(), openAgentPage(MAIN_ID))} />, at, { trigger, closeOnMove: true });
 }

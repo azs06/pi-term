@@ -42,8 +42,9 @@ export function useComposerViewport(ref: RefObject<HTMLTextAreaElement | null>, 
 		const fit = () => {
 			const bottom = viewport.height + viewport.offsetTop;
 			if (document.activeElement !== el || viewport.scale !== 1 || innerHeight - bottom < 120) return reset();
-			body.setAttribute("data-chat-keyboard", "");
-			body.style.height = `${Math.round(bottom)}px`;
+			const height = `${Math.round(bottom)}px`;
+			if (!body.hasAttribute("data-chat-keyboard")) body.setAttribute("data-chat-keyboard", "");
+			if (body.style.height !== height) body.style.height = height;
 		};
 		viewport.addEventListener("resize", fit);
 		viewport.addEventListener("scroll", fit);

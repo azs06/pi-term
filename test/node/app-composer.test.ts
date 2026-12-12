@@ -1,8 +1,8 @@
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { app, newDraft, patch } from "../../public/app/store/app.ts";
 import { current, flush, resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
-import { clock, composerPlaceholder, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
+import { addFiles, clock, composerPlaceholder, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
 
 beforeEach(() => {
 	resetBridge({ schedule: () => {} });
@@ -83,4 +83,24 @@ it("counts a card the task waits on, not a proposed schedule, whose tool has alr
 	expect(taskWaitsOnYou([email], 1)).toBe(true);
 	expect(taskWaitsOnYou([schedule], 1)).toBe(false);
 	expect(taskWaitsOnYou([email], 2)).toBe(false);
+});
+
+it("counts files still being added and clears progress even after one upload fails", async () => {
+	const pending: ((response: Response) => void)[] = [];
+	vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => pending.push(resolve)));
+	const draft = () => app.getState().composer.draft;
+	try {
+		const batch = addFiles([new File(["a"], "a.txt"), new File(["b"], "b.txt")]);
+		expect(draft().busy).toBe(2);
+		pending[0]!(Response.json(file));
+		await vi.waitFor(() => expect(pending.length).toBe(2));
+		expect(draft().busy).toBe(1);
+		expect(draft().attachments).toEqual([file]);
+		pending[1]!(Response.json({ error: "failed" }, { status: 500 }));
+		await batch;
+		expect(draft().busy).toBe(0);
+		expect(draft().attachments).toEqual([file]);
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

@@ -111,38 +111,35 @@ export async function addFiles(chosen: File[]): Promise<void> {
 	const images = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - draft.photos.length);
 	// The chat's draft these are for: another chat may be shown by the time each is ready (store/chat.ts swapDraft).
 	const key = draft.key;
-	addToDraft(key, { busy: 1 });
-	const add = addButton.current;
-	if (add) add.disabled = true;
+	const files = [...chosen.filter((file) => !file.type.startsWith("image/")), ...images];
+	let remaining = files.length;
+	if (!remaining) return;
+	addToDraft(key, { busy: remaining });
 	try {
-		await addFilesTo(key, chosen, images);
-	} finally {
-		addToDraft(key, { busy: -1 });
-		if (add) add.disabled = false;
-	}
-}
-
-async function addFilesTo(key: number, chosen: File[], images: File[]): Promise<void> {
-	for (const file of chosen.filter((f) => !f.type.startsWith("image/"))) {
-		try {
-			const uploaded = await uploadAttachment(file);
-			addToDraft(key, { attachments: [uploaded] });
-		} catch (error) {
-			notify("error", `Could not attach ${file.name}: ${why(error)}`);
-		}
-	}
-	for (const file of images) {
-		try {
-			const photo = await shrink(file);
-			const photos = draftByKey(key)?.photos ?? [];
-			if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
-				notify("error", "That's as many photos as one message can carry; send these first.");
-				break;
+		for (const file of files) {
+			const image = file.type.startsWith("image/");
+			try {
+				if (image) {
+					const photo = await shrink(file);
+					const photos = draftByKey(key)?.photos ?? [];
+					if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
+						notify("error", "That's as many photos as one message can carry; send these first.");
+						break;
+					}
+					addToDraft(key, { photos: [photo], busy: -1 });
+				} else {
+					const uploaded = await uploadAttachment(file);
+					addToDraft(key, { attachments: [uploaded], busy: -1 });
+				}
+			} catch (error) {
+				addToDraft(key, { busy: -1 });
+				notify("error", image ? `Could not read ${file.name} as a photo.` : `Could not attach ${file.name}: ${why(error)}`);
 			}
-			addToDraft(key, { photos: [photo] });
-		} catch {
-			notify("error", `Could not read ${file.name} as a photo.`);
+			remaining--;
 		}
+	} finally {
+		// The photo budget can end this batch early. Leave other batches on the same draft alone.
+		if (remaining) addToDraft(key, { busy: -remaining });
 	}
 }
 

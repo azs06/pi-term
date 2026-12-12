@@ -7,7 +7,14 @@
 import { Lru } from "../lib/lru.ts";
 import type { State } from "./types.ts";
 
-export type Seen = Pick<State, "entries" | "agent" | "usage">;
+export type ReadingPlace = { focusId: number; first: string; top: number };
+export type Seen = Pick<State, "entries" | "agent" | "usage"> & { place?: ReadingPlace };
+
+/** The current scroller, sampled by its existing scroll handler without notifying store subscribers. */
+let reading: ReadingPlace | undefined;
+export function setReadingPlace(place?: ReadingPlace): void {
+	reading = place;
+}
 
 /** How many chats are kept: Main and the agents moved between most. */
 export const SEEN_CHATS = 4;
@@ -21,7 +28,8 @@ const seen = new Lru<number, Seen>(SEEN_CHATS);
 export function keepSeen(state: Readonly<State>, loaded: number | undefined, temporary: boolean): void {
 	if (temporary || loaded !== state.focusId || state.focusId <= 0) return;
 	if (state.entries.length === 0) return void forgetSeen(state.focusId);
-	seen.set(state.focusId, { entries: [...state.entries], agent: state.agent, usage: state.usage });
+	const place = reading?.focusId === state.focusId ? reading : undefined;
+	seen.set(state.focusId, { entries: [...state.entries], agent: state.agent, usage: state.usage, place });
 }
 
 /** The chat drawn from what was kept, until its snapshot comes. */
@@ -29,6 +37,7 @@ let shown: number | undefined;
 
 export function recallSeen(id: number): Seen | undefined {
 	const kept = seen.get(id);
+	reading = kept?.place;
 	shown = kept ? id : undefined;
 	return kept;
 }
@@ -42,6 +51,7 @@ export function snapshotCame(): void {
 }
 
 export function forgetSeen(id?: number): void {
+	if (id === undefined || reading?.focusId === id) reading = undefined;
 	if (id === undefined) seen.clear();
 	else seen.delete(id);
 	if (id === undefined || id === shown) shown = undefined;
