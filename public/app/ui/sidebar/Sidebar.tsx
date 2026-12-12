@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { activityQuery } from "../../store/activity.ts";
@@ -10,7 +10,7 @@ import { goTo, showTab } from "../../store/route.ts";
 import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
 import { BrandMark, Icon } from "../common/Icon.tsx";
-import { CHEVRON_DOWN_ICON, CLOSE_ICON, USAGE_ICON } from "../common/icons.ts";
+import { CHEVRON_DOWN_ICON, CLOSE_ICON, SEARCH_ICON, USAGE_ICON } from "../common/icons.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { ArtifactsCount, galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
@@ -20,6 +20,7 @@ import { chatName } from "./chats.ts";
 import { Devices } from "./Devices.tsx";
 import { DrawerSwipe, drawerEls, PANEL_ICON, useDrawer } from "./drawer.tsx";
 import { MainRow } from "./MainRow.tsx";
+import { SidebarSearch } from "./SidebarSearch.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
 
 export function Sidebar() {
@@ -29,6 +30,16 @@ export function Sidebar() {
 	const drawer = open && !wide;
 	const rail = wide && !open;
 	useDrawer(drawer);
+	const [search, setSearch] = useState<string>();
+	const searchButton = useRef<HTMLButtonElement>(null);
+	const query = search?.trim();
+	useEffect(() => {
+		if (!open) setSearch(undefined);
+	}, [open]);
+	const finishSearch = () => {
+		setSearch(undefined);
+		searchButton.current?.focus({ preventScroll: true });
+	};
 
 	const expandRail = () => {
 		setSidebar(true);
@@ -47,6 +58,13 @@ export function Sidebar() {
 				aria-label="Sidebar"
 				data-rail={rail ? "" : undefined}
 				inert={!open && !wide}
+				onKeyDown={(event) => {
+					if (event.key === "Escape" && search !== undefined && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+						event.preventDefault();
+						event.stopPropagation();
+						finishSearch();
+					}
+				}}
 				ref={(el) => void (drawerEls.aside = el)}
 			>
 				<div className="sidebar-head">
@@ -66,14 +84,22 @@ export function Sidebar() {
 							<BrandMark />
 							<Icon path={PANEL_ICON} size={18} className="icon sidebar-expand-icon" />
 						</button>
+					) : search !== undefined ? (
+						<input type="text" role="searchbox" className="chat-search" aria-label="Search sidebar" placeholder="Search…" autoFocus autoComplete="off" value={search} onChange={(event) => setSearch(event.target.value)} />
 					) : (
 						<span className="sidebar-title">
 							<BrandMark />
 							<span>PiTerm</span>
 						</span>
 					)}
+					{!rail && (
+						<button type="button" ref={searchButton} className="icon-button sidebar-search" aria-label={search === undefined ? "Search sidebar" : "Close search"} title={search === undefined ? "Search sidebar" : "Close search"} onClick={() => search === undefined ? setSearch("") : finishSearch()}>
+							<Icon path={search === undefined ? SEARCH_ICON : CLOSE_ICON} />
+						</button>
+					)}
 					<button
 						type="button"
+						hidden={!wide && search !== undefined}
 						id="sidebar-close"
 						className="icon-button"
 						aria-label={wide ? "Collapse sidebar" : "Close menu"}
@@ -85,7 +111,8 @@ export function Sidebar() {
 						<Icon path={wide ? PANEL_ICON : CLOSE_ICON} size={20} />
 					</button>
 				</div>
-				<SidebarLists />
+				{query && open && <SidebarSearch query={query} done={finishSearch} />}
+				<SidebarLists hidden={!!query && open} />
 				<div className="sidebar-foot">
 					<Devices />
 					<div className="sidebar-foot-actions">
@@ -124,12 +151,12 @@ function SettingsRow() {
 }
 
 /** The sidebar's lists, each kept by its own part of the store: opening and closing it draws none of them again. */
-const SidebarLists = memo(function SidebarLists() {
+const SidebarLists = memo(function SidebarLists({ hidden }: { hidden: boolean }) {
 	// Scrolled, rows pass under the brand's header and over the footer: their edges fade there (style.css).
 	const scroll = useRef<HTMLDivElement>(null);
-	useScrollEdges(scroll, true);
+	useScrollEdges(scroll, !hidden);
 	return (
-		<div className="sidebar-scroll" ref={scroll}>
+		<div className="sidebar-scroll" hidden={hidden} ref={scroll}>
 			<Views />
 			<div className="sidebar-rail-rule" aria-hidden="true"></div>
 			<Agents />

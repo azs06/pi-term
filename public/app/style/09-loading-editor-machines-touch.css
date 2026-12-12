@@ -998,7 +998,8 @@ button[aria-busy="true"] {
 		align-items: center;
 		min-height: var(--touch-target);
 	}
-	.sidebar #sidebar-close,
+	.sidebar :is(#sidebar-close, .sidebar-search),
+	.sidebar :is(.project-file-link, a.side-row.session-link),
 	.sidebar .sidebar-nav .view-pill,
 	.sidebar .devices-pill,
 	.sidebar .sidebar-foot .sidebar-theme-btn,

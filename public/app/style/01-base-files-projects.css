@@ -1277,8 +1277,8 @@ a.side-row:hover {
 .project-item > :is(.project-link, .project-row-fold) {
 	grid-area: 1 / 1;
 }
-.project-item:has(> .project-row-fold) > .project-link {
-	padding-right: var(--space-6);
+.sidebar .project-item > .project-link {
+	padding-right: var(--space-8);
 }
 .project-sessions[hidden] {
 	display: none;
@@ -1309,10 +1309,7 @@ a.side-row:hover {
 .project-row-fold:focus-visible .icon {
 	color: inherit;
 }
-/* On the chevron itself, a step more than the row's hover (and than the "on screen" fill it may sit on): what a click
-   there does differs from the row's. A tint of the row's own ink, so it suits the sidebar in either theme. */
 .project-row-fold:is(:hover, :focus-visible) {
-	background: var(--color-tint-active);
 	color: var(--color-text);
 }
 .project-row-fold[aria-expanded="false"] .icon {
@@ -1322,8 +1319,8 @@ a.side-row:hover {
 	.project-row-fold {
 		width: var(--size-40);
 	}
-	.project-item:has(> .project-row-fold) > .project-link {
-		padding-right: var(--space-10);
+	.sidebar .project-item > .project-link {
+		padding-right: calc(var(--touch-target) + var(--space-1));
 	}
 }
 a.side-row[aria-current="page"] {

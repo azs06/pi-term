@@ -25,9 +25,7 @@ export function UnreadBadge({ n, busy, id }: { n: number; busy: boolean; id?: st
 export function AgentMeta({ id, at, now, unread, tone }: { id?: string; at: number | undefined; now?: number; unread: number; tone: DotTone | undefined }) {
 	return (
 		<span className="agent-meta">
-			{tone ? (
-				<StatusDot tone={tone} />
-			) : (
+			{!tone && (
 				<span id={id && `${id}-time`} className="agent-time" title={at ? new Date(at).toLocaleString() : ""}>
 					{relativeTime(at, now)}
 				</span>

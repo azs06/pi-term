@@ -21,7 +21,7 @@ import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectFileBlob, projectPrsQuery, refetchProjects, saveProjectFile, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
@@ -32,7 +32,7 @@ import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import { projectMachines } from "../machines/machines.ts";
 import { machineLabel, ownMachines } from "../../state.js";
 import { openProjectTrash } from "./ProjectTrashDialog.tsx";
-import { openViewer, projectFileType, viewerKind } from "./viewing.ts";
+import { viewProjectFile, projectFileType, viewerKind } from "./viewing.ts";
 import { InlineFileViewer } from "./InlineFileViewer.tsx";
 import { FilesTree } from "./trees.tsx";
 
@@ -749,23 +749,6 @@ const BY: Record<string, string> = { user: "you", agent: "agent", machine: "clou
 /** A size against a limit: "1 GB", not "1024.0 MB". */
 function limitLabel(bytes: number): string {
 	return bytes >= 1024 ** 3 ? `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB` : sizeLabel(bytes);
-}
-
-/**
- * A file the viewer can show (a picture, video, audio, a PDF, text) opens there; any other downloads. An SVG downloads
- * too: the agent or the machine may have written it, and on a blob URL of the app's own origin, opened as a page
- * ("Open image in new tab"), its scripts would run beside the token.
- */
-async function viewProjectFile(id: string, path: string): Promise<void> {
-	const name = path.split("/").at(-1) ?? path;
-	const type = projectFileType(path) ?? "";
-	const kind = viewerKind(type);
-	if (!kind) return downloadProjectFile(id, path);
-	const blob = await projectFileBlob(id, path);
-	openViewer(URL.createObjectURL(blob.slice(0, blob.size, type)), name, type, {
-		revoke: true,
-		onSave: kind === "text" ? (content) => saveProjectFile(id, path, content) : undefined,
-	});
 }
 
 function isViewableProjectFile(path: string): boolean {

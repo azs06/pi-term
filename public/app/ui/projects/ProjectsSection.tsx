@@ -9,7 +9,8 @@ import { goTo } from "../../store/route.ts";
 import { Icon, ProjectGlyph } from "../common/Icon.tsx";
 import { CHEVRON_DOWN_ICON, PLUS_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { goToProject, plural } from "./data.ts";
+import { viewProjectFile } from "./viewing.ts";
+import { failed, filesQuery, goToProject, plural } from "./data.ts";
 import { type GithubRepo, gitQuery, type Project, projectsQuery, type PullRequest, type Repo } from "../../store/projects.ts";
 import { EXTERNAL_ICON, GITHUB_ICON, openCount, projectIcon, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
 
@@ -280,7 +281,11 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 	const prs = repo?.prs ?? ghProject?.prs ?? [];
 	const hasFlyout = sessions.length > 0 || prs.some((pr) => pr.state === "open");
 	const sessionShownHere = sessions.some((each) => each.conversationId === session);
-	const list = `project-sessions-${id}`;
+	const [filesOpen, setFilesOpen] = useState(false);
+	const folder = project.kind === "folder" && !!project.files;
+	const expanded = folder ? filesOpen : !folded;
+	const contents = folder ? "files" : "sessions";
+	const list = `project-${contents}-${id}`;
 	const [stateClass, stateText] = project.open
 		? ["project-open", "in chat"]
 		: project.kind === "github"
@@ -322,20 +327,24 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</a>
-			{sessions.length > 0 && (
+			{(folder || sessions.length > 0) && (
 				<button
 					type="button"
 					className="project-row-fold"
-					aria-expanded={!folded}
+					aria-expanded={expanded}
 					aria-controls={list}
-					aria-label={`${folded ? "Show" : "Hide"} ${project.name}'s sessions`}
-					title={folded ? "Show sessions" : "Hide sessions"}
-					onClick={() => setProjectFolded(id, !folded)}
+					aria-label={`${expanded ? "Hide" : "Show"} ${project.name}'s ${contents}`}
+					title={`${expanded ? "Hide" : "Show"} ${contents}`}
+					onClick={() => folder ? setFilesOpen(!filesOpen) : setProjectFolded(id, !folded)}
 				>
 					<Icon path={CHEVRON_DOWN_ICON} size={16} />
 				</button>
 			)}
-			{sessions.length > 0 && (
+			{folder ? (
+				<div id={list} className="project-sessions" hidden={!expanded}>
+					{expanded && !rail && <FolderFiles id={id} />}
+				</div>
+			) : sessions.length > 0 && (
 				<div id={list} className="project-sessions" hidden={folded}>
 					{sessions.map((each) => (
 						<a
@@ -357,4 +366,23 @@ function AddedProject({ project, repo, ghProject, shown, session, rail }: { proj
 			)}
 		</div>
 	);
+}
+
+function FolderFiles({ id }: { id: string }) {
+	const { data } = useQuery(filesQuery(id));
+	if (!data?.files?.length) return <span className="chat-empty" role="status">{!data ? "Loading…" : data.error || "No files"}</span>;
+	return data.files.map(({ path }) => (
+		<button
+			key={path}
+			type="button"
+			className="nav-row project-file-link"
+			title={path}
+			onClick={() => {
+				closeDrawer();
+				void viewProjectFile(id, path).catch(failed);
+			}}
+		>
+			<span className="git-name">{path}</span>
+		</button>
+	));
 }
