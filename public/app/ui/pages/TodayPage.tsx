@@ -1,5 +1,5 @@
 import { PageSkeleton } from "./PageSkeleton.tsx";
-import { EmptyFace } from "./EmptyFace.tsx";
+import { EmptyIllustration } from "./EmptyIllustration.tsx";
 import { mainLabel, sessionHash } from "../../state.js";
 import { type ActivityEvent, activityQuery, type AttentionItem } from "../../store/activity.ts";
 import { useQuery } from "@tanstack/react-query";
@@ -455,7 +455,7 @@ export function TodayPage() {
 							<section className="today-next today-next-empty" aria-labelledby="today-next-title">
 								{failed.length === 2 ? (
 									<span className="today-empty-icon" aria-hidden="true"><Icon path={BELL_ICON} size={20} /></span>
-								) : <EmptyFace icon={BELL_ICON} asleep={!running.length} />}
+								) : <EmptyIllustration kind="today" />}
 								<h2 id="today-next-title" className="today-empty-title">
 									{failed.length === 2 ? "Couldn't load reminders or jobs" : running.length ? "Nothing else coming up" : "Nothing scheduled"}
 								</h2>

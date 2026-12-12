@@ -1,5 +1,5 @@
 /* Each refresh of the bar draws it again in place: the scroll stays, and so does an edit in progress */
-import { EmptyFace } from "../pages/EmptyFace.tsx";
+import { EmptyIllustration } from "../pages/EmptyIllustration.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDiscardFile } from "../common/confirm.ts";
@@ -590,7 +590,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 				</ul>
 			) : full !== undefined ? (
 				<div className="page-empty project-empty">
-					<EmptyFace icon={PLUS_ICON} />
+					<EmptyIllustration kind="sessions" />
 					<p>No sessions yet. Each session gets its own chat, branch, and pull request.</p>
 				</div>
 			) : !failed ? (
@@ -817,7 +817,7 @@ function FolderCard({ project, listed, trashed, open, onFold }: { project: Proje
 					<p className="project-hint">Could not list the files: {listed.error}</p>
 				) : !listed.files?.length ? (
 					<div className="page-empty project-empty">
-						<EmptyFace icon={FILE_ICON} />
+						<EmptyIllustration kind="files" />
 						<p>Files you upload, and files the agent makes while it works here, are kept in this project.</p>
 						<button type="button" className="ghost" onClick={() => pickProjectFiles(id)}>
 							Upload files

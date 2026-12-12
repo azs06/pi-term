@@ -1,5 +1,5 @@
 import { PageSkeleton } from "../pages/PageSkeleton.tsx";
-import { EmptyFace } from "../pages/EmptyFace.tsx";
+import { EmptyIllustration } from "../pages/EmptyIllustration.tsx";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
@@ -260,7 +260,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 		return (
 			<div className="files-alone-stage">
 				<div className="files-alone-card">
-					<EmptyFace icon={FOLDER_ICON} />
+					<EmptyIllustration kind="folder" />
 					<h2 className="files-alone-title">No folders shared yet</h2>
 					<p className="files-alone-copy">
 						{machine ? `${machine} has no folders exposed yet. ` : ""}Add directories to your runner's folder access list to browse them here.
@@ -605,7 +605,7 @@ function DirectoryView({
 					</div>
 				) : dir?.status === "ready" && entries.length === 0 ? (
 					<div className="empty-state files-empty-inner">
-						<EmptyFace icon={FOLDER_ICON} />
+						<EmptyIllustration kind="folder" />
 						<h2 className="empty-state-title">This folder is empty</h2>
 						<p className="empty-state-body">
 							No visible files in <code className="files-inline-code">{path}</code>. Hidden dotfiles are excluded from the browser.

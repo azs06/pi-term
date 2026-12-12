@@ -2104,32 +2104,26 @@
 }
 
 .empty-illustration {
-	position: relative;
-	display: inline-flex;
-	margin: var(--space-2) auto;
+	display: block;
+	width: var(--size-96);
+	height: auto;
+	max-width: 100%;
+	margin: var(--space-1) auto;
 }
-.empty-illustration .agent-avatar {
-	width: var(--size-44);
-	height: var(--size-44);
-	border-radius: var(--radius-lg);
+@media (prefers-reduced-motion: no-preference) {
+	.empty-illustration {
+		animation: illustration-in var(--duration-slow) var(--ease-emphasized);
+	}
 }
-.empty-illustration-badge {
-	position: absolute;
-	bottom: calc(-1 * var(--space-1));
-	right: calc(-1 * var(--space-2));
-	display: grid;
-	place-items: center;
-	width: var(--size-22);
-	height: var(--size-22);
-	background: var(--color-raised);
-	color: var(--color-accent);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-full);
-	box-shadow: var(--shadow-1);
+@keyframes illustration-in {
+	from {
+		opacity: 0;
+		transform: translateY(var(--space-1)) scale(.96);
+	}
 }
-
 .project-empty > .empty-illustration {
-	margin: var(--space-1) var(--space-2) var(--space-1) 0;
+	width: var(--size-64);
+	margin: var(--space-1) 0;
 }
 .project-empty > p {
 	flex-basis: var(--size-160);
