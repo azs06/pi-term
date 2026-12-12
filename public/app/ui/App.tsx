@@ -15,6 +15,7 @@ import { MachineSheet } from "./machines/MachineSheet.tsx";
 import { ConfirmDialog } from "./common/ConfirmDialog.tsx";
 import { Guard } from "./common/Guard.tsx";
 import { MenuHost } from "./common/Menu.tsx";
+import { Tooltip } from "./common/Tooltip.tsx";
 import { Toast } from "./common/Toast.tsx";
 import { UpdateNotice } from "./common/UpdateNotice.tsx";
 import { AddMenu } from "./composer/AddMenu.tsx";
@@ -240,6 +241,7 @@ export function App() {
 			<LoadParts />
 			{/* The page's one popover menu, last in the body */}
 			<MenuHost />
+			<Tooltip />
 		</>
 	);
 }

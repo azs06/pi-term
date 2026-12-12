@@ -3,7 +3,8 @@
  * from the input (the phone's keyboard stays up).
  */
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useExitContent } from "../common/useExitContent.ts";
+import { useMemo, useRef } from "react";
 import { agentRows, MAIN_CONVERSATION, mainTile } from "../../state.js";
 import { useConnected, useConv, useShallow } from "../../store/hooks.ts";
 import { projectsQuery } from "../../store/projects.ts";
@@ -93,12 +94,14 @@ export const MENU_ID = "mention-menu";
 export const rowId = (index: number) => `mention-row-${index}`;
 
 export function MentionMenu({ candidates, active, onPick, onHover }: { candidates: readonly Candidate[]; active: number; onPick: (candidate: Candidate) => void; onHover: (index: number) => void }) {
-	if (candidates.length === 0) return null;
+	const surface = useRef<HTMLDivElement>(null);
+	const rows = useExitContent(candidates.length ? candidates : undefined, surface);
+	if (!rows) return null;
 	return (
-		<div id={MENU_ID} className="mention-menu surface-raised" role="listbox" aria-label="Tag something">
-			{candidates.map((candidate, index) => (
+		<div ref={surface} inert={!candidates.length} id={MENU_ID} className="mention-menu surface-raised" role="listbox" aria-label="Tag something">
+			{rows.map((candidate, index) => (
 				<div key={candidate.key} role="presentation">
-					{(index === 0 || candidates[index - 1]?.section !== candidate.section) && (
+					{(index === 0 || rows[index - 1]?.section !== candidate.section) && (
 						<div className="mention-section" role="presentation">
 							{candidate.section}
 						</div>

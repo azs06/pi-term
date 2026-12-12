@@ -1,5 +1,6 @@
 /* 20×20 stroke-1.5 SVG paths, kept in one place so an action or concept draws the same shape everywhere */
 
+export const USAGE_ICON = "M4.5 16V10M10 16V4.5M15.5 16V7.5M3 16h14";
 export const FOLDER_ICON = "M3 6a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 7.8v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5Z";
 /** A repo cloned on a machine, whatever its host: GitHub's book with its bookmark. */
 export const REPO_ICON = "M5 3.5h10v13H5A1.5 1.5 0 0 1 3.5 15V5A1.5 1.5 0 0 1 5 3.5ZM3.5 15A1.5 1.5 0 0 1 5 13.5h10M7 3.5v6l1.5-1 1.5 1v-6";

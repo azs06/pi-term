@@ -3,7 +3,7 @@
  * React keeps each row's element, so a <details> the user opened stays open while its row changes.
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentAskParts, askBody, askNotSent, askNotSentBody, askParts, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, markdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
@@ -560,47 +560,50 @@ function Ask({ item }: { item: AskItem }) {
 	const focus = useConv(useShallow((c) => ({ agentId: c.focus.agentId, title: c.focus.title, kind: c.focus.kind })));
 	const asker = useAgentMeta(focus.agentId);
 	const askerName = asker?.name || (focus.kind === "agent" && focus.title ? focus.title : "This agent");
-	const askerTile = asker
-		? { name: asker.name, avatar: asker.avatar, ...(asker.color && { color: asker.color }), ...(asker.face && { face: asker.face }) }
-		: focus.kind === "agent" && focus.title
-			? { name: focus.title }
-			: undefined;
-	const parts = askParts(item, main);
+	const askerTile = asker ?? { name: askerName };
+	const target = `${main}'s memory`;
+	const state = askState(item);
 	const body = askBody(item, main);
+	const from = <Avatar agent={askerTile} className="agent-avatar agent-tile ask-tile" />;
+	const to = <Avatar agent={mainTile} className="agent-avatar agent-tile ask-tile" />;
 	return (
 		<li className="item ask" data-status={item.status} data-error={item.isError ? "true" : undefined}>
+			{/* Leave open uncontrolled. Completion keeps a reader's choice, including during streaming. */}
 			<details className="ask-disclosure">
 				<summary>
 					<Icon path={CHEVRON_RIGHT} size={14} />
-					<Avatar agent={mainTile} className="agent-avatar agent-tile ask-tile" />
-					<span className="ask-who">
-						<span className="ask-verb">{parts.verb}</span> <span className="ask-target">{parts.target}</span>
+					<span className="ask-participants">
+						{from}
+						<span className="ask-name">{askerName}</span>
+						<span aria-hidden="true" className="ask-direction">→</span>
+						<span className="visually-hidden"> asks </span>
+						{to}
+						<span className="ask-name">{target}</span>
 					</span>
-					<span className="ask-state">{`· ${parts.state}`}</span>
-					{parts.preview && (
-						<span className="ask-preview" data-kind={parts.previewKind}>
-							{parts.preview}
-						</span>
-					)}
+					<span className="ask-state" role="status">
+						{state === "answered" ? (
+							<>
+								<Icon path={CHECK} size={16} />
+								<span className="visually-hidden">Answered</span>
+							</>
+						) : state === "asking…" ? (
+							<>
+								<span className="ask-dots" aria-hidden="true"><span /><span /><span /></span>
+								<span className="visually-hidden">Waiting for an answer</span>
+							</>
+						) : item.isError ? "Failed" : "No answer"}
+					</span>
+					{item.question && <span className="ask-preview">{item.question}</span>}
 				</summary>
 				<div className="ask-rail">
 					<div className="ask-turn">
-						<div className="ask-turn-head">
-							{askerTile && <Avatar agent={askerTile} className="agent-avatar agent-tile ask-asker-tile" />}
-							<span className="ask-turn-label">
-								<span className="ask-turn-actor">{askerName}</span> asked
-							</span>
-						</div>
+						{from}
+						<span className="ask-turn-actor">{askerName}</span>
 						<p className="ask-prompt">{item.question}</p>
 					</div>
 					<div className="ask-turn ask-answer">
-						<div className="ask-turn-head">
-							<span className="ask-turn-label">
-								<span className="ask-turn-actor">{parts.target}</span>
-								{parts.answerVerb ? ` ${parts.answerVerb}` : ""}
-							</span>
-						</div>
-						{/* The reader answers in Markdown, as any reply does: rendered (and sanitized) like one. */}
+						{to}
+						<span className="ask-turn-actor">{target}</span>
 						{"markdown" in body ? <AskAnswer text={body.markdown} live={item.status !== "done"} /> : <div className="body ask-empty">{body.text}</div>}
 					</div>
 				</div>

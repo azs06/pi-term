@@ -18,7 +18,7 @@
  *   runners: Runner[],
  *   machine?: ChatMachine | null,
  *   machineOf?: number,
- *   choices: { value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
+ *   choices: { value: string, label: string, contextWindow?: number, viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
@@ -1017,51 +1017,6 @@ export function askBody(item, main = mainLabel()) {
 	return { text: item.status === "done" ? "(no answer)" : `${main}'s memory is looking…` };
 }
 
-function stripInlineMarkdown(line) {
-	return line
-		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-		.replace(/`([^`]+)`/g, "$1")
-		.replace(/(\*\*|__|~~)(.*?)\1/g, "$2")
-		.replace(/(^|[\s(])([*_])([^*_]+)\2(?=[\s).,!?:;]|$)/g, "$1$3")
-		.replace(/\s+/g, " ")
-		.trim();
-}
-
-/**
- * First prose sentence from an `ask_main` Markdown answer for the collapsed preview: skips fenced code blocks,
- * horizontal rules, and (when prose follows) headings, then strips Markdown markers.
- * @param {string} text
- * @returns {string}
- */
-export function askGist(text) {
-	if (typeof text !== "string" || !text.trim()) return "";
-	let inFence = false;
-	let fallback = "";
-	let prose = "";
-	for (const raw of text.split(/\r?\n/)) {
-		const trimmed = raw.trim();
-		if (/^```/.test(trimmed)) {
-			inFence = !inFence;
-			continue;
-		}
-		if (inFence || !trimmed || /^[-*_]{3,}$/.test(trimmed)) continue;
-		const isHeading = /^#{1,6}\s+/.test(trimmed);
-		const isList = /^(?:[-*+]|\d+[.)])\s+/.test(trimmed);
-		const stripped = stripInlineMarkdown(trimmed.replace(/^>\s*/, "").replace(/^#{1,6}\s+/, "").replace(/^(?:[-*+]|\d+[.)])\s+/, ""));
-		if (!stripped) continue;
-		if (!fallback) fallback = stripped;
-		if (!isHeading && !isList) {
-			prose = stripped;
-			break;
-		}
-	}
-	const chosen = prose || fallback;
-	if (!chosen) return "";
-	const sentence = chosen.match(/^(.+?[.!?])(?:\s|$)/);
-	return sentence ? sentence[1] : chosen;
-}
-
 /**
  * A coding session card (Main's `coding_session` start or continue): its title, the session it went to (the result's
  * first line is `Session <id> "<title>" (…)`, src/sessions/extension.ts), and its state words.
@@ -1107,28 +1062,6 @@ export function askState(item) {
 	if (item.isError) return "no answer";
 	const output = item.result ?? item.output ?? "";
 	return output.trim() ? "answered" : "no answer";
-}
-
-/**
- * @param {{ question?: string, status?: string, isError?: boolean, result?: string, output?: string }} item
- * @param {string} [main]
- * @returns {{ verb: string, target: string, state: string, preview: string, previewKind: "question" | "answer" | "error" | "empty", answerVerb: string }}
- */
-export function askParts(item, main = mainLabel()) {
-	const target = `${main}'s memory`;
-	const state = askState(item);
-	const output = (item.result ?? item.output ?? "").trim();
-	const firstLine = (value) => (typeof value === "string" ? value.trim().split(/\r?\n/)[0].replace(/\s+/g, " ").trim() : "");
-	if (item.status !== "done") {
-		return { verb: "Asking", target, state, preview: firstLine(item.question), previewKind: "question", answerVerb: "" };
-	}
-	if (item.isError) {
-		return { verb: "Asked", target, state, preview: firstLine(output), previewKind: "error", answerVerb: "couldn't answer" };
-	}
-	if (!output) {
-		return { verb: "Asked", target, state, preview: "", previewKind: "empty", answerVerb: "had no answer" };
-	}
-	return { verb: "Asked", target, state, preview: askGist(output), previewKind: "answer", answerVerb: "answered" };
 }
 
 /**
@@ -1539,7 +1472,7 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 		else if (block.type === "thinking" && block.thinking) items.push({ kind: "thinking", id: key, text: block.thinking, live });
 		// A reaction shows on the message it is for, not as work.
 		else if (block.type === "toolCall" && block.name === "react") return;
-		// An agent's question to Main's memory (src/agents/profile.ts): a card of its own, "Asked Main: …", not a burst of work.
+		// An agent's question to Main's memory (src/agents/profile.ts): a disclosure of its own, outside tool bursts.
 		else if (block.type === "toolCall" && block.name === "ask_main") {
 			const item = { kind: "ask", id: key, callId: block.id, question: String(block.arguments?.question ?? ""), status: live ? "pending" : "running", output: "" };
 			items.push(item);
@@ -1669,6 +1602,9 @@ export function meter(state) {
 		if (entry.kind === "pi.assistant" && entry.model?.[0]?.usage) last = entry.model[0];
 	}
 	const u = last?.usage;
+	const lastModel = last?.provider && last?.model ? `${last.provider}/${last.model}` : undefined;
+	// A fallback can answer in place of the selected model. Only its own window applies.
+	const contextWindow = lastModel ? state.choices?.find((choice) => choice.value === lastModel)?.contextWindow : undefined;
 	// Memory's summaries are the main chat's: another chat (a thread, an agent's) doesn't carry their spend.
 	const memory = (state.focusId ?? MAIN_CONVERSATION) === MAIN_CONVERSATION ? (state.memorySpend ?? 0) : 0;
 	return {
@@ -1677,7 +1613,8 @@ export function meter(state) {
 		memory,
 		context: u ? (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : undefined,
 		lastCost: u?.cost?.total,
-		lastModel: last?.provider && last?.model ? `${last.provider}/${last.model}` : undefined,
+		lastModel,
+		contextWindow,
 	};
 }
 

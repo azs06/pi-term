@@ -1,3 +1,4 @@
+import { toast } from "../../lib/toast.ts";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -186,6 +187,7 @@ function ConnectorToolRow({ server, tool, failed }: { server: string; tool: Conn
 						const ask = checked === !tool.readOnly ? null : checked;
 						try {
 							await api(`/connectors/${encodeURIComponent(server)}/tools/${encodeURIComponent(tool.name)}`, { method: "PUT", body: JSON.stringify({ ask }) });
+							toast("success", "Tool setting saved.");
 						} catch (error) {
 							setPending(!checked);
 							failed((error as Error).message);

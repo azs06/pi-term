@@ -89,12 +89,7 @@ export type Finding = { key: string; value: number; what: string };
  */
 export type Allowed = Record<string, { worst: number; why: string }>;
 export const EXCEPTIONS: { contrast: Allowed; targets: Allowed } = {
-	contrast: {
-		// The swatch of --color-text-faint draws the role in its own colour: decorative and disabled words, below 4.5:1
-		// on purpose (docs/design-system.md §3.3).
-		'foundations light span.sg-swatch[text-faint] "Aa"': { worst: 3.35, why: "the faint role's own swatch" },
-		'foundations dark span.sg-swatch[text-faint] "Aa"': { worst: 4.05, why: "the faint role's own swatch" },
-	},
+	contrast: {},
 	targets: {},
 };
 

@@ -2003,6 +2003,22 @@ textarea.project-notes-field {
 	background: transparent;
 	color: var(--color-text-muted);
 }
+.toast[data-level="success"]:not([hidden]) {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+}
+.toast[data-level="success"] .icon {
+	color: var(--color-success);
+}
+@keyframes check-draw {
+	from { stroke-dashoffset: 24; }
+}
+.toast[data-level="success"] .icon path,
+.setting-saved .icon path {
+	stroke-dasharray: 24;
+	animation: check-draw var(--duration-slow) var(--ease-decelerate);
+}
 .toast[data-level="error"] {
 	color: var(--color-danger);
 	border-color: currentColor;

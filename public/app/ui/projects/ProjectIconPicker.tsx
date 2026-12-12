@@ -1,3 +1,4 @@
+import { useExitContent } from "../common/useExitContent.ts";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { emojiAvatar } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
@@ -60,6 +61,7 @@ export function ProjectIconPicker({ project, size = 18 }: { project: Project; si
 	const open = useLocal((s) => s.iconPicker === project.id);
 	const button = useRef<HTMLButtonElement>(null);
 	const pop = useRef<HTMLDivElement>(null);
+	const visible = useExitContent(open || undefined, pop);
 	const [tab, setTab] = useState<Tab>(() => (emojiAvatar(project.icon) ? "emoji" : "icons"));
 
 	useEffect(() => () => setProjectIconPicker(undefined), [project.id]);
@@ -111,10 +113,10 @@ export function ProjectIconPicker({ project, size = 18 }: { project: Project; si
 			>
 				<ProjectGlyph project={project} size={size} />
 			</button>
-			{open && (
+			{visible && (
 				<>
-					<div className="project-icon-scrim" aria-hidden="true" onClick={close}></div>
-					<div className="project-icon-pop surface-raised" role="dialog" aria-label={`Change icon for ${project.name}`} ref={pop} onKeyDown={onKeyDown}>
+					<div hidden={!open} className="project-icon-scrim" aria-hidden="true" onClick={close}></div>
+					<div inert={!open} className="project-icon-pop surface-raised" role="dialog" aria-label={`Change icon for ${project.name}`} ref={pop} onKeyDown={onKeyDown}>
 						<div className="project-icon-pop-head">
 							<div className="segmented project-icon-tabs" role="group" aria-label="Icon type">
 								<button type="button" aria-pressed={tab === "icons"} onClick={() => setTab("icons")}>

@@ -14,29 +14,29 @@
 :root {
 	/* Tier 1: scales. -lN / -dN are the light and dark values; -N is the one the color-scheme picks. */
 	--gray-l1: #fcfcfd;
-	--gray-l2: #f5f6f8;
-	--gray-l3: #f1f3f6;
-	--gray-l4: #e7eaee;
-	--gray-l5: #dee2e7;
-	--gray-l6: #d9dde3;
-	--gray-l7: #cfd4dc;
-	--gray-l8: #b6bec9;
-	--gray-l9: #868d96;
-	--gray-l10: #747b84;
-	--gray-l11: #5c626b;
-	--gray-l12: #101214;
-	--gray-d1: #0d0e10;
-	--gray-d2: #121315;
-	--gray-d3: #1c1e21;
-	--gray-d4: #26292d;
-	--gray-d5: #2b2e34;
-	--gray-d6: #2d3138;
-	--gray-d7: #363b44;
-	--gray-d8: #5d626a;
-	--gray-d9: #6f7680;
-	--gray-d10: #7b828c;
-	--gray-d11: #a0a6af;
-	--gray-d12: #f1f2f3;
+	--gray-l2: #f6f6f5;
+	--gray-l3: #f1f1ef;
+	--gray-l4: #eaeae8;
+	--gray-l5: #e2e2df;
+	--gray-l6: #e7e7e5;
+	--gray-l7: #d4d4d1;
+	--gray-l8: #babbb6;
+	--gray-l9: #858580;
+	--gray-l10: #73736e;
+	--gray-l11: #5e5e5b;
+	--gray-l12: #1c1c1c;
+	--gray-d1: #10100f;
+	--gray-d2: #161615;
+	--gray-d3: #1e1e1d;
+	--gray-d4: #2a2a28;
+	--gray-d5: #30302e;
+	--gray-d6: #323230;
+	--gray-d7: #393936;
+	--gray-d8: #62625e;
+	--gray-d9: #757572;
+	--gray-d10: #81817e;
+	--gray-d11: #a6a6a2;
+	--gray-d12: #f2f2f0;
 	--gray-1: light-dark(var(--gray-l1), var(--gray-d1));
 	--gray-2: light-dark(var(--gray-l2), var(--gray-d2));
 	--gray-3: light-dark(var(--gray-l3), var(--gray-d3));
@@ -50,13 +50,13 @@
 	--gray-11: light-dark(var(--gray-l11), var(--gray-d11));
 	--gray-12: light-dark(var(--gray-l12), var(--gray-d12));
 	--sand-l1: #fdfdfc;
-	--sand-l2: #faf9f7;
-	--sand-l3: #f5f3ef;
-	--sand-l4: #efece6;
-	--sand-l5: #e8e4db;
-	--sand-l6: #e2ded5;
-	--sand-l7: #d3cfc7;
-	--sand-l8: #bdb8af;
+	--sand-l2: #f8f8f7;
+	--sand-l3: #f1f1ef;
+	--sand-l4: #eaeae8;
+	--sand-l5: #e2e2df;
+	--sand-l6: #e7e7e5;
+	--sand-l7: #d6d5d1;
+	--sand-l8: #bebcb4;
 	--sand-l9: #8b877e;
 	--sand-l10: #79756d;
 	--sand-l11: #625f59;
@@ -318,7 +318,7 @@
 	 *   badge     a count or state in a pill (unread, a tab's count); with .tabular
 	 */
 	--type-display: 600 28px/36px var(--font-sans);
-	--type-title-1: 600 20px/28px var(--font-sans);
+	--type-title-1: 600 22px/28px var(--font-sans);
 	--type-title-2: 600 16px/24px var(--font-sans);
 	--type-title-3: 600 14px/20px var(--font-sans);
 	--type-label: 500 14px/20px var(--font-sans);
@@ -354,7 +354,7 @@
 	--glyph-size-30: 30px;
 	--glyph-size-38: 38px;
 	--tracking-display: -0.02em;
-	--tracking-title: -0.01em;
+	--tracking-title: -0.02em;
 	--tracking-overline: 0.06em;
 	/* A code read out and typed on another device (the pairing code): its characters spaced apart. */
 	--tracking-code: 0.08em;
@@ -449,6 +449,8 @@
 	   control: a raised control on a fill (a thumb, a knob) · up: a bar docked at the foot · highlight: a solid's top. */
 	--shadow-1: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3));
 	--shadow-2: 0 1px 2px light-dark(rgb(16 18 20 / 0.05), rgb(0 0 0 / 0.3)), 0 3px 8px light-dark(rgb(16 18 20 / 0.09), rgb(0 0 0 / 0.42));
+	--shadow-composer: 0 1px 3px light-dark(rgb(28 28 28 / 0.05), rgb(0 0 0 / 0.24)), 0 6px 24px light-dark(rgb(28 28 28 / 0.08), rgb(0 0 0 / 0.32));
+	--shadow-composer-focus: 0 0 0 4px light-dark(rgb(36 86 214 / 0.09), rgb(127 168 255 / 0.13)), var(--shadow-composer);
 	--shadow-3: 0 4px 16px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.5)), 0 1px 2px light-dark(rgb(16 18 20 / 0.04), rgb(0 0 0 / 0.4));
 	--shadow-4: 0 18px 40px light-dark(rgb(16 18 20 / 0.14), rgb(0 0 0 / 0.7)), 0 2px 8px light-dark(rgb(16 18 20 / 0.08), rgb(0 0 0 / 0.55));
 	--shadow-control: 0 0 0 1px light-dark(rgb(16 18 20 / 0.08), rgb(255 255 255 / 0.1)), 0 1px 3px light-dark(rgb(16 18 20 / 0.1), rgb(0 0 0 / 0.45));
@@ -561,7 +563,7 @@
 	--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
-	--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-text-faint: light-dark(var(--gray-l10), var(--gray-d10));
 	--color-border-subtle: light-dark(var(--gray-l6), var(--gray-d6));
 	--color-border: light-dark(var(--gray-l7), var(--gray-d7));
 	--color-border-hover: light-dark(var(--gray-l8), var(--gray-d8));
@@ -571,7 +573,7 @@
 	--color-primary: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-l12) 86%, #ffffff), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d2)));
 	--color-on-primary: light-dark(#ffffff, var(--gray-d1));
-	--color-focus: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-focus: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
 	--color-on-selected: #ffffff;
 	--color-selected-edge: light-dark(var(--gray-l12), var(--gray-d12));
@@ -639,7 +641,7 @@
 	--color-halo: light-dark(color-mix(in srgb, var(--gray-l12) 18%, transparent), color-mix(in srgb, var(--gray-d12) 18%, transparent));
 	--color-success-halo: light-dark(color-mix(in srgb, var(--green-l9) 22%, transparent), color-mix(in srgb, var(--green-d11) 22%, transparent));
 	--color-warning-halo: light-dark(color-mix(in srgb, var(--amber-l9) 22%, transparent), color-mix(in srgb, var(--amber-d9) 22%, transparent));
-	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-keyword: light-dark(#b42371, #f682b0);
 	--code-token-string: light-dark(#2f7a3e, #7cc78d);
 	--code-token-function: light-dark(#6e48c4, #c4a2f5);
 	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
@@ -662,7 +664,7 @@
 	--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
-	--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-text-faint: light-dark(var(--gray-l10), var(--gray-d10));
 	--color-border-subtle: light-dark(var(--gray-l6), var(--gray-d6));
 	--color-border: light-dark(var(--gray-l7), var(--gray-d7));
 	--color-border-hover: light-dark(var(--gray-l8), var(--gray-d8));
@@ -672,7 +674,7 @@
 	--color-primary: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-l12) 86%, #ffffff), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d2)));
 	--color-on-primary: light-dark(#ffffff, var(--gray-d1));
-	--color-focus: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-focus: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
 	--color-on-selected: #ffffff;
 	--color-selected-edge: light-dark(var(--gray-l12), var(--gray-d12));
@@ -740,7 +742,7 @@
 	--color-halo: light-dark(color-mix(in srgb, var(--gray-l12) 18%, transparent), color-mix(in srgb, var(--gray-d12) 18%, transparent));
 	--color-success-halo: light-dark(color-mix(in srgb, var(--green-l9) 22%, transparent), color-mix(in srgb, var(--green-d11) 22%, transparent));
 	--color-warning-halo: light-dark(color-mix(in srgb, var(--amber-l9) 22%, transparent), color-mix(in srgb, var(--amber-d9) 22%, transparent));
-	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-keyword: light-dark(#b42371, #f682b0);
 	--code-token-string: light-dark(#2f7a3e, #7cc78d);
 	--code-token-function: light-dark(#6e48c4, #c4a2f5);
 	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
@@ -765,7 +767,7 @@
 	--color-tint-active: light-dark(color-mix(in srgb, var(--sand-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--sand-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--sand-l11), var(--gray-d11));
-	--color-text-faint: light-dark(var(--sand-l9), var(--gray-d9));
+	--color-text-faint: light-dark(var(--sand-l10), var(--gray-d10));
 	--color-border-subtle: light-dark(var(--sand-l6), var(--gray-d6));
 	--color-border: light-dark(var(--sand-l7), var(--gray-d7));
 	--color-border-hover: light-dark(var(--sand-l8), var(--gray-d8));
@@ -775,7 +777,7 @@
 	--color-primary: light-dark(var(--sand-l12), var(--gray-d12));
 	--color-primary-hover: light-dark(color-mix(in srgb, var(--sand-l12) 86%, var(--sand-l2)), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d1)));
 	--color-on-primary: light-dark(var(--sand-l2), var(--gray-d1));
-	--color-focus: light-dark(var(--sand-l12), var(--gray-d12));
+	--color-focus: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-selected: light-dark(var(--sand-l12), var(--gray-d8));
 	--color-on-selected: light-dark(var(--sand-l2), #ffffff);
 	--color-selected-edge: light-dark(var(--sand-l12), var(--gray-d12));
@@ -790,7 +792,7 @@
 	--color-tooltip: light-dark(var(--sand-l12), var(--gray-d7));
 	--color-on-tooltip: light-dark(var(--sand-l2), var(--gray-d12));
 	--color-scrim: light-dark(rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.7));
-	--color-accent: light-dark(var(--sand-l12), var(--gray-d12));
+	--color-accent: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-accent-solid: light-dark(var(--sand-l12), var(--gray-d12));
 	--color-accent-solid-hover: light-dark(color-mix(in srgb, var(--sand-l12) 86%, var(--sand-l2)), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d1)));
 	--color-on-accent: light-dark(var(--sand-l2), var(--gray-d1));
@@ -843,7 +845,7 @@
 	--color-halo: light-dark(color-mix(in srgb, var(--sand-l12) 18%, transparent), color-mix(in srgb, var(--gray-d12) 18%, transparent));
 	--color-success-halo: light-dark(color-mix(in srgb, var(--green-l9) 22%, transparent), color-mix(in srgb, var(--green-d11) 22%, transparent));
 	--color-warning-halo: light-dark(color-mix(in srgb, var(--amber-l9) 22%, transparent), color-mix(in srgb, var(--amber-d9) 22%, transparent));
-	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-keyword: light-dark(#b42371, #f682b0);
 	--code-token-string: light-dark(#2f7a3e, #7cc78d);
 	--code-token-function: light-dark(#6e48c4, #c4a2f5);
 	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
@@ -868,7 +870,7 @@
 	--color-tint-active: color-mix(in srgb, var(--gray-d12) 10%, transparent);
 	--color-text: var(--gray-d12);
 	--color-text-muted: light-dark(var(--gray-d11), color-mix(in srgb, var(--gray-d11) 70%, var(--gray-d12)));
-	--color-text-faint: light-dark(var(--gray-d9), var(--gray-d10));
+	--color-text-faint: var(--gray-d10);
 	--color-border-subtle: color-mix(in srgb, var(--gray-d12) 12%, transparent);
 	--color-border: color-mix(in srgb, var(--gray-d12) 18%, transparent);
 	--color-border-hover: color-mix(in srgb, var(--gray-d12) 28%, transparent);
@@ -878,7 +880,7 @@
 	--color-primary: var(--gray-d12);
 	--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-d12) 86%, #17181a), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d5)));
 	--color-on-primary: light-dark(#17181a, var(--gray-d1));
-	--color-focus: var(--gray-d12);
+	--color-focus: var(--blue-d11);
 	--color-selected: light-dark(var(--gray-d8), var(--gray-d9));
 	--color-on-selected: #ffffff;
 	--color-selected-edge: var(--gray-d12);
@@ -946,7 +948,7 @@
 	--color-halo: color-mix(in srgb, var(--gray-d12) 18%, transparent);
 	--color-success-halo: color-mix(in srgb, var(--green-d11) 22%, transparent);
 	--color-warning-halo: color-mix(in srgb, var(--amber-d9) 22%, transparent);
-	--code-token-keyword: #f47fae;
+	--code-token-keyword: #f682b0;
 	--code-token-string: #7cc78d;
 	--code-token-function: #c4a2f5;
 	--code-token-constant: #7cb4f2;
@@ -971,7 +973,7 @@
 	--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 	--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
-	--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
+	--color-text-faint: light-dark(var(--gray-l10), var(--gray-d10));
 	--color-border-subtle: light-dark(var(--gray-l6), var(--gray-d7));
 	--color-border: light-dark(var(--gray-l7), var(--gray-d7));
 	--color-border-hover: light-dark(var(--gray-l8), var(--gray-d8));
@@ -981,7 +983,7 @@
 	--color-primary: light-dark(var(--gray-l12), var(--gray-d12));
 	--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-l12) 86%, #ffffff), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d3)));
 	--color-on-primary: light-dark(#ffffff, var(--gray-d1));
-	--color-focus: light-dark(var(--gray-l12), var(--gray-d12));
+	--color-focus: light-dark(var(--blue-l11), var(--blue-d11));
 	--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
 	--color-on-selected: #ffffff;
 	--color-selected-edge: light-dark(var(--gray-l12), var(--gray-d12));
@@ -1049,7 +1051,7 @@
 	--color-halo: light-dark(color-mix(in srgb, var(--gray-l12) 18%, transparent), color-mix(in srgb, var(--gray-d12) 18%, transparent));
 	--color-success-halo: light-dark(color-mix(in srgb, var(--green-l9) 22%, transparent), color-mix(in srgb, var(--green-d11) 22%, transparent));
 	--color-warning-halo: light-dark(color-mix(in srgb, var(--amber-l9) 22%, transparent), color-mix(in srgb, var(--amber-d9) 22%, transparent));
-	--code-token-keyword: light-dark(#b42371, #f47fae);
+	--code-token-keyword: light-dark(#b42371, #f682b0);
 	--code-token-string: light-dark(#2f7a3e, #7cc78d);
 	--code-token-function: light-dark(#6e48c4, #c4a2f5);
 	--code-token-constant: light-dark(#0b5cad, #7cb4f2);
@@ -1116,7 +1118,7 @@
 		--color-tint-active: light-dark(color-mix(in srgb, var(--gray-l12) 10%, transparent), color-mix(in srgb, var(--gray-d12) 10%, transparent));
 		--color-text: light-dark(var(--gray-l12), var(--gray-d12));
 		--color-text-muted: light-dark(var(--gray-l11), var(--gray-d11));
-		--color-text-faint: light-dark(var(--gray-l9), var(--gray-d9));
+		--color-text-faint: light-dark(var(--gray-l10), var(--gray-d10));
 		--color-border-subtle: light-dark(var(--gray-l6), var(--gray-d6));
 		--color-border: light-dark(var(--gray-l7), var(--gray-d7));
 		--color-border-hover: light-dark(var(--gray-l8), var(--gray-d8));
@@ -1126,7 +1128,7 @@
 		--color-primary: light-dark(var(--gray-l12), var(--gray-d12));
 		--color-primary-hover: light-dark(color-mix(in srgb, var(--gray-l12) 86%, #ffffff), color-mix(in srgb, var(--gray-d12) 86%, var(--gray-d2)));
 		--color-on-primary: light-dark(#ffffff, var(--gray-d1));
-		--color-focus: light-dark(var(--gray-l12), var(--gray-d12));
+		--color-focus: light-dark(var(--blue-l11), var(--blue-d11));
 		--color-selected: light-dark(var(--gray-l12), var(--gray-d8));
 		--color-on-selected: #ffffff;
 		--color-selected-edge: light-dark(var(--gray-l12), var(--gray-d12));
@@ -1194,7 +1196,7 @@
 		--color-halo: light-dark(color-mix(in srgb, var(--gray-l12) 18%, transparent), color-mix(in srgb, var(--gray-d12) 18%, transparent));
 		--color-success-halo: light-dark(color-mix(in srgb, var(--green-l9) 22%, transparent), color-mix(in srgb, var(--green-d11) 22%, transparent));
 		--color-warning-halo: light-dark(color-mix(in srgb, var(--amber-l9) 22%, transparent), color-mix(in srgb, var(--amber-d9) 22%, transparent));
-		--code-token-keyword: light-dark(#b42371, #f47fae);
+		--code-token-keyword: light-dark(#b42371, #f682b0);
 		--code-token-string: light-dark(#2f7a3e, #7cc78d);
 		--code-token-function: light-dark(#6e48c4, #c4a2f5);
 		--code-token-constant: light-dark(#0b5cad, #7cb4f2);

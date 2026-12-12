@@ -21,7 +21,7 @@ export const RETIRED_KEYS: readonly string[] = ["pi-term.style"];
 
 export const THEMES: readonly Theme[] = ["system", "light", "dark"];
 /** The page's colour in dark and light (style.css :root --bg), for the browser's own bar; index.html says the same. */
-export const PAGE_COLORS = { dark: "#121315", light: "#ffffff" } as const;
+export const PAGE_COLORS = { dark: "#161615", light: "#ffffff" } as const;
 /** The page's colour: a phone's top bar is the page's header too, so the browser's bar above it matches. */
 export function themeColor(theme: Theme, media: string): string {
 	const scheme = theme === "system" ? (media.includes("dark") ? "dark" : "light") : theme;

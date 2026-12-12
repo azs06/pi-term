@@ -44,18 +44,13 @@
 }
 
 :is(.memory-page, .settings) .settings-card {
-	--settings-pad-x: var(--space-6);
+	--settings-pad-x: var(--card-pad-x);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
 	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 	padding: 0 var(--settings-pad-x);
 	overflow: visible;
-}
-@media (max-width: 719px) {
-	:is(.memory-page, .settings) .settings-card {
-		--settings-pad-x: var(--space-4);
-	}
 }
 :is(.memory-page, .settings) .settings-card > :not([hidden]) {
 	border-top: 1px solid var(--color-border-faint);
@@ -65,13 +60,6 @@
 }
 :is(.memory-page, .settings) .settings-card > :not([hidden]):last-child {
 	border-bottom: 0;
-}
-#today.page-view {
-	padding-inline: var(--page-x);
-}
-#today .today-main {
-	max-width: none;
-	width: 100%;
 }
 .today-main,
 .today-schedule {
@@ -94,7 +82,6 @@
 	gap: var(--section-gap);
 }
 .usage-figure,
-.usage-empty,
 .usage-figure-chart,
 .usage-section {
 	background: var(--color-surface);
@@ -113,13 +100,6 @@
 .file-table,
 .file-table th {
 	background: var(--color-surface);
-}
-#agent-page.page-view {
-	padding-inline: var(--page-x);
-}
-#agent-page .agent-form {
-	max-width: none;
-	width: 100%;
 }
 .agent-form {
 	gap: var(--section-gap);
@@ -162,12 +142,12 @@
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: var(--space-2) var(--space-3);
-	margin-bottom: var(--space-5);
+	margin-bottom: var(--section-gap);
 }
 .artifact-search {
 	position: relative;
 	flex: 1 1 var(--size-240);
-	min-width: var(--size-200);
+	min-width: min(100%, var(--size-200));
 }
 .artifact-search-icon {
 	position: absolute;
@@ -223,7 +203,7 @@
 	border-color: var(--color-success-border);
 	color: var(--color-success);
 }
-.artifact-empty:not([hidden]) {
+.empty-panel:not([hidden]) {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -235,7 +215,7 @@
 	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-1);
 }
-.artifact-empty-icon {
+.empty-panel-icon {
 	display: inline-grid;
 	place-items: center;
 	width: var(--size-44);
@@ -246,13 +226,13 @@
 	background: var(--color-fill);
 	color: var(--color-text-muted);
 }
-.artifact-empty-title {
+.empty-panel-title {
 	font: var(--type-title-2);
 	letter-spacing: var(--tracking-title);
 	color: var(--color-text);
 	margin: 0;
 }
-.artifact-empty-copy {
+.empty-panel-copy {
 	font: var(--type-body);
 	color: var(--color-text-muted);
 	margin: 0;
@@ -316,7 +296,7 @@
 		gap: var(--section-gap);
 	}
 	.project-page .project-card {
-		padding: var(--space-5) var(--space-6);
+		padding: var(--card-pad-y) var(--card-pad-x);
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-xl);
@@ -324,11 +304,11 @@
 	}
 	.project-page .project-card-head {
 		min-height: 0;
-		margin: 0 0 var(--space-4);
+		margin: 0 0 var(--space-3);
 	}
 	.project-page #project-notes.project-card {
 		border-left: 1px solid var(--color-border-subtle);
-		padding: var(--space-5) var(--space-6);
+		padding: var(--card-pad-y) var(--card-pad-x);
 	}
 	/* The section head holds Add or Edit here */
 	.project-page .project-phone-edit {
@@ -2121,4 +2101,36 @@
 		border-top: 1px solid var(--color-border-overlay);
 		border-radius: var(--radius-xl) var(--radius-xl) 0 0;
 	}
+}
+
+.empty-illustration {
+	position: relative;
+	display: inline-flex;
+	margin: var(--space-2) auto;
+}
+.empty-illustration .agent-avatar {
+	width: var(--size-44);
+	height: var(--size-44);
+	border-radius: var(--radius-lg);
+}
+.empty-illustration-badge {
+	position: absolute;
+	bottom: calc(-1 * var(--space-1));
+	right: calc(-1 * var(--space-2));
+	display: grid;
+	place-items: center;
+	width: var(--size-22);
+	height: var(--size-22);
+	background: var(--color-raised);
+	color: var(--color-accent);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-full);
+	box-shadow: var(--shadow-1);
+}
+
+.project-empty > .empty-illustration {
+	margin: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+.project-empty > p {
+	flex-basis: var(--size-160);
 }

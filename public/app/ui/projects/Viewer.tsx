@@ -1,4 +1,6 @@
+import { toast } from "../../lib/toast.ts";
 import { type KeyboardEvent, useEffect, useState } from "react";
+import { useDiscardFile } from "../common/confirm.ts";
 import { markdown } from "../../lib/markdown.ts";
 import { authHeaders } from "../../store/queries.ts";
 import { CodeEditor } from "../common/CodeEditor.tsx";
@@ -55,6 +57,7 @@ export function Viewer() {
 		setTextState((prev) => (prev.status === "ready" ? { ...prev, saving: true, saveError: undefined } : prev));
 		try {
 			await shown.onSave(content);
+			toast("success", "File saved.");
 			// Refresh the blob URL so Download fetches the newly saved version without remounting the editor.
 			const current = local.getState().viewer;
 			if (current && current.seq === shown.seq && current.revoke) {
@@ -69,10 +72,9 @@ export function Viewer() {
 		}
 	};
 
+	const discard = useDiscardFile(shown?.seq);
 	const requestClose = () => {
-		if (saving) return;
-		if (dirty && !window.confirm("Discard unsaved changes?")) return;
-		closeViewer();
+		if (shown && !saving) discard(shown.name, dirty, closeViewer);
 	};
 
 	const onDialogKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
@@ -88,7 +90,8 @@ export function Viewer() {
 			open={shown !== undefined}
 			onClose={closeViewer}
 			onCancel={(event) => {
-				if (saving || (dirty && !window.confirm("Discard unsaved changes?"))) event.preventDefault();
+				event.preventDefault();
+				requestClose();
 			}}
 			onKeyDown={onDialogKeyDown}
 			id="viewer"
@@ -101,7 +104,7 @@ export function Viewer() {
 					{editable && ready && (dirty || saving) && (
 						<>
 							{!saving && <span className="viewer-dirty">Unsaved</span>}
-							<button type="button" id="viewer-save" className="primary viewer-save" disabled={saving} onClick={() => void save()}>
+							<button type="button" id="viewer-save" className="primary viewer-save" disabled={saving} aria-busy={saving || undefined} onClick={() => void save()}>
 								{saving ? "Saving…" : "Save"}
 							</button>
 						</>

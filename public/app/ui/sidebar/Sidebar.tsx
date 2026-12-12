@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { activityQuery } from "../../store/activity.ts";
@@ -10,7 +10,7 @@ import { goTo, showTab } from "../../store/route.ts";
 import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
 import { BrandMark, Icon } from "../common/Icon.tsx";
-import { CHEVRON_DOWN_ICON, CLOSE_ICON } from "../common/icons.ts";
+import { CHEVRON_DOWN_ICON, CLOSE_ICON, USAGE_ICON } from "../common/icons.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { ArtifactsCount, galleryQuery } from "../pages/ArtifactsPage.tsx";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
@@ -22,8 +22,6 @@ import { DrawerSwipe, drawerEls, PANEL_ICON, useDrawer } from "./drawer.tsx";
 import { MainRow } from "./MainRow.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
 
-type RailTip = { label: string; sub?: string; top: number };
-
 export function Sidebar() {
 	const open = useApp((s) => s.prefs.sidebarOpen);
 	const wide = useMediaQuery(MEDIA.wide);
@@ -31,26 +29,6 @@ export function Sidebar() {
 	const drawer = open && !wide;
 	const rail = wide && !open;
 	useDrawer(drawer);
-
-	const [tip, setTip] = useState<RailTip>();
-	const clearTip = useCallback(() => setTip(undefined), []);
-	const showTipFrom = useCallback(
-		(target: EventTarget | null) => {
-			if (!rail || !(target instanceof Element)) return;
-			const host = target.closest<HTMLElement>("[data-tip]");
-			const label = host?.dataset.tip?.trim();
-			if (!host || !label) {
-				setTip(undefined);
-				return;
-			}
-			const rect = host.getBoundingClientRect();
-			setTip({ label, sub: host.dataset.tipSub || undefined, top: rect.top + rect.height / 2 });
-		},
-		[rail],
-	);
-	useEffect(() => {
-		if (!rail) setTip(undefined);
-	}, [rail]);
 
 	const expandRail = () => {
 		setSidebar(true);
@@ -70,12 +48,6 @@ export function Sidebar() {
 				data-rail={rail ? "" : undefined}
 				inert={!open && !wide}
 				ref={(el) => void (drawerEls.aside = el)}
-				onPointerOver={(event) => showTipFrom(event.target)}
-				onPointerLeave={clearTip}
-				onFocus={(event) => showTipFrom(event.target)}
-				onBlur={clearTip}
-				onClick={clearTip}
-				onScrollCapture={clearTip}
 			>
 				<div className="sidebar-head">
 					{rail ? (
@@ -122,12 +94,6 @@ export function Sidebar() {
 					</div>
 				</div>
 			</aside>
-			{rail && tip && (
-				<span className="rail-tooltip" role="tooltip" style={{ top: `${Math.round(tip.top)}px` }}>
-					<span>{tip.label}</span>
-					{tip.sub && <span className="rail-tooltip-sub">{tip.sub}</span>}
-				</span>
-			)}
 			<WindowTitle />
 			<DrawerSwipe />
 		</>
@@ -210,7 +176,23 @@ function TodayCount() {
 	);
 }
 
+const viewKeys = ["today", "files", "artifacts", "memory", "usage"] as const;
+
 function Views() {
+	useEffect(() => {
+		const shortcut = (event: KeyboardEvent) => {
+			if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing || event.defaultPrevented) return;
+			if (!/^Digit[1-5]$/.test(event.code) || document.querySelector('dialog[open], [popover="auto"]:popover-open')) return;
+			if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+			const name = viewKeys[Number(event.code.slice(-1)) - 1];
+			if (!name) return;
+			event.preventDefault();
+			closeDrawer();
+			showTab(name);
+		};
+		window.addEventListener("keydown", shortcut);
+		return () => window.removeEventListener("keydown", shortcut);
+	}, []);
 	const tab = useTab();
 	const { data: activity } = useQuery(activityQuery);
 	const { data: artifacts = [] } = useQuery(galleryQuery);
@@ -220,9 +202,9 @@ function Views() {
 		id: `nav-${name}`,
 		"aria-current": tab === name ? ("page" as const) : undefined,
 		"aria-label": sub ? `${label} (${sub})` : label,
-		title: sub ? `${label} · ${sub}` : label,
-		"data-tip": label,
-		"data-tip-sub": sub,
+		"aria-keyshortcuts": `Alt+Shift+${viewKeys.indexOf(name) + 1}`,
+		"data-tip": sub ? `${label} · ${sub}` : label,
+		"data-tip-sub": `Alt+Shift+${viewKeys.indexOf(name) + 1}`,
 		// Picking a view closes the drawer on a phone; a docked sidebar stays.
 		onClick: () => {
 			closeDrawer();
@@ -250,7 +232,7 @@ function Views() {
 				<span className="view-pill-label">Memory</span>
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("usage", "Usage")}>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 16V10M10 16V4.5M15.5 16V7.5M3 16h14" /></svg>
+				<Icon path={USAGE_ICON} />
 				<span className="view-pill-label">Usage</span>
 			</button>
 		</nav>

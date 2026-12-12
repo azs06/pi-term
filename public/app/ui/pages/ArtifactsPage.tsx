@@ -1,3 +1,4 @@
+import { EmptyFace } from "./EmptyFace.tsx";
 import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
 import { memo, type ReactNode, useEffect, useState } from "react";
@@ -104,12 +105,10 @@ export function ArtifactsPage() {
 					)}
 				</div>
 			)}
-			<div id="artifacts-empty" className="artifact-empty" hidden={artifacts.length > 0}>
-				<span className="artifact-empty-icon" aria-hidden="true">
-					<Icon path={ARTIFACTS_ICON} size={20} />
-				</span>
-				<h2 className="artifact-empty-title">No artifacts yet</h2>
-				<p className="artifact-empty-copy">Pages, small apps, and shared files from {mainLabel()} appear here with links to open or share.</p>
+			<div id="artifacts-empty" className="empty-panel" hidden={artifacts.length > 0}>
+				<EmptyFace icon={ARTIFACTS_ICON} />
+				<h2 className="empty-panel-title">No artifacts yet</h2>
+				<p className="empty-panel-copy">Pages, small apps, and shared files from {mainLabel()} appear here with links to open or share.</p>
 				<button type="button" className="primary artifact-empty-cta" onClick={() => askMain("Make me a page that ")}>
 					<Icon path={PLUS_ICON} size={15} />
 					New page
@@ -124,9 +123,9 @@ export function ArtifactsPage() {
 				</div>
 			</div>
 			{artifacts.length > 0 && cards.length === 0 ? (
-				<div className="artifact-empty is-filtered">
-					<h2 className="artifact-empty-title">No matching artifacts</h2>
-					<p className="artifact-empty-copy">Try a different search term or clear your active filters.</p>
+				<div className="empty-panel is-filtered">
+					<h2 className="empty-panel-title">No matching artifacts</h2>
+					<p className="empty-panel-copy">Try a different search term or clear your active filters.</p>
 					<button
 						type="button"
 						className="ghost"
@@ -190,7 +189,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 					onClick={async () => {
 						try {
 							await navigator.clipboard.writeText(item.publicUrl ?? item.url);
-							toast("info", item.publicUrl ? "Public link copied." : "Link copied.");
+							toast("success", item.publicUrl ? "Public link copied." : "Link copied.");
 						} catch {
 							toast("error", "Could not copy the link.");
 						}
@@ -412,7 +411,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 					closeMenu();
 					try {
 						await navigator.clipboard.writeText(item.publicUrl ?? item.url);
-						toast("info", item.publicUrl ? "Public link copied." : "Link copied.");
+						toast("success", item.publicUrl ? "Public link copied." : "Link copied.");
 					} catch {
 						toast("error", "Could not copy the link.");
 					}

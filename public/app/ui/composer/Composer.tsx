@@ -64,6 +64,8 @@ const Meter = memo(function Meter() {
 	const named = (id: string) => modelLabel({ choices }, id);
 	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
 	// yet, so the cost stands in.
+	const capacity = m.contextWindow;
+	const percent = m.context !== undefined && capacity !== undefined && capacity > 0 ? Math.min(100, (100 * m.context) / capacity) : undefined;
 	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
 	// Open, its list floats over the chat (and the approval cards): a tap anywhere else, or Escape, closes it.
 	const ref = useRef<HTMLDetailsElement>(null);
@@ -83,8 +85,17 @@ const Meter = memo(function Meter() {
 	};
 	return (
 		<details id="meter" className="meter" hidden={m.total === 0 && m.context === undefined} ref={ref} onKeyDown={onKeyDown}>
-			<summary id="meter-summary" title={m.lastModel ? `Last answer by ${named(m.lastModel)}` : ""}>{summary}</summary>
+			<summary id="meter-summary" aria-label={summary} title={m.lastModel ? `Last answer by ${named(m.lastModel)}` : ""}>
+				{percent !== undefined && (
+					<svg className="context-ring" width="14" height="14" viewBox="0 0 16 16" fill="none" strokeWidth="2" aria-hidden="true">
+						<circle cx="8" cy="8" r="6" />
+						<circle cx="8" cy="8" r="6" pathLength="100" strokeDasharray={`${percent} 100`} />
+					</svg>
+				)}
+				{percent !== undefined && m.context !== undefined ? tokens(m.context) : summary}
+			</summary>
 			<ul id="meter-models" className="surface-raised">
+				{percent !== undefined && capacity !== undefined && <SpendRow label="context window" amount={`${Math.round(percent)}% of ${tokens(capacity)}`} />}
 				<SpendRow label="this chat" amount={money(m.total)} />
 				{m.lastCost !== undefined && <SpendRow label="last answer" amount={money(m.lastCost)} />}
 				{m.models.map((x) => (
@@ -262,7 +273,7 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const shown = open && candidates.length > 0;
 	return (
 		<>
-			{shown && <MentionMenu candidates={candidates} active={active} onPick={pick} onHover={setActive} />}
+			<MentionMenu candidates={shown ? candidates : []} active={active} onPick={pick} onHover={setActive} />
 			<textarea
 				id="input"
 				rows={1}
@@ -304,30 +315,30 @@ const Actions = memo(function Actions() {
 		<div className="actions">
 			{/* Its disabled state is set by what uses it (attaching, a note, compacting), and its expanded state by the menu. */}
 			<button type="button" id="add" className="round add" popoverTarget="add-menu" aria-haspopup="menu" aria-controls="add-menu" aria-expanded="false" aria-label="Add" title="Photos, files, a note, compact memory" ref={addButton}>
-				<Icon path={PLUS_ICON} size={20} className="icon icon-open" />
-				<Icon path={CLOSE_ICON} size={20} className="icon icon-close" />
+				<Icon path={PLUS_ICON} size={20} />
 			</button>
 			<Meter />
-			<span className="actions-gap"></span>
 			<ModelPicker />
-			<Voice hidden={busy || !voiceSupported} primary={!something} />
-			<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
-				<Icon path={QUEUE_ICON} size={20} />
-			</button>
-			<button
-				type="submit"
-				id="send"
-				className={busy ? "round" : "round primary"}
-				aria-label={busy ? "Steer" : "Send"}
-				title={busy ? "Steer: add this to the current task after its next step" : "Send"}
-				hidden={!something && (busy || voiceSupported)}
-				disabled={!busy && !something}
-			>
-				<Icon path={SEND_ICON} size={20} />
-			</button>
-			<button type="button" id="stop" className="round primary" aria-label="Stop" title="Stop the current task" hidden={!busy} onClick={() => send({ type: "abort" })}>
-				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor" stroke="none" /></svg>
-			</button>
+			<div className="send-actions">
+				<Voice hidden={busy || !voiceSupported} primary={!something} />
+				<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
+					<Icon path={QUEUE_ICON} size={20} />
+				</button>
+				<button
+					type="submit"
+					id="send"
+					className={busy ? "round" : "round primary"}
+					aria-label={busy ? "Steer" : "Send"}
+					title={busy ? "Steer: add this to the current task after its next step" : "Send"}
+					hidden={!something && (busy || voiceSupported)}
+					disabled={!busy && !something}
+				>
+					<Icon path={SEND_ICON} size={20} />
+				</button>
+				<button type="button" id="stop" className="round primary" aria-label="Stop" title="Stop the current task" hidden={!busy} onClick={() => send({ type: "abort" })}>
+					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor" stroke="none" /></svg>
+				</button>
+			</div>
 		</div>
 	);
 });

@@ -4,7 +4,7 @@ let seq = 0;
 
 export type ToastAction = { label: string; run: () => void };
 
-export function toast(level: "info" | "error", text: string, action?: ToastAction): void {
+export function toast(level: "info" | "success" | "error", text: string, action?: ToastAction): void {
 	patch("ui", { toast: { level, text, seq: ++seq, ...(action ? { action } : {}) } });
 }
 

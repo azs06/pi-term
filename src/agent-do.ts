@@ -7918,13 +7918,18 @@ export class AgentDO extends DurableObject<Env> {
 		const signInOf = (signIn: SignInReport | undefined) => signIn !== undefined && signIn.state !== "unknown" && { signIn };
 		const label = (ref: ModelRef) => MODEL_CHOICES.find((c) => c.provider === ref.provider && c.modelId === ref.modelId)?.label ?? ref.modelId;
 		const fallbacks = this.fallbackModels.filter((ref) => this.registry?.getModel(ref.provider, ref.modelId) !== undefined).map(label);
-		return MODEL_CHOICES.filter((choice) => this.registry?.getModel(choice.provider, choice.modelId) !== undefined).map((choice) => ({
-			value: `${choice.provider}/${choice.modelId}`,
-			label: choice.label,
-			viaMac: relayed.has(choice.provider),
-			...(relayed.has(choice.provider) && { fallbacks }),
-			...(relayed.has(choice.provider) && signInOf(signIns?.[choice.provider])),
-		}));
+		return MODEL_CHOICES.flatMap((choice) => {
+			const model = this.registry?.getModel(choice.provider, choice.modelId);
+			if (!model) return [];
+			return [{
+				value: `${choice.provider}/${choice.modelId}`,
+				label: choice.label,
+				contextWindow: model.contextWindow,
+				viaMac: relayed.has(choice.provider),
+				...(relayed.has(choice.provider) && { fallbacks }),
+				...(relayed.has(choice.provider) && signInOf(signIns?.[choice.provider])),
+			}];
+		});
 	}
 
 	/**

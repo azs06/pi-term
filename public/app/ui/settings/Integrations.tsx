@@ -1,6 +1,8 @@
-import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useState } from "react";
+import { toast } from "../../lib/toast.ts";
+import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { dollars, INTEGRATION_USES, integrationAddButton, integrationsView, integrationUseLine, mainLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
+import { SavePill } from "../common/SavePill.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { CHECK_ICON as TICK, CHEVRON_RIGHT_ICON as CHEVRON, EXTERNAL_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
@@ -311,12 +313,15 @@ function OutLink({ label, href }: { label: string; href: string }) {
 function useSaveSetting(plugin: Plugin) {
 	const { setNotice } = useShared();
 	return async (key: string, value: unknown) => {
+		let saved = false;
 		try {
 			await api(`${pluginPath(plugin)}/settings`, { method: "PUT", body: JSON.stringify({ values: { [key]: value } }) });
+			saved = true;
 		} catch (error) {
 			setNotice({ plugin: plugin.id, kind: "fault", text: message(error) });
 		}
 		await reloadIntegrations();
+		return saved;
 	};
 }
 
@@ -401,7 +406,7 @@ function PostingCheck({ plugin, field }: { plugin: Plugin; field: PluginField })
 				disabled={pending !== undefined}
 				onChange={async (event) => {
 					setPending(event.currentTarget.checked);
-					await save("writes", event.currentTarget.checked);
+					if (await save("writes", event.currentTarget.checked)) toast("success", "Preference saved.");
 					setPending(undefined);
 				}}
 			/>
@@ -413,17 +418,22 @@ function PostingCheck({ plugin, field }: { plugin: Plugin; field: PluginField })
 /** Its app's keys to paste (those not set as Worker secrets): sealed once saved, and never shown again. */
 function KeysForm({ plugin, canStoreSecrets }: { plugin: Plugin; canStoreSecrets: boolean }) {
 	const { setNotice } = useShared();
+	const form = useRef<HTMLFormElement>(null);
+	const [dirty, setDirty] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const fields = plugin.settings.filter((field) => field.type === "secret" && field.signIn && !field.fromEnv);
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
+		if (saving || !canStoreSecrets) return;
 		const inputs = [...event.currentTarget.querySelectorAll<HTMLInputElement>("input[data-key]")];
 		const values = Object.fromEntries(inputs.filter((input) => input.value.trim()).map((input) => [input.dataset.key, input.value.trim()]));
 		if (Object.keys(values).length === 0) return;
 		setSaving(true);
 		try {
 			await api(`${pluginPath(plugin)}/settings`, { method: "PUT", body: JSON.stringify({ values }) });
+			toast("success", "Keys saved.");
 			for (const input of inputs) input.value = "";
+			setDirty(false);
 		} catch (error) {
 			setNotice({ plugin: plugin.id, kind: "fault", text: message(error) });
 		}
@@ -431,19 +441,32 @@ function KeysForm({ plugin, canStoreSecrets }: { plugin: Plugin; canStoreSecrets
 		setSaving(false);
 	};
 	return (
-		<form className="setup-keys" noValidate onSubmit={submit}>
+		<form
+			id="setup-keys"
+			className="setup-keys"
+			ref={form}
+			noValidate
+			onSubmit={submit}
+			onInput={(event) => setDirty([...event.currentTarget.querySelectorAll<HTMLInputElement>("input[data-key]")].some((input) => input.value.trim() !== ""))}
+		>
 			{fields.map((field) => (
 				<label key={field.key}>
 					<span>
 						{field.label}
 						{field.set && <small>Saved</small>}
 					</span>
-					<input type="password" autoComplete="off" spellCheck={false} placeholder={field.set ? "Saved" : ""} disabled={!canStoreSecrets} data-key={field.key} />
+					<input type="password" autoComplete="off" spellCheck={false} placeholder={field.set ? "Saved" : ""} disabled={!canStoreSecrets || saving} data-key={field.key} />
 				</label>
 			))}
-			<button type="submit" className="primary" disabled={!canStoreSecrets || saving}>
-				Save
-			</button>
+			<SavePill
+				form="setup-keys"
+				words={dirty ? "App keys" : undefined}
+				busy={saving || !canStoreSecrets}
+				onDiscard={() => {
+					form.current?.reset();
+					setDirty(false);
+				}}
+			/>
 		</form>
 	);
 }
@@ -596,7 +619,7 @@ function Question({ plugin, field, as }: { plugin: Plugin; field: PluginField; a
 							disabled={busy === value}
 							onClick={async () => {
 								setBusy(value);
-								await save(field.key, value);
+								if (await save(field.key, value)) toast("success", "Preference saved.");
 								setBusy(undefined);
 							}}
 						>
@@ -635,6 +658,7 @@ function UsedBy({ plugin, usedBy }: { plugin: Plugin; usedBy: NonNullable<Plugin
 							setBusy(true);
 							try {
 								await api(`${pluginPath(plugin)}/use`, { method: "PUT", body: JSON.stringify({ use: value }) });
+								toast("success", "Preference saved.");
 							} catch (error) {
 								setNotice({ plugin: plugin.id, kind: "fault", text: message(error) });
 							}
@@ -666,10 +690,17 @@ function onCommit(handler: (input: HTMLInputElement) => void) {
 /** A setting's row: its name, then a control by its type. A secret is never shown, only whether it is set. */
 function SettingField({ plugin, field, canStoreSecrets }: { plugin: Plugin; field: PluginField; canStoreSecrets: boolean }) {
 	const saveSetting = useSaveSetting(plugin);
+	const [saved, setSaved] = useState(false);
+	useEffect(() => {
+		if (!saved) return;
+		const timer = window.setTimeout(() => setSaved(false), 1600);
+		return () => window.clearTimeout(timer);
+	}, [saved]);
 	const [busy, setBusy] = useState(false);
 	const save = async (value: unknown) => {
 		setBusy(true);
-		await saveSetting(field.key, value);
+		setSaved(false);
+		setSaved(await saveSetting(field.key, value));
 		setBusy(false);
 	};
 	let help = field.help;
@@ -720,7 +751,10 @@ function SettingField({ plugin, field, canStoreSecrets }: { plugin: Plugin; fiel
 	return (
 		<label className="setting">
 			<span className="setting-text">
-				<span>{field.label}</span>
+				<span>
+					{field.label}
+					{saved && <span className="setting-saved" role="status"><Icon path={TICK} size={14} /> Saved</span>}
+				</span>
 				{help && <small>{help}</small>}
 			</span>
 			{control}
@@ -764,6 +798,7 @@ function ToolRow({ plugin, tool }: { plugin: Plugin; tool: PluginTool }) {
 						setBusy(true);
 						try {
 							await api(`${pluginPath(plugin)}/tools/${encodeURIComponent(tool.name)}`, { method: "PUT", body: JSON.stringify({ setting }) });
+							toast("success", "Tool setting saved.");
 						} catch (error) {
 							setNotice({ plugin: plugin.id, kind: "fault", text: message(error) });
 						}

@@ -43,7 +43,6 @@ export function ThemeToggle() {
 			className="nav-row sidebar-theme-btn"
 			aria-label={`${label} (${shortcut})`}
 			aria-keyshortcuts="Meta+Shift+L Control+Shift+L"
-			title={`${label} (${shortcut})`}
 			data-tip={tip}
 			data-tip-sub={shortcut}
 			onClick={() => toggleTheme()}

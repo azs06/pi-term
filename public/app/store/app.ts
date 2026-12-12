@@ -104,7 +104,7 @@ export type UiSlice = {
 	/** Bumped to pin the chat to its newest message (after a send, a note saved, a chat opened). */
 	stick: number;
 	/** The passing word over the page (lib/toast.ts); `seq` tells two equal ones apart, optional `action` offers one-tap undo. */
-	toast?: { level: "info" | "error"; text: string; seq: number; action?: { label: string; run: () => void } };
+	toast?: { level: "info" | "success" | "error"; text: string; seq: number; action?: { label: string; run: () => void } };
 	/** A newer build of the app than this page runs, by its name (lib/version.ts), while a reload is offered. */
 	update?: string;
 	/** The build whose offer the user put off: not offered again. */
