@@ -2154,7 +2154,7 @@ button:disabled {
 	}
 }
 @keyframes dialog-in {
-	from { opacity: 0; translate: 0 var(--space-2); scale: .985; }
+	from { opacity: 0; translate: 0 var(--space-2); }
 }
 .sheet::backdrop {
 	background: var(--color-scrim);
