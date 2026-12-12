@@ -187,6 +187,7 @@ export function CodeEditor({ name, value, onChange, initialMode = "write", readO
 					<button
 						type="button"
 						className="md-editor-tool"
+						data-state={copied ? "copied" : undefined}
 						aria-label={copied ? "Copied" : "Copy file"}
 						title={copied ? "Copied" : "Copy file"}
 						onClick={() => void copy()}

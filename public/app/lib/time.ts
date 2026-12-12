@@ -1,12 +1,50 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-/** One interval per component, so a row re-renders on its own instead of the whole page on a timer. */
+// Relative timestamps share a tick per cadence. Only mounted listeners receive updates.
+type Tick = (now: number) => void;
+const clocks = new Map<number, { listeners: Set<Tick>; dispose: () => void }>();
+
+function subscribeClock(every: number, listener: Tick) {
+	let clock = clocks.get(every);
+	if (!clock) {
+		const listeners = new Set<Tick>();
+		const tick = () => {
+			const now = Date.now();
+			for (const notify of listeners) notify(now);
+		};
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const resume = () => {
+			if (timer !== undefined) clearInterval(timer);
+			timer = undefined;
+			if (!document.hidden) {
+				tick();
+				timer = setInterval(tick, every);
+			}
+		};
+		resume();
+		document.addEventListener("visibilitychange", resume);
+		clock = {
+			listeners,
+			dispose() {
+				if (timer !== undefined) clearInterval(timer);
+				document.removeEventListener("visibilitychange", resume);
+			},
+		};
+		clocks.set(every, clock);
+	}
+	clock.listeners.add(listener);
+	return () => {
+		clock.listeners.delete(listener);
+		if (!clock.listeners.size) {
+			clock.dispose();
+			clocks.delete(every);
+		}
+	};
+}
+
 export function useNow(every = 60_000): number {
 	const [now, setNow] = useState(Date.now);
-	useEffect(() => {
-		const timer = setInterval(() => setNow(Date.now()), every);
-		return () => clearInterval(timer);
-	}, [every]);
+	useEffect(() => subscribeClock(every, setNow), [every]);
 	return now;
 }
 

@@ -8,7 +8,7 @@ import { patch } from "../../public/app/store/app.ts";
 import { commit, resetBridge } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import { BarAgent } from "../../public/app/ui/agents/BarAgent.tsx";
-import { closeMenu, isMenuOpen, MenuHost } from "../../public/app/ui/common/Menu.tsx";
+import { closeMenu, isMenuOpen, MenuHost, openMenu, pointRect } from "../../public/app/ui/common/Menu.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -98,4 +98,16 @@ describe("BarAgent dropdown toggle and hover chevron", () => {
 		expect(isMenuOpen()).toBe(true);
 		expect(bar.getAttribute("aria-expanded")).toBe("true");
 	});
+});
+
+it("chooses the entrance from the side where the menu actually fits", () => {
+	const popover = host.querySelector<HTMLElement>(".message-menu")!;
+	const show = (y: number) => {
+		act(() => openMenu(createElement("button", null, "Action"), pointRect(40, y)));
+	};
+	show(20);
+	expect(popover.hasAttribute("data-below")).toBe(true);
+	act(() => closeMenu());
+	show(innerHeight - 1);
+	expect(popover.hasAttribute("data-below")).toBe(false);
 });

@@ -95,17 +95,18 @@ export function MenuHost() {
 	const visibleContent = useExitContent(content, ref);
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (!el || seq === 0) return;
+		if (!el || content === undefined) return;
 		if (!el.matches(":popover-open")) el.showPopover();
 		if (focus === "first") el.querySelector<HTMLElement>("button:not(:disabled, [hidden]), a[href][role='menuitem']")?.focus({ preventScroll: true });
 	}, [seq]);
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (!el || seq === 0) return;
+		if (!el || content === undefined) return;
 		const { width, height } = el.getBoundingClientRect();
 		// Inside the page's gutter at the sides (16px on a phone), as everything else on the page is.
 		const side = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gutter")) || 16;
 		const { left, top } = menuPosition(at, { width, height }, { width: innerWidth, height: innerHeight }, side, place);
+		el.toggleAttribute("data-below", top >= (place.fallback ?? at).bottom);
 		el.style.left = `${left}px`;
 		el.style.top = `${top}px`;
 	}, [placed]);

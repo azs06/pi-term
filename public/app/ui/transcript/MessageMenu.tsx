@@ -40,7 +40,7 @@ export function react(entry: number, emoji: string, on: boolean): void {
 
 /** The menu of a message, at `at` (a rect: the button's, or the point pressed). `focus`: "first" when opened from the keyboard. */
 export function openMessageMenu(item: MenuItem, at: Rect, focus: "first" | "none" = "none"): void {
-	openMenu(<MessageMenu item={item} at={at} />, at, { focus });
+	openMenu(<MessageMenu item={item} at={at} />, at, { focus, closeOnMove: true });
 }
 
 function openPressedMenu(item: MenuItem, row: HTMLElement, x: number, y: number): void {

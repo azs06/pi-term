@@ -57,3 +57,35 @@ it("leaves browser toolbar changes, pinch zoom and an already resized layout alo
 	input.blur();
 	expect(document.body.style.height).toBe("");
 });
+
+it.each([true, false])("uses JavaScript sizing only as a fallback (native support %s)", (native) => {
+	vi.stubGlobal("CSS", { supports: (feature: string) => feature === "field-sizing: content" && native });
+	act(() => root.render(createElement(Draft, { tab: "today" })));
+	const input = document.querySelector("textarea")!;
+	input.style.height = "";
+	const read = vi.fn(() => 92);
+	Object.defineProperty(input, "scrollHeight", { get: read });
+	act(() => root.render(createElement(Draft, { tab: "agent" })));
+	expect(read).toHaveBeenCalledTimes(native ? 0 : 1);
+	expect(input.style.height).toBe(native ? "" : "92px");
+});
+
+it("writes the keyboard state and height only when they change", () => {
+	document.querySelector("textarea")!.focus();
+	const observer = new MutationObserver(() => {});
+	observer.observe(document.body, { attributes: true });
+	try {
+		viewport.height -= 300;
+		viewport.dispatchEvent(new Event("resize"));
+		expect(observer.takeRecords()).toHaveLength(2);
+		viewport.offsetTop = 0.1;
+		viewport.dispatchEvent(new Event("scroll"));
+		viewport.dispatchEvent(new Event("resize"));
+		expect(observer.takeRecords()).toHaveLength(0);
+		viewport.offsetTop = 32;
+		viewport.dispatchEvent(new Event("scroll"));
+		expect(observer.takeRecords()).toHaveLength(1);
+	} finally {
+		observer.disconnect();
+	}
+});

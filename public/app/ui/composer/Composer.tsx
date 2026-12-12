@@ -143,12 +143,13 @@ export const DraftOffer = memo(function DraftOffer() {
 });
 
 const Tray = memo(function Tray() {
-	const { photos, attachments } = useApp(useShallow((s) => ({ photos: s.composer.draft.photos, attachments: s.composer.draft.attachments })));
+	const { photos, attachments, pending } = useApp(useShallow((s) => ({ photos: s.composer.draft.photos, attachments: s.composer.draft.attachments, pending: s.composer.draft.busy ?? 0 })));
 	// From the draft as it is now: another file may have landed since this rendered.
 	const dropFile = (index: number) => replaceDraft({ attachments: app.getState().composer.draft.attachments.filter((_, i) => i !== index) });
 	const dropPhoto = (index: number) => replaceDraft({ photos: app.getState().composer.draft.photos.filter((_, i) => i !== index) });
 	return (
-		<div id="tray" className="tray" hidden={photos.length === 0 && attachments.length === 0}>
+		<div id="tray" className="tray" hidden={!pending && !photos.length && !attachments.length}>
+			{pending > 0 && <span className="file-chip" role="status">{pending === 1 ? "Adding file…" : `Adding files · ${pending} left`}</span>}
 			{attachments.map((file, index) => (
 				<figure key={`f${file.id}`} className="file-chip">
 					<span>{`${file.name} · ${sizeLabel(file.size)}`}</span>
@@ -303,13 +304,14 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 const Actions = memo(function Actions() {
 	const busy = useConv((c) => c.busy);
 	const something = useApp((s) => hasSomething(s.composer.draft));
+	const attaching = useApp((s) => !!s.composer.draft.busy);
 	// Idle, the filled button at the end sends; with nothing to send the microphone takes its place (or, without one, Send
 	// shows it has nothing to send). While busy, Stop is the filled button in Send's place, as ChatGPT's and Claude's are;
 	// once something is typed, Queue and Send (which steers) come in beside it. Neither does anything with an empty draft.
 	return (
 		<div className="actions">
 			{/* Its disabled state is set by what uses it (attaching, a note, compacting), and its expanded state by the menu. */}
-			<button type="button" id="add" className="round add" popoverTarget="add-menu" aria-haspopup="menu" aria-controls="add-menu" aria-expanded="false" aria-label="Add" title="Photos, files, a note, compact memory" ref={addButton}>
+			<button type="button" id="add" disabled={attaching} className="round add" popoverTarget="add-menu" aria-haspopup="menu" aria-controls="add-menu" aria-expanded="false" aria-label="Add" title="Photos, files, a note, compact memory" ref={addButton}>
 				<Icon path={PLUS_ICON} size={20} />
 			</button>
 			<Meter />

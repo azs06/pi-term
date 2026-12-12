@@ -1008,11 +1008,21 @@
 	padding: var(--page-top) var(--col-start) var(--space-10);
 }
 @media (prefers-reduced-motion: no-preference) {
-	/* Fade the newly visible content only. Leave sticky controls and scroll coordinates in place. */
+	/* On pages with placeholders, fade the results separately. Persistent filters and headers
+	   must not blink a second time when a slow request completes. */
 	.panels > :is(.page-view:not(.settings, .project-page), .files-panel, .scroller),
 	.settings-body > [data-page],
 	.project-grid {
 		animation: page-in var(--duration-base) var(--ease-decelerate);
+	}
+	.page-view > :is(.today-main, .memory-budget-card, .empty-panel, #artifacts-grid),
+	.page-view:not(:has(> .page-skeleton)) > .usage-column,
+	.files-alone-stage > .files-alone-card,
+	.connectors > .connectors-list {
+		animation: results-in var(--duration-base) var(--ease-decelerate);
+	}
+	@keyframes results-in {
+		from { opacity: .65; }
 	}
 }
 @media (max-width: 719px) {
@@ -1026,8 +1036,21 @@
 }
 @media (prefers-reduced-motion: no-preference) {
 	/* The browser retains native disclosure semantics and skips this in older engines. */
+	@supports selector(details::details-content) {
+		:is(.connector-tools, .connector-add)::details-content {
+			transition:
+				opacity var(--duration-base) var(--ease-standard),
+				translate var(--duration-base) var(--ease-standard),
+				content-visibility var(--duration-base) allow-discrete;
+		}
+		:is(.connector-tools, .connector-add):not([open])::details-content {
+			opacity: 0;
+			translate: 0 calc(-1 * var(--space-1));
+			pointer-events: none;
+		}
+	}
 	@supports (interpolate-size: allow-keywords) {
-		:is(.connector-tools, .connector-add, .today-fold details, .ask-disclosure)::details-content {
+		:is(.today-fold details, .ask-disclosure)::details-content {
 			interpolate-size: allow-keywords;
 			height: 0;
 			overflow: clip;
@@ -1035,10 +1058,10 @@
 				height var(--duration-moderate) var(--ease-standard),
 				content-visibility var(--duration-moderate) allow-discrete;
 		}
-		:is(.connector-tools, .connector-add, .today-fold details, .ask-disclosure)[open]::details-content {
+		:is(.today-fold details, .ask-disclosure)[open]::details-content {
 			height: auto;
 		}
-		:is(.connector-tools, .connector-add, .today-fold details)[open]::details-content {
+		.today-fold details[open]::details-content {
 			overflow: visible;
 		}
 	}
@@ -1674,9 +1697,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 @media (min-width: 960px) {
 	body {
 		padding-left: var(--sidebar-rail-w);
-		transition:
-			padding-left var(--sidebar-slide),
-			padding-right var(--sidebar-slide);
 	}
 	body[data-sidebar="open"] {
 		padding-left: var(--sidebar-w);

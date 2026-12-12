@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { emptyState } from "../../public/app/state.js";
-import { drawnWhole, forgetSeen, keepSeen, recallSeen, SEEN_CHATS, shownFromSeen, snapshotCame } from "../../public/app/store/seen.ts";
+import { drawnWhole, forgetSeen, keepSeen, recallSeen, SEEN_CHATS, setReadingPlace, shownFromSeen, snapshotCame } from "../../public/app/store/seen.ts";
 import type { State } from "../../public/app/store/types.ts";
 
 const chat = (focusId: number, entries: unknown[] = [{ id: 1, kind: "message" }]): State => ({ ...(emptyState() as State), focusId, entries: entries as State["entries"] });
@@ -58,4 +58,20 @@ it("calls a chat drawn whole once its whole snapshot is in, or while it is drawn
 	keepSeen(chat(5), 5, false);
 	recallSeen(5);
 	expect(drawnWhole(5, {})).toBe(true);
+});
+
+it("keeps the reading place with its own cached chat and clears it when pinned or forgotten", () => {
+	const place = { focusId: 3, first: "21:0", top: 760 };
+	setReadingPlace(place);
+	keepSeen(chat(3), 3, false);
+	keepSeen(chat(4), 4, false);
+	expect(recallSeen(4)?.place).toBeUndefined();
+	expect(recallSeen(3)?.place).toEqual(place);
+	setReadingPlace();
+	keepSeen(chat(3), 3, false);
+	expect(recallSeen(3)?.place).toBeUndefined();
+	setReadingPlace(place);
+	forgetSeen(3);
+	keepSeen(chat(3), 3, false);
+	expect(recallSeen(3)?.place).toBeUndefined();
 });

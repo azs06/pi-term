@@ -732,6 +732,10 @@
 		animation: face-spark var(--face-spark) var(--ease-loop) var(--face-phase, 0s) infinite;
 	}
 
+	#sidebar .agent-face[data-offscreen] :is(.f-dot-1, .f-dot-2, .f-dot-3, .f-light, .f-top, .f-spark) {
+		animation-play-state: paused;
+	}
+
 	/* Only on a live transition into failed (Avatar's data-enter) */
 	.agent-face[data-enter="failed"] .f-eyes {
 		animation: face-fail-wince var(--face-wince) var(--ease-decelerate) 1;

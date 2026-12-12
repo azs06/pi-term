@@ -278,6 +278,30 @@ body:has(#mention-menu) .starters {
 	background: var(--color-scrim);
 }
 
+/* Docked, set both widths once. Reveal the opening column and let the noninteractive
+   backdrop carry its edge back behind the rail on collapse. */
+@media (min-width: 960px) and (prefers-reduced-motion: no-preference) {
+	.sidebar {
+		clip-path: inset(0 calc(100% - var(--sidebar-rail-w)) 0 0);
+		transition: clip-path var(--duration-moderate) var(--ease-emphasized);
+	}
+	body[data-sidebar="open"] .sidebar {
+		clip-path: inset(0 0 0 0);
+	}
+	.sidebar-backdrop {
+		inset: 0 auto 0 0;
+		width: var(--sidebar-w);
+		opacity: 1;
+		background: var(--color-bg);
+		border-right: 1px solid var(--color-border-subtle);
+		transform: translateX(calc(var(--sidebar-rail-w) - 100%));
+		transition: transform var(--duration-moderate) var(--ease-emphasized);
+	}
+	body[data-sidebar="open"] .sidebar-backdrop {
+		transform: none;
+	}
+}
+
 .theme-option:has(:focus-visible),
 .segmented > button:focus-visible,
 .artifact-filter > button:focus-visible,

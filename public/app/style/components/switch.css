@@ -31,9 +31,16 @@
 		width: var(--size-20);
 		height: var(--size-20);
 		border-radius: 50%;
-		transition: transform var(--duration-base) var(--ease-standard);
+		transition:
+			transform var(--duration-base) var(--ease-standard),
+			scale var(--duration-fast) var(--ease-standard);
 		background: var(--color-knob);
 		box-shadow: var(--shadow-control);
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.switch:enabled:active::before {
+			scale: .88;
+		}
 	}
 	.switch:checked {
 		--color-primary: var(--color-accent-solid);

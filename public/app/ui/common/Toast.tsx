@@ -29,6 +29,7 @@ export function Toast() {
 	return (
 		<div id="toast" className={`toast surface-raised${toast?.action ? " has-action" : ""}`} role="status" aria-live="polite" popover="manual" hidden={!toast} data-level={toast?.level} ref={ref} onClick={hideToast}>
 			{toast?.level === "success" && <Icon key={toast.seq} path={CHECK_ICON} size={16} />}
+			{toast?.level === "error" && <Icon key={toast.seq} path="M10 2a8 8 0 1 0 0 16 8 8 0 1 0 0-16ZM10 6v5m0 3v.1" size={16} />}
 			<span>{toast?.text}</span>
 			{toast?.action && (
 				<button

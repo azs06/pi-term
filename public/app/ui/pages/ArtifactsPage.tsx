@@ -8,6 +8,7 @@ import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
+import { NavCount } from "../common/NavCount.tsx";
 import { EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, PLUS_ICON, PROJECT_ICON_PATHS, SEARCH_ICON, TRASH_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
@@ -154,7 +155,7 @@ export function ArtifactsPage() {
 
 export function ArtifactsCount() {
 	const { data: artifacts = [] } = useQuery(galleryQuery);
-	return <span id="artifacts-count" className="nav-hint">{artifacts.length ? String(artifacts.length) : ""}</span>;
+	return <NavCount id="artifacts-count" count={artifacts.length} />;
 }
 
 const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem }) {

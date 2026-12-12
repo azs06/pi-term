@@ -228,7 +228,8 @@ export function readEarlier(state, conversationId, page, before) {
 	if (before !== undefined && historyCursor(state.entries) !== before) return state;
 	const first = state.entries[0]?.id ?? Infinity;
 	// Entries before the oldest here; a compacted chat's head marker, which leads the chat though its id is newer, once.
-	const older = page.entries.filter((e) => (e.id < first || e.head !== undefined) && !state.entries.some((held) => held.id === e.id));
+	const held = new Set(state.entries.map((entry) => entry.id));
+	const older = page.entries.filter((e) => (e.id < first || e.head !== undefined) && !held.has(e.id));
 	state.entries = [...older, ...state.entries];
 	state.earlier = page.more;
 	if (!page.more) state.historyFrom = conversationId;
@@ -254,7 +255,8 @@ export function reduce(state, message) {
 		// And only from the same compaction: one since moved the chat's start (its head), and what is held before it is gone.
 		const sameHead = (message.head ?? null) === (state.headId ?? null);
 		const joins = sameHead && first !== undefined && state.entries.some((e) => e.conversationId === message.conversationId && e.id === first);
-		const older = message.truncated > 0 && joins ? state.entries.filter((e) => e.conversationId === message.conversationId && (e.id < first || e.head !== undefined) && !s.entries.some((n) => n.id === e.id)) : [];
+		const incoming = message.truncated > 0 && joins ? new Set(s.entries.map((entry) => entry.id)) : undefined;
+		const older = incoming ? state.entries.filter((e) => e.conversationId === message.conversationId && (e.id < first || e.head !== undefined) && !incoming.has(e.id)) : [];
 		next.entries = [...older, ...s.entries];
 		// Whether the server holds entries before the oldest here (the snapshot left them out, and none read reach the start).
 		next.earlier = message.truncated > 0 && !(older.length > 0 && state.historyFrom === message.conversationId);

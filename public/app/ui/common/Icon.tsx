@@ -116,6 +116,25 @@ function prefersReducedMotion(): boolean {
 	return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+// Share one observer across active sidebar faces. Scrolling and the phone drawer can both
+// move them off screen. No scroll handler or React update is needed to pause the SVG loops.
+let visibleFaces: IntersectionObserver | undefined;
+function observeFace(el: HTMLSpanElement | null) {
+	if (!el || typeof IntersectionObserver === "undefined" || prefersReducedMotion()) return;
+	visibleFaces ??= new IntersectionObserver((entries) => {
+		for (const { target, isIntersecting } of entries) {
+			if (target.isConnected && target.matches(".agent-avatar:is([data-expression=working], [data-expression=turn])")) {
+				target.toggleAttribute("data-offscreen", !isIntersecting);
+			}
+		}
+	});
+	visibleFaces.observe(el);
+	return () => {
+		visibleFaces?.unobserve(el);
+		el.removeAttribute("data-offscreen");
+	};
+}
+
 export function Avatar({ agent, expression = "ready", className = "agent-avatar", style, onAnimationEnd, ...rest }: { agent: Tile | undefined; expression?: FaceExpression; className?: string } & Omit<ComponentPropsWithoutRef<"span">, "className" | "children">) {
 	const face = faceOf(agent);
 	const identity = `${agent?.name ?? ""}\0${face ?? ""}`;
@@ -142,6 +161,7 @@ export function Avatar({ agent, expression = "ready", className = "agent-avatar"
 			<span
 				className={`${className} agent-face`}
 				aria-hidden="true"
+				ref={className === "agent-avatar" && (expression === "working" || expression === "turn") ? observeFace : undefined}
 				data-face={face}
 				data-expression={expression}
 				data-enter={enteringFailed ? "failed" : undefined}

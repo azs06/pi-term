@@ -34,10 +34,11 @@
 	}
 	/* Press the glyph, keeping the hit area and focus ring still. */
 	@media (prefers-reduced-motion: no-preference) {
-		:where(.round, .icon-button) > .icon {
-			transition: scale var(--duration-fast) var(--ease-standard);
+		:where(.round, .icon-button, .message-action, .md-editor-tool, .code-copy) > .icon {
+			transition: scale var(--duration-base) var(--ease-emphasized);
 		}
-		:where(.round, .icon-button):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) > .icon {
+		:where(.round, .icon-button, .message-action, .md-editor-tool, .code-copy):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) > .icon {
+			transition-duration: var(--duration-fast);
 			scale: 0.9;
 		}
 	}
