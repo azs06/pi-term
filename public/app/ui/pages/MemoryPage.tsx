@@ -1,3 +1,4 @@
+import { PageSkeleton } from "./PageSkeleton.tsx";
 import { EmptyFace } from "./EmptyFace.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -116,19 +117,16 @@ export function MemoryPage() {
 	const floor = data?.floor ?? DEFAULT_FLOOR;
 	const unbuilt = data?.unbuilt ?? 0;
 
-	const stats =
-		isFetching && !data
-			? "Loading…"
-			: error
-				? `Could not load memory: ${message(error)}`
-				: data && data.messages > 0
-					? `${formatKB(data.bytes)} / ${formatKB(budget)} · ${messageCount(data.messages)}${unbuilt > 0 ? ` · ${unbuilt} summarizing` : ""}`
-					: "";
+	const stats = error
+		? `Could not load memory: ${message(error)}`
+		: data && data.messages > 0
+			? `${formatKB(data.bytes)} / ${formatKB(budget)} · ${messageCount(data.messages)}${unbuilt > 0 ? ` · ${unbuilt} summarizing` : ""}`
+			: "";
 
 	return (
 		<section id="memory" className="page-view memory-page page-solo" aria-label="Memory" hidden={!shown}>
 			<PageHead shown={shown} summary={stats ? <span id="memory-stats">{stats}</span> : undefined}>
-				{!empty && (
+				{data && !empty && (
 					<button
 						type="button"
 						id="memory-compact"
@@ -142,7 +140,9 @@ export function MemoryPage() {
 				)}
 			</PageHead>
 
-			{empty ? (
+			{!data && isFetching ? (
+				<PageSkeleton layout="memory" label="Loading memory" />
+			) : empty ? (
 				<div className="empty-panel">
 					<EmptyFace icon={SEARCH_ICON} />
 					<h2 className="empty-panel-title">No memory yet</h2>

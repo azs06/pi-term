@@ -890,21 +890,23 @@ a.setup-chip:hover {
 .sidebar .sidebar-nav .view-pill > .icon {
 	color: inherit;
 	display: block;
-	width: var(--icon-size-md);
-	height: var(--icon-size-md);
+	width: var(--icon-size-xl);
+	height: var(--icon-size-xl);
 }
-.view-pill-label {
-	display: none;
-}
-@media (max-width: 959px), (pointer: coarse) {
+@media (max-width: 959px) {
 	.sidebar .sidebar-nav .nav-row.view-pill {
-		flex-direction: column;
-		gap: var(--space-0-5);
+		min-height: var(--touch-target);
 	}
-	.sidebar .nav-row .view-pill-label {
-		flex: none;
-		display: block;
-		font: var(--type-badge);
+	.sidebar .sidebar-nav .view-pill:has(.nav-hint:not(:empty)) > .icon {
+		translate: calc(-1 * var(--space-1)) var(--space-0-5);
+	}
+	.sidebar .sidebar-nav .view-pill .nav-hint {
+		top: 0;
+		right: 0;
+	}
+	.sidebar .sidebar-nav .view-pill > .icon {
+		width: var(--icon-size-2xl);
+		height: var(--icon-size-2xl);
 	}
 }
 .sidebar .sidebar-nav .view-pill:hover {
@@ -947,9 +949,9 @@ a.setup-chip:hover {
 }
 .sidebar .sidebar-heading,
 .sidebar .nav-row.agents-toggle {
-	font: var(--type-overline);
-	letter-spacing: var(--tracking-overline);
-	text-transform: uppercase;
+	font: var(--type-label-xs);
+	letter-spacing: normal;
+	text-transform: none;
 	color: var(--color-text-muted);
 	min-height: var(--size-28);
 	height: var(--size-28);
@@ -1019,6 +1021,7 @@ a.setup-chip:hover {
 	color: var(--color-text);
 }
 .sidebar .nav-row[aria-current="page"],
+.sidebar a.side-row[aria-current="page"] .git-name,
 .sidebar .agent-row[aria-current="page"] .agent-name {
 	font-weight: 600;
 }
@@ -1036,7 +1039,7 @@ a.setup-chip:hover {
 		box-shadow var(--duration-fast) var(--ease-standard);
 }
 .sidebar .agent-row {
-	min-height: var(--size-48);
+	min-height: var(--size-52);
 	padding: var(--space-1-5) var(--space-2);
 	gap: var(--space-2);
 	border-radius: var(--radius-md);
@@ -1107,7 +1110,8 @@ a.setup-chip:hover {
 	box-shadow: 0 0 0 2px var(--color-raised);
 }
 .sidebar .agent-text {
-	gap: 1px;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-0-5);
 }
 .sidebar .agent-name {
 	font: var(--type-label-sm);
@@ -1117,7 +1121,12 @@ a.setup-chip:hover {
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 }
-/* Fixed width so names align */
+/* Leave space for the hover actions without squeezing names on touch screens. */
+@media (pointer: fine) {
+	.sidebar .agent-item:has(.agent-new-thread:not([hidden])) .agent-meta {
+		min-width: var(--size-56);
+	}
+}
 .agent-meta {
 	flex: none;
 	min-width: var(--size-44);
@@ -1261,8 +1270,13 @@ a.setup-chip:hover {
 	color: var(--color-text-muted);
 }
 .sidebar .git-name {
+	white-space: nowrap;
 	font: var(--type-label-sm);
 	color: var(--color-text);
+}
+.sidebar .project-link :is(.git-clean, .git-dirty) {
+	flex-shrink: 0;
+	max-width: 40%;
 }
 .sidebar :is(.git-clean, .git-dirty, .project-open, .run-where, .run-time) {
 	font: var(--type-caption);
@@ -1528,7 +1542,7 @@ a.setup-chip:hover {
 		background: transparent;
 		border-color: transparent;
 	}
-	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task, .sidebar-empty) {
+	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task) {
 		display: none;
 	}
 	body:not([data-sidebar="open"]) .sidebar .project-rail-dot {

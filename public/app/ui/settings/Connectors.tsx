@@ -1,3 +1,4 @@
+import { PageSkeleton } from "../pages/PageSkeleton.tsx";
 import { toast } from "../../lib/toast.ts";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -27,7 +28,7 @@ export async function signIn(answer: Promise<{ signIn?: string }>): Promise<fals
 }
 
 export function ConnectorsSection({ open }: { open: boolean }) {
-	const { data, error, dataUpdatedAt, errorUpdateCount } = useQuery(connectorsQuery(open));
+	const { data, error, dataUpdatedAt, errorUpdateCount, isFetching } = useQuery(connectorsQuery(open));
 	const [note, setNote] = useState<ConnectorNote>();
 	// Each answer says it again: a sign-in's return once, else whether connectors are off.
 	useEffect(() => {
@@ -57,7 +58,8 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 			<p id="connectors-note" className={`sheet-note connectors-warn${note?.ok === true ? " connectors-ok" : ""}`} hidden={note === undefined}>
 				{note?.text ?? ""}
 			</p>
-			<ul id="connectors-list" className="connectors-list settings-card">
+			{!data && isFetching && <PageSkeleton layout="list" label="Loading servers" />}
+			<ul id="connectors-list" hidden={!data} className="connectors-list settings-card">
 				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">No MCP servers connected yet.</li>}
 			</ul>
 			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />

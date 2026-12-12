@@ -1,3 +1,4 @@
+import { PageSkeleton } from "../pages/PageSkeleton.tsx";
 import { EmptyFace } from "../pages/EmptyFace.tsx";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -251,13 +252,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 	if (status === "loading" || status === "idle") {
 		return (
 			<div className="files-alone-stage">
-				<div className="files-alone-card">
-					<span className="files-alone-icon" aria-hidden="true">
-						<Icon path={FOLDER_ICON} size={20} />
-					</span>
-					<h2 className="files-alone-title">Loading folders…</h2>
-					<p className="files-alone-copy">Connecting to your machine to list accessible directories.</p>
-				</div>
+				<PageSkeleton layout="files" label="Loading folders" />
 			</div>
 		);
 	}

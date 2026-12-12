@@ -1,3 +1,4 @@
+import { PageSkeleton } from "./PageSkeleton.tsx";
 import { EmptyFace } from "./EmptyFace.tsx";
 import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
@@ -47,7 +48,8 @@ function openTab(url: string): void {
 
 export function ArtifactsPage() {
 	const shown = useTab() === "artifacts";
-	const { data: artifacts = [] } = useQuery(galleryQuery);
+	const { data, isFetching, error } = useQuery(galleryQuery);
+	const artifacts = data ?? [];
 	const [artifactKind, setArtifactKind] = useState<Kind>("all");
 	const [search, setSearch] = useState("");
 	const [publicOnly, setPublicOnly] = useState(false);
@@ -105,7 +107,9 @@ export function ArtifactsPage() {
 					)}
 				</div>
 			)}
-			<div id="artifacts-empty" className="empty-panel" hidden={artifacts.length > 0}>
+			{!data && isFetching && <PageSkeleton layout="artifacts" label="Loading artifacts" />}
+			{!data && error && <p className="sheet-note" role="alert">Could not load artifacts.</p>}
+			<div id="artifacts-empty" className="empty-panel" hidden={!data || artifacts.length > 0}>
 				<EmptyFace icon={ARTIFACTS_ICON} />
 				<h2 className="empty-panel-title">No artifacts yet</h2>
 				<p className="empty-panel-copy">Pages, small apps, and shared files from {mainLabel()} appear here with links to open or share.</p>

@@ -1006,7 +1006,14 @@
 	overscroll-behavior: contain;
 	background: var(--color-canvas);
 	padding: var(--page-top) var(--col-start) var(--space-10);
-	animation: page-in var(--duration-base) var(--ease-decelerate);
+}
+@media (prefers-reduced-motion: no-preference) {
+	/* Fade the newly visible content only. Leave sticky controls and scroll coordinates in place. */
+	.panels > :is(.page-view:not(.settings, .project-page), .files-panel, .scroller),
+	.settings-body > [data-page],
+	.project-grid {
+		animation: page-in var(--duration-base) var(--ease-decelerate);
+	}
 }
 @media (max-width: 719px) {
 	.page-view {
@@ -1015,10 +1022,7 @@
 	}
 }
 @keyframes page-in {
-	from {
-		opacity: 0;
-		translate: 0 var(--space-1);
-	}
+	from { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
 	/* The browser retains native disclosure semantics and skips this in older engines. */
@@ -1626,7 +1630,7 @@
 	display: flex;
 	flex-direction: column;
 	border: 0;
-	width: min(calc(100% - var(--size-56)), var(--size-360));
+	width: min(calc(100% - var(--touch-target)), var(--size-360));
 	transform: translateX(calc((var(--drawer-progress) - 1) * 100%));
 	transition: transform var(--sidebar-slide);
 	position: fixed;
@@ -1782,13 +1786,6 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 .sidebar-scroll > * {
 	flex: none;
 }
-.sidebar-empty {
-	font: var(--type-body);
-	color: var(--color-text-muted);
-	margin: 0;
-	padding: var(--space-2) var(--space-2);
-}
-
 .sidebar-foot {
 	flex: none;
 }

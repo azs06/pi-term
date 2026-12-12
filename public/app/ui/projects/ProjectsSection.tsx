@@ -159,53 +159,44 @@ export function ProjectsSection() {
 	const added = projects?.available === true;
 	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
 	const canAdd = added && (projects.github || projects.folders);
-	const hidden = !repos.length && !github.length && !(added && projects.list.length) && !canAdd;
+	if (!repos.length && !github.length && !(added && projects.list.length) && !canAdd) return null;
 	const shownSession = focusKind === "session" ? focusId : undefined;
 	return (
-		<>
-			<section id="git" className="sidebar-section git" aria-label="Projects" hidden={hidden}>
-				{!hidden && (
-					<>
-						<div className="agents-head projects-head">
-							<button type="button" id="projects-toggle" className="nav-row agents-toggle projects-toggle" aria-expanded={projectsOpen} aria-controls="project-list" onClick={() => setProjectsOpen(!projectsOpen)}>
-								<span>Projects</span>
-								<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
-							</button>
-							{canAdd && (
-								<button
-									type="button"
-									className="icon-button project-add"
-									aria-label="Add project"
-									title="Add project"
-									data-tip="Add project"
-									onClick={() => {
-										// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
-										closeDrawer();
-										patch("ui", { projectSheet: true });
-									}}
-								>
-									<Icon path={PLUS_ICON} />
-								</button>
-							)}
-						</div>
-						<div id="project-list" className="agent-list project-list" hidden={!projectsOpen && !rail}>
-							{rowsOf(added ? projects.list : [], git).map((row) =>
-								row.project ? (
-									<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} rail={rail} />
-								) : row.repo ? (
-									<RepoRow key={row.key} repo={row.repo} machine={machine} machineName={machineName} open={open.has(row.key)} onToggle={toggled} rail={rail} />
-								) : row.ghProject ? (
-									<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} rail={rail} />
-								) : null,
-							)}
-						</div>
-					</>
+		<section id="git" className="sidebar-section git" aria-label="Projects">
+			<div className="agents-head projects-head">
+				<button type="button" id="projects-toggle" className="nav-row agents-toggle projects-toggle" aria-expanded={projectsOpen} aria-controls="project-list" onClick={() => setProjectsOpen(!projectsOpen)}>
+					<span>Projects</span>
+					<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
+				</button>
+				{canAdd && (
+					<button
+						type="button"
+						className="icon-button project-add"
+						aria-label="Add project"
+						title="Add project"
+						data-tip="Add project"
+						onClick={() => {
+							// On a phone the sheet comes up over the chat, as the ChatGPT and Claude apps' New project does.
+							closeDrawer();
+							patch("ui", { projectSheet: true });
+						}}
+					>
+						<Icon path={PLUS_ICON} />
+					</button>
 				)}
-			</section>
-			<p id="git-empty" className="sidebar-empty" hidden={!hidden}>
-				Projects the agent works in show up here: their branch, changes, and the agent's pull requests.
-			</p>
-		</>
+			</div>
+			<div id="project-list" className="agent-list project-list" hidden={!projectsOpen && !rail}>
+				{rowsOf(added ? projects.list : [], git).map((row) =>
+					row.project ? (
+						<AddedProject key={row.key} project={row.project} repo={row.repo} ghProject={row.ghProject} shown={row.project.id === projectShown} session={shownSession} rail={rail} />
+					) : row.repo ? (
+						<RepoRow key={row.key} repo={row.repo} machine={machine} machineName={machineName} open={open.has(row.key)} onToggle={toggled} rail={rail} />
+					) : row.ghProject ? (
+						<GithubRow key={row.key} project={row.ghProject} open={open.has(row.key)} onToggle={toggled} rail={rail} />
+					) : null,
+				)}
+			</div>
+		</section>
 	);
 }
 

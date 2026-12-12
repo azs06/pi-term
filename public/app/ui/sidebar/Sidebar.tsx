@@ -215,25 +215,20 @@ function Views() {
 		<nav className="sidebar-nav" aria-label="Views">
 			<button type="button" className="nav-row view-pill" {...row("today", "Today", attentionCount ? `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention` : undefined)}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 5h11a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.5 8.5h13M7 3v3.5M13 3v3.5" /></svg>
-				<span className="view-pill-label">Today</span>
 				<TodayCount />
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("files", "Files")}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5.5 3.5h6l3.5 3.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5V5a1.5 1.5 0 0 1 1.5-1.5ZM11 3.5V7h3.5M7 10.5h6M7 13.5h4" /></svg>
-				<span className="view-pill-label">Files</span>
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("artifacts", "Artifacts", artifactsCount ? String(artifactsCount) : undefined)}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4.5 4.5h4v4h-4zM11.5 4.5h4v4h-4zM4.5 11.5h4v4h-4zM11.5 11.5h4v4h-4z" /></svg>
-				<span className="view-pill-label">Artifacts</span>
 				<ArtifactsCount />
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("memory", "Memory")}>
 				<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4.5C9.8 3.4 8.8 2.8 7.7 3C6.6 3.1 5.8 4 5.8 5C4.5 5.2 3.6 6.3 3.8 7.6C3 8.3 2.8 9.7 3.5 10.7C2.9 11.9 3.4 13.4 4.6 13.8C4.8 15.2 6.1 16.2 7.5 16C8.5 16.8 10 16.5 10 15.2ZM10 4.5C10.2 3.4 11.2 2.8 12.3 3C13.4 3.1 14.2 4 14.2 5C15.5 5.2 16.4 6.3 16.2 7.6C17 8.3 17.2 9.7 16.5 10.7C17.1 11.9 16.6 13.4 15.4 13.8C15.2 15.2 13.9 16.2 12.5 16C11.5 16.8 10 16.5 10 15.2" /></svg>
-				<span className="view-pill-label">Memory</span>
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("usage", "Usage")}>
 				<Icon path={USAGE_ICON} />
-				<span className="view-pill-label">Usage</span>
 			</button>
 		</nav>
 	);

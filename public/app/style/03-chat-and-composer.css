@@ -300,7 +300,7 @@
 	.item.user {
 		padding-top: var(--space-6);
 	}
-	.item.user:has(> .message-actions):not(:has(> .message-actions .reaction)) {
+	.item.user:has(> .message-actions):not(:has(> .message-actions .reaction), :has(+ .item.user)) {
 		padding-bottom: var(--space-6);
 	}
 	.item.user + .item.user {
@@ -1893,9 +1893,46 @@
 }
 
 .composer textarea {
+	overflow-wrap: anywhere;
+	max-height: min(40dvh, var(--size-320));
+	overscroll-behavior: contain;
 	background: transparent;
 	border: 0;
 	min-height: calc(1.45em + var(--size-10));
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+	.composer textarea {
+		max-height: clamp(var(--size-56), 28dvh, var(--size-200));
+	}
+	.composer .tray {
+		max-height: min(18dvh, var(--size-96));
+		overflow-y: auto;
+	}
+}
+body[data-chat-keyboard] .composer {
+	margin-bottom: var(--space-2);
+}
+body[data-chat-keyboard] .composer textarea {
+	max-height: var(--size-96);
+}
+@media (max-width: 359px) {
+	.composer :is(.actions, .send-actions) {
+		gap: var(--space-1);
+	}
+	.composer .actions .model {
+		flex-basis: var(--size-64);
+		min-width: var(--size-64);
+	}
+	.actions .meter summary:has(.context-ring) {
+		justify-content: center;
+	}
+	.actions .context-ring {
+		margin-right: 0;
+	}
+	.actions .context-count {
+		display: none;
+	}
 }
 
 /* Wrap the send controls as a unit before the picker's touch target overlaps them. */

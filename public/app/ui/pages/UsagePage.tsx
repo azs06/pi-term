@@ -1,3 +1,4 @@
+import { PageSkeleton } from "./PageSkeleton.tsx";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -45,13 +46,10 @@ export function UsagePage() {
 		placeholderData: keepPreviousData,
 	});
 	useShownAgain("usage", () => void queryClient.refetchQueries({ queryKey: qk.usage(days) }, { cancelRefetch: false }));
-	/** Whether a report was ever drawn: "Loading…" shows only before the first. */
-	const drawn = useRef(false);
 	const drawnWidth = useRef(0);
 
 	useEffect(() => {
 		if (!report || !lead.current || !rail.current) return;
-		drawn.current = true;
 		view.current.days = days;
 		view.current.metric = metric;
 		// Today is picked first: it is the day most likely to be asked about.
@@ -87,7 +85,8 @@ export function UsagePage() {
 		};
 	}, [illustration]);
 
-	const status = isFetching ? (drawn.current || report ? "" : "Loading…") : error ? `Could not load usage: ${error.message ?? error}` : "";
+	const loading = isFetching && !report;
+	const status = !isFetching && error ? `Could not load usage: ${error.message ?? error}` : "";
 	return (
 		<section id="usage" className="page-view" aria-label="Usage" hidden={!shown}>
 			<div className="usage-toolbar">
@@ -107,6 +106,7 @@ export function UsagePage() {
 				</div>
 			</div>
 			<p id="usage-status" className="sheet-note">{status}</p>
+			{loading && <PageSkeleton layout="usage" label="Loading usage" />}
 			<div className="usage-column page-lead">
 				{createPortal(<EmptyFace icon={USAGE_ICON} />, illustration)}
 				<div id="usage-body" ref={lead}></div>

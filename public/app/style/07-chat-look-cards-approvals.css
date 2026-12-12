@@ -300,8 +300,51 @@ body:has(#mention-menu) .starters {
 	border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
 }
 .item.assistant .body {
-	font-size: var(--font-size-16);
-	line-height: 1.62;
+	font: var(--type-reading);
+}
+.item.assistant .body :is(p, ul, ol) {
+	margin-block: var(--space-3);
+}
+.item.assistant .body :is(h1, h2, h3, h4, h5, h6) {
+	margin-block: var(--space-6) var(--space-2);
+}
+.item.assistant .body :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol) {
+	margin-top: 0;
+}
+.item.assistant .body li {
+	margin-block: var(--space-1);
+	padding-inline-start: var(--space-0-5);
+}
+.item.assistant .body li > :is(ul, ol, p) {
+	margin-block: var(--space-1);
+}
+.item.assistant .body :is(li, blockquote) > :first-child,
+.item.assistant .body > :first-child {
+	margin-top: 0;
+}
+.item.assistant .body :is(li, blockquote) > :last-child,
+.item.assistant .body > :last-child {
+	margin-bottom: 0;
+}
+.item.assistant .body :not(pre) > code {
+	background: var(--color-fill);
+	border: 0;
+	padding: 1px var(--space-1);
+	border-radius: var(--radius-xs);
+	font-size: 0.875em;
+	overflow-wrap: anywhere;
+}
+.item.assistant + .item.assistant {
+	padding-top: var(--space-1);
+}
+@media (max-width: 640px) {
+	.item.assistant .body :is(ul, ol) {
+		padding-inline-start: var(--space-5);
+	}
+	.item.user .body {
+		max-width: 92%;
+		padding: var(--space-2) var(--space-3);
+	}
 }
 .body code {
 	font-size: 0.825em;

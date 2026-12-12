@@ -1,3 +1,4 @@
+import { PageSkeleton } from "./PageSkeleton.tsx";
 import { EmptyFace } from "./EmptyFace.tsx";
 import { mainLabel, sessionHash } from "../../state.js";
 import { type ActivityEvent, activityQuery, type AttentionItem } from "../../store/activity.ts";
@@ -412,7 +413,7 @@ export function TodayPage() {
 	// Asked for once the socket is open: before the token is entered it would be a 401, kept as the page's answer.
 	const connected = useApp((s) => s.session.connected);
 	// Listed afresh each time the page shows: the agent may have set reminders since.
-	const { data } = useQuery({ ...todayQuery, enabled: shown && connected });
+	const { data, isFetching, error } = useQuery({ ...todayQuery, enabled: shown && connected });
 	useShownAgain("today", () => void queryClient.refetchQueries({ queryKey: qk.today }, { cancelRefetch: false }));
 	// "In 25 minutes" stays true while the page is open.
 	const now = useNow(30_000);
@@ -433,6 +434,8 @@ export function TodayPage() {
 					<span>New</span>
 				</button>
 			</PageHead>
+			{!data && isFetching && <PageSkeleton layout="today" label="Loading today’s schedule" />}
+			{!data && error && <p className="sheet-note" role="alert">Could not load today’s schedule.</p>}
 			{data && (
 				// The rail only with notes in it: without any, the column keeps the page's width and the hint sits at its foot.
 				<div className="today-main page-lead" data-notes={queued.length ? "" : undefined}>

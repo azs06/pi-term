@@ -1,7 +1,7 @@
 import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentComposerHint, answerPath, MAIN_CONVERSATION, modelLabel, money, pathNote, sizeLabel, tokens } from "../../state.js";
 import { composerInput } from "../../lib/focus.ts";
-import { MEDIA, mediaQuery } from "../../lib/media.ts";
+import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
 import { replaceDraft, setDraftText } from "../../store/chat.ts";
@@ -15,6 +15,7 @@ import { CLOSE_ICON, DEVICE_ICON, MIC_ICON, PLUS_ICON, QUEUE_ICON, SEND_ICON } f
 import { ProjectFilesInput } from "../projects/ProjectFilesInput.tsx";
 import { taskWaitsOnYou } from "../transcript/live.ts";
 import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
+import { useComposerViewport } from "./useComposerViewport.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
 import { addButton, addFiles, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
@@ -92,7 +93,7 @@ const Meter = memo(function Meter() {
 						<circle cx="8" cy="8" r="6" pathLength="100" strokeDasharray={`${percent} 100`} />
 					</svg>
 				)}
-				{percent !== undefined && m.context !== undefined ? tokens(m.context) : summary}
+				{percent !== undefined && m.context !== undefined ? <span className="context-count">{tokens(m.context)}</span> : summary}
 			</summary>
 			<ul id="meter-models" className="surface-raised">
 				{percent !== undefined && capacity !== undefined && <SpendRow label="context window" amount={`${Math.round(percent)}% of ${tokens(capacity)}`} />}
@@ -192,6 +193,7 @@ const Hint = memo(function Hint() {
 
 const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const text = useApp((s) => s.composer.draft.text);
+	const phone = useMediaQuery(MEDIA.phone);
 	const { busy, temporary, main } = useConv(useShallow((c) => ({ busy: c.busy, temporary: c.focus.kind === "temp", main: c.focusId === MAIN_CONVERSATION })));
 	const agent = useShownAgent();
 	const ref = useRef<HTMLTextAreaElement>(null);
@@ -212,14 +214,7 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const taggedAgents = useMemo(() => keptMentions(text, mentions).flatMap((m) => (m.kind === "agent" ? [m.id] : [])), [text, mentions]);
 	const candidates = useCandidates(open ? token : undefined, taggedAgents);
 	useEffect(() => setActive(0), [token?.query, token?.start]);
-	// Grows with what is typed (or a draft brought back): measured when the text changes, never per frame. Not while
-	// the composer is hidden, where it measures nothing; again when the chat is back.
-	useLayoutEffect(() => {
-		const el = ref.current;
-		if (!el || tab !== "agent") return;
-		el.style.height = "auto";
-		el.style.height = `${el.scrollHeight}px`;
-	}, [text, tab]);
+	useComposerViewport(ref, tab, text);
 	// Where the caret goes after a pick, set as the picked text is committed (a controlled value puts it at the end).
 	const placeCaret = useRef<number | null>(null);
 	useLayoutEffect(() => {
@@ -265,7 +260,7 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 				return setClosedAt(token.start);
 			}
 		}
-		if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !mediaQuery(MEDIA.phone).matches) {
+		if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !phone) {
 			event.preventDefault();
 			event.currentTarget.form?.requestSubmit();
 		}
@@ -278,7 +273,7 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 				id="input"
 				rows={1}
 				placeholder={placeholder}
-				enterKeyHint="send"
+				enterKeyHint={phone ? "enter" : "send"}
 				value={text}
 				role="combobox"
 				aria-autocomplete="list"
