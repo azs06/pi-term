@@ -164,3 +164,15 @@ it("same() is JSON equality for the rows transcript() builds", () => {
 	expect(same([1], { 0: 1 })).toBe(false);
 	expect(same(null, {})).toBe(false);
 });
+
+it("distinguishes reconnect history from a new message or streamed delta", () => {
+	receive(snapshot([user(1, "hi")]), { sync: true });
+	const initial = view().historyVersion;
+	receive(events({ type: "entry_appended", entry: user(2, "again") }), { sync: true });
+	expect(view().historyVersion).toBe(initial);
+	receive(events({ type: "message_start", message: { role: "assistant", content: [] } }), { sync: true });
+	receive(update({ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } }, { type: "text_delta", contentIndex: 0, delta: "Hello" }), { sync: true });
+	expect(view().historyVersion).toBe(initial);
+	receive(snapshot([user(1, "hi"), user(2, "again"), reply(3, [{ type: "text", text: "Hello" }])]), { sync: true });
+	expect(view().historyVersion).toBeGreaterThan(initial);
+});

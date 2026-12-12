@@ -87,6 +87,7 @@ function isLive(item: TranscriptItem): boolean {
 export function flush(): void {
 	if (published === version) return;
 	published = version;
+	const replaced = inputs?.entries !== state.entries;
 	const items = groupTools(transcript(state)) as TranscriptItem[];
 	const calls = new Set(state.tools.keys());
 	const settled =
@@ -123,6 +124,7 @@ export function flush(): void {
 	const before = app.getState().conv;
 	const view: ConvView = {
 		version,
+		historyVersion: replaced ? version : before.historyVersion,
 		ids,
 		items: rows,
 		hasItems: items.length > 0,

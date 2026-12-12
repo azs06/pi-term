@@ -545,8 +545,24 @@
 .code-copy[data-state="copied"] {
 	color: var(--color-success);
 }
-:is(.message-copy, .code-copy)[data-state="copied"] .icon {
+:is(.message-copy, .code-copy, .md-editor-tool)[data-state="copied"] .icon {
+	color: var(--color-success);
 	animation: copy-check var(--duration-moderate) var(--ease-decelerate);
+}
+@media (prefers-reduced-motion: no-preference) {
+	:is(.message-copy, .code-copy, .md-editor-tool)[data-state="copied"] .icon path {
+		animation: draw-check var(--duration-moderate) var(--ease-decelerate);
+		stroke-dasharray: 18;
+	}
+	.item[data-arriving] {
+		animation: message-in var(--duration-base) var(--ease-decelerate);
+	}
+}
+@keyframes draw-check {
+	from { stroke-dashoffset: 18; }
+}
+@keyframes message-in {
+	from { opacity: .45; translate: 0 var(--space-1); }
 }
 @keyframes copy-check {
 	from {
@@ -1653,11 +1669,17 @@
 @keyframes composer-item-in {
 	from { opacity: 0; transform: translateY(2px) scale(0.9); }
 }
-.tray figure,
-.composer :is(#voice, #send) > .icon {
-	animation: composer-item-in var(--duration-base) var(--ease-emphasized);
+@media (prefers-reduced-motion: no-preference) {
+	/* Keep the buttons and their hit areas immediately available as the draft or run state changes. */
+	.send-actions :is(#voice, #send, #queue, #stop):not([hidden]) > .icon {
+		animation: action-in var(--duration-base) var(--ease-emphasized);
+	}
+}
+@keyframes action-in {
+	from { opacity: 0; transform: scale(.8) translateY(var(--space-0-5)); }
 }
 .tray figure {
+	animation: composer-item-in var(--duration-base) var(--ease-emphasized);
 	position: relative;
 	margin: 0;
 	flex: none;
@@ -2086,9 +2108,7 @@ button:disabled {
 }
 .mention-menu,
 .avatar-pop,
-.project-icon-pop,
-.actions .meter[open] ul,
-dialog.surface-raised[open] {
+.project-icon-pop {
 	animation: surface-in var(--duration-base) var(--ease-decelerate);
 }
 :is(.mention-menu, .avatar-pop, .project-icon-pop)[inert] {
@@ -2098,6 +2118,11 @@ dialog.surface-raised[open] {
 @keyframes surface-out {
 	to { opacity: 0; translate: 0 var(--space-1); }
 }
+@supports not selector(details::details-content) {
+	.actions .meter[open] ul {
+		animation: surface-in var(--duration-base) var(--ease-decelerate);
+	}
+}
 @supports selector(details::details-content) {
 	.actions .meter::details-content {
 		transition: opacity var(--duration-fast) var(--ease-standard), content-visibility var(--duration-fast) allow-discrete;
@@ -2105,6 +2130,13 @@ dialog.surface-raised[open] {
 	.actions .meter:not([open])::details-content {
 		opacity: 0;
 		pointer-events: none;
+	}
+	/* Translate the menu itself so its positioning stays relative to the composer. */
+	.actions .meter ul {
+		transition: translate var(--duration-fast) var(--ease-standard);
+	}
+	.actions .meter:not([open]) ul {
+		translate: 0 var(--space-1);
 	}
 }
 @keyframes surface-in {
@@ -2114,9 +2146,15 @@ dialog.surface-raised[open] {
 	}
 }
 @media (prefers-reduced-motion: no-preference) {
-	dialog.surface-raised[open]::backdrop {
-		animation: scrim-in var(--duration-base) var(--ease-decelerate);
+	dialog.surface-raised[open] {
+		animation: dialog-in var(--duration-moderate) var(--ease-emphasized);
 	}
+	dialog.surface-raised[open]::backdrop {
+		animation: scrim-in var(--duration-moderate) var(--ease-decelerate);
+	}
+}
+@keyframes dialog-in {
+	from { opacity: 0; translate: 0 var(--space-2); scale: .985; }
 }
 .sheet::backdrop {
 	background: var(--color-scrim);

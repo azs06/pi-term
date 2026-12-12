@@ -10,6 +10,7 @@ import { goTo, showTab } from "../../store/route.ts";
 import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
 import { BrandMark, Icon } from "../common/Icon.tsx";
+import { NavCount } from "../common/NavCount.tsx";
 import { ARTIFACTS_ICON, CHEVRON_DOWN_ICON, CLOSE_ICON, FOLDER_ICON, MEMORY_ICON, SEARCH_ICON, TODAY_ICON, USAGE_ICON } from "../common/icons.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { ArtifactsCount, galleryQuery } from "../pages/ArtifactsPage.tsx";
@@ -196,11 +197,7 @@ function Agents() {
 function TodayCount() {
 	const { data } = useQuery(activityQuery);
 	const count = data?.attention.length ?? 0;
-	return (
-		<span id="today-count" className={count ? "nav-hint nav-attention" : "nav-hint"} aria-label={count ? `${count} need${count === 1 ? "s" : ""} attention` : undefined}>
-			{count ? String(count) : ""}
-		</span>
-	);
+	return <NavCount id="today-count" count={count} attention />;
 }
 
 const viewKeys: readonly Tab[] = ["today", "files", "artifacts", "memory", "usage"];

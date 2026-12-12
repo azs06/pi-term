@@ -1026,8 +1026,21 @@
 }
 @media (prefers-reduced-motion: no-preference) {
 	/* The browser retains native disclosure semantics and skips this in older engines. */
+	@supports selector(details::details-content) {
+		:is(.connector-tools, .connector-add)::details-content {
+			transition:
+				opacity var(--duration-base) var(--ease-standard),
+				translate var(--duration-base) var(--ease-standard),
+				content-visibility var(--duration-base) allow-discrete;
+		}
+		:is(.connector-tools, .connector-add):not([open])::details-content {
+			opacity: 0;
+			translate: 0 calc(-1 * var(--space-1));
+			pointer-events: none;
+		}
+	}
 	@supports (interpolate-size: allow-keywords) {
-		:is(.connector-tools, .connector-add, .today-fold details, .ask-disclosure)::details-content {
+		:is(.today-fold details, .ask-disclosure)::details-content {
 			interpolate-size: allow-keywords;
 			height: 0;
 			overflow: clip;
@@ -1035,10 +1048,10 @@
 				height var(--duration-moderate) var(--ease-standard),
 				content-visibility var(--duration-moderate) allow-discrete;
 		}
-		:is(.connector-tools, .connector-add, .today-fold details, .ask-disclosure)[open]::details-content {
+		:is(.today-fold details, .ask-disclosure)[open]::details-content {
 			height: auto;
 		}
-		:is(.connector-tools, .connector-add, .today-fold details)[open]::details-content {
+		.today-fold details[open]::details-content {
 			overflow: visible;
 		}
 	}

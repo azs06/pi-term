@@ -19,6 +19,8 @@ import type { Approval, ChatMachine, Draft, Focus, LastMessage, Mark, Meter, Not
 export type ConvView = {
 	/** Bumped on every flush. */
 	version: number;
+	/** Changes when history is replaced (including reconnects and prepends), never for a streamed delta. */
+	historyVersion: number;
 	/** The rows' ids in order; the same array while the sequence is unchanged. */
 	ids: readonly string[];
 	/** Each row by id; a row's object is the same while it is unchanged (during streaming only the live rows change). */
@@ -136,6 +138,7 @@ export function newDraft(): Draft {
 export function emptyView(state: State = emptyState()): ConvView {
 	return {
 		version: 0,
+		historyVersion: 0,
 		ids: [],
 		items: new Map(),
 		hasItems: false,

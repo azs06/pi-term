@@ -42,6 +42,7 @@ export function ChatView() {
 	const traces = useTurnTraces(ids, focusedRow);
 	const openCards = useOpenCards(epoch);
 	const runs = useCardRuns(ids, focusedRow, openCards.open);
+	useMessageArrival(openCards.ref, keys, tab === "agent" && whole && !tail.quiet && scroller.isStuck());
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
 	return (
@@ -77,6 +78,26 @@ export function ChatView() {
 			<AgentNext />
 		</div>
 	);
+}
+
+/** Animate only a new tail, once. A live reply keeps its React key when the final entry replaces it. */
+function useMessageArrival(log: RefObject<HTMLOListElement | null>, keys: readonly string[], active: boolean) {
+	const history = useConv((c) => c.historyVersion);
+	const previous = useRef({ keys, history, active });
+	useLayoutEffect(() => {
+		const was = previous.current;
+		previous.current = { keys, history, active };
+		if (!active || !was.active || history !== was.history || document.hidden) return;
+		if (keys.length !== was.keys.length + 1 || keys.at(-2) !== was.keys.at(-1)) return;
+		const { ids, items } = app.getState().conv;
+		const kind = items.get(ids.at(-1) ?? "")?.kind;
+		if (kind !== "user" && kind !== "assistant") return;
+		const last = log.current?.lastElementChild;
+		const row = last?.classList.contains("working") ? last.previousElementSibling : last;
+		if (!row?.classList.contains(kind)) return;
+		row.setAttribute("data-arriving", "");
+		return () => row.removeAttribute("data-arriving");
+	}, [log, keys, history, active]);
 }
 
 /**

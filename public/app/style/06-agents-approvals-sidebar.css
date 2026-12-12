@@ -943,6 +943,19 @@ a.setup-chip:hover {
 	.sidebar :is(.project-link, summary):active .git-icon {
 		scale: .9;
 	}
+	.sidebar :is(.nav-hint:not(:empty), .agent-unread:not([hidden]), .avatar-unread) {
+		animation: badge-in var(--duration-base) var(--ease-emphasized);
+	}
+	.sidebar .nav-hint[aria-hidden="true"]:not(:empty) {
+		animation: badge-out var(--duration-fast) var(--ease-standard) forwards;
+	}
+	@keyframes badge-in {
+		from { opacity: 0; scale: .82; }
+	}
+	@keyframes badge-out {
+		to { opacity: 0; scale: .9; }
+	}
+	.sidebar:not([data-rail]) :is(#agent-list, #project-list):not([hidden]),
 	.sidebar-head .chat-search,
 	.sidebar .project-sessions:not([hidden]),
 	.sidebar .sidebar-scroll[role="region"] {
