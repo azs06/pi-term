@@ -930,6 +930,56 @@ a.setup-chip:hover {
 	box-shadow: var(--shadow-control);
 	color: var(--color-accent);
 }
+/* Move only the selected surface. Buttons, badges and keyboard focus keep their slots.
+   The vertical rail and forced colors keep the per-button selection above. */
+@media (prefers-reduced-motion: no-preference) {
+	.sidebar .view-pill > .icon,
+	.sidebar .agent-avatar-wrap,
+	.sidebar .git-icon {
+		transition: scale var(--duration-fast) var(--ease-standard);
+	}
+	.sidebar .view-pill:active > .icon,
+	.sidebar .agent-row:active .agent-avatar-wrap,
+	.sidebar :is(.project-link, summary):active .git-icon {
+		scale: .9;
+	}
+	.sidebar-head .chat-search,
+	.sidebar .project-sessions:not([hidden]),
+	.sidebar .sidebar-scroll[role="region"] {
+		animation: sidebar-reveal var(--duration-base) var(--ease-decelerate);
+	}
+}
+@keyframes sidebar-reveal {
+	from { opacity: 0; transform: translateY(calc(-1 * var(--space-0-5))); }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+	.sidebar:not([data-rail]) .sidebar-nav {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: minmax(0, 1fr);
+		isolation: isolate;
+	}
+	.sidebar:not([data-rail]) .sidebar-nav > button:first-child {
+		grid-area: 1 / 1;
+	}
+	.sidebar:not([data-rail]) .sidebar-nav:has([aria-current])::before {
+		content: "";
+		grid-area: 1 / 1;
+		align-self: stretch;
+		z-index: -1;
+		background: var(--color-raised);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		box-shadow: var(--shadow-control);
+		transform: translateX(calc(var(--view-index, 0) * (100% + var(--space-0-5))));
+		transition: transform var(--duration-moderate) var(--ease-standard);
+	}
+	.sidebar:not([data-rail]) .sidebar-nav .view-pill[aria-current="page"] {
+		background: transparent;
+		border-color: transparent;
+		box-shadow: none;
+	}
+}
 .sidebar .view-pill .nav-hint:empty {
 	display: none;
 }

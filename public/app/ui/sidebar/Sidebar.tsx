@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useEffect, useRef, useState } from "react";
+import { type CSSProperties, memo, useEffect, useRef, useState } from "react";
 import { MAIN_CONVERSATION } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { activityQuery } from "../../store/activity.ts";
@@ -203,7 +203,7 @@ function TodayCount() {
 	);
 }
 
-const viewKeys = ["today", "files", "artifacts", "memory", "usage"] as const;
+const viewKeys: readonly Tab[] = ["today", "files", "artifacts", "memory", "usage"];
 
 function Views() {
 	useEffect(() => {
@@ -221,6 +221,7 @@ function Views() {
 		return () => window.removeEventListener("keydown", shortcut);
 	}, []);
 	const tab = useTab();
+	const selected = viewKeys.indexOf(tab);
 	const { data: activity } = useQuery(activityQuery);
 	const { data: artifacts = [] } = useQuery(galleryQuery);
 	const attentionCount = activity?.attention.length ?? 0;
@@ -239,7 +240,7 @@ function Views() {
 		},
 	});
 	return (
-		<nav className="sidebar-nav" aria-label="Views">
+		<nav className="sidebar-nav" aria-label="Views" style={selected < 0 ? undefined : { "--view-index": selected } as CSSProperties}>
 			<button type="button" className="nav-row view-pill" {...row("today", "Today", attentionCount ? `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention` : undefined)}>
 				<Icon path={TODAY_ICON} />
 				<TodayCount />

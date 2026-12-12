@@ -7,7 +7,7 @@ import { closeDrawer } from "../../store/persist.ts";
 import { useRoute } from "../../store/route.ts";
 import type { Summary } from "../../store/types.ts";
 import { useChatSummary } from "../../store/unread.ts";
-import { Avatar, type DotTone, Icon, StatusDot } from "../common/Icon.tsx";
+import { Avatar, Icon, StatusDot } from "../common/Icon.tsx";
 import { PLUS_ICON } from "../common/icons.ts";
 import { faceExpression, RUN_TONE, rowRun, runWords } from "../transcript/live.ts";
 import { pointRect } from "../common/Menu.tsx";
@@ -112,7 +112,7 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 					<span className="agent-name">{agent.name}</span>
 					<span className="agent-preview">{words ?? agentPreview(row)}</span>
 				</span>
-				<AgentTimeMeta at={row.last?.at} unread={row.unread} tone={tone} />
+				<AgentMeta now={now} at={row.last?.at} unread={row.unread} tone={tone} />
 			</a>
 			<button
 				type="button"
@@ -131,9 +131,3 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 		</div>
 	);
 });
-
-/** The row's far edge (sidebar/MainRow.tsx AgentMeta), its time kept fresh: "now" becomes "1m", and so on. */
-function AgentTimeMeta(props: { at: number | undefined; unread: number; tone: DotTone | undefined }) {
-	const now = useNow();
-	return <AgentMeta {...props} now={now} />;
-}

@@ -1893,6 +1893,8 @@
 }
 
 .composer textarea {
+	field-sizing: content;
+	min-width: 0;
 	overflow-wrap: anywhere;
 	max-height: min(40dvh, var(--size-320));
 	overscroll-behavior: contain;

@@ -7,15 +7,17 @@ function fitDraft(el: HTMLTextAreaElement) {
 }
 
 export function useComposerViewport(ref: RefObject<HTMLTextAreaElement | null>, tab: Tab, text: string) {
-	// The hidden composer measures zero. Refit on return as well as on each edit.
+	// Native sizing follows wrapping, font changes and edits without a synchronous layout per key.
+	const nativeSizing = typeof CSS !== "undefined" && CSS.supports?.("field-sizing: content");
+	// Fallback: the hidden composer measures zero. Refit on return as well as on each edit.
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (el && tab === "agent") fitDraft(el);
-	}, [ref, text, tab]);
+		if (!nativeSizing && el && tab === "agent") fitDraft(el);
+	}, [ref, text, tab, nativeSizing]);
 	// Resizing the drawer or rotating the phone can rewrap a draft without changing its text.
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (!el || tab !== "agent" || typeof ResizeObserver === "undefined") return;
+		if (nativeSizing || !el || tab !== "agent" || typeof ResizeObserver === "undefined") return;
 		let width = el.clientWidth;
 		const observer = new ResizeObserver(() => {
 			if (width === el.clientWidth) return;
@@ -24,7 +26,7 @@ export function useComposerViewport(ref: RefObject<HTMLTextAreaElement | null>, 
 		});
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [ref, tab]);
+	}, [ref, tab, nativeSizing]);
 	// Safari can resize only the visual viewport. Keep the composer above the keyboard
 	// without shrinking a second time on browsers that already resize the layout.
 	useLayoutEffect(() => {

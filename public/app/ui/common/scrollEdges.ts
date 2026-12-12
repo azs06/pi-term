@@ -1,6 +1,6 @@
 /*
  * Marks a scrolling box with data-more-below, data-scrolled, data-more-right and data-more-left so its style can fade
- * an edge while there is more. Its whole height is kept as --content-height, for a floor no style can otherwise say:
+ * an edge while there is more. Only approval rooms need --content-height for a minimum height of
  * "a few lines, or all of it when it is shorter".
  */
 import { type RefObject, useLayoutEffect, useRef } from "react";
@@ -25,7 +25,7 @@ export function offerShowAll({ scrollHeight, clientHeight, toggleRoom, cardOverf
 	return scrollHeight - (clientHeight + given) > 0;
 }
 
-/** `onCut`, when given, hears whether the box is cut short (cutShort) each time its size or its content's changes. */
+/** Passing onCut also measures the approval room’s height for its CSS minimum. */
 export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boolean, onCut?: (cut: boolean, box: HTMLElement) => void): void {
 	const heard = useRef(onCut);
 	heard.current = onCut;
@@ -33,17 +33,21 @@ export function useScrollEdges(ref: RefObject<HTMLElement | null>, active: boole
 		const box = ref.current;
 		if (!box || !active) return;
 		const update = () => {
-			box.toggleAttribute("data-more-below", box.scrollHeight - box.clientHeight - box.scrollTop > 2);
-			box.toggleAttribute("data-scrolled", box.scrollTop > 2);
-			box.toggleAttribute("data-more-right", box.scrollWidth - box.clientWidth - box.scrollLeft > 2);
-			box.toggleAttribute("data-more-left", box.scrollLeft > 2);
+			// Gather geometry before changing any attribute that can invalidate styles.
+			const { scrollHeight, clientHeight, scrollTop, scrollWidth, clientWidth, scrollLeft } = box;
+			box.toggleAttribute("data-more-below", scrollHeight - clientHeight - scrollTop > 2);
+			box.toggleAttribute("data-scrolled", scrollTop > 2);
+			box.toggleAttribute("data-more-right", scrollWidth - clientWidth - scrollLeft > 2);
+			box.toggleAttribute("data-more-left", scrollLeft > 2);
 		};
 		// All of it, however much shows: a box that gives way when room is short keeps at least a few lines, or all of a
 		// short one (an approval's request). Read with the floor off, so a box whose words got shorter (a wider screen)
 		// doesn't keep the height the floor held it at. On a change of size only, not on every scroll.
 		const measure = () => {
-			box.style.removeProperty("--content-height");
-			box.style.setProperty("--content-height", `${box.scrollHeight}px`);
+			if (heard.current) {
+				box.style.removeProperty("--content-height");
+				box.style.setProperty("--content-height", `${box.scrollHeight}px`);
+			}
 			update();
 			heard.current?.(cutShort(box), box);
 		};
