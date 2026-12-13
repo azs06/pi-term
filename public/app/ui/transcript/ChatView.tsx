@@ -15,7 +15,7 @@ import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
 import { cardRuns, reportMask, RUN_MIN } from "./cards.ts";
 import { Row } from "./Rows.tsx";
-import { EARLIER_ROWS, landedAnchor, tailOf } from "./tail.ts";
+import { EARLIER_ROWS, landedAnchor, TAIL_LIMIT, tailOf } from "./tail.ts";
 
 /**
  * Each row is keyed by the chat it belongs to as well as its id: entry ids repeat across chats, and a chat opened afresh
@@ -43,6 +43,7 @@ export function ChatView() {
 	const traces = useTurnTraces(ids, focusedRow);
 	const openCards = useOpenCards(epoch);
 	const runs = useCardRuns(ids, focusedRow, openCards.open);
+	useOffscreenRows(openCards.ref, keys);
 	useMessageArrival(openCards.ref, keys, tab === "agent" && whole && !tail.quiet && scroller.isStuck());
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
@@ -79,6 +80,24 @@ export function ChatView() {
 			<AgentNext />
 		</div>
 	);
+}
+
+/** Let the browser skip offscreen replies in expanded chats, keeping the DOM searchable.
+ * Measure once before containment so prepending history still restores the exact scroll offset. */
+function useOffscreenRows(log: RefObject<HTMLOListElement | null>, keys: readonly string[]) {
+	useEffect(() => {
+		if (keys.length <= TAIL_LIMIT || !log.current || typeof ResizeObserver === "undefined" || !CSS.supports("content-visibility", "auto")) return;
+		const observer = new ResizeObserver((entries) => {
+			for (const { target, contentRect } of entries) {
+				if (!(target instanceof HTMLElement) || !contentRect.height) continue;
+				observer.unobserve(target);
+				target.style.setProperty("--reply-height", contentRect.height + "px");
+				target.dataset.measured = "true";
+			}
+		});
+		for (const reply of log.current.querySelectorAll(":scope > .item.assistant:not([data-live=true], [data-measured])")) observer.observe(reply);
+		return () => observer.disconnect();
+	}, [keys, log]);
 }
 
 /** Animate only a new tail, once. A live reply keeps its React key when the final entry replaces it. */

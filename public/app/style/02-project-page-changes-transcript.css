@@ -2097,6 +2097,12 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 	padding: var(--space-2) 0;
 }
 
+.item.assistant[data-measured]:not([data-live="true"]) {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto var(--reply-height);
+	overflow-clip-margin: var(--space-2);
+}
+
 .item-label {
 	font: var(--type-caption);
 	letter-spacing: 0;

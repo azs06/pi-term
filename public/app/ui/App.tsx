@@ -2,9 +2,10 @@
  * Rendered into <body> itself, not a wrapper, because style.css lays the page out with body's own children (body >
  * .panels takes what is left of the column)
  */
-import { type ComponentType, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import { type ComponentType, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useApp, useShallow } from "../store/hooks.ts";
 import { usePageOpen } from "../store/route.ts";
+import type { Tab } from "../store/types.ts";
 import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
 import { BarAgentNext } from "./agents/AgentNext.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
@@ -21,11 +22,8 @@ import { UpdateNotice } from "./common/UpdateNotice.tsx";
 import { AddMenu } from "./composer/AddMenu.tsx";
 import { Composer } from "./composer/Composer.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
-import { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
-import { MemoryPage } from "./pages/MemoryPage.tsx";
 import { PageActionsSlot, PageLeadSlot, PageSummarySlot } from "./pages/PageHead.tsx";
-import { TodayPage } from "./pages/TodayPage.tsx";
-import { UsagePage } from "./pages/UsagePage.tsx";
+import { PageSkeleton } from "./pages/PageSkeleton.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
@@ -40,18 +38,30 @@ import { Tickers } from "./transcript/Tickers.tsx";
 type Parts = typeof import("./later.ts");
 let parts: Parts | undefined;
 let loading: Promise<void> | undefined;
+let failed = false;
 const partsIn = new Set<() => void>();
+const partsStatus = () => parts ? "ready" : failed ? "failed" : "loading";
+
+function notifyParts() {
+	for (const told of partsIn) told();
+}
 
 /** later.ts's chunk, asked for once: when the page needs one of its parts, else in the first idle time after the chat. */
 function loadParts(): void {
+	if (failed) {
+		failed = false;
+		notifyParts();
+	}
 	loading ??= import("./later.ts").then(
 		(module) => {
 			parts = module;
-			for (const told of partsIn) told();
+			notifyParts();
 		},
 		(error: unknown) => {
 			// Offline, say: asked again when next needed.
 			loading = undefined;
+			failed = true;
+			notifyParts();
 			console.error(error);
 		},
 	);
@@ -66,10 +76,31 @@ const subscribeParts = (told: () => void) => {
  * Each part stays mounted once drawn: they are dialogs and views that show and hide themselves (a dialog closes as
  * it should, a view keeps its state).
  */
-function later(name: keyof Parts): ComponentType {
+function later(name: keyof Parts, tab?: Tab): ComponentType {
 	return function Later() {
-		const loaded = useSyncExternalStore(subscribeParts, () => parts !== undefined);
-		const Part = loaded && parts ? (parts[name] as ComponentType) : undefined;
+		const status = useSyncExternalStore(subscribeParts, partsStatus);
+		// Idle preloading should not create hidden page trees. Once opened, keep forms,
+		// filters and scroll positions intact across navigation.
+		const [visited, setVisited] = useState(tab === undefined);
+		const active = useApp((s) => !visited && s.ui.tab === tab);
+		useEffect(() => {
+			if (active && status === "ready") setVisited(true);
+		}, [active, status]);
+		if (active && !parts) {
+			return (
+				<section className="page-view" aria-label={PART_NAMES[name]}>
+					{status === "failed" ? (
+						<div className="guard" role="alert">
+							<p>Couldn’t load {PART_NAMES[name]}.</p>
+							<button type="button" className="ghost" onClick={loadParts}>Try again</button>
+						</div>
+					) : (
+						<PageSkeleton layout="list" label={`Loading ${PART_NAMES[name]}`} />
+					)}
+				</section>
+			);
+		}
+		const Part = (visited || active) && parts ? (parts[name] as ComponentType) : undefined;
 		return Part ? (
 			<Guard name={PART_NAMES[name]}>
 				<Part />
@@ -80,6 +111,10 @@ function later(name: keyof Parts): ComponentType {
 
 /** How a part's error line names it (common/Guard.tsx). */
 const PART_NAMES: Record<keyof Parts, string> = {
+	TodayPage: "Today",
+	MemoryPage: "Memory",
+	ArtifactsPage: "Artifacts",
+	UsagePage: "Usage",
 	AgentPage: "the agent's page",
 	ChangesPage: "the changes",
 	ChangesPanel: "the changes",
@@ -92,16 +127,20 @@ const PART_NAMES: Record<keyof Parts, string> = {
 	SettingsPage: "Settings",
 };
 
-const AgentPage = later("AgentPage");
-const FilesPanel = later("FilesPanel");
+const TodayPage = later("TodayPage", "today");
+const MemoryPage = later("MemoryPage", "memory");
+const ArtifactsPage = later("ArtifactsPage", "artifacts");
+const UsagePage = later("UsagePage", "usage");
+const AgentPage = later("AgentPage", "agent-page");
+const FilesPanel = later("FilesPanel", "files");
 const DiffDialog = later("DiffDialog");
 const ChangesPanel = later("ChangesPanel");
 const ChangesPage = later("ChangesPage");
-const ProjectPage = later("ProjectPage");
+const ProjectPage = later("ProjectPage", "project");
 const ProjectSheet = later("ProjectSheet");
 const ProjectTrashDialog = later("ProjectTrashDialog");
 const Viewer = later("Viewer");
-const SettingsPage = later("SettingsPage");
+const SettingsPage = later("SettingsPage", "settings");
 
 /**
  * Asks for later.ts's chunk: at once when what is shown needs a part of it (the URL names Settings, an agent's page, a
@@ -109,7 +148,7 @@ const SettingsPage = later("SettingsPage");
  * first snapshot is drawn, so a first tap on one doesn't wait for it.
  */
 function LoadParts() {
-	const tab = useApp((s) => s.ui.tab === "files" || s.ui.tab === "project" || s.ui.tab === "settings" || s.ui.tab === "agent-page");
+	const tab = useApp((s) => s.ui.tab);
 	const sheet = useApp((s) => s.ui.projectSheet);
 	const viewer = useLocal((s) => s.viewer !== undefined);
 	const diff = usePageOpen("diff");
@@ -118,13 +157,17 @@ function LoadParts() {
 	const panel = useApp((s) => s.prefs.changesOpen && s.conv.focus.kind === "session");
 	// Not while a long chat's whole snapshot is still coming after its newest entries: that comes first on a phone.
 	const drawn = useApp((s) => s.session.loadedFocus !== undefined && !s.session.partial);
-	const needed = tab || sheet || viewer || diff || changes || panel;
+	const needed = tab !== "agent" || sheet || viewer || diff || changes || panel;
 	useEffect(() => {
-		if (needed) loadParts();
-		else if (drawn && "requestIdleCallback" in window) requestIdleCallback(loadParts, { timeout: 2000 });
-		// Safari has no requestIdleCallback: a moment after.
-		else if (drawn) setTimeout(loadParts, 200);
-	}, [needed, drawn]);
+		if (needed) return loadParts();
+		if (!drawn || parts) return;
+		if ("requestIdleCallback" in window) {
+			const idle = requestIdleCallback(loadParts, { timeout: 2000 });
+			return () => cancelIdleCallback(idle);
+		}
+		const timer = setTimeout(loadParts, 200);
+		return () => clearTimeout(timer);
+	}, [needed, drawn, tab]);
 	return null;
 }
 
@@ -184,18 +227,10 @@ export function App() {
 					<ChatView />
 				</Guard>
 				<FilesPanel />
-				<Guard name="Today">
-					<TodayPage />
-				</Guard>
-				<Guard name="Artifacts">
-					<ArtifactsPage />
-				</Guard>
-				<Guard name="Memory">
-					<MemoryPage />
-				</Guard>
-				<Guard name="Usage">
-					<UsagePage />
-				</Guard>
+				<TodayPage />
+				<ArtifactsPage />
+				<MemoryPage />
+				<UsagePage />
 				<ProjectPage />
 				<SettingsPage />
 				<AgentPage />

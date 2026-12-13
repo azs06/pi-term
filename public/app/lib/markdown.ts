@@ -66,16 +66,21 @@ function sanitize(html: string): string {
 	return sanitizer(html);
 }
 
-const markdownCache = new Lru<string, string>(500);
-const notesCache = new Lru<string, string>(50);
-const instructionsCache = new Lru<string, string>(50);
-const quotedCache = new Lru<string, string>(300);
+// Bound retained source and rendered HTML together, even for very large replies.
+function htmlCache(limit: number, max: number) {
+	return new Lru<string, string>(limit, { max, weight: (source, html) => source.length + html.length });
+}
+
+const markdownCache = htmlCache(500, 2_000_000);
+const notesCache = htmlCache(50, 256_000);
+const instructionsCache = htmlCache(50, 256_000);
+const quotedCache = htmlCache(300, 512_000);
 
 /**
  * Keyed by a block's Markdown and the reference definitions in force: a `[docs]` drawn before its `[docs]: …` line came
  * is drawn again once it has.
  */
-const blockCache = new Lru<string, string>(200);
+const blockCache = htmlCache(200, 512_000);
 
 /** A `live` reply is not cached: its every prefix would fill the cache and push finished messages out. */
 export function markdown(text: string, { live = false } = {}): string {

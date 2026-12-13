@@ -216,7 +216,11 @@ type Highlighter = typeof import("./highlight.ts");
 /** The highlighter's chunk, loaded for the first finished block; dropped if it fails to load, so a later block tries again. */
 let highlighter: Promise<Highlighter> | undefined;
 /** Blocks coloured already, by language and text: drawn again (a row redrawn, a chat reopened) without waiting. */
-const coloured = new Lru<string, Run[][]>(200);
+const coloured = new Lru<string, Run[][]>(200, {
+	max: 1_000_000,
+	// Charge for the source and estimate the overhead of line arrays and token tuples.
+	weight: (key, lines) => key.length + lines.reduce((sum, line) => sum + 16 + line.length * 32, 0),
+});
 /** Languages Shiki doesn't have: not asked again. */
 const unknown = new Set<string>();
 
@@ -264,11 +268,12 @@ function whenIdle(run: () => void): void {
 }
 
 async function colourNext(): Promise<void> {
+	while (queue.length && !queue[0]?.code.isConnected) queue.shift();
 	const job = queue[0];
 	if (job === undefined) return;
 	const { code, text, language } = job;
 	// A block gone from the page (redrawn, its chat closed) is skipped; its new nodes asked again.
-	if (code.isConnected && code.textContent === text && !unknown.has(language)) {
+	if (code.textContent === text && !unknown.has(language)) {
 		const load = (highlighter ??= import("./highlight.ts"));
 		try {
 			const lines = toRuns(await (await load).tokenize(text, language));

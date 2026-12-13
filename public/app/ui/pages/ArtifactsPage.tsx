@@ -6,9 +6,9 @@ import { memo, type ReactNode, useEffect, useState } from "react";
 import { delimiterFor, parseCsv } from "../../lib/csv.ts";
 import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
-import { api, authHeaders, qk, queryClient, sideListsReady } from "../../store/queries.ts";
+import { authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
-import { NavCount } from "../common/NavCount.tsx";
+import { galleryQuery } from "./gallery.ts";
 import { EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, PLUS_ICON, PROJECT_ICON_PATHS, SEARCH_ICON, TRASH_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
@@ -19,16 +19,6 @@ import { askMain } from "./ask.ts";
 
 export type { GalleryItem };
 type Kind = "all" | GalleryItem["kind"];
-
-/**
- * The artifacts, which the sidebar counts and the page shows: asked again when a frame says they may have changed
- * (refreshSideLists), when the page shows, and when the page comes back. A failed ask keeps the list last shown.
- */
-export const galleryQuery = {
-	queryKey: qk.gallery,
-	queryFn: async () => (await api<{ items?: GalleryItem[] }>("/gallery")).items ?? [],
-	enabled: sideListsReady,
-};
 
 const ARTIFACT_KINDS: [Kind, string][] = [
 	["all", "All"],
@@ -151,11 +141,6 @@ export function ArtifactsPage() {
 			)}
 		</section>
 	);
-}
-
-export function ArtifactsCount() {
-	const { data: artifacts = [] } = useQuery(galleryQuery);
-	return <NavCount id="artifacts-count" count={artifacts.length} />;
 }
 
 const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem }) {

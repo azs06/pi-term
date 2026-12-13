@@ -12,3 +12,7 @@ export { ProjectSheet } from "./projects/ProjectSheet.tsx";
 export { ProjectTrashDialog } from "./projects/ProjectTrashDialog.tsx";
 export { Viewer } from "./projects/Viewer.tsx";
 export { SettingsPage } from "./settings/SettingsPage.tsx";
+export { TodayPage } from "./pages/TodayPage.tsx";
+export { MemoryPage } from "./pages/MemoryPage.tsx";
+export { ArtifactsPage } from "./pages/ArtifactsPage.tsx";
+export { UsagePage } from "./pages/UsagePage.tsx";

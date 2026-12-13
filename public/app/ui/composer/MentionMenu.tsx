@@ -12,7 +12,7 @@ import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
 import { Avatar, FOLDER_ICON, Icon, ProjectGlyph, projectIcon, StatusDot } from "../common/Icon.tsx";
 import { FILE_ICON } from "../common/icons.ts";
-import { galleryQuery } from "../pages/ArtifactsPage.tsx";
+import { galleryQuery } from "../pages/gallery.ts";
 import { mainRun, rowRun } from "../transcript/live.ts";
 import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, mainCandidate, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
 
