@@ -2079,7 +2079,7 @@ body[data-tab="agent"] .bar {
 		border-color var(--duration-base) var(--ease-standard),
 		box-shadow var(--duration-base) var(--ease-standard);
 }
-body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
+body[data-tab="agent"]:has(> .panels > #scroller[data-scrolled]) .bar {
 	border-bottom-color: var(--color-border-subtle);
 	box-shadow: var(--shadow-edge-down);
 }
@@ -2095,6 +2095,12 @@ body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
 .item {
 	position: relative;
 	padding: var(--space-2) 0;
+}
+
+.item.assistant[data-measured]:not([data-live="true"]) {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto var(--reply-height);
+	overflow-clip-margin: var(--space-2);
 }
 
 .item-label {

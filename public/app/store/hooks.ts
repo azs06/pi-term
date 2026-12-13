@@ -14,27 +14,55 @@ import type { Summary, TranscriptItem } from "./types.ts";
 
 export { useShallow };
 
-export function useApp<T>(select: (state: AppState) => T): T {
+// publishWords changes only these fields. Keep ordinary selectors asleep until
+// the next full publication or a change outside the conversation.
+type StableConv = Omit<ConvView, "items" | "wordRow" | "version" | "last">;
+type StableState = Omit<AppState, "conv"> & { conv: StableConv };
+const listeners = new Set<() => void>();
+app.subscribe((state, before) => {
+	if (state.conv !== before.conv && state.conv.wordRow !== undefined &&
+		state.ui === before.ui && state.session === before.session && state.composer === before.composer &&
+		state.chats === before.chats && state.prefs === before.prefs) return;
+	for (const notify of listeners) notify();
+});
+function subscribeStable(notify: () => void) {
+	listeners.add(notify);
+	return () => listeners.delete(notify);
+}
+
+export function useLiveApp<T>(select: (state: AppState) => T): T {
 	return useStore(app, select);
 }
 
-export function useConv<T>(select: (conv: ConvView) => T): T {
-	return useStore(app, (s) => select(s.conv));
+export function useApp<T>(select: (state: StableState) => T): T {
+	return useSyncExternalStore(subscribeStable, () => select(app.getState()), () => select(app.getInitialState()));
+}
+
+export function useConv<T>(select: (conv: StableConv) => T): T {
+	return useApp((s) => select(s.conv));
+}
+
+export function useLiveConv<T>(select: (conv: ConvView) => T): T {
+	return useLiveApp((s) => select(s.conv));
 }
 
 /** The transcript's row ids: a new array only when a row is added, removed or moved. */
 export function useTranscriptIds(): readonly string[] {
-	return useStore(app, (s) => s.conv.ids);
+	return useApp((s) => s.conv.ids);
 }
 
 /** One subscription for the transcript. A word delta wakes only its live row, and
- * unrelated app updates (typing, sidebar, clocks) never poll mounted rows. */
+ * unrelated app updates (typing, sidebar, clocks) never poll mounted rows.
+ * LiveBody reads words directly. Its surrounding row needs only the last
+ * full publication, when actions, identity or status could have changed. */
+let fullItems = app.getState().conv.items;
 const readers = new Map<string, Set<() => void>>();
 app.subscribe((s) => s.conv, (view) => {
 	if (view.wordRow !== undefined) {
 		readers.get(view.wordRow)?.forEach((notify) => notify());
 		return;
 	}
+	fullItems = view.items;
 	for (const group of readers.values()) group.forEach((notify) => notify());
 });
 
@@ -48,22 +76,25 @@ export function useTranscriptItem(id: string): TranscriptItem | undefined {
 			if (!group.size) readers.delete(id);
 		};
 	}, [id]);
-	const read = () => app.getState().conv.items.get(id);
+	const read = () => {
+		const item = fullItems.get(id);
+		return item?.kind === "assistant" && item.live ? item : app.getState().conv.items.get(id);
+	};
 	return useSyncExternalStore(subscribe, read, read);
 }
 
 export function useConnected(): boolean {
-	return useStore(app, (s) => s.session.connected);
+	return useApp((s) => s.session.connected);
 }
 
 export function useTab(): AppState["ui"]["tab"] {
-	return useStore(app, (s) => s.ui.tab);
+	return useApp((s) => s.ui.tab);
 }
 
 /** Runs `again` when `tab` is picked while already shown; its first showing is the view's own effect on `ui.tab`. */
 export function useShownAgain(tab: AppState["ui"]["tab"], again: () => void): void {
-	const asked = useStore(app, (s) => s.ui.viewAsked);
-	const shown = useStore(app, (s) => s.ui.tab === tab);
+	const asked = useApp((s) => s.ui.viewAsked);
+	const shown = useApp((s) => s.ui.tab === tab);
 	const was = useRef({ asked, shown });
 	useEffect(() => {
 		const before = was.current;
@@ -76,7 +107,7 @@ export type ShownAgent = { id: number; title: string; agent?: Summary["agent"] |
 
 /** The sidebar row, else (a new agent not listed yet) its record from GET /agents. */
 export function useShownAgent(): ShownAgent | undefined {
-	const { focus, focusId, summaries } = useStore(app, useShallow((s) => ({ focus: s.conv.focus, focusId: s.conv.focusId, summaries: s.conv.summaries })));
+	const { focus, focusId, summaries } = useApp(useShallow((s) => ({ focus: s.conv.focus, focusId: s.conv.focusId, summaries: s.conv.summaries })));
 	const { data } = useQuery(agentsQuery);
 	if (focus.kind !== "agent") return undefined;
 	const row = summaries.find((r) => r.id === focusId && r.agent);

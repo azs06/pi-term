@@ -13,7 +13,7 @@ import { BrandMark, Icon } from "../common/Icon.tsx";
 import { NavCount } from "../common/NavCount.tsx";
 import { ARTIFACTS_ICON, CHEVRON_DOWN_ICON, CLOSE_ICON, FOLDER_ICON, MEMORY_ICON, SEARCH_ICON, TODAY_ICON, USAGE_ICON } from "../common/icons.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
-import { ArtifactsCount, galleryQuery } from "../pages/ArtifactsPage.tsx";
+import { galleryQuery } from "../pages/gallery.ts";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
 import { ProjectsSection } from "../projects/ProjectsSection.tsx";
 import { Threads } from "./ChatList.tsx";
@@ -190,16 +190,6 @@ function Agents() {
 	);
 }
 
-/**
- * Beside Today: how many things need the user (a PR's checks failing or changes asked for, a job that paused itself),
- * each PR or job once; none, nothing. A merge or a report never counts.
- */
-function TodayCount() {
-	const { data } = useQuery(activityQuery);
-	const count = data?.attention.length ?? 0;
-	return <NavCount id="today-count" count={count} attention />;
-}
-
 const viewKeys: readonly Tab[] = ["today", "files", "artifacts", "memory", "usage"];
 
 function Views() {
@@ -240,14 +230,14 @@ function Views() {
 		<nav className="sidebar-nav" aria-label="Views" style={selected < 0 ? undefined : { "--view-index": selected } as CSSProperties}>
 			<button type="button" className="nav-row view-pill" {...row("today", "Today", attentionCount ? `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention` : undefined)}>
 				<Icon path={TODAY_ICON} />
-				<TodayCount />
+				<NavCount id="today-count" count={attentionCount} attention />
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("files", "Files")}>
 				<Icon path={FOLDER_ICON} />
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("artifacts", "Artifacts", artifactsCount ? String(artifactsCount) : undefined)}>
 				<Icon path={ARTIFACTS_ICON} />
-				<ArtifactsCount />
+				<NavCount id="artifacts-count" count={artifactsCount} />
 			</button>
 			<button type="button" className="nav-row view-pill" {...row("memory", "Memory")}>
 				<Icon path={MEMORY_ICON} />

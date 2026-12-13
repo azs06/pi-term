@@ -308,8 +308,13 @@
 	.item.user {
 		padding-top: var(--space-6);
 	}
-	.item.user:has(> .message-actions):not(:has(> .message-actions .reaction), :has(+ .item.user)) {
+	/* Look forward with + instead of testing every previous message with :has(+ …)
+	   when the live reply changes. Consecutive bubbles recover the extra bottom padding. */
+	.item.user:has(> .message-actions):not(:has(> .message-actions .reaction)) {
 		padding-bottom: var(--space-6);
+	}
+	.item.user:has(> .message-actions):not(:has(> .message-actions .reaction)) + .item.user {
+		margin-top: calc(var(--space-2) - var(--space-6));
 	}
 	.item.user + .item.user {
 		padding-top: var(--space-1-5);

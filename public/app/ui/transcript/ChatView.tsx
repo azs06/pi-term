@@ -5,7 +5,7 @@ import { app, type ConvView } from "../../store/app.ts";
 import { retryChat, setDraftText } from "../../store/chat.ts";
 import { setReadingPlace } from "../../store/seen.ts";
 import { loadEarlier } from "../../store/history.ts";
-import { useApp, useChatFailed, useChatLoading, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
+import { useApp, useChatFailed, useChatLoading, useConv, useLiveConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { useChatFace } from "../agents/BarAgent.tsx";
 import { useMainRun, useMainTile } from "../agents/main.ts";
@@ -15,7 +15,7 @@ import { lastReplyId } from "./actions.ts";
 import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
 import { cardRuns, reportMask, RUN_MIN } from "./cards.ts";
 import { Row } from "./Rows.tsx";
-import { EARLIER_ROWS, landedAnchor, tailOf } from "./tail.ts";
+import { EARLIER_ROWS, landedAnchor, TAIL_LIMIT, tailOf } from "./tail.ts";
 
 /**
  * Each row is keyed by the chat it belongs to as well as its id: entry ids repeat across chats, and a chat opened afresh
@@ -26,7 +26,7 @@ export function ChatView() {
 	const epoch = useApp((s) => s.session.epoch);
 	const all = useTranscriptIds();
 	// The newest reply, while it is the chat's last word: its actions always show (a string, so only a change re-renders).
-	const lastReply = useConv((c) => lastReplyId(c.ids, c.items));
+	const lastReply = useLiveConv((c) => lastReplyId(c.ids, c.items));
 	const scroller = useStickToBottom(tab, () => tail.geometry, () => tail.ids[0]);
 	const loading = useChatLoading();
 	// Whether the rows are the server's whole copy of the chat: not while drawn from what was kept, or from a partial
@@ -43,6 +43,7 @@ export function ChatView() {
 	const traces = useTurnTraces(ids, focusedRow);
 	const openCards = useOpenCards(epoch);
 	const runs = useCardRuns(ids, focusedRow, openCards.open);
+	useOffscreenRows(openCards.ref, keys);
 	useMessageArrival(openCards.ref, keys, tab === "agent" && whole && !tail.quiet && scroller.isStuck());
 	// The run's state, once, for the stylesheet (data-run): a turn waiting on you draws nothing as working.
 	const run = useRun();
@@ -79,6 +80,24 @@ export function ChatView() {
 			<AgentNext />
 		</div>
 	);
+}
+
+/** Let the browser skip offscreen replies in expanded chats, keeping the DOM searchable.
+ * Measure once before containment so prepending history still restores the exact scroll offset. */
+function useOffscreenRows(log: RefObject<HTMLOListElement | null>, keys: readonly string[]) {
+	useEffect(() => {
+		if (keys.length <= TAIL_LIMIT || !log.current || typeof ResizeObserver === "undefined" || !CSS.supports("content-visibility", "auto")) return;
+		const observer = new ResizeObserver((entries) => {
+			for (const { target, contentRect } of entries) {
+				if (!(target instanceof HTMLElement) || !contentRect.height) continue;
+				observer.unobserve(target);
+				target.style.setProperty("--reply-height", contentRect.height + "px");
+				target.dataset.measured = "true";
+			}
+		});
+		for (const reply of log.current.querySelectorAll(":scope > .item.assistant:not([data-live=true], [data-measured])")) observer.observe(reply);
+		return () => observer.disconnect();
+	}, [keys, log]);
 }
 
 /** Animate only a new tail, once. A live reply keeps its React key when the final entry replaces it. */
@@ -179,7 +198,7 @@ export function ChatSyncing() {
  */
 function Working() {
 	const run = useRun();
-	const writing = useConv((c) => {
+	const writing = useLiveConv((c) => {
 		const last = c.items.get(c.ids.at(-1) ?? "");
 		return last?.kind === "assistant" && last.live;
 	});
@@ -234,7 +253,7 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
 		const { merged } = turnTraces(rows, c.busy, pinned);
 		return JSON.stringify([...merged.values()]);
 	}), [focusedRow]);
-	const signature = useConv(selectTraces);
+	const signature = useLiveConv(selectTraces);
 	return useMemo(() => {
 		const visible = new Set(shown);
 		const merged = new Map<string, string>();
@@ -258,7 +277,7 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
 function useCardRuns(shown: readonly string[], focusedRow: string | undefined, open: ReadonlySet<string>): { merged: Map<string, string>; hidden: Set<string> } {
 	const all = useTranscriptIds();
 	const reportRows = useMemo(() => byStructure((c) => reportMask(c.ids, (id) => c.items.get(id))), []);
-	const mask = useConv(reportRows);
+	const mask = useLiveConv(reportRows);
 	return useMemo(() => {
 		const pinned = new Set(open);
 		if (focusedRow !== undefined) pinned.add(focusedRow);

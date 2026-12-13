@@ -3,7 +3,7 @@ import { type KeyboardEvent, type MouseEvent, memo, useCallback, useEffect, useL
 import { groupChats, holdsChat, MAIN_CONVERSATION, mainLabel, previewText, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { goToChat } from "../../store/chat.ts";
-import { useApp, useShallow } from "../../store/hooks.ts";
+import { useApp, useLiveApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { api, qk } from "../../store/queries.ts";
 import { Icon, StatusDot } from "../common/Icon.tsx";
@@ -80,7 +80,7 @@ function ChatList({ query }: { query: string }) {
 	const now = useNow(60_000);
 	const hits = useSearchHits(query);
 	const [all, setAll] = useState(false);
-	const { conversations, tab, ...inputs } = useApp(
+	const { conversations, tab, ...inputs } = useLiveApp(
 		useShallow((s) => {
 			const all = summaryInputs(s);
 			const conversations = s.conv.conversations;

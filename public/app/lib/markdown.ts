@@ -66,16 +66,21 @@ function sanitize(html: string): string {
 	return sanitizer(html);
 }
 
-const markdownCache = new Lru<string, string>(500);
-const notesCache = new Lru<string, string>(50);
-const instructionsCache = new Lru<string, string>(50);
-const quotedCache = new Lru<string, string>(300);
+// Bound retained source and rendered HTML together, even for very large replies.
+function htmlCache(limit: number, max: number) {
+	return new Lru<string, string>(limit, { max, weight: (source, html) => source.length + html.length });
+}
+
+const markdownCache = htmlCache(500, 2_000_000);
+const notesCache = htmlCache(50, 256_000);
+const instructionsCache = htmlCache(50, 256_000);
+const quotedCache = htmlCache(300, 512_000);
 
 /**
  * Keyed by a block's Markdown and the reference definitions in force: a `[docs]` drawn before its `[docs]: …` line came
  * is drawn again once it has.
  */
-const blockCache = new Lru<string, string>(200);
+const blockCache = htmlCache(200, 512_000);
 
 /** A `live` reply is not cached: its every prefix would fill the cache and push finished messages out. */
 export function markdown(text: string, { live = false } = {}): string {
@@ -93,6 +98,16 @@ export function markdown(text: string, { live = false } = {}): string {
  * affect earlier output, so those cases go back through the full lexer and sanitizer. */
 export type LivePrefix = { text: string; offset: number; blocks: string[]; generation: number };
 let generation = 0;
+
+// All mounted replies share the address subscription. Ordinary word updates
+// should never have to check every old reply's link destinations.
+const listeners = new Set<() => void>();
+export const markdownGeneration = () => generation;
+export function subscribeMarkdown(listener: () => void) {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+}
+
 export function liveBlocks(text: string, cache?: { current?: LivePrefix }): string[] {
 	const prior = cache?.current;
 	const head = prior && prior.generation === generation && text.startsWith(prior.text) ? prior : undefined;
@@ -139,6 +154,11 @@ export function liveBlocks(text: string, cache?: { current?: LivePrefix }): stri
 const isSpace = (block: Token | Token[] | undefined): boolean => !Array.isArray(block) && block?.type === "space";
 
 function drawBlocks(blocks: Token | Token[], links: TokensList["links"]): string {
+	// A single plain text token needs no HTML parsing. Exclude markup, entities,
+	// escapes and line endings so the result is identical to the regular renderer.
+	if (!Array.isArray(blocks) && blocks.type === "paragraph" && blocks.tokens?.length === 1 && blocks.tokens[0]?.type === "text" && /^[\p{L}\p{N} .,!?-]+$/u.test(blocks.text)) {
+		return `<p>${escapeHtml(blocks.text)}</p>\n`;
+	}
 	return enhance(sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
 }
 
@@ -191,6 +211,7 @@ app.subscribe(
 		quotedCache.clear();
 		blockCache.clear();
 		generation++;
+		for (const listener of listeners) listener();
 	},
 	{ equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
 );
