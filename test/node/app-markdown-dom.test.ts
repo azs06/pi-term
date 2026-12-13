@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ARTIFACTS_ICON, FILE_ICON, GLOBE_ICON } from "../../public/app/ui/common/icons.ts";
 import { marked } from "marked";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { installContentHandlers, liveBlocks, markdown, notesMarkdown, shortUrlLabel, syncArtifactLinks } from "../../public/app/lib/markdown.ts";
@@ -355,6 +356,8 @@ describe("public link capsule", () => {
 			const item = { kind: "app", name: "jobber-data", version: 12, publicVersion: 11, publicUrl: "https://apps.example/p/jobber-data/" };
 			queryClient.setQueryData(qk.gallery, [item]);
 			expect(toggle.getAttribute("aria-label")).toContain("Public v11");
+			expect(card.querySelector(".artifact-open path")?.getAttribute("d")).toBe(GLOBE_ICON);
+			expect(card.querySelector(".artifact-menu a")).toBeNull();
 			expect(card.querySelector(".artifact-menu[popover=auto]")?.contains(copy)).toBe(true);
 			expect(copy.textContent).toBe("Copy public link");
 			copy.click();
@@ -363,6 +366,7 @@ describe("public link capsule", () => {
 			expect(card.querySelector("[data-app-action=share]")?.textContent).toContain("Update to v12");
 			queryClient.setQueryData(qk.gallery, [{ ...item, publicUrl: null, publicVersion: null }]);
 			expect(copy.textContent).toBe("Copy private link");
+			expect(card.querySelector(".artifact-open path")?.getAttribute("d")).toBe(ARTIFACTS_ICON);
 			copy.click();
 			expect(writeText).toHaveBeenLastCalledWith("https://apps.example/jobber-data/");
 			expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -399,6 +403,13 @@ describe("public link capsule", () => {
 			for (const card of cards) {
 				expect(card.querySelector(".artifact-open")?.textContent).toContain("scan report.pdf");
 				expect(card.querySelector(".artifact-menu .link-copy")?.textContent).toBe("Copy public link");
+				expect(card.querySelector(".artifact-menu a")).toBeNull();
+				expect(card.querySelector(".artifact-open path")?.getAttribute("d")).toBe(GLOBE_ICON);
+			}
+			queryClient.setQueryData(qk.gallery, []);
+			for (const card of cards) {
+				expect(card.querySelector(".artifact-open path")?.getAttribute("d")).toBe(FILE_ICON);
+				expect(card.querySelector(".file-share")?.hasAttribute("data-public-url")).toBe(false);
 			}
 		} finally {
 			queryClient.removeQueries({ queryKey: qk.gallery });

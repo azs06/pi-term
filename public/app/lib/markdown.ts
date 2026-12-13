@@ -417,17 +417,7 @@ function renderPrivateCapsule(box: HTMLElement, { focus = false, announcement }:
 	if (announcement) announceShare(announcement);
 }
 
-function renderPublicCapsule(
-	box: HTMLElement,
-	{ kind, url, version, newerVersion, copied, focus = false, announcement }: { kind: "share" | "app"; url: string; version?: number; newerVersion?: number; copied: boolean; focus?: boolean; announcement?: string },
-): void {
-	const safeUrl = safePublicUrl(url);
-	if (!safeUrl) throw new Error("Invalid public URL");
-	const capsule = document.createElement("span");
-	capsule.className = "share-capsule is-public";
-	capsule.setAttribute("role", "group");
-	capsule.setAttribute("aria-label", "Public link");
-
+function publicLink(safeUrl: string, version?: number): HTMLAnchorElement {
 	const link = document.createElement("a");
 	link.className = "share-seg share-live-link";
 	link.href = safeUrl;
@@ -439,7 +429,7 @@ function renderPublicCapsule(
 	dot.className = "share-live-dot";
 	dot.setAttribute("aria-hidden", "true");
 	const label = document.createElement("span");
-	label.textContent = box.closest(".artifact-menu") ? "Open public link" : "Public";
+	label.textContent = "Public";
 	link.append(dot, label);
 	if (version !== undefined) {
 		const ver = document.createElement("span");
@@ -448,15 +438,29 @@ function renderPublicCapsule(
 		link.append(ver);
 	}
 	link.append(shareIcon(EXTERNAL_ICON, "share-icon share-out-icon"));
+	return link;
+}
 
-	capsule.append(link);
+function renderPublicCapsule(
+	box: HTMLElement,
+	{ kind, url, version, newerVersion, copied, focus = false, announcement }: { kind: "share" | "app"; url: string; version?: number; newerVersion?: number; copied: boolean; focus?: boolean; announcement?: string },
+): void {
+	const safeUrl = safePublicUrl(url);
+	if (!safeUrl) throw new Error("Invalid public URL");
+	const capsule = document.createElement("span");
+	capsule.className = "share-capsule is-public";
+	capsule.setAttribute("role", "group");
+	capsule.setAttribute("aria-label", "Public link");
+
+	const directCopy = box.parentElement?.querySelector<HTMLButtonElement>(".link-copy");
+	const link = directCopy ? undefined : publicLink(safeUrl, version);
+	if (link) capsule.append(link);
 	let updateBtn: HTMLButtonElement | undefined;
 	if (kind === "app" && newerVersion !== undefined) {
 		updateBtn = capsuleAction("app", "share", `Update to v${newerVersion}`, "primary", `Update public link to v${newerVersion}`);
 		updateBtn.prepend(shareIcon(GLOBE_ICON));
 		capsule.append(updateBtn);
 	}
-	const directCopy = box.parentElement?.querySelector<HTMLButtonElement>(".link-copy");
 	if (!directCopy) capsule.append(copySegment(box, safeUrl, copied));
 	else if (copied) flashLinkCopy(directCopy);
 	const stop = capsuleAction(kind, "unshare", "Stop sharing", "stop", undefined, "Stop sharing");
@@ -466,7 +470,7 @@ function renderPublicCapsule(
 	box.dataset.version = String(version);
 	box.dataset.newer = String(newerVersion);
 	cardAccess(box, safeUrl, version, newerVersion);
-	if (focus) (updateBtn ?? link).focus({ preventScroll: true });
+	if (focus) (updateBtn ?? directCopy ?? link)?.focus({ preventScroll: true });
 	if (announcement) announceShare(announcement);
 }
 
@@ -632,6 +636,14 @@ function cardAccess(box: HTMLElement, published: string | null | undefined, vers
 	const original = card.querySelector<HTMLAnchorElement>(".artifact-open")!;
 	const title = original.querySelector("span")?.textContent ?? original.host;
 	const state = published ? (version ? `Public v${version}` : "Public") : "Private";
+	if (published) {
+		box.dataset.publicUrl = published;
+		original.setAttribute("aria-label", `${title}, ${state}`);
+	} else {
+		delete box.dataset.publicUrl;
+		original.removeAttribute("aria-label");
+	}
+	original.querySelector("path")?.setAttribute("d", published ? GLOBE_ICON : box.dataset.appName ? ARTIFACTS_ICON : FILE_ICON);
 	box.toggleAttribute("data-known", published !== undefined);
 	toggle.setAttribute("aria-label", `Actions for ${title}${published === undefined ? "" : `, ${state}`}${newerVersion ? `, latest is v${newerVersion}` : ""}`);
 	const label = published === undefined ? "Copy link" : published ? "Copy public link" : "Copy private link";
@@ -658,7 +670,7 @@ export function syncArtifactLinks(root: ParentNode): void {
 		const newerVersion = item.kind !== "file" && item.version > (version ?? 0) ? item.version : undefined;
 		const url = item.publicUrl && safePublicUrl(item.publicUrl);
 		if (url) {
-			if (box.querySelector<HTMLAnchorElement>(".share-live-link")?.href !== url || box.dataset.version !== String(version) || box.dataset.newer !== String(newerVersion)) {
+			if (box.dataset.publicUrl !== url || box.dataset.version !== String(version) || box.dataset.newer !== String(newerVersion)) {
 				renderPublicCapsule(box, { kind: fileId ? "share" : "app", url, version, newerVersion, copied: false });
 			}
 		} else if (fileId) {
@@ -727,8 +739,8 @@ function installLinkHandlers(): void {
 			toggleArtifactMenu(button, menu);
 			return;
 		}
-		const link = box?.querySelector<HTMLAnchorElement>(".share-live-link") ?? card.querySelector<HTMLAnchorElement>("a[href]");
-		const url = link && safePublicUrl(link.href);
+		const href = box?.dataset.publicUrl ?? card.querySelector<HTMLAnchorElement>("a[href]")?.href;
+		const url = href && safePublicUrl(href);
 		if (!url) return;
 		card.querySelector(".link-fallback")?.remove();
 		try {
