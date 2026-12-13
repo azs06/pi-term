@@ -8,6 +8,7 @@ import { app } from "../store/app.ts";
 import type { GalleryItem } from "../ui/pages/artifacts.ts";
 import { authHeaders, qk, queryClient, refreshPublished } from "../store/queries.ts";
 import { ARTIFACTS_ICON, CHECK_ICON, CHEVRON_DOWN_ICON, COPY_ICON, EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LOCK_ICON } from "../ui/common/icons.ts";
+import { menuPosition } from "../ui/common/menuPlace.ts";
 import { Lru } from "./lru.ts";
 import { createSanitizer } from "./purify.ts";
 import { appRequest, shareRequest } from "./sanitize.ts";
@@ -408,6 +409,7 @@ function renderPrivateCapsule(box: HTMLElement, { focus = false, announcement }:
 	label.textContent = "Private";
 	status.append(shareIcon(LOCK_ICON), label);
 	const makePublic = capsuleAction("app", "share", "Make public", "primary");
+	makePublic.prepend(shareIcon(GLOBE_ICON));
 	capsule.append(status, makePublic);
 	box.replaceChildren(capsule);
 	cardAccess(box, null);
@@ -437,7 +439,7 @@ function renderPublicCapsule(
 	dot.className = "share-live-dot";
 	dot.setAttribute("aria-hidden", "true");
 	const label = document.createElement("span");
-	label.textContent = "Public";
+	label.textContent = box.closest(".artifact-menu") ? "Open public link" : "Public";
 	link.append(dot, label);
 	if (version !== undefined) {
 		const ver = document.createElement("span");
@@ -451,12 +453,15 @@ function renderPublicCapsule(
 	let updateBtn: HTMLButtonElement | undefined;
 	if (kind === "app" && newerVersion !== undefined) {
 		updateBtn = capsuleAction("app", "share", `Update to v${newerVersion}`, "primary", `Update public link to v${newerVersion}`);
+		updateBtn.prepend(shareIcon(GLOBE_ICON));
 		capsule.append(updateBtn);
 	}
 	const directCopy = box.parentElement?.querySelector<HTMLButtonElement>(".link-copy");
 	if (!directCopy) capsule.append(copySegment(box, safeUrl, copied));
 	else if (copied) flashLinkCopy(directCopy);
-	capsule.append(capsuleAction(kind, "unshare", "Stop", "stop", "Stop sharing", "Stop sharing"));
+	const stop = capsuleAction(kind, "unshare", "Stop sharing", "stop", undefined, "Stop sharing");
+	stop.prepend(shareIcon(LOCK_ICON));
+	capsule.append(stop);
 	box.replaceChildren(capsule);
 	box.dataset.version = String(version);
 	box.dataset.newer = String(newerVersion);
@@ -548,16 +553,16 @@ export function machineMedia(src: string): { runner: string; path: string } | un
 	return runner && path ? { runner, path } : undefined;
 }
 
-function linkCopy(label: string, compact: boolean): HTMLButtonElement {
+function linkCopy(label: string, withLabel: boolean): HTMLButtonElement {
 	const button = document.createElement("button");
 	button.type = "button";
 	button.className = "link-copy";
-	button.title = "Copy link";
+	if (!withLabel) button.title = "Copy link";
 	button.setAttribute("aria-label", `Copy link to ${label}`);
 	button.append(shareIcon(COPY_ICON));
-	if (compact) {
+	if (withLabel) {
 		const text = document.createElement("span");
-		text.textContent = "Copy";
+		text.textContent = "Copy link";
 		button.append(text);
 	}
 	return button;
@@ -580,13 +585,12 @@ function decorateLink(link: Element, href: string, name: string | undefined, id:
 	card.className = "artifact-link";
 	const box = document.createElement("span");
 	box.className = "file-share";
-	box.hidden = true;
 	if (name) {
 		box.dataset.appName = name;
 		box.append(appButton("status", "Check sharing"));
 	} else if (id) {
 		box.dataset.fileId = id;
-		box.append(shareButton("share", "Get public link"));
+		box.append(shareButton("share", "Make public"));
 	}
 	let title = label;
 	if (!link.textContent?.trim() || isBareUrlLink(link, href, href) || link.classList.contains("bare-link")) {
@@ -602,18 +606,21 @@ function decorateLink(link: Element, href: string, name: string | undefined, id:
 	link.setAttribute("rel", "noopener noreferrer");
 	const text = document.createElement("span");
 	text.textContent = title;
-	const host = document.createElement("span");
-	host.className = "artifact-host";
-	host.textContent = url.host;
-	link.replaceChildren(shareIcon(name ? ARTIFACTS_ICON : FILE_ICON), text, shareIcon(EXTERNAL_ICON), host);
+	link.replaceChildren(shareIcon(name ? ARTIFACTS_ICON : FILE_ICON), text);
 	const toggle = document.createElement("button");
 	toggle.type = "button";
 	toggle.className = "link-access";
-	toggle.textContent = "Sharing";
+	toggle.append(shareIcon(CHEVRON_DOWN_ICON));
 	toggle.setAttribute("aria-expanded", "false");
-	toggle.title = "Manage sharing";
+	toggle.setAttribute("aria-label", `Actions for ${title}`);
+	const menu = document.createElement("span");
+	menu.className = "artifact-menu";
+	menu.setAttribute("popover", "auto");
+	menu.setAttribute("role", "group");
+	menu.setAttribute("aria-label", `Actions for ${title}`);
+	menu.append(linkCopy(title, true), box);
 	link.replaceWith(card);
-	card.append(link, toggle, linkCopy(title, true), box);
+	card.append(link, toggle, menu);
 }
 
 /** Only the gallery or a sharing response can establish whether a destination is public. */
@@ -622,28 +629,27 @@ function cardAccess(box: HTMLElement, published: string | null | undefined, vers
 	if (!card) return;
 	const toggle = card.querySelector<HTMLButtonElement>(".link-access")!;
 	const copy = card.querySelector<HTMLButtonElement>(".link-copy")!;
-	const host = card.querySelector<HTMLElement>(".artifact-host")!;
 	const original = card.querySelector<HTMLAnchorElement>(".artifact-open")!;
-	host.textContent = new URL(original.href).host + (version === undefined || newerVersion ? "" : ` · v${version}`);
-	const state = published ? (newerVersion && version ? `Public v${version}` : "Public") : "Private";
-	if (published === undefined) toggle.textContent = "Sharing";
-	else toggle.replaceChildren(shareIcon(published ? GLOBE_ICON : LOCK_ICON), state, shareIcon(CHEVRON_DOWN_ICON));
-	toggle.title = newerVersion ? `Manage sharing · latest is v${newerVersion}` : "Manage sharing";
-	copy.title = published === undefined ? "Copy link" : published ? "Copy public link" : "Copy private link";
-	copy.setAttribute("aria-label", `${copy.title} to ${original.querySelector("span")?.textContent ?? original.host}`);
+	const title = original.querySelector("span")?.textContent ?? original.host;
+	const state = published ? (version ? `Public v${version}` : "Public") : "Private";
+	box.toggleAttribute("data-known", published !== undefined);
+	toggle.setAttribute("aria-label", `Actions for ${title}${published === undefined ? "" : `, ${state}`}${newerVersion ? `, latest is v${newerVersion}` : ""}`);
+	const label = published === undefined ? "Copy link" : published ? "Copy public link" : "Copy private link";
+	copy.querySelector("span")!.textContent = label;
+	copy.setAttribute("aria-label", `${label} to ${title}`);
 }
 
 /** Hydrate new transcript cards from the already loaded sidebar gallery. No per-link requests. */
 export function syncArtifactLinks(root: ParentNode): void {
 	const items = queryClient.getQueryData<GalleryItem[]>(qk.gallery);
 	if (!items) return;
-	for (const box of root.querySelectorAll<HTMLElement>(".artifact-link > .file-share")) {
+	for (const box of root.querySelectorAll<HTMLElement>(".artifact-menu > .file-share")) {
 		if (sharePending.has(box)) continue;
 		const { fileId, appName } = box.dataset;
 		const item = items.find((row) => row.kind === "file" ? row.id === fileId : row.name === appName);
 		if (!item) {
-			if (box.querySelector(".share-capsule") || box.parentElement?.querySelector(".link-access .share-icon")) {
-				box.replaceChildren(fileId ? shareButton("share", "Get public link") : appButton("status", "Check sharing"));
+			if (box.hasAttribute("data-known")) {
+				box.replaceChildren(fileId ? shareButton("share", "Make public") : appButton("status", "Check sharing"));
 				cardAccess(box, undefined);
 			}
 			continue;
@@ -656,7 +662,7 @@ export function syncArtifactLinks(root: ParentNode): void {
 				renderPublicCapsule(box, { kind: fileId ? "share" : "app", url, version, newerVersion, copied: false });
 			}
 		} else if (fileId) {
-			if (!box.querySelector("[data-share-action=share]")) box.replaceChildren(shareButton("share", "Get public link"));
+			if (!box.querySelector("[data-share-action=share]")) box.replaceChildren(shareButton("share", "Make public"));
 			cardAccess(box, null);
 		} else if (!box.querySelector(".share-status")) renderPrivateCapsule(box);
 	}
@@ -667,19 +673,58 @@ function flashLinkCopy(button: HTMLButtonElement): void {
 	setTimeout(() => button.querySelector("path")?.setAttribute("d", COPY_ICON), 1600);
 }
 
+function toggleArtifactMenu(button: HTMLButtonElement, menu: HTMLElement): void {
+	// Associate the invoker at click time. Cached Markdown can appear more than once.
+	button.popoverTargetElement = menu;
+	if (menu.matches(":popover-open")) {
+		menu.hidePopover();
+		return;
+	}
+	menu.showPopover();
+	button.setAttribute("aria-expanded", "true");
+	const place = () => {
+		const anchor = button.parentElement!.getBoundingClientRect();
+		const align = anchor.right > innerWidth / 2 ? "end" : "start";
+		const { left, top } = menuPosition(anchor, menu.getBoundingClientRect(), { width: innerWidth, height: innerHeight }, 12, { align });
+		menu.style.left = `${left}px`;
+		menu.style.top = `${top}px`;
+	};
+	place();
+	const observer = new ResizeObserver(() => {
+		// Removing a streaming row can dismiss a popover without firing beforetoggle.
+		if (!menu.isConnected) cleanup();
+		else place();
+	});
+	observer.observe(menu);
+	const close = (event: Event) => {
+		if (event.target !== menu) menu.hidePopover();
+	};
+	window.addEventListener("scroll", close, true);
+	window.addEventListener("resize", close);
+	const cleanup = () => {
+		button.setAttribute("aria-expanded", "false");
+		observer.disconnect();
+		window.removeEventListener("scroll", close, true);
+		window.removeEventListener("resize", close);
+	};
+	menu.addEventListener("beforetoggle", cleanup, { once: true });
+	menu.querySelector<HTMLButtonElement>(".link-copy")?.focus({ preventScroll: true });
+	menu.querySelector<HTMLButtonElement>("[data-app-action=status]")?.click();
+}
+
 function installLinkHandlers(): void {
 	queryClient.getQueryCache().subscribe((event) => {
 		if (event.type === "updated" && event.action.type === "success" && event.query.queryKey[0] === qk.gallery[0]) syncArtifactLinks(document);
 	});
 	document.addEventListener("click", async (event) => {
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".link-access, .link-copy") : null;
-		const card = button?.parentElement;
+		const card = button?.closest<HTMLElement>(".artifact-link, .inline-destination");
 		if (!button || !card) return;
 		const box = card.querySelector<HTMLElement>(".file-share");
-		if (button.classList.contains("link-access") && box) {
-			box.hidden = !box.hidden;
-			button.setAttribute("aria-expanded", String(!box.hidden));
-			if (!box.hidden) box.querySelector<HTMLButtonElement>("[data-app-action=status]")?.click();
+		const menu = card.querySelector<HTMLElement>(".artifact-menu");
+		if (button.classList.contains("link-access") && menu) {
+			event.preventDefault();
+			toggleArtifactMenu(button, menu);
 			return;
 		}
 		const link = box?.querySelector<HTMLAnchorElement>(".share-live-link") ?? card.querySelector<HTMLAnchorElement>("a[href]");
@@ -688,7 +733,8 @@ function installLinkHandlers(): void {
 		card.querySelector(".link-fallback")?.remove();
 		try {
 			await navigator.clipboard.writeText(url);
-			flashLinkCopy(button);
+			if (menu) menu.hidePopover?.();
+			else flashLinkCopy(button);
 			announceShare("Link copied.");
 		} catch {
 			const field = document.createElement("input");
@@ -696,7 +742,7 @@ function installLinkHandlers(): void {
 			field.readOnly = true;
 			field.value = url;
 			field.setAttribute("aria-label", "Link URL");
-			card.append(field);
+			(menu ?? card).append(field);
 			field.select();
 			announceShare("Link selected for manual copy.");
 		}
@@ -814,7 +860,7 @@ export function installContentHandlers(): void {
 					announcement: copied ? "Public link created and copied to clipboard." : "Public link created.",
 				});
 			} else {
-				const trigger = shareButton("share", "Get public link");
+				const trigger = shareButton("share", "Make public");
 				box.replaceChildren(trigger);
 				cardAccess(box, null);
 				if (keepFocus) trigger.focus({ preventScroll: true });
