@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { addSending, emptyState, forgetSending, MAIN_CONVERSATION, reduce, transcript } from "../../public/app/state.js";
+import { addSending, emptyState, forgetSending, lastMessage, MAIN_CONVERSATION, reduce, transcript } from "../../public/app/state.js";
 
 const snapshot = (conversationId: number | undefined, text: string) => ({
 	type: "snapshot",
@@ -267,4 +267,11 @@ it("keeps a compaction's head marker first as live entries come in", () => {
 	const state = reduce(emptyState(), { type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: [{ id: 95, conversationId: 1, kind: "pi.compaction", head: 70 }, { id: 70, conversationId: 1, kind: "pi.user", model: [] }, { id: 94, conversationId: 1, kind: "pi.user", model: [] }], agent: {} }, truncated: 0, head: 95 });
 	reduce(state, { type: "events", conversationId: 1, events: [{ type: "entry_appended", entry: { id: 96, conversationId: 1, kind: "pi.user", model: [] } }] });
 	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([95, 70, 94, 96]);
+});
+
+it("previews live words across blocks with the same whitespace and ellipsis rules as settled messages", () => {
+	for (const parts of [[" a ", "  b"], [" ".repeat(320), "Hello"], ["a".repeat(140), " ".repeat(500)], ["a".repeat(139), "\n".repeat(500), "b"], ["long reply ".repeat(500)]]) {
+		const message = { role: "assistant", content: parts.map((text) => ({ type: "text", text })) };
+		expect(lastMessage([], message)).toEqual(lastMessage([{ id: 1, kind: "pi.assistant", model: [message] }], null));
+	}
 });

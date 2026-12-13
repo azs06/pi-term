@@ -88,25 +88,27 @@ export function markdown(text: string, { live = false } = {}): string {
 	return html;
 }
 
-/**
- * A streaming reply's HTML, one string per top-level block (joined, markdown()'s). Words arrive at the end, so only the
- * last block can still change (a paragraph grows, a list takes an item, a fence closes); the ones before it are drawn
- * once, by their Markdown, and a row that keeps each block's nodes redraws only the last. The whole text is lexed each
- * time, which is cheap next to drawing it.
- *
- * From the first HTML block on, the rest is one block, drawn afresh each time: an element it opens (`<details>`, a
- * `<div>`) may close blocks later, and sanitized apart its contents would fall out of it. The reply as a whole draws it
- * that way.
- */
-export function liveBlocks(text: string): string[] {
-	const tokens = marked.lexer(text);
+/** One live reply's completed blocks. Only retain a prefix ending at a top-level blank
+ * line before another block. A replacement, address change or reference definition can
+ * affect earlier output, so those cases go back through the full lexer and sanitizer. */
+export type LivePrefix = { text: string; offset: number; blocks: string[]; generation: number };
+let generation = 0;
+export function liveBlocks(text: string, cache?: { current?: LivePrefix }): string[] {
+	const prior = cache?.current;
+	const head = prior && prior.generation === generation && text.startsWith(prior.text) ? prior : undefined;
+	const tail = head ? text.slice(head.offset) : text;
+	const tokens = marked.lexer(tail);
 	const { links } = tokens;
 	const linked = Object.keys(links).length > 0 ? `\0${JSON.stringify(links)}` : "";
+	if (cache && linked) {
+		cache.current = undefined;
+		if (head) return liveBlocks(text);
+	}
 	const html = tokens.findIndex((token) => token.type === "html");
 	const blocks = html === -1 ? tokens : [...tokens.slice(0, html), tokens.slice(html)];
 	let last = blocks.length - 1;
 	while (last > 0 && isSpace(blocks[last])) last--;
-	return blocks.map((block, i) => {
+	const rendered = blocks.map((block, i) => {
 		if (i >= last || Array.isArray(block)) return drawBlocks(block, links);
 		const key = block.raw + linked;
 		let drawn = blockCache.get(key);
@@ -116,6 +118,22 @@ export function liveBlocks(text: string): string[] {
 		}
 		return drawn;
 	});
+	const result = head ? head.blocks.concat(rendered) : rendered;
+	if (cache && !linked) {
+		cache.current = head && { ...head, text };
+		// HTML can span blocks. Keep it and everything following it together. Token raw
+		// strings can normalize line endings, so verify their exact bytes before cutting.
+		for (let i = last - 1; i > 0; i--) {
+			if (tokens[i]?.type !== "space" || !tokens[i]?.raw.includes("\n\n")) continue;
+			if (tokens[i - 1]?.type === "list") continue;
+			const source = tokens.slice(0, i + 1).map((token) => token.raw).join("");
+			if (tail.startsWith(source)) {
+				cache.current = { text, offset: (head?.offset ?? 0) + source.length, blocks: result.slice(0, (head?.blocks.length ?? 0) + i + 1), generation };
+			}
+			break;
+		}
+	}
+	return result;
 }
 
 const isSpace = (block: Token | Token[] | undefined): boolean => !Array.isArray(block) && block?.type === "space";
@@ -172,6 +190,7 @@ app.subscribe(
 		instructionsCache.clear();
 		quotedCache.clear();
 		blockCache.clear();
+		generation++;
 	},
 	{ equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
 );

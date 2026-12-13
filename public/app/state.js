@@ -2182,7 +2182,20 @@ function oneLine(text, max) {
  */
 export function lastMessage(entries, live) {
 	const words = (message) => (message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
-	if (live && words(live).trim()) return { text: oneLine(words(live), 140), at: live.timestamp, from: "assistant" };
+	if (live) {
+		// Stop once the normalized preview overflows. A cut through whitespace must not
+		// prematurely add an ellipsis, so keep reading until a non-space proves overflow.
+		let prefix = "";
+		for (const block of live.content ?? []) {
+			if (block.type !== "text") continue;
+			const part = block.text ?? "";
+			for (let i = 0; i < part.length; i += 256) {
+				prefix = (prefix + part.slice(i, i + 256)).replace(/\s+/g, " ").trimStart();
+				if (prefix.trimEnd().length > 140) return { text: oneLine(prefix, 140), at: live.timestamp, from: "assistant" };
+			}
+		}
+		if (prefix.trimEnd()) return { text: prefix.trimEnd(), at: live.timestamp, from: "assistant" };
+	}
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
 		const message = entry.model?.[0];

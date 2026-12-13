@@ -353,3 +353,33 @@ describe("public link capsule", () => {
 		expect(box.querySelector(".share-capsule .share-status")?.textContent).toBe("Private");
 	});
 });
+
+it("matches a fresh render at every stream boundary and after a rewrite", () => {
+	for (const source of [
+		"First **one**.\n\n## Two\n\nThree.\n\n- A\n\n- B\n\nEnd",
+		"Intro\n\n```js\nconst x = 1;\n\nalert(x);\n```\n\nDone",
+		"Read [docs].\n\nMore\n\n[docs]: https://example.com/",
+		"Intro\n\n<details>\n\nBody\n\n</details>\n\nDone",
+		"Intro\r\n\r\nSecond\r\n\r\nThird",
+		"Start\n\n" + EXPLOIT,
+	]) {
+		const cache = {};
+		for (let i = 1; i <= source.length; i++) {
+			const part = source.slice(0, i);
+			expect(liveBlocks(part, cache), part).toEqual(liveBlocks(part));
+		}
+		expect(liveBlocks("Different\n\ntext", cache)).toEqual(liveBlocks("Different\n\ntext"));
+	}
+});
+
+it("lexes only the growing tail of a multi-paragraph reply", () => {
+	const cache = {};
+	liveBlocks("First paragraph.\n\nSecond", cache);
+	const lexer = vi.spyOn(marked, "lexer");
+	try {
+		liveBlocks("First paragraph.\n\nSecond paragraph.", cache);
+		expect(lexer).toHaveBeenCalledWith("Second paragraph.");
+	} finally {
+		lexer.mockRestore();
+	}
+});

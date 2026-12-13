@@ -27,7 +27,9 @@ export type ConvView = {
 	/** The rows' ids in order; the same array while the sequence is unchanged. */
 	ids: readonly string[];
 	/** Each row by id; a row's object is the same while it is unchanged (during streaming only the live rows change). */
-	items: ReadonlyMap<string, TranscriptItem>;
+	items: Pick<ReadonlyMap<string, TranscriptItem>, "get">;
+	/** Present only when one existing live row changed since the last full publication. */
+	wordRow?: string;
 	hasItems: boolean;
 	/** The server holds entries before the oldest here: its snapshot left them out (state.js readEarlier reads them). */
 	earlier: boolean;
