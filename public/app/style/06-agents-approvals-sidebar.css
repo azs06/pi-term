@@ -25,15 +25,6 @@
 	border-color: var(--color-danger-border);
 	color: var(--color-danger);
 }
-.agent-next {
-	margin: 0 auto;
-	text-align: center;
-	max-width: var(--size-720);
-}
-body:not([data-tab="agent"]) .agent-next {
-	display: none;
-}
-
 .composer-hint {
 	margin: 0 var(--space-2);
 	font: var(--type-small);

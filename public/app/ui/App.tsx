@@ -3,6 +3,7 @@
  * .panels takes what is left of the column)
  */
 import { type ComponentType, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { MEDIA, useMediaQuery } from "../lib/media.ts";
 import { useApp, useShallow } from "../store/hooks.ts";
 import { usePageOpen } from "../store/route.ts";
 import type { Tab } from "../store/types.ts";
@@ -173,6 +174,7 @@ function LoadParts() {
 
 export function App() {
 	useBodyAttributes();
+	const wide = useMediaQuery(MEDIA.wide);
 	return (
 		<>
 			<Guard name="the top bar">
@@ -183,7 +185,7 @@ export function App() {
 						<ChatBack />
 					</div>
 					<div className="bar-center">
-						<BarAgent />
+						<BarAgent compact={!wide} />
 						<ChatTitle />
 						<ChatStatus />
 						<PageLeadSlot />
@@ -196,7 +198,7 @@ export function App() {
 						<PageActionsSlot />
 						<BarProjectMore />
 						<TreeRefresh />
-						<BarAgentNext />
+						{wide && <BarAgentNext />}
 						<TempToggle />
 						<ChatMore />
 						<BarNewChat />

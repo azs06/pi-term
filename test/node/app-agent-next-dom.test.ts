@@ -8,11 +8,7 @@ import { patch } from "../../public/app/store/app.ts";
 import { commit, receive, resetBridge } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import type { Frame } from "../../public/app/store/types.ts";
-import { AgentNext, BarAgentNext } from "../../public/app/ui/agents/AgentNext.tsx";
-
-// A scheduled agent's next check, after its chat and at the bar's end: with no transcript drawn yet (a skeleton, an
-// empty partial snapshot, or a load that failed) the line waits, so it never sits under placeholders; a chat with rows
-// already drawn keeps it steady. The bar keeps its live "Checking now…" while the chat's own line waits.
+import { BarAgentNext } from "../../public/app/ui/agents/AgentNext.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,7 +55,7 @@ function drawRow(): void {
 
 function draw(): void {
 	act(() => {
-		root.render(createElement(QueryClientProvider, { client: queryClient }, createElement("div", null, createElement(AgentNext), createElement(BarAgentNext))));
+		root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(BarAgentNext)));
 	});
 }
 
@@ -85,11 +81,9 @@ afterEach(() => {
 });
 
 describe("a scheduled agent's next check while its chat has no transcript yet", () => {
-	it("keeps the bar's live Checking now while the chat's own line waits with the skeleton", () => {
+	it("keeps the bar's live Checking now while the chat is loading", () => {
 		showChat({ checking: true });
 		draw();
-		expect(hidden("agent-next")).toBe(true);
-		expect(line("agent-next").textContent).toBe("");
 		expect(hidden("bar-agent-next")).toBe(false);
 		expect(line("bar-agent-next").textContent).toBe("Checking now…");
 	});
@@ -98,7 +92,6 @@ describe("a scheduled agent's next check while its chat has no transcript yet", 
 		showChat();
 		patch("session", { loadedFocus: 7, partial: true });
 		draw();
-		expect(hidden("agent-next")).toBe(true);
 		expect(hidden("bar-agent-next")).toBe(true);
 	});
 
@@ -108,8 +101,6 @@ describe("a scheduled agent's next check while its chat has no transcript yet", 
 		// Drawn from what was kept (store/seen.ts): its fresh snapshot is still to come.
 		patch("session", { loadedFocus: undefined });
 		draw();
-		expect(hidden("agent-next")).toBe(false);
-		expect(line("agent-next").textContent).toMatch(/^Next check /);
 		expect(hidden("bar-agent-next")).toBe(false);
 		expect(line("bar-agent-next").textContent).toMatch(/^Next check /);
 	});
@@ -118,7 +109,6 @@ describe("a scheduled agent's next check while its chat has no transcript yet", 
 		showChat();
 		patch("session", { attachFailed: 7 });
 		draw();
-		expect(hidden("agent-next")).toBe(true);
 		expect(hidden("bar-agent-next")).toBe(true);
 	});
 
@@ -126,8 +116,6 @@ describe("a scheduled agent's next check while its chat has no transcript yet", 
 		showChat();
 		patch("session", { loadedFocus: 7 });
 		draw();
-		expect(hidden("agent-next")).toBe(false);
-		expect(line("agent-next").textContent).toMatch(/^Next check /);
 		expect(hidden("bar-agent-next")).toBe(false);
 		expect(line("bar-agent-next").textContent).toMatch(/^Next check /);
 	});

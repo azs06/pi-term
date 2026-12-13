@@ -1575,7 +1575,8 @@
 }
 
 .meter {
-	font: var(--type-code-sm);
+	font: var(--type-small);
+	font-family: var(--font-chat);
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
 	min-width: 0;
@@ -2318,4 +2319,155 @@ button:disabled {
 	background: var(--color-disabled-fill);
 	color: var(--color-disabled-text);
 	cursor: not-allowed;
+}
+
+/* A card keeps its primary destination separate from the public version a user approved. */
+.body .artifact-link {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	vertical-align: middle;
+	width: fit-content;
+	max-width: 100%;
+	margin-block: var(--space-1);
+	padding: 0 var(--space-1);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	font: var(--type-label);
+	font-family: var(--font-chat);
+}
+.body .artifact-link > .file-share {
+	flex-basis: 100%;
+	margin: 0;
+	padding: var(--space-1) var(--space-2) var(--space-2);
+}
+.body .artifact-link > .file-share[hidden] {
+	display: none;
+}
+.body .artifact-link > .artifact-open {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-48);
+	padding: 0 var(--space-2);
+	flex: 1 1 0;
+	min-width: 0;
+	color: var(--color-text);
+	text-decoration: none;
+	font: var(--type-title-2);
+	font-family: var(--font-chat);
+}
+.artifact-open > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.artifact-link .artifact-host {
+	font: var(--type-small);
+	font-family: var(--font-chat);
+	color: var(--color-text-muted);
+	margin-inline: var(--space-1);
+}
+.body :is(.artifact-link, .inline-destination) .share-icon {
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.6;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	flex: none;
+}
+.body .artifact-open .share-icon:first-child {
+	color: var(--color-accent);
+	width: var(--icon-size-xl);
+	height: var(--icon-size-xl);
+}
+.body .artifact-open .share-icon + span + .share-icon {
+	color: var(--color-text-muted);
+	width: var(--icon-size-sm);
+}
+.body :is(.link-access, .link-copy) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-1);
+	padding: 0 var(--space-2);
+	background: transparent;
+	border: none;
+	border-radius: var(--radius-md);
+	color: var(--color-text-muted);
+	font: var(--type-small);
+	font-family: var(--font-chat);
+	vertical-align: middle;
+	min-height: var(--control-h-sm);
+	white-space: nowrap;
+}
+.body .artifact-link > .link-copy {
+	color: var(--color-text);
+	font-weight: 500;
+	margin-left: var(--space-1);
+	position: relative;
+}
+.body .artifact-link > .link-copy::before {
+	content: "";
+	position: absolute;
+	inset-inline-start: 0;
+	height: var(--size-16);
+	border-inline-start: 1px solid var(--color-border-subtle);
+}
+.body .artifact-link > .link-copy span::after {
+	content: " link";
+}
+.body .inline-destination > a {
+	display: inline;
+	border: none;
+	background: transparent;
+	color: var(--color-accent);
+	font: inherit;
+	padding: 0;
+	text-decoration: underline;
+	text-decoration-color: var(--color-accent-border-hover);
+	text-underline-offset: 3px;
+}
+.body .inline-destination > a::after {
+	content: " ↗";
+	color: inherit;
+	font: var(--type-small);
+}
+.body .inline-destination > .link-copy {
+	padding: 0 var(--space-1);
+	min-height: var(--size-24);
+	min-width: var(--size-24);
+}
+@media (hover: hover) {
+	.body :is(.link-access, .link-copy):hover {
+		background: var(--color-fill-hover);
+		color: var(--color-text);
+	}
+	.body .artifact-link > .artifact-open:hover {
+		color: var(--color-accent);
+	}
+	.body .inline-destination > a:hover {
+		background: none;
+		text-decoration-color: currentColor;
+	}
+}
+@media (max-width: 719px) {
+	.body .artifact-link {
+		width: 100%;
+	}
+	.body .artifact-link > .artifact-open {
+		font-size: var(--font-size-14);
+		gap: var(--space-1);
+	}
+	.artifact-link .artifact-host, .body .artifact-link > .link-copy span::after {
+		display: none;
+	}
+}
+@media (max-width: 389px) {
+	.body .artifact-link > .link-copy .share-icon, .body .artifact-link > .link-access .share-icon:first-child {
+		display: none;
+	}
 }

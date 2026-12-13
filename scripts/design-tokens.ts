@@ -553,6 +553,7 @@ function render(): string {
 	out(`
 	/* Tier 2: type. Geist for the interface; Martian Mono for what the machine produced (times, amounts, paths,
 	   commands, ids, models, code). Weights 400, 500, 600. Line heights on a 2px grid. */
+	--font-chat: system-ui, -apple-system, "Segoe UI", sans-serif;
 	--font-sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 	--font-mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;
 	--font-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
@@ -584,6 +585,7 @@ function render(): string {
 	--type-label-sm: 500 13px/18px var(--font-sans);
 	--type-label-xs: 500 12px/16px var(--font-sans);
 	--type-body: 400 14px/22px var(--font-sans);
+	--type-chat: 400 17px/28px var(--font-chat);
 	--type-reading: 400 16px/26px var(--font-sans);
 	--type-small: 400 13px/18px var(--font-sans);
 	--type-caption: 400 12px/16px var(--font-sans);

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { marked } from "marked";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { installContentHandlers, liveBlocks, markdown, notesMarkdown, shortUrlLabel } from "../../public/app/lib/markdown.ts";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { installContentHandlers, liveBlocks, markdown, notesMarkdown, shortUrlLabel, syncArtifactLinks } from "../../public/app/lib/markdown.ts";
+import { app } from "../../public/app/store/app.ts";
+import { qk, queryClient } from "../../public/app/store/queries.ts";
 import { createSanitizer } from "../../public/app/lib/purify.ts";
 
 // Marked, then the sanitizer, then `enhance`, as the app draws a reply, run over jsdom (DOMPurify's own server-side DOM).
@@ -159,7 +161,7 @@ describe("Markdown", () => {
 });
 
 describe("public link capsule", () => {
-	let installed = false;
+	beforeAll(() => { installContentHandlers(); });
 	const originalFetch = globalThis.fetch;
 	const originalClipboard = navigator.clipboard;
 
@@ -173,10 +175,6 @@ describe("public link capsule", () => {
 	const flush = () => new Promise((resolve) => setTimeout(resolve, 25));
 
 	it("transitions an app link from trigger pill through private, public, update, and stop states", async () => {
-		if (!installed) {
-			installContentHandlers();
-			installed = true;
-		}
 		const responses: Record<string, unknown>[] = [
 			{ version: 2 },
 			{ publicUrl: "https://pi-artifacts.soikat.dev/p/bicycle/", publicVersion: 1, version: 2 },
@@ -226,10 +224,6 @@ describe("public link capsule", () => {
 	});
 
 	it("locks all mutation buttons with aria-disabled while an update is in flight so Stop cannot race", async () => {
-		if (!installed) {
-			installContentHandlers();
-			installed = true;
-		}
 		let resolveUpdate!: (response: Response) => void;
 		const fetchMock = vi
 			.fn()
@@ -271,10 +265,6 @@ describe("public link capsule", () => {
 	});
 
 	it("does not yank focus back if the user tabs away while a share request is pending", async () => {
-		if (!installed) {
-			installContentHandlers();
-			installed = true;
-		}
 		let resolveShare!: (response: Response) => void;
 		globalThis.fetch = vi.fn(
 			() =>
@@ -310,10 +300,6 @@ describe("public link capsule", () => {
 	});
 
 	it("surfaces selectable URL on clipboard failure, handles non-JSON errors, and retries cleanly", async () => {
-		if (!installed) {
-			installContentHandlers();
-			installed = true;
-		}
 		const fetchMock = vi
 			.fn()
 			.mockResolvedValueOnce(new Response(JSON.stringify({ publicUrl: "https://pi-artifacts.soikat.dev/p/bicycle/", publicVersion: 1, version: 1 }), { status: 200 }))
@@ -352,6 +338,72 @@ describe("public link capsule", () => {
 		expect(box.querySelector(".share-error-note")).toBeNull();
 		expect(box.querySelector(".share-capsule .share-status")?.textContent).toBe("Private");
 	});
+	it("opens the original app and copies only the approved public version without publishing", async () => {
+		const before = app.getState().session;
+		const writeText = vi.fn(async () => {});
+		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+		globalThis.fetch = vi.fn();
+		try {
+			app.setState({ session: { ...before, appsUrl: "https://apps.example" } });
+			document.body.innerHTML = markdown("https://apps.example/jobber-data/");
+			const card = document.querySelector<HTMLElement>(".artifact-link")!;
+			const toggle = card.querySelector<HTMLButtonElement>(".link-access")!;
+			const copy = card.querySelector<HTMLButtonElement>(".link-copy")!;
+			expect(card.querySelector(".artifact-open")?.getAttribute("href")).toBe("https://apps.example/jobber-data/");
+			expect(toggle.textContent).toBe("Sharing");
+			const item = { kind: "app", name: "jobber-data", version: 12, publicVersion: 11, publicUrl: "https://apps.example/p/jobber-data/" };
+			queryClient.setQueryData(qk.gallery, [item]);
+			expect(toggle.textContent).toBe("Public v11");
+			expect(card.querySelector<HTMLElement>(".file-share")?.hidden).toBe(true);
+			copy.click();
+			expect(writeText).toHaveBeenLastCalledWith(item.publicUrl);
+			toggle.click();
+			expect(toggle.getAttribute("aria-expanded")).toBe("true");
+			expect(card.querySelector("[data-app-action=share]")?.textContent).toContain("Update to v12");
+			queryClient.setQueryData(qk.gallery, [{ ...item, publicUrl: null, publicVersion: null }]);
+			expect(toggle.textContent).toBe("Private");
+			copy.click();
+			expect(writeText).toHaveBeenLastCalledWith("https://apps.example/jobber-data/");
+			expect(globalThis.fetch).not.toHaveBeenCalled();
+		} finally {
+			app.setState({ session: before });
+			queryClient.removeQueries({ queryKey: qk.gallery });
+		}
+	});
+
+	it("keeps external links inline, copies full addresses and leaves internal routes alone", async () => {
+		const url = "https://example.com/jobs/very-long-list-of-opportunities/openings?filter=remote#details";
+		const writeText = vi.fn(async () => {});
+		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+		document.body.innerHTML = markdown(`${url} [Settings](#settings) [guide](https://example.com/guide)`);
+		expect(document.querySelectorAll(".inline-destination")).toHaveLength(2);
+		expect(document.querySelector(".artifact-link")).toBeNull();
+		document.querySelector<HTMLButtonElement>(".link-copy")!.click();
+		expect(writeText).toHaveBeenCalledWith(url);
+		writeText.mockRejectedValueOnce(new Error("denied"));
+		document.querySelectorAll<HTMLButtonElement>(".link-copy")[1]!.click();
+		await flush();
+		expect(document.querySelector<HTMLInputElement>(".link-fallback")?.value).toBe("https://example.com/guide");
+	});
+
+	it("reads file visibility from the gallery and preserves the filename for both URLs", () => {
+		const id = "abcdefghijklmnopqrstuv";
+		const publicUrl = location.origin + `/s/${id}/scan%20report.pdf`;
+		try {
+			queryClient.setQueryData(qk.gallery, [{ kind: "file", id, publicUrl }]);
+			document.body.innerHTML = markdown(`${location.origin}/files/${id}/scan%20report.pdf and ${publicUrl}`);
+			syncArtifactLinks(document);
+			const cards = document.querySelectorAll(".artifact-link");
+			expect(cards).toHaveLength(2);
+			for (const card of cards) {
+				expect(card.querySelector(".artifact-open")?.textContent).toContain("scan report.pdf");
+				expect(card.querySelector(".link-access")?.textContent).toBe("Public");
+			}
+		} finally {
+			queryClient.removeQueries({ queryKey: qk.gallery });
+		}
+	});
+
 });
 
 it("matches a fresh render at every stream boundary and after a rewrite", () => {
