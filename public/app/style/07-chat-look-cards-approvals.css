@@ -210,7 +210,7 @@
 	border-color: var(--color-border-overlay);
 	box-shadow: var(--shadow-4);
 }
-body:has(#mention-menu) .starters {
+body:has(> #composer > #mention-menu) .starters {
 	visibility: hidden;
 }
 

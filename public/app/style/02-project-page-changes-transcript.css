@@ -2079,7 +2079,7 @@ body[data-tab="agent"] .bar {
 		border-color var(--duration-base) var(--ease-standard),
 		box-shadow var(--duration-base) var(--ease-standard);
 }
-body[data-tab="agent"]:has(#scroller[data-scrolled]) .bar {
+body[data-tab="agent"]:has(> .panels > #scroller[data-scrolled]) .bar {
 	border-bottom-color: var(--color-border-subtle);
 	box-shadow: var(--shadow-edge-down);
 }
