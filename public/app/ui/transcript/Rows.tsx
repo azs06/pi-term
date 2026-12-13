@@ -4,7 +4,7 @@
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
-import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMarkdown } from "../../lib/markdown.ts";
+import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMarkdown, syncArtifactLinks } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { app } from "../../store/app.ts";
 import { useConv, useLiveConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
@@ -131,7 +131,10 @@ function SettledBody({ text }: { text: string }) {
 function HtmlBody({ html }: { html: string }) {
 	const ref = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
-		if (ref.current) enhanceCodeBlocks(ref.current);
+		if (ref.current) {
+			enhanceCodeBlocks(ref.current);
+			if (html.includes("artifact-link")) syncArtifactLinks(ref.current);
+		}
 	}, [html]);
 	return <div className="body" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
@@ -178,13 +181,16 @@ function LiveBody({ text, live, streamId }: BodyProps) {
 		if (live && last && tail && kept === was.length - 1 && was.length === blocks.length && appendParagraph(last, tail)) return;
 		for (const block of was.slice(kept)) for (const node of block.nodes) node.remove();
 		const next = was.slice(0, kept);
+		let addedCard = false;
 		for (const html of blocks.slice(kept)) {
+			addedCard ||= html.includes("artifact-link");
 			const template = document.createElement("template");
 			template.innerHTML = html;
 			const nodes = [...template.content.childNodes];
 			el.append(...nodes);
 			next.push({ html, nodes });
 		}
+		if (addedCard) syncArtifactLinks(el);
 		drawn.current = next;
 		// The last block's code may still be growing: its header now, its colours once it is done.
 		enhanceCodeBlocks(el, live ? (next.at(-1)?.nodes ?? []) : []);

@@ -6,7 +6,6 @@ import { retryChat, setDraftText } from "../../store/chat.ts";
 import { setReadingPlace } from "../../store/seen.ts";
 import { loadEarlier } from "../../store/history.ts";
 import { useApp, useChatFailed, useChatLoading, useConv, useLiveConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
-import { AgentNext } from "../agents/AgentNext.tsx";
 import { useChatFace } from "../agents/BarAgent.tsx";
 import { useMainRun, useMainTile } from "../agents/main.ts";
 import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
@@ -77,7 +76,6 @@ export function ChatView() {
 			{loading === "first" && <Skeleton />}
 			<Failed />
 			<Empty />
-			<AgentNext />
 		</div>
 	);
 }
@@ -609,8 +607,7 @@ function useStickToBottom(tab: string, geometry: () => RefObject<{ height: numbe
 			if (!framed.current && !resized) return;
 			pin();
 		});
-		// The chat's own box (the composer, the keyboard, the window) and each thing in it: the log, the empty state, the
-		// agent's next check.
+		// The chat's own box (the composer, the keyboard, the window) and each thing in it: the log and empty state.
 		observer.observe(el);
 		for (const child of el.children) observer.observe(child);
 		return () => observer.disconnect();

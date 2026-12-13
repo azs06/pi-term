@@ -93,7 +93,7 @@ const BORDER_WIDTH_PROP = /^(?:border|outline|column-rule)(?:-(?:top|right|botto
 const RING_WIDTHS = new Set([1, 1.5, 2, 3]);
 /** Tokens that hold a length: in a border's width or a shadow's, only --focus-ring-width is one. */
 const LENGTH_TOKEN = /^--(?:space|size|radius|icon-size|control-h|glyph-size|font-size|touch-target)\b/;
-const FAMILY = /^var\(--font-(?:sans|mono|emoji)\)$/;
+const FAMILY = /^var\(--font-(?:sans|mono|emoji|chat)\)$/;
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/;
 /** A value's parts at the top level, split at spaces, brackets respected (a comma stays on its word). */
 function splitTop(value: string): string[] {

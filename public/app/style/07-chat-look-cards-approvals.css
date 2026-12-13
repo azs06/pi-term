@@ -323,11 +323,23 @@ body:has(> #composer > #mention-menu) .starters {
 	border: 1px solid var(--color-border-faint);
 	border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
 }
+.item:is(.user, .assistant) .body {
+	font: var(--type-chat);
+}
+.item.assistant .body strong {
+	font-weight: 600;
+}
+@media (max-width: 640px) {
+	.item:is(.user, .assistant) .body {
+		font: var(--type-reading);
+		font-family: var(--font-chat);
+	}
+}
 .item.assistant .body {
-	font: var(--type-reading);
+	line-height: 1.62;
 }
 .item.assistant .body :is(p, ul, ol) {
-	margin-block: var(--space-3);
+	margin-block: var(--space-4);
 }
 .item.assistant .body :is(h1, h2, h3, h4, h5, h6) {
 	margin-block: var(--space-6) var(--space-2);
@@ -915,7 +927,8 @@ body:has(> #composer > #mention-menu) .starters {
 	border-radius: var(--radius-full);
 	background: var(--color-fill);
 	border: 1px solid var(--color-border-subtle);
-	font: var(--type-code-sm);
+	font: var(--type-small);
+	font-family: var(--font-chat);
 	font-variant-numeric: tabular-nums;
 }
 .bar-agent-status[hidden] {
@@ -951,31 +964,39 @@ body:has(> #composer > #mention-menu) .starters {
 	}
 }
 .bar-agent-next {
-	display: none;
-	min-height: var(--control-h-sm);
-	font: var(--type-code-sm);
-	font-variant-numeric: tabular-nums;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	min-width: 0;
 	color: var(--color-text-muted);
+	font: var(--type-small);
+	font-family: var(--font-chat);
+	font-variant-numeric: tabular-nums;
+}
+.bar-agent-next > span {
 	white-space: nowrap;
-	padding: 0 var(--space-3);
-	border-radius: var(--radius-full);
-	background: var(--color-fill);
-	border: 1px solid var(--color-border-subtle);
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .bar-agent-next[data-checking] {
 	color: var(--color-text);
 }
 body:not([data-tab="agent"]) .bar-agent-next,
-body[data-thread] .bar-agent-next {
+body[data-thread] .bar-agent-next,
+.bar-agent-next[hidden] {
 	display: none;
 }
-@media (min-width: 960px) {
-	body[data-tab="agent"]:not([data-thread]) .bar-agent-next:not([hidden]) {
-		display: inline-flex;
-		align-items: center;
-	}
+.bar-agent .bar-agent-text:has(> .bar-agent-next:not([hidden])) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0;
 }
-
+.bar-agent-next:not([hidden]) + .bar-agent-status:not([data-over]) {
+	display: none;
+}
+.bar-agent-next:has(+ .bar-agent-status[data-over]) {
+	display: none;
+}
 /* Green is only ever "working", so neither the row nor its label takes it */
 .item:is(.job, .capture, .ticker, .github, .plugin) {
 	border-left: 0;
@@ -1468,26 +1489,6 @@ body[data-thread] .bar-agent-next {
 		white-space: normal;
 		max-width: 100%;
 	}
-}
-
-.agent-next {
-	display: flex;
-	align-items: center;
-	gap: var(--space-3);
-	font: var(--type-code-sm);
-	font-variant-numeric: tabular-nums;
-	color: var(--color-text-muted);
-	padding: var(--space-3) 0 var(--space-4);
-}
-.agent-next::before,
-.agent-next::after {
-	content: "";
-	flex: 1;
-	height: 1px;
-	background: var(--color-border-subtle);
-}
-.agent-next[data-checking] {
-	color: var(--color-text);
 }
 
 .approval:not(.approval-gone) {

@@ -8,10 +8,11 @@ import { Avatar, Icon } from "../common/Icon.tsx";
 import { CHEVRON_DOWN_ICON } from "../common/icons.ts";
 import { useMenuOpenFor } from "../common/Menu.tsx";
 import { agentRunState, faceExpression, waitingOnYou } from "../transcript/live.ts";
+import { BarAgentNext } from "./AgentNext.tsx";
 import { openAgentMenu, openMainMenu } from "./AgentMenu.tsx";
 import { useMainName, useMainRun, useMainTile } from "./main.ts";
 
-export function BarAgent() {
+export function BarAgent({ compact = false }: { compact?: boolean }) {
 	const tab = useTab();
 	const shown = useShownAgent();
 	useAgentsAfterSignIn();
@@ -61,6 +62,7 @@ export function BarAgent() {
 					<span id="bar-agent-name" className="bar-agent-name">{agent ? agent.title : mainName}</span>
 					{button && <Icon path={CHEVRON_DOWN_ICON} size={14} className="icon bar-agent-chevron" />}
 				</span>
+				{compact && agent && <BarAgentNext />}
 				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>
 					{pct !== undefined && (
 						<span className="bar-agent-meter" aria-hidden="true">

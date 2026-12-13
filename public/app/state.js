@@ -2657,7 +2657,7 @@ export function dollars(usd) {
 
 /**
  * The line under an agent's name in the bar, kept short for a phone: "Paused", else today's spend against its limit
- * ("$0.12 of $0.50"), or just the spend with none ("$0.12"). Its next check is a line in the chat (agentNextLine).
+ * ("$0.12 of $0.50"), or just the spend with none ("$0.12"). Its next check is in the header (agentNextLine).
  * @param {SummaryAgent | undefined} agent
  */
 export function agentStatusLine(agent) {
@@ -2668,7 +2668,7 @@ export function agentStatusLine(agent) {
 }
 
 /**
- * A scheduled agent's next check, muted at the end of its chat: "Next check tomorrow 8:00", or "Checking now…" while
+ * A scheduled agent's next check, in the chat header: "Next check tomorrow 8:00", or "Checking now…" while
  * one runs; nothing when it has no schedule, is paused, or has no next time. While the chat has no transcript yet
  * (store/hooks.ts useChatWaiting: a skeleton, or a load that failed) the scheduled line waits for it; a run going says so.
  * @param {SummaryAgent | undefined} agent

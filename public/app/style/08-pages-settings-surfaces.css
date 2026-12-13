@@ -1182,7 +1182,8 @@
 		flex: 0 1 auto;
 		min-width: 0;
 		padding: 1px var(--space-2);
-		font: var(--type-code-sm);
+		font: var(--type-small);
+		font-family: var(--font-chat);
 		font-variant-numeric: tabular-nums;
 	}
 

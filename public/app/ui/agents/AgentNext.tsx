@@ -1,27 +1,9 @@
 import { agentNextLine, type SummaryAgent } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { useChatWaiting, useShownAgent, useTab } from "../../store/hooks.ts";
+import { Icon } from "../common/Icon.tsx";
 
-export function AgentNext() {
-	const tab = useTab();
-	const shown = useShownAgent();
-	// No transcript drawn yet, with one on its way or failed: the line would sit under the skeleton or the error box.
-	const waiting = useChatWaiting();
-	// "today 14:00" turns into "tomorrow" and back as the clock moves.
-	useNow();
-	const agent = tab === "agent" ? (shown?.agent as SummaryAgent | undefined) : undefined;
-	const next = waiting ? "" : agentNextLine(agent);
-	return (
-		<p id="agent-next" className="agent-next" data-checking={agent?.checking ? "" : undefined} hidden={!next}>
-			<span>{next}</span>
-		</p>
-	);
-}
-
-/**
- * Stays visible when scrolled up in a long transcript (style.css shows it on wide screens only). With no transcript
- * drawn yet it keeps "Checking now…", but the scheduled time waits for the chat like the transcript's line does.
- */
+/** Keep a running check visible while the initial chat snapshot loads. */
 export function BarAgentNext() {
 	const tab = useTab();
 	const shown = useShownAgent();
@@ -30,8 +12,9 @@ export function BarAgentNext() {
 	const agent = tab === "agent" ? (shown?.agent as SummaryAgent | undefined) : undefined;
 	const next = agentNextLine(agent, Date.now(), waiting);
 	return (
-		<span id="bar-agent-next" className="bar-agent-next" data-checking={agent?.checking ? "" : undefined} hidden={!next}>
-			{next}
+		<span id="bar-agent-next" className="bar-agent-next" data-checking={agent?.checking ? "" : undefined} title={next} hidden={!next}>
+			<Icon size={14} path="M17.5 10A7.5 7.5 0 1 1 2.5 10A7.5 7.5 0 1 1 17.5 10M10 5.5V10l3 2" />
+			<span>{next}</span>
 		</span>
 	);
 }
