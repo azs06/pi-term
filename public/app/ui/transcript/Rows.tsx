@@ -2,11 +2,11 @@
  * One memo'd component per row, reading its own item from the store, so a frame re-renders only the rows that changed.
  * React keeps each row's element, so a <details> the user opened stays open while its row changes.
  */
-import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
-import { liveBlocks, type LivePrefix, markdown } from "../../lib/markdown.ts";
+import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMarkdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
-import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
+import { useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
 	AgentAskItem,
 	AgentMessageItem,
@@ -105,9 +105,8 @@ function Item({ item, last }: { item: TranscriptItem; last: boolean }) {
 /** A settled reply's HTML, cached by its words (lib/markdown.ts); a streaming one is LiveBody's. */
 function useMarkdown(text: string): string {
 	// The addresses from /whoami change how links and images are drawn: HTML from before them is drawn again.
-	const appsUrl = useApp((s) => s.session.appsUrl);
-	const formerUrls = useApp((s) => s.session.formerUrls);
-	return useMemo(() => markdown(text), [text, appsUrl, formerUrls]);
+	const generation = useSyncExternalStore(subscribeMarkdown, markdownGeneration);
+	return useMemo(() => markdown(text), [text, generation]);
 }
 
 /**
@@ -135,12 +134,27 @@ function HtmlBody({ html }: { html: string }) {
 	return <div className="body" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+type DrawnBlock = { html: string; nodes: ChildNode[] };
+
+/** Keep selection and avoid invalidating styles across the transcript for a plain text append.
+ * Entity decoding, markup and rewrites still go through normal block replacement. */
+function appendParagraph(block: DrawnBlock, html: string): boolean {
+	const content = /^<p>([^<&]+)<\/p>\n$/.exec(html)?.[1];
+	if (!content || !block.html.startsWith("<p>")) return false;
+	const paragraph = block.nodes[0];
+	const node = paragraph?.firstChild;
+	if (!(paragraph instanceof HTMLParagraphElement) || !(node instanceof Text) || node.nextSibling || !content.startsWith(node.data)) return false;
+	if (block.html !== `<p>${node.data}</p>\n`) return false;
+	node.appendData(content.slice(node.length));
+	block.html = html;
+	return true;
+}
+
 function LiveBody({ text, live }: { text: string; live: boolean }) {
-	const appsUrl = useApp((s) => s.session.appsUrl);
-	const formerUrls = useApp((s) => s.session.formerUrls);
+	const generation = useSyncExternalStore(subscribeMarkdown, markdownGeneration);
 	const ref = useRef<HTMLDivElement>(null);
 	const prefix = useRef<LivePrefix | undefined>(undefined);
-	const drawn = useRef<{ html: string; nodes: ChildNode[] }[]>([]);
+	const drawn = useRef<DrawnBlock[]>([]);
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
@@ -155,6 +169,10 @@ function LiveBody({ text, live }: { text: string; live: boolean }) {
 		}
 		let kept = 0;
 		while (kept < was.length && kept < blocks.length && was[kept]?.html === blocks[kept]) kept++;
+		// Only the final paragraph changed. Earlier code blocks need no further work.
+		const last = was[kept];
+		const tail = blocks[kept];
+		if (live && last && tail && kept === was.length - 1 && was.length === blocks.length && appendParagraph(last, tail)) return;
 		for (const block of was.slice(kept)) for (const node of block.nodes) node.remove();
 		const next = was.slice(0, kept);
 		for (const html of blocks.slice(kept)) {
@@ -167,7 +185,7 @@ function LiveBody({ text, live }: { text: string; live: boolean }) {
 		drawn.current = next;
 		// The last block's code may still be growing: its header now, its colours once it is done.
 		enhanceCodeBlocks(el, live ? (next.at(-1)?.nodes ?? []) : []);
-	}, [text, live, appsUrl, formerUrls]);
+	}, [text, live, generation]);
 	return <div className="body" ref={ref} />;
 }
 

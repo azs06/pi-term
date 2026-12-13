@@ -98,6 +98,16 @@ export function markdown(text: string, { live = false } = {}): string {
  * affect earlier output, so those cases go back through the full lexer and sanitizer. */
 export type LivePrefix = { text: string; offset: number; blocks: string[]; generation: number };
 let generation = 0;
+
+// All mounted replies share the address subscription. Ordinary word updates
+// should never have to check every old reply's link destinations.
+const listeners = new Set<() => void>();
+export const markdownGeneration = () => generation;
+export function subscribeMarkdown(listener: () => void) {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+}
+
 export function liveBlocks(text: string, cache?: { current?: LivePrefix }): string[] {
 	const prior = cache?.current;
 	const head = prior && prior.generation === generation && text.startsWith(prior.text) ? prior : undefined;
@@ -144,6 +154,11 @@ export function liveBlocks(text: string, cache?: { current?: LivePrefix }): stri
 const isSpace = (block: Token | Token[] | undefined): boolean => !Array.isArray(block) && block?.type === "space";
 
 function drawBlocks(blocks: Token | Token[], links: TokensList["links"]): string {
+	// A single plain text token needs no HTML parsing. Exclude markup, entities,
+	// escapes and line endings so the result is identical to the regular renderer.
+	if (!Array.isArray(blocks) && blocks.type === "paragraph" && blocks.tokens?.length === 1 && blocks.tokens[0]?.type === "text" && /^[\p{L}\p{N} .,!?-]+$/u.test(blocks.text)) {
+		return `<p>${escapeHtml(blocks.text)}</p>\n`;
+	}
 	return enhance(sanitize(marked.parser(Object.assign(Array.isArray(blocks) ? blocks : [blocks], { links }))));
 }
 
@@ -196,6 +211,7 @@ app.subscribe(
 		quotedCache.clear();
 		blockCache.clear();
 		generation++;
+		for (const listener of listeners) listener();
 	},
 	{ equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
 );
