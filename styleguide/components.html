@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="styleguide.css" />
 <script src="theme.js"></script>
 </head>
-<body class="sg" data-sidebar="open">
+<body class="sg" data-sidebar="open" data-tab="agent">
 <div class="sg-layout">
 	<main class="sg-main">
 		<h1>Components</h1>
@@ -306,7 +306,7 @@
 
 		<section class="sg-section">
 			<h2>Chat header &amp; disclosures</h2>
-			<p>The chat's header pairs the agent's tile, name and chevron with a daily budget capsule; memory lookups fold onto a quiet hairline row and open along a left rail. <span style="font: var(--type-caption)">agents/BarAgent.tsx, transcript/Rows.tsx Ask</span></p>
+			<p>The header shows the next scheduled check once, in place of the daily budget when the agent is within budget. Memory lookups expand along a left rail. <span style="font: var(--type-caption)">agents/BarAgent.tsx, transcript/Rows.tsx Ask</span></p>
 			<div class="sg-example" data-sg-id="chat-header-disclosures">
 				<div class="sg-stage sg-column">
 					<div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4)">
@@ -317,6 +317,7 @@
 									<span class="bar-agent-name">Trip helper</span>
 									<svg class="icon bar-agent-chevron" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M6 8l4 4 4-4"/></svg>
 								</span>
+								<span class="bar-agent-next"><svg class="icon" width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M17.5 10A7.5 7.5 0 1 1 2.5 10A7.5 7.5 0 1 1 17.5 10M10 5.5V10l3 2"/></svg><span>Next check tomorrow 9:00</span></span>
 								<span class="bar-agent-status">
 									<span class="bar-agent-meter" aria-hidden="true"><span class="bar-agent-meter-fill" style="width: 36%"></span></span>
 									<span class="bar-agent-status-text">$0.18 of $0.50</span>
@@ -358,6 +359,38 @@
 							</details>
 						</li>
 					</ol>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section" id="chat-messages">
+			<h2>Chat messages and links</h2>
+			<p>Both messages use <code>--type-chat</code>. Leave <code>--space-5</code> (20px) between consecutive paragraphs in a reply. <span style="font: var(--type-caption)">transcript/Rows.tsx, lib/markdown.ts</span></p>
+			<div class="sg-example" data-sg-id="chat-messages">
+				<div class="sg-stage sg-column">
+					<div class="item user"><div class="body">Any new listings today?</div></div>
+					<div class="item assistant">
+						<div class="body">
+							<p><strong>No new matches today.</strong> I updated <span class="artifact-link"><a class="artifact-open"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM3 10h14M10 3c2 2 2.8 4.4 2.8 7s-.8 5-2.8 7c-2-2-2.8-4.4-2.8-7S8 5 10 3Z"/></svg><span>jobber-data</span></a><span class="link-access"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></span></span> with the latest results.</p>
+							<p>See <span class="artifact-link"><a class="artifact-open"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 3h6l3.5 3.5v9A1.5 1.5 0 0 1 13.5 17h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3ZM11 3v4h4"/></svg><span>scan report.pdf</span></a><span class="link-access"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></span></span> for the full list.</p>
+						</div>
+					</div>
+				</div>
+			</div>
+			<h3>Link actions</h3>
+			<p>The name opens the original app or file. The chevron opens its actions without moving the text. A globe replaces the app or file icon while sharing is public. These examples show the private and public menus open.</p>
+			<div class="sg-example" data-sg-id="chat-link-actions">
+				<div class="sg-stage">
+					<div class="body"><div class="artifact-link" inert style="display: flex; flex-wrap: wrap; gap: var(--space-4)">
+						<span class="artifact-menu" role="group" aria-label="private link actions">
+							<button type="button" class="link-copy"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5"/></svg><span>Copy private link</span></button>
+							<span class="file-share"><button type="button" class="share-button"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM3 10h14M10 3c2 2 2.8 4.4 2.8 7s-.8 5-2.8 7c-2-2-2.8-4.4-2.8-7S8 5 10 3Z"/></svg>Make public</button></span>
+						</span>
+						<span class="artifact-menu" role="group" aria-label="public link actions">
+							<button type="button" class="link-copy"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5"/></svg><span>Copy public link</span></button>
+							<span class="file-share"><button type="button" class="share-seg share-act share-stop"><svg class="share-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 9h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1ZM7 9V6.5a3 3 0 0 1 6 0V9"/></svg>Stop sharing</button></span>
+						</span>
+					</div></div>
 				</div>
 			</div>
 		</section>

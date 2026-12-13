@@ -188,7 +188,7 @@ body.sg {
 }
 /* The app positions some examples for its own layout (a menu at the pointer, a dialog over the page, a page that
    scrolls): here they stand in the flow. */
-.sg-stage :is(.message-menu, .mention-menu, dialog.token, .sheet) {
+.sg-stage :is(.message-menu, .mention-menu, .artifact-menu, dialog.token, .sheet) {
 	position: static;
 	display: block;
 	inset: auto;

@@ -9,7 +9,7 @@ does, and changes with it.
 | [index.html](index.html) | Overview, principles, and how to change the system |
 | [foundations.html](foundations.html) | Colour scales and roles, type, space, corners, elevation, motion, layers (values read live from tokens.css) |
 | [surfaces.html](surfaces.html) | The page, the sidebar, graphite and raised surfaces, and how each re-themes what sits on it |
-| [components.html](components.html) | Buttons, fields and switches with their disabled, invalid and busy states, segmented controls, filters with counts, cards and rows, status dots and pills, menus, sidebar rows, the context meter, toasts and tooltips, the empty states, code with line numbers, dialogs, the approval card. Each is in the markup its React component renders, with that markup under it |
+| [components.html](components.html) | Buttons, fields and switches with their disabled, invalid and busy states, segmented controls, filters with counts, cards and rows, status dots and pills, menus, sidebar rows, chat messages and link actions, the context meter, toasts and tooltips, the empty states, code with line numbers, dialogs, the approval card. Each is in the markup its React component renders, with that markup under it |
 | [patterns.html](patterns.html) | A page's anatomy and the hierarchy rules, with Today assembled from the app's markup |
 | [writing.md](writing.md) | How the interface talks: buttons, headings, states, errors, numbers |
 | [specimen.html](specimen.html) | Every scale step and colour role, light and dark side by side |
