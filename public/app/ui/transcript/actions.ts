@@ -23,7 +23,7 @@ export function copyText(item: UserItem | AssistantItem): string {
  * that aren't messages (tools, thinking, notices); a message of the user's after it, or a reply still streaming, means
  * there is none.
  */
-export function lastReplyId(ids: readonly string[], items: ReadonlyMap<string, TranscriptItem>): string | undefined {
+export function lastReplyId(ids: readonly string[], items: Pick<ReadonlyMap<string, TranscriptItem>, "get">): string | undefined {
 	for (let i = ids.length - 1; i >= 0; i--) {
 		const id = ids[i] as string;
 		const item = items.get(id);

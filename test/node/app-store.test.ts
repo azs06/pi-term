@@ -216,3 +216,21 @@ it("uses the whole reducer view for new blocks, multiple blocks and commits mixe
 	expect(view().busy).toBe(true);
 	expect(view().items.get("live:0")).toMatchObject({ text: "A1!!" });
 });
+
+it("keeps old snapshots immutable across two live blocks and the next complete publication", () => {
+	receive(snapshot(chat));
+	receive(events({ type: "message_start", message: { role: "assistant", content: [{ type: "thinking", thinking: "A" }, { type: "text", text: "B" }] } }));
+	nextFrame();
+	const first = view();
+	receive(update({ type: "thinking_delta", contentIndex: 0, delta: "1" }), { sync: true });
+	const second = view();
+	receive(update({ type: "text_delta", contentIndex: 1, delta: "2" }), { sync: true });
+	const third = view();
+	receive({ type: "status" }, { sync: true });
+	expect(view().wordRow).toBeUndefined();
+	expect(first.items.get("live:0")).toMatchObject({ text: "A" });
+	expect(second.items.get("live:0")).toMatchObject({ text: "A1" });
+	expect(second.items.get("live:1")).toMatchObject({ text: "B" });
+	expect(third.items.get("live:1")).toMatchObject({ text: "B2" });
+	for (const id of third.ids) expect(view().items.get(id)).toBe(third.items.get(id));
+});

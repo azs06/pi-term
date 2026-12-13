@@ -79,6 +79,7 @@ type Inputs = { entries: State["entries"]; length: number; summaries: State["sum
 /** What the last flush built its rows from. */
 let inputs: Inputs | undefined;
 let rows = new Map<string, TranscriptItem>();
+let edits = new Map<string, TranscriptItem>();
 let ids: readonly string[] = [];
 /** Tests: check every row the fast path keeps against a full comparison. */
 let verifyFastPath = false;
@@ -104,18 +105,24 @@ function isLive(item: TranscriptItem): boolean {
 function publishWords(index: number): boolean {
 	if (inputs?.sending !== state.sending) return false;
 	const key = `live:${index}`;
-	const old = rows.get(key);
+	const before = app.getState().conv;
+	// Copy only edits since the last full frame (usually one block), never the settled
+	// history. Each published lookup captures two immutable maps, never another lookup.
+	const old = before.items.get(key);
 	if (!old || (old.kind !== "assistant" && old.kind !== "thinking") || !old.live) return false;
 	const block = state.live?.content[index] as { type: string; text?: string; thinking?: string } | undefined;
 	const text = block?.type === "text" ? block.text : block?.thinking;
 	if (!text) return false;
-	if (old.text !== text) rows = new Map(rows).set(key, { ...old, text });
-	if (verifyFastPath) {
-		const full = groupTools(transcript(state));
-		if (!same(full, [...rows.values()])) throw new Error("streamed row differs from full transcript");
+	const base = rows;
+	const item = old.text === text ? old : { ...old, text };
+	const changes = new Map(edits).set(key, item);
+	edits = changes;
+	const items = { get: (id: string) => changes.get(id) ?? base.get(id) };
+	if (verifyFastPath && !same(groupTools(transcript(state)), ids.map(items.get))) {
+		throw new Error("streamed row differs from full transcript");
 	}
-	const before = app.getState().conv;
-	app.setState({ conv: { ...before, version, items: rows, last: keep(before.last, lastMessage(state.entries, state.live) as LastMessage | undefined) } });
+	const last = old.kind === "thinking" ? before.last : keep(before.last, lastMessage(state.entries, state.live) as LastMessage | undefined);
+	app.setState({ conv: { ...before, version, items, wordRow: key, last } });
 	return true;
 }
 
@@ -144,11 +151,12 @@ export function flush(): void {
 		inputs.focusId === state.focusId;
 	// A tool that stopped running since last time changes its row too.
 	const touched = settled ? new Set([...calls, ...(inputs?.calls ?? [])]) : calls;
+	const before = app.getState().conv;
 	const next = new Map<string, TranscriptItem>();
 	const order: string[] = [];
 	for (const item of items) {
 		const key = String(item.id);
-		const old = rows.get(key);
+		const old = before.items.get(key);
 		let kept: TranscriptItem = item;
 		if (isLive(item)) kept = old !== undefined && same(old, item) ? old : (copy(item) as TranscriptItem);
 		else if (old !== undefined) {
@@ -161,10 +169,10 @@ export function flush(): void {
 		order.push(key);
 	}
 	rows = next;
+	edits = new Map();
 	if (order.length !== ids.length || order.some((id, i) => id !== ids[i])) ids = order;
 	inputs = { entries: state.entries, length: state.entries.length, summaries: state.summaries, reactions: state.pendingReactions, sending: state.sending, choices: state.choices, focusId: state.focusId, calls };
 
-	const before = app.getState().conv;
 	const view: ConvView = {
 		version,
 		structureVersion: version,
@@ -251,8 +259,9 @@ export function resetBridge(options: { schedule?: Schedule; verify?: boolean } =
 	pendingBlock = undefined;
 	inputs = undefined;
 	rows = new Map();
+	edits = new Map();
 	ids = [];
 	verifyFastPath = options.verify ?? false;
 	if (options.schedule) schedule = options.schedule;
-	app.setState({ conv: { ...app.getState().conv, version: 0, structureVersion: 0, historyVersion: 0, ids: [], items: new Map(), hasItems: false, earlier: false } });
+	app.setState({ conv: { ...app.getState().conv, version: 0, structureVersion: 0, historyVersion: 0, wordRow: undefined, ids: [], items: new Map(), hasItems: false, earlier: false } });
 }

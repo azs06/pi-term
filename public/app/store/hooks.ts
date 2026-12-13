@@ -4,7 +4,7 @@
  * ("getSnapshot should be cached").
  */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { app, type AppState, type ConvView } from "./app.ts";
@@ -27,9 +27,29 @@ export function useTranscriptIds(): readonly string[] {
 	return useStore(app, (s) => s.conv.ids);
 }
 
-/** One row: re-renders only when that row changed. */
+/** One subscription for the transcript. A word delta wakes only its live row, and
+ * unrelated app updates (typing, sidebar, clocks) never poll mounted rows. */
+const readers = new Map<string, Set<() => void>>();
+app.subscribe((s) => s.conv, (view) => {
+	if (view.wordRow !== undefined) {
+		readers.get(view.wordRow)?.forEach((notify) => notify());
+		return;
+	}
+	for (const group of readers.values()) group.forEach((notify) => notify());
+});
+
 export function useTranscriptItem(id: string): TranscriptItem | undefined {
-	return useStore(app, (s) => s.conv.items.get(id));
+	const subscribe = useCallback((notify: () => void) => {
+		const group = readers.get(id) ?? new Set<() => void>();
+		readers.set(id, group);
+		group.add(notify);
+		return () => {
+			group.delete(notify);
+			if (!group.size) readers.delete(id);
+		};
+	}, [id]);
+	const read = () => app.getState().conv.items.get(id);
+	return useSyncExternalStore(subscribe, read, read);
 }
 
 export function useConnected(): boolean {

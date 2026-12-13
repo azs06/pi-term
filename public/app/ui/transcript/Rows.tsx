@@ -4,7 +4,7 @@
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
-import { liveBlocks, markdown } from "../../lib/markdown.ts";
+import { liveBlocks, type LivePrefix, markdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { useApp, useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
@@ -139,12 +139,14 @@ function LiveBody({ text, live }: { text: string; live: boolean }) {
 	const appsUrl = useApp((s) => s.session.appsUrl);
 	const formerUrls = useApp((s) => s.session.formerUrls);
 	const ref = useRef<HTMLDivElement>(null);
+	const prefix = useRef<LivePrefix | undefined>(undefined);
 	const drawn = useRef<{ html: string; nodes: ChildNode[] }[]>([]);
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
 		// Settled: one block, the whole reply's HTML (cached as any finished reply's).
-		const blocks = live ? liveBlocks(text) : [markdown(text)];
+		const blocks = live ? liveBlocks(text, prefix) : [markdown(text)];
+		if (!live) prefix.current = undefined;
 		const was = drawn.current;
 		if (!live && was.map((block) => block.html).join("") === blocks[0]) {
 			drawn.current = [{ html: blocks[0], nodes: was.flatMap((block) => block.nodes) }];
