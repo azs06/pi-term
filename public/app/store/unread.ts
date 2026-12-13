@@ -3,7 +3,7 @@ import { shallow } from "zustand/shallow";
 import { forgetSentOnReset, inSightOf, markUnread, seenToSend, shownUnread, unreadOf } from "../state.js";
 import { MEDIA, mediaQuery } from "../lib/media.ts";
 import { app, patch, type ConvView } from "./app.ts";
-import { useApp } from "./hooks.ts";
+import { useLiveConv, useApp } from "./hooks.ts";
 import { isConnected, sendRaw } from "./connection.ts";
 import { current, same } from "./conversation.ts";
 import { protocol } from "./protocol.ts";
@@ -124,7 +124,7 @@ export function useChatSummary(row: Summary): ChatSummary {
 	const live = useApp((s) => s.conv.focusId === row.id && s.session.loadedFocus === row.id);
 	const mark = useApp((s) => s.chats.marks[row.id]);
 	const inSight = useApp((s) => (live ? s.chats.inSight : undefined));
-	const last = useApp((s) => (live ? s.conv.last : undefined));
+	const last = useLiveConv((c) => (live ? c.last : undefined));
 	const busy = useApp((s) => (live ? s.conv.busy : row.busy));
 	if (!live) return { ...row, unread: unreadOf(mark, row) };
 	// Covered (a dialog, the phone's drawer), what came meanwhile is still unread.

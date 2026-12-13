@@ -5,7 +5,7 @@ import { app, type ConvView } from "../../store/app.ts";
 import { retryChat, setDraftText } from "../../store/chat.ts";
 import { setReadingPlace } from "../../store/seen.ts";
 import { loadEarlier } from "../../store/history.ts";
-import { useApp, useChatFailed, useChatLoading, useConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
+import { useApp, useChatFailed, useChatLoading, useConv, useLiveConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { AgentNext } from "../agents/AgentNext.tsx";
 import { useChatFace } from "../agents/BarAgent.tsx";
 import { useMainRun, useMainTile } from "../agents/main.ts";
@@ -26,7 +26,7 @@ export function ChatView() {
 	const epoch = useApp((s) => s.session.epoch);
 	const all = useTranscriptIds();
 	// The newest reply, while it is the chat's last word: its actions always show (a string, so only a change re-renders).
-	const lastReply = useConv((c) => lastReplyId(c.ids, c.items));
+	const lastReply = useLiveConv((c) => lastReplyId(c.ids, c.items));
 	const scroller = useStickToBottom(tab, () => tail.geometry, () => tail.ids[0]);
 	const loading = useChatLoading();
 	// Whether the rows are the server's whole copy of the chat: not while drawn from what was kept, or from a partial
@@ -198,7 +198,7 @@ export function ChatSyncing() {
  */
 function Working() {
 	const run = useRun();
-	const writing = useConv((c) => {
+	const writing = useLiveConv((c) => {
 		const last = c.items.get(c.ids.at(-1) ?? "");
 		return last?.kind === "assistant" && last.live;
 	});
@@ -253,7 +253,7 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
 		const { merged } = turnTraces(rows, c.busy, pinned);
 		return JSON.stringify([...merged.values()]);
 	}), [focusedRow]);
-	const signature = useConv(selectTraces);
+	const signature = useLiveConv(selectTraces);
 	return useMemo(() => {
 		const visible = new Set(shown);
 		const merged = new Map<string, string>();
@@ -277,7 +277,7 @@ function useTurnTraces(shown: readonly string[], focusedRow: string | undefined)
 function useCardRuns(shown: readonly string[], focusedRow: string | undefined, open: ReadonlySet<string>): { merged: Map<string, string>; hidden: Set<string> } {
 	const all = useTranscriptIds();
 	const reportRows = useMemo(() => byStructure((c) => reportMask(c.ids, (id) => c.items.get(id))), []);
-	const mask = useConv(reportRows);
+	const mask = useLiveConv(reportRows);
 	return useMemo(() => {
 		const pinned = new Set(open);
 		if (focusedRow !== undefined) pinned.add(focusedRow);

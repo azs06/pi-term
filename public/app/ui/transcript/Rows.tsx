@@ -6,7 +6,8 @@ import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useR
 import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMarkdown } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
-import { useConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
+import { app } from "../../store/app.ts";
+import { useConv, useLiveConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
 	AgentAskItem,
 	AgentMessageItem,
@@ -116,10 +117,11 @@ function useMarkdown(text: string): string {
  * its body when it settles: drawn whole, the same HTML is left as it is (no nodes replaced, no height jump), and only
  * HTML the blocks drew otherwise is drawn again, as a reply loaded finished is.
  */
-function MarkdownBody({ text, live }: { text: string; live: boolean }) {
+type BodyProps = { text: string; live: boolean; streamId?: string };
+function MarkdownBody({ text, live, streamId }: BodyProps) {
 	const streamed = useRef(live);
 	if (live) streamed.current = true;
-	return streamed.current ? <LiveBody text={text} live={live} /> : <SettledBody text={text} />;
+	return streamed.current ? <LiveBody text={text} live={live} streamId={streamId} /> : <SettledBody text={text} />;
 }
 
 function SettledBody({ text }: { text: string }) {
@@ -150,16 +152,17 @@ function appendParagraph(block: DrawnBlock, html: string): boolean {
 	return true;
 }
 
-function LiveBody({ text, live }: { text: string; live: boolean }) {
+function LiveBody({ text, live, streamId }: BodyProps) {
 	const generation = useSyncExternalStore(subscribeMarkdown, markdownGeneration);
 	const ref = useRef<HTMLDivElement>(null);
 	const prefix = useRef<LivePrefix | undefined>(undefined);
 	const drawn = useRef<DrawnBlock[]>([]);
-	useLayoutEffect(() => {
+	const [failure, setFailure] = useState<{ error: unknown }>();
+	const draw = (source: string) => {
 		const el = ref.current;
 		if (!el) return;
 		// Settled: one block, the whole reply's HTML (cached as any finished reply's).
-		const blocks = live ? liveBlocks(text, prefix) : [markdown(text)];
+		const blocks = live ? liveBlocks(source, prefix) : [markdown(source)];
 		if (!live) prefix.current = undefined;
 		const was = drawn.current;
 		if (!live && was.map((block) => block.html).join("") === blocks[0]) {
@@ -185,7 +188,27 @@ function LiveBody({ text, live }: { text: string; live: boolean }) {
 		drawn.current = next;
 		// The last block's code may still be growing: its header now, its colours once it is done.
 		enhanceCodeBlocks(el, live ? (next.at(-1)?.nodes ?? []) : []);
-	}, [text, live, generation]);
+	};
+	useLayoutEffect(() => {
+		if (streamId === undefined) return draw(text);
+		// The store already publishes once per animation frame. Update only the
+		// DOM owned by this body, including words received before it mounted.
+		const read = () => {
+			const row = app.getState().conv.items.get(streamId);
+			return row?.kind === "assistant" && row.live ? row.text : undefined;
+		};
+		draw(read() ?? text);
+		return app.subscribe(read, (words) => {
+			if (words === undefined) return;
+			try {
+				draw(words);
+			} catch (error) {
+				// A failed render belongs to the chat boundary, never the socket listener.
+				setFailure({ error });
+			}
+		});
+	}, [text, live, generation, streamId]);
+	if (failure) throw failure.error;
 	return <div className="body" ref={ref} />;
 }
 
@@ -377,7 +400,7 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 function Assistant({ item, last }: { item: AssistantItem; last: boolean }) {
 	return (
 		<li className="item assistant" data-live={item.live ? "true" : undefined} {...pressHandlers(item.entry !== undefined ? item : undefined)}>
-			<MarkdownBody text={item.text} live={item.live} />
+			<MarkdownBody text={item.live ? "" : item.text} live={item.live} streamId={item.live ? String(item.id) : undefined} />
 			<MessageActions item={item} last={last} />
 		</li>
 	);
@@ -386,7 +409,7 @@ function Assistant({ item, last }: { item: AssistantItem; last: boolean }) {
 function Trace({ ids }: { ids: string }) {
 	const list = useMemo(() => ids.split(" "), [ids]);
 	// Re-render only when any of this trace's own items change (not on unrelated streaming rows).
-	const items = useConv(useShallow((c) => list.map((id) => c.items.get(id))));
+	const items = useLiveConv(useShallow((c) => list.map((id) => c.items.get(id))));
 	const parts: (ThinkingItem | ToolsItem)[] = [];
 	const allTools: ToolItem[] = [];
 	let hasThinking = false;
@@ -438,7 +461,7 @@ function Trace({ ids }: { ids: string }) {
 
 function Thinking({ item, fold }: { item: ThinkingItem; fold?: string }) {
 	// A turn's thoughts in one fold, in the order they came (a string, so only a change in them re-renders).
-	const texts = useConv((c) => (fold ? JSON.stringify(fold.split(" ").map((id) => (c.items.get(id) as ThinkingItem | undefined)?.text ?? "")) : ""));
+	const texts = useLiveConv((c) => (fold ? JSON.stringify(fold.split(" ").map((id) => (c.items.get(id) as ThinkingItem | undefined)?.text ?? "")) : ""));
 	const parts = texts ? (JSON.parse(texts) as string[]).filter((text) => text.trim()) : [item.text];
 	return (
 		<li className="item thinking" data-row-id={String(item.id)} data-live={item.live ? "true" : undefined}>
@@ -787,7 +810,7 @@ function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: bool
 
 function CardRun({ ids }: { ids: string }) {
 	const list = useMemo(() => ids.split(" "), [ids]);
-	const items = useConv(useShallow((c) => list.map((id) => c.items.get(id))));
+	const items = useLiveConv(useShallow((c) => list.map((id) => c.items.get(id))));
 	const now = useDayNow();
 	const reports = items.filter((item): item is CardItem => item?.kind === "job");
 	const digest = runDigest(reports, now);
