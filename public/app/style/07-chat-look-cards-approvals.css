@@ -149,8 +149,6 @@
 	color: var(--color-text);
 	max-width: min(82%, var(--size-600));
 	padding: var(--space-3) var(--space-4);
-	font-size: var(--font-size-16);
-	line-height: 1.55;
 }
 .item.user .body .mention {
 	color: inherit;
@@ -328,15 +326,6 @@ body:has(> #composer > #mention-menu) .starters {
 }
 .item.assistant .body strong {
 	font-weight: 600;
-}
-@media (max-width: 640px) {
-	.item:is(.user, .assistant) .body {
-		font: var(--type-reading);
-		font-family: var(--font-chat);
-	}
-}
-.item.assistant .body {
-	line-height: 1.62;
 }
 .item.assistant .body :is(p, ul, ol) {
 	margin-block: var(--space-4);

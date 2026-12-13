@@ -207,6 +207,7 @@ style.css' theme rules, which load after it).
 
 ### 4.1 Families
 
+- **System UI** (`--font-chat`) for user and assistant messages on all screen sizes.
 - **Geist** (`--font-sans`) for the interface. Weights 400, 500 and 600; 700 is not in the font request. `<b>` and
   `<strong>` are 600 (`:where(b, strong)` in style.css), so the browser never fakes a 700 it hasn't loaded.
 - **Martian Mono** (`--font-mono`), semi-condensed, for what the machine produced: times, amounts, counts, paths,
@@ -230,7 +231,8 @@ Seven sizes, the same on every screen and pointer: 11, 12, 13, 14, 16, 20, 28. L
 | `--type-label-sm` | 500 13/18 | an item's name in a dense list: sidebar, menus, tabs |
 | `--type-label-xs` | 500 12/16 | a pill's, a small button's or a table head's words |
 | `--type-body` | 400 14/22 | a paragraph |
-| `--type-reading` | 400 16/26 | chat messages, notes, documents |
+| `--type-chat` | 400 16/24 | chat messages with unitless 1.5 line height |
+| `--type-reading` | 400 16/26 | notes and documents |
 | `--type-small` | 400 13/18 | a secondary line: hint, description |
 | `--type-caption` | 400 12/16 | a sidebar row's preview, axis labels |
 | `--type-badge` + `.tabular` | 600 11/16 | a count or state in a pill: unread, a tab's count |
@@ -365,7 +367,7 @@ The page's or entity's name appears once, in the bar. The page body doesn't repe
 
 | Page | Title | Sections | Groups and items | Supporting | Changes from today |
 |---|---|---|---|---|---|
-| Chat | agent name `title-2`, status `code-sm` muted | — | tool name `label`; approval title `title-3` | messages `reading`; tool state `small` muted (beside its 14px name); command `code-sm`; from labels `caption` muted | Greeting stays `display`. Tool rows 14.5 → 14. `.approval-what` gets one definition (15 and 14.5 today). |
+| Chat | agent name `title-2`, status `code-sm` muted | — | tool name `label`; approval title `title-3` | messages `chat`; tool state `small` muted (beside its 14px name); command `code-sm`; from labels `caption` muted | Greeting stays `display`. Tool rows 14.5 → 14. `.approval-what` gets one definition (15 and 14.5 today). |
 | Today | bar `title-1` | Needs attention, Next up, Today… `title-2` | a day or "In 2 hours" `title-3`; item `label` | detail `small` muted; time `code-sm` muted | The running block's title (17/600, a section heading's size) becomes `title-3` on graphite. "In 2 hours" (15/600 under a 17px heading) becomes `title-3` under `title-2`, and so does Next up's empty line ("Nothing coming up"), which was already 14px. An empty card (Next up, Recent, Notes) holds the tinted panel. |
 | Memory | bar `title-1` | `title-2` + `small` description | group `label` | role tag `caption` muted, not uppercase; source pills `label-xs`; budgets `code-sm` | The empty state becomes the tinted panel, its title `title-3` (it was a card titled in `title-2`). |
 | Artifacts | bar `title-1` | `title-2` when the list is grouped | name `label` | `small` meta; tile title `label-sm` (was 12/600) | — |
