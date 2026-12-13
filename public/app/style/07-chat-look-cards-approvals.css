@@ -341,6 +341,9 @@ body:has(> #composer > #mention-menu) .starters {
 .item.assistant .body :is(p, ul, ol) {
 	margin-block: var(--space-4);
 }
+.item.assistant .body > p + p {
+	margin-top: var(--space-5);
+}
 .item.assistant .body :is(h1, h2, h3, h4, h5, h6) {
 	margin-block: var(--space-6) var(--space-2);
 }
