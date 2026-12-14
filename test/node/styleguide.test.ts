@@ -61,3 +61,18 @@ it.each(all)("%s reads only variables something it loads declares", (page) => {
 	const read = [...html.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((m) => m[1]!);
 	expect([...new Set(read.filter((v) => !defined.has(v)))]).toEqual([]);
 });
+
+it("keeps the chat samples and their printed sizes in sync with the chat token", () => {
+	const tokens = new Map(declarations(readFileSync("public/app/tokens.css", "utf8")).map((d) => [d.prop, d.value]));
+	const chat = tokens.get("--type-chat")!.replace(/var\((--[\w-]+)\)/g, (_, name: string) => tokens.get(name) ?? "");
+	const [, weight, size, ratio] = chat.match(/^(\d+) (\d+)px\/([\d.]+) /)!;
+	const spec = `${weight} ${size}/${Number(size) * Number(ratio)}`;
+	for (const page of ["foundations", "specimen"]) {
+		const html = readFileSync(`${dir}/${page}.html`, "utf8");
+		expect(html.match(/\["chat", "[^"]+", "([^"]+)"/)?.[1], page).toBe(spec);
+	}
+	const mockup = readFileSync(`${dir}/mockup.html`, "utf8");
+	for (const selector of [".bubble", ".reply"]) {
+		expect(mockup.split(selector + " {")[1]?.split("}")[0]).toContain("font: var(--type-chat)");
+	}
+});

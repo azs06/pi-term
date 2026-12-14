@@ -93,10 +93,12 @@
 	.ticker { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-block: 1px solid var(--color-border-subtle); font: var(--type-small); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; }
 	.ticker b { font: var(--type-label-sm); color: var(--color-text); }
 	.ticker .mono { margin-left: auto; color: var(--color-text); background: var(--color-fill); padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-sm); }
-	.bubble { align-self: flex-end; max-width: 80%; background: var(--color-fill); border: 1px solid var(--color-border-faint); padding: var(--space-3) var(--space-4); border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl); font: var(--type-reading); }
+	.bubble { align-self: flex-end; max-width: 80%; background: var(--color-fill); border: 1px solid var(--color-border-faint); padding: var(--space-3) var(--space-4); border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl); font: var(--type-chat); }
 	.tools { font: var(--type-small); color: var(--color-text-muted); }
-	.reply { font: var(--type-reading); }
-	.reply p { margin: 0 0 var(--space-3); }
+	.reply { font: var(--type-chat); }
+	.reply p { margin: 0; }
+	.reply p + p { margin-top: var(--space-5); }
+	.reply p + .code { margin-top: var(--space-4); }
 	.reply code { font: var(--type-code); background: var(--color-fill); border: 1px solid var(--color-border-faint); padding: 1px var(--space-1-5); border-radius: var(--radius-sm); }
 	.code { background: var(--color-fill); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); padding: var(--space-3) var(--space-4); font: var(--type-code); margin-bottom: var(--space-3); }
 	.code .lang { font: var(--type-code-sm); color: var(--color-text-muted); margin-bottom: var(--space-2); }
@@ -153,7 +155,7 @@
 	</section>
 	<section>
 		<h2 class="pv-h">Chat · dark</h2>
-		<p class="pv-note">Messages 16px; the bar's agent name 16px semibold; the approval card is a hairline card on the page with a Slack-style header; Approve is ink, Deny outlined.</p>
+		<p class="pv-note">Both sides of the conversation use the system font at 16px with 24px lines. Consecutive paragraphs in a reply have a 20px gap.</p>
 		<div class="pv-frame"><div class="screen dark" data-w="1280"><div data-mock="chat"></div></div></div>
 	</section>
 	<section>
@@ -257,7 +259,8 @@
 			<div class="bubble">Checkout tax is rounding 1¢ high on multi-item NY orders in ~/code/shop. Can you trace it, add a regression test, and prep a branch?</div>
 			<div class="tools">Ran 1 command, read 1 file, edited 1 file ›</div>
 			<div class="reply">
-				<p>Found it on <b>Studio Mac</b>. <code>lineTaxCents()</code> was rounding each line item before summing instead of rounding the taxable subtotal once:</p>
+				<p>On <b>Studio Mac</b>, <code>lineTaxCents()</code> rounded each item separately.</p>
+				<p>I changed it to round the subtotal once and added a regression test.</p>
 				${phone ? "" : `<div class="code"><div class="lang">diff</div><div class="del">- <span class="kw">return</span> items.<span class="fn">reduce</span>((sum, i) =&gt; sum + Math.<span class="fn">round</span>(i.cents * rate), <span class="num">0</span>);</div><div class="add">+ <span class="kw">return</span> Math.<span class="fn">round</span>(items.<span class="fn">reduce</span>((sum, i) =&gt; sum + i.cents, <span class="num">0</span>) * rate);</div></div>`}
 			</div>
 			<div class="approval">

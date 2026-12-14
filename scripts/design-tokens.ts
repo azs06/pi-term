@@ -567,7 +567,8 @@ function render(): string {
 	 *   label-sm  an item's name in a dense list: the sidebar, menus, tabs
 	 *   label-xs  a pill's, a badge's, a small button's or a table head's words
 	 *   body      a paragraph (several lines)
-	 *   reading   the chat's messages, notes and documents
+	 *   chat      user and assistant messages in the system font, with proportional leading
+	 *   reading   notes and documents
 	 *   small     a secondary line: a hint, a description
 	 *   caption   tertiary: counts, badges, chart axes
 	 *   overline  a group label in a rail (with .overline: uppercase, tracked)
@@ -585,7 +586,7 @@ function render(): string {
 	--type-label-sm: 500 13px/18px var(--font-sans);
 	--type-label-xs: 500 12px/16px var(--font-sans);
 	--type-body: 400 14px/22px var(--font-sans);
-	--type-chat: 400 17px/28px var(--font-chat);
+	--type-chat: 400 var(--font-size-16)/1.5 var(--font-chat);
 	--type-reading: 400 16px/26px var(--font-sans);
 	--type-small: 400 13px/18px var(--font-sans);
 	--type-caption: 400 12px/16px var(--font-sans);
