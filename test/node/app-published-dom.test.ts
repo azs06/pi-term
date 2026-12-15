@@ -81,8 +81,9 @@ describe("PublishedList compact rows", () => {
 		});
 
 		const row = host.querySelector(".published-artifact")!;
-		expect(document.activeElement).toBe(buttonByLabel("Copy link to jobber-data"));
+		expect(document.activeElement).toBe(buttonByLabel("Open jobber-data"));
 		expect(row.textContent).toBe("jobber-dataPrivate");
+		expect(buttonByLabel("Open jobber-data")?.getAttribute("title")).toBeNull();
 		expect(row.querySelectorAll("button svg")).toHaveLength(3);
 		expect(buttonByLabel("Open jobber-data")).toBeDefined();
 		expect(host.querySelectorAll(".published-all-foot")).toHaveLength(1);
@@ -99,7 +100,7 @@ describe("PublishedList compact rows", () => {
 		const tray = host.querySelector<HTMLElement>(".published-tray");
 		expect(row.nextElementSibling).toBe(tray);
 		expect(tray?.querySelectorAll("button svg")).toHaveLength(3);
-		expect(tray?.textContent).toBe("");
+		expect(tray?.textContent).toBe("Make publicHideDelete");
 		expect(tray?.getAttribute("role")).toBe("group");
 		expect(tray?.getAttribute("aria-label")).toBe("More actions for jobber-data");
 		const delBtn = buttonByLabel("Delete…")!;
@@ -175,14 +176,14 @@ describe("PublishedList compact rows", () => {
 			await Promise.resolve();
 		});
 		expect(toggleA.getAttribute("aria-busy")).toBe("true");
-		expect(toggleA.getAttribute("aria-label")).toBe("Make public");
+		expect(toggleA.textContent?.trim()).toBe("Make public");
 
 		// Open beta's tray alongside alpha's and start toggling beta while alpha is still awaiting refetch.
 		act(() => {
 			host.querySelectorAll<HTMLButtonElement>(".published-more")[1]!.click();
 		});
 		const toggleB = host.querySelectorAll<HTMLButtonElement>(".published-tray button")[3]!;
-		expect(toggleB.getAttribute("aria-label")).toBe("Make public");
+		expect(toggleB.textContent?.trim()).toBe("Make public");
 		act(() => {
 			toggleB.click();
 		});
@@ -342,7 +343,7 @@ describe("PublishedList compact rows", () => {
 		const copyBtn = buttonByLabel("Copy link to legacy")!;
 		act(() => {
 			openBtn.focus();
-			openBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+			openBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
 		});
 		expect(document.activeElement).toBe(copyBtn);
 
@@ -419,5 +420,25 @@ describe("PublishedList compact rows", () => {
 		} finally {
 			composer.remove();
 		}
+	});
+
+	it("only sets a full-name tooltip when an artifact name is truncated", () => {
+		const scrollWidthSpy = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get");
+		const clientWidthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+		scrollWidthSpy.mockImplementation(function (this: HTMLElement) {
+			return this.dataset.fullName === "very-long-truncated-name" ? 260 : 80;
+		});
+		clientWidthSpy.mockReturnValue(120);
+
+		openPublished({
+			items: [
+				{ kind: "app", name: "jobber-data", version: 1, url: "https://apps.example/jobber-data/", publicUrl: null, updatedAt: NOW, publishedAt: NOW },
+				{ kind: "app", name: "very-long-truncated-name", version: 1, url: "https://apps.example/long/", publicUrl: null, updatedAt: NOW, publishedAt: NOW },
+			],
+		});
+
+		const buttons = [...host.querySelectorAll<HTMLElement>(".published-open-row")];
+		expect(buttons[0]?.getAttribute("title")).toBeNull();
+		expect(buttons[1]?.getAttribute("title")).toBe("very-long-truncated-name");
 	});
 });
