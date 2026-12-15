@@ -372,9 +372,16 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 							/>
 						) : null;
 						const openTitle = item.publicUrl && badge.hint ? `Open ${item.name} — ${badge.title}` : undefined;
+						const visLabel = item.publicUrl ? "Public" : "Private";
 						return (
 							<div className={`published-item${isOpen ? " published-item-open" : ""}`} key={key}>
 								<div className="published-row published-artifact" onKeyDown={moveHorizontal}>
+									<span className="published-row-meta published-vis-icon" title={`${visLabel} — ${badge.title}`}>
+										<span className={item.publicUrl ? "published-vis-public" : undefined} aria-label={visLabel} role="img">
+											<Icon path={item.publicUrl ? GLOBE_ICON : LOCK_ICON} size={14} />
+										</span>
+										{hidden && <span title="Hidden from chat" aria-label="Hidden from chat" role="img"><Icon path={HIDE_ICON} size={14} /></span>}
+									</span>
 									<button
 										type="button"
 										className="published-open-row"
@@ -390,11 +397,6 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 										</span>
 										<Icon path={EXTERNAL_ICON} size={13} className="icon published-ext-cue" />
 									</button>
-									<span className="published-row-meta" title={badge.title}>
-										<span className={`published-dot${item.publicUrl ? " published-dot-public" : ""}`} aria-hidden="true" />
-										<span className="published-meta">{item.publicUrl ? "Public" : "Private"}</span>
-										{hidden && <span title="Hidden from chat" aria-label="Hidden from chat" role="img"><Icon path={HIDE_ICON} size={14} /></span>}
-									</span>
 									<button type="button" className="published-icon" role="menuitem" aria-label={`${copyLabel} to ${item.name}`} title={copyLabel} onClick={() => void copy(shown)}>
 										<Icon path={LINK_ICON} size={16} />
 									</button>

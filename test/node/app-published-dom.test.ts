@@ -82,7 +82,8 @@ describe("PublishedList compact rows", () => {
 
 		const row = host.querySelector(".published-artifact")!;
 		expect(document.activeElement).toBe(buttonByLabel("Open jobber-data"));
-		expect(row.textContent).toBe("jobber-dataPrivate");
+		expect(row.textContent).toBe("jobber-data");
+		expect(row.querySelector('[aria-label="Private"]')).not.toBeNull();
 		expect(buttonByLabel("Open jobber-data")?.getAttribute("title")).toBeNull();
 		expect(row.querySelectorAll("button svg")).toHaveLength(3);
 		expect(buttonByLabel("Open jobber-data")).toBeDefined();
@@ -319,7 +320,7 @@ describe("PublishedList compact rows", () => {
 
 		// Single artifact row
 		openPublished({ items: [item] });
-		expect(host.querySelector(".published-meta")?.textContent?.trim()).toBe("Public");
+		expect(host.querySelector('[aria-label="Public"]')).not.toBeNull();
 		expect(host.querySelector(".published-row-meta")?.getAttribute("title")).toContain("shows v3");
 	});
 
