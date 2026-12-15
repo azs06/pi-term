@@ -30,3 +30,12 @@ it("opens at the point pressed when a reply is taller than the window (no room u
 	// Without a point to fall back on, it keeps to the window's top, as a ⋯ menu always did.
 	expect(menuPosition(reply, menu, view, side)).toEqual({ left: 16, top: 8 });
 });
+
+it("opens above the trigger first when prefer is 'above', falling back below if there is no room", () => {
+	// Fits both above and below: opens above (chip above the composer).
+	expect(menuPosition(box(20, 600, 140, 632), menu, view, side, { prefer: "above" })).toEqual({ left: 20, top: 482 });
+	// Too close to the top to fit above: falls back below.
+	expect(menuPosition(box(20, 40, 140, 72), menu, view, side, { prefer: "above" })).toEqual({ left: 20, top: 80 });
+	// Fits neither above nor below and no fallback: clamps inside the top margin.
+	expect(menuPosition(box(8, -400, 382, 1200), menu, view, side, { prefer: "above" })).toEqual({ left: 16, top: 8 });
+});
