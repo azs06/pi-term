@@ -1232,8 +1232,9 @@ textarea.project-notes-field {
 }
 .published-rows {
 	display: flex;
+	flex: none;
 	flex-direction: column;
-	padding: var(--space-1-5);
+	padding: 0 var(--space-1-5) var(--space-1-5);
 }
 .published-item {
 	display: flex;
@@ -1250,16 +1251,17 @@ textarea.project-notes-field {
 	border-radius: var(--radius-md);
 }
 .published-artifact {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) var(--size-72) auto auto auto;
 	padding: var(--space-1) var(--space-2);
 }
 .published-artifact .published-row-meta {
+	flex: none;
+	margin-inline: var(--space-2) auto;
 	gap: var(--space-1);
 }
 /* Leave room for the name alongside three full-size touch targets. */
 @media (max-width: 359px) and (pointer: coarse) {
 	.published-artifact {
+		display: grid;
 		grid-template-columns: minmax(0, 1fr) repeat(3, auto);
 		grid-template-rows: auto auto;
 	}
@@ -1268,6 +1270,7 @@ textarea.project-notes-field {
 	}
 	.published-artifact .published-row-meta {
 		grid-area: 2 / 1;
+		margin-inline: 0;
 		align-self: start;
 	}
 	.published-artifact > button {
