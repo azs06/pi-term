@@ -6,11 +6,11 @@ import { useConv, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
-import { ARTIFACTS_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, MORE_ICON } from "../common/icons.ts";
+import { ARTIFACTS_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, EXTERNAL_ICON, GLOBE_ICON, HIDE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, TRASH_ICON, VIEW_ICON } from "../common/icons.ts";
 import { closeMenu, openMenu, placeMenu } from "../common/Menu.tsx";
 import { setArtifactPublic } from "../pages/artifact-visibility.ts";
 import { artifactDeleteAsk, publicBadge } from "../pages/artifacts.ts";
-import { type BranchPreview, chipLabel, hasPreview, hiddenRecently, liveCount, nextHideIn, onStrip, previewComing, previewMeta, type Published, type PublishedItem, publishedMeta, stripItems } from "./published.ts";
+import { type BranchPreview, chipLabel, hasPreview, hiddenRecently, liveCount, nextHideIn, onStrip, previewComing, previewMeta, type Published, type PublishedItem, stripItems } from "./published.ts";
 
 export const publishedQuery = (conversationId: number) =>
 	queryOptions({
@@ -63,14 +63,10 @@ export function PublishedChip() {
 }
 
 type FocusHint = { key?: string; prefer?: "toggle-hide" | "more" | "row" | "first" };
-type MoreAnchor = { key: string; top: number; listHeight: number };
-
 /**
- * The popover, read from the query so a row hidden, deleted or made public changes in place. A single artifact shows as
- * a quiet text-link sheet (header + Open / Copy link / ⋯ / All ›); several items show as a compact list with inline
- * Copy and ⋯ trays so secondary actions open in place without swapping the card. `strip`: what the chip shows (the last
- * 24 hours, not hidden). `all`: everything this chat put online that is still there (a thread's or session's ⋯ menu),
- * a hidden one offered back while its 24 hours last.
+ * Artifact rows share one footer and expand their actions directly below the row.
+ * `strip` shows recent, visible items. `all` includes hidden items and offers to bring
+ * them back while their 24 hours last.
  */
 export function PublishedList({ conversationId, mode }: { conversationId: number; mode: "strip" | "all" }) {
 	const { data } = useQuery(publishedQuery(conversationId));
@@ -78,25 +74,12 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 	const preview = data?.preview;
 	const pending = !preview && data?.pending === true;
 	const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
-	const [below, setBelow] = useState(false);
 	const [togglingKeys, setTogglingKeys] = useState<ReadonlySet<string>>(() => new Set());
 	const togglingRef = useRef(new Set<string>());
 	const listRef = useRef<HTMLDivElement>(null);
 	const focusInsideRef = useRef(false);
 	const focusHintRef = useRef<FocusHint | null>(null);
-	const anchorRef = useRef<MoreAnchor | null>(null);
-
-	// Keep DOM tray placement synced with MenuHost's data-below attribute so visual and keyboard orders match.
-	useLayoutEffect(() => {
-		const menu = listRef.current?.closest(".message-menu");
-		if (!menu) return;
-		const sync = () => setBelow(menu.hasAttribute("data-below"));
-		sync();
-		if (typeof MutationObserver === "undefined") return;
-		const observer = new MutationObserver(sync);
-		observer.observe(menu, { attributes: true, attributeFilter: ["data-below"] });
-		return () => observer.disconnect();
-	}, []);
+	const expandedRow = useRef<HTMLElement | null>(null);
 
 	const presentKeys = new Set<string>(items.map(itemKey));
 	if (preview) presentKeys.add(PREVIEW_KEY);
@@ -113,22 +96,10 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 			setExpandedKeys(activeExpanded);
 		}
 		const list = listRef.current;
-		const anchor = anchorRef.current;
-		if (anchor && list) {
-			anchorRef.current = null;
-			const btn = list.querySelector<HTMLElement>(`[data-more-key="${escapeAttr(anchor.key)}"]`);
-			if (btn) {
-				const isBelow = list.closest(".message-menu")?.hasAttribute("data-below") ?? below;
-				const heightGrow = list.getBoundingClientRect().height - anchor.listHeight;
-				// Above the anchor, placeMenu() shifts the menu up by heightGrow; compensate any remaining shift via scrollTop.
-				const expectedTop = btn.getBoundingClientRect().top - (isBelow ? 0 : heightGrow);
-				const delta = expectedTop - anchor.top;
-				if (Math.abs(delta) > 0.5 && list.scrollHeight > list.clientHeight) {
-					list.scrollTop += delta;
-				}
-			}
-		}
 		placeMenu();
+		// A tray can extend beyond the scrollport when the list reaches its height cap.
+		expandedRow.current?.scrollIntoView?.({ block: "nearest" });
+		expandedRow.current = null;
 		if (!list) return;
 		const hint = focusHintRef.current;
 		const active = document.activeElement;
@@ -141,10 +112,7 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 	}, [expandedSignature, itemSignature, preview?.url, preview?.state, pending]);
 
 	const toggleExpanded = (key: string, button: HTMLButtonElement) => {
-		const list = listRef.current;
-		if (list) {
-			anchorRef.current = { key, top: button.getBoundingClientRect().top, listHeight: list.getBoundingClientRect().height };
-		}
+		expandedRow.current = activeExpanded.has(key) ? null : button.closest(".published-item");
 		setExpandedKeys((current) => {
 			const next = new Set(current);
 			if (next.has(key)) next.delete(key);
@@ -227,86 +195,6 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 	};
 
 	const total = items.length + (preview || pending ? 1 : 0);
-
-	// Single artifact: quiet text-link sheet. Header status is plain text so initial focus always lands on Open.
-	if (total === 1 && items.length === 1) {
-		const item = items[0]!;
-		const key = itemKey(item);
-		const shown = item.publicUrl ?? item.url;
-		const badge = publicBadge(item);
-		const behindHint = behindVersionText(item, badge);
-		const meta = behindHint ? `${itemMeta(item, mode)} · ${behindHint}` : itemMeta(item, mode);
-		const isOpen = activeExpanded.has(key);
-		const busy = togglingKeys.has(key);
-		const tray = isOpen ? (
-			<ItemTray
-				item={item}
-				itemKeyValue={key}
-				mode={mode}
-				busy={busy}
-				onTogglePublic={() => void togglePublic(item)}
-				onHide={() => void hideItem(item)}
-				onBringBack={() => void bringBackItem(item)}
-				onDelete={() => deleteItem(item)}
-			/>
-		) : null;
-		const bar = (
-			<div className="published-bar" onKeyDown={moveHorizontal}>
-				<div className="published-acts">
-					<button type="button" className="published-txt-btn published-open" role="menuitem" data-row-key={key} aria-label={`Open ${item.name}`} title={behindHint ? badge.title : undefined} onClick={() => open(shown)}>
-						Open
-					</button>
-					<button
-						type="button"
-						className="published-txt-btn"
-						role="menuitem"
-						aria-label={item.publicUrl ? `Copy public link to ${item.name}` : `Copy link to ${item.name}`}
-						onClick={() => void copy(shown)}
-					>
-						{item.publicUrl ? "Copy public link" : "Copy link"}
-					</button>
-					<button
-						type="button"
-						className={`published-more${isOpen ? " published-more-active" : ""}`}
-						role="menuitem"
-						data-more-key={key}
-						aria-label={`More actions for ${item.name}`}
-						aria-expanded={isOpen}
-						title="More actions"
-						onClick={(event) => toggleExpanded(key, event.currentTarget)}
-					>
-						<Icon path={MORE_ICON} size={14} />
-					</button>
-				</div>
-				<button type="button" className="published-txt-btn published-all-inline" role="menuitem" aria-label="All artifacts" onClick={openAll}>
-					<span>All</span>
-					<Icon path={CHEVRON_RIGHT_ICON} size={14} />
-				</button>
-			</div>
-		);
-		return (
-			<div className="published-list published-single" role="group" aria-label={item.name} ref={listRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture}>
-				<div className="published-sheet-head">
-					<div className="published-sheet-top">
-						<span className="published-name" title={item.name}>
-							{item.name}
-						</span>
-						<span className={`published-vis${item.publicUrl ? " published-vis-public" : ""}`} title={badge.title}>
-							<span className={`published-dot${item.publicUrl ? " published-dot-public" : ""}`} aria-hidden="true" />
-							<span>{badge.text}</span>
-						</span>
-					</div>
-					<span className="published-meta" title={behindHint ? badge.title : undefined}>
-						{meta}
-					</span>
-				</div>
-				{!below && tray}
-				<div className="published-divider" role="separator" />
-				{bar}
-				{below && tray}
-			</div>
-		);
-	}
 
 	// Single live branch preview: text-link sheet.
 	if (total === 1 && preview) {
@@ -403,7 +291,6 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 								) : null;
 							return (
 								<div className={`published-item${pOpen ? " published-item-open" : ""}`}>
-									{!below && pTray}
 									<div className="published-row" onKeyDown={moveHorizontal}>
 										<button type="button" className="published-row-main" role="menuitem" data-row-key={PREVIEW_KEY} onClick={() => open(preview.url)}>
 											<span className="published-name" title={pName}>
@@ -432,7 +319,7 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 											</button>
 										)}
 									</div>
-									{below && pTray}
+									{pTray}
 								</div>
 							);
 						})()
@@ -457,13 +344,13 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 						const badge = publicBadge(item);
 						const isOpen = activeExpanded.has(key);
 						const busy = togglingKeys.has(key);
-						const summary = behindVersionText(item, badge) ?? badge.text;
+						const hidden = mode === "all" && hiddenRecently(item);
+						const copyLabel = item.publicUrl ? "Copy public link" : "Copy link";
 						const tray = isOpen ? (
 							<ItemTray
 								item={item}
 								itemKeyValue={key}
 								mode={mode}
-								inset
 								busy={busy}
 								onTogglePublic={() => void togglePublic(item)}
 								onHide={() => void hideItem(item)}
@@ -473,28 +360,18 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 						) : null;
 						return (
 							<div className={`published-item${isOpen ? " published-item-open" : ""}`} key={key}>
-								{!below && tray}
-								<div className="published-row" onKeyDown={moveHorizontal}>
-									<button type="button" className="published-row-main" role="menuitem" data-row-key={key} title={badge.title} onClick={() => open(shown)}>
-										<span className="published-name" title={item.name}>
-											{item.name}
-										</span>
-										<span className="published-row-meta">
-											<span className={`published-dot${item.publicUrl ? " published-dot-public" : ""}`} aria-hidden="true" />
-											<span className="published-meta">
-												{itemMeta(item, mode)} · {summary}
-											</span>
-										</span>
+								<div className="published-row published-artifact" onKeyDown={moveHorizontal}>
+									<span className="published-name" title={item.name}>{item.name}</span>
+									<span className="published-row-meta" title={badge.title}>
+										<span className={`published-dot${item.publicUrl ? " published-dot-public" : ""}`} aria-hidden="true" />
+										<span className="published-meta">{item.publicUrl ? "Public" : "Private"}</span>
+										{hidden && <span title="Hidden from chat" aria-label="Hidden from chat" role="img"><Icon path={HIDE_ICON} size={14} /></span>}
+									</span>
+									<button type="button" className="published-icon" role="menuitem" aria-label={`${copyLabel} to ${item.name}`} title={copyLabel} onClick={() => void copy(shown)}>
+										<Icon path={LINK_ICON} size={18} />
 									</button>
-									<button
-										type="button"
-										className="published-txt-btn published-row-copy"
-										role="menuitem"
-										aria-label={item.publicUrl ? `Copy public link to ${item.name}` : `Copy link to ${item.name}`}
-										title={item.publicUrl ? "Copy public link" : "Copy link"}
-										onClick={() => void copy(shown)}
-									>
-										Copy
+									<button type="button" className="published-icon" role="menuitem" data-row-key={key} aria-label={item.publicUrl ? badge.label : `Open ${item.name}`} title={`Open ${item.name} — ${badge.title}`} onClick={() => open(shown)}>
+										<Icon path={EXTERNAL_ICON} size={18} />
 									</button>
 									<button
 										type="button"
@@ -509,7 +386,7 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 										<Icon path={MORE_ICON} size={14} />
 									</button>
 								</div>
-								{below && tray}
+								{tray}
 							</div>
 						);
 					})}
@@ -524,13 +401,7 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 const PREVIEW_KEY = "preview";
 const itemKey = (item: PublishedItem) => (item.kind === "file" ? `file:${item.id}` : `app:${item.name}`);
 const previewName = (preview: BranchPreview) => preview.name.replace(/^Workers Builds:\s*/, "") || "Branch preview";
-const itemMeta = (item: PublishedItem, mode: "strip" | "all") => (mode === "all" && hiddenRecently(item) ? `${publishedMeta(item)} · hidden from chat` : publishedMeta(item));
 const previewDotClass = (preview: BranchPreview) => (preview.state === "building" ? "published-dot-building" : preview.state === "failed" ? "published-dot-failed" : "published-dot-public");
-
-function behindVersionText(item: PublishedItem, badge: ReturnType<typeof publicBadge>): string | undefined {
-	if (!badge.hint || item.kind === "file" || typeof item.publicVersion !== "number") return undefined;
-	return `Public link on v${item.publicVersion}`;
-}
 
 function escapeAttr(value: string): string {
 	return typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(value) : value.replace(/["\\]/g, "\\$&");
@@ -577,7 +448,6 @@ function ItemTray({
 	item,
 	itemKeyValue,
 	mode,
-	inset = false,
 	busy,
 	onTogglePublic,
 	onHide,
@@ -587,33 +457,26 @@ function ItemTray({
 	item: PublishedItem;
 	itemKeyValue: string;
 	mode: "strip" | "all";
-	inset?: boolean;
 	busy: boolean;
 	onTogglePublic: () => void;
 	onHide: () => void;
 	onBringBack: () => void;
 	onDelete: () => void;
 }) {
-	const hidden = mode === "all" && hiddenRecently(item);
+	const visibility = item.publicUrl ? "Make private" : "Make public";
+	const restore = mode === "all" && hiddenRecently(item);
 	return (
-		<div className={`published-tray${inset ? " published-tray-inset" : ""}`} role="group" aria-label={`More actions for ${item.name}`} onKeyDown={moveHorizontal}>
-			<div className="published-acts">
-				<button type="button" className="published-txt-btn" role="menuitem" aria-busy={busy || undefined} aria-disabled={busy || undefined} onClick={onTogglePublic}>
-					{item.publicUrl ? "Make private" : "Make public"}
+		<div className="published-tray published-tray-inset published-actions" role="group" aria-label={`More actions for ${item.name}`} onKeyDown={moveHorizontal}>
+			<button type="button" className="published-icon" role="menuitem" title={visibility} aria-label={visibility} aria-busy={busy || undefined} aria-disabled={busy || undefined} onClick={onTogglePublic}>
+				<Icon path={item.publicUrl ? LOCK_ICON : GLOBE_ICON} size={18} />
+			</button>
+			{(onStrip(item) || restore) && (
+				<button type="button" className="published-icon" role="menuitem" data-toggle-hide={itemKeyValue} aria-label={restore ? "Bring back" : "Hide"} title={restore ? "Show above the composer again" : "Hide from this chat (it stays in Artifacts)"} onClick={restore ? onBringBack : onHide}>
+					<Icon path={restore ? VIEW_ICON : HIDE_ICON} size={18} />
 				</button>
-				{onStrip(item) && (
-					<button type="button" className="published-txt-btn" role="menuitem" data-toggle-hide={itemKeyValue} title="Hide from this chat (it stays in Artifacts)" onClick={onHide}>
-						Hide
-					</button>
-				)}
-				{hidden && (
-					<button type="button" className="published-txt-btn" role="menuitem" data-toggle-hide={itemKeyValue} title="Show it above the composer again" onClick={onBringBack}>
-						Bring back
-					</button>
-				)}
-			</div>
-			<button type="button" className="published-txt-btn published-delete" role="menuitem" onClick={onDelete}>
-				Delete…
+			)}
+			<button type="button" className="published-icon published-delete" role="menuitem" title="Delete…" aria-label="Delete…" onClick={onDelete}>
+				<Icon path={TRASH_ICON} size={18} />
 			</button>
 		</div>
 	);
