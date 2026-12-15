@@ -6,7 +6,7 @@ import { useConv, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
-import { ARTIFACTS_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, EXTERNAL_ICON, GLOBE_ICON, HIDE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, TRASH_ICON, VIEW_ICON } from "../common/icons.ts";
+import { ARTIFACTS_ICON, BACK_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, GLOBE_ICON, HIDE_ICON, LINK_ICON, MORE_ICON, TRASH_ICON, VIEW_ICON } from "../common/icons.ts";
 import { closeMenu, openMenu, placeMenu } from "../common/Menu.tsx";
 import { setArtifactPublic } from "../pages/artifact-visibility.ts";
 import { artifactDeleteAsk, publicBadge } from "../pages/artifacts.ts";
@@ -62,9 +62,9 @@ export function PublishedChip() {
 	);
 }
 
-type FocusHint = { key?: string; prefer?: "toggle-hide" | "more" | "row" | "first" };
+type FocusHint = { key?: string; prefer?: "toggle-hide" | "more" | "row" | "first" | "back" };
 /**
- * Artifact rows share one footer and expand their actions directly below the row.
+ * Artifact rows open directly on click and drill into a vertical action menu on `⋯`.
  * `strip` shows recent, visible items. `all` includes hidden items and offers to bring
  * them back while their 24 hours last.
  */
@@ -73,33 +73,24 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 	const items = mode === "strip" ? stripItems(data) : (data?.items ?? []);
 	const preview = data?.preview;
 	const pending = !preview && data?.pending === true;
-	const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
+	const [detailKey, setDetailKey] = useState<string | null>(null);
 	const [togglingKeys, setTogglingKeys] = useState<ReadonlySet<string>>(() => new Set());
 	const togglingRef = useRef(new Set<string>());
 	const listRef = useRef<HTMLDivElement>(null);
 	const focusInsideRef = useRef(false);
 	const focusHintRef = useRef<FocusHint | null>(null);
-	const expandedRow = useRef<HTMLElement | null>(null);
 
-	const presentKeys = new Set<string>(items.map(itemKey));
-	if (preview) presentKeys.add(PREVIEW_KEY);
-	const activeExpanded = new Set<string>();
-	for (const key of expandedKeys) {
-		if (presentKeys.has(key)) activeExpanded.add(key);
-	}
-
-	const expandedSignature = [...activeExpanded].sort().join("|");
+	const detailItem = detailKey ? items.find((item) => itemKey(item) === detailKey) : undefined;
+	const detailPreview = detailKey === PREVIEW_KEY && preview?.buildUrl ? preview : undefined;
+	const activeDetailKey = detailItem ? detailKey : detailPreview ? PREVIEW_KEY : null;
 	const itemSignature = items.map((item) => `${itemKey(item)}:${item.publicUrl ? 1 : 0}:${item.dismissedAt ?? 0}`).join("|");
 
 	useLayoutEffect(() => {
-		if (activeExpanded.size !== expandedKeys.size) {
-			setExpandedKeys(activeExpanded);
+		if (detailKey !== null && activeDetailKey === null) {
+			setDetailKey(null);
 		}
 		const list = listRef.current;
 		placeMenu();
-		// A tray can extend beyond the scrollport when the list reaches its height cap.
-		expandedRow.current?.scrollIntoView?.({ block: "nearest" });
-		expandedRow.current = null;
 		if (!list) return;
 		const hint = focusHintRef.current;
 		const active = document.activeElement;
@@ -109,7 +100,7 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 		focusHintRef.current = null;
 		const target = resolveFocusTarget(list, hint);
 		if (target) target.focus({ preventScroll: true });
-	}, [expandedSignature, itemSignature, preview?.url, preview?.state, pending]);
+	}, [activeDetailKey, itemSignature, preview?.url, preview?.state, pending]);
 
 	// Only expose a full-name tooltip after the popover is open and laid out, and only when the label actually overflows.
 	useEffect(() => {
@@ -117,21 +108,21 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 		if (!list) return;
 		for (const el of list.querySelectorAll<HTMLElement>(".published-name[data-full-name]")) {
 			const full = el.dataset.fullName ?? "";
-			const target = el.closest<HTMLElement>(".published-open-row") ?? el;
+			const target = el.closest<HTMLElement>(".published-artifact-main") ?? el;
 			if (target.dataset.fixedTitle) continue;
 			if (el.scrollWidth > el.clientWidth) target.title = full;
 			else target.removeAttribute("title");
 		}
-	}, [itemSignature, preview?.name, pending]);
+	}, [activeDetailKey, itemSignature, preview?.name, pending]);
 
-	const toggleExpanded = (key: string, button: HTMLButtonElement) => {
-		expandedRow.current = activeExpanded.has(key) ? null : button.closest(".published-item");
-		setExpandedKeys((current) => {
-			const next = new Set(current);
-			if (next.has(key)) next.delete(key);
-			else next.add(key);
-			return next;
-		});
+	const openDetail = (key: string) => {
+		focusHintRef.current = { prefer: "back" };
+		setDetailKey(key);
+	};
+
+	const closeDetail = () => {
+		if (activeDetailKey) focusHintRef.current = { key: activeDetailKey, prefer: "more" };
+		setDetailKey(null);
 	};
 
 	const togglePublic = async (item: PublishedItem) => {
@@ -275,6 +266,90 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 
 	const empty = items.length === 0 && !hasPreview(data);
 
+	// Drill-in detail view for an artifact's actions.
+	if (detailItem) {
+		const key = itemKey(detailItem);
+		const badge = publicBadge(detailItem);
+		const busy = togglingKeys.has(key);
+		const restore = mode === "all" && hiddenRecently(detailItem);
+		return (
+			<div className="published-list" role="group" aria-label={`More actions for ${detailItem.name}`} ref={listRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture}>
+				<div className="published-drill-head">
+					<button type="button" className="published-back-btn" role="menuitem" data-back aria-label="Back" onClick={closeDetail}>
+						<Icon path={BACK_ICON} size={14} />
+					</button>
+					<span className="published-name" data-full-name={detailItem.name}>
+						{detailItem.name}
+					</span>
+				</div>
+				<div className="published-drill-list">
+					<button
+						type="button"
+						className="published-menu-row"
+						role="menuitemcheckbox"
+						aria-checked={Boolean(detailItem.publicUrl)}
+						aria-busy={busy || undefined}
+						aria-disabled={busy || undefined}
+						title={badge.title}
+						onClick={() => void togglePublic(detailItem)}
+					>
+						<Icon path={GLOBE_ICON} size={15} />
+						<span>Public link</span>
+						<span className="published-mini-switch" aria-hidden="true" />
+					</button>
+					{(onStrip(detailItem) || restore) && (
+						<button
+							type="button"
+							className="published-menu-row"
+							role="menuitem"
+							data-toggle-hide={key}
+							title={restore ? "Show above the composer again" : "Hide from this chat (it stays in Artifacts)"}
+							onClick={() => void (restore ? bringBackItem(detailItem) : hideItem(detailItem))}
+						>
+							<Icon path={restore ? VIEW_ICON : HIDE_ICON} size={15} />
+							<span>{restore ? "Bring back" : "Hide from chat"}</span>
+						</button>
+					)}
+					<div className="published-menu-sep" role="separator" />
+					<button type="button" className="published-menu-row published-delete" role="menuitem" aria-label="Delete…" onClick={() => deleteItem(detailItem)}>
+						<Icon path={TRASH_ICON} size={15} />
+						<span>Delete</span>
+					</button>
+				</div>
+			</div>
+		);
+	}
+
+	// Drill-in detail view for a branch preview's build link.
+	if (detailPreview) {
+		const pName = previewName(detailPreview);
+		return (
+			<div className="published-list" role="group" aria-label={`More actions for ${pName}`} ref={listRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture}>
+				<div className="published-drill-head">
+					<button type="button" className="published-back-btn" role="menuitem" data-back aria-label="Back" onClick={closeDetail}>
+						<Icon path={BACK_ICON} size={14} />
+					</button>
+					<span className="published-name" data-full-name={pName}>
+						{pName}
+					</span>
+				</div>
+				<div className="published-drill-list">
+					<button
+						type="button"
+						className="published-menu-row"
+						role="menuitem"
+						aria-label={`Open build for ${pName}`}
+						title="Open the build on Cloudflare"
+						onClick={() => open(detailPreview.buildUrl!)}
+					>
+						<Icon path={CLOUD_ICON} size={15} />
+						<span>Open build</span>
+					</button>
+				</div>
+			</div>
+		);
+	}
+
 	return (
 		<div className="published-list" role="group" aria-label="Artifacts from this chat" ref={listRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture}>
 			{empty ? (
@@ -284,26 +359,8 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 					{preview ? (
 						(() => {
 							const pName = previewName(preview);
-							const pOpen = activeExpanded.has(PREVIEW_KEY);
-							const pTray =
-								pOpen && preview.buildUrl ? (
-									<div className="published-tray" role="group" aria-label={`More actions for ${pName}`} onKeyDown={moveHorizontal}>
-										<div className="published-acts">
-											<button
-												type="button"
-												className="published-txt-btn"
-												role="menuitem"
-												aria-label={`Open build for ${pName}`}
-												title="Open the build on Cloudflare"
-												onClick={() => open(preview.buildUrl!)}
-											>
-												Open build
-											</button>
-										</div>
-									</div>
-								) : null;
 							return (
-								<div className={`published-item${pOpen ? " published-item-open" : ""}`}>
+								<div className="published-item">
 									<div className="published-row" onKeyDown={moveHorizontal}>
 										<button type="button" className="published-row-main" role="menuitem" data-row-key={PREVIEW_KEY} onClick={() => open(preview.url)}>
 											<span className="published-name" data-full-name={pName}>
@@ -320,19 +377,18 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 										{preview.buildUrl && (
 											<button
 												type="button"
-												className={`published-more${pOpen ? " published-more-active" : ""}`}
+												className="published-more"
 												role="menuitem"
 												data-more-key={PREVIEW_KEY}
 												aria-label={`More actions for ${pName}`}
-												aria-expanded={pOpen}
+												aria-haspopup="menu"
 												title="More actions"
-												onClick={(event) => toggleExpanded(PREVIEW_KEY, event.currentTarget)}
+												onClick={() => openDetail(PREVIEW_KEY)}
 											>
 												<Icon path={MORE_ICON} size={14} />
 											</button>
 										)}
 									</div>
-									{pTray}
 								</div>
 							);
 						})()
@@ -355,36 +411,16 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 						const key = itemKey(item);
 						const shown = item.publicUrl ?? item.url;
 						const badge = publicBadge(item);
-						const isOpen = activeExpanded.has(key);
-						const busy = togglingKeys.has(key);
 						const hidden = mode === "all" && hiddenRecently(item);
 						const copyLabel = item.publicUrl ? "Copy public link" : "Copy link";
-						const tray = isOpen ? (
-							<ItemTray
-								item={item}
-								itemKeyValue={key}
-								mode={mode}
-								busy={busy}
-								onTogglePublic={() => void togglePublic(item)}
-								onHide={() => void hideItem(item)}
-								onBringBack={() => void bringBackItem(item)}
-								onDelete={() => deleteItem(item)}
-							/>
-						) : null;
 						const openTitle = item.publicUrl && badge.hint ? `Open ${item.name} — ${badge.title}` : undefined;
 						const visLabel = item.publicUrl ? "Public" : "Private";
 						return (
-							<div className={`published-item${isOpen ? " published-item-open" : ""}`} key={key}>
+							<div className="published-item" key={key}>
 								<div className="published-row published-artifact" onKeyDown={moveHorizontal}>
-									<span className="published-row-meta published-vis-icon" title={`${visLabel} — ${badge.title}`}>
-										<span className={item.publicUrl ? "published-vis-public" : undefined} aria-label={visLabel} role="img">
-											<Icon path={item.publicUrl ? GLOBE_ICON : LOCK_ICON} size={14} />
-										</span>
-										{hidden && <span title="Hidden from chat" aria-label="Hidden from chat" role="img"><Icon path={HIDE_ICON} size={14} /></span>}
-									</span>
 									<button
 										type="button"
-										className="published-open-row"
+										className="published-row-main published-artifact-main"
 										role="menuitem"
 										data-row-key={key}
 										data-fixed-title={openTitle ? "1" : undefined}
@@ -392,28 +428,37 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 										title={openTitle}
 										onClick={() => open(shown)}
 									>
+										<span
+											className={`published-dot${item.publicUrl ? " published-dot-public" : ""}`}
+											title={`${visLabel} — ${badge.title}`}
+											aria-label={visLabel}
+											role="img"
+										/>
 										<span className="published-name" data-full-name={item.name}>
 											{item.name}
 										</span>
-										<Icon path={EXTERNAL_ICON} size={13} className="icon published-ext-cue" />
+										{hidden && (
+											<span className="published-hidden-cue" title="Hidden from chat" aria-label="Hidden from chat" role="img">
+												<Icon path={HIDE_ICON} size={14} />
+											</span>
+										)}
 									</button>
 									<button type="button" className="published-icon" role="menuitem" aria-label={`${copyLabel} to ${item.name}`} title={copyLabel} onClick={() => void copy(shown)}>
 										<Icon path={LINK_ICON} size={16} />
 									</button>
 									<button
 										type="button"
-										className={`published-more${isOpen ? " published-more-active" : ""}`}
+										className="published-more"
 										role="menuitem"
 										data-more-key={key}
 										aria-label={`More actions for ${item.name}`}
-										aria-expanded={isOpen}
+										aria-haspopup="menu"
 										title="More actions"
-										onClick={(event) => toggleExpanded(key, event.currentTarget)}
+										onClick={() => openDetail(key)}
 									>
 										<Icon path={MORE_ICON} size={14} />
 									</button>
 								</div>
-								{tray}
 							</div>
 						);
 					})}
@@ -435,6 +480,10 @@ function escapeAttr(value: string): string {
 }
 
 function resolveFocusTarget(list: HTMLElement, hint: FocusHint | null): HTMLElement | null {
+	if (hint?.prefer === "back") {
+		const back = list.querySelector<HTMLElement>("[data-back]");
+		if (back) return back;
+	}
 	const key = hint?.key ? escapeAttr(hint.key) : undefined;
 	if (key) {
 		if (hint?.prefer === "toggle-hide") {
@@ -468,47 +517,6 @@ function AllArtifactsRow({ onClick }: { onClick: () => void }) {
 			<span>All artifacts</span>
 			<Icon path={CHEVRON_RIGHT_ICON} size={14} className="icon published-chevron" />
 		</button>
-	);
-}
-
-function ItemTray({
-	item,
-	itemKeyValue,
-	mode,
-	busy,
-	onTogglePublic,
-	onHide,
-	onBringBack,
-	onDelete,
-}: {
-	item: PublishedItem;
-	itemKeyValue: string;
-	mode: "strip" | "all";
-	busy: boolean;
-	onTogglePublic: () => void;
-	onHide: () => void;
-	onBringBack: () => void;
-	onDelete: () => void;
-}) {
-	const visibility = item.publicUrl ? "Make private" : "Make public";
-	const restore = mode === "all" && hiddenRecently(item);
-	return (
-		<div className="published-tray" role="group" aria-label={`More actions for ${item.name}`} onKeyDown={moveHorizontal}>
-			<button type="button" className="published-tray-btn" role="menuitem" aria-busy={busy || undefined} aria-disabled={busy || undefined} onClick={onTogglePublic}>
-				<Icon path={item.publicUrl ? LOCK_ICON : GLOBE_ICON} size={14} />
-				<span>{visibility}</span>
-			</button>
-			{(onStrip(item) || restore) && (
-				<button type="button" className="published-tray-btn" role="menuitem" data-toggle-hide={itemKeyValue} title={restore ? "Show above the composer again" : "Hide from this chat (it stays in Artifacts)"} onClick={restore ? onBringBack : onHide}>
-					<Icon path={restore ? VIEW_ICON : HIDE_ICON} size={14} />
-					<span>{restore ? "Bring back" : "Hide"}</span>
-				</button>
-			)}
-			<button type="button" className="published-tray-btn published-delete" role="menuitem" aria-label="Delete…" onClick={onDelete}>
-				<Icon path={TRASH_ICON} size={14} />
-				<span>Delete</span>
-			</button>
-		</div>
 	);
 }
 
