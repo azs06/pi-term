@@ -75,39 +75,44 @@ afterEach(() => {
 });
 
 describe("PublishedList compact rows", () => {
-	it("renders a single compact row and expands actions underneath it", () => {
+	it("renders a single compact row and drills into a vertical action menu on More", () => {
 		openPublished({
 			items: [{ kind: "app", name: "jobber-data", version: 12, url: "https://apps.example/jobber-data/", publicUrl: null, updatedAt: NOW, publishedAt: NOW }],
 		});
 
 		const row = host.querySelector(".published-artifact")!;
 		expect(document.activeElement).toBe(buttonByLabel("Open jobber-data"));
-		expect(row.textContent).toBe("jobber-dataPrivate");
+		expect(row.textContent).toBe("jobber-data");
+		expect(row.querySelector('[aria-label="Private"]')).not.toBeNull();
 		expect(buttonByLabel("Open jobber-data")?.getAttribute("title")).toBeNull();
-		expect(row.querySelectorAll("button svg")).toHaveLength(3);
+		expect(row.querySelectorAll("button svg")).toHaveLength(2);
 		expect(buttonByLabel("Open jobber-data")).toBeDefined();
 		expect(host.querySelectorAll(".published-all-foot")).toHaveLength(1);
-		expect(host.querySelector(".published-tray")).toBeNull();
+		expect(host.querySelector(".published-drill-list")).toBeNull();
 
 		const more = host.querySelector<HTMLButtonElement>(".published-more")!;
-		expect(more.getAttribute("aria-expanded")).toBe("false");
-
 		act(() => {
 			more.click();
 		});
 
-		expect(more.getAttribute("aria-expanded")).toBe("true");
-		const tray = host.querySelector<HTMLElement>(".published-tray");
-		expect(row.nextElementSibling).toBe(tray);
-		expect(tray?.querySelectorAll("button svg")).toHaveLength(3);
-		expect(tray?.textContent).toBe("Make publicHideDelete");
-		expect(tray?.getAttribute("role")).toBe("group");
-		expect(tray?.getAttribute("aria-label")).toBe("More actions for jobber-data");
+		expect(host.querySelector(".published-drill-head .published-name")?.textContent).toBe("jobber-data");
+		expect(document.activeElement).toBe(buttonByLabel("Back"));
+		const detail = host.querySelector<HTMLElement>(".published-drill-list");
+		expect(detail?.querySelectorAll("button")).toHaveLength(3);
+		const pubBtn = buttonByLabel("Public link")!;
+		expect(pubBtn.getAttribute("role")).toBe("menuitemcheckbox");
+		expect(pubBtn.getAttribute("aria-checked")).toBe("false");
+		expect(buttonByLabel("Hide from chat")).toBeDefined();
 		const delBtn = buttonByLabel("Delete…")!;
 		expect(delBtn.classList.contains("danger")).toBe(false);
 		expect(delBtn.classList.contains("published-delete")).toBe(true);
-		expect(buttonByLabel("Make public")).toBeDefined();
-		expect(buttonByLabel("Hide")).toBeDefined();
+
+		// Back returns to the list and restores focus to More.
+		act(() => {
+			buttonByLabel("Back")!.click();
+		});
+		expect(host.querySelector(".published-artifact")).not.toBeNull();
+		expect(document.activeElement).toBe(host.querySelector(".published-more"));
 	});
 
 	it("stays busy until refetch completes, preserves focus across visibility toggle, and tracks concurrent toggles independently", async () => {
@@ -153,7 +158,7 @@ describe("PublishedList compact rows", () => {
 		act(() => {
 			moreButtons[0]!.click();
 		});
-		const toggleA = buttonByLabel("Make public")!;
+		const toggleA = buttonByLabel("Public link")!;
 		act(() => {
 			toggleA.focus();
 			toggleA.click();
@@ -169,33 +174,43 @@ describe("PublishedList compact rows", () => {
 		});
 		expect(shareACalls).toBe(1);
 
-		// POST resolves, but the published query refetch is still pending: stay busy until label updates.
+		// POST resolves, but the published query refetch is still pending: stay busy until state updates.
 		aPublic = true;
 		await act(async () => {
 			shareA.resolve(new Response("{}", { status: 200 }));
 			await Promise.resolve();
 		});
 		expect(toggleA.getAttribute("aria-busy")).toBe("true");
-		expect(toggleA.textContent?.trim()).toBe("Make public");
+		expect(toggleA.getAttribute("aria-checked")).toBe("false");
 
-		// Open beta's tray alongside alpha's and start toggling beta while alpha is still awaiting refetch.
+		// Navigate back and open beta's detail menu while alpha is still awaiting refetch.
+		act(() => {
+			buttonByLabel("Back")!.click();
+		});
 		act(() => {
 			host.querySelectorAll<HTMLButtonElement>(".published-more")[1]!.click();
 		});
-		const toggleB = host.querySelectorAll<HTMLButtonElement>(".published-tray button")[3]!;
-		expect(toggleB.textContent?.trim()).toBe("Make public");
+		const toggleB = buttonByLabel("Public link")!;
+		expect(toggleB.getAttribute("aria-checked")).toBe("false");
 		act(() => {
 			toggleB.click();
 		});
 		expect(toggleB.getAttribute("aria-busy")).toBe("true");
 
-		// Refetch finishes: alpha finishes and flips to Make private while beta stays busy.
+		// Refetch finishes: alpha flips to checked while beta stays busy.
 		await act(async () => {
 			refetch1.resolve(new Response("{}", { status: 200 }));
 			await new Promise((r) => setTimeout(r, 10));
 		});
-		expect(buttonByLabel("Make private")?.getAttribute("aria-busy")).toBeNull();
-		expect(buttonByLabel("Make public")?.getAttribute("aria-busy")).toBe("true");
+		expect(buttonByLabel("Public link")?.getAttribute("aria-busy")).toBe("true");
+		act(() => {
+			buttonByLabel("Back")!.click();
+		});
+		act(() => {
+			host.querySelectorAll<HTMLButtonElement>(".published-more")[0]!.click();
+		});
+		expect(buttonByLabel("Public link")?.getAttribute("aria-busy")).toBeNull();
+		expect(buttonByLabel("Public link")?.getAttribute("aria-checked")).toBe("true");
 
 		// Finish beta cleanly.
 		bPublic = true;
@@ -230,28 +245,34 @@ describe("PublishedList compact rows", () => {
 			return Promise.resolve(new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
 		});
 
-		// mode="all": Hide swaps to Bring back, Bring back swaps back to Hide — focus stays inside the tray.
+		// mode="all": Hide from chat swaps to Bring back, Bring back swaps back — focus stays inside the detail menu.
 		openPublished(serverData, "all");
 		act(() => {
 			host.querySelector<HTMLButtonElement>(".published-more")!.click();
 		});
-		const hideBtn = buttonByLabel("Hide")!;
+		const hideBtn = buttonByLabel("Hide from chat")!;
 		await act(async () => {
 			hideBtn.focus();
 			hideBtn.click();
 			await new Promise((r) => setTimeout(r, 10));
 		});
 		expect(document.activeElement).toBe(buttonByLabel("Bring back"));
+		act(() => {
+			buttonByLabel("Back")!.click();
+		});
 		expect(host.querySelector('[aria-label="Hidden from chat"]')).not.toBeNull();
 
+		act(() => {
+			host.querySelector<HTMLButtonElement>(".published-more")!.click();
+		});
 		const bringBackBtn = buttonByLabel("Bring back")!;
 		await act(async () => {
 			bringBackBtn.click();
 			await new Promise((r) => setTimeout(r, 10));
 		});
-		expect(document.activeElement).toBe(buttonByLabel("Hide"));
+		expect(document.activeElement).toBe(buttonByLabel("Hide from chat"));
 
-		// mode="strip": hiding one of two items collapses list into single sheet; focus lands on Open.
+		// mode="strip": hiding one of two items returns to the list and focuses Open on the remaining item.
 		serverData = {
 			items: [
 				{ kind: "app", name: "first", version: 1, url: "https://apps.example/first/", publicUrl: null, updatedAt: NOW, publishedAt: NOW },
@@ -263,7 +284,7 @@ describe("PublishedList compact rows", () => {
 			host.querySelectorAll<HTMLButtonElement>(".published-more")[0]!.click();
 		});
 		await act(async () => {
-			const h = buttonByLabel("Hide")!;
+			const h = buttonByLabel("Hide from chat")!;
 			h.focus();
 			h.click();
 			await new Promise((r) => setTimeout(r, 10));
@@ -319,8 +340,8 @@ describe("PublishedList compact rows", () => {
 
 		// Single artifact row
 		openPublished({ items: [item] });
-		expect(host.querySelector(".published-meta")?.textContent?.trim()).toBe("Public");
-		expect(host.querySelector(".published-row-meta")?.getAttribute("title")).toContain("shows v3");
+		expect(host.querySelector('[aria-label="Public"]')).not.toBeNull();
+		expect(host.querySelector('[aria-label="Public"]')?.getAttribute("title")).toContain("shows v3");
 	});
 
 	it("handles old items in mode='all', ready/failed/pending previews, Delete confirm, and horizontal arrows", async () => {
@@ -331,14 +352,7 @@ describe("PublishedList compact rows", () => {
 			},
 			"all",
 		);
-		act(() => {
-			host.querySelector<HTMLButtonElement>(".published-more")!.click();
-		});
-		expect(buttonByLabel("Hide")).toBeUndefined();
-		expect(buttonByLabel("Bring back")).toBeUndefined();
-		expect(buttonByLabel("Delete…")).toBeDefined();
-
-		// Horizontal arrow navigation in single-item bar
+		// Horizontal arrow navigation in list row
 		const openBtn = buttonByLabel("Open legacy")!;
 		const copyBtn = buttonByLabel("Copy link to legacy")!;
 		act(() => {
@@ -346,6 +360,14 @@ describe("PublishedList compact rows", () => {
 			openBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
 		});
 		expect(document.activeElement).toBe(copyBtn);
+
+		// Drill into detail menu for Delete
+		act(() => {
+			host.querySelector<HTMLButtonElement>(".published-more")!.click();
+		});
+		expect(buttonByLabel("Hide from chat")).toBeUndefined();
+		expect(buttonByLabel("Bring back")).toBeUndefined();
+		expect(buttonByLabel("Delete…")).toBeDefined();
 
 		// Delete opens confirmation dialog, reports failure cleanly, and sends DELETE on confirm.
 		const fetchSpy = vi
@@ -394,11 +416,14 @@ describe("PublishedList compact rows", () => {
 				items: [{ kind: "app", name: "jobber-data", version: 12, url: "https://apps.example/jobber-data/", publicUrl: null, updatedAt: NOW, publishedAt: NOW }],
 			});
 
-			// Expand preview tray to also verify item-specific Open build aria-label.
+			// Open preview detail menu to verify item-specific Open build aria-label, then go back.
 			act(() => {
 				host.querySelector<HTMLButtonElement>('[data-more-key="preview"]')!.click();
 			});
 			expect(host.querySelector<HTMLButtonElement>('[aria-label="Open build for site"]')).not.toBeNull();
+			act(() => {
+				buttonByLabel("Back")!.click();
+			});
 
 			// User focuses inside the menu, then moves focus out to the composer textarea.
 			const rowBtn = host.querySelector<HTMLButtonElement>('[data-row-key="preview"]')!;
@@ -437,7 +462,7 @@ describe("PublishedList compact rows", () => {
 			],
 		});
 
-		const buttons = [...host.querySelectorAll<HTMLElement>(".published-open-row")];
+		const buttons = [...host.querySelectorAll<HTMLElement>(".published-artifact-main")];
 		expect(buttons[0]?.getAttribute("title")).toBeNull();
 		expect(buttons[1]?.getAttribute("title")).toBe("very-long-truncated-name");
 	});
