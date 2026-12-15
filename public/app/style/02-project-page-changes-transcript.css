@@ -1203,8 +1203,8 @@ textarea.project-notes-field {
 	box-shadow: none;
 	color: var(--color-text-faint);
 }
-.message-menu .published-more.published-more-active {
-	background: var(--color-tint-active);
+.message-menu .published-list .published-more-active {
+	background: transparent;
 	color: var(--color-text);
 }
 .published-tray {
@@ -1232,8 +1232,9 @@ textarea.project-notes-field {
 }
 .published-rows {
 	display: flex;
+	flex: none;
 	flex-direction: column;
-	padding: var(--space-1-5);
+	padding: 0 var(--space-1-5) var(--space-1-5);
 }
 .published-item {
 	display: flex;
@@ -1251,7 +1252,7 @@ textarea.project-notes-field {
 }
 .published-artifact {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) var(--size-72) auto auto auto;
+	grid-template-columns: minmax(0, 3fr) minmax(var(--size-72), 2fr) repeat(3, auto);
 	padding: var(--space-1) var(--space-2);
 }
 .published-artifact .published-row-meta {
