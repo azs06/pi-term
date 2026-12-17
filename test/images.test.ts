@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { imageMakers, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { Env } from "../src/index.ts";
-import { geminiMaker, imageFileName, type ImageMaker, openAiMaker, openRouterMaker, sniffImage, workersAiMakers } from "../src/images/extension.ts";
+import { geminiMaker, imageFileName, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, sniffImage, workersAiMakers } from "../src/images/extension.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -14,9 +14,10 @@ const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 let makers: ImageMaker[];
 let asked: { id: string; prompt: string; width: number; height: number }[];
 
-const maker = (id: string, make: () => Promise<{ bytes: Uint8Array; mimeType: string }>): ImageMaker => ({
+const maker = (id: string, make: () => Promise<{ bytes: Uint8Array; mimeType: string }>, options?: { default?: boolean }): ImageMaker => ({
 	id,
 	label: `${id} label`,
+	...(options?.default === undefined ? {} : { default: options.default }),
 	make: async ({ prompt, width, height }) => {
 		asked.push({ id, prompt, width, height });
 		return make();
@@ -99,6 +100,44 @@ describe("generate_image", () => {
 		expect(text).toContain("Tool generate_image is not available");
 		expect(asked).toEqual([]);
 	});
+
+	it("skips on-demand models on default calls unless explicitly named, and falls back to them if no default models exist", async () => {
+		makers = [
+			maker("cheap", async () => ({ bytes: PNG, mimeType: "image/png" })),
+			maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+		];
+		const def = await toolResult({ prompt: "a cat" }, "images-ondemand-default");
+		expect(def.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["cheap"]);
+		expect(def.text).toContain("Drew it with cheap");
+
+		asked = [];
+		makers = [
+			maker("broken", async () => Promise.reject(new Error("out of neurons"))),
+			maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+		];
+		const failedDefault = await toolResult({ prompt: "a cat" }, "images-ondemand-no-fallback");
+		expect(failedDefault.isError).toBe(true);
+		expect(asked.map((a) => a.id)).toEqual(["broken"]);
+		expect(failedDefault.text).toBe("Could not draw it. broken: out of neurons");
+
+		asked = [];
+		const explicit = await toolResult({ prompt: "a cat", model: "paid" }, "images-ondemand-explicit");
+		expect(explicit.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["paid"]);
+		expect(explicit.text).toContain("Drew it with paid");
+
+		const ext = imagesExtension(makers, env.FILES!, "https://pi.soikat.dev");
+		const desc = ext.tools?.[0]?.description ?? "";
+		expect(desc).toContain("Default models");
+		expect(desc).toContain("On-demand models");
+
+		asked = [];
+		makers = [maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false })];
+		const onlyOnDemand = await toolResult({ prompt: "a cat" }, "images-ondemand-only");
+		expect(onlyOnDemand.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["paid"]);
+	});
 });
 
 describe("Workers AI image models", () => {
@@ -139,7 +178,7 @@ describe("Workers AI image models", () => {
 
 		const parts = [{ text: "Here you go" }, { inlineData: { mimeType: "image/jpeg", data: b64(JPEG) } }];
 		expect(await geminiMaker("g-key", answer({ candidates: [{ content: { parts } }] })).make(request)).toEqual({ bytes: JPEG, mimeType: "image/jpeg" });
-		expect(sent[1].url).toContain("/models/gemini-nano-banana-2.1:generateContent");
+		expect(sent[1].url).toContain("/models/gemini-nano-banana-3:generateContent");
 		expect(sent[1].headers.get("x-goog-api-key")).toBe("g-key");
 		expect(sent[1].body.generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" } });
 
@@ -150,12 +189,40 @@ describe("Workers AI image models", () => {
 		await expect(geminiMaker("g", answer({ candidates: [{ content: { parts: [{ text: "I can't draw that" }] } }] })).make(request)).rejects.toThrow("no image");
 	});
 
-	it("enables nano-banana from GEMINI_API_KEY when IMAGES_GEMINI_API_KEY is unset", () => {
-		const ids = (partial: Record<string, unknown>) => imageMakers(partial as unknown as Env).map((m) => m.id);
-		expect(ids({})).toEqual([]);
-		expect(ids({ GEMINI_API_KEY: "   " })).toEqual([]);
-		expect(ids({ GEMINI_API_KEY: "g-chat-key" })).toEqual(["nano-banana"]);
-		expect(ids({ IMAGES_GEMINI_API_KEY: "g-img-key", GEMINI_API_KEY: "g-chat-key" })).toEqual(["nano-banana"]);
+	it("registers chat-key image models as on-demand and honors IMAGES_DEFAULT_MODEL and IMAGES_DISABLED", () => {
+		const fakeAi = { run: async () => ({}) } as unknown as Ai;
+		const summary = (partial: Record<string, unknown>) => imageMakers(partial as unknown as Env).map((m) => ({ id: m.id, default: m.default !== false }));
+		expect(summary({})).toEqual([]);
+		expect(summary({ GEMINI_API_KEY: "   ", OPENAI_API_KEY: "  " })).toEqual([]);
+		expect(summary({ GEMINI_API_KEY: "g-chat-key", OPENAI_API_KEY: "sk-chat", AI: fakeAi })).toEqual([
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+			{ id: "gpt-image", default: false },
+			{ id: "nano-banana", default: false },
+		]);
+		expect(summary({ IMAGES_GEMINI_API_KEY: "g-img-key", GEMINI_API_KEY: "g-chat-key", IMAGES_OPENAI_API_KEY: "sk-img", OPENAI_API_KEY: "sk-chat", AI: fakeAi })).toEqual([
+			{ id: "gpt-image", default: true },
+			{ id: "nano-banana", default: true },
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+		]);
+		expect(summary({ GEMINI_API_KEY: "g-chat-key", AI: fakeAi, IMAGES_DEFAULT_MODEL: "nano-banana" })).toEqual([
+			{ id: "nano-banana", default: true },
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+		]);
+		expect(summary({ GEMINI_API_KEY: "g-chat-key", OPENAI_API_KEY: "sk-chat", AI: fakeAi, IMAGES_DISABLED: " nano-banana , GPT-IMAGE ", IMAGES_DEFAULT_MODEL: "nano-banana" })).toEqual([
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+		]);
 	});
 
 	it("names files from the prompt", () => {

@@ -20,6 +20,8 @@ export type ImageMaker = {
 	readonly id: string;
 	/** Shown to the agent: the model, and what it is good at. */
 	readonly label: string;
+	/** When false, only used when explicitly named in `model` (skipped in default fallback). Default true. */
+	readonly default?: boolean;
 	make(request: ImageRequest): Promise<Image>;
 };
 
@@ -124,13 +126,13 @@ export function openAiMaker(key: string, fetcher: typeof fetch = fetch): ImageMa
 	};
 }
 
-/** Google's Nano Banana (Gemini API) with the user's key; paid tier only, and every picture carries a SynthID mark. */
+/** Google's Nano Banana 3 (Gemini API) with the user's key; paid tier only, and every picture carries a SynthID mark. */
 export function geminiMaker(key: string, fetcher: typeof fetch = fetch): ImageMaker {
 	return {
 		id: "nano-banana",
-		label: "Google Nano Banana 2.1 (your Gemini key, ~$0.03): strong photoreal and scene understanding",
+		label: "Google Nano Banana 3 (your Gemini key, ~$0.03): strong photoreal and scene understanding",
 		async make({ prompt, aspect, signal }) {
-			const response = await fetcher("https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-2.1:generateContent", {
+			const response = await fetcher("https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent", {
 				method: "POST",
 				headers: { "x-goog-api-key": key, "content-type": "application/json" },
 				body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: RATIOS[aspect] } } }),
@@ -164,7 +166,7 @@ export function openRouterMaker(key: string, fetcher: typeof fetch = fetch): Ima
 const Parameters = Type.Object({
 	prompt: Type.String({ minLength: 1, maxLength: 4000, description: "What to draw: subject, setting, style, light, and any exact text to show in quotes" }),
 	aspect: Type.Optional(Type.Union([Type.Literal("square"), Type.Literal("landscape"), Type.Literal("portrait")], { description: "Shape (default square)" })),
-	model: Type.Optional(Type.String({ description: "A model id from the list in this tool's description; default: the first that works" })),
+	model: Type.Optional(Type.String({ description: "A model id from the list in this tool's description; omit to use the default models in order" })),
 	look: Type.Optional(Type.Boolean({ description: "Also show you the picture, to check it before replying (costs context; default false)" })),
 });
 
@@ -181,15 +183,22 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 export function imagesExtension(makers: readonly ImageMaker[], bucket: R2Bucket, baseUrl: string) {
 	const base = baseUrl.replace(/\/$/, "");
-	const list = makers.map((maker) => `- ${maker.id}: ${maker.label}`).join("\n");
+	const defaultMakers = makers.filter((maker) => maker.default !== false);
+	const onDemandMakers = makers.filter((maker) => maker.default === false);
+	const effectiveDefaults = defaultMakers.length > 0 ? defaultMakers : makers;
+	const formatList = (items: readonly ImageMaker[]) => items.map((maker) => `- ${maker.id}: ${maker.label}`).join("\n");
+	const modelsSection =
+		defaultMakers.length > 0 && onDemandMakers.length > 0
+			? `Default models, tried in this order when \`model\` is omitted; if one fails the next is tried:\n${formatList(defaultMakers)}\nOn-demand models (only pass \`model\` for these when the user asks for them or asks for a paid/higher-tier model):\n${formatList(onDemandMakers)}`
+			: `Models, tried in this order unless you name one; if one fails the next is tried:\n${formatList(makers)}`;
 	const generateImage = defineTool({
 		name: "generate_image",
 		description:
-			`Draw a picture from a text prompt and save it to the user's files (it works whether or not a machine is awake). It returns a Markdown image to put in your reply, which shows the picture in the chat. Write a full, specific prompt; put words that must appear in the image in quotes. Models, tried in this order unless you name one; if one fails the next is tried:\n${list}`,
+			`Draw a picture from a text prompt and save it to the user's files (it works whether or not a machine is awake). It returns a Markdown image to put in your reply, which shows the picture in the chat. Write a full, specific prompt; put words that must appear in the image in quotes. ${modelsSection}`,
 		parameters: Parameters,
 		async execute(args, _api, context) {
 			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
-			const chosen = args.model === undefined ? makers : makers.filter((maker) => maker.id === args.model);
+			const chosen = args.model === undefined ? effectiveDefaults : makers.filter((maker) => maker.id === args.model);
 			if (chosen.length === 0) return out(`There is no image model "${args.model}". Choose one of: ${makers.map((m) => m.id).join(", ")}.`, true);
 			const aspect = args.aspect ?? "square";
 			const failures: string[] = [];

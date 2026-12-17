@@ -986,15 +986,38 @@ function workerSecret(env: Env, name: string): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-/** generate_image's models, in the order tried: those the user set a key for (opted into, and better), then Workers AI's (no key). */
+/**
+ * generate_image's models: explicit IMAGES_* secrets first (opted in as defaults), then Workers AI's (no key),
+ * then chat-key models (OPENAI_API_KEY / GEMINI_API_KEY) as explicit-only (`default: false`) unless promoted via
+ * IMAGES_DEFAULT_MODEL or hidden via IMAGES_DISABLED.
+ */
 export function imageMakers(env: Env): ImageMaker[] {
-	const geminiKey = env.IMAGES_GEMINI_API_KEY?.trim() || env.GEMINI_API_KEY?.trim();
-	return [
-		...(env.IMAGES_OPENAI_API_KEY ? [openAiMaker(env.IMAGES_OPENAI_API_KEY)] : []),
-		...(geminiKey ? [geminiMaker(geminiKey)] : []),
-		...(env.IMAGES_OPENROUTER_API_KEY ? [openRouterMaker(env.IMAGES_OPENROUTER_API_KEY)] : []),
+	const key = (value?: string) => value?.trim() || undefined;
+	const imagesOpenAi = key(env.IMAGES_OPENAI_API_KEY);
+	const imagesGemini = key(env.IMAGES_GEMINI_API_KEY);
+	const imagesOpenRouter = key(env.IMAGES_OPENROUTER_API_KEY);
+	const chatOpenAi = key(env.OPENAI_API_KEY);
+	const chatGemini = key(env.GEMINI_API_KEY);
+	const disabled = new Set((env.IMAGES_DISABLED ?? "").split(",").map((id) => id.trim().toLowerCase()).filter(Boolean));
+
+	const makers: ImageMaker[] = [
+		...(imagesOpenAi ? [openAiMaker(imagesOpenAi)] : []),
+		...(imagesGemini ? [geminiMaker(imagesGemini)] : []),
+		...(imagesOpenRouter ? [openRouterMaker(imagesOpenRouter)] : []),
 		...(env.AI ? workersAiMakers(env.AI) : []),
-	];
+		...(!imagesOpenAi && chatOpenAi ? [{ ...openAiMaker(chatOpenAi), default: false }] : []),
+		...(!imagesGemini && chatGemini ? [{ ...geminiMaker(chatGemini), default: false }] : []),
+	].filter((maker) => !disabled.has(maker.id.toLowerCase()));
+
+	const preferred = key(env.IMAGES_DEFAULT_MODEL)?.toLowerCase();
+	if (preferred) {
+		const index = makers.findIndex((maker) => maker.id.toLowerCase() === preferred);
+		if (index !== -1) {
+			const [chosen] = makers.splice(index, 1);
+			makers.unshift({ ...chosen, default: true });
+		}
+	}
+	return makers;
 }
 
 /**
