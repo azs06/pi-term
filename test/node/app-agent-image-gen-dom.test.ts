@@ -139,7 +139,7 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 		const select = host.querySelector<HTMLSelectElement>('select[data-field="model"]')!;
 
 		expect(field()?.textContent).toContain("Nano Banana 3 image generation");
-		expect(field()?.textContent).toContain("Nano Banana 3 isn't used by this agent");
+		expect(field()?.textContent).toContain("Currently only used if asked for by name.");
 		expect(toggle()?.checked).toBe(false);
 		expect(imagesChip()?.getAttribute("aria-pressed")).toBe("false");
 
@@ -232,6 +232,7 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 			toggle.click();
 		});
 		expect(toggle.checked).toBe(false);
+		expect(host.querySelector('[data-field="imageGen"]')?.textContent).toContain("Disabled for this agent.");
 		await act(async () => {
 			await submitSheet();
 		});
