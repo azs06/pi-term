@@ -4,6 +4,7 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
+import { sharedFileId } from "../files/meta.ts";
 import type { CardLead, PluginCall } from "../plugins/types.ts";
 import { gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
 import { harnessWrote } from "../harness-results.ts";
@@ -427,12 +428,21 @@ export function untrustedCall(
 		const base = typeof args.base === "string" && args.base ? args.base : "its default branch";
 		return { what: "Open a pull request", detail: `${String(args.repo ?? "?")}: ${String(args.head ?? "?")} into ${base}${args.draft === true ? " (draft)" : ""}\n\n${String(args.title ?? "")}\n\n${String(args.body ?? "")}` };
 	}
-	if (call.name === "app" && (args.action === "publish" || args.action === "delete" || args.action === "unshare")) {
+	if (call.name === "app" && (args.action === "publish" || args.action === "demo" || args.action === "preview" || args.action === "delete" || args.action === "unshare")) {
 		const name = String(args.name ?? "?");
 		if (args.action === "delete") return { what: "Delete an app", detail: `${name}: every version, and its public link if it has one` };
 		if (args.action === "unshare") return { what: "Make an app private", detail: `${name}: its public link stops working` };
-		const files = args.files !== null && typeof args.files === "object" ? Object.keys(args.files) : [];
-		return { what: "Publish an app", detail: `${name}: a new version replaces the current one (${files.length} files: ${files.join(", ")})` };
+		if (args.action === "preview") return { what: "Preview an app", detail: `${name}: creates a 30-minute link anyone with it can open without signing in` };
+		if (args.action === "demo") return { what: "Publish a demo", detail: `${name}: uploads ${String(args.folder ?? "?")} as a new version` };
+		const fileNames = args.files !== null && typeof args.files === "object" ? Object.keys(args.files) : [];
+		const assetEntries =
+			args.assets !== null && typeof args.assets === "object"
+				? Object.entries(args.assets as Record<string, unknown>).map(([path, ref]) => `${path} ← ${typeof ref === "string" ? (sharedFileId(ref) ?? ref) : String(ref)}`)
+				: [];
+		const total = fileNames.length + assetEntries.length;
+		const listed = [...fileNames, ...assetEntries].join(", ");
+		const note = fileNames.length > 0 ? "; own-origin file links in these files are bundled too" : "";
+		return { what: "Publish an app", detail: `${name}: a new version replaces the current one (${total} files: ${listed}${note})` };
 	}
 	if (call.name === "send_email") return emailCard(args, ownerEmail());
 	// An agent's brief is in its prompt from then on, its own scheduled checks' too, which nothing here binds.

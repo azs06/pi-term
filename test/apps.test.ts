@@ -6,7 +6,9 @@ import { mainChatOnly } from "../src/conversations/deliver.ts";
 import appsWorker from "../apps/worker.ts";
 import { handleApps, handlePreviewApps, handlePublicApps } from "../src/apps/host.ts";
 import { appsRoute } from "../src/apps/routes.ts";
-import { createPreview, deleteApp, listApps, makeAppPublic, PREVIEW_MS, publishApp } from "../src/apps/store.ts";
+import { createPreview, deleteApp, listApps, makeAppPublic, MAX_APP_ASSET_BYTES, MAX_APP_FILES, PREVIEW_MS, publishApp } from "../src/apps/store.ts";
+import { galleryRoute } from "../src/gallery.ts";
+import { untrustedCall } from "../src/approvals/approvals.ts";
 
 const bucket = () => env.FILES!;
 
@@ -214,6 +216,231 @@ describe("hosted apps", () => {
 		await tool.execute({ action: "list" }, { conversationId: ROOT_CONVERSATION_ID });
 		expect(told).toEqual([[ROOT_CONVERSATION_ID, "told-app"]]);
 		await deleteApp(bucket(), "told-app");
+	});
+
+	it("bundles shared-file assets explicitly and serves them privately, publicly, and in previews", async () => {
+		const id = "DTuMYHkzsdYIWRbkgNAiUQ";
+		const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+		await bucket().put(`files/${id}/neon-cat.jpg`, jpeg, { httpMetadata: { contentType: "image/jpeg" } });
+		const manifest = await publishApp(
+			bucket(),
+			"neon-explicit",
+			{ "index.html": '<img src="images/cat.jpg">' },
+			10,
+			{ assets: { "images/cat.jpg": `https://pi.example/files/${id}/neon-cat.jpg`, "copy.jpg": id } },
+		);
+		expect(manifest.files).toEqual(["copy.jpg", "images/cat.jpg", "index.html"]);
+
+		// Deleting the original shared file leaves the published app's bundled copy intact.
+		await bucket().delete(`files/${id}/neon-cat.jpg`);
+
+		await makeAppPublic(bucket(), "neon-explicit", 1);
+		const preview = (await createPreview(bucket(), "neon-explicit"))!;
+		for (const [handle, path] of [
+			[handleApps, "/neon-explicit/images/cat.jpg"],
+			[handlePublicApps, "/p/neon-explicit/images/cat.jpg"],
+			[handlePreviewApps, `/preview/neon-explicit/${preview.token}/images/cat.jpg`],
+		] as const) {
+			const res = await handle(new Request(`https://apps.example${path}`), { FILES: bucket() });
+			expect(res.status).toBe(200);
+			expect(res.headers.get("content-type")).toBe("image/jpeg");
+			expect(res.headers.get("content-security-policy")).toContain("sandbox");
+			expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+			expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+			expect(new Uint8Array(await res.arrayBuffer())).toEqual(jpeg);
+		}
+		const head = await handlePublicApps(new Request("https://apps.example/p/neon-explicit/copy.jpg", { method: "HEAD" }), { FILES: bucket() });
+		expect(head.status).toBe(200);
+		expect(head.headers.get("content-type")).toBe("image/jpeg");
+		expect(await head.text()).toBe("");
+		await deleteApp(bucket(), "neon-explicit");
+	});
+
+	it("auto-bundles own-origin, protocol-relative, and root-relative shared-file URLs across HTML and nested CSS", async () => {
+		const id = "AbCdEfGhIjKlMnOpQrStUv";
+		const id2 = "ZyXwVuTsRqPoNmLkJiHgFe";
+		const id3 = "MnOpQrStUvWxYz01234567";
+		const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+		const jpg = new Uint8Array([0xff, 0xd8, 0xff]);
+		await bucket().put(`files/${id}/my cat (1).png`, png, { httpMetadata: { contentType: "image/png" } });
+		await bucket().put(`files/${id2}/bg.webp`, webp, { httpMetadata: { contentType: "image/webp" } });
+		await bucket().put(`files/${id3}/a,b.jpg`, jpg, { httpMetadata: { contentType: "image/jpeg" } });
+
+		const manifest = await publishApp(
+			bucket(),
+			"neon-auto",
+			{
+				"index.html": [
+					`<img src="https://pi.example/files/${id}/my%20cat%20(1).png?v=2#top">`,
+					`<a href="http://OLD.EXAMPLE/s/${id}/different-name.png">open</a>`,
+					`<img src="//PI.EXAMPLE/files/${id2}/bg.webp">`,
+					`<img src="/files/${id3}/a,b.jpg">`,
+					`<img src="https://other.example/files/${id}/my%20cat%20(1).png">`,
+					`<a href="https://x.com/?u=https://pi.example/files/${id}/my%20cat%20(1).png">q</a>`,
+				].join(""),
+				"styles/main.css": `.hero{background:url(https://pi.example/files/${id}/my%20cat%20(1).png);border-image:url("https://pi.example/files/${id2}/bg.webp")}`,
+			},
+			20,
+			{
+				assets: { "bg.webp": id2 },
+				sharedOrigins: ["https://pi.example/", "https://old.example"],
+			},
+		);
+		expect(manifest.files).toEqual([`_files/${id}/my_cat__1_.png`, `_files/${id3}/a_b.jpg`, "bg.webp", "index.html", "styles/main.css"]);
+
+		await makeAppPublic(bucket(), "neon-auto", 1);
+		const html = await (await handlePublicApps(new Request("https://apps.example/p/neon-auto/"), { FILES: bucket() })).text();
+		expect(html).toContain(`<img src="_files/${id}/my_cat__1_.png?v=2#top">`);
+		expect(html).toContain(`<a href="_files/${id}/my_cat__1_.png">open</a>`);
+		expect(html).toContain('<img src="bg.webp">');
+		expect(html).toContain(`<img src="_files/${id3}/a_b.jpg">`);
+		// Unrelated external origin and embedded query param URL are left untouched.
+		expect(html).toContain(`https://other.example/files/${id}/my%20cat%20(1).png`);
+		expect(html).toContain(`https://x.com/?u=https://pi.example/files/${id}/my%20cat%20(1).png`);
+
+		const css = await (await handlePublicApps(new Request("https://apps.example/p/neon-auto/styles/main.css"), { FILES: bucket() })).text();
+		expect(css).toBe(`.hero{background:url(../_files/${id}/my_cat__1_.png);border-image:url("../bg.webp")}`);
+
+		const servedPng = await handlePublicApps(new Request(`https://apps.example/p/neon-auto/_files/${id}/my_cat__1_.png`), { FILES: bucket() });
+		expect(servedPng.status).toBe(200);
+		expect(servedPng.headers.get("content-type")).toBe("image/png");
+		expect(servedPng.headers.get("content-security-policy")).toContain("sandbox");
+		expect(new Uint8Array(await servedPng.arrayBuffer())).toEqual(png);
+
+		await deleteApp(bucket(), "neon-auto");
+		await bucket().delete([`files/${id}/my cat (1).png`, `files/${id2}/bg.webp`, `files/${id3}/a,b.jpg`]);
+	});
+
+	it("refuses unsafe, SVG, XML, oversized, or missing assets and cleans up on midway failure", async () => {
+		const imgId = "1234567890123456789012";
+		const htmlId = "abcdefghijklmnopqrstuv";
+		const svgId = "svgsvgsvgsvgsvgsvgsvg1";
+		const xmlId = "xmlxmlxmlxmlxmlxmlxml1";
+		await bucket().put(`files/${imgId}/pic.png`, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
+		await bucket().put(`files/${htmlId}/evil.html`, "<script>alert(1)</script>", { httpMetadata: { contentType: "text/html ; charset=utf-8" } });
+		await bucket().put(`files/${svgId}/evil.svg`, "<svg onload=alert(1)/>", { httpMetadata: { contentType: "image/svg+xml" } });
+		await bucket().put(`files/${xmlId}/feed.xml`, "<x/>", { httpMetadata: { contentType: "application/xml" } });
+
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "../pic.png": imgId } })).rejects.toThrow("plain relative path");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "worker.js": imgId } })).rejects.toThrow("worker.js");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "page.html": imgId } })).rejects.toThrow("raster images");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "icon.svg": imgId } })).rejects.toThrow("raster images");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "pic.png": htmlId } })).rejects.toThrow("raster images");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "pic.png": svgId } })).rejects.toThrow("raster images");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "pic.png": xmlId } })).rejects.toThrow("raster images");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x", "pic.png": "x" }, 1, { assets: { "pic.png": imgId } })).rejects.toThrow("only text files");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x", "data.json": "{}" }, 1, { assets: { "data.json": imgId } })).rejects.toThrow("both files and assets");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "pic.png": "not-an-id" } })).rejects.toThrow("not a shared file");
+		await expect(publishApp(bucket(), "bad-asset", { "index.html": "x" }, 1, { assets: { "pic.png": "ZZZZZZZZZZZZZZZZZZZZZZ" } })).rejects.toThrow("no shared file");
+
+		// Auto-bundling skips HTML, SVG, XML shared files and missing ids instead of turning them into active pages.
+		const manifest = await publishApp(
+			bucket(),
+			"safe-auto",
+			{
+				"index.html": `<a href="https://pi.example/files/${htmlId}/evil.html">e</a><img src="https://pi.example/files/${svgId}/evil.svg"><a href="https://pi.example/files/${xmlId}/feed.xml">x</a><img src="https://pi.example/files/ZZZZZZZZZZZZZZZZZZZZZZ/missing.png">`,
+			},
+			1,
+			{ sharedOrigins: ["https://pi.example"] },
+		);
+		expect(manifest.files).toEqual(["index.html"]);
+		await deleteApp(bucket(), "safe-auto");
+
+		// Enforces MAX_APP_ASSET_BYTES without writing anything.
+		const hugeBucket = new Proxy(bucket(), {
+			get(target, key) {
+				if (key === "list") {
+					return async (opts?: R2ListOptions) => {
+						const res = await target.list(opts);
+						return {
+							...res,
+							objects: res.objects.map((o) => ({ key: o.key, size: MAX_APP_ASSET_BYTES + 1, httpMetadata: o.httpMetadata })),
+						};
+					};
+				}
+				return Reflect.get(target, key).bind(target);
+			},
+		});
+		await expect(publishApp(hugeBucket, "too-big", { "index.html": "x" }, 1, { assets: { "pic.png": imgId } })).rejects.toThrow("assets total more than");
+
+		// Midway failure (source disappears before get) cleans up any already-written v1 objects.
+		const vanishingBucket = new Proxy(bucket(), {
+			get(target, key) {
+				if (key === "get") {
+					return async (k: string) => (k === `files/${imgId}/pic.png` ? null : target.get(k));
+				}
+				return Reflect.get(target, key).bind(target);
+			},
+		});
+		await expect(publishApp(vanishingBucket, "rollback-app", { "index.html": "<h1>hi</h1>" }, 1, { assets: { "pic.png": imgId } })).rejects.toThrow("is gone");
+		expect((await bucket().list({ prefix: "apps/rollback-app/" })).objects).toHaveLength(0);
+
+		await bucket().delete([`files/${imgId}/pic.png`, `files/${htmlId}/evil.html`, `files/${svgId}/evil.svg`, `files/${xmlId}/feed.xml`]);
+	});
+
+	it("bounds auto-bundle R2 lookups and rejects more than MAX_APP_FILES total files", async () => {
+		let lists = 0;
+		const counted = new Proxy(bucket(), {
+			get(target, key) {
+				if (key === "list") {
+					return (opts?: R2ListOptions) => {
+						lists++;
+						return target.list(opts);
+					};
+				}
+				return Reflect.get(target, key).bind(target);
+			},
+		});
+		const fakeLinks = Array.from({ length: MAX_APP_FILES + 20 }, (_, i) => `<img src="https://pi.example/files/${`fakeid00000000000000${String(i).padStart(2, "0")}`.slice(-22)}/x.png">`).join("");
+		await publishApp(counted, "many-missing", { "index.html": fakeLinks }, 1, { sharedOrigins: ["https://pi.example"] });
+		expect(lists).toBeLessThanOrEqual(MAX_APP_FILES);
+		await deleteApp(bucket(), "many-missing");
+
+		// Exceeding MAX_APP_FILES via auto-bundled real files throws clearly.
+		const realIds = Array.from({ length: MAX_APP_FILES }, (_, i) => `realid00000000000000${String(i).padStart(2, "0")}`.slice(-22));
+		await Promise.all(realIds.map((id) => bucket().put(`files/${id}/a.png`, new Uint8Array([1]), { httpMetadata: { contentType: "image/png" } })));
+		const tooMany = realIds.map((id) => `<img src="https://pi.example/files/${id}/a.png">`).join("");
+		await expect(publishApp(bucket(), "too-many-files", { "index.html": tooMany }, 1, { sharedOrigins: ["https://pi.example"] })).rejects.toThrow(`at most ${MAX_APP_FILES} files`);
+		await bucket().delete(realIds.map((id) => `files/${id}/a.png`));
+	});
+
+	it("gates untrusted preview/demo, lists asset sources on publish cards, and keeps media pages labelled as pages", async () => {
+		const id = "MediaPageId12345678901";
+		await bucket().put(`files/${id}/clip.mp4`, new Uint8Array([0, 0, 0, 1]), { httpMetadata: { contentType: "video/mp4" } });
+		await publishApp(bucket(), "media-page", { "index.html": '<video src="clip.mp4"></video>' }, { assets: { "clip.mp4": id } });
+		const gallery = (await (await galleryRoute(new Request("https://pi.example/gallery"), bucket(), "https://apps.example/", "https://pi.example/")).json()) as { items: { name?: string; kind: string }[] };
+		expect(gallery.items.find((item) => item.name === "media-page")?.kind).toBe("page");
+		await deleteApp(bucket(), "media-page");
+		await bucket().delete(`files/${id}/clip.mp4`);
+
+		const previewCard = untrustedCall({ name: "app", arguments: { action: "preview", name: "neon-cat" } as never });
+		expect(previewCard?.what).toBe("Preview an app");
+		expect(previewCard?.detail).toContain("without signing in");
+		expect(untrustedCall({ name: "app", arguments: { action: "demo", name: "site", folder: "dist" } as never })?.what).toBe("Publish a demo");
+		const publishCard = untrustedCall({
+			name: "app",
+			arguments: { action: "publish", name: "neon-cat", files: { "index.html": "<img/>" }, assets: { "cat.jpg": `https://pi.example/files/${id}/cat.jpg` } } as never,
+		});
+		expect(publishCard?.detail).toContain(`cat.jpg ← ${id}`);
+		expect(publishCard?.detail).toContain("own-origin file links");
+	});
+
+	it("lets the app tool publish with assets and auto-bundle own-origin links", async () => {
+		const id = "QwErTyUiOpAsDfGhJkLzXc";
+		const jpg = new Uint8Array([0xff, 0xd8, 0xff]);
+		await bucket().put(`files/${id}/cat.jpg`, jpg, { httpMetadata: { contentType: "image/jpeg" } });
+		const tool = (appsExtension(bucket(), "https://apps.example/", false, false, mainChatOnly, () => false, () => {}, undefined, ["https://pi.example"]) as any).tools[0];
+		const res = await tool.execute(
+			{ action: "publish", name: "tool-cat", files: { "index.html": `<img src="https://pi.example/files/${id}/cat.jpg">` } },
+			{ conversationId: ROOT_CONVERSATION_ID },
+		);
+		expect(res.isError).toBeUndefined();
+		const served = await handleApps(new Request(`https://apps.example/tool-cat/_files/${id}/cat.jpg`), { FILES: bucket() });
+		expect(served.status).toBe(200);
+		expect(served.headers.get("content-type")).toBe("image/jpeg");
+		await deleteApp(bucket(), "tool-cat");
+		await bucket().delete(`files/${id}/cat.jpg`);
 	});
 
 	it("deletes every version", async () => {

@@ -2,6 +2,9 @@ import type { Context } from "@earendil-works/chord/context";
 import type { FileError, FileInfo, Result } from "@earendil-works/pi-durable/env";
 import type { UploadResult } from "../runner/protocol.ts";
 import { type GalleryItem, sharedFiles } from "../gallery.ts";
+import { contentTypeFor, FILE_ID, sharedFileId } from "./meta.ts";
+
+export { contentTypeFor, FILE_ID, sharedFileId };
 
 /**
  * Files the agent shares with the user: uploaded from a machine into R2 (`files/<id>/<name>`), kept until deleted, and
@@ -26,56 +29,17 @@ export function partSizeFor(size: number): number | undefined {
 	return part > MAX_PART_BYTES ? undefined : part;
 }
 
-const TYPES: Record<string, string> = {
-	gif: "image/gif",
-	png: "image/png",
-	jpg: "image/jpeg",
-	jpeg: "image/jpeg",
-	webp: "image/webp",
-	avif: "image/avif",
-	svg: "image/svg+xml",
-	mp4: "video/mp4",
-	m4v: "video/mp4",
-	mov: "video/quicktime",
-	webm: "video/webm",
-	mp3: "audio/mpeg",
-	m4a: "audio/mp4",
-	wav: "audio/wav",
-	ogg: "audio/ogg",
-	pdf: "application/pdf",
-	txt: "text/plain; charset=utf-8",
-	md: "text/plain; charset=utf-8",
-	csv: "text/plain; charset=utf-8",
-	log: "text/plain; charset=utf-8",
-	json: "application/json",
-	html: "text/html; charset=utf-8",
-	zip: "application/zip",
-};
-
-export function contentTypeFor(name: string): string {
-	const extension = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
-	return TYPES[extension] ?? "application/octet-stream";
-}
-
 /** A random URL-safe id: 16 bytes (22 characters) for a file, more for an upload token. */
 export function randomId(bytes = 16): string {
 	const raw = crypto.getRandomValues(new Uint8Array(bytes));
 	return btoa(String.fromCharCode(...raw)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-export const FILE_ID = /^[A-Za-z0-9_-]{22}$/;
-
 export async function deleteSharedFile(bucket: R2Bucket, id: string): Promise<boolean> {
 	if (!FILE_ID.test(id)) return false;
 	const listed = await bucket.list({ prefix: `files/${id}/` });
 	await bucket.delete([...listed.objects.map((object) => object.key), `public/${id}`]);
 	return listed.objects.length > 0;
-}
-
-/** A shared file's id from the id itself or either of its links (`/files/<id>/…`, `/s/<id>/…`). */
-export function sharedFileId(text: string): string | undefined {
-	const id = text.trim().match(/(?:^|\/(?:files|s)\/)([A-Za-z0-9_-]{22})(?:\/|$)/)?.[1];
-	return id !== undefined && FILE_ID.test(id) ? id : undefined;
 }
 
 /** The file's own name, kept readable but without characters that would confuse a URL or a download. */
