@@ -378,7 +378,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 		<>
 			{item.publicUrl ? (
 				<MenuRow
-					icon={EXTERNAL_ICON}
+					icon={GLOBE_ICON}
 					label="Open public version"
 					onClick={() => {
 						closeMenu();

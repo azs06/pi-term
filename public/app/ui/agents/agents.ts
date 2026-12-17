@@ -7,7 +7,7 @@ import { agentsQuery, api, type AgentRecord, queryClient, qk } from "../../store
 import type { Summary } from "../../store/types.ts";
 import { heldUnread, holdUnread, trackUnread } from "../../store/unread.ts";
 
-export { BELL_ICON, MORE_ICON, PAUSE_ICON, PENCIL_ICON, PIN_ICON, PLAY_ICON as RESUME_ICON, TRASH_ICON } from "../common/icons.ts";
+export { MORE_ICON, PAUSE_ICON, PENCIL_ICON, PIN_ICON, PLAY_ICON as RESUME_ICON, TRASH_ICON, UNREAD_ICON } from "../common/icons.ts";
 
 type Model = { provider: string; modelId: string };
 type Schedule = { every?: number; daily?: string; days?: number[] } | null;

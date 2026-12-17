@@ -10,7 +10,7 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
 import { Quoted } from "../common/Quoted.tsx";
-import { CHEVRON_RIGHT_ICON as CHEVRON_ICON, COMPACT_ICON, MORE_ICON, PENCIL_ICON, SEARCH_ICON, TOOL_ICON, TRASH_ICON } from "../common/icons.ts";
+import { CHEVRON_RIGHT_ICON as CHEVRON_ICON, COMPACT_ICON, MORE_ICON, PENCIL_ICON, SEARCH_ICON, toolIcon, TRASH_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
 import {
@@ -634,7 +634,7 @@ function ToolRow({ item }: { item: ToolItem }) {
 		<li className="memory-tool-box" title={`Message ${item.call.id}${item.result ? ` and ${item.result.id}` : ""}`}>
 			<div className="memory-item-main">
 				<button type="button" className="memory-tool-head" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
-					<Icon path={TOOL_ICON} className="icon memory-tool-icon" />
+					<Icon path={toolIcon(item.name)} className="icon memory-tool-icon" />
 					<span className="memory-tool-name">{item.name}</span>
 					{item.brief && <span className="memory-tool-brief">{item.brief}</span>}
 					<Icon path={CHEVRON_ICON} className="icon memory-chevron" />

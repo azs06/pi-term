@@ -11,7 +11,7 @@ import type { Tab } from "../../store/types.ts";
 import { AgentRows, NewAgentButton } from "../agents/AgentRows.tsx";
 import { BrandMark, Icon } from "../common/Icon.tsx";
 import { NavCount } from "../common/NavCount.tsx";
-import { ARTIFACTS_ICON, CHEVRON_DOWN_ICON, CLOSE_ICON, FOLDER_ICON, MEMORY_ICON, SEARCH_ICON, TODAY_ICON, USAGE_ICON } from "../common/icons.ts";
+import { AGENTS_ICON, ARTIFACTS_ICON, CHEVRON_DOWN_ICON, CLOSE_ICON, FOLDER_ICON, MEMORY_ICON, SEARCH_ICON, SETTINGS_ICON, TODAY_ICON, USAGE_ICON } from "../common/icons.ts";
 import { useScrollEdges } from "../common/scrollEdges.ts";
 import { galleryQuery } from "../pages/gallery.ts";
 import { BackgroundRuns } from "../pages/BackgroundRuns.tsx";
@@ -145,7 +145,7 @@ function SettingsRow() {
 				goTo("#settings");
 			}}
 		>
-			<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 6h12M4 14h12M7.5 4v4M12.5 12v4" /></svg>
+			<Icon path={SETTINGS_ICON} size={20} />
 			<span className="sidebar-settings-label">Settings</span>
 		</button>
 	);
@@ -176,7 +176,7 @@ function Agents() {
 		<section id="agents" className={threadsOn ? "sidebar-section agents threads-on" : "sidebar-section agents"} aria-labelledby="agents-toggle">
 			<div className="agents-head">
 				<button type="button" id="agents-toggle" className="nav-row agents-toggle" aria-expanded={agentsOpen} aria-controls="agent-list" onClick={() => setAgentsOpen(!agentsOpen)}>
-					<svg className="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M7 9.5a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM2.5 16c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5M14 10.5a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5ZM12.6 12.4c.4-.2.9-.3 1.4-.3 2 0 3.5 1.6 3.5 3.9" /></svg><span>Agents</span>
+					<Icon path={AGENTS_ICON} size={20} /><span>Agents</span>
 					<Icon path={CHEVRON_DOWN_ICON} size={16} className="icon agents-chevron" />
 				</button>
 				<NewAgentButton />

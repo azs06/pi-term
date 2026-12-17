@@ -34,16 +34,13 @@ import {
 	BRAIN_ICON,
 	CHEVRON_RIGHT_ICON,
 	GITHUB_ICON,
-	GLOBE_ICON,
-	HAMMER_ICON,
 	LINK_ICON,
 	NOTE_ICON,
-	PENCIL_ICON,
-	PROMPT_ICON,
-	REFRESH_ICON,
+	PLUG_ICON,
+	PULSE_ICON,
 	REPEAT_ICON as REPEAT,
-	SEARCH_ICON,
-	VIEW_ICON,
+	toolIcon,
+	workIcon,
 } from "../common/icons.ts";
 import { cardWhen, runDigest, validTimestamp } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
@@ -523,33 +520,6 @@ function Tools({ item }: { item: ToolsItem }) {
 	);
 }
 
-/** Each kind of call's mark, grouped as state.js toolGroupSummary counts them; any other tool takes the hammer. */
-const TOOL_ICONS: Record<string, string> = {
-	bash: PROMPT_ICON,
-	read: VIEW_ICON,
-	write: PENCIL_ICON,
-	edit: PENCIL_ICON,
-	grep: SEARCH_ICON,
-	find: SEARCH_ICON,
-	ls: SEARCH_ICON,
-	recall: SEARCH_ICON,
-	zoom: SEARCH_ICON,
-	web_search: GLOBE_ICON,
-	web_fetch: GLOBE_ICON,
-	message_agent: ASKED_ICON,
-};
-
-function toolIcon(name: string): string {
-	return TOOL_ICONS[name] ?? HAMMER_ICON;
-}
-
-function workIcon(hasThinking: boolean, tools: readonly { name: string }[]): string {
-	if (tools.length === 0) return BRAIN_ICON;
-	if (hasThinking) return HAMMER_ICON;
-	const icons = new Set(tools.map((tool) => toolIcon(tool.name)));
-	return icons.size === 1 ? [...icons][0]! : HAMMER_ICON;
-}
-
 const NODES: Record<ToolState, string> = {
 	starting: "M6 2.75a3.25 3.25 0 1 1 0 6.5a3.25 3.25 0 1 1 0-6.5Z",
 	waiting: "M6 2.75a3.25 3.25 0 1 1 0 6.5a3.25 3.25 0 1 1 0-6.5Z",
@@ -696,11 +666,11 @@ function cardIcon(item: CardItem | LinkCardItem): string {
 		case "capture":
 			return NOTE_ICON;
 		case "ticker":
-			return REFRESH_ICON;
+			return PULSE_ICON;
 		case "github":
 			return GITHUB_ICON;
 		case "plugin":
-			return LINK_ICON;
+			return PLUG_ICON;
 	}
 }
 

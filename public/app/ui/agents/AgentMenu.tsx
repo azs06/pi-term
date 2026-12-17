@@ -1,5 +1,5 @@
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { BELL_ICON, lastReply, markAgentUnread, type MenuTarget, patchAgentChat, PAUSE_ICON, PENCIL_ICON, PIN_ICON, RESUME_ICON, TRASH_ICON } from "./agents.ts";
+import { lastReply, markAgentUnread, type MenuTarget, patchAgentChat, PAUSE_ICON, PENCIL_ICON, PIN_ICON, RESUME_ICON, TRASH_ICON, UNREAD_ICON } from "./agents.ts";
 import { confirmAgentDelete, MAIN_ID, openAgentPage, pauseAgent } from "./sheet.ts";
 
 export function openAgentMenu(row: MenuTarget & { agent: NonNullable<MenuTarget["agent"]> }, at: Rect, trigger?: HTMLElement): void {
@@ -17,7 +17,7 @@ function AgentMenu({ row, unread }: { row: MenuTarget & { agent: NonNullable<Men
 	return (
 		<>
 			<MenuRow icon={PIN_ICON} label={row.pinned ? "Unpin" : "Pin"} onClick={act(() => void patchAgentChat(row.id, { pinned: !row.pinned }, row.pinned ? "Not unpinned" : "Not pinned"))} />
-			{unread && <MenuRow icon={BELL_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread(row))} />}
+			{unread && <MenuRow icon={UNREAD_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread(row))} />}
 			<MenuSeparator />
 			<MenuRow icon={PENCIL_ICON} label="Edit" onClick={act(() => openAgentPage(id))} />
 			<MenuRow icon={paused ? RESUME_ICON : PAUSE_ICON} label={paused ? "Resume" : "Pause"} onClick={act(() => void pauseAgent(id, !paused))} />

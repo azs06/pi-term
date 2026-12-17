@@ -4,7 +4,7 @@ import { type FormEvent, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
-import { CLOSE_ICON, GITHUB_ICON, LOCK_ICON, PIN_ICON, PLUS_ICON, PROJECT_ICON_PATHS, REPO_ICON, TRASH_ICON, UPLOAD_ICON } from "../common/icons.ts";
+import { BRANCH_ICON, CLOSE_ICON, GITHUB_ICON, LOCK_ICON, PLUS_ICON, REPO_ICON, SHIELD_ICON, TAG_ICON, TRASH_ICON, UPLOAD_ICON } from "../common/icons.ts";
 import { type BranchRules, branchRulesQuery, type CiRepository, ciReposQuery, DEFAULT_GIT_POLICY, type GitPolicy, gitPolicyQuery, type Grant, grantsQuery, patternList } from "./types.ts";
 
 /** Built-in default protected branch patterns (matches src/github/git-proxy.ts DEFAULT_PROTECTED). */
@@ -142,7 +142,7 @@ function SecurityAndApprovals({
 				</label>
 				<label className="setting">
 					<span className="setting-icon-tile" data-online={policy.allowTags ? "true" : undefined} aria-hidden="true">
-						<Icon path={PIN_ICON} size={18} />
+						<Icon path={TAG_ICON} size={18} />
 					</span>
 					<span className="setting-text">
 						<span>Allow tag pushes</span>
@@ -189,7 +189,7 @@ function SecurityAndApprovals({
 				{others.map((grant) => (
 					<div key={grant.kind} className="setting">
 						<span className="setting-icon-tile" data-online="true" aria-hidden="true">
-							<Icon path={PROJECT_ICON_PATHS.shield} size={18} />
+							<Icon path={SHIELD_ICON} size={18} />
 						</span>
 						<span className="setting-text">
 							<span>{grant.label ?? grant.kind}</span>
@@ -301,7 +301,7 @@ function ProtectedBranches({
 			<div className="settings-card">
 				<label className="setting">
 					<span className="setting-icon-tile" data-online={policy.protectDefaultBranch ? "true" : undefined} aria-hidden="true">
-						<Icon path={PROJECT_ICON_PATHS.shield} size={18} />
+						<Icon path={BRANCH_ICON} size={18} />
 					</span>
 					<span className="setting-text">
 						<span>Protect default branch</span>
