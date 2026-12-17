@@ -3,12 +3,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changedLine, changedWords } from "../../public/app/state.js";
+import { flush, receive } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
 import { ConfigureTab, MainForm, NewAgentForm, ProfileTab } from "../../public/app/ui/agents/AgentFields.tsx";
 import { dirtyTabs, Tabs } from "../../public/app/ui/agents/AgentPage.tsx";
 import { Field } from "../../public/app/ui/common/Field.tsx";
 import { isSaveShortcut, SavePill, saveShortcutLabel } from "../../public/app/ui/common/SavePill.tsx";
-import { grantsQuery, openAgentSheet, sheetStore } from "../../public/app/ui/agents/sheet.ts";
+import { grantsQuery, openAgentSheet, setModelField, sheetStore } from "../../public/app/ui/agents/sheet.ts";
 
 describe("what the Save pill says", () => {
 	it("leads with state in the guard's words without their its, and past two says how many", () => {
@@ -130,12 +131,40 @@ describe("one Save for both tabs", () => {
 		expect(html).toContain("1 of 4");
 		expect(html).toContain("agent-pips");
 		expect(html).toContain("Setup at a glance");
-		expect(html).toContain("Model &amp; fallback");
+		expect(html).toContain("Model &amp; reasoning");
+		expect(html).toContain("agent-glance-reasoning");
 		expect(html).toContain("Brief &amp; memory");
 		expect(html).toContain("Tools &amp; permissions");
 		expect(html).toContain("Write actions require approval");
 		expect(html).toContain("agent-danger-footer");
 		expect(html).toContain("Delete agent");
+	});
+
+	it("renders the reasoning picker in Configure and clamps unsupported levels on model switch", async () => {
+		receive({
+			type: "runners",
+			runners: [],
+			choices: [
+				{ value: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5", thinkingLevels: ["low", "medium", "high", "xhigh", "max"], viaMac: false },
+				{ value: "anthropic/claude-haiku-5-5", label: "Claude Haiku 5.5", thinkingLevels: ["low", "medium", "high"], viaMac: false },
+			],
+		});
+		flush();
+		saved = record({ model: { provider: "anthropic", modelId: "claude-sonnet-5-5" }, thinkingLevel: "xhigh" });
+		queryClient.setQueryData(agentsQuery.queryKey, { agents: [saved], offered: ["web"], plugins: [], connectors: [] } as never);
+		await openAgentSheet({ mode: "settings", agentId: "x" });
+		const sheet = sheetStore.getState().sheet!;
+		const configureHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ConfigureTab, { sheet })));
+		expect(configureHtml).toContain("agent-reasoning");
+		expect(configureHtml).toContain(">Xhigh<");
+
+		setModelField(sheet.key, "anthropic/claude-haiku-5-5");
+		const updated = sheetStore.getState().sheet!;
+		expect(updated.fields.thinkingLevel).toBe("high");
+		expect(updated.clampedThinking).toEqual({ from: "xhigh", to: "high", model: "anthropic/claude-haiku-5-5" });
+		const clampedHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ConfigureTab, { sheet: updated })));
+		expect(clampedHtml).toContain("Adjusted from Xhigh to High for ");
+		expect(clampedHtml).toContain('aria-pressed="true">High</button>');
 	});
 
 	it("handles $0 / 0-run caps vs null limits, over-limit independence, >12 runs bar, and pending/failed grants", async () => {

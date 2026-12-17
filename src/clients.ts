@@ -61,7 +61,7 @@ export type ClientToServer =
 	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
 	/** Whether the client is on screen: sent on connect and whenever that changes (tab hidden, window blurred, page left). */
 	| { readonly type: "presence"; readonly visible: boolean }
-	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string; readonly conversationId?: number }
+	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string | null; readonly conversationId?: number }
 	/**
 	 * Watch another conversation: a thread or temporary chat by id, the main chat, or a new thread or temporary chat (on
 	 * `model`, else the main chat's).
@@ -124,6 +124,8 @@ export type ModelChoice = {
 	readonly value: string;
 	readonly label: string;
 	readonly contextWindow?: number;
+	/** Reasoning levels this model supports (pi-ai `getSupportedThinkingLevels`), in ascending order. */
+	readonly thinkingLevels?: readonly string[];
 	/** Runs through the Mac's own login (a ChatGPT subscription), with a fallback while it sleeps. */
 	readonly viaMac: boolean;
 	/** For a model via the Mac: the models that answer instead, in order, while the Mac can't (their labels). */
@@ -958,7 +960,7 @@ export class ClientHub {
 	};
 
 	/** Set by the AgentDO: `configure` a conversation's model or thinking level (an agent's is checked first, and its record follows). */
-	configure: (conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string }) => Promise<void> = async (conversation, change) => {
+	configure: (conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string | null }) => Promise<void> = async (conversation, change) => {
 		await conversation.configure({ model: change.model, thinkingLevel: change.thinkingLevel as never }, context);
 	};
 

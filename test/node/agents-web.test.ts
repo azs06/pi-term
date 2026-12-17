@@ -6,6 +6,9 @@ import {
 	agentErrorText,
 	agentFormFields,
 	agentPayload,
+	clampThinkingLevelForModel,
+	thinkingLevelOptions,
+	thinkingLevelSummary,
 	agentNextLine,
 	agentPreview,
 	agentRows,
@@ -152,6 +155,7 @@ describe("the New agent form", () => {
 				face: null,
 				purpose: "Watch r/SaaS",
 				model: { provider: "faux", modelId: "chat" },
+				thinkingLevel: null,
 				extensions: ["web", "reminders"],
 				shareUserMd: true,
 				whenMacSleeps: "fallback",
@@ -234,6 +238,42 @@ describe("the New agent form", () => {
 		expect(agentChanges(fox, body(fox))).toEqual({});
 		expect(agentChanges(fox, body(fox, { face: "" }))).toEqual({ face: null });
 		expect(agentChanges(fox, body(fox, { face: "boo" }))).toEqual({ face: "boo" });
+	});
+
+	it("handles reasoning level in form fields, payloads, diffs, clamping and model options", () => {
+		const choices = [
+			{ value: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5", thinkingLevels: ["low", "medium", "high", "xhigh", "max"], viaMac: false },
+			{ value: "anthropic/claude-haiku-5-5", label: "Claude Haiku 5.5", thinkingLevels: ["low", "medium", "high"], viaMac: false },
+			{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", thinkingLevels: ["off", "low", "high", "max"], viaMac: false },
+			{ value: "faux/plain", label: "Plain", thinkingLevels: ["off"], viaMac: false },
+		];
+		expect(thinkingLevelOptions(choices, "anthropic/claude-sonnet-5-5").map((o: { label: string }) => o.label)).toEqual(["Default", "Low", "Medium", "High", "Xhigh", "Max"]);
+		expect(thinkingLevelOptions(choices, "deepseek/deepseek-flash").map((o: { label: string }) => o.label)).toEqual(["Off", "Low", "High", "Max"]);
+		expect(thinkingLevelOptions(choices, "faux/plain").map((o: { label: string }) => o.label)).toEqual(["Off"]);
+
+		expect(clampThinkingLevelForModel(choices, "anthropic/claude-haiku-5-5", "xhigh")).toEqual({ level: "high", clampedFrom: "xhigh" });
+		expect(clampThinkingLevelForModel(choices, "deepseek/deepseek-flash", "medium")).toEqual({ level: "low", clampedFrom: "medium" });
+		expect(clampThinkingLevelForModel(choices, "anthropic/claude-sonnet-5-5", "high")).toEqual({ level: "high" });
+		expect(clampThinkingLevelForModel(choices, "faux/plain", "high")).toEqual({ level: "", clampedFrom: "high" });
+		expect(clampThinkingLevelForModel(choices, "anthropic/claude-haiku-5-5", "")).toEqual({ level: "" });
+
+		expect(thinkingLevelSummary("", choices, "anthropic/claude-sonnet-5-5")).toEqual({ label: "Default", active: false });
+		expect(thinkingLevelSummary("", choices, "deepseek/deepseek-flash")).toEqual({ label: "Off", active: false });
+		expect(thinkingLevelSummary("high", choices, "anthropic/claude-sonnet-5-5")).toEqual({ label: "High reasoning", active: true });
+
+		expect(agentFormFields(undefined).thinkingLevel).toBe("");
+		expect(agentFormFields({ thinkingLevel: "off" }).thinkingLevel).toBe("");
+		expect(agentFormFields({ thinkingLevel: "high" }).thinkingLevel).toBe("high");
+		expect(agentPayload(filled({ thinkingLevel: "high" })).body?.thinkingLevel).toBe("high");
+		expect(agentPayload(filled({ thinkingLevel: "turbo" })).errors.thinkingLevel).toBe("Pick a reasoning level.");
+		expect(agentErrorField("unknown thinking level")).toBe("thinkingLevel");
+
+		const base = { name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24 };
+		const body = (record: Record<string, unknown>, extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
+		expect(agentChanges(base, body(base))).toEqual({});
+		expect(agentChanges(base, body(base, { thinkingLevel: "high" }))).toEqual({ thinkingLevel: "high" });
+		expect(agentChanges({ ...base, thinkingLevel: "off" }, body({ ...base, thinkingLevel: "off" }))).toEqual({});
+		expect(agentChanges({ ...base, thinkingLevel: "high" }, body({ ...base, thinkingLevel: "high" }, { thinkingLevel: "" }))).toEqual({ thinkingLevel: null });
 	});
 
 	it("fills settings from a record, a limit of none as No limit ticked", () => {

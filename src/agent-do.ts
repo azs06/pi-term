@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works/chord/context";
-import { cleanupSessionResources, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
+import { cleanupSessionResources, getSupportedThinkingLevels, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
@@ -2427,7 +2427,7 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json({ submissionId: submission.id, conversationId: into.id });
 			}
 			if (request.method === "POST" && url.pathname === "/configure") {
-				const body = (await request.json()) as { model?: ModelRef; thinkingLevel?: string };
+				const body = (await request.json()) as { model?: ModelRef; thinkingLevel?: string | null };
 				const conversation = await target();
 				try {
 					await this.configureChat(conversation, body);
@@ -4059,7 +4059,8 @@ export class AgentDO extends DurableObject<Env> {
 					stored.extensions.join("\n") !== names.join("\n") ||
 					(tools !== undefined && (!Array.isArray(stored?.tools) || stored.tools.join("\n") !== tools.join("\n"))) ||
 					stored.model?.provider !== current.model.provider ||
-					stored.model?.modelId !== current.model.modelId;
+					stored.model?.modelId !== current.model.modelId ||
+					stored.thinkingLevel !== current.thinkingLevel;
 				if (current.appliedRev < current.rev || differs) await this.applyAgent(current);
 			} catch (error) {
 				console.error(`agent ${record.id} not configured: ${String(error)}`);
@@ -4073,7 +4074,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * its turn with the edits (`oneAgentWrite`): an edit landing between the configure and the read-back would leave the
 	 * record on one model and the conversation on another. The main chat's and threads' are configured as they always were.
 	 */
-	private async configureChat(conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string }): Promise<void> {
+	private async configureChat(conversation: Conversation, change: { readonly model?: ModelRef; readonly thinkingLevel?: string | null }): Promise<void> {
+		if (change.thinkingLevel !== undefined && change.thinkingLevel !== null && !(THINKING_LEVELS as readonly unknown[]).includes(change.thinkingLevel) && change.thinkingLevel !== "off") {
+			throw new AgentInputError("unknown thinking level");
+		}
 		const configure = () => conversation.configure({ model: change.model, thinkingLevel: change.thinkingLevel as never }, context);
 		const agentId = this.conversations.agentOf(conversation.id);
 		if (agentId === undefined) {
@@ -7932,6 +7936,7 @@ export class AgentDO extends DurableObject<Env> {
 				value: `${choice.provider}/${choice.modelId}`,
 				label: choice.label,
 				contextWindow: model.contextWindow,
+				thinkingLevels: getSupportedThinkingLevels(model),
 				viaMac: relayed.has(choice.provider),
 				...(relayed.has(choice.provider) && { fallbacks }),
 				...(relayed.has(choice.provider) && signInOf(signIns?.[choice.provider])),

@@ -41,7 +41,7 @@ describe("Main's name", () => {
 
 	it("is checked as an agent's name is, and only what changed is sent (empty or Main is Main again)", () => {
 		const started = mainFormFields({ name: "Main", face: "fox", model: { provider: "a", modelId: "b" } });
-		expect(started).toEqual({ name: "", avatar: "", color: "", face: "fox", model: "a/b" });
+		expect(started).toEqual({ name: "", avatar: "", color: "", face: "fox", model: "a/b", thinkingLevel: "" });
 		expect(mainPayload(started, started)).toEqual({ errors: {}, body: {} });
 		expect(mainPayload({ ...started, name: "  Jarvis   one " }, started)).toEqual({ errors: {}, body: { name: "Jarvis one" } });
 		expect(mainPayload({ ...started, name: "x".repeat(61) }, started).errors.name).toBe("At most 60 characters.");
@@ -50,6 +50,9 @@ describe("Main's name", () => {
 		expect(mainPayload({ ...renamed, name: "main" }, renamed).body).toEqual({ name: null });
 		expect(mainPayload({ ...started, face: "" }, started).body).toEqual({ face: null });
 		expect(mainPayload({ ...started, model: "c/d" }, started)).toEqual({ errors: {}, body: {}, model: { provider: "c", modelId: "d" } });
+		expect(mainPayload({ ...started, thinkingLevel: "high" }, started)).toEqual({ errors: {}, body: {}, thinkingLevel: "high" });
+		const withHigh = { ...started, thinkingLevel: "high" };
+		expect(mainPayload({ ...withHigh, thinkingLevel: "" }, withHigh)).toEqual({ errors: {}, body: {}, thinkingLevel: null });
 	});
 });
 
@@ -72,7 +75,7 @@ describe("Main's page", () => {
 		const sheet = sheetStore.getState().sheet!;
 		expect(sheet).toMatchObject({ id: "main", busy: false, record: { name: "Jarvis", face: "fox" } });
 		expect(calls).toEqual([]);
-		expect(Object.keys(sheetStore.getState().sheet!.fields).sort()).toEqual(["avatar", "color", "face", "model", "name"]);
+		expect(Object.keys(sheetStore.getState().sheet!.fields).sort()).toEqual(["avatar", "color", "face", "model", "name", "thinkingLevel"]);
 		change(sheet.key, (s) => ({ fields: { ...s.fields, name: "Ada" } }));
 		expect(sheetUnsaved()).toBe("its name");
 		await submitSheet();
@@ -93,5 +96,22 @@ describe("Main's page", () => {
 		expect(renderToStaticMarkup(createElement(SaveBar, { sheet }))).not.toContain("save-pill");
 		const typed = { ...sheet, fields: { ...sheet.fields, name: "Ada" } };
 		expect(renderToStaticMarkup(createElement(SaveBar, { sheet: typed }))).toContain("Unsaved: name");
+		expect(html).toContain("agent-reasoning");
+	});
+
+	it("saves and clears Main's reasoning level via POST /configure", async () => {
+		receive({ type: "summaries", list: [mainRow({ name: "Jarvis", thinkingLevel: "medium" })] });
+		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
+		const sheet = sheetStore.getState().sheet!;
+		expect(sheet.fields.thinkingLevel).toBe("medium");
+		change(sheet.key, (s) => ({ fields: { ...s.fields, thinkingLevel: "high" } }));
+		expect(sheetUnsaved()).toBe("its reasoning");
+		await submitSheet();
+		expect(calls).toEqual([{ path: "/configure", method: "POST", body: { thinkingLevel: "high" } }]);
+		expect(sheetStore.getState().sheet?.fields.thinkingLevel).toBe("high");
+		change(sheet.key, (s) => ({ fields: { ...s.fields, thinkingLevel: "" } }));
+		await submitSheet();
+		expect(calls.at(-1)).toEqual({ path: "/configure", method: "POST", body: { thinkingLevel: null } });
+		expect(sheetStore.getState().sheet?.fields.thinkingLevel).toBe("");
 	});
 });

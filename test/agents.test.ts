@@ -847,6 +847,15 @@ describe("what the web app's form needs (PR 7)", () => {
 		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "chat" } })).status).toBe(200);
 		const configured = (await client.next((m) => m.type === "summaries" && m.list[0]?.model?.modelId === "chat")) as Extract<ServerToClient, { type: "summaries" }>;
 		expect(configured.list[0]).toMatchObject({ kind: "main", model: { provider: "faux", modelId: "chat" } });
+
+		// Main's reasoning level can be set, cleared back to default (null), and invalid levels are refused.
+		expect((await call(stub, "/configure", "POST", { thinkingLevel: "bogus" })).status).toBe(400);
+		expect((await call(stub, "/configure", "POST", { thinkingLevel: "high" })).status).toBe(200);
+		const withHigh = (await client.next((m) => m.type === "summaries" && m.list[0]?.thinkingLevel === "high")) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(withHigh.list[0]).toMatchObject({ kind: "main", thinkingLevel: "high" });
+		expect((await call(stub, "/configure", "POST", { thinkingLevel: null })).status).toBe(200);
+		const cleared = (await client.next((m) => m.type === "summaries" && m.list[0]?.thinkingLevel === undefined)) as Extract<ServerToClient, { type: "summaries" }>;
+		expect(cleared.list[0].thinkingLevel).toBeUndefined();
 		client.socket.close();
 	});
 

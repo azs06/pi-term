@@ -13,9 +13,14 @@ import {
 	DAY_LETTERS,
 	dollars,
 	extensionLabel,
+	normalizeThinkingLevel,
 	severalMachines,
 	type SummaryAgent,
 	textCount,
+	THINKING_LEVEL_HINTS,
+	THINKING_LEVEL_LABELS,
+	thinkingLevelOptions,
+	thinkingLevelSummary,
 } from "../../state.js";
 import { notesMarkdown } from "../../lib/markdown.ts";
 import { useNow } from "../../lib/time.ts";
@@ -30,7 +35,7 @@ import { type Agent, words } from "./agents.ts";
 import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { useMainName } from "./main.ts";
-import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, type Sheet } from "./sheet.ts";
+import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, setModelField, type Sheet } from "./sheet.ts";
 
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
@@ -49,13 +54,63 @@ function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sh
 
 function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
 	return (
-		<select data-field={field} {...attributes} value={sheet.fields[field]} aria-invalid={invalid ? "true" : attributes["aria-invalid"]} onChange={(event) => setField(sheet.key, field, event.target.value)}>
+		<select
+			data-field={field}
+			{...attributes}
+			value={sheet.fields[field]}
+			aria-invalid={invalid ? "true" : attributes["aria-invalid"]}
+			onChange={(event) => (field === "model" ? setModelField(sheet.key, event.target.value) : setField(sheet.key, field, event.target.value))}
+		>
 			{options.map(([value, label, title]) => (
 				<option key={value} value={value} title={title || undefined}>
 					{label}
 				</option>
 			))}
 		</select>
+	);
+}
+
+function ReasoningField({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	const choices = useConv((c) => c.choices);
+	const current = normalizeThinkingLevel(fields.thinkingLevel);
+	const options = thinkingLevelOptions(choices, fields.model, current);
+	const error = errors.thinkingLevel;
+	const clamped = sheet.clampedThinking?.model === fields.model ? sheet.clampedThinking : undefined;
+	const modelLabel = choices.find((choice) => choice.value === fields.model)?.label ?? fields.model;
+	let hint: string;
+	if (options.length <= 1) {
+		hint = "This model doesn't support configurable reasoning.";
+	} else if (clamped) {
+		const fromLabel = THINKING_LEVEL_LABELS[clamped.from as keyof typeof THINKING_LEVEL_LABELS] ?? clamped.from;
+		const toLabel = clamped.to ? (THINKING_LEVEL_LABELS[clamped.to as keyof typeof THINKING_LEVEL_LABELS] ?? clamped.to) : options[0]!.label;
+		hint = `Adjusted from ${fromLabel} to ${toLabel} for ${modelLabel}.`;
+	} else if (!current) {
+		hint = options[0]?.off ? THINKING_LEVEL_HINTS.off : THINKING_LEVEL_HINTS[""];
+	} else {
+		hint = THINKING_LEVEL_HINTS[current as keyof typeof THINKING_LEVEL_HINTS] ?? "";
+	}
+	return (
+		<div className="agent-field" data-field="thinkingLevel">
+			<span id={`agent-reasoning-label-${key}`} className="agent-field-label">
+				Reasoning
+			</span>
+			{options.length > 1 && (
+				<div className="segmented agent-reasoning" role="group" aria-labelledby={`agent-reasoning-label-${key}`} aria-invalid={error ? "true" : undefined}>
+					{options.map((option) => (
+						<button key={option.value || "default"} type="button" aria-pressed={current === option.value} onClick={() => setField(key, "thinkingLevel", option.value)}>
+							{option.label}
+						</button>
+					))}
+				</div>
+			)}
+			{hint && <small>{hint}</small>}
+			{error && (
+				<small className="agent-error" role="alert">
+					{error}
+				</small>
+			)}
+		</div>
 	);
 }
 
@@ -392,6 +447,7 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 
 	const models = agentModels(choices, fields.model, record);
 	const modelText = models.find(([value]) => value === fields.model)?.[1] ?? (fields.model || "Default model");
+	const reasoning = thinkingLevelSummary(fields.thinkingLevel, choices, fields.model);
 	const sleepText = several
 		? fields.whenMacSleeps === "wait"
 			? "Waits for your machines when asleep"
@@ -430,11 +486,14 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 			<div className="agent-glance">
 				<button type="button" className="agent-glance-row" onClick={() => onOpenConfigure?.("agent-sec-runs")}>
 					<span className="agent-glance-text">
-						<span className="agent-glance-key">Model &amp; fallback</span>
+						<span className="agent-glance-key">Model &amp; reasoning</span>
 						<small>{sleepText}</small>
 					</span>
 					<span className="agent-glance-val">
 						<span className="agent-glance-mono">{modelText}</span>
+						<span className={reasoning.active ? "tag tag-wide agent-glance-reasoning" : "tag tag-wide tag-fill tag-quiet agent-glance-reasoning"} data-active={reasoning.active ? "true" : undefined}>
+							{reasoning.label}
+						</span>
 						<Icon path={CHEVRON_RIGHT_ICON} size={16} className="icon agent-glance-chev" />
 					</span>
 				</button>
@@ -599,6 +658,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 			<Field label="Model" error={errors.model} hint={settings ? "Synced with the model picker in chat." : undefined}>
 				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 			</Field>
+			<ReasoningField sheet={sheet} />
 			<RunsField sheet={sheet} />
 			<fieldset className="agent-field agent-daily">
 				<legend className="agent-field-label">Daily limits</legend>
@@ -807,6 +867,7 @@ export function MainForm({ sheet }: { sheet: Sheet }) {
 				<Field label="Default model" error={errors.model} hint="Synced with the model picker in chat.">
 					<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 				</Field>
+				<ReasoningField sheet={sheet} />
 			</Section>
 			<FormError sheet={sheet} />
 		</>
