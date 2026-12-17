@@ -18,6 +18,7 @@ export type Agent = AgentRecord & {
 	face?: string;
 	purpose?: string;
 	model?: Model;
+	thinkingLevel?: string;
 	extensions: string[];
 	connectors?: string[];
 	/** A narrower allowlist by tool name, set outside the form (state.js agentChanges). */

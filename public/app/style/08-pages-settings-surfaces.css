@@ -1745,6 +1745,21 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+.agent-glance-reasoning {
+	flex: none;
+}
+.agent-glance-reasoning[data-active="true"] {
+	background: var(--color-accent-bg);
+	border-color: var(--color-accent-border);
+	color: var(--color-accent);
+}
+.agent-reasoning {
+	scrollbar-width: none;
+	overflow-x: auto;
+}
+.agent-reasoning > button {
+	flex: none;
+}
 .agent-glance-chev {
 	flex: none;
 	color: var(--color-text-muted);

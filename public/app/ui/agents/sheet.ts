@@ -14,6 +14,7 @@ import {
 	agentPageHash,
 	agentPayload,
 	agentTextConflict,
+	clampThinkingLevelForModel,
 	rebaseFields,
 	mainFormFields,
 	mainLabel,
@@ -70,6 +71,8 @@ export type Sheet = {
 	/** Its record is gone (GET /agents/<id> said 404): deleted, or never there. */
 	gone?: boolean;
 	briefOpen?: boolean;
+	/** Set when changing the model in the form clamped a previously chosen reasoning level to fit the new model. */
+	clampedThinking?: { from: string; to: string; model: string };
 	top: number;
 	focus?: { selector: string; seq: number };
 };
@@ -91,7 +94,21 @@ export function change(key: number, edit: Partial<Sheet> | ((sheet: Sheet) => Pa
 }
 
 export function setField<K extends keyof Fields>(key: number, field: K, value: Fields[K]): void {
-	change(key, (sheet) => ({ fields: { ...sheet.fields, [field]: value } }));
+	change(key, (sheet) => ({
+		fields: { ...sheet.fields, [field]: value },
+		...(field === "thinkingLevel" ? { clampedThinking: undefined } : {}),
+	}));
+}
+
+/** Change the model field and clamp an unsupported reasoning level to the nearest level the new model supports. */
+export function setModelField(key: number, modelValue: string): void {
+	change(key, (sheet) => {
+		const { level, clampedFrom } = clampThinkingLevelForModel(current().choices, modelValue, sheet.fields.thinkingLevel ?? "");
+		return {
+			fields: { ...sheet.fields, model: modelValue, thinkingLevel: level },
+			clampedThinking: clampedFrom ? { from: clampedFrom, to: level, model: modelValue } : undefined,
+		};
+	});
 }
 
 /** Focus what `selector` finds in the form once it is drawn. */
@@ -121,10 +138,18 @@ export function agentModels(choices: State["choices"], picked: string, record: A
 /** Main's page's id (#a/main): never an agent's (src/agents/agents.ts newId). */
 export const MAIN_ID = "main";
 
-/** Main as its page reads it, from its row in the summaries (it has no agent record): its name, face and chat's model. */
+/** Main as its page reads it, from its row in the summaries (it has no agent record): its name, face, model and reasoning level. */
 export function mainRecord(): Agent {
-	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; avatar?: string; model?: { provider: string; modelId: string } } | undefined;
-	return { id: MAIN_ID, name: mainName(current().summaries), extensions: [], ...(row?.face ? { face: row.face } : {}), ...(row?.avatar ? { avatar: row.avatar } : {}), ...(row?.model ? { model: row.model } : {}) } as Agent;
+	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; avatar?: string; model?: { provider: string; modelId: string }; thinkingLevel?: string } | undefined;
+	return {
+		id: MAIN_ID,
+		name: mainName(current().summaries),
+		extensions: [],
+		...(row?.face ? { face: row.face } : {}),
+		...(row?.avatar ? { avatar: row.avatar } : {}),
+		...(row?.model ? { model: row.model } : {}),
+		...(row?.thinkingLevel ? { thinkingLevel: row.thinkingLevel } : {}),
+	} as Agent;
 }
 
 const fieldsOf = (sheet: Pick<Sheet, "id" | "record">): Fields => (sheet.id === MAIN_ID ? (mainFormFields(sheet.record) as unknown as Fields) : agentFormFields(sheet.record));
@@ -227,7 +252,7 @@ export function sheetUnsaved(sheet: Sheet | undefined = shown()): string | undef
 
 export function discardSheetEdits(): void {
 	const sheet = shown();
-	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, theirs: undefined, errors: {} });
+	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, theirs: undefined, clampedThinking: undefined, errors: {} });
 }
 
 
@@ -317,7 +342,7 @@ function saved(key: number, sent: Fields, record: Agent): void {
 		const fresh = fieldsOf({ id: now.id, record });
 		const fields = { ...fresh };
 		for (const field of Object.keys(now.fields) as (keyof Fields)[]) if (JSON.stringify(now.fields[field]) !== JSON.stringify(sent[field])) (fields as Record<string, unknown>)[field] = now.fields[field];
-		return { busy: false, record, fields, pristine: fresh, theirs: undefined, errors: {} };
+		return { busy: false, record, fields, pristine: fresh, theirs: undefined, clampedThinking: undefined, errors: {} };
 	});
 }
 
@@ -327,20 +352,32 @@ function saved(key: number, sent: Fields, record: Agent): void {
  */
 async function submitMain(sheet: Sheet): Promise<void> {
 	const { key } = sheet;
-	const { errors, body, model } = mainPayload(sheet.fields, sheet.pristine);
+	const { errors, body, model, thinkingLevel } = mainPayload(sheet.fields, sheet.pristine);
 	if (!body) return void change(key, { errors, ...focusOn("[aria-invalid='true']") });
 	change(key, { errors, busy: true });
 	try {
 		if (Object.keys(body).length > 0) await api("/main", { method: "PATCH", body: JSON.stringify(body) });
-		if (model) await api("/configure", { method: "POST", body: JSON.stringify({ model }) });
+		if (model || thinkingLevel !== undefined) {
+			await api("/configure", {
+				method: "POST",
+				body: JSON.stringify({ ...(model ? { model } : {}), ...(thinkingLevel !== undefined ? { thinkingLevel } : {}) }),
+			});
+		}
 		if (!isOpen(key)) return;
-		const record = { ...mainRecord(), ...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}), ...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}), ...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}), ...(model ? { model } : {}) } as Agent;
+		const record = {
+			...mainRecord(),
+			...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}),
+			...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}),
+			...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}),
+			...(model ? { model } : {}),
+			...(thinkingLevel !== undefined ? { thinkingLevel: thinkingLevel ?? undefined } : {}),
+		} as Agent;
 		saved(key, sheet.fields, record);
-		if (Object.keys(body).length > 0 || model) toast("success", "Saved.");
+		if (Object.keys(body).length > 0 || model || thinkingLevel !== undefined) toast("success", "Saved.");
 	} catch (error) {
 		const message = (error as Error)?.message ?? String(error);
 		const field = agentErrorField(message);
-		change(key, { busy: false, errors: { [field === "name" || field === "face" || field === "model" ? field : "form"]: agentErrorText(message) } });
+		change(key, { busy: false, errors: { [field === "name" || field === "face" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } });
 	}
 }
 

@@ -18,7 +18,7 @@
  *   runners: Runner[],
  *   machine?: ChatMachine | null,
  *   machineOf?: number,
- *   choices: { value: string, label: string, contextWindow?: number, viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
+ *   choices: { value: string, label: string, contextWindow?: number, thinkingLevels?: string[], viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
@@ -35,7 +35,7 @@
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, agent?: SummaryAgent }} Summary
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -1764,6 +1764,7 @@ const FIELD_WORDS = {
 	brief: "its brief",
 	notes: "its notes",
 	model: "its model",
+	thinkingLevel: "its reasoning",
 	extensions: "its tools",
 	connectors: "its tools",
 	runs: "when it runs",
@@ -2787,7 +2788,107 @@ export function mainLabel() {
 	return mainLabelNow;
 }
 
-/** Main's settings as its page's fields: its name (empty for "Main"), its tile (face, or letters or emoji), and its model (its chat's). */
+/** Reasoning levels in ascending order (pi-ai THINKING_LEVELS); "" stands for unset (Off or model default). */
+export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const ALL_THINKING_LEVELS = ["off", ...THINKING_LEVELS];
+
+/** Display labels for reasoning levels. */
+export const THINKING_LEVEL_LABELS = {
+	"": "Default",
+	off: "Off",
+	minimal: "Minimal",
+	low: "Low",
+	medium: "Medium",
+	high: "High",
+	xhigh: "Xhigh",
+	max: "Max",
+};
+
+/** Short descriptions shown under the reasoning picker for each level. */
+export const THINKING_LEVEL_HINTS = {
+	"": "Uses the model's built-in reasoning default.",
+	off: "Reasoning turned off for faster, cheaper replies.",
+	minimal: "Lightest reasoning effort.",
+	low: "Quick reasoning for routine tasks and scheduled checks.",
+	medium: "Balanced depth and speed.",
+	high: "Deeper reasoning for harder analysis or coding.",
+	xhigh: "Extended reasoning for complex multi-step work.",
+	max: "Maximum reasoning budget the model supports.",
+};
+
+/** Normalize a stored thinkingLevel: unset or "off" becomes "" (both omit reasoning in pi-durable). */
+export function normalizeThinkingLevel(value) {
+	if (value === undefined || value === null || value === "" || value === "off") return "";
+	return String(value);
+}
+
+/**
+ * Reasoning options for the picked model: Off (when the model can disable reasoning) or Default (when omitting it uses
+ * the model's built-in default), followed by every level the model supports. Falls back to the common set before
+ * choices arrive.
+ * @param {State["choices"] | undefined} choices
+ * @param {string} modelValue
+ * @param {string} [current]
+ * @returns {{ value: string, label: string, off?: boolean }[]}
+ */
+export function thinkingLevelOptions(choices, modelValue, current = "") {
+	const norm = normalizeThinkingLevel(current);
+	const choice = choices?.find((c) => c.value === modelValue);
+	const supported = choice?.thinkingLevels;
+	if (!Array.isArray(supported) || supported.length === 0) {
+		const fallback = ["low", "medium", "high", "xhigh", "max"];
+		if (norm && !fallback.includes(norm) && THINKING_LEVELS.includes(norm)) fallback.unshift(norm);
+		return [{ value: "", label: "Default", off: false }, ...fallback.map((level) => ({ value: level, label: THINKING_LEVEL_LABELS[level] ?? level }))];
+	}
+	const canTurnOff = supported.includes("off");
+	const levels = supported.filter((level) => level !== "off" && THINKING_LEVELS.includes(level));
+	if (norm && !levels.includes(norm) && THINKING_LEVELS.includes(norm)) {
+		levels.push(norm);
+		levels.sort((a, b) => THINKING_LEVELS.indexOf(a) - THINKING_LEVELS.indexOf(b));
+	}
+	return [{ value: "", label: canTurnOff ? "Off" : "Default", off: canTurnOff }, ...levels.map((level) => ({ value: level, label: THINKING_LEVEL_LABELS[level] ?? level }))];
+}
+
+/**
+ * When the model changes in settings, keep the current reasoning level if the new model supports it; otherwise clamp
+ * to the nearest supported level (preferring the next lower level first, then higher, else unset).
+ * @param {State["choices"] | undefined} choices
+ * @param {string} modelValue
+ * @param {string} current
+ * @returns {{ level: string, clampedFrom?: string }}
+ */
+export function clampThinkingLevelForModel(choices, modelValue, current) {
+	const norm = normalizeThinkingLevel(current);
+	if (!norm) return { level: "" };
+	const supported = choices?.find((c) => c.value === modelValue)?.thinkingLevels;
+	if (!Array.isArray(supported) || supported.length === 0) return { level: norm };
+	const levels = supported.filter((level) => level !== "off" && THINKING_LEVELS.includes(level));
+	if (levels.includes(norm)) return { level: norm };
+	if (levels.length === 0) return { level: "", clampedFrom: norm };
+	const idx = THINKING_LEVELS.indexOf(norm);
+	if (idx >= 0) {
+		for (let i = idx - 1; i >= 0; i--) if (levels.includes(THINKING_LEVELS[i])) return { level: THINKING_LEVELS[i], clampedFrom: norm };
+		for (let i = idx + 1; i < THINKING_LEVELS.length; i++) if (levels.includes(THINKING_LEVELS[i])) return { level: THINKING_LEVELS[i], clampedFrom: norm };
+	}
+	return { level: "", clampedFrom: norm };
+}
+
+/**
+ * Short label and tone for Overview's "Setup at a glance" row.
+ * @param {string | undefined} level
+ * @param {State["choices"] | undefined} choices
+ * @param {string} modelValue
+ */
+export function thinkingLevelSummary(level, choices, modelValue) {
+	const norm = normalizeThinkingLevel(level);
+	if (!norm) {
+		const canTurnOff = choices?.find((c) => c.value === modelValue)?.thinkingLevels?.includes("off") === true;
+		return { label: canTurnOff ? "Off" : "Default", active: false };
+	}
+	return { label: `${THINKING_LEVEL_LABELS[norm] ?? norm} reasoning`, active: true };
+}
+
+/** Main's settings as its page's fields: its name (empty for "Main"), its tile (face, or letters or emoji), its model and reasoning level (its chat's). */
 export function mainFormFields(main) {
 	return {
 		name: main?.name && main.name !== "Main" ? main.name : "",
@@ -2795,13 +2896,14 @@ export function mainFormFields(main) {
 		color: "",
 		face: main?.face ?? "",
 		model: main?.model ? `${main.model.provider}/${main.model.modelId}` : "",
+		thinkingLevel: normalizeThinkingLevel(main?.thinkingLevel),
 	};
 }
 
 /**
  * Main's edit as typed, checked as the server will (src/conversations/conversations.ts setMainName): PATCH /main's body
- * (`name`: null for "Main"; `face`: null for the letter) and the model for its chat, by what changed from `started`.
- * @returns {{ errors: Record<string, string>, body?: Record<string, unknown>, model?: { provider: string, modelId: string } }}
+ * (`name`: null for "Main"; `face`: null for the letter) and the model and reasoning level for its chat, by what changed from `started`.
+ * @returns {{ errors: Record<string, string>, body?: Record<string, unknown>, model?: { provider: string, modelId: string }, thinkingLevel?: string | null }}
  */
 export function mainPayload(form, started) {
 	/** @type {Record<string, string>} */
@@ -2813,6 +2915,8 @@ export function mainPayload(form, started) {
 	if ([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(avatar)].length > 2 || avatar.length > 16) errors.avatar = "One emoji or two letters.";
 	const at = String(form.model ?? "").indexOf("/");
 	if (form.model && (at <= 0 || at === form.model.length - 1)) errors.model = "Pick a model.";
+	const rawThinking = String(form.thinkingLevel ?? "");
+	if (rawThinking && !ALL_THINKING_LEVELS.includes(rawThinking)) errors.thinkingLevel = "Pick a reasoning level.";
 	if (Object.keys(errors).length > 0) return { errors };
 	/** @type {Record<string, unknown>} */
 	const body = {};
@@ -2821,7 +2925,10 @@ export function mainPayload(form, started) {
 	if ((form.face || "") !== was("face")) body.face = form.face || null;
 	if (avatar !== was("avatar").trim()) body.avatar = avatar || null;
 	const model = form.model && form.model !== was("model") ? { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) } : undefined;
-	return { errors, body, ...(model ? { model } : {}) };
+	const level = normalizeThinkingLevel(form.thinkingLevel);
+	const prevLevel = normalizeThinkingLevel(started?.thinkingLevel);
+	const thinkingLevel = level !== prevLevel ? (level || null) : undefined;
+	return { errors, body, ...(model ? { model } : {}), ...(thinkingLevel !== undefined ? { thinkingLevel } : {}) };
 }
 
 /** The tools the form offers, by extension (src/agents/agents.ts AGENT_EXTENSIONS), in the user's words (§18.3). */
@@ -3220,6 +3327,8 @@ export function agentPayload(form) {
 	else if (purpose.length > AGENT_LIMITS.purpose) errors.purpose = `At most ${AGENT_LIMITS.purpose} characters.`;
 	const at = String(form.model ?? "").indexOf("/");
 	if (at <= 0 || at === form.model.length - 1) errors.model = "Pick a model.";
+	const rawThinking = String(form.thinkingLevel ?? "");
+	if (rawThinking && !ALL_THINKING_LEVELS.includes(rawThinking)) errors.thinkingLevel = "Pick a reasoning level.";
 	let dailyUsd = null;
 	if (!form.noDailyLimit) {
 		const typed = String(form.dailyUsd ?? "").trim().replace(/^\$/, "");
@@ -3252,6 +3361,7 @@ export function agentPayload(form) {
 			face: form.face || null,
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
+			thinkingLevel: normalizeThinkingLevel(form.thinkingLevel) || null,
 			extensions: [...new Set(form.extensions ?? [])],
 			// Only with Connectors chosen: without it they are kept as they were, for when it is chosen again.
 			...(form.connectors === undefined || !(form.extensions ?? []).includes("connectors") ? {} : { connectors: [...new Set(form.connectors)] }),
@@ -3285,6 +3395,7 @@ export function agentErrorField(message) {
 	if (/\bavatar\b|\bcolor\b/i.test(text)) return "avatar";
 	if (/^face\b/.test(text)) return "face";
 	if (/\bmodel\b/i.test(text)) return "model";
+	if (/thinking/i.test(text)) return "thinkingLevel";
 	if (/dailyUsd/.test(text)) return "dailyUsd";
 	if (/runsPerDay/.test(text)) return "runsPerDay";
 	if (/extension|\btools?\b|isn't set up|connector/i.test(text)) return "extensions";
@@ -3307,6 +3418,7 @@ export function agentFormFields(record) {
 		...(record?.fixedBrief ? {} : { brief: record?.brief ?? "" }),
 		...(record?.id === undefined ? {} : { notes: record.notes ?? "" }),
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
+		thinkingLevel: normalizeThinkingLevel(record?.thinkingLevel),
 		extensions: [...(record?.extensions ?? [])],
 		connectors: [...(record?.connectors ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
@@ -3348,6 +3460,7 @@ export function agentChanges(record, body, started) {
 	const changes = {};
 	const same = {
 		model: (a, b) => a?.provider === b?.provider && a?.modelId === b?.modelId,
+		thinkingLevel: (a, b) => (a === "off" ? null : (a ?? null)) === (b === "off" ? null : (b ?? null)),
 		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		// None given is stored as none (undefined) and typed as [].
 		connectors: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
@@ -3366,7 +3479,15 @@ export function agentChanges(record, body, started) {
 		}
 		// A limit of none is null on both sides; a record from before colours has none ("", the plain tile).
 		// No face is none on the record and null in the body: the letter tile either way.
-		const was = seen ? seen[key] : key === "face" ? (record?.face ?? null) : record?.[key] === undefined && (key === "color" || key === "avatar") ? "" : record?.[key];
+		const was = seen
+			? seen[key]
+			: key === "face"
+				? (record?.face ?? null)
+				: key === "thinkingLevel"
+					? (record?.thinkingLevel ?? null)
+					: record?.[key] === undefined && (key === "color" || key === "avatar")
+						? ""
+						: record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
 	}
 	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;
