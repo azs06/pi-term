@@ -12,10 +12,10 @@ import { sheetStore } from "../agents/sheet.ts";
 import { useMainName } from "../agents/main.ts";
 import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.ts";
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
-import { BELL_ICON, lastReply, markAgentUnread, MORE_ICON, PENCIL_ICON, PIN_ICON, TRASH_ICON } from "../agents/agents.ts";
+import { lastReply, markAgentUnread, MORE_ICON, PENCIL_ICON, PIN_ICON, TRASH_ICON, UNREAD_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { Icon, projectIcon } from "../common/Icon.tsx";
-import { ARTIFACTS_ICON, BACK_ICON, LINK_ICON, PLUS_ICON } from "../common/icons.ts";
+import { ARTIFACTS_ICON, BACK_ICON, PLUS_ICON, PR_ICON } from "../common/icons.ts";
 import { drawerEls, PANEL_ICON, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
@@ -215,7 +215,7 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 		<>
 			{/* Its label alone: counts beside it would widen the menu past the screen's edge on a phone. */}
 			{session && <MenuRow icon={CHANGES_ICON} label="Changes" onClick={act(() => openChanges(session.session.conversationId))} />}
-			{prUrl && <MenuRow icon={LINK_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
+			{prUrl && <MenuRow icon={PR_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
 			{/* In this menu's place: the list replaces it (one menu at a time). */}
 			{artifacts !== undefined && <MenuRow icon={ARTIFACTS_ICON} label="Artifacts from this chat" onClick={() => openMenu(<PublishedList conversationId={artifacts} mode="all" />, at)} />}
 			{session && <MenuRow icon={projectIcon(session.project)} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
@@ -224,7 +224,7 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 				<>
 					{(session || artifacts !== undefined) && <MenuSeparator />}
 					<MenuRow icon={PIN_ICON} label={chat.pinned ? "Unpin" : "Pin"} onClick={act(() => void patchChat(chat.id, { pinned: !chat.pinned }, chat.pinned ? "Unpinned." : "Pinned."))} />
-					{unread && <MenuRow icon={BELL_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread({ id: chat.id }))} />}
+					{unread && <MenuRow icon={UNREAD_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread({ id: chat.id }))} />}
 					<MenuSeparator />
 					<MenuRow icon={TRASH_ICON} label="Delete" className="danger" onClick={act(() => confirmDelete(chat))} />
 				</>

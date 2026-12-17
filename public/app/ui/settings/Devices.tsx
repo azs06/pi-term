@@ -10,11 +10,11 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
-import { BACK_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON } from "../common/icons.ts";
+import { BACK_ICON, BROWSER_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON } from "../common/icons.ts";
 import { type Device, devicesQuery } from "./types.ts";
 
 const DEVICE_KINDS: Record<Device["kind"], { label: string; icon: string }> = {
-	web: { label: "Browser", icon: "M3.5 4.5h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM2.5 8h15" },
+	web: { label: "Browser", icon: BROWSER_ICON },
 	pwa: { label: "App on the Home Screen", icon: "M6.5 2.5h7a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1ZM9 15h2" },
 	pt: { label: "pt in a terminal", icon: "M3.5 4.5h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM6 8l2.5 2L6 12M10 12.5h4" },
 };

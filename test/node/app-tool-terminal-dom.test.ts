@@ -5,7 +5,28 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../public/app/store/app.ts";
 import { resetBridge } from "../../public/app/store/conversation.ts";
 import type { ToolItem, ToolsItem, TranscriptItem } from "../../public/app/store/types.ts";
-import { HAMMER_ICON, PROMPT_ICON, SEARCH_ICON } from "../../public/app/ui/common/icons.ts";
+import {
+	AGENTS_ICON,
+	BRAIN_ICON,
+	FILE_PLUS_ICON,
+	FOLDER_ICON,
+	GITHUB_ICON,
+	HAMMER_ICON,
+	MAIL_ICON,
+	MEMORY_ICON,
+	NOTE_ICON,
+	PENCIL_ICON,
+	PLUG_ICON,
+	PR_ICON,
+	PROMPT_ICON,
+	PULSE_ICON,
+	ROCKET_ICON,
+	SEARCH_ICON,
+	STEPS_ICON,
+	TOOL_ICON,
+	toolIcon,
+	workIcon,
+} from "../../public/app/ui/common/icons.ts";
 import { Row } from "../../public/app/ui/transcript/Rows.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -57,15 +78,15 @@ describe("Terminal UI for tool calls, bash operations, and traces", () => {
 			root.render(createElement("ol", null, createElement(Row, { id: "g1" })));
 		});
 
-		// A burst mixing kinds of call leads with the hammer.
-		expect(iconOf(host.querySelector(".tool-group > summary > .work-icon"))).toBe(HAMMER_ICON);
+		// A tool burst container leads with the wrench so it stays distinct from individual tool rows.
+		expect(iconOf(host.querySelector(".tool-group > summary > .work-icon"))).toBe(TOOL_ICON);
 
 		const list = host.querySelector<HTMLElement>(".tool-list");
 		expect(list?.classList.contains("surface-graphite")).toBe(true);
 
 		const rows = [...host.querySelectorAll<HTMLElement>(".item.tool")];
 		expect(rows).toHaveLength(3);
-		expect(iconOf(rows[0].querySelector(".tool-prompt"))).toBe(SEARCH_ICON);
+		expect(iconOf(rows[0].querySelector(".tool-prompt"))).toBe(MEMORY_ICON);
 		expect(rows[0].querySelector(".tool-name")?.textContent).toBe("recall");
 		expect(rows[0].querySelector(".tool-state")?.textContent).toBe("done");
 
@@ -100,5 +121,62 @@ describe("Terminal UI for tool calls, bash operations, and traces", () => {
 		const soloRow = host.querySelector<HTMLElement>(".item.tool.tool-solo");
 		expect(soloRow?.classList.contains("surface-graphite")).toBe(true);
 		expect(iconOf(soloRow?.querySelector(".tool-prompt"))).toBe(PROMPT_ICON);
+	});
+
+	it("separates container, thinking, trace, and per-tool icons without duplicating the hammer", () => {
+		const thinking: TranscriptItem = { kind: "thinking", id: "th1", text: "Checking remote job notes", live: false };
+		const notesBurst: ToolsItem = {
+			kind: "tools",
+			id: "g3",
+			summary: "Used agent_notes · 1 failed",
+			active: false,
+			failed: true,
+			tools: [{ kind: "tool", id: "t6", name: "agent_notes", args: { content: "# Remote jobs" }, status: "done", isError: true, result: "Validation failed" }],
+		};
+		setItems([thinking, notesBurst]);
+		act(() => {
+			root.render(
+				createElement(
+					"ol",
+					null,
+					createElement(Row, { id: "th1" }),
+					createElement(Row, { id: "g3" }),
+					createElement(Row, { id: "th1", trace: "th1 g3" }),
+				),
+			);
+		});
+
+		// Thinking keeps the brain icon.
+		expect(iconOf(host.querySelector(".item.thinking summary > .work-icon"))).toBe(BRAIN_ICON);
+		// Outer tool burst uses the wrench container icon while inner agent_notes uses the note icon.
+		expect(iconOf(host.querySelector(".item.tools .tool-group > summary > .work-icon"))).toBe(TOOL_ICON);
+		expect(iconOf(host.querySelector(".item.tools .tool-prompt"))).toBe(NOTE_ICON);
+		// Combined thinking + tools trace uses the connected steps icon.
+		expect(iconOf(host.querySelector(".item.trace summary > .work-icon"))).toBe(STEPS_ICON);
+	});
+
+	it("maps diversified tool categories and reserves the hammer for unknown tools", () => {
+		expect(toolIcon("agent_notes")).toBe(NOTE_ICON);
+		expect(toolIcon("project_notes")).toBe(NOTE_ICON);
+		expect(toolIcon("recall")).toBe(MEMORY_ICON);
+		expect(toolIcon("ls")).toBe(FOLDER_ICON);
+		expect(toolIcon("grep")).toBe(SEARCH_ICON);
+		expect(toolIcon("write")).toBe(FILE_PLUS_ICON);
+		expect(toolIcon("edit")).toBe(PENCIL_ICON);
+		expect(toolIcon("agents")).toBe(AGENTS_ICON);
+		expect(toolIcon("github_pr")).toBe(PR_ICON);
+		expect(toolIcon("github_api")).toBe(GITHUB_ICON);
+		expect(toolIcon("send_email")).toBe(MAIL_ICON);
+		expect(toolIcon("deploy")).toBe(ROCKET_ICON);
+		expect(toolIcon("ticker")).toBe(PULSE_ICON);
+		expect(toolIcon("mcp")).toBe(PLUG_ICON);
+		expect(toolIcon("hn_top")).toBe(PLUG_ICON);
+		expect(toolIcon("x_search")).toBe(PLUG_ICON);
+		expect(toolIcon("reddit_draft")).toBe(PLUG_ICON);
+		expect(toolIcon("some_custom_tool")).toBe(HAMMER_ICON);
+
+		expect(workIcon(true, [])).toBe(BRAIN_ICON);
+		expect(workIcon(true, [{ name: "bash" }])).toBe(STEPS_ICON);
+		expect(workIcon(false, [{ name: "agent_notes" }])).toBe(TOOL_ICON);
 	});
 });

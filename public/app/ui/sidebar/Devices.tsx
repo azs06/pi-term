@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { useApp, useConv } from "../../store/hooks.ts";
 import { Icon } from "../common/Icon.tsx";
+import { CLOUD_ICON } from "../common/icons.ts";
 import { closeMenu, openMenu, type Rect } from "../common/Menu.tsx";
 import { deriveMachines, type MachineEntry } from "../machines/machines.ts";
 
@@ -11,7 +12,7 @@ import { deriveMachines, type MachineEntry } from "../machines/machines.ts";
  */
 const DEVICE_ICONS: Record<string, string> = {
 	mac: "M4.5 5h11a1 1 0 0 1 1 1v7h-13V6a1 1 0 0 1 1-1ZM2 13h16l-1 2H3Z",
-	cloud: "M6 15.5a3.5 3.5 0 0 1-.4-7A4.5 4.5 0 0 1 14.3 7.5 3.5 3.5 0 0 1 14 15.5Z",
+	cloud: CLOUD_ICON,
 };
 
 export type DeviceEntry = MachineEntry;

@@ -5,6 +5,7 @@
  */
 import { Lru } from "../../lib/lru.ts";
 import { codeLabel, copyableText, fenceLanguage, highlightable, overflowSides, readCodeWrap, type Run, runsText, toRuns, writeCodeWrap } from "../../lib/code-blocks.ts";
+import { WRAP_ICON } from "../common/icons.ts";
 import { CHECK, COPY } from "./text.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -60,7 +61,7 @@ function addHeader(pre: HTMLPreElement, code: HTMLElement): void {
 	wrap.title = "Wrap long lines";
 	wrap.setAttribute("aria-label", "Wrap long lines");
 	wrap.setAttribute("aria-pressed", String(codeWrap()));
-	wrap.append(icon(WRAP));
+	wrap.append(icon(WRAP_ICON));
 	wrap.addEventListener("click", () => setCodeWrap(!codeWrap(), wrap));
 	const tools = document.createElement("span");
 	tools.className = "code-tools";
@@ -75,8 +76,6 @@ function addHeader(pre: HTMLPreElement, code: HTMLElement): void {
 	scroller.append(code);
 	watchOverflow(code);
 }
-
-const WRAP = "M3.5 5.5h13M3.5 10h10a2.75 2.75 0 0 1 0 5.5h-3M12 13.5l-2 2 2 2M3.5 15.5h3";
 
 /** Whether blocks wrap, read from this device once and kept here (streamed blocks are drawn afresh on every delta). */
 let wrapped: boolean | undefined;

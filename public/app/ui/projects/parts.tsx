@@ -18,7 +18,7 @@ export {
 	TRASH_ICON,
 	UPLOAD_ICON,
 } from "../common/icons.ts";
-import { CHEVRON_DOWN_ICON as DOWN_ICON, EXTERNAL_ICON } from "../common/icons.ts";
+import { BRANCH_ICON, CHEVRON_DOWN_ICON as DOWN_ICON, EXTERNAL_ICON } from "../common/icons.ts";
 
 export type ProjectRowOf = { key: string; project?: Project; repo?: Repo; ghProject?: GithubRepo };
 
@@ -45,7 +45,6 @@ export function repoState(repo: Repo): [className: string, text: string] {
 const PRS_SHOWN = 5;
 const PR_OPEN_ICON = "M6 6.75v6.5M14 13.25V8.5a2 2 0 0 0-2-2H9.5M11 5l-1.5 1.5L11 8";
 const PR_MERGED_ICON = "M6 6.75v6.5M7.2 6.3c1.2 2.4 3 3.7 5.05 3.7";
-const BRANCH_ICON = "M6 4.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM6 12.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM14 5.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM6 7.75v4.5M14 8.75v1a2.75 2.75 0 0 1-2.75 2.75H7.75";
 
 export function prCheckTone(tone: string): CheckTone | undefined {
 	return tone === "failed" ? "fail" : tone === "ready" ? "ok" : tone === "waiting" ? "wait" : undefined;

@@ -6,7 +6,7 @@ import { useConv, useTab } from "../../store/hooks.ts";
 import { api, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
-import { ARTIFACTS_ICON, BACK_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, GLOBE_ICON, HIDE_ICON, LINK_ICON, MORE_ICON, TRASH_ICON, VIEW_ICON } from "../common/icons.ts";
+import { ARTIFACTS_ICON, BACK_ICON, CHEVRON_RIGHT_ICON, GLOBE_ICON, HIDE_ICON, LINK_ICON, MORE_ICON, ROCKET_ICON, TRASH_ICON, VIEW_ICON } from "../common/icons.ts";
 import { closeMenu, openMenu, placeMenu } from "../common/Menu.tsx";
 import { setArtifactPublic } from "../pages/artifact-visibility.ts";
 import { artifactDeleteAsk, publicBadge } from "../pages/artifacts.ts";
@@ -55,7 +55,7 @@ export function PublishedChip() {
 			// Opened from the keyboard (no pointer: detail 0), focus goes to its first row; a tap leaves it where it was.
 			onClick={(event) => openMenu(<PublishedList conversationId={id} mode="strip" />, event.currentTarget.getBoundingClientRect(), { focus: event.detail === 0 ? "first" : "none", prefer: "above", trigger: event.currentTarget })}
 		>
-			{items > 0 ? <Icon path={ARTIFACTS_ICON} size={16} /> : !building && <Icon path={CLOUD_ICON} size={16} />}
+			{items > 0 ? <Icon path={ARTIFACTS_ICON} size={16} /> : !building && <Icon path={ROCKET_ICON} size={16} />}
 			<span>{chipLabel(data)}</span>
 			{building && <span className="live-dot building" aria-hidden="true" />}
 		</button>
@@ -342,7 +342,7 @@ export function PublishedList({ conversationId, mode }: { conversationId: number
 						title="Open the build on Cloudflare"
 						onClick={() => open(detailPreview.buildUrl!)}
 					>
-						<Icon path={CLOUD_ICON} size={15} />
+						<Icon path={ROCKET_ICON} size={15} />
 						<span>Open build</span>
 					</button>
 				</div>
