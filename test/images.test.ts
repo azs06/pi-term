@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
-import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { imageMakers, setAgentDepsFactory } from "../src/agent-do.ts";
+import type { Env } from "../src/index.ts";
 import { geminiMaker, imageFileName, type ImageMaker, openAiMaker, openRouterMaker, sniffImage, workersAiMakers } from "../src/images/extension.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
@@ -147,6 +148,14 @@ describe("Workers AI image models", () => {
 
 		await expect(openAiMaker("sk-o", answer({ error: { message: "billing hard limit reached" } }, 400)).make(request)).rejects.toThrow("HTTP 400: {\"error\":{\"message\":\"billing hard limit");
 		await expect(geminiMaker("g", answer({ candidates: [{ content: { parts: [{ text: "I can't draw that" }] } }] })).make(request)).rejects.toThrow("no image");
+	});
+
+	it("enables nano-banana from GEMINI_API_KEY when IMAGES_GEMINI_API_KEY is unset", () => {
+		const ids = (partial: Record<string, unknown>) => imageMakers(partial as unknown as Env).map((m) => m.id);
+		expect(ids({})).toEqual([]);
+		expect(ids({ GEMINI_API_KEY: "   " })).toEqual([]);
+		expect(ids({ GEMINI_API_KEY: "g-chat-key" })).toEqual(["nano-banana"]);
+		expect(ids({ IMAGES_GEMINI_API_KEY: "g-img-key", GEMINI_API_KEY: "g-chat-key" })).toEqual(["nano-banana"]);
 	});
 
 	it("names files from the prompt", () => {

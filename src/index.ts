@@ -57,8 +57,8 @@ export interface Env {
 	DEEPSEEK_API_KEY?: string;
 	/**
 	 * Optional image-model keys for generate_image (src/images/), tried before Workers AI's models; each unset, that model is
-	 * off. Not the usual OPENAI_API_KEY/GEMINI_API_KEY/OPENROUTER_API_KEY names: pi-ai reads those as chat-model credentials
-	 * (OPENAI_API_KEY is `openai-api` below; GEMINI_API_KEY is `google`).
+	 * off (except Nano Banana, which also falls back to GEMINI_API_KEY). Not the usual OPENAI_API_KEY/OPENROUTER_API_KEY
+	 * names: pi-ai reads those as chat-model credentials (OPENAI_API_KEY is `openai-api` below; GEMINI_API_KEY is `google`).
 	 */
 	IMAGES_OPENAI_API_KEY?: string;
 	IMAGES_GEMINI_API_KEY?: string;
