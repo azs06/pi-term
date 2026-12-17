@@ -101,7 +101,7 @@ describe("generate_image", () => {
 		expect(asked).toEqual([]);
 	});
 
-	it("skips on-demand models on default calls unless explicitly named, and falls back to them if no default models exist", async () => {
+	it("skips on-demand models on default calls unless explicitly named, and never silently bills them when no default exists", async () => {
 		makers = [
 			maker("cheap", async () => ({ bytes: PNG, mimeType: "image/png" })),
 			maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
@@ -132,20 +132,35 @@ describe("generate_image", () => {
 		expect(desc).toContain("Default models");
 		expect(desc).toContain("On-demand models");
 
+		// Per-conversation section is omitted when active matches base, and emitted when overridden.
+		const scoped = imagesExtension((cid) => (cid === (99 as never) ? [makers[0]!] : makers), env.FILES!, "https://pi.soikat.dev");
+		const sec = scoped.sections?.[0];
+		expect(sec?.render({ conversationId: 1 as never } as never, undefined as never)).toBeUndefined();
+		const overridden = sec?.render({ conversationId: 99 as never } as never, undefined as never);
+		expect(overridden).toContain("Image generation models for this agent");
+		expect(overridden).toContain("broken");
+		expect(overridden).not.toContain("paid");
+
+		// With only on-demand makers and no default model, default call refuses rather than billing silently.
 		asked = [];
 		makers = [maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false })];
-		const onlyOnDemand = await toolResult({ prompt: "a cat" }, "images-ondemand-only");
-		expect(onlyOnDemand.isError).toBeFalsy();
+		const onlyOnDemandDefault = await toolResult({ prompt: "a cat" }, "images-ondemand-only-default");
+		expect(onlyOnDemandDefault.isError).toBe(true);
+		expect(onlyOnDemandDefault.text).toContain("No default image model is configured");
+		expect(asked).toEqual([]);
+
+		const onlyOnDemandExplicit = await toolResult({ prompt: "a cat", model: "paid" }, "images-ondemand-only-explicit");
+		expect(onlyOnDemandExplicit.isError).toBeFalsy();
 		expect(asked.map((a) => a.id)).toEqual(["paid"]);
 	});
 
-	it("honors per-agent imageGen setting for Gemini and GPT agents", async () => {
+	it("honors tri-state per-agent imageGen setting for Gemini and GPT agents without breaking keyed defaults", async () => {
 		const googleFaux = fauxProvider({ provider: "google", models: [{ id: "gemini-4-neon" }] });
 		const openaiFaux = fauxProvider({ provider: "openai-api", models: [{ id: "gpt-6.1-sol" }] });
 		makers = [
 			maker("flux-2-klein-4b", async () => ({ bytes: PNG, mimeType: "image/png" })),
 			maker("nano-banana", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
-			maker("gpt-image", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+			maker("gpt-image", async () => ({ bytes: JPEG, mimeType: "image/jpeg" })),
 		];
 		setAgentDepsFactory(() => {
 			const models = createModels();
@@ -156,8 +171,9 @@ describe("generate_image", () => {
 		});
 
 		const stub = env.AGENT.get(env.AGENT.idFromName("images-per-agent"));
-		const listed = (await (await stub.fetch("https://agent/agents")).json()) as { imageModels: string[] };
+		const listed = (await (await stub.fetch("https://agent/agents")).json()) as { imageModels: string[]; defaultImageModels: string[] };
 		expect(listed.imageModels).toEqual(["flux-2-klein-4b", "nano-banana", "gpt-image"]);
+		expect(listed.defaultImageModels).toEqual(["flux-2-klein-4b", "gpt-image"]);
 
 		const createRes = await stub.fetch("https://agent/agents", {
 			method: "POST",
@@ -169,8 +185,8 @@ describe("generate_image", () => {
 			}),
 		});
 		expect(createRes.status).toBe(201);
-		const created = (await createRes.json()) as { id: string; conversationId: number; imageGen: boolean };
-		expect(created.imageGen).toBe(false);
+		const created = (await createRes.json()) as { id: string; conversationId: number; imageGen?: boolean };
+		expect(created.imageGen).toBeUndefined();
 
 		const runAgentTool = async (provider: typeof googleFaux, conversationId: number, args: Record<string, string>) => {
 			let seen: { content: { type: string; text?: string }[]; isError?: boolean } | undefined;
@@ -186,11 +202,23 @@ describe("generate_image", () => {
 			return { text: seen?.content.map((c) => c.text ?? "").join("") ?? "", isError: seen?.isError };
 		};
 
-		// With imageGen off, Gemini agent uses Workers AI and cannot call nano-banana.
+		// Unset imageGen inherits the deployment list: Workers AI default, nano-banana callable on-demand.
 		asked = [];
-		const offDefault = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox" });
-		expect(offDefault.isError).toBeFalsy();
+		const inheritDefault = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox" });
+		expect(inheritDefault.isError).toBeFalsy();
 		expect(asked.map((a) => a.id)).toEqual(["flux-2-klein-4b"]);
+
+		asked = [];
+		const inheritExplicit = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox", model: "nano-banana" });
+		expect(inheritExplicit.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["nano-banana"]);
+
+		// Explicitly disabling imageGen hides nano-banana from this Gemini agent.
+		const disabledRes = await stub.fetch(`https://agent/agents/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ imageGen: false }),
+		});
+		expect(((await disabledRes.json()) as { imageGen?: boolean }).imageGen).toBe(false);
 
 		asked = [];
 		const offExplicit = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox", model: "nano-banana" });
@@ -203,34 +231,61 @@ describe("generate_image", () => {
 			body: JSON.stringify({ imageGen: true }),
 		});
 		expect(enabledRes.status).toBe(200);
-		expect(((await enabledRes.json()) as { imageGen: boolean }).imageGen).toBe(true);
+		expect(((await enabledRes.json()) as { imageGen?: boolean }).imageGen).toBe(true);
 
 		asked = [];
 		const onDefault = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox" });
 		expect(onDefault.isError).toBeFalsy();
 		expect(asked.map((a) => a.id)).toEqual(["nano-banana"]);
 
-		// Switching model to GPT resets imageGen to false unless explicitly enabled.
-		const switchedRes = await stub.fetch(`https://agent/agents/${created.id}`, {
+		// Switching to GPT with explicit imageGen: true preserves true (re-enable after provider switch).
+		const switchedOnRes = await stub.fetch(`https://agent/agents/${created.id}`, {
 			method: "PATCH",
-			body: JSON.stringify({ model: { provider: "openai-api", modelId: "gpt-6.1-sol" } }),
+			body: JSON.stringify({ model: { provider: "openai-api", modelId: "gpt-6.1-sol" }, imageGen: true }),
 		});
-		expect(((await switchedRes.json()) as { imageGen: boolean }).imageGen).toBe(false);
+		expect(((await switchedOnRes.json()) as { imageGen?: boolean }).imageGen).toBe(true);
 
-		asked = [];
-		const gptOff = await runAgentTool(openaiFaux, created.conversationId, { prompt: "a fox", model: "gpt-image" });
-		expect(gptOff.isError).toBe(true);
-		expect(gptOff.text).toContain('There is no image model "gpt-image"');
-
-		// Enabling imageGen on GPT promotes gpt-image to default.
-		await stub.fetch(`https://agent/agents/${created.id}`, {
-			method: "PATCH",
-			body: JSON.stringify({ imageGen: true }),
-		});
 		asked = [];
 		const gptOn = await runAgentTool(openaiFaux, created.conversationId, { prompt: "a fox" });
 		expect(gptOn.isError).toBeFalsy();
 		expect(asked.map((a) => a.id)).toEqual(["gpt-image"]);
+
+		// Switching model from chat (/configure -> followModel) across provider families resets imageGen to unset (inherit).
+		const confRes = await stub.fetch(`https://agent/configure?conversation=${created.conversationId}`, {
+			method: "POST",
+			body: JSON.stringify({ model: { provider: "google", modelId: "gemini-4-neon" } }),
+		});
+		expect(confRes.status).toBe(200);
+		const afterConfigure = (await (await stub.fetch(`https://agent/agents/${created.id}`)).json()) as { imageGen?: boolean };
+		expect(afterConfigure.imageGen).toBeUndefined();
+
+		// Existing/new GPT agent with unset imageGen inherits a deployment-default gpt-image (no regression).
+		const gptAgentRes = await stub.fetch("https://agent/agents", {
+			method: "POST",
+			body: JSON.stringify({
+				name: "GPT Artist",
+				purpose: "Make visuals",
+				model: { provider: "openai-api", modelId: "gpt-6.1-sol" },
+				extensions: ["images"],
+			}),
+		});
+		const gptAgent = (await gptAgentRes.json()) as { id: string; conversationId: number; imageGen?: boolean };
+		expect(gptAgent.imageGen).toBeUndefined();
+
+		asked = [];
+		const gptInherited = await runAgentTool(openaiFaux, gptAgent.conversationId, { prompt: "a fox", model: "gpt-image" });
+		expect(gptInherited.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["gpt-image"]);
+
+		// Turning imageGen off on the GPT agent overrides even a keyed deployment default.
+		await stub.fetch(`https://agent/agents/${gptAgent.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ imageGen: false }),
+		});
+		asked = [];
+		const gptDisabled = await runAgentTool(openaiFaux, gptAgent.conversationId, { prompt: "a fox", model: "gpt-image" });
+		expect(gptDisabled.isError).toBe(true);
+		expect(gptDisabled.text).toContain('There is no image model "gpt-image"');
 	});
 });
 

@@ -120,15 +120,17 @@ function ImageGenField({ sheet }: { sheet: Sheet }) {
 	const { data } = useQuery(agentsQuery);
 	const offered = (data?.offered as string[] | undefined) ?? [];
 	const imageModels = (data?.imageModels as string[] | undefined) ?? [];
+	const defaultImageModels = (data?.defaultImageModels as string[] | undefined) ?? [];
 	const info = providerImageInfo(fields.model);
 	if (!info || !offered.includes("images") || !imageModels.includes(info.id)) return null;
-	const checked = Boolean(fields.imageGen) && fields.extensions.includes("images");
+	const effectiveOn = fields.imageGen === null ? defaultImageModels.includes(info.id) : Boolean(fields.imageGen);
+	const checked = effectiveOn && fields.extensions.includes("images");
 	return (
 		<div className="agent-field" data-field="imageGen">
 			<label className="setting agent-image-gen">
 				<span className="setting-text">
 					<span>{info.title}</span>
-					<small>{`Use ${info.label} (${info.cost}) as this agent's default image model. When off, only Workers AI is used.`}</small>
+					<small>{`Use ${info.label} (${info.cost}) as this agent's default image model. When off, ${info.label} isn't used by this agent.`}</small>
 				</span>
 				<input type="checkbox" className="switch" role="switch" checked={checked} onChange={(event) => setImageGenField(key, event.target.checked)} />
 			</label>

@@ -3376,7 +3376,7 @@ export function agentPayload(form) {
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
 			thinkingLevel: normalizeThinkingLevel(form.thinkingLevel) || null,
-			imageGen: Boolean(form.imageGen),
+			imageGen: typeof form.imageGen === "boolean" ? form.imageGen : null,
 			extensions: [...new Set(form.extensions ?? [])],
 			// Only with Connectors chosen: without it they are kept as they were, for when it is chosen again.
 			...(form.connectors === undefined || !(form.extensions ?? []).includes("connectors") ? {} : { connectors: [...new Set(form.connectors)] }),
@@ -3435,7 +3435,7 @@ export function agentFormFields(record) {
 		...(record?.id === undefined ? {} : { notes: record.notes ?? "" }),
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		thinkingLevel: normalizeThinkingLevel(record?.thinkingLevel),
-		imageGen: Boolean(record?.imageGen),
+		imageGen: typeof record?.imageGen === "boolean" ? record.imageGen : null,
 		extensions: [...(record?.extensions ?? [])],
 		connectors: [...(record?.connectors ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
@@ -3503,13 +3503,15 @@ export function agentChanges(record, body, started) {
 				: key === "thinkingLevel"
 					? (record?.thinkingLevel ?? null)
 					: key === "imageGen"
-						? Boolean(record?.imageGen)
+						? (typeof record?.imageGen === "boolean" ? record.imageGen : null)
 						: record?.[key] === undefined && (key === "color" || key === "avatar")
 						? ""
 						: record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
 	}
 	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;
+	// A model change across provider families clears imageGen on the server unless sent explicitly (so re-enabling after a switch stays).
+	if (changes.model && typeof body.imageGen === "boolean") changes.imageGen = body.imageGen;
 	return changes;
 }
 

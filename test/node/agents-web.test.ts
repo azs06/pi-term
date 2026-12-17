@@ -156,7 +156,7 @@ describe("the New agent form", () => {
 				purpose: "Watch r/SaaS",
 				model: { provider: "faux", modelId: "chat" },
 				thinkingLevel: null,
-				imageGen: false,
+				imageGen: null,
 				extensions: ["web", "reminders"],
 				shareUserMd: true,
 				whenMacSleeps: "fallback",
@@ -216,6 +216,11 @@ describe("the New agent form", () => {
 		expect(agentChanges(record, body({ extensions: ["reminders", "web"] }))).toEqual({});
 		expect(agentChanges(record, body({ model: "faux/other", dailyUsd: "0.2" }))).toEqual({ model: { provider: "faux", modelId: "other" }, dailyUsd: 0.2 });
 		expect(agentChanges(record, body({ noRunLimit: false, runsPerDay: "3" }))).toEqual({ runsPerDay: 3 });
+
+		// Always includes imageGen alongside model changes so re-enabling after a provider switch isn't dropped.
+		const gem = { ...record, model: { provider: "google", modelId: "gemini-4-neon" }, extensions: ["images"], imageGen: true };
+		const gemBody = agentPayload({ ...agentFormFields(gem), model: "openai-api/gpt-6.1-sol", imageGen: true }).body!;
+		expect(agentChanges(gem, gemBody, agentFormFields(gem))).toEqual({ model: { provider: "openai-api", modelId: "gpt-6.1-sol" }, imageGen: true });
 	});
 
 	it("clears a stored tool allowlist when the tools change, so dropping one isn't refused", () => {

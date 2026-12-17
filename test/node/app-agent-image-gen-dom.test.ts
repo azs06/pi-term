@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "zustand";
 import { flush, receive, resetBridge } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
-import { ConfigureTab, SaveBar } from "../../public/app/ui/agents/AgentFields.tsx";
-import { openAgentSheet, sheetStore, submitSheet } from "../../public/app/ui/agents/sheet.ts";
+import { ConfigureTab, MainForm, SaveBar } from "../../public/app/ui/agents/AgentFields.tsx";
+import { MAIN_ID, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -39,14 +39,33 @@ function ConfigureHarness() {
 	);
 }
 
+function MainHarness() {
+	const sheet = useStore(sheetStore, (s) => s.sheet);
+	if (!sheet) return null;
+	return createElement(
+		"form",
+		{
+			id: "agent-form",
+			onSubmit: (e) => {
+				e.preventDefault();
+				void submitSheet();
+			},
+		},
+		createElement(MainForm, { sheet }),
+		createElement(SaveBar, { sheet }),
+	);
+}
+
 describe("Per-agent provider image generation toggle (DOM)", () => {
 	let host: HTMLDivElement;
 	let root: Root;
 	let calls: { path: string; method: string; body?: unknown }[];
 	let saved: Record<string, unknown>;
+	let defaultImageModels: string[];
 
 	beforeEach(() => {
 		calls = [];
+		defaultImageModels = ["flux-2-klein-4b"];
 		saved = {
 			id: "g1",
 			name: "Design Helper",
@@ -57,7 +76,6 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 			brief: "",
 			notes: "",
 			model: { provider: "google", modelId: "gemini-4-neon" },
-			imageGen: false,
 			extensions: ["web"],
 			shareUserMd: true,
 			whenMacSleeps: "fallback",
@@ -72,10 +90,21 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 			const body = init.body ? JSON.parse(String(init.body)) : undefined;
 			calls.push({ path, method: init.method ?? "GET", body });
 			if (path === "/agents") {
-				return new Response(JSON.stringify({ agents: [saved], offered: ["web", "images"], plugins: [], connectors: [], imageModels: ["flux-2-klein-4b", "nano-banana", "gpt-image"] }));
+				return new Response(
+					JSON.stringify({
+						agents: [saved],
+						offered: ["web", "images"],
+						plugins: [],
+						connectors: [],
+						imageModels: ["flux-2-klein-4b", "nano-banana", "gpt-image"],
+						defaultImageModels,
+					}),
+				);
 			}
 			if (path === "/agents/g1/grants") return new Response(JSON.stringify({ grants: [] }));
-			if (init.method === "PATCH" && path === "/agents/g1") saved = { ...saved, ...body };
+			if (init.method === "PATCH" && path === "/agents/g1") {
+				saved = { ...saved, ...body, ...(body.imageGen === null ? { imageGen: undefined } : {}) };
+			}
 			return new Response(JSON.stringify(saved));
 		});
 		queryClient.setQueryData(agentsQuery.queryKey, {
@@ -84,6 +113,7 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 			plugins: [],
 			connectors: [],
 			imageModels: ["flux-2-klein-4b", "nano-banana", "gpt-image"],
+			defaultImageModels,
 		} as never);
 		receive({ type: "runners", runners: [], choices: CHOICES }, { sync: true });
 		flush();
@@ -99,7 +129,7 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("shows provider-specific toggle for Gemini/GPT, enables images tool on toggle, resets on provider switch, and saves", async () => {
+	it("shows provider-specific toggle for Gemini/GPT, enables images tool on toggle, preserves on round-trip, and sends imageGen after provider switch + re-enable", async () => {
 		await openAgentSheet({ mode: "settings", agentId: "g1" });
 		act(() => root.render(createElement(ConfigureHarness)));
 
@@ -109,6 +139,7 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 		const select = host.querySelector<HTMLSelectElement>('select[data-field="model"]')!;
 
 		expect(field()?.textContent).toContain("Nano Banana 3 image generation");
+		expect(field()?.textContent).toContain("Nano Banana 3 isn't used by this agent");
 		expect(toggle()?.checked).toBe(false);
 		expect(imagesChip()?.getAttribute("aria-pressed")).toBe("false");
 
@@ -130,38 +161,82 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 		await act(async () => {
 			await submitSheet();
 		});
-		const patch = calls.find((c) => c.method === "PATCH" && c.path === "/agents/g1");
-		expect(patch?.body).toMatchObject({
+		const firstPatch = calls.find((c) => c.method === "PATCH" && c.path === "/agents/g1");
+		expect(firstPatch?.body).toMatchObject({
 			model: { provider: "google", modelId: "gemini-3.8-flash" },
 			imageGen: true,
 			extensions: ["web", "images"],
 		});
 
-		// Switching to GPT resets imageGen to false and switches label to GPT Image generation.
+		// Switching Gemini -> Anthropic -> Gemini restores imageGen: true and leaves the form clean.
+		act(() => {
+			select.value = "anthropic/claude-sonnet-5-5";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(field()).toBeNull();
+		act(() => {
+			select.value = "google/gemini-3.8-flash";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(toggle()?.checked).toBe(true);
+		expect(sheetUnsaved()).toBeUndefined();
+
+		// Switching Gemini (imageGen: true) -> GPT resets toggle to false, then re-enabling GPT Image sends imageGen: true with the model PATCH.
+		calls = [];
 		act(() => {
 			select.value = "openai-api/gpt-6.1-sol";
 			select.dispatchEvent(new Event("change", { bubbles: true }));
 		});
 		expect(field()?.textContent).toContain("GPT Image generation");
 		expect(toggle()?.checked).toBe(false);
-
-		// Turning GPT Image on, then turning the Images chip off clears imageGen.
 		act(() => {
 			toggle()!.click();
 		});
 		expect(toggle()?.checked).toBe(true);
+		await act(async () => {
+			await submitSheet();
+		});
+		const secondPatch = calls.find((c) => c.method === "PATCH" && c.path === "/agents/g1");
+		expect(secondPatch?.body).toEqual({
+			model: { provider: "openai-api", modelId: "gpt-6.1-sol" },
+			imageGen: true,
+		});
+
+		// Turning the Images chip off clears imageGen.
 		act(() => {
 			imagesChip()!.click();
 		});
 		expect(imagesChip()?.getAttribute("aria-pressed")).toBe("false");
 		expect(toggle()?.checked).toBe(false);
+	});
 
-		// Switching to Anthropic hides the provider toggle.
+	it("reflects a deployment keyed default when imageGen is unset and lets the agent turn it off", async () => {
+		defaultImageModels = ["nano-banana", "flux-2-klein-4b"];
+		saved = { ...saved, extensions: ["web", "images"] };
+		queryClient.setQueryData(agentsQuery.queryKey, {
+			agents: [saved],
+			offered: ["web", "images"],
+			plugins: [],
+			connectors: [],
+			imageModels: ["nano-banana", "flux-2-klein-4b"],
+			defaultImageModels,
+		} as never);
+
+		await openAgentSheet({ mode: "settings", agentId: "g1" });
+		act(() => root.render(createElement(ConfigureHarness)));
+
+		const toggle = host.querySelector<HTMLInputElement>('[data-field="imageGen"] input[type="checkbox"]')!;
+		expect(toggle.checked).toBe(true);
+
 		act(() => {
-			select.value = "anthropic/claude-sonnet-5-5";
-			select.dispatchEvent(new Event("change", { bubbles: true }));
+			toggle.click();
 		});
-		expect(field()).toBeNull();
+		expect(toggle.checked).toBe(false);
+		await act(async () => {
+			await submitSheet();
+		});
+		const patch = calls.find((c) => c.method === "PATCH" && c.path === "/agents/g1");
+		expect(patch?.body).toEqual({ imageGen: false });
 	});
 
 	it("hides the toggle when the provider's image model is not configured on the deployment", async () => {
@@ -171,9 +246,39 @@ describe("Per-agent provider image generation toggle (DOM)", () => {
 			plugins: [],
 			connectors: [],
 			imageModels: ["flux-2-klein-4b"],
+			defaultImageModels: ["flux-2-klein-4b"],
 		} as never);
 		await openAgentSheet({ mode: "settings", agentId: "g1" });
 		act(() => root.render(createElement(ConfigureHarness)));
 		expect(host.querySelector('[data-field="imageGen"]')).toBeNull();
+	});
+
+	it("does not dirty Main's settings form when switching model families", async () => {
+		receive(
+			{
+				type: "summaries",
+				list: [{ id: 1, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false, model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } }],
+			},
+			{ sync: true },
+		);
+		flush();
+		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
+		act(() => root.render(createElement(MainHarness)));
+
+		const select = host.querySelector<HTMLSelectElement>('select[data-field="model"]')!;
+		expect(sheetUnsaved()).toBeUndefined();
+
+		act(() => {
+			select.value = "google/gemini-4-neon";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(sheetStore.getState().sheet?.fields).not.toHaveProperty("imageGen");
+		expect(sheetUnsaved()).toBe("its model");
+
+		act(() => {
+			select.value = "anthropic/claude-sonnet-5-5";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(sheetUnsaved()).toBeUndefined();
 	});
 });

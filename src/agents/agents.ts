@@ -132,8 +132,8 @@ export type AgentRecord = {
 	readonly notes: string;
 	readonly model: ModelRef;
 	readonly thinkingLevel?: string;
-	/** Whether this agent enables its model provider's paid image model (Nano Banana 3 for Gemini, GPT Image for GPT). */
-	readonly imageGen: boolean;
+	/** Per-agent override for the model provider's paid image model (Nano Banana 3 / GPT Image): undefined inherits deployment default, true promotes to default, false hides it. */
+	readonly imageGen?: boolean;
 	readonly whenMacSleeps: "fallback" | "wait";
 	readonly shareUserMd: boolean;
 	readonly extensions: readonly string[];
@@ -208,8 +208,9 @@ export type AgentInput = {
 	readonly briefFromMain?: unknown;
 };
 
-export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "imageGen" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
+export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
+	readonly imageGen?: boolean | undefined;
 	readonly tools: readonly string[] | undefined;
 	readonly connectors: readonly string[] | undefined;
 	readonly pausedReason: PausedReason | undefined;
@@ -444,13 +445,16 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	// A scout never sees USER.md (`isScout`), nor one held as a scout: stored so, so its settings say so too.
 	if (choices.held === true || isScout(extensions, choices.plugins)) shareUserMd = false;
 
-	let imageGen = current?.imageGen ?? false;
-	if (given("imageGen")) {
+	let imageGen = current?.imageGen;
+	if (input.imageGen === null) {
+		imageGen = undefined;
+	} else if (given("imageGen")) {
 		if (typeof input.imageGen !== "boolean") fail("imageGen must be true or false");
 		imageGen = input.imageGen as boolean;
 	} else if (current !== undefined && providerImageModel(current.model.provider) !== providerImageModel(model!.provider)) {
-		imageGen = false;
+		imageGen = undefined;
 	}
+	if (!extensions!.includes("images") || providerImageModel(model!.provider) === undefined) imageGen = undefined;
 
 	let status = current?.status ?? "active";
 	let pausedReason = current?.pausedReason;
@@ -578,7 +582,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	notes TEXT NOT NULL DEFAULT '',
 	model TEXT NOT NULL,
 	thinking_level TEXT,
-	image_gen INTEGER NOT NULL DEFAULT 0,
+	image_gen INTEGER,
 	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',
 	share_user_md INTEGER NOT NULL DEFAULT 1,
 	extensions TEXT NOT NULL,
@@ -630,7 +634,7 @@ type Row = {
 	notes: string;
 	model: string;
 	thinking_level: string | null;
-	image_gen: number;
+	image_gen: number | null;
 	when_mac_sleeps: string;
 	share_user_md: number;
 	extensions: string;
@@ -662,7 +666,7 @@ const fromRow = (row: Row): AgentRecord => ({
 	notes: row.notes,
 	model: modelOf(row.model),
 	...(row.thinking_level === null ? {} : { thinkingLevel: row.thinking_level }),
-	imageGen: row.image_gen === 1,
+	...(row.image_gen === null ? {} : { imageGen: row.image_gen === 1 }),
 	whenMacSleeps: row.when_mac_sleeps === "wait" ? "wait" : "fallback",
 	shareUserMd: row.share_user_md === 1,
 	extensions: JSON.parse(row.extensions) as string[],
@@ -699,8 +703,8 @@ export class Agents {
 		if (!columns.some((column) => column.name === "face")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN face TEXT");
 		// And who wrote its brief: none (Main's, the only writer then) for every brief set before.
 		if (!columns.some((column) => column.name === "brief_by")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN brief_by TEXT");
-		// Provider-paired image generation toggle (Nano Banana 3 / GPT Image): off for existing agents.
-		if (!columns.some((column) => column.name === "image_gen")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN image_gen INTEGER NOT NULL DEFAULT 0");
+		// Provider-paired image generation override (Nano Banana 3 / GPT Image): NULL inherits deployment default for existing agents.
+		if (!columns.some((column) => column.name === "image_gen")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN image_gen INTEGER");
 		allowNoLimit(storage);
 	}
 
@@ -767,7 +771,7 @@ export class Agents {
 			record.notes,
 			modelKey(record.model),
 			record.thinkingLevel ?? null,
-			record.imageGen ? 1 : 0,
+			record.imageGen === undefined ? null : record.imageGen ? 1 : 0,
 			record.whenMacSleeps,
 			record.shareUserMd ? 1 : 0,
 			JSON.stringify(record.extensions),
@@ -798,7 +802,7 @@ export class Agents {
 			fields.notes ?? null,
 			modelKey(fields.model),
 			fields.thinkingLevel ?? null,
-			fields.imageGen ? 1 : 0,
+			fields.imageGen === undefined ? null : fields.imageGen ? 1 : 0,
 			fields.whenMacSleeps,
 			fields.shareUserMd ? 1 : 0,
 			JSON.stringify(fields.extensions),
@@ -826,7 +830,7 @@ export class Agents {
 		if (model === undefined) return;
 		const existing = this.live(id);
 		if (existing !== undefined && providerImageModel(existing.model.provider) !== providerImageModel(model.provider)) {
-			this.sql("UPDATE pt_agents SET model = ?, thinking_level = ?, image_gen = 0, updated_at = ? WHERE id = ? AND deleted_at IS NULL", modelKey(model), thinkingLevel ?? null, this.now(), id);
+			this.sql("UPDATE pt_agents SET model = ?, thinking_level = ?, image_gen = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NULL", modelKey(model), thinkingLevel ?? null, this.now(), id);
 			return;
 		}
 		this.sql("UPDATE pt_agents SET model = ?, thinking_level = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", modelKey(model), thinkingLevel ?? null, this.now(), id);

@@ -192,9 +192,13 @@ function formatModelsSection(makers: readonly ImageMaker[]): string {
 	const defaultMakers = makers.filter((maker) => maker.default !== false);
 	const onDemandMakers = makers.filter((maker) => maker.default === false);
 	const formatList = (items: readonly ImageMaker[]) => items.map((maker) => `- ${maker.id}: ${maker.label}`).join("\n");
-	return defaultMakers.length > 0 && onDemandMakers.length > 0
-		? `Default models, tried in this order when \`model\` is omitted; if one fails the next is tried:\n${formatList(defaultMakers)}\nOn-demand models (only pass \`model\` for these when the user asks for them or asks for a paid/higher-tier model):\n${formatList(onDemandMakers)}`
-		: `Models, tried in this order unless you name one; if one fails the next is tried:\n${formatList(makers)}`;
+	if (defaultMakers.length > 0 && onDemandMakers.length > 0) {
+		return `Default models, tried in this order when \`model\` is omitted; if one fails the next is tried:\n${formatList(defaultMakers)}\nOn-demand models (only pass \`model\` for these when the user asks for them or asks for a paid/higher-tier model):\n${formatList(onDemandMakers)}`;
+	}
+	if (defaultMakers.length === 0 && onDemandMakers.length > 0) {
+		return `On-demand models (no default image model is configured; pass \`model\` explicitly when the user asks for one of these):\n${formatList(onDemandMakers)}`;
+	}
+	return `Models, tried in this order unless you name one; if one fails the next is tried:\n${formatList(makers)}`;
 }
 
 const makerSignature = (makers: readonly ImageMaker[]) => makers.map((maker) => `${maker.id}:${maker.default !== false}`).join(",");
@@ -214,8 +218,10 @@ export function imagesExtension(makers: readonly ImageMaker[] | ((conversationId
 			const active = resolve(api.conversationId);
 			if (active.length === 0) return out("No image models are enabled for this agent.", true);
 			const defaultMakers = active.filter((maker) => maker.default !== false);
-			const effectiveDefaults = defaultMakers.length > 0 ? defaultMakers : active;
-			const chosen = args.model === undefined ? effectiveDefaults : active.filter((maker) => maker.id === args.model);
+			if (args.model === undefined && defaultMakers.length === 0) {
+				return out(`No default image model is configured. Pass \`model\` explicitly to use one of: ${active.map((m) => m.id).join(", ")}.`, true);
+			}
+			const chosen = args.model === undefined ? defaultMakers : active.filter((maker) => maker.id === args.model);
 			if (chosen.length === 0) return out(`There is no image model "${args.model}". Choose one of: ${active.map((m) => m.id).join(", ")}.`, true);
 			const aspect = args.aspect ?? "square";
 			const failures: string[] = [];

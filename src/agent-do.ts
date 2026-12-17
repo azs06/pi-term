@@ -2869,7 +2869,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
-	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
+	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, imageGen?, whenMacSleeps?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, brief?, requestId?}` makes one, `PATCH /agents/<id>` edits one
 	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
 	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
@@ -2883,7 +2883,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "" || rest === "/") {
 				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
 				// `connectors`: the servers an agent may be given (§18.3), when connectors are on.
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [], imageModels: this.baseImageMakers.map((maker) => maker.id) });
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [], imageModels: this.baseImageMakers.map((maker) => maker.id), defaultImageModels: this.baseImageMakers.filter((maker) => maker.default !== false).map((maker) => maker.id) });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(this.withToday(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined)), { status: 201 });
@@ -7463,15 +7463,15 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The image models a conversation may use: for a dedicated agent on a Gemini or GPT model, its `imageGen` setting
-	 * either promotes its provider's image model (`nano-banana` / `gpt-image`) to default (when on) or hides it so only
-	 * Workers AI / other models are used (when off). Main, threads, and other providers use the deployment's base list.
+	 * The image models a conversation may use: for a dedicated agent on a Gemini or GPT model, its `imageGen` override
+	 * promotes its provider's image model (`nano-banana` / `gpt-image`) to default when `true`, hides it when `false`,
+	 * and inherits the deployment's base list when unset (`undefined`). Main, threads, and other providers use the base list.
 	 */
 	private imageMakersFor(conversationId: ConversationId | undefined): readonly ImageMaker[] {
 		const agentId = conversationId === undefined ? undefined : this.agentCaps?.agentFor(conversationId);
 		if (agentId === undefined) return this.baseImageMakers;
 		const record = this.agents.live(agentId);
-		if (record === undefined) return this.baseImageMakers;
+		if (record === undefined || record.imageGen === undefined) return this.baseImageMakers;
 		const paired = providerImageModel(record.model.provider);
 		if (paired === undefined) return this.baseImageMakers;
 		const index = this.baseImageMakers.findIndex((maker) => maker.id === paired);
