@@ -1,3 +1,5 @@
+import { contentTypeFor, sharedFileId } from "../files/meta.ts";
+
 /**
  * Small apps the agent builds and hosts (tracker rank 21): static files, plus an optional `worker.js` that runs as a
  * Dynamic Worker with no bindings and no network. Stored in R2 as `apps/<name>/v<version>/<path>`, with
@@ -23,6 +25,7 @@ export const APP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 export const MAX_APP_FILES = 40;
 export const MAX_APP_BYTES = 2 * 1024 * 1024;
+export const MAX_APP_ASSET_BYTES = 25 * 1024 * 1024;
 const TEXT_TYPES: Record<string, string> = {
 	html: "text/html; charset=utf-8",
 	css: "text/css; charset=utf-8",
@@ -35,6 +38,115 @@ const TEXT_TYPES: Record<string, string> = {
 	csv: "text/plain; charset=utf-8",
 	webmanifest: "application/manifest+json",
 };
+
+const ALLOWED_ASSET_TYPES = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/gif",
+	"image/webp",
+	"image/avif",
+	"image/x-icon",
+	"video/mp4",
+	"video/quicktime",
+	"video/webm",
+	"audio/mpeg",
+	"audio/mp4",
+	"audio/wav",
+	"audio/ogg",
+	"font/woff",
+	"font/woff2",
+	"font/ttf",
+	"font/otf",
+	"application/pdf",
+	"text/plain",
+	"application/json",
+	"application/zip",
+]);
+const EXTRA_ASSET_TYPES: Record<string, string> = {
+	ico: "image/x-icon",
+	woff: "font/woff",
+	woff2: "font/woff2",
+	ttf: "font/ttf",
+	otf: "font/otf",
+};
+const REWRITABLE_TEXT = /\.(?:html|css|svg|m?js|json)$/i;
+
+export type PublishAppOptions = {
+	/** Timestamp for this version (defaults to Date.now()). */
+	readonly now?: number;
+	/** Shared files (id or link from generate_image, share_file, shared_files) to bundle into the app by relative path. */
+	readonly assets?: Readonly<Record<string, string>>;
+	/** Own PiTerm origins (PUBLIC_URL, FORMER_PUBLIC_URLS) whose `/files/<id>/…` and `/s/<id>/…` links are auto-bundled into the app. */
+	readonly sharedOrigins?: readonly string[];
+};
+
+const plainPath = (path: string) => FILE_PATH.test(path) && !path.split("/").some((part) => part === "." || part === "..");
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const baseMime = (type: string) => type.split(";")[0]!.trim().toLowerCase();
+
+function assetExtType(path: string): string | undefined {
+	const extension = path.includes(".") ? path.split(".").at(-1)!.toLowerCase() : "";
+	if (extension === "") return undefined;
+	if (EXTRA_ASSET_TYPES[extension] !== undefined) return EXTRA_ASSET_TYPES[extension];
+	const fromShared = contentTypeFor(path);
+	return fromShared === "application/octet-stream" ? undefined : fromShared;
+}
+
+function assetContentType(path: string, sourceName: string, storedType?: string): string {
+	if (storedType && baseMime(storedType) !== "application/octet-stream") return storedType;
+	return assetExtType(path) ?? assetExtType(sourceName) ?? "application/octet-stream";
+}
+
+/** Whether a bundled asset's target path and resolved MIME type are safe non-scriptable media/data (never HTML, JS, XML or SVG). */
+function allowedAsset(path: string, contentType: string): boolean {
+	const pathType = assetExtType(path);
+	if (pathType !== undefined && !ALLOWED_ASSET_TYPES.has(baseMime(pathType))) return false;
+	if (/\.(?:html?|xhtml|xml|svg|m?js|css|webmanifest)$/i.test(path)) return false;
+	return ALLOWED_ASSET_TYPES.has(baseMime(contentType));
+}
+
+function safeAssetName(name: string): string {
+	const cleaned = name.replace(/[^A-Za-z0-9._-]/g, "_");
+	if (cleaned === "" || cleaned === "." || cleaned === "..") return "file";
+	return /^[A-Za-z0-9_-]/.test(cleaned) ? cleaned : `file${cleaned}`;
+}
+
+/**
+ * Relative URL from `fromFile` to `toFile`. JS and JSON paths are kept relative to the app root (matching root pages
+ * that load scripts/data from `/<name>/`); HTML, CSS and SVG paths resolve relative to `fromFile`'s directory.
+ */
+function relativeAssetUrl(fromFile: string, toFile: string): string {
+	if (/\.(?:m?js|json)$/i.test(fromFile)) return toFile;
+	const fromDir = fromFile.split("/").slice(0, -1);
+	const toParts = toFile.split("/");
+	let shared = 0;
+	while (shared < fromDir.length && shared < toParts.length - 1 && fromDir[shared] === toParts[shared]) shared++;
+	return [...Array.from({ length: fromDir.length - shared }, () => ".."), ...toParts.slice(shared)].join("/");
+}
+
+function matchFileTail(rawTail: string, sourceName: string): string {
+	const encoded = encodeURIComponent(sourceName);
+	if (rawTail.startsWith(encoded)) return encoded;
+	if (rawTail.startsWith(sourceName)) return sourceName;
+	let tail = rawTail;
+	while (tail.length > 0) {
+		const last = tail[tail.length - 1]!;
+		if (last === "," || last === ";") {
+			tail = tail.slice(0, -1);
+			continue;
+		}
+		if (last === ")") {
+			const opens = (tail.match(/\(/g) ?? []).length;
+			const closes = (tail.match(/\)/g) ?? []).length;
+			if (closes > opens) {
+				tail = tail.slice(0, -1);
+				continue;
+			}
+		}
+		break;
+	}
+	return tail;
+}
 
 export function appContentType(path: string): string | undefined {
 	return TEXT_TYPES[path.split(".").at(-1)?.toLowerCase() ?? ""];
@@ -58,30 +170,155 @@ export async function currentApp(bucket: R2Bucket, name: string): Promise<AppMan
 	return object === null ? undefined : ((await object.json()) as AppManifest);
 }
 
-/** Throws with a message for the agent. */
-export async function publishApp(bucket: R2Bucket, name: string, files: Record<string, string>, now = Date.now()): Promise<AppManifest> {
+type SharedFileEntry = { readonly key: string; readonly name: string; readonly size: number; readonly contentType?: string };
+type BundledAsset = { readonly path: string; readonly id: string; readonly sourceKey: string; readonly contentType: string; readonly size: number };
+
+/**
+ * Publish a new version of `name`. Each version keeps its own copy of its files and bundled assets in
+ * `apps/<name>/v<version>/` so pinned public links and previews remain immutable and independent of later edits or
+ * shared-file deletions; `deleteApp` removes every version. Throws with a message for the agent.
+ */
+export async function publishApp(
+	bucket: R2Bucket,
+	name: string,
+	files: Record<string, string>,
+	nowOrOptions?: number | PublishAppOptions,
+	extraOptions?: PublishAppOptions,
+): Promise<AppManifest> {
+	const options: PublishAppOptions | undefined = typeof nowOrOptions === "number" ? extraOptions : (nowOrOptions ?? extraOptions);
+	const now = typeof nowOrOptions === "number" ? nowOrOptions : (options?.now ?? Date.now());
 	if (!APP_NAME.test(name)) throw new Error("an app name is lower-case letters, digits, and dashes, starting with a letter");
 	if (name === PUBLIC_PREFIX || name === PREVIEW_PREFIX) throw new Error(`"${name}" is reserved (public links and previews live under /${PUBLIC_PREFIX}/ and /${PREVIEW_PREFIX}/)`);
 	const paths = Object.keys(files);
 	if (paths.length === 0) throw new Error("an app needs at least one file (index.html)");
 	if (paths.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
-	let total = 0;
 	for (const path of paths) {
-		if (!FILE_PATH.test(path) || path.split("/").some((part) => part === "." || part === "..")) throw new Error(`${path} is not a plain relative path`);
+		if (!plainPath(path)) throw new Error(`${path} is not a plain relative path`);
 		if (appContentType(path) === undefined) throw new Error(`${path}: only text files (html, css, js, json, svg, txt, md, csv)`);
-		total += new TextEncoder().encode(files[path]).byteLength;
 	}
-	if (total > MAX_APP_BYTES) throw new Error(`the files total more than ${MAX_APP_BYTES / 1024 / 1024} MB`);
 	if (!paths.includes("index.html") && !paths.includes("worker.js")) throw new Error("an app needs index.html (or a worker.js that answers its pages)");
+
+	const lookupCache = new Map<string, SharedFileEntry | undefined>();
+	const lookupSharedFile = async (id: string): Promise<SharedFileEntry | undefined> => {
+		if (lookupCache.has(id)) return lookupCache.get(id);
+		const listed = await bucket.list({ prefix: `files/${id}/`, limit: 1, include: ["httpMetadata"] });
+		const object = listed.objects[0];
+		const entry = object === undefined ? undefined : { key: object.key, name: object.key.slice(`files/${id}/`.length), size: object.size, contentType: object.httpMetadata?.contentType };
+		lookupCache.set(id, entry);
+		return entry;
+	};
+
+	const occupied = new Set(paths);
+	const bundledAssets: BundledAsset[] = [];
+	const bundledPathById = new Map<string, string>();
+	for (const [path, ref] of Object.entries(options?.assets ?? {})) {
+		if (!plainPath(path)) throw new Error(`${path} is not a plain relative path`);
+		if (path === "worker.js") throw new Error("worker.js must be in files, not assets");
+		if (occupied.has(path)) throw new Error(`${path} is in both files and assets`);
+		const id = sharedFileId(ref);
+		if (id === undefined) throw new Error(`${path}: ${ref} is not a shared file id or link (see shared_files)`);
+		const found = await lookupSharedFile(id);
+		if (found === undefined) throw new Error(`${path}: there is no shared file ${id}`);
+		const contentType = assetContentType(path, found.name, found.contentType);
+		if (!allowedAsset(path, contentType)) throw new Error(`${path}: assets must be raster images, audio, video, fonts, PDF, or plain data (put HTML, CSS, JS, and SVG in files)`);
+		occupied.add(path);
+		bundledAssets.push({ path, id, sourceKey: found.key, contentType, size: found.size });
+		if (!bundledPathById.has(id)) bundledPathById.set(id, path);
+		if (paths.length + bundledAssets.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
+	}
+
+	const finalFiles: Record<string, string> = { ...files };
+	const hosts = [...new Set((options?.sharedOrigins ?? []).map((u) => URL.parse(u)?.host.toLowerCase()).filter((h): h is string => Boolean(h)))];
+	if (hosts.length > 0) {
+		const escapedHosts = hosts.map(escapeRegExp).join("|");
+		// Match own-origin http(s)://, protocol-relative //, and root-relative /files/<id>/ or /s/<id>/ links without matching mid-URL paths.
+		const urlPattern = new RegExp(`(?:(?<![A-Za-z0-9_./:-])(?:https?:)?\\/\\/(?:${escapedHosts})|(?<![A-Za-z0-9_./:-]))\\/(?:files|s)\\/([A-Za-z0-9_-]{22})\\/([^"'\`\\s<>?#\\\\;{}[\\]&]+)`, "gi");
+		let autoLookups = 0;
+		for (const filePath of paths) {
+			if (!REWRITABLE_TEXT.test(filePath)) continue;
+			const sourceText = finalFiles[filePath]!;
+			const matches = [...sourceText.matchAll(urlPattern)];
+			if (matches.length === 0) continue;
+			let rebuilt = "";
+			let cursor = 0;
+			for (const match of matches) {
+				const start = match.index;
+				// Don't rewrite a URL embedded as a query parameter value inside another URL (e.g. https://x.com/?u=https://...).
+				if (start > 0 && sourceText[start - 1] === "=" && /[?&][A-Za-z0-9_.-]+=$/.test(sourceText.slice(Math.max(0, start - 64), start))) continue;
+				const full = match[0];
+				const id = match[1]!;
+				const rawTail = match[2]!;
+				let targetPath = bundledPathById.get(id);
+				let found: SharedFileEntry | undefined;
+				if (targetPath !== undefined) {
+					found = lookupCache.get(id);
+				} else {
+					if (!lookupCache.has(id)) {
+						if (autoLookups >= MAX_APP_FILES) continue;
+						autoLookups++;
+					}
+					found = await lookupSharedFile(id);
+				}
+				if (found === undefined) continue;
+				const tail = matchFileTail(rawTail, found.name);
+				if (tail === "") continue;
+				if (targetPath === undefined) {
+					const safeName = safeAssetName(found.name);
+					const contentType = assetContentType(safeName, found.name, found.contentType);
+					if (!allowedAsset(safeName, contentType)) continue;
+					targetPath = `_files/${id}/${safeName}`;
+					let suffix = 1;
+					while (occupied.has(targetPath)) targetPath = `_files/${id}/asset-${suffix++}-${safeName}`;
+					occupied.add(targetPath);
+					bundledAssets.push({ path: targetPath, id, sourceKey: found.key, contentType, size: found.size });
+					bundledPathById.set(id, targetPath);
+					if (paths.length + bundledAssets.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
+				}
+				const urlLength = full.length - rawTail.length + tail.length;
+				rebuilt += sourceText.slice(cursor, start) + relativeAssetUrl(filePath, targetPath);
+				cursor = start + urlLength;
+			}
+			if (cursor > 0) finalFiles[filePath] = rebuilt + sourceText.slice(cursor);
+		}
+	}
+
+	const allPaths = [...paths, ...bundledAssets.map((asset) => asset.path)];
+	if (allPaths.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
+	const textTotal = paths.reduce((sum, path) => sum + new TextEncoder().encode(finalFiles[path]).byteLength, 0);
+	if (textTotal > MAX_APP_BYTES) throw new Error(`the files total more than ${MAX_APP_BYTES / 1024 / 1024} MB`);
+	const assetTotal = bundledAssets.reduce((sum, asset) => sum + asset.size, 0);
+	if (assetTotal > MAX_APP_ASSET_BYTES) throw new Error(`the assets total more than ${MAX_APP_ASSET_BYTES / 1024 / 1024} MB`);
+
 	const current = await currentApp(bucket, name);
 	if (current?.demo) throw new Error(`there is a demo called ${name}: pick another name for the app`);
 	const version = (current?.version ?? 0) + 1;
 	// An app from before createdAt was kept has none: its first publish is unknown, so this one doesn't say it was then.
 	const createdAt = current === undefined ? now : current.createdAt;
-	for (const path of paths) await bucket.put(fileKey(name, version, path), files[path], { httpMetadata: { contentType: appContentType(path) } });
-	const manifest: AppManifest = { name, version, files: paths.sort(), updatedAt: now, hasWorker: paths.includes("worker.js"), ...(createdAt === undefined ? {} : { createdAt }) };
-	await bucket.put(manifestKey(name), JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
-	return manifest;
+	const written: string[] = [];
+	try {
+		for (const path of paths) {
+			const key = fileKey(name, version, path);
+			await bucket.put(key, finalFiles[path]!, { httpMetadata: { contentType: appContentType(path) } });
+			written.push(key);
+		}
+		let writtenAssetBytes = 0;
+		for (const asset of bundledAssets) {
+			const source = await bucket.get(asset.sourceKey);
+			if (source === null) throw new Error(`${asset.path}: the shared file ${asset.id} is gone`);
+			writtenAssetBytes += source.size;
+			if (writtenAssetBytes > MAX_APP_ASSET_BYTES) throw new Error(`the assets total more than ${MAX_APP_ASSET_BYTES / 1024 / 1024} MB`);
+			const key = fileKey(name, version, asset.path);
+			const body = source.size === 0 ? new Uint8Array() : source.body.pipeThrough(new FixedLengthStream(source.size));
+			await bucket.put(key, body, { httpMetadata: { contentType: asset.contentType } });
+			written.push(key);
+		}
+		const manifest: AppManifest = { name, version, files: allPaths.sort(), updatedAt: now, hasWorker: paths.includes("worker.js"), ...(createdAt === undefined ? {} : { createdAt }) };
+		await bucket.put(manifestKey(name), JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
+		return manifest;
+	} catch (error) {
+		if (written.length > 0) await bucket.delete(written).catch(() => {});
+		throw error;
+	}
 }
 
 export async function listApps(bucket: R2Bucket): Promise<AppManifest[]> {

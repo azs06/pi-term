@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type ChatOf, mainChatOnly } from "../conversations/deliver.ts";
-import { createPreview, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
+import { createPreview, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_ASSET_BYTES, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
 
 /**
  * The agent's side of hosted apps: publish (a new version goes live), list, delete, preview (a 30-minute link the
@@ -29,7 +29,13 @@ const parameters = (canShare: boolean, canDemo: boolean) =>
 		...(canShare && { version: Type.Optional(Type.Number({ description: "share: the version to make public, the current one (from publish or list)" })) }),
 		files: Type.Optional(
 			Type.Record(Type.String(), Type.String(), {
-				description: "publish: every file of the app by relative path, e.g. {\"index.html\": \"…\", \"app.js\": \"…\"}; text only. A worker.js (an ES module exporting fetch) answers requests no file matches.",
+				description: "publish: every text file of the app by relative path, e.g. {\"index.html\": \"…\", \"app.js\": \"…\"}; text only. A worker.js (an ES module exporting fetch) answers requests no file matches.",
+			}),
+		),
+		assets: Type.Optional(
+			Type.Record(Type.String(), Type.String(), {
+				description:
+					"publish: raster images, audio, video, fonts, PDF, or plain data to bundle from shared files (id or link from generate_image, share_file, or shared_files) by relative path, e.g. {\"hero.jpg\": \"https://…/files/<id>/…\"} (put SVG in files). Reference them by that relative path in HTML/CSS.",
 			}),
 		),
 	});
@@ -58,6 +64,7 @@ export function appsExtension(
 	isJob: (conversationId: ConversationId) => boolean = () => false,
 	published: (conversationId: ConversationId, name: string) => void = () => {},
 	demo?: { readonly url: string; readonly publish: PublishDemo },
+	sharedOrigins: readonly string[] = [],
 ) {
 	const base = appsUrl.replace(/\/$/, "");
 	const demosBase = demo?.url.replace(/\/$/, "") ?? base;
@@ -75,7 +82,7 @@ export function appsExtension(
 			canShare
 				? `When the user wants an app public, use share with its current version: they approve or deny it in the app, then it's also served without sign-in at ${base}/${PUBLIC_PREFIX}/<name>/. Never share unasked; a public link is open to anyone who has it. The public link keeps serving the version they approved, so a new publish stays private until you share it again (with their OK). unshare takes the public link down.`
 				: `Only the user can make an app public, with the button under its link in the chat; a public link (${base}/${PUBLIC_PREFIX}/<name>/) keeps serving the version they approved, so a new publish stays private until they update it there. You can't make an app public.`
-		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, api/sum, never /style.css): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}${demoText}`,
+		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB, plus optional bundled media/binary assets via \`assets\` (up to ${MAX_APP_ASSET_BYTES / 1024 / 1024} MB, from generate_image or share_file: raster images, audio, video, fonts, PDF — put SVG in \`files\`, not \`assets\`). Pass \`{"hero.jpg": fileLinkOrId}\` in \`assets\` and use relative \`hero.jpg\` in HTML/CSS; own-origin \`/files/\` or \`/s/\` links left in \`files\` are also bundled and rewritten automatically (so don't pass the same file both ways), ensuring images load under the app's strict CSP and work in previews and public links. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, hero.jpg, api/sum, never /style.css or cross-origin URLs): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}${demoText}`,
 		parameters: parameters(canShare, demo !== undefined),
 		async execute(args, api, context) {
 			const action = args.action as string;
@@ -127,7 +134,7 @@ export function appsExtension(
 					return text(`Published demo ${args.name} v${made.version} (${made.files.length} files, ${size}): ${demosBase}/${args.name}/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.`);
 				}
 				if (action !== "publish") return text(`unknown action ${action}`, true);
-				const manifest = await publishApp(bucket, args.name, args.files ?? {});
+				const manifest = await publishApp(bucket, args.name, args.files ?? {}, { assets: args.assets, sharedOrigins });
 				published(api.conversationId, manifest.name);
 				return text(`Published ${manifest.name} v${manifest.version}: ${base}/${manifest.name}/ — give the user this link.`);
 			} catch (error) {
