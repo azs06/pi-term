@@ -366,7 +366,8 @@ describe("the check in such a run", () => {
 
 	it("names each call's card in full", () => {
 		expect(untrustedCall({ name: "app", arguments: { action: "publish", name: "t", files: { "index.html": "x" } } })?.what).toBe("Publish an app");
-		expect(untrustedCall({ name: "app", arguments: { action: "preview", name: "t" } })).toBeUndefined();
+		expect(untrustedCall({ name: "app", arguments: { action: "preview", name: "t" } })?.what).toBe("Preview an app");
+		expect(untrustedCall({ name: "app", arguments: { action: "list" } })).toBeUndefined();
 		expect(untrustedCall({ name: "send_email", arguments: { to: ["me"], subject: "S", text: "body" } })?.detail).toBe("To: me\nSubject: S\nReplies are lost (your address isn't known, so there's no Reply-To).\n\nbody");
 		// All of an email to the user, as one to anyone else: its HTML version and attachments go with the approval.
 		const owner = () => "me@example.com";
