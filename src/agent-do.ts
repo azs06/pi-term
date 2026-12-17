@@ -87,7 +87,7 @@ import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { machineFilePath, markdownPath, screenshotExtension } from "./screenshot.ts";
 import { CLAUDE_SESSION_ID, claudeCodeExtension, type MachineAccess } from "./claude-code/extension.ts";
-import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, workersAiMakers } from "./images/extension.ts";
+import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, providerImageModel, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -986,14 +986,38 @@ function workerSecret(env: Env, name: string): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-/** generate_image's models, in the order tried: those the user set a key for (opted into, and better), then Workers AI's (no key). */
-function imageMakers(env: Env): ImageMaker[] {
-	return [
-		...(env.IMAGES_OPENAI_API_KEY ? [openAiMaker(env.IMAGES_OPENAI_API_KEY)] : []),
-		...(env.IMAGES_GEMINI_API_KEY ? [geminiMaker(env.IMAGES_GEMINI_API_KEY)] : []),
-		...(env.IMAGES_OPENROUTER_API_KEY ? [openRouterMaker(env.IMAGES_OPENROUTER_API_KEY)] : []),
+/**
+ * generate_image's models: explicit IMAGES_* secrets first (opted in as defaults), then Workers AI's (no key),
+ * then chat-key models (OPENAI_API_KEY / GEMINI_API_KEY) as explicit-only (`default: false`) unless promoted via
+ * IMAGES_DEFAULT_MODEL or hidden via IMAGES_DISABLED.
+ */
+export function imageMakers(env: Env): ImageMaker[] {
+	const key = (value?: string) => value?.trim() || undefined;
+	const imagesOpenAi = key(env.IMAGES_OPENAI_API_KEY);
+	const imagesGemini = key(env.IMAGES_GEMINI_API_KEY);
+	const imagesOpenRouter = key(env.IMAGES_OPENROUTER_API_KEY);
+	const chatOpenAi = key(env.OPENAI_API_KEY);
+	const chatGemini = key(env.GEMINI_API_KEY);
+	const disabled = new Set((env.IMAGES_DISABLED ?? "").split(",").map((id) => id.trim().toLowerCase()).filter(Boolean));
+
+	const makers: ImageMaker[] = [
+		...(imagesOpenAi ? [openAiMaker(imagesOpenAi)] : []),
+		...(imagesGemini ? [geminiMaker(imagesGemini)] : []),
+		...(imagesOpenRouter ? [openRouterMaker(imagesOpenRouter)] : []),
 		...(env.AI ? workersAiMakers(env.AI) : []),
-	];
+		...(!imagesOpenAi && chatOpenAi ? [{ ...openAiMaker(chatOpenAi), default: false }] : []),
+		...(!imagesGemini && chatGemini ? [{ ...geminiMaker(chatGemini), default: false }] : []),
+	].filter((maker) => !disabled.has(maker.id.toLowerCase()));
+
+	const preferred = key(env.IMAGES_DEFAULT_MODEL)?.toLowerCase();
+	if (preferred) {
+		const index = makers.findIndex((maker) => maker.id.toLowerCase() === preferred);
+		if (index !== -1) {
+			const [chosen] = makers.splice(index, 1);
+			makers.unshift({ ...chosen, default: true });
+		}
+	}
+	return makers;
 }
 
 /**
@@ -1221,6 +1245,8 @@ export class AgentDO extends DurableObject<Env> {
 	private configServers: readonly McpServerConfig[] = [];
 	/** Whether the agent has its connectors (only with approvals on). */
 	private connectorsEnabled = false;
+	/** The deployment's configured image models (before per-agent overrides). */
+	private baseImageMakers: readonly ImageMaker[] = [];
 	private mcpFetch: typeof fetch | undefined;
 	/** Each connector's token reads and renewals, one at a time. */
 	private readonly tokenTurns = new TokenTurns();
@@ -1632,7 +1658,8 @@ export class AgentDO extends DurableObject<Env> {
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			// With several machines, a kept screenshot is embedded by the machine that has it (`/file?runner=`).
 			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)));
-			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension(images, env.FILES, env.PUBLIC_URL) : undefined;
+			this.baseImageMakers = images;
+			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension((conversationId) => this.imageMakersFor(conversationId), env.FILES, env.PUBLIC_URL) : undefined;
 			const files = filesExtension(
 				() => this.shares,
 				(conversationId, id) => this.recordPublished(conversationId as unknown as number, "file", id),
@@ -2842,7 +2869,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
-	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, whenMacSleeps?, shareUserMd?, extensions, tools?,
+	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, imageGen?, whenMacSleeps?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, brief?, requestId?}` makes one, `PATCH /agents/<id>` edits one
 	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
 	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
@@ -2856,7 +2883,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "" || rest === "/") {
 				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
 				// `connectors`: the servers an agent may be given (§18.3), when connectors are on.
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [], imageModels: this.baseImageMakers.map((maker) => maker.id), defaultImageModels: this.baseImageMakers.filter((maker) => maker.default !== false).map((maker) => maker.id) });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(this.withToday(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined)), { status: 201 });
@@ -7433,6 +7460,27 @@ export class AgentDO extends DurableObject<Env> {
 		const agentId = this.conversations.agentOf(conversationId);
 		const record = agentId === undefined || this.conversations.userConversation(conversationId) === undefined ? undefined : this.agents.live(agentId);
 		return record !== undefined && record.extensions.includes(extension) && (record.tools === undefined || record.tools.includes(tool));
+	}
+
+	/**
+	 * The image models a conversation may use: for a dedicated agent on a Gemini or GPT model, its `imageGen` override
+	 * promotes its provider's image model (`nano-banana` / `gpt-image`) to default when `true`, hides it when `false`,
+	 * and inherits the deployment's base list when unset (`undefined`). Main, threads, and other providers use the base list.
+	 */
+	private imageMakersFor(conversationId: ConversationId | undefined): readonly ImageMaker[] {
+		const agentId = conversationId === undefined ? undefined : this.agentCaps?.agentFor(conversationId);
+		if (agentId === undefined) return this.baseImageMakers;
+		const record = this.agents.live(agentId);
+		if (record === undefined || record.imageGen === undefined) return this.baseImageMakers;
+		const paired = providerImageModel(record.model.provider);
+		if (paired === undefined) return this.baseImageMakers;
+		const index = this.baseImageMakers.findIndex((maker) => maker.id === paired);
+		if (index === -1) return this.baseImageMakers;
+		if (record.imageGen) {
+			const chosen = this.baseImageMakers[index]!;
+			return [{ ...chosen, default: true }, ...this.baseImageMakers.filter((_, i) => i !== index)];
+		}
+		return this.baseImageMakers.filter((_, i) => i !== index);
 	}
 
 	/**

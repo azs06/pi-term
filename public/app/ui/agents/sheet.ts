@@ -23,6 +23,7 @@ import {
 	MAIN_CONVERSATION,
 	modelOptions,
 	pickerChoices,
+	providerImageInfo,
 	unsavedWords,
 } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
@@ -73,6 +74,8 @@ export type Sheet = {
 	briefOpen?: boolean;
 	/** Set when changing the model in the form clamped a previously chosen reasoning level to fit the new model. */
 	clampedThinking?: { from: string; to: string; model: string };
+	/** Stashed provider imageGen value when temporarily switching away to another model provider in the same edit. */
+	stashedImageGen?: { providerId: string; value: boolean | null };
 	top: number;
 	focus?: { selector: string; seq: number };
 };
@@ -100,15 +103,58 @@ export function setField<K extends keyof Fields>(key: number, field: K, value: F
 	}));
 }
 
-/** Change the model field and clamp an unsupported reasoning level to the nearest level the new model supports. */
+/** Change the model field, clamp an unsupported reasoning level, and reset/restore provider image gen across providers. */
 export function setModelField(key: number, modelValue: string): void {
 	change(key, (sheet) => {
 		const { level, clampedFrom } = clampThinkingLevelForModel(current().choices, modelValue, sheet.fields.thinkingLevel ?? "");
+		const hasImageGen = "imageGen" in sheet.fields;
+		let imagePatch: { imageGen?: boolean | null } = {};
+		let stashedImageGen = sheet.stashedImageGen;
+		if (hasImageGen) {
+			const prevId = providerImageInfo(sheet.fields.model)?.id;
+			const nextId = providerImageInfo(modelValue)?.id;
+			if (prevId !== nextId) {
+				if (nextId && stashedImageGen?.providerId === nextId) {
+					imagePatch = { imageGen: stashedImageGen.value };
+					stashedImageGen = undefined;
+				} else {
+					if (prevId && sheet.fields.imageGen !== null && stashedImageGen === undefined) {
+						stashedImageGen = { providerId: prevId, value: sheet.fields.imageGen };
+					}
+					imagePatch = { imageGen: null };
+				}
+			}
+		}
 		return {
-			fields: { ...sheet.fields, model: modelValue, thinkingLevel: level },
+			fields: { ...sheet.fields, model: modelValue, thinkingLevel: level, ...imagePatch },
 			clampedThinking: clampedFrom ? { from: clampedFrom, to: level, model: modelValue } : undefined,
+			stashedImageGen,
 		};
 	});
+}
+
+/** Toggle provider-paired image generation (Nano Banana 3 / GPT Image); turning it on also enables the `images` tool. */
+export function setImageGenField(key: number, enabled: boolean): void {
+	change(key, (sheet) => ({
+		fields: {
+			...sheet.fields,
+			imageGen: enabled,
+			...(enabled && !sheet.fields.extensions.includes("images") ? { extensions: [...sheet.fields.extensions, "images"] } : {}),
+		},
+		stashedImageGen: undefined,
+	}));
+}
+
+/** Update extensions; disabling `images` also clears provider-paired image generation so the switch stays in sync. */
+export function setExtensionsField(key: number, extensions: string[]): void {
+	change(key, (sheet) => ({
+		fields: {
+			...sheet.fields,
+			extensions,
+			...(!extensions.includes("images") && sheet.fields.imageGen !== null ? { imageGen: null } : {}),
+		},
+		...(!extensions.includes("images") ? { stashedImageGen: undefined } : {}),
+	}));
 }
 
 /** Focus what `selector` finds in the form once it is drawn. */
@@ -252,7 +298,7 @@ export function sheetUnsaved(sheet: Sheet | undefined = shown()): string | undef
 
 export function discardSheetEdits(): void {
 	const sheet = shown();
-	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, theirs: undefined, clampedThinking: undefined, errors: {} });
+	if (sheet) change(sheet.key, { fields: sheet.pristine ?? sheet.fields, theirs: undefined, clampedThinking: undefined, stashedImageGen: undefined, errors: {} });
 }
 
 
@@ -342,7 +388,7 @@ function saved(key: number, sent: Fields, record: Agent): void {
 		const fresh = fieldsOf({ id: now.id, record });
 		const fields = { ...fresh };
 		for (const field of Object.keys(now.fields) as (keyof Fields)[]) if (JSON.stringify(now.fields[field]) !== JSON.stringify(sent[field])) (fields as Record<string, unknown>)[field] = now.fields[field];
-		return { busy: false, record, fields, pristine: fresh, theirs: undefined, clampedThinking: undefined, errors: {} };
+		return { busy: false, record, fields, pristine: fresh, theirs: undefined, clampedThinking: undefined, stashedImageGen: undefined, errors: {} };
 	});
 }
 

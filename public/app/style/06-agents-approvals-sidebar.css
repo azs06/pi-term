@@ -86,7 +86,8 @@
 .agent-delete .setting {
 	padding-inline: 0;
 }
-.agent-share {
+.agent-share,
+.agent-image-gen {
 	padding-inline: 0;
 }
 /* The tile stays level with the input whatever error shows under it */

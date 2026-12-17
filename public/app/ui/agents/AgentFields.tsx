@@ -14,6 +14,7 @@ import {
 	dollars,
 	extensionLabel,
 	normalizeThinkingLevel,
+	providerImageInfo,
 	severalMachines,
 	type SummaryAgent,
 	textCount,
@@ -35,7 +36,7 @@ import { type Agent, words } from "./agents.ts";
 import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { useMainName } from "./main.ts";
-import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setField, setModelField, type Sheet } from "./sheet.ts";
+import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
 
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
@@ -108,6 +109,39 @@ function ReasoningField({ sheet }: { sheet: Sheet }) {
 			{error && (
 				<small className="agent-error" role="alert">
 					{error}
+				</small>
+			)}
+		</div>
+	);
+}
+
+function ImageGenField({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	const { data } = useQuery(agentsQuery);
+	const offered = (data?.offered as string[] | undefined) ?? [];
+	const imageModels = (data?.imageModels as string[] | undefined) ?? [];
+	const defaultImageModels = (data?.defaultImageModels as string[] | undefined) ?? [];
+	const info = providerImageInfo(fields.model);
+	if (!info || !offered.includes("images") || !imageModels.includes(info.id)) return null;
+	const effectiveOn = fields.imageGen === null ? defaultImageModels.includes(info.id) : Boolean(fields.imageGen);
+	const checked = effectiveOn && fields.extensions.includes("images");
+	const stateNote = checked
+		? `Turn off to disable ${info.label} for this agent.`
+		: fields.imageGen === false
+			? `Disabled for this agent.`
+			: `Currently only used if asked for by name.`;
+	return (
+		<div className="agent-field" data-field="imageGen">
+			<label className="setting agent-image-gen">
+				<span className="setting-text">
+					<span>{info.title}</span>
+					<small>{`Use ${info.label} (${info.cost}) as this agent's default image model. ${stateNote}`}</small>
+				</span>
+				<input type="checkbox" className="switch" role="switch" checked={checked} onChange={(event) => setImageGenField(key, event.target.checked)} />
+			</label>
+			{errors.imageGen && (
+				<small className="agent-error" role="alert">
+					{errors.imageGen}
 				</small>
 			)}
 		</div>
@@ -659,6 +693,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
 			</Field>
 			<ReasoningField sheet={sheet} />
+			<ImageGenField sheet={sheet} />
 			<RunsField sheet={sheet} />
 			<fieldset className="agent-field agent-daily">
 				<legend className="agent-field-label">Daily limits</legend>
@@ -708,7 +743,7 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 				<div className="agent-chips" role="group" aria-label="Tools">
 					{offered.length === 0 && <small>{sheet.busy ? "Loading…" : "No tools configured."}</small>}
 					{offered.map((name) => (
-						<button key={name} type="button" className="agent-chip" data-tool={name} aria-pressed={fields.extensions.includes(name)} onClick={() => set("extensions", agentToolToggle(fields.extensions, name).extensions)}>
+						<button key={name} type="button" className="agent-chip" data-tool={name} aria-pressed={fields.extensions.includes(name)} onClick={() => setExtensionsField(key, agentToolToggle(fields.extensions, name).extensions)}>
 							{extensionLabel(name)}
 						</button>
 					))}

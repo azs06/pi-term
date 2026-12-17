@@ -56,13 +56,17 @@ export interface Env {
 	ASSETS: Fetcher;
 	DEEPSEEK_API_KEY?: string;
 	/**
-	 * Optional image-model keys for generate_image (src/images/), tried before Workers AI's models; each unset, that model is
-	 * off. Not the usual OPENAI_API_KEY/GEMINI_API_KEY/OPENROUTER_API_KEY names: pi-ai reads those as chat-model credentials
-	 * (OPENAI_API_KEY is `openai-api` below; GEMINI_API_KEY is `google`).
+	 * Optional image-model keys for generate_image (src/images/), tried before Workers AI's models. When unset, OPENAI_API_KEY
+	 * and GEMINI_API_KEY still register `gpt-image` and `nano-banana` as explicit-only (`model` must be named), so chat keys
+	 * don't silently bill paid image calls ahead of Workers AI.
 	 */
 	IMAGES_OPENAI_API_KEY?: string;
 	IMAGES_GEMINI_API_KEY?: string;
 	IMAGES_OPENROUTER_API_KEY?: string;
+	/** Optional model id promoted to the front of generate_image's default order without setting an IMAGES_* secret. */
+	IMAGES_DEFAULT_MODEL?: string;
+	/** Optional comma-separated model ids hidden from generate_image (e.g. "nano-banana,gpt-image" on a free-tier key). */
+	IMAGES_DISABLED?: string;
 	/** The user's Anthropic API key: Claude models, and the fallback while the Mac sleeps (else DeepSeek Flash). */
 	ANTHROPIC_API_KEY?: string;
 	/** The user's OpenAI API key: GPT models on `openai-api` (src/openai-models.ts), apart from the Mac's ChatGPT login. */

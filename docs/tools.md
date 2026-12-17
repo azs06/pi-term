@@ -24,9 +24,9 @@ Models are tried in this order, and a failure moves on to the next. The agent ca
 
 | Model | Needs | ~$/image |
 |---|---|---|
-| `gpt-image`: OpenAI GPT Image 2.5 Flare | `IMAGES_OPENAI_API_KEY` secret | 0.05 |
-| `nano-banana`: Google Nano Banana 2.1 (paid tier, SynthID-marked) | `IMAGES_GEMINI_API_KEY` secret | 0.03 |
+| `gpt-image`: OpenAI GPT Image 2.5 Flare | `IMAGES_OPENAI_API_KEY` (default) or `OPENAI_API_KEY` (on-demand) | 0.05 |
+| `nano-banana`: Google Nano Banana 3 (paid tier, SynthID-marked) | `IMAGES_GEMINI_API_KEY` (default) or `GEMINI_API_KEY` (on-demand) | 0.03 |
 | `flux-3`: FLUX 3 Image via OpenRouter | `IMAGES_OPENROUTER_API_KEY` secret | 0.05 |
 | `flux-2-klein-4b`, `flux-1-schnell`, `flux-2-klein-9b`, `lucid-origin` (Workers AI) | nothing (the AI binding) | 0.001, <0.001, 0.015, 0.03 |
 
-Without any key, the default is FLUX.2 [klein] 4B on Workers AI, billed in neurons (10,000 a day free, about 95 pictures). Each key you set puts its model ahead of Workers AI's. The secrets are prefixed `IMAGES_` so pi doesn't also take them as chat-model credentials (`npx wrangler secret put IMAGES_OPENAI_API_KEY`).
+Without any `IMAGES_*` key, default calls use FLUX.2 [klein] 4B on Workers AI, billed in neurons (10,000 a day free, about 95 pictures). Setting an `IMAGES_*` secret puts its model ahead of Workers AI's in the default order (`npx wrangler secret put IMAGES_OPENAI_API_KEY`). Setting only a chat key (`OPENAI_API_KEY` or `GEMINI_API_KEY`) makes `gpt-image` or `nano-banana` available on-demand when `model` is named, without billing paid images on default calls or breaking free-tier Gemini keys. To promote any available model to default without duplicating a secret, set the `IMAGES_DEFAULT_MODEL` var (e.g. `nano-banana`); to hide models completely, set `IMAGES_DISABLED` to a comma-separated list of model ids (e.g. `nano-banana,gpt-image`). Dedicated agents on Gemini or GPT models also have a per-agent toggle in Agent Settings (`imageGen`): unset inherits the deployment's image list, on promotes `nano-banana` / `gpt-image` to that agent's default image model, and off disables `nano-banana` / `gpt-image` for that agent.

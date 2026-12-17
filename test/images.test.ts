@@ -2,8 +2,9 @@ import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
-import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { geminiMaker, imageFileName, type ImageMaker, openAiMaker, openRouterMaker, sniffImage, workersAiMakers } from "../src/images/extension.ts";
+import { imageMakers, setAgentDepsFactory } from "../src/agent-do.ts";
+import type { Env } from "../src/index.ts";
+import { geminiMaker, imageFileName, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, sniffImage, workersAiMakers } from "../src/images/extension.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -13,9 +14,10 @@ const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 let makers: ImageMaker[];
 let asked: { id: string; prompt: string; width: number; height: number }[];
 
-const maker = (id: string, make: () => Promise<{ bytes: Uint8Array; mimeType: string }>): ImageMaker => ({
+const maker = (id: string, make: () => Promise<{ bytes: Uint8Array; mimeType: string }>, options?: { default?: boolean }): ImageMaker => ({
 	id,
 	label: `${id} label`,
+	...(options?.default === undefined ? {} : { default: options.default }),
 	make: async ({ prompt, width, height }) => {
 		asked.push({ id, prompt, width, height });
 		return make();
@@ -98,6 +100,193 @@ describe("generate_image", () => {
 		expect(text).toContain("Tool generate_image is not available");
 		expect(asked).toEqual([]);
 	});
+
+	it("skips on-demand models on default calls unless explicitly named, and never silently bills them when no default exists", async () => {
+		makers = [
+			maker("cheap", async () => ({ bytes: PNG, mimeType: "image/png" })),
+			maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+		];
+		const def = await toolResult({ prompt: "a cat" }, "images-ondemand-default");
+		expect(def.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["cheap"]);
+		expect(def.text).toContain("Drew it with cheap");
+
+		asked = [];
+		makers = [
+			maker("broken", async () => Promise.reject(new Error("out of neurons"))),
+			maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+		];
+		const failedDefault = await toolResult({ prompt: "a cat" }, "images-ondemand-no-fallback");
+		expect(failedDefault.isError).toBe(true);
+		expect(asked.map((a) => a.id)).toEqual(["broken"]);
+		expect(failedDefault.text).toBe("Could not draw it. broken: out of neurons");
+
+		asked = [];
+		const explicit = await toolResult({ prompt: "a cat", model: "paid" }, "images-ondemand-explicit");
+		expect(explicit.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["paid"]);
+		expect(explicit.text).toContain("Drew it with paid");
+
+		const ext = imagesExtension(makers, env.FILES!, "https://pi.soikat.dev");
+		const desc = ext.tools?.[0]?.description ?? "";
+		expect(desc).toContain("Default models");
+		expect(desc).toContain("On-demand models");
+
+		// Per-conversation section is omitted when active matches base, and emitted when overridden.
+		const scoped = imagesExtension((cid) => (cid === (99 as never) ? [makers[0]!] : makers), env.FILES!, "https://pi.soikat.dev");
+		const sec = scoped.sections?.[0];
+		expect(sec?.render({ conversationId: 1 as never } as never, undefined as never)).toBeUndefined();
+		const overridden = sec?.render({ conversationId: 99 as never } as never, undefined as never);
+		expect(overridden).toContain("Image generation models for this agent");
+		expect(overridden).toContain("broken");
+		expect(overridden).not.toContain("paid");
+
+		// With only on-demand makers and no default model, default call refuses rather than billing silently.
+		asked = [];
+		makers = [maker("paid", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false })];
+		const onlyOnDemandDefault = await toolResult({ prompt: "a cat" }, "images-ondemand-only-default");
+		expect(onlyOnDemandDefault.isError).toBe(true);
+		expect(onlyOnDemandDefault.text).toContain("No default image model is configured");
+		expect(asked).toEqual([]);
+
+		const onlyOnDemandExplicit = await toolResult({ prompt: "a cat", model: "paid" }, "images-ondemand-only-explicit");
+		expect(onlyOnDemandExplicit.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["paid"]);
+	});
+
+	it("honors tri-state per-agent imageGen setting for Gemini and GPT agents without breaking keyed defaults", async () => {
+		const googleFaux = fauxProvider({ provider: "google", models: [{ id: "gemini-4-neon" }] });
+		const openaiFaux = fauxProvider({ provider: "openai-api", models: [{ id: "gpt-6.1-sol" }] });
+		makers = [
+			maker("flux-2-klein-4b", async () => ({ bytes: PNG, mimeType: "image/png" })),
+			maker("nano-banana", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+			maker("gpt-image", async () => ({ bytes: JPEG, mimeType: "image/jpeg" })),
+		];
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(faux.provider);
+			models.setProvider(googleFaux.provider);
+			models.setProvider(openaiFaux.provider);
+			return { models, model: { provider: "faux", modelId: "tools" }, images: makers };
+		});
+
+		const stub = env.AGENT.get(env.AGENT.idFromName("images-per-agent"));
+		const listed = (await (await stub.fetch("https://agent/agents")).json()) as { imageModels: string[]; defaultImageModels: string[] };
+		expect(listed.imageModels).toEqual(["flux-2-klein-4b", "nano-banana", "gpt-image"]);
+		expect(listed.defaultImageModels).toEqual(["flux-2-klein-4b", "gpt-image"]);
+
+		const createRes = await stub.fetch("https://agent/agents", {
+			method: "POST",
+			body: JSON.stringify({
+				name: "Gemini Artist",
+				purpose: "Make visuals",
+				model: { provider: "google", modelId: "gemini-4-neon" },
+				extensions: ["images"],
+			}),
+		});
+		expect(createRes.status).toBe(201);
+		const created = (await createRes.json()) as { id: string; conversationId: number; imageGen?: boolean };
+		expect(created.imageGen).toBeUndefined();
+
+		const runAgentTool = async (provider: typeof googleFaux, conversationId: number, args: Record<string, string>) => {
+			let seen: { content: { type: string; text?: string }[]; isError?: boolean } | undefined;
+			provider.setResponses([
+				fauxAssistantMessage([fauxToolCall("generate_image", args)], { stopReason: "toolUse" }),
+				(context) => {
+					seen = (context.messages as { role: string }[]).findLast((m) => m.role === "toolResult") as typeof seen;
+					return fauxAssistantMessage("done");
+				},
+			]);
+			const { submissionId } = (await (await stub.fetch(`https://agent/submit?conversation=${conversationId}`, { method: "POST", body: JSON.stringify({ text: "go" }) })).json()) as { submissionId: number };
+			await stub.fetch(`https://agent/wait?submission=${submissionId}&conversation=${conversationId}`);
+			return { text: seen?.content.map((c) => c.text ?? "").join("") ?? "", isError: seen?.isError };
+		};
+
+		// Unset imageGen inherits the deployment list: Workers AI default, nano-banana callable on-demand.
+		asked = [];
+		const inheritDefault = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox" });
+		expect(inheritDefault.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["flux-2-klein-4b"]);
+
+		asked = [];
+		const inheritExplicit = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox", model: "nano-banana" });
+		expect(inheritExplicit.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["nano-banana"]);
+
+		// Explicitly disabling imageGen hides nano-banana from this Gemini agent.
+		const disabledRes = await stub.fetch(`https://agent/agents/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ imageGen: false }),
+		});
+		expect(((await disabledRes.json()) as { imageGen?: boolean }).imageGen).toBe(false);
+
+		asked = [];
+		const offExplicit = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox", model: "nano-banana" });
+		expect(offExplicit.isError).toBe(true);
+		expect(offExplicit.text).toContain('There is no image model "nano-banana"');
+
+		// Enabling imageGen promotes nano-banana to this Gemini agent's default.
+		const enabledRes = await stub.fetch(`https://agent/agents/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ imageGen: true }),
+		});
+		expect(enabledRes.status).toBe(200);
+		expect(((await enabledRes.json()) as { imageGen?: boolean }).imageGen).toBe(true);
+
+		asked = [];
+		const onDefault = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox" });
+		expect(onDefault.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["nano-banana"]);
+
+		// Switching to GPT with explicit imageGen: true preserves true (re-enable after provider switch).
+		const switchedOnRes = await stub.fetch(`https://agent/agents/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ model: { provider: "openai-api", modelId: "gpt-6.1-sol" }, imageGen: true }),
+		});
+		expect(((await switchedOnRes.json()) as { imageGen?: boolean }).imageGen).toBe(true);
+
+		asked = [];
+		const gptOn = await runAgentTool(openaiFaux, created.conversationId, { prompt: "a fox" });
+		expect(gptOn.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["gpt-image"]);
+
+		// Switching model from chat (/configure -> followModel) across provider families resets imageGen to unset (inherit).
+		const confRes = await stub.fetch(`https://agent/configure?conversation=${created.conversationId}`, {
+			method: "POST",
+			body: JSON.stringify({ model: { provider: "google", modelId: "gemini-4-neon" } }),
+		});
+		expect(confRes.status).toBe(200);
+		const afterConfigure = (await (await stub.fetch(`https://agent/agents/${created.id}`)).json()) as { imageGen?: boolean };
+		expect(afterConfigure.imageGen).toBeUndefined();
+
+		// Existing/new GPT agent with unset imageGen inherits a deployment-default gpt-image (no regression).
+		const gptAgentRes = await stub.fetch("https://agent/agents", {
+			method: "POST",
+			body: JSON.stringify({
+				name: "GPT Artist",
+				purpose: "Make visuals",
+				model: { provider: "openai-api", modelId: "gpt-6.1-sol" },
+				extensions: ["images"],
+			}),
+		});
+		const gptAgent = (await gptAgentRes.json()) as { id: string; conversationId: number; imageGen?: boolean };
+		expect(gptAgent.imageGen).toBeUndefined();
+
+		asked = [];
+		const gptInherited = await runAgentTool(openaiFaux, gptAgent.conversationId, { prompt: "a fox", model: "gpt-image" });
+		expect(gptInherited.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["gpt-image"]);
+
+		// Turning imageGen off on the GPT agent overrides even a keyed deployment default.
+		await stub.fetch(`https://agent/agents/${gptAgent.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ imageGen: false }),
+		});
+		asked = [];
+		const gptDisabled = await runAgentTool(openaiFaux, gptAgent.conversationId, { prompt: "a fox", model: "gpt-image" });
+		expect(gptDisabled.isError).toBe(true);
+		expect(gptDisabled.text).toContain('There is no image model "gpt-image"');
+	});
 });
 
 describe("Workers AI image models", () => {
@@ -138,7 +327,7 @@ describe("Workers AI image models", () => {
 
 		const parts = [{ text: "Here you go" }, { inlineData: { mimeType: "image/jpeg", data: b64(JPEG) } }];
 		expect(await geminiMaker("g-key", answer({ candidates: [{ content: { parts } }] })).make(request)).toEqual({ bytes: JPEG, mimeType: "image/jpeg" });
-		expect(sent[1].url).toContain("/models/gemini-nano-banana-2.1:generateContent");
+		expect(sent[1].url).toContain("/models/gemini-nano-banana-3:generateContent");
 		expect(sent[1].headers.get("x-goog-api-key")).toBe("g-key");
 		expect(sent[1].body.generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" } });
 
@@ -147,6 +336,42 @@ describe("Workers AI image models", () => {
 
 		await expect(openAiMaker("sk-o", answer({ error: { message: "billing hard limit reached" } }, 400)).make(request)).rejects.toThrow("HTTP 400: {\"error\":{\"message\":\"billing hard limit");
 		await expect(geminiMaker("g", answer({ candidates: [{ content: { parts: [{ text: "I can't draw that" }] } }] })).make(request)).rejects.toThrow("no image");
+	});
+
+	it("registers chat-key image models as on-demand and honors IMAGES_DEFAULT_MODEL and IMAGES_DISABLED", () => {
+		const fakeAi = { run: async () => ({}) } as unknown as Ai;
+		const summary = (partial: Record<string, unknown>) => imageMakers(partial as unknown as Env).map((m) => ({ id: m.id, default: m.default !== false }));
+		expect(summary({})).toEqual([]);
+		expect(summary({ GEMINI_API_KEY: "   ", OPENAI_API_KEY: "  " })).toEqual([]);
+		expect(summary({ GEMINI_API_KEY: "g-chat-key", OPENAI_API_KEY: "sk-chat", AI: fakeAi })).toEqual([
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+			{ id: "gpt-image", default: false },
+			{ id: "nano-banana", default: false },
+		]);
+		expect(summary({ IMAGES_GEMINI_API_KEY: "g-img-key", GEMINI_API_KEY: "g-chat-key", IMAGES_OPENAI_API_KEY: "sk-img", OPENAI_API_KEY: "sk-chat", AI: fakeAi })).toEqual([
+			{ id: "gpt-image", default: true },
+			{ id: "nano-banana", default: true },
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+		]);
+		expect(summary({ GEMINI_API_KEY: "g-chat-key", AI: fakeAi, IMAGES_DEFAULT_MODEL: "nano-banana" })).toEqual([
+			{ id: "nano-banana", default: true },
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+		]);
+		expect(summary({ GEMINI_API_KEY: "g-chat-key", OPENAI_API_KEY: "sk-chat", AI: fakeAi, IMAGES_DISABLED: " nano-banana , GPT-IMAGE ", IMAGES_DEFAULT_MODEL: "nano-banana" })).toEqual([
+			{ id: "flux-2-klein-4b", default: true },
+			{ id: "flux-1-schnell", default: true },
+			{ id: "flux-2-klein-9b", default: true },
+			{ id: "lucid-origin", default: true },
+		]);
 	});
 
 	it("names files from the prompt", () => {
