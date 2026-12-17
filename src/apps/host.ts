@@ -1,3 +1,4 @@
+import { contentTypeFor } from "../files/meta.ts";
 import { type AppManifest, appContentType, currentApp, fileKeyOf, listApps, PREVIEW_PREFIX, previewApp, PUBLIC_PREFIX, publicApp } from "./store.ts";
 
 /**
@@ -23,6 +24,12 @@ const HEADERS = {
 	"x-content-type-options": "nosniff",
 	"referrer-policy": "no-referrer",
 	"cache-control": "no-store",
+};
+
+/** Sandboxed headers for binary/media app assets: safe when opened directly in a tab, while still embeddable via <img>/<video>/<audio>. */
+const ASSET_HEADERS = {
+	...HEADERS,
+	"content-security-policy": "default-src 'none'; img-src 'self' data:; media-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox",
 };
 
 // Public links and previews are for whoever has the link, not for search engines.
@@ -75,10 +82,13 @@ async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | u
 	if (rest.length === 0) return Response.redirect(`${new URL(request.url).origin}${base}`, 302);
 	if (app.demo) return serveDemoFile(request, env, app, base, rest);
 	const path = rest.join("/") || "index.html";
-	if (app.files.includes(path) && path !== "worker.js" && request.method === "GET") {
+	if (app.files.includes(path) && path !== "worker.js" && (request.method === "GET" || request.method === "HEAD")) {
 		const object = await env.FILES.get(fileKeyOf(app, path));
 		if (object === null) return page("<h1>Missing file</h1>", 404);
-		return new Response(object.body, { headers: { ...HEADERS, "content-type": appContentType(path) ?? "application/octet-stream" } });
+		const stored = object.httpMetadata?.contentType;
+		const contentType = stored && stored !== "application/octet-stream" ? stored : (appContentType(path) ?? contentTypeFor(path));
+		const baseHeaders = appContentType(path) === undefined ? ASSET_HEADERS : HEADERS;
+		return new Response(request.method === "HEAD" ? null : object.body, { headers: { ...baseHeaders, "content-type": contentType } });
 	}
 	if (!app.hasWorker) return page("<h1>Not found</h1>", 404);
 	if (env.LOADER === undefined) return page("<h1>This app's worker can't run here (no Worker Loader binding)</h1>", 501);
