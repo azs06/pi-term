@@ -87,7 +87,7 @@ export function devVars(): Record<string, string> {
 }
 
 /** The Worker's key for each provider it calls itself (src/agent-do.ts createAgentDeps). */
-const PROVIDER_KEYS: Readonly<Record<string, string>> = { anthropic: "ANTHROPIC_API_KEY", deepseek: "DEEPSEEK_API_KEY", "openai-api": "OPENAI_API_KEY" };
+const PROVIDER_KEYS: Readonly<Record<string, string>> = { anthropic: "ANTHROPIC_API_KEY", deepseek: "DEEPSEEK_API_KEY", google: "GEMINI_API_KEY", "openai-api": "OPENAI_API_KEY", "opencode-go": "OPENCODE_API_KEY" };
 
 /**
  * The secrets the eval's Worker gets: the keys of the models under test, and the two the Worker's own helpers use

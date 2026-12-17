@@ -21,10 +21,13 @@ function completionsStream(text: string, model: string): Response {
 
 it("serves OpenCode Go's models only with OPENCODE_API_KEY, each of the picker's among them", () => {
 	const go = MODEL_CHOICES.filter((each) => each.provider === "opencode-go");
-	expect(go.map((each) => each.modelId)).toEqual(["deepseek-v4-pro", "deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash"]);
+	expect(go.map((each) => each.modelId)).toEqual(["deepseek-v4-pro", "deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash", "gemini-4-argon"]);
 	for (const choice of go) expect(workerDeps({}).models.getModel(choice.provider, choice.modelId), choice.modelId).toBeUndefined();
 	const { models } = workerDeps({ OPENCODE_API_KEY: "go-test" });
-	for (const choice of go) expect(models.getModel(choice.provider, choice.modelId), choice.modelId).toMatchObject({ provider: "opencode-go", baseUrl: "https://opencode.ai/inference/go/openai/v1" });
+	for (const choice of go) {
+		const expectedBase = choice.modelId === "gemini-4-argon" ? "https://opencode.ai/inference/go/google/v1beta" : "https://opencode.ai/inference/go/openai/v1";
+		expect(models.getModel(choice.provider, choice.modelId), choice.modelId).toMatchObject({ provider: "opencode-go", baseUrl: expectedBase });
+	}
 });
 
 it("answers a relayed model that can't with Go's Flash before DeepSeek's own, once the key is set", () => {
@@ -117,4 +120,25 @@ it("streams a reply with the key and the conversation's session id, stamped `ope
 	const call = callFrom(reply, "agent", 0, (provider) => provider === "openai" || provider === "openai-codex");
 	expect(call).toMatchObject({ model: "opencode-go/glm-5.3-flash", input: 1000, output: 20 });
 	expect(call?.cost).toBeCloseTo((1000 * 0.15 + 20 * 0.5) / 1e6, 10);
+});
+
+it("streams OpenCode Go's Gemini model over google-generative-ai with session and client headers", async () => {
+	const body = `data: ${JSON.stringify({
+		responseId: "resp_go_gem",
+		candidates: [{ content: { role: "model", parts: [{ text: "Hello from Go Gemini." }] }, finishReason: "STOP" }],
+		usageMetadata: { promptTokenCount: 500, candidatesTokenCount: 10, totalTokenCount: 510 },
+	})}\n\n`;
+	const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(body, { headers: { "content-type": "text/event-stream" } }));
+	vi.stubGlobal("fetch", fetcher);
+	const { models } = workerDeps({ OPENCODE_API_KEY: "go-test" });
+	const model = models.getModel("opencode-go", "gemini-4-argon")!;
+	const reply = (await models.streamSimple(model, { messages: [{ role: "user", content: "hi", timestamp: 1 }] }, { sessionId: "session-9" }).result()) as AssistantMessage;
+	expect(reply.errorMessage).toBeUndefined();
+	expect(reply).toMatchObject({ provider: "opencode-go", model: "gemini-4-argon", stopReason: "stop", content: [{ type: "text", text: "Hello from Go Gemini." }] });
+	const [url, init] = fetcher.mock.calls[0];
+	expect(String(url)).toBe("https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse");
+	const headers = new Headers(init?.headers);
+	expect(headers.get("x-goog-api-key")).toBe("go-test");
+	expect(headers.get("x-opencode-session")).toBe("session-9");
+	expect(headers.get("x-opencode-client")).toBe("pi-term");
 });

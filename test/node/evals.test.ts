@@ -504,9 +504,11 @@ describe("eval evidence", () => {
 
 describe("eval harness", () => {
 	it("gives the Worker only model keys: the models under test, and its helpers' two", () => {
-		const vars = { ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d", OPENAI_API_KEY: "o", GITHUB_APP_PRIVATE_KEY: "g", TELEGRAM_BOT_TOKEN: "t", CONNECTORS_KEY: "c", BRAVE_API_KEY: "b" };
+		const vars = { ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d", OPENAI_API_KEY: "o", GEMINI_API_KEY: "gm", OPENCODE_API_KEY: "oc", GITHUB_APP_PRIVATE_KEY: "g", TELEGRAM_BOT_TOKEN: "t", CONNECTORS_KEY: "c", BRAVE_API_KEY: "b" };
 		expect(workerVars(vars, [{ provider: "deepseek", modelId: "deepseek-flash" }])).toEqual({ ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d" });
 		expect(workerVars(vars, [{ provider: "openai-api", modelId: "gpt" }])).toEqual({ ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d", OPENAI_API_KEY: "o" });
+		expect(workerVars(vars, [{ provider: "google", modelId: "gemini-4-neon" }])).toEqual({ ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d", GEMINI_API_KEY: "gm" });
+		expect(workerVars(vars, [{ provider: "opencode-go", modelId: "gemini-4-argon" }])).toEqual({ ANTHROPIC_API_KEY: "a", DEEPSEEK_API_KEY: "d", OPENCODE_API_KEY: "oc" });
 		expect(workerVars({ DEEPSEEK_API_KEY: "d" }, [{ provider: "deepseek", modelId: "deepseek-flash" }])).toEqual({ DEEPSEEK_API_KEY: "d" });
 		expect(() => workerVars(vars, [{ provider: "openai-codex", modelId: "x" }])).toThrow(/no key for provider openai-codex/);
 	});
