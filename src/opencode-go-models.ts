@@ -1,5 +1,6 @@
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { createProvider } from "@earendil-works/pi-ai/models";
@@ -25,6 +26,7 @@ export function opencodeGoClientProvider(): Provider<Api> {
 		models: Object.values(OPENCODE_GO_MODELS).map((model) => ({ ...model, headers: { ...model.headers, "x-opencode-client": OPENCODE_CLIENT } }) as Model<Api>),
 		api: {
 			"anthropic-messages": withOpenCodeSessionHeader(anthropicMessagesApi()),
+			"google-generative-ai": withOpenCodeSessionHeader(googleGenerativeAIApi()),
 			"openai-completions": withOpenCodeSessionHeader(openAICompletionsApi()),
 			"openai-responses": withOpenCodeSessionHeader(openAIResponsesApi()),
 		},

@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works
 import { cleanupSessionResources, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
@@ -1029,6 +1030,8 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	if (env.ANTHROPIC_API_KEY) models.setProvider(claudeProvider({ [ADVISOR_MODEL.modelId]: advisorMaxTokens }));
 	// OpenAI with the user's API key (Worker secret), billed to their OpenAI credit; apart from the Mac's ChatGPT login.
 	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
+	// Gemini with the user's API key (Worker secret), billed to their Google AI credit; offered only once the key is set.
+	if (env.GEMINI_API_KEY?.trim()) models.setProvider(googleProvider());
 	// Open models through the user's OpenCode Go subscription (Worker secret), out of its allowance; pi-ai sends each
 	// conversation's session id in the header Go asks for, and PiTerm names itself as the client beside it.
 	// A blank secret is no key: Go would be tried with an empty bearer token.
@@ -1081,8 +1084,8 @@ function workInFlight(storage: DurableObjectStorage): boolean {
 
 /**
  * The models the app offers, in order: a short list rather than every model a provider lists. One that needs a key
- * the deployment lacks (Claude without ANTHROPIC_API_KEY, OpenAI's API without OPENAI_API_KEY, OpenCode Go's without
- * OPENCODE_API_KEY) is left out.
+ * the deployment lacks (Claude without ANTHROPIC_API_KEY, OpenAI's API without OPENAI_API_KEY, Gemini without
+ * GEMINI_API_KEY, OpenCode Go's without OPENCODE_API_KEY) is left out.
  */
 export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] = [
 	{ provider: "openai", modelId: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
@@ -1091,12 +1094,16 @@ export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] =
 	{ provider: OPENAI_API_PROVIDER, modelId: "gpt-6-luna", label: "GPT-6 Luna (API)" },
 	{ provider: "anthropic", modelId: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
 	{ provider: "anthropic", modelId: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+	{ provider: "google", modelId: "gemini-4-neon", label: "Gemini 4 Neon" },
+	{ provider: "google", modelId: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
+	{ provider: "google", modelId: "gemini-3.8-flash", label: "Gemini 3.8 Flash" },
 	{ provider: "deepseek", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
 	{ provider: "deepseek", modelId: "deepseek-flash", label: "DeepSeek V4.1 Flash" },
 	{ provider: "opencode-go", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro (Go)" },
 	{ provider: "opencode-go", modelId: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash (Go)" },
 	{ provider: "opencode-go", modelId: "glm-5.3", label: "GLM-5.3 (Go)" },
 	{ provider: "opencode-go", modelId: "glm-5.3-flash", label: "GLM-5.3 Flash (Go)" },
+	{ provider: "opencode-go", modelId: "gemini-4-argon", label: "Gemini 4 Argon (Go)" },
 ];
 
 /**

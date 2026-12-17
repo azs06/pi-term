@@ -1,0 +1,76 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { afterEach, expect, it, vi } from "vitest";
+import { compactorFrom, createAgentDeps, FALLBACK_MODEL, MODEL_CHOICES } from "../src/agent-do.ts";
+import { callFrom } from "../src/usage/ledger.ts";
+
+const workerDeps = (env: object) => createAgentDeps(env as Parameters<typeof createAgentDeps>[0]);
+
+afterEach(() => vi.unstubAllGlobals());
+
+/** A Gemini SSE stream that answers `text`, as generativelanguage.googleapis.com sends it. */
+function geminiStream(text: string): Response {
+	const chunks = [
+		{
+			responseId: "resp_gem_1",
+			candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }],
+			usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 20, totalTokenCount: 1020 },
+		},
+	];
+	const body = chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("");
+	return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
+it("serves Google's Gemini models only with a non-blank GEMINI_API_KEY", () => {
+	expect(workerDeps({}).models.getModel("google", "gemini-4-neon")).toBeUndefined();
+	expect(workerDeps({ GEMINI_API_KEY: "   " }).models.getModel("google", "gemini-4-neon")).toBeUndefined();
+	const deps = workerDeps({ GEMINI_API_KEY: "gem-test" });
+	const flash = deps.models.getModel("google", "gemini-3.8-flash");
+	expect(flash).toMatchObject({
+		provider: "google",
+		api: "google-generative-ai",
+		baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+		input: ["text", "image"],
+	});
+	// Every curated picker choice and other bundled catalog models are registered under `google`.
+	const choices = MODEL_CHOICES.filter((each) => each.provider === "google");
+	expect(choices.map((each) => each.modelId)).toEqual(["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"]);
+	for (const choice of choices) expect(deps.models.getModel(choice.provider, choice.modelId), choice.modelId).toMatchObject({ provider: "google", api: "google-generative-ai" });
+	expect(deps.models.getModel("google", "gemini-2.5-flash")).toMatchObject({ provider: "google" });
+	// Fallbacks, default model, jobs, and advisor stay unchanged.
+	expect(deps.fallbacks).toEqual([FALLBACK_MODEL]);
+	expect(deps.model).toEqual(FALLBACK_MODEL);
+	expect(deps.jobModel).toEqual(FALLBACK_MODEL);
+	expect(deps.advisorModel).toBeUndefined();
+});
+
+it("streams a reply with GEMINI_API_KEY, stamped `google`, which Usage bills", async () => {
+	const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => geminiStream("Hello from Gemini."));
+	vi.stubGlobal("fetch", fetcher);
+	const { models } = workerDeps({ GEMINI_API_KEY: "gem-test" });
+	const model = models.getModel("google", "gemini-3.8-flash")!;
+	const reply = (await models.streamSimple(model, { messages: [{ role: "user", content: "hi", timestamp: 1 }] }).result()) as AssistantMessage;
+	expect(reply.errorMessage).toBeUndefined();
+	expect(reply).toMatchObject({ provider: "google", model: "gemini-3.8-flash", stopReason: "stop", content: [{ type: "text", text: "Hello from Gemini." }] });
+	const [url, init] = fetcher.mock.calls[0];
+	expect(String(url)).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse");
+	expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("gem-test");
+	// Billed at the Gemini API price, not counted as a relayed Mac login.
+	const call = callFrom(reply, "chat", 0, (provider) => provider === "openai" || provider === "openai-codex");
+	expect(call).toMatchObject({ model: "google/gemini-3.8-flash", input: 1000, output: 20, id: "resp_gem_1" });
+	expect(call?.cost).toBeCloseTo((1000 * 0.75 + 20 * 3.75) / 1e6, 10);
+	expect(call?.listCost).toBeUndefined();
+});
+
+it("accepts COMPACTOR_MODEL=google/<id> when GEMINI_API_KEY is set and ignores it without the key", () => {
+	const error = vi.spyOn(console, "error").mockImplementation(() => {});
+	const withKey = workerDeps({ GEMINI_API_KEY: "gem-test", COMPACTOR_MODEL: "google/gemini-3.8-flash" });
+	expect(compactorFrom({ COMPACTOR_MODEL: "google/gemini-3.8-flash" }, withKey.models)).toEqual({
+		compactor: { provider: "google", modelId: "gemini-3.8-flash" },
+		compactorReasoning: undefined,
+		compactorSessionId: undefined,
+	});
+	const withoutKey = workerDeps({ COMPACTOR_MODEL: "google/gemini-3.8-flash" });
+	expect(withoutKey.memory?.compactor).toEqual(FALLBACK_MODEL);
+	expect(error).toHaveBeenCalledWith("COMPACTOR_MODEL google/gemini-3.8-flash is not a model this Worker can use; memory is summarized by deepseek/deepseek-flash");
+	error.mockRestore();
+});

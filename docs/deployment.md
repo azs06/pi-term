@@ -8,7 +8,8 @@ For your installation, replace the checked-in hostnames, Access settings, and st
 npx wrangler deploy
 npx wrangler secret put DEEPSEEK_API_KEY
 npx wrangler secret put OPENAI_API_KEY  # optional: GPT models on OpenAI's API
-npx wrangler secret put OPENCODE_API_KEY  # optional: DeepSeek and GLM models through an OpenCode Go subscription (also memory's compactor without DEEPSEEK_API_KEY)
+npx wrangler secret put GEMINI_API_KEY  # optional: Gemini models on Google's API
+npx wrangler secret put OPENCODE_API_KEY  # optional: DeepSeek, GLM, and Gemini 4 Argon through an OpenCode Go subscription (also memory's compactor without DEEPSEEK_API_KEY)
 npx wrangler secret put PI_TERM_TOKEN   # owner credential for bearer-mode requests
 ```
 
