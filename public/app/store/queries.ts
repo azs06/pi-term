@@ -90,7 +90,7 @@ export const qk = {
 
 /** An agent's record from GET /agents (what a summary row doesn't carry); its fields are the agents region's. */
 export type AgentRecord = { id: string; name: string; conversationId?: number; [field: string]: unknown };
-export type AgentsAnswer = { agents: AgentRecord[]; offered: unknown[]; plugins: unknown[]; connectors: unknown[] };
+export type AgentsAnswer = { agents: AgentRecord[]; offered: unknown[]; plugins: unknown[]; connectors: unknown[]; imageModels?: string[] };
 
 /**
  * GET /agents, which several regions read (the sheet, the bar's agent, a new agent's chat before it is listed). Loaded
@@ -99,10 +99,10 @@ export type AgentsAnswer = { agents: AgentRecord[]; offered: unknown[]; plugins:
 export const agentsQuery = queryOptions({
 	queryKey: qk.agents,
 	queryFn: async (): Promise<AgentsAnswer> => {
-		const { agents = [], offered = [], plugins = [], connectors = [] } = await api<Partial<AgentsAnswer>>("/agents");
+		const { agents = [], offered = [], plugins = [], connectors = [], imageModels = [] } = await api<Partial<AgentsAnswer>>("/agents");
 		// Integrations' names for their chips (src/plugins/): the form may open before any chat's snapshot named them.
 		learnPluginLabels(plugins);
-		return { agents, offered, plugins, connectors };
+		return { agents, offered, plugins, connectors, imageModels };
 	},
 	staleTime: Number.POSITIVE_INFINITY,
 });

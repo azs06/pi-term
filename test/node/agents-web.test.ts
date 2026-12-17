@@ -156,6 +156,7 @@ describe("the New agent form", () => {
 				purpose: "Watch r/SaaS",
 				model: { provider: "faux", modelId: "chat" },
 				thinkingLevel: null,
+				imageGen: false,
 				extensions: ["web", "reminders"],
 				shareUserMd: true,
 				whenMacSleeps: "fallback",
@@ -195,6 +196,7 @@ describe("the New agent form", () => {
 		expect(agentErrorField("runsPerDay must be a whole number")).toBe("runsPerDay");
 		expect(agentErrorField("avatar must be one emoji or two letters")).toBe("avatar");
 		expect(agentErrorField("color must be one of orange, blue")).toBe("avatar");
+		expect(agentErrorField("imageGen must be true or false")).toBe("imageGen");
 		expect(agentErrorField("not started yet")).toBe("form");
 	});
 

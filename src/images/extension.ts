@@ -1,4 +1,4 @@
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { fileName, randomId } from "../files/shares.ts";
 import { MAX_PHOTO_CHARS } from "../photos.ts";
@@ -181,25 +181,42 @@ function bytesToBase64(bytes: Uint8Array): string {
 	return btoa(binary);
 }
 
-export function imagesExtension(makers: readonly ImageMaker[], bucket: R2Bucket, baseUrl: string) {
-	const base = baseUrl.replace(/\/$/, "");
+/** The paid image model paired with a chat model provider, if any (for per-agent image gen settings). */
+export function providerImageModel(provider: string): "nano-banana" | "gpt-image" | undefined {
+	if (provider === "google") return "nano-banana";
+	if (provider === "openai-api" || provider === "openai") return "gpt-image";
+	return undefined;
+}
+
+function formatModelsSection(makers: readonly ImageMaker[]): string {
 	const defaultMakers = makers.filter((maker) => maker.default !== false);
 	const onDemandMakers = makers.filter((maker) => maker.default === false);
-	const effectiveDefaults = defaultMakers.length > 0 ? defaultMakers : makers;
 	const formatList = (items: readonly ImageMaker[]) => items.map((maker) => `- ${maker.id}: ${maker.label}`).join("\n");
-	const modelsSection =
-		defaultMakers.length > 0 && onDemandMakers.length > 0
-			? `Default models, tried in this order when \`model\` is omitted; if one fails the next is tried:\n${formatList(defaultMakers)}\nOn-demand models (only pass \`model\` for these when the user asks for them or asks for a paid/higher-tier model):\n${formatList(onDemandMakers)}`
-			: `Models, tried in this order unless you name one; if one fails the next is tried:\n${formatList(makers)}`;
+	return defaultMakers.length > 0 && onDemandMakers.length > 0
+		? `Default models, tried in this order when \`model\` is omitted; if one fails the next is tried:\n${formatList(defaultMakers)}\nOn-demand models (only pass \`model\` for these when the user asks for them or asks for a paid/higher-tier model):\n${formatList(onDemandMakers)}`
+		: `Models, tried in this order unless you name one; if one fails the next is tried:\n${formatList(makers)}`;
+}
+
+const makerSignature = (makers: readonly ImageMaker[]) => makers.map((maker) => `${maker.id}:${maker.default !== false}`).join(",");
+
+export function imagesExtension(makers: readonly ImageMaker[] | ((conversationId?: ConversationId) => readonly ImageMaker[]), bucket: R2Bucket, baseUrl: string) {
+	const base = baseUrl.replace(/\/$/, "");
+	const resolve = typeof makers === "function" ? makers : () => makers;
+	const baseMakers = resolve(undefined);
+	const baseSig = makerSignature(baseMakers);
 	const generateImage = defineTool({
 		name: "generate_image",
 		description:
-			`Draw a picture from a text prompt and save it to the user's files (it works whether or not a machine is awake). It returns a Markdown image to put in your reply, which shows the picture in the chat. Write a full, specific prompt; put words that must appear in the image in quotes. ${modelsSection}`,
+			`Draw a picture from a text prompt and save it to the user's files (it works whether or not a machine is awake). It returns a Markdown image to put in your reply, which shows the picture in the chat. Write a full, specific prompt; put words that must appear in the image in quotes. ${formatModelsSection(baseMakers)}`,
 		parameters: Parameters,
-		async execute(args, _api, context) {
+		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
-			const chosen = args.model === undefined ? effectiveDefaults : makers.filter((maker) => maker.id === args.model);
-			if (chosen.length === 0) return out(`There is no image model "${args.model}". Choose one of: ${makers.map((m) => m.id).join(", ")}.`, true);
+			const active = resolve(api.conversationId);
+			if (active.length === 0) return out("No image models are enabled for this agent.", true);
+			const defaultMakers = active.filter((maker) => maker.default !== false);
+			const effectiveDefaults = defaultMakers.length > 0 ? defaultMakers : active;
+			const chosen = args.model === undefined ? effectiveDefaults : active.filter((maker) => maker.id === args.model);
+			if (chosen.length === 0) return out(`There is no image model "${args.model}". Choose one of: ${active.map((m) => m.id).join(", ")}.`, true);
 			const aspect = args.aspect ?? "square";
 			const failures: string[] = [];
 			for (const maker of chosen) {
@@ -241,5 +258,16 @@ export function imagesExtension(makers: readonly ImageMaker[], bucket: R2Bucket,
 			return out(`Could not draw it. ${failures.join("; ")}`, true);
 		},
 	});
-	return defineExtension({ name: "images", tools: [generateImage] });
+	return defineExtension({
+		name: "images",
+		tools: [generateImage],
+		sections: [
+			section("images", ({ conversationId }) => {
+				const active = resolve(conversationId);
+				if (makerSignature(active) === baseSig) return undefined;
+				if (active.length === 0) return "Image generation: no image models are enabled for this agent.";
+				return `Image generation models for this agent (overrides the general list in generate_image):\n${formatModelsSection(active)}`;
+			}),
+		],
+	});
 }

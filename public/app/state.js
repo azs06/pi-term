@@ -1765,6 +1765,7 @@ const FIELD_WORDS = {
 	notes: "its notes",
 	model: "its model",
 	thinkingLevel: "its reasoning",
+	imageGen: "its image generation",
 	extensions: "its tools",
 	connectors: "its tools",
 	runs: "when it runs",
@@ -2888,6 +2889,19 @@ export function thinkingLevelSummary(level, choices, modelValue) {
 	return { label: `${THINKING_LEVEL_LABELS[norm] ?? norm} reasoning`, active: true };
 }
 
+/**
+ * The paid image model paired with a chat model value (`provider/modelId`), or undefined for providers without one.
+ * @param {string | undefined} modelValue
+ * @returns {{ id: "nano-banana" | "gpt-image", label: string, title: string, cost: string } | undefined}
+ */
+export function providerImageInfo(modelValue) {
+	const at = String(modelValue ?? "").indexOf("/");
+	const provider = at > 0 ? modelValue.slice(0, at) : "";
+	if (provider === "google") return { id: "nano-banana", label: "Nano Banana 3", title: "Nano Banana 3 image generation", cost: "~$0.03/image" };
+	if (provider === "openai-api" || provider === "openai") return { id: "gpt-image", label: "GPT Image", title: "GPT Image generation", cost: "~$0.05/image" };
+	return undefined;
+}
+
 /** Main's settings as its page's fields: its name (empty for "Main"), its tile (face, or letters or emoji), its model and reasoning level (its chat's). */
 export function mainFormFields(main) {
 	return {
@@ -3362,6 +3376,7 @@ export function agentPayload(form) {
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
 			thinkingLevel: normalizeThinkingLevel(form.thinkingLevel) || null,
+			imageGen: Boolean(form.imageGen),
 			extensions: [...new Set(form.extensions ?? [])],
 			// Only with Connectors chosen: without it they are kept as they were, for when it is chosen again.
 			...(form.connectors === undefined || !(form.extensions ?? []).includes("connectors") ? {} : { connectors: [...new Set(form.connectors)] }),
@@ -3396,6 +3411,7 @@ export function agentErrorField(message) {
 	if (/^face\b/.test(text)) return "face";
 	if (/\bmodel\b/i.test(text)) return "model";
 	if (/thinking/i.test(text)) return "thinkingLevel";
+	if (/imageGen/i.test(text)) return "imageGen";
 	if (/dailyUsd/.test(text)) return "dailyUsd";
 	if (/runsPerDay/.test(text)) return "runsPerDay";
 	if (/extension|\btools?\b|isn't set up|connector/i.test(text)) return "extensions";
@@ -3419,6 +3435,7 @@ export function agentFormFields(record) {
 		...(record?.id === undefined ? {} : { notes: record.notes ?? "" }),
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
 		thinkingLevel: normalizeThinkingLevel(record?.thinkingLevel),
+		imageGen: Boolean(record?.imageGen),
 		extensions: [...(record?.extensions ?? [])],
 		connectors: [...(record?.connectors ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
@@ -3485,7 +3502,9 @@ export function agentChanges(record, body, started) {
 				? (record?.face ?? null)
 				: key === "thinkingLevel"
 					? (record?.thinkingLevel ?? null)
-					: record?.[key] === undefined && (key === "color" || key === "avatar")
+					: key === "imageGen"
+						? Boolean(record?.imageGen)
+						: record?.[key] === undefined && (key === "color" || key === "avatar")
 						? ""
 						: record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;

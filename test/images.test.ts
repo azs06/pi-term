@@ -138,6 +138,100 @@ describe("generate_image", () => {
 		expect(onlyOnDemand.isError).toBeFalsy();
 		expect(asked.map((a) => a.id)).toEqual(["paid"]);
 	});
+
+	it("honors per-agent imageGen setting for Gemini and GPT agents", async () => {
+		const googleFaux = fauxProvider({ provider: "google", models: [{ id: "gemini-4-neon" }] });
+		const openaiFaux = fauxProvider({ provider: "openai-api", models: [{ id: "gpt-6.1-sol" }] });
+		makers = [
+			maker("flux-2-klein-4b", async () => ({ bytes: PNG, mimeType: "image/png" })),
+			maker("nano-banana", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+			maker("gpt-image", async () => ({ bytes: JPEG, mimeType: "image/jpeg" }), { default: false }),
+		];
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(faux.provider);
+			models.setProvider(googleFaux.provider);
+			models.setProvider(openaiFaux.provider);
+			return { models, model: { provider: "faux", modelId: "tools" }, images: makers };
+		});
+
+		const stub = env.AGENT.get(env.AGENT.idFromName("images-per-agent"));
+		const listed = (await (await stub.fetch("https://agent/agents")).json()) as { imageModels: string[] };
+		expect(listed.imageModels).toEqual(["flux-2-klein-4b", "nano-banana", "gpt-image"]);
+
+		const createRes = await stub.fetch("https://agent/agents", {
+			method: "POST",
+			body: JSON.stringify({
+				name: "Gemini Artist",
+				purpose: "Make visuals",
+				model: { provider: "google", modelId: "gemini-4-neon" },
+				extensions: ["images"],
+			}),
+		});
+		expect(createRes.status).toBe(201);
+		const created = (await createRes.json()) as { id: string; conversationId: number; imageGen: boolean };
+		expect(created.imageGen).toBe(false);
+
+		const runAgentTool = async (provider: typeof googleFaux, conversationId: number, args: Record<string, string>) => {
+			let seen: { content: { type: string; text?: string }[]; isError?: boolean } | undefined;
+			provider.setResponses([
+				fauxAssistantMessage([fauxToolCall("generate_image", args)], { stopReason: "toolUse" }),
+				(context) => {
+					seen = (context.messages as { role: string }[]).findLast((m) => m.role === "toolResult") as typeof seen;
+					return fauxAssistantMessage("done");
+				},
+			]);
+			const { submissionId } = (await (await stub.fetch(`https://agent/submit?conversation=${conversationId}`, { method: "POST", body: JSON.stringify({ text: "go" }) })).json()) as { submissionId: number };
+			await stub.fetch(`https://agent/wait?submission=${submissionId}&conversation=${conversationId}`);
+			return { text: seen?.content.map((c) => c.text ?? "").join("") ?? "", isError: seen?.isError };
+		};
+
+		// With imageGen off, Gemini agent uses Workers AI and cannot call nano-banana.
+		asked = [];
+		const offDefault = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox" });
+		expect(offDefault.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["flux-2-klein-4b"]);
+
+		asked = [];
+		const offExplicit = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox", model: "nano-banana" });
+		expect(offExplicit.isError).toBe(true);
+		expect(offExplicit.text).toContain('There is no image model "nano-banana"');
+
+		// Enabling imageGen promotes nano-banana to this Gemini agent's default.
+		const enabledRes = await stub.fetch(`https://agent/agents/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ imageGen: true }),
+		});
+		expect(enabledRes.status).toBe(200);
+		expect(((await enabledRes.json()) as { imageGen: boolean }).imageGen).toBe(true);
+
+		asked = [];
+		const onDefault = await runAgentTool(googleFaux, created.conversationId, { prompt: "a fox" });
+		expect(onDefault.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["nano-banana"]);
+
+		// Switching model to GPT resets imageGen to false unless explicitly enabled.
+		const switchedRes = await stub.fetch(`https://agent/agents/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ model: { provider: "openai-api", modelId: "gpt-6.1-sol" } }),
+		});
+		expect(((await switchedRes.json()) as { imageGen: boolean }).imageGen).toBe(false);
+
+		asked = [];
+		const gptOff = await runAgentTool(openaiFaux, created.conversationId, { prompt: "a fox", model: "gpt-image" });
+		expect(gptOff.isError).toBe(true);
+		expect(gptOff.text).toContain('There is no image model "gpt-image"');
+
+		// Enabling imageGen on GPT promotes gpt-image to default.
+		await stub.fetch(`https://agent/agents/${created.id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ imageGen: true }),
+		});
+		asked = [];
+		const gptOn = await runAgentTool(openaiFaux, created.conversationId, { prompt: "a fox" });
+		expect(gptOn.isError).toBeFalsy();
+		expect(asked.map((a) => a.id)).toEqual(["gpt-image"]);
+	});
 });
 
 describe("Workers AI image models", () => {

@@ -23,6 +23,7 @@ import {
 	MAIN_CONVERSATION,
 	modelOptions,
 	pickerChoices,
+	providerImageInfo,
 	unsavedWords,
 } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
@@ -100,15 +101,38 @@ export function setField<K extends keyof Fields>(key: number, field: K, value: F
 	}));
 }
 
-/** Change the model field and clamp an unsupported reasoning level to the nearest level the new model supports. */
+/** Change the model field, clamp an unsupported reasoning level, and reset provider image gen when switching providers. */
 export function setModelField(key: number, modelValue: string): void {
 	change(key, (sheet) => {
 		const { level, clampedFrom } = clampThinkingLevelForModel(current().choices, modelValue, sheet.fields.thinkingLevel ?? "");
+		const sameImageProvider = providerImageInfo(sheet.fields.model)?.id === providerImageInfo(modelValue)?.id;
 		return {
-			fields: { ...sheet.fields, model: modelValue, thinkingLevel: level },
+			fields: { ...sheet.fields, model: modelValue, thinkingLevel: level, ...(sameImageProvider ? {} : { imageGen: false }) },
 			clampedThinking: clampedFrom ? { from: clampedFrom, to: level, model: modelValue } : undefined,
 		};
 	});
+}
+
+/** Toggle provider-paired image generation (Nano Banana 3 / GPT Image); turning it on also enables the `images` tool. */
+export function setImageGenField(key: number, enabled: boolean): void {
+	change(key, (sheet) => ({
+		fields: {
+			...sheet.fields,
+			imageGen: enabled,
+			...(enabled && !sheet.fields.extensions.includes("images") ? { extensions: [...sheet.fields.extensions, "images"] } : {}),
+		},
+	}));
+}
+
+/** Update extensions; disabling `images` also clears provider-paired image generation so the switch stays in sync. */
+export function setExtensionsField(key: number, extensions: string[]): void {
+	change(key, (sheet) => ({
+		fields: {
+			...sheet.fields,
+			extensions,
+			...(!extensions.includes("images") && sheet.fields.imageGen ? { imageGen: false } : {}),
+		},
+	}));
 }
 
 /** Focus what `selector` finds in the form once it is drawn. */

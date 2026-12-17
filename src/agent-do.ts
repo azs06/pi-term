@@ -87,7 +87,7 @@ import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { machineFilePath, markdownPath, screenshotExtension } from "./screenshot.ts";
 import { CLAUDE_SESSION_ID, claudeCodeExtension, type MachineAccess } from "./claude-code/extension.ts";
-import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, workersAiMakers } from "./images/extension.ts";
+import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, providerImageModel, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
@@ -1245,6 +1245,8 @@ export class AgentDO extends DurableObject<Env> {
 	private configServers: readonly McpServerConfig[] = [];
 	/** Whether the agent has its connectors (only with approvals on). */
 	private connectorsEnabled = false;
+	/** The deployment's configured image models (before per-agent overrides). */
+	private baseImageMakers: readonly ImageMaker[] = [];
 	private mcpFetch: typeof fetch | undefined;
 	/** Each connector's token reads and renewals, one at a time. */
 	private readonly tokenTurns = new TokenTurns();
@@ -1656,7 +1658,8 @@ export class AgentDO extends DurableObject<Env> {
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			// With several machines, a kept screenshot is embedded by the machine that has it (`/file?runner=`).
 			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)));
-			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension(images, env.FILES, env.PUBLIC_URL) : undefined;
+			this.baseImageMakers = images;
+			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension((conversationId) => this.imageMakersFor(conversationId), env.FILES, env.PUBLIC_URL) : undefined;
 			const files = filesExtension(
 				() => this.shares,
 				(conversationId, id) => this.recordPublished(conversationId as unknown as number, "file", id),
@@ -2880,7 +2883,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "" || rest === "/") {
 				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
 				// `connectors`: the servers an agent may be given (§18.3), when connectors are on.
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [] });
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [], imageModels: this.baseImageMakers.map((maker) => maker.id) });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(this.withToday(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined)), { status: 201 });
@@ -7457,6 +7460,27 @@ export class AgentDO extends DurableObject<Env> {
 		const agentId = this.conversations.agentOf(conversationId);
 		const record = agentId === undefined || this.conversations.userConversation(conversationId) === undefined ? undefined : this.agents.live(agentId);
 		return record !== undefined && record.extensions.includes(extension) && (record.tools === undefined || record.tools.includes(tool));
+	}
+
+	/**
+	 * The image models a conversation may use: for a dedicated agent on a Gemini or GPT model, its `imageGen` setting
+	 * either promotes its provider's image model (`nano-banana` / `gpt-image`) to default (when on) or hides it so only
+	 * Workers AI / other models are used (when off). Main, threads, and other providers use the deployment's base list.
+	 */
+	private imageMakersFor(conversationId: ConversationId | undefined): readonly ImageMaker[] {
+		const agentId = conversationId === undefined ? undefined : this.agentCaps?.agentFor(conversationId);
+		if (agentId === undefined) return this.baseImageMakers;
+		const record = this.agents.live(agentId);
+		if (record === undefined) return this.baseImageMakers;
+		const paired = providerImageModel(record.model.provider);
+		if (paired === undefined) return this.baseImageMakers;
+		const index = this.baseImageMakers.findIndex((maker) => maker.id === paired);
+		if (index === -1) return this.baseImageMakers;
+		if (record.imageGen) {
+			const chosen = this.baseImageMakers[index]!;
+			return [{ ...chosen, default: true }, ...this.baseImageMakers.filter((_, i) => i !== index)];
+		}
+		return this.baseImageMakers.filter((_, i) => i !== index);
 	}
 
 	/**

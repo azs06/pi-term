@@ -1,4 +1,5 @@
 import type { ModelRef } from "@earendil-works/pi-durable";
+import { providerImageModel } from "../images/extension.ts";
 import { describeGate, type Gate } from "../jobs/gate.ts";
 import { describeSchedule, type Schedule, scheduleProblem } from "../jobs/schedule.ts";
 
@@ -131,6 +132,8 @@ export type AgentRecord = {
 	readonly notes: string;
 	readonly model: ModelRef;
 	readonly thinkingLevel?: string;
+	/** Whether this agent enables its model provider's paid image model (Nano Banana 3 for Gemini, GPT Image for GPT). */
+	readonly imageGen: boolean;
 	readonly whenMacSleeps: "fallback" | "wait";
 	readonly shareUserMd: boolean;
 	readonly extensions: readonly string[];
@@ -161,6 +164,7 @@ export type AgentInput = {
 	readonly purpose?: unknown;
 	readonly model?: unknown;
 	readonly thinkingLevel?: unknown;
+	readonly imageGen?: unknown;
 	readonly whenMacSleeps?: unknown;
 	readonly shareUserMd?: unknown;
 	readonly extensions?: unknown;
@@ -204,7 +208,7 @@ export type AgentInput = {
 	readonly briefFromMain?: unknown;
 };
 
-export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
+export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "imageGen" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
 	readonly tools: readonly string[] | undefined;
 	readonly connectors: readonly string[] | undefined;
@@ -440,6 +444,14 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	// A scout never sees USER.md (`isScout`), nor one held as a scout: stored so, so its settings say so too.
 	if (choices.held === true || isScout(extensions, choices.plugins)) shareUserMd = false;
 
+	let imageGen = current?.imageGen ?? false;
+	if (given("imageGen")) {
+		if (typeof input.imageGen !== "boolean") fail("imageGen must be true or false");
+		imageGen = input.imageGen as boolean;
+	} else if (current !== undefined && providerImageModel(current.model.provider) !== providerImageModel(model!.provider)) {
+		imageGen = false;
+	}
+
 	let status = current?.status ?? "active";
 	let pausedReason = current?.pausedReason;
 	if (given("paused")) {
@@ -473,6 +485,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		...(brief !== undefined && input.briefBy === "main" ? { briefByMain: true as const } : {}),
 		model: model!,
 		thinkingLevel,
+		imageGen,
 		whenMacSleeps,
 		shareUserMd,
 		extensions: extensions!,
@@ -565,6 +578,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	notes TEXT NOT NULL DEFAULT '',
 	model TEXT NOT NULL,
 	thinking_level TEXT,
+	image_gen INTEGER NOT NULL DEFAULT 0,
 	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',
 	share_user_md INTEGER NOT NULL DEFAULT 1,
 	extensions TEXT NOT NULL,
@@ -583,7 +597,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 );
 `;
 const COLUMNS =
-	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
@@ -616,6 +630,7 @@ type Row = {
 	notes: string;
 	model: string;
 	thinking_level: string | null;
+	image_gen: number;
 	when_mac_sleeps: string;
 	share_user_md: number;
 	extensions: string;
@@ -647,6 +662,7 @@ const fromRow = (row: Row): AgentRecord => ({
 	notes: row.notes,
 	model: modelOf(row.model),
 	...(row.thinking_level === null ? {} : { thinkingLevel: row.thinking_level }),
+	imageGen: row.image_gen === 1,
 	whenMacSleeps: row.when_mac_sleeps === "wait" ? "wait" : "fallback",
 	shareUserMd: row.share_user_md === 1,
 	extensions: JSON.parse(row.extensions) as string[],
@@ -683,6 +699,8 @@ export class Agents {
 		if (!columns.some((column) => column.name === "face")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN face TEXT");
 		// And who wrote its brief: none (Main's, the only writer then) for every brief set before.
 		if (!columns.some((column) => column.name === "brief_by")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN brief_by TEXT");
+		// Provider-paired image generation toggle (Nano Banana 3 / GPT Image): off for existing agents.
+		if (!columns.some((column) => column.name === "image_gen")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN image_gen INTEGER NOT NULL DEFAULT 0");
 		allowNoLimit(storage);
 	}
 
@@ -737,8 +755,8 @@ export class Agents {
 	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
 	insert(record: AgentRecord): void {
 		this.sql(
-			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, thinking_level, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.id,
 			record.conversationId,
 			record.name,
@@ -749,6 +767,7 @@ export class Agents {
 			record.notes,
 			modelKey(record.model),
 			record.thinkingLevel ?? null,
+			record.imageGen ? 1 : 0,
 			record.whenMacSleeps,
 			record.shareUserMd ? 1 : 0,
 			JSON.stringify(record.extensions),
@@ -769,7 +788,7 @@ export class Agents {
 	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
 	update(id: string, fields: AgentFields): AgentRecord {
 		this.sql(
-			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
+			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, image_gen = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
 			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 			fields.name,
 			fields.avatar,
@@ -779,6 +798,7 @@ export class Agents {
 			fields.notes ?? null,
 			modelKey(fields.model),
 			fields.thinkingLevel ?? null,
+			fields.imageGen ? 1 : 0,
 			fields.whenMacSleeps,
 			fields.shareUserMd ? 1 : 0,
 			JSON.stringify(fields.extensions),
@@ -804,6 +824,11 @@ export class Agents {
 	 */
 	followModel(id: string, model: ModelRef | undefined, thinkingLevel: string | undefined): void {
 		if (model === undefined) return;
+		const existing = this.live(id);
+		if (existing !== undefined && providerImageModel(existing.model.provider) !== providerImageModel(model.provider)) {
+			this.sql("UPDATE pt_agents SET model = ?, thinking_level = ?, image_gen = 0, updated_at = ? WHERE id = ? AND deleted_at IS NULL", modelKey(model), thinkingLevel ?? null, this.now(), id);
+			return;
+		}
 		this.sql("UPDATE pt_agents SET model = ?, thinking_level = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", modelKey(model), thinkingLevel ?? null, this.now(), id);
 	}
 
