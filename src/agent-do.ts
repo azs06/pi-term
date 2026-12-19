@@ -138,7 +138,7 @@ import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, mentionAnswerLast, plainText, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
+import { type ConversationRow, type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, mentionAnswerLast, plainText, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
@@ -6897,15 +6897,36 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The sidebar's rows (the `summaries` frame): the main chat's, then the user's threads', then their agents' (most
-	 * recently active first, with who each is and whether it is paused, docs/threads.md §18.8). Never a temporary chat's.
+	 * recently active first, with who each is and whether it is paused, docs/threads.md §18.8), then recent coding
+	 * sessions (for live working / waiting state in the sidebar and on project pages). Never a temporary chat's.
 	 */
 	private async summaries(): Promise<ConversationSummary[]> {
-		const [main, threads, agents] = await Promise.all([
+		const [main, threads, agents, sessions] = await Promise.all([
 			this.conversations.mainSummary(),
 			this.conversations.list({ limit: 200 }),
 			Promise.all(this.conversations.liveAgents().map((row) => this.agentSummary(row.id))),
+			Promise.all(this.conversations.liveSessions().map((row) => this.sessionSummary(row))),
 		]);
-		return [main, ...threads.conversations, ...agents.filter((row) => row !== undefined)];
+		return [
+			main,
+			...threads.conversations,
+			...agents.filter((row) => row !== undefined),
+			...sessions.filter((row) => row !== undefined),
+		];
+	}
+
+	private async sessionSummary(row: ConversationRow): Promise<ConversationSummary | undefined> {
+		const record = this.sessions.get(row.id);
+		if (record === undefined) return undefined;
+		const summary = await this.conversations.summary(row);
+		return {
+			...summary,
+			session: {
+				projectId: record.projectId,
+				branch: record.branch,
+				...(record.pr === undefined ? {} : { pr: record.pr }),
+			},
+		};
 	}
 
 	/**

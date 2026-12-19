@@ -24,7 +24,7 @@
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
  *   sending?: Sending[],
  *   focusId: number,
- *   focus: { kind: "main" | "thread" | "temp" | "agent", title: string, agentId?: string },
+ *   focus: { kind: "main" | "thread" | "temp" | "agent" | "session", title: string, agentId?: string },
  *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
  *   summaries: Summary[],
  *   earlier?: boolean,
@@ -35,7 +35,7 @@
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent }} Summary
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent" | "session", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent, session?: { projectId: string, branch: string, pr?: number } }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */

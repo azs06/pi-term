@@ -1733,18 +1733,79 @@ body[data-thread][data-tab="agent"] .bar-center .chat-title {
 	font: var(--type-title-2);
 	color: var(--color-text);
 }
+body[data-thread][data-tab="agent"] .bar-center:has(.chat-status[data-settled]) .chat-title {
+	color: var(--color-text-muted);
+	font-weight: 500;
+}
 body[data-thread] .chat-status {
-	display: block;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
 	flex: 1 1 0;
 	min-width: 0;
 	font: var(--type-small);
 	color: var(--color-text-muted);
-	white-space: nowrap;
+}
+.chat-status-branch {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.chat-status a {
-	color: inherit;
+.chat-status[data-settled] .chat-status-branch {
+	color: var(--color-text-faint);
+}
+.chat-status-pr {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	flex: none;
+	padding: 1px var(--space-2);
+	border-radius: var(--radius-full);
+	border: 1px solid var(--color-border);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-label-xs);
+	line-height: 1.3;
+	text-decoration: none;
+	white-space: nowrap;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
+}
+.chat-status-pr .pr-icon,
+.chat-status-pr-out {
+	width: var(--icon-size-xs);
+	height: var(--icon-size-xs);
+	flex: none;
+}
+.chat-status-pr-out {
+	color: var(--color-text-faint);
+}
+a.chat-status-pr:hover {
+	background: var(--color-fill);
+	border-color: var(--color-border-hover);
+}
+a.chat-status-pr:hover .chat-status-pr-out {
+	color: var(--color-text);
+}
+.chat-status-pr.pr-merged {
+	background: var(--color-merged-bg);
+	border-color: var(--color-merged-border);
+	color: var(--color-merged);
+}
+.chat-status-pr.pr-merged :is(.pr-icon, .chat-status-pr-out) {
+	color: var(--color-merged);
+}
+a.chat-status-pr.pr-merged:hover {
+	background: var(--color-merged-bg-hover);
+	border-color: var(--color-merged-border-hover);
+}
+.chat-status-pr.pr-done {
+	background: var(--color-fill);
+	border-color: var(--color-border-subtle);
+	color: var(--color-text-muted);
 }
 @media (max-width: 959px) {
 	body[data-thread] .bar #sidebar-toggle {

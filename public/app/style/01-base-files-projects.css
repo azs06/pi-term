@@ -2120,7 +2120,26 @@ a.side-row.session-link[aria-current="page"] {
 .session-row:hover {
 	background: var(--color-tint-subtle);
 }
-.session-item:has(> .session-pr-link:hover) > .session-row {
+.session-item[data-run="working"] > .session-row {
+	background: var(--color-success-bg);
+}
+.session-item[data-run="working"] > .session-row:hover {
+	background: var(--color-success-bg-hover);
+}
+.session-item[data-run="waiting"] > .session-row {
+	background: var(--color-warning-bg);
+}
+.session-item[data-run="waiting"] > .session-row:hover {
+	background: var(--color-warning-bg-hover);
+}
+.session-list > .session-item[data-run],
+.session-list > .session-item[data-run] + .session-item {
+	border-top-color: transparent;
+}
+.session-list > .session-item[data-run] + .session-item[data-run] {
+	margin-top: var(--space-0-5);
+}
+.session-item:not([data-run]):has(> .session-pr-link:hover) > .session-row {
 	background: transparent;
 }
 .session-text {
@@ -2129,12 +2148,26 @@ a.side-row.session-link[aria-current="page"] {
 	display: grid;
 	gap: 1px;
 }
+.session-text-live {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+}
+.session-text-body {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+	flex: 1;
+}
 .session-title {
 	font: var(--type-label);
 	color: var(--color-text);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+.session-item[data-run] .session-title {
+	font-weight: 600;
 }
 .session-title-branch {
 	display: none;
@@ -2164,12 +2197,34 @@ a.side-row.session-link[aria-current="page"] {
 	color: var(--color-text);
 }
 .session-when {
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--space-2);
 	font: var(--type-code-sm);
 	color: var(--color-text-muted);
 	min-width: 7ch;
 	text-align: right;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
+}
+.session-live-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1-5);
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
+	color: var(--color-success);
+	font: var(--type-badge);
+	line-height: 1.2;
+	white-space: nowrap;
+}
+.session-live-pill[data-run="waiting"] {
+	background: var(--color-warning-bg);
+	border-color: var(--color-warning-border);
+	color: var(--color-warning);
 }
 /* The branch stays the row's tooltip: a column of it left the titles too little room */
 #project-sessions {

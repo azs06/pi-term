@@ -6,6 +6,7 @@ import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/p
 import { FOLDER_ICON, GITHUB_ICON, projectIcon } from "../../public/app/ui/common/Icon.tsx";
 import { PROJECT_ICON_PATHS } from "../../public/app/ui/common/icons.ts";
 import { updateProjectAppearance } from "../../public/app/ui/projects/ProjectIconPicker.tsx";
+import { activeCountText, allActiveProjectSessions, highestRunState, liveProjectSessions, sessionRun, sidebarSessionsFor } from "../../public/app/ui/projects/sessionState.ts";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
 import { fileFacts, isBinaryBytes, projectFileType, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
 
@@ -364,5 +365,92 @@ describe("project icon and colour customization", () => {
 		const current = queryClient.getQueryData<Projects>(qk.projects)!.list[0];
 		await updateProjectAppearance(current, { icon: "star", color: "red" });
 		expect(queryClient.getQueryData<Projects>(qk.projects)?.list[0]).toMatchObject({ icon: "globe", color: "blue" });
+	});
+});
+
+describe("live coding session status", () => {
+	const project = {
+		id: "p1",
+		kind: "github" as const,
+		name: "pi-term",
+		repo: "azs06/pi-term",
+		path: "/",
+		open: false,
+		sessions: [
+			{ conversationId: 10, branch: "pi/idle-1", title: "Idle one", updatedAt: 100 },
+			{ conversationId: 11, branch: "pi/running", title: "Replace gemini", updatedAt: 90 },
+			{ conversationId: 12, branch: "pi/idle-2", title: "Idle two", updatedAt: 80 },
+			{ conversationId: 13, branch: "pi/idle-3", title: "Idle three", updatedAt: 70 },
+		],
+	};
+
+	const baseCtx = {
+		summaries: [
+			{ id: 1, kind: "main" as const, title: "", updatedAt: 1, pinned: true, busy: false },
+			{ id: 11, kind: "session" as const, title: "Replace gemini", updatedAt: 120, pinned: false, busy: true, session: { projectId: "p1", branch: "pi/running" } },
+		],
+		approvals: [] as { id: string; conversationId?: number; kind?: string }[],
+		focusId: 1,
+		loadedFocus: 1,
+		busy: false,
+	};
+
+	it("marks a busy session as working, and waiting when an approval holds it", () => {
+		expect(sessionRun(11, baseCtx)).toBe("working");
+		expect(sessionRun(10, baseCtx)).toBeUndefined();
+		const waitingCtx = { ...baseCtx, approvals: [{ id: "a1", conversationId: 11, kind: "shell" }] };
+		expect(sessionRun(11, waitingCtx)).toBe("waiting");
+	});
+
+	it("uses live focus busy state when viewing the session itself", () => {
+		const viewing = { ...baseCtx, summaries: [], focusId: 10, loadedFocus: 10, busy: true };
+		expect(sessionRun(10, viewing)).toBe("working");
+	});
+
+	it("peeks only active sessions when folded, and sorts active sessions first when unfolded", () => {
+		const folded = sidebarSessionsFor(project, baseCtx, true, 3);
+		expect(folded.map((s) => [s.conversationId, s.run])).toEqual([[11, "working"]]);
+
+		const unfolded = sidebarSessionsFor(project, baseCtx, false, 3);
+		expect(unfolded.map((s) => [s.conversationId, s.run])).toEqual([
+			[11, "working"],
+			[10, undefined],
+			[12, undefined],
+		]);
+
+		const idleCtx = { ...baseCtx, summaries: [] };
+		expect(sidebarSessionsFor(project, idleCtx, true, 3)).toEqual([]);
+	});
+
+	it("surfaces newly-started sessions from summaries even before /projects refetches", () => {
+		const freshCtx = {
+			...baseCtx,
+			summaries: [
+				...baseCtx.summaries,
+				{ id: 99, kind: "session" as const, title: "Brand new task", updatedAt: 200, pinned: false, busy: true, session: { projectId: "p1", branch: "pi/brand-new" } },
+			],
+		};
+		const active = allActiveProjectSessions([project], freshCtx);
+		expect(active.map((s) => s.conversationId)).toEqual([99, 11]);
+		expect(highestRunState(liveProjectSessions("p1", project.sessions, freshCtx))).toBe("working");
+		expect(activeCountText(active)).toBe("2 working");
+	});
+
+	it("orders waiting before working and formats mixed counts", () => {
+		const mixedCtx = {
+			...baseCtx,
+			summaries: [
+				{ id: 10, kind: "session" as const, title: "Idle one", updatedAt: 130, pinned: false, busy: true, session: { projectId: "p1", branch: "pi/idle-1" } },
+				...baseCtx.summaries,
+			],
+			approvals: [{ id: "a1", conversationId: 11, kind: "shell" }],
+		};
+		const active = allActiveProjectSessions([project], mixedCtx);
+		expect(active.map((s) => [s.conversationId, s.run])).toEqual([
+			[11, "waiting"],
+			[10, "working"],
+		]);
+		expect(highestRunState(active)).toBe("waiting");
+		expect(activeCountText(active)).toBe("1 waiting · 1 working");
 	});
 });

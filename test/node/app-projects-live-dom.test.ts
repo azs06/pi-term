@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { patch } from "../../public/app/store/app.ts";
+import { commit } from "../../public/app/store/conversation.ts";
+import { gitQuery, projectsQuery } from "../../public/app/store/projects.ts";
+import { queryClient } from "../../public/app/store/queries.ts";
+import { ChatStatus } from "../../public/app/ui/projects/Bar.tsx";
+import { ProjectsSection } from "../../public/app/ui/projects/ProjectsSection.tsx";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+
+const project = {
+	id: "pi-term",
+	name: "pi-term",
+	kind: "github" as const,
+	repo: "azs06/pi-term",
+	path: "/code/pi-term",
+	open: false,
+	sessions: [
+		{ conversationId: 40, branch: "pi/replace-gemini", title: "replace gemini hydrogen", updatedAt: Date.now() - 60_000 },
+		{ conversationId: 39, branch: "pi/old-task", title: "Fix thread card", pr: 195, prState: "open", updatedAt: Date.now() - 86_400_000 },
+	],
+};
+
+beforeEach(() => {
+	vi.stubGlobal("matchMedia", () => ({
+		matches: true,
+		media: "",
+		addEventListener() {},
+		removeEventListener() {},
+	}));
+	host = document.createElement("div");
+	document.body.append(host);
+	root = createRoot(host);
+	patch("prefs", { projectsOpen: true, sidebarOpen: true, foldedProjects: ["pi-term"] });
+	patch("ui", { projectShown: undefined });
+	queryClient.setQueryData(projectsQuery.queryKey, {
+		available: true,
+		open: null,
+		github: true,
+		folders: true,
+		limits: {},
+		list: [project],
+	});
+	queryClient.setQueryData(gitQuery.queryKey, {
+		machine: "mac",
+		repos: [{ path: "/code/pi-term", github: "azs06/pi-term", changes: [{ code: "M", path: "a.ts" }], prs: [] }],
+		github: [],
+	});
+	commit((s) => {
+		s.focusId = 1;
+		s.focus = { kind: "main", title: "" };
+		s.busy = false;
+		s.approvals = [];
+		s.summaries = [
+			{ id: 1, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false },
+			{ id: 40, kind: "session", title: "replace gemini hydrogen", updatedAt: Date.now(), pinned: false, busy: true, session: { projectId: "pi-term", branch: "pi/replace-gemini" } },
+		];
+	}, { sync: true });
+});
+
+afterEach(() => {
+	act(() => root.unmount());
+	host.remove();
+	queryClient.clear();
+	vi.unstubAllGlobals();
+});
+
+function renderSidebar() {
+	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(ProjectsSection))));
+}
+
+it("peeks the active coding session under a folded project while keeping git status on the project row", () => {
+	renderSidebar();
+	const link = host.querySelector("a.project-link");
+	expect(link?.textContent).toContain("pi-term");
+	expect(link?.textContent).toContain("1 changed");
+	expect(link?.querySelector('.project-rail-dot[data-tone="working"]')).not.toBeNull();
+
+	const sessions = host.querySelectorAll(".project-sessions a.session-link");
+	expect(sessions).toHaveLength(1);
+	expect(sessions[0]?.getAttribute("data-run")).toBe("working");
+	expect(sessions[0]?.getAttribute("href")).toBe("#s/40");
+	expect(sessions[0]?.textContent).toContain("replace gemini hydrogen");
+	expect(sessions[0]?.textContent).toContain("Working");
+});
+
+it("shows a live count badge and 1-click peeking card when Projects is collapsed", () => {
+	patch("prefs", { projectsOpen: false, sidebarOpen: true, foldedProjects: ["pi-term"] });
+	renderSidebar();
+	const badge = host.querySelector('.projects-live-badge[data-run="working"]');
+	expect(badge?.textContent).toContain("1");
+
+	const peek = host.querySelector('.projects-live-peek a.project-peek-link[data-run="working"]');
+	expect(peek?.getAttribute("href")).toBe("#s/40");
+	expect(peek?.textContent).toContain("replace gemini hydrogen");
+	expect(peek?.textContent).toContain("pi-term");
+	expect(peek?.textContent).toContain("Working");
+});
+
+it("switches to waiting state when an approval holds the coding session", () => {
+	commit((s) => {
+		s.approvals = [{ id: "ap-1", kind: "shell", conversationId: 40 }];
+	}, { sync: true });
+	renderSidebar();
+	expect(host.querySelector('.project-rail-dot[data-tone="waiting"]')).not.toBeNull();
+	const row = host.querySelector('.project-sessions a.session-link[data-run="waiting"]');
+	expect(row?.textContent).toContain("Waiting");
+});
+
+it("hides the sessions list when folded and no sessions are active", () => {
+	commit((s) => {
+		s.summaries = [{ id: 1, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false }];
+	}, { sync: true });
+	renderSidebar();
+	const list = host.querySelector(".project-sessions") as HTMLElement | null;
+	expect(list?.hidden).toBe(true);
+	expect(host.querySelector(".projects-live-peek")).toBeNull();
+});
+
+it("renders a clickable GitHub PR link in the session header while open and marks it settled when merged", () => {
+	patch("ui", { tab: "agent" });
+	queryClient.setQueryData(projectsQuery.queryKey, {
+		available: true,
+		open: null,
+		github: true,
+		folders: true,
+		limits: {},
+		list: [
+			{
+				...project,
+				sessions: [
+					{ conversationId: 40, branch: "pi/replace-gemini", title: "replace gemini hydrogen", pr: 391, prState: "open", updatedAt: Date.now() },
+					{ conversationId: 41, branch: "pi/done-task", title: "already merged", pr: 392, prState: "merged", updatedAt: Date.now() },
+				],
+			},
+		],
+	});
+	commit((s) => {
+		s.focusId = 40;
+		s.focus = { kind: "session", title: "replace gemini hydrogen" };
+	}, { sync: true });
+
+	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(ChatStatus))));
+	const openStatus = host.querySelector("#chat-status");
+	expect(openStatus?.getAttribute("data-settled")).toBeNull();
+	const openLink = host.querySelector("a.chat-status-pr.pr-open") as HTMLAnchorElement | null;
+	expect(openLink?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/391");
+	expect(openLink?.textContent).toContain("PR #391");
+
+	act(() => {
+		commit((s) => {
+			s.focusId = 41;
+			s.focus = { kind: "session", title: "already merged" };
+		}, { sync: true });
+	});
+	const mergedStatus = host.querySelector("#chat-status");
+	expect(mergedStatus?.getAttribute("data-settled")).toBe("merged");
+	const mergedLink = host.querySelector("a.chat-status-pr.pr-merged") as HTMLAnchorElement | null;
+	expect(mergedLink?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/392");
+	expect(mergedLink?.textContent).toContain("PR #392 merged");
+});
+
+it("marks merged sessions in the sidebar with data-pr=merged and compact violet #pr badge", () => {
+	patch("prefs", { projectsOpen: true, sidebarOpen: true, foldedProjects: [] });
+	queryClient.setQueryData(projectsQuery.queryKey, {
+		available: true,
+		open: null,
+		github: true,
+		folders: true,
+		limits: {},
+		list: [
+			{
+				...project,
+				sessions: [
+					{ conversationId: 41, branch: "pi/done-task", title: "already merged", pr: 391, prState: "merged", updatedAt: Date.now() },
+				],
+			},
+		],
+	});
+	commit((s) => {
+		s.summaries = [{ id: 1, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false }];
+	}, { sync: true });
+	renderSidebar();
+	const row = host.querySelector('a.session-link[data-pr="merged"]');
+	expect(row).not.toBeNull();
+	const meta = row?.querySelector(".session-pr-meta.pr-merged");
+	expect(meta?.textContent).toBe("#391");
+});

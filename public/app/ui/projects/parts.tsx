@@ -218,12 +218,13 @@ export function ProjectButton({ run, disabled, children, ref, ...rest }: { run: 
 	);
 }
 
-export function CardHead({ title, count, note, children }: { title: string; count?: string; note?: string; children?: ReactNode }) {
+export function CardHead({ title, count, badge, note, children }: { title: string; count?: string; badge?: ReactNode; note?: string; children?: ReactNode }) {
 	return (
 		<div className="project-card-head">
 			<h2>
 				{title}
 				{count ? <span className="project-card-count">{count}</span> : null}
+				{badge}
 				{note ? <span className="project-card-note">{note}</span> : null}
 			</h2>
 			{children}
@@ -241,6 +242,17 @@ export function FoldToggle({ open, title, summary, controls, disabled, onToggle 
 	);
 }
 
+export function PrGlyph({ merged = false }: { merged?: boolean }) {
+	return (
+		<svg className="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true">
+			<circle cx="6" cy="5" r="1.75" />
+			<circle cx="6" cy="15" r="1.75" />
+			<circle cx="14" cy={merged ? 10 : 15} r="1.75" />
+			<path d={merged ? PR_MERGED_ICON : PR_OPEN_ICON} />
+		</svg>
+	);
+}
+
 /** The merged one in ink: green is an agent working */
 export function SessionPr({ repo, pr, state }: { repo?: string; pr?: number; state?: string }) {
 	if (!pr) return null;
@@ -248,12 +260,7 @@ export function SessionPr({ repo, pr, state }: { repo?: string; pr?: number; sta
 	const tone = merged ? "merged" : state === "open" ? "ready" : "done";
 	const inner = (
 		<>
-			<svg className="icon pr-icon" viewBox="0 0 20 20" aria-hidden="true">
-				<circle cx="6" cy="5" r="1.75" />
-				<circle cx="6" cy="15" r="1.75" />
-				<circle cx="14" cy={merged ? 10 : 15} r="1.75" />
-				<path d={merged ? PR_MERGED_ICON : PR_OPEN_ICON} />
-			</svg>
+			<PrGlyph merged={merged} />
 			<span className="mono">#{pr}</span>
 			{state ? <span className="pr-state"> {state}</span> : null}
 		</>
