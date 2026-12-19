@@ -33,7 +33,7 @@ it("serves Google's Gemini models only with a non-blank GEMINI_API_KEY", () => {
 	});
 	// Every curated picker choice and other bundled catalog models are registered under `google`.
 	const choices = MODEL_CHOICES.filter((each) => each.provider === "google");
-	expect(choices.map((each) => each.modelId)).toEqual(["gemini-4-neon", "gemini-4-helium", "gemini-3.8-flash"]);
+	expect(choices.map((each) => each.modelId)).toEqual(["gemini-4-neon", "gemini-helium", "gemini-3.8-flash"]);
 	for (const choice of choices) expect(deps.models.getModel(choice.provider, choice.modelId), choice.modelId).toMatchObject({ provider: "google", api: "google-generative-ai" });
 	expect(deps.models.getModel("google", "gemini-2.5-flash")).toMatchObject({ provider: "google" });
 	// Fallbacks, default model, jobs, and advisor stay unchanged.
