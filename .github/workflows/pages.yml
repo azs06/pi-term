@@ -1,8 +1,8 @@
-# The public landing page (site/), served by GitHub Pages at piterm.soikat.dev. The images come from .github/assets,
-# the same ones the README shows, copied in at build time so the page and the README never drift.
+# The public landing page (site/), served by GitHub Pages at https://soikat.dev/pi-term/ (the owner's soikat.dev
+# Pages domain carries project pages under their repo name). The images come from .github/assets, the same ones the
+# README shows, copied in at build time so the page and the README never drift.
 #
-# Needs, once, in the repo's Settings → Pages: Source "GitHub Actions", and Custom domain piterm.soikat.dev (with a
-# CNAME record for piterm pointing at azs06.github.io). Until Pages is on, the deploy job fails.
+# Needs, once, in the repo's Settings → Pages: Source "GitHub Actions". Until Pages is on, the deploy job fails.
 name: Pages
 
 on:
