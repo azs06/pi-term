@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PiTerm: a personal AI agent in your own Cloudflare account</title>
 <meta name="description" content="PiTerm is a self-hosted personal agent that runs in your own Cloudflare account. One conversation across phone, browser and terminal, durable runs, editable memory, and approvals for anything risky.">
-<link rel="canonical" href="https://piterm.soikat.dev/">
+<link rel="canonical" href="https://soikat.dev/pi-term/">
 <meta property="og:title" content="PiTerm: a personal AI agent in your own Cloudflare account">
 <meta property="og:description" content="One conversation across phone, browser and terminal. Durable runs, editable memory, and approvals for anything risky.">
-<meta property="og:image" content="https://piterm.soikat.dev/assets/social-preview.png">
-<meta property="og:url" content="https://piterm.soikat.dev/">
+<meta property="og:image" content="https://soikat.dev/pi-term/assets/social-preview.png">
+<meta property="og:url" content="https://soikat.dev/pi-term/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/logo-light.svg" type="image/svg+xml">
 <style>
@@ -69,6 +69,10 @@
   ol.steps { padding-left: 20px; margin: 0; }
   ol.steps li { margin-bottom: 18px; }
   pre { background: var(--fill); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; overflow-x: auto; margin: 8px 0 0; }
+  .prompt { position: relative; margin: 12px 0 8px; }
+  .prompt pre { white-space: pre-wrap; padding-right: 88px; }
+  .btn.copy { position: absolute; top: 10px; right: 10px; padding: 6px 12px; font-size: 14px; }
+  #start h3 { font-size: 19px; margin: 0 0 6px; }
   .callout { border-left: 3px solid var(--live); background: var(--surface); border-radius: 0 10px 10px 0; padding: 14px 18px; margin: 0 0 28px; color: var(--muted); }
   footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--border); }
   footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -186,6 +190,20 @@
   <section id="start" class="alt">
     <div class="wrap">
       <h2>Quick start</h2>
+      <h3>Let your AI coding agent set it up</h3>
+      <p>Not a developer? Copy this into a coding agent such as Claude Code, Codex or OpenCode. It reads PiTerm's own guide, asks you for each detail, and explains every step before it runs it.</p>
+      <div class="prompt">
+        <button type="button" class="btn copy" id="copy-prompt">Copy</button>
+<pre id="agent-prompt">Help me deploy PiTerm, a personal AI agent, to my own Cloudflare account. The code and setup guide are at https://github.com/azs06/pi-term.
+
+1. Clone the repo, then read README.md (the Quick start section) and docs/deployment.md before you change anything.
+2. Check what I need first: a Cloudflare account with Workers, Durable Objects, Containers, R2 and Zero Trust (Access), a domain on Cloudflare, Node 24, Docker, and a DeepSeek API key. Tell me in plain words what is missing and how to get it.
+3. Update wrangler.jsonc with my own domain, R2 bucket, container image, email sender (or remove it) and time zone. Ask me for each value. Don't guess.
+4. Build and push the container image, deploy, and add the secrets. Let me type each API key myself when wrangler asks for it. Never write a key into a file or commit it.
+5. Set up Cloudflare Access with scripts/setup-access.ts so only my email address can sign in.
+6. Explain each step in plain words before you run it, and stop and ask me before anything that costs money.</pre>
+      </div>
+      <h3 style="margin-top:40px">Or set it up yourself</h3>
       <div class="callout">PiTerm runs in your own Cloudflare account, not on a home server. You need Workers, Durable Objects, Containers, R2 and Zero Trust (Access), a domain on Cloudflare, Node 24, Docker, and a DeepSeek API key. There is no installer yet, so expect to edit some config.</div>
       <ol class="steps">
         <li><strong>Clone and install</strong>
@@ -207,6 +225,16 @@ pi   # then log in, for example with ChatGPT</code></pre></li>
       <p>The full guide, with deployment, security and every doc, is in the <a href="https://github.com/azs06/pi-term">GitHub repository</a>.</p>
     </div>
   </section>
+  <section id="get-help">
+    <div class="wrap" style="text-align:center">
+      <h2>Want to deploy your personal AI agent?</h2>
+      <p class="sub" style="margin-left:auto;margin-right:auto">Want to deploy your agent on Cloudflare or a VPS? Get in touch.</p>
+      <div class="cta">
+        <a class="btn primary" href="mailto:atik.aiub@gmail.com?subject=Deploying%20my%20AI%20agent">Get in touch</a>
+      </div>
+      <p class="note">Or write to <a href="mailto:atik.aiub@gmail.com">atik.aiub@gmail.com</a></p>
+    </div>
+  </section>
 </main>
 
 <footer>
@@ -215,5 +243,25 @@ pi   # then log in, for example with ChatGPT</code></pre></li>
     <span><a href="https://github.com/azs06/pi-term">GitHub</a> · <a href="https://github.com/azs06/pi-term/tree/main/docs">Docs</a></span>
   </div>
 </footer>
+<script>
+{
+  const button = document.getElementById("copy-prompt");
+  const text = document.getElementById("agent-prompt");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text.textContent);
+      button.textContent = "Copied";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = "Selected, now copy";
+    }
+    setTimeout(() => (button.textContent = "Copy"), 2000);
+  });
+}
+</script>
 </body>
 </html>
