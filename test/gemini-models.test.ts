@@ -33,9 +33,12 @@ it("serves Google's Gemini models only with a non-blank GEMINI_API_KEY", () => {
 	});
 	// Every curated picker choice and other bundled catalog models are registered under `google`.
 	const choices = MODEL_CHOICES.filter((each) => each.provider === "google");
-	expect(choices.map((each) => each.modelId)).toEqual(["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"]);
+	expect(choices.map((each) => each.modelId)).toEqual(["gemini-4-neon", "gemini-helium", "gemini-3.8-flash"]);
 	for (const choice of choices) expect(deps.models.getModel(choice.provider, choice.modelId), choice.modelId).toMatchObject({ provider: "google", api: "google-generative-ai" });
 	expect(deps.models.getModel("google", "gemini-2.5-flash")).toMatchObject({ provider: "google" });
+	// Helium sits alongside the catalog's own models in both listings.
+	expect(deps.models.getModels("google").map((each) => each.id)).toEqual(expect.arrayContaining(["gemini-helium", "gemini-4-neon", "gemini-2.5-flash"]));
+	expect(deps.models.getAllModels("google").map((each) => each.id)).toEqual(expect.arrayContaining(["gemini-helium", "gemini-4-neon", "gemini-2.5-flash"]));
 	// Fallbacks, default model, jobs, and advisor stay unchanged.
 	expect(deps.fallbacks).toEqual([FALLBACK_MODEL]);
 	expect(deps.model).toEqual(FALLBACK_MODEL);
@@ -59,6 +62,21 @@ it("streams a reply with GEMINI_API_KEY, stamped `google`, which Usage bills", a
 	expect(call).toMatchObject({ model: "google/gemini-3.8-flash", input: 1000, output: 20, id: "resp_gem_1" });
 	expect(call?.cost).toBeCloseTo((1000 * 0.75 + 20 * 3.75) / 1e6, 10);
 	expect(call?.listCost).toBeUndefined();
+});
+
+it("streams a reply with Gemini Helium under its own id, billed at Hydrogen's price", async () => {
+	const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => geminiStream("Hello from Helium."));
+	vi.stubGlobal("fetch", fetcher);
+	const { models } = workerDeps({ GEMINI_API_KEY: "gem-test" });
+	const model = models.getModel("google", "gemini-helium")!;
+	const reply = (await models.streamSimple(model, { messages: [{ role: "user", content: "hi", timestamp: 1 }] }).result()) as AssistantMessage;
+	expect(reply.errorMessage).toBeUndefined();
+	expect(reply).toMatchObject({ provider: "google", model: "gemini-helium", stopReason: "stop", content: [{ type: "text", text: "Hello from Helium." }] });
+	const [url] = fetcher.mock.calls[0];
+	expect(String(url)).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse");
+	const call = callFrom(reply, "chat", 0, (provider) => provider === "openai" || provider === "openai-codex");
+	expect(call).toMatchObject({ model: "google/gemini-helium", input: 1000, output: 20, id: "resp_gem_1" });
+	expect(call?.cost).toBeCloseTo((1000 * 1.5 + 20 * 7.5) / 1e6, 10);
 });
 
 it("accepts COMPACTOR_MODEL=google/<id> when GEMINI_API_KEY is set and ignores it without the key", () => {

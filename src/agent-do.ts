@@ -1040,6 +1040,34 @@ export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120
 
 type FlushAnswer = Omit<NotesFlushed, "type" | "id">;
 
+/**
+ * Google's provider with Gemini Helium. The bundled pi-ai catalog lists Hydrogen but not yet Helium, so Helium is
+ * carried with Hydrogen's metadata until the catalog includes it itself.
+ */
+function googleWithHelium(): ReturnType<typeof googleProvider> {
+	const provider = googleProvider();
+	const models = provider.getModels();
+	if (models.some((each) => each.id === "gemini-helium")) return provider;
+	const hydrogen = models.find((each) => each.id === "gemini-4-hydrogen");
+	if (!hydrogen) {
+		console.error("Gemini Helium: the bundled pi-ai catalog no longer lists gemini-4-hydrogen, so Helium is not offered");
+		return provider;
+	}
+	// Helium's price and limits match Hydrogen's (Google's docs: $1.50 in / $7.50 out per million tokens, 1M context,
+	// 64K output, text and image input, thinking low through xhigh).
+	const helium = {
+		...hydrogen,
+		id: "gemini-helium",
+		name: "Gemini Helium",
+		cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+	};
+	return {
+		...provider,
+		getModels: () => [...provider.getModels(), helium],
+		getAllModels: () => [...(provider.getAllModels?.() ?? provider.getModels()), helium],
+	};
+}
+
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
 	const models = createModels({
@@ -1055,7 +1083,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	// OpenAI with the user's API key (Worker secret), billed to their OpenAI credit; apart from the Mac's ChatGPT login.
 	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
 	// Gemini with the user's API key (Worker secret), billed to their Google AI credit; offered only once the key is set.
-	if (env.GEMINI_API_KEY?.trim()) models.setProvider(googleProvider());
+	if (env.GEMINI_API_KEY?.trim()) models.setProvider(googleWithHelium());
 	// Open models through the user's OpenCode Go subscription (Worker secret), out of its allowance; pi-ai sends each
 	// conversation's session id in the header Go asks for, and PiTerm names itself as the client beside it.
 	// A blank secret is no key: Go would be tried with an empty bearer token.
@@ -1119,7 +1147,7 @@ export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] =
 	{ provider: "anthropic", modelId: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
 	{ provider: "anthropic", modelId: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
 	{ provider: "google", modelId: "gemini-4-neon", label: "Gemini 4 Neon" },
-	{ provider: "google", modelId: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
+	{ provider: "google", modelId: "gemini-helium", label: "Gemini Helium" },
 	{ provider: "google", modelId: "gemini-3.8-flash", label: "Gemini 3.8 Flash" },
 	{ provider: "deepseek", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
 	{ provider: "deepseek", modelId: "deepseek-flash", label: "DeepSeek V4.1 Flash" },
