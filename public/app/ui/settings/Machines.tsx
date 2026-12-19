@@ -299,7 +299,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 			<div className="modal-body">
 				<form id="add-machine-code" className="connector-form settings-card" noValidate hidden={pane !== "code"} onSubmit={check} aria-busy={busy}>
 					<p className="sheet-note">
-						On the new machine, in its PiTerm folder, run <code>{PAIR_COMMAND}</code>. It shows a code for 10 minutes.
+						On the new machine, in its PiTerm checkout (the pi-term folder), run <code>{PAIR_COMMAND}</code>. It shows a code for 10 minutes.
 					</p>
 					<label>
 						Code

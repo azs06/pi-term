@@ -162,9 +162,11 @@
 	.bar-brand {
 		margin-left: 0;
 	}
-	.bar-start:has(> .page-back, > .chat-back) > .bar-brand {
-		display: none;
-	}
+}
+/* Not between a Back button and the title: PageBack renders only when it shows; ChatBack shows only in a thread. */
+.bar-start:has(> .page-back) > .bar-brand,
+body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
+	display: none;
 }
 /* A part that couldn't be shown (common/ErrorCard.tsx): PiTerm's mark, the sentence, the error in code type, the buttons. */
 .guard {
@@ -189,7 +191,8 @@
 	flex: none;
 }
 .guard .guard-mark {
-	grid-row: span 3;
+	grid-row: 1;
+	align-self: center;
 	width: var(--size-28);
 	height: var(--size-28);
 }
@@ -212,8 +215,6 @@
 	border-radius: var(--radius-md);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	max-height: var(--size-200);
-	overflow-y: auto;
 }
 .guard-actions {
 	display: flex;

@@ -202,7 +202,7 @@ process.exit(0);
 `;
 
 export function notSetUpOnMac(details: string): string {
-	return `Screenshots aren't set up on this Mac: there is no browser the runner's sandbox can start. Don't retry, don't install or download a browser, don't start a server for it, and don't describe the page as if you had seen it. Tell the user that screenshots are off on their Mac, and that they can turn them on by running \`./runner/install.sh --browser\` in their PiTerm checkout on the Mac (it downloads a headless browser that only the runner uses). Details: ${details || "no output"}`;
+	return `Screenshots aren't set up on this Mac: there is no browser the runner's sandbox can start. Don't retry, don't install or download a browser, don't start a server for it, and don't describe the page as if you had seen it. Tell the user that screenshots are off on their Mac, and that they can turn them on by running \`./runner/install.sh --browser\` in their PiTerm checkout (the pi-term folder) on the Mac (it downloads a headless browser that only the runner uses). Details: ${details || "no output"}`;
 }
 
 /** The shell command: a throwaway profile and output folder, so a Chrome the user has open is never touched. */
