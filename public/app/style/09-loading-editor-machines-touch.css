@@ -134,6 +134,64 @@
 	opacity: 0;
 	animation: skeleton-in var(--duration-moderate) var(--ease-decelerate) var(--delay-notice) forwards;
 }
+/* A part that couldn't be shown (common/ErrorCard.tsx): PiTerm's mark, the sentence, the error in code type, the buttons. */
+.guard {
+	box-sizing: border-box;
+	width: calc(100% - 2 * var(--gutter));
+	max-width: var(--size-760);
+	margin: var(--space-2) auto;
+	padding: var(--space-3);
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: start;
+	gap: var(--space-2) var(--space-3);
+	font: var(--type-body);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+}
+/* In the chat's place (.panels > *), it keeps to its line rather than stretching over the chat's height. */
+.panels > .guard {
+	flex: none;
+}
+.guard .guard-mark {
+	grid-row: span 3;
+	width: var(--size-28);
+	height: var(--size-28);
+}
+.guard-title,
+.guard-detail,
+.guard-actions {
+	grid-column: 2;
+	margin: 0;
+}
+.guard-title {
+	font: var(--type-label);
+	align-self: center;
+}
+.guard-detail {
+	display: block;
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	background: var(--color-fill);
+	border-radius: var(--radius-md);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: var(--size-200);
+	overflow-y: auto;
+}
+.guard-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--space-2);
+}
+.guard-page {
+	margin: auto;
+}
 .guard.chat-failed {
 	width: 100%;
 	max-width: var(--size-720);
