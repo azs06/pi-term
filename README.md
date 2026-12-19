@@ -174,7 +174,7 @@ pt send "what's on today?"            # one message, then exit
 pt --chat Writer "draft the intro"    # talk to a dedicated agent
 ```
 
-`pt` and the runner default to the author's Worker, so make sure to set `PI_TERM_URL`. More in [docs/clients.md](docs/clients.md).
+`pt` has no default Worker: it stops with a message until `PI_TERM_URL` is set. The runner still falls back to the author's Worker, so set `PI_TERM_URL` when you pair it, as above. More in [docs/clients.md](docs/clients.md).
 
 ## Security
 
@@ -222,4 +222,6 @@ Every pull request runs `typecheck` and tests in GitHub Actions. More in [docs/d
 
 Built on [pi-durable](https://earendil.com/posts/pi-durable/) and the `pi` agent packages from Earendil. Memory compaction follows the [OptChat](https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449) design.
 
-No `LICENSE` file yet.
+## License
+
+MIT. See [LICENSE](LICENSE).

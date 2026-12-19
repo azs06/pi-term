@@ -23,6 +23,9 @@
  * chat, /main back; /chats lists the chats, /chat <chat> opens one (as --chat takes it); /machine lists your machines and
  * where the chat runs, /machine <machine> [--yes] moves the chat; /quit exits. The prompt names the chat a line goes to.
  *
+ * PI_TERM_URL (required) is your Worker's address, e.g. https://pi.example.com. There is no default: pt stops with a
+ * message until it is set.
+ *
  * Auth, first match wins: CF_ACCESS_CLIENT_ID + CF_ACCESS_CLIENT_SECRET (an Access service token); the service token
  * saved by scripts/setup-access.ts; a `cloudflared access login` session for the URL; the bearer token in
  * ~/.config/pi-term/token (before Access is set up).
@@ -40,7 +43,13 @@ import { submissionOutcome } from "./outcome.ts";
 import { pairCode, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
+// No default: a fresh install must not talk to someone else's Worker. Point it at yours.
+const configuredUrl = process.env.PI_TERM_URL?.trim();
+if (!configuredUrl) {
+	console.error("PI_TERM_URL is not set. Point it at your PiTerm Worker, e.g. export PI_TERM_URL=https://pi.example.com");
+	process.exit(1);
+}
+const baseUrl = configuredUrl.replace(/\/$/, "");
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 
 const tty = process.stdout.isTTY;

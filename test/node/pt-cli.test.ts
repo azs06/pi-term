@@ -168,3 +168,26 @@ describe("pt attached", () => {
 		expect(fake.received.filter((message) => message.type === "submit").map((message) => message.text)).toEqual(["hello"]);
 	});
 });
+
+describe("pt without PI_TERM_URL", () => {
+	for (const value of [undefined, "   "]) {
+		it(`exits 1 and says to set it when it is ${value === undefined ? "unset" : "blank"}`, async () => {
+			const env: NodeJS.ProcessEnv = { ...process.env, PI_TERM_HOME: mkdtempSync(join(tmpdir(), "pt-cli-test-")), CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test" };
+			if (value === undefined) delete env.PI_TERM_URL;
+			else env.PI_TERM_URL = value;
+			const child = spawn(process.execPath, [join(import.meta.dirname, "../../cli/pt.ts"), "status"], { env, stdio: ["ignore", "pipe", "pipe"] });
+			children.push(child);
+			let err = "";
+			child.stderr?.on("data", (chunk) => (err += chunk));
+			const code = await new Promise<number | "hung">((resolve) => {
+				const timer = setTimeout(() => resolve("hung"), 5000);
+				child.on("exit", (exitCode) => {
+					clearTimeout(timer);
+					resolve(exitCode ?? -1);
+				});
+			});
+			expect(code, err).toBe(1);
+			expect(err).toContain("PI_TERM_URL is not set");
+		});
+	}
+});
