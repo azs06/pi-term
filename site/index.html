@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiTerm: a personal AI agent in your own Cloudflare account</title>
+<meta name="description" content="PiTerm is a self-hosted personal agent that runs in your own Cloudflare account. One conversation across phone, browser and terminal, durable runs, editable memory, and approvals for anything risky.">
+<link rel="canonical" href="https://piterm.soikat.dev/">
+<meta property="og:title" content="PiTerm: a personal AI agent in your own Cloudflare account">
+<meta property="og:description" content="One conversation across phone, browser and terminal. Durable runs, editable memory, and approvals for anything risky.">
+<meta property="og:image" content="https://piterm.soikat.dev/assets/social-preview.png">
+<meta property="og:url" content="https://piterm.soikat.dev/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/logo-light.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #ffffff; --canvas: #f6f6f5; --surface: #ffffff; --fill: #f1f1ef;
+    --text: #1c1c1c; --muted: #5e5e5b; --border: #e7e7e5;
+    --accent: #2456d6; --accent-text: #ffffff; --live: #17a34a;
+    --radius: 14px; --max: 1080px;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10100f; --canvas: #161615; --surface: #1e1e1d; --fill: #2a2a28;
+      --text: #f2f2f0; --muted: #a6a6a2; --border: #323230;
+      --accent: #456fde; --accent-text: #ffffff; --live: #3ddc84;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  a { color: var(--accent); }
+  img { max-width: 100%; height: auto; display: block; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+  header.top { border-bottom: 1px solid var(--border); }
+  header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  header.top nav a { color: var(--muted); text-decoration: none; margin-left: 20px; font-size: 15px; }
+  header.top nav a:hover { color: var(--text); }
+  .brand img { height: 32px; width: auto; }
+  .hero { padding: 72px 0 40px; text-align: center; }
+  .hero h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.1; letter-spacing: -0.02em; margin: 0 auto 16px; max-width: 820px; }
+  .hero p.lead { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 680px; margin: 0 auto 28px; }
+  .cta { display: inline-flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .btn { display: inline-block; padding: 12px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); color: var(--text); background: var(--surface); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn:hover { filter: brightness(1.05); }
+  .note { font-size: 14px; color: var(--muted); margin-top: 16px; }
+  .shot { margin: 40px auto 0; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: var(--canvas); }
+  section { padding: 64px 0; }
+  section.alt { background: var(--canvas); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  section h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.01em; margin: 0 0 12px; }
+  section p.sub { color: var(--muted); margin: 0 0 32px; max-width: 720px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .card.feature { border-color: var(--accent); }
+  .card pre { margin-top: 12px; font-size: 13px; }
+  .shots { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .shots figure { margin: 0; }
+  .shots img { border-radius: 10px; border: 1px solid var(--border); }
+  .shots figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+  .shots figcaption b { color: var(--text); }
+  ol.steps { padding-left: 20px; margin: 0; }
+  ol.steps li { margin-bottom: 18px; }
+  pre { background: var(--fill); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; overflow-x: auto; margin: 8px 0 0; }
+  .callout { border-left: 3px solid var(--live); background: var(--surface); border-radius: 0 10px 10px 0; padding: 14px 18px; margin: 0 0 28px; color: var(--muted); }
+  footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--border); }
+  footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  footer a { color: var(--muted); }
+  @media (max-width: 560px) { header.top nav a:not(.gh) { display: none; } .hero { padding-top: 48px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="PiTerm home">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+        <img src="assets/logo-light.svg" alt="PiTerm" width="115" height="32">
+      </picture>
+    </a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#models">Models</a>
+      <a href="#how">How it works</a>
+      <a href="#start">Quick start</a>
+      <a class="gh" href="https://github.com/azs06/pi-term">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>A personal AI agent that runs in your own Cloudflare account</h1>
+    <p class="lead">PiTerm keeps one conversation going across your phone, browser and terminal, keeps working when your laptop is closed, and asks before it does anything risky.</p>
+    <div class="cta">
+      <a class="btn primary" href="#start">Quick start</a>
+      <a class="btn" href="https://github.com/azs06/pi-term">View on GitHub</a>
+    </div>
+    <p class="note">Works with OpenCode Go, Gemini, Claude, DeepSeek and the ChatGPT login on your own computer. Open source, built on Earendil's <a href="https://earendil.com/posts/pi-durable/">pi-durable</a>.</p>
+    <div class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
+        <img src="assets/hero-light.png" alt="PiTerm's main chat on a desktop, with an approval card on a phone" width="2560" height="1480">
+      </picture>
+    </div>
+  </div>
+
+  <section id="features" class="alt">
+    <div class="wrap">
+      <h2>What it does</h2>
+      <p class="sub">An always-on agent you control, with the parts a daily assistant needs.</p>
+      <div class="grid">
+        <div class="card"><h3>Memory that doesn't reset</h3><p>The main chat never starts over. An OptChat summary tree keeps older history in reach, and you can edit or delete memories yourself.</p></div>
+        <div class="card"><h3>Durable runs</h3><p>Work resumes after crashes or Durable Object evictions, so nothing depends on a laptop staying open.</p></div>
+        <div class="card"><h3>Tools where you want them</h3><p>Commands run in a persistent Cloudflare Container by default, or on a Mac, Linux or WSL machine you pair, inside a folder-scoped sandbox.</p></div>
+        <div class="card"><h3>Approvals for risky steps</h3><p>Deploys, publishing, force pushes and emails to other people wait for your yes, on whichever device you have.</p></div>
+        <div class="card"><h3>Agents, threads and schedules</h3><p>Create dedicated agents and side threads, and set up scheduled jobs, reminders and live tickers.</p></div>
+        <div class="card"><h3>GitHub, apps and integrations</h3><p>Works in your repos and tracks the PRs it opens, hosts small pages and dashboards, and connects to remote MCP servers, Telegram and email.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>A look inside</h2>
+      <p class="sub">The web app installs on your phone's Home Screen, and the <code>pt</code> CLI speaks the same protocol.</p>
+      <div class="shots">
+        <figure>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="assets/shot-projects-dark.png"><img src="assets/shot-projects-light.png" alt="A project with its branch, changes and pull requests" loading="lazy"></picture>
+          <figcaption><b>Projects and pull requests.</b> Repo branches, diffs, and PRs opened by the agent.</figcaption>
+        </figure>
+        <figure>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="assets/shot-today-dark.png"><img src="assets/shot-today-light.png" alt="The Today view with reminders and scheduled jobs" loading="lazy"></picture>
+          <figcaption><b>Today.</b> Upcoming reminders and scheduled job reports.</figcaption>
+        </figure>
+        <figure>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="assets/shot-artifacts-dark.png"><img src="assets/shot-artifacts-light.png" alt="The Artifacts view with hosted apps and shared files" loading="lazy"></picture>
+          <figcaption><b>Artifacts.</b> Hosted apps and shared files in one place.</figcaption>
+        </figure>
+        <figure>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="assets/shot-usage-dark.png"><img src="assets/shot-usage-light.png" alt="The Usage view with cost per day and per model" loading="lazy"></picture>
+          <figcaption><b>Usage.</b> Every model call logged with its cost, by day and by model.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="models" class="alt">
+    <div class="wrap">
+      <h2>Bring the models you already pay for</h2>
+      <p class="sub">Add the keys and logins you have, and the model picker offers what they unlock. If the chosen model can't answer, a model the Worker calls with its own key takes over, and the chat says who stood in and why.</p>
+      <div class="grid">
+        <div class="card feature"><h3>OpenCode Go</h3><p>One OpenCode Go subscription brings DeepSeek V4 Pro and V4.1 Flash, GLM-5.3 and GLM-5.3 Flash, and Gemini 4 Argon to the picker. It can also run PiTerm's memory summaries when you have no DeepSeek key.</p><pre><code>npx wrangler secret put OPENCODE_API_KEY</code></pre></div>
+        <div class="card feature"><h3>Your computer's login</h3><p>Sign in once with <code>pi</code> in a terminal on your paired Mac, Linux or WSL machine, and PiTerm can use the models from that login, such as your ChatGPT subscription. Requests go through your machine, so its tokens never leave it. When the machine sleeps, a fallback answers until it's back.</p></div>
+        <div class="card feature"><h3>Gemini</h3><p>With a Gemini API key, the picker adds Gemini 4 Neon, Gemini 4 Hydrogen and Gemini 3.8 Flash, called directly on Google's API and counted in Usage.</p><pre><code>npx wrangler secret put GEMINI_API_KEY</code></pre></div>
+        <div class="card"><h3>Claude, OpenAI and DeepSeek</h3><p>Claude models with an Anthropic key, GPT models on OpenAI's API with an OpenAI key, and DeepSeek Flash as the always-there fallback.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="sub">A Cloudflare Worker routes requests to a single Durable Object, which keeps the transcript, memory, jobs and usage in SQLite and uses alarms to keep long runs going. The Worker calls model providers directly, so the agent can answer even when none of your machines are online. Runners connect outbound over WebSocket, so you open no inbound ports.</p>
+      <div class="shot">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.png">
+          <img src="assets/architecture-light.png" alt="Clients on the left, the Worker and Durable Object in the middle, machines on the right" loading="lazy">
+        </picture>
+      </div>
+      <div class="grid" style="margin-top:24px">
+        <div class="card"><h3>Cloudflare Access in front</h3><p>Access protects the hostname, and the Worker checks the Access token itself.</p></div>
+        <div class="card"><h3>Sandboxed local commands</h3><p><code>sandbox-exec</code> on macOS, <code>bubblewrap</code> with a per-command network namespace on Linux and WSL, limited to the folders you list on that machine.</p></div>
+        <div class="card"><h3>Tested like a product</h3><p>Worker tests run in workerd with Vitest, the runner has Node tests, and end-to-end evals run against real models.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="start" class="alt">
+    <div class="wrap">
+      <h2>Quick start</h2>
+      <div class="callout">PiTerm runs in your own Cloudflare account, not on a home server. You need Workers, Durable Objects, Containers, R2 and Zero Trust (Access), a domain on Cloudflare, Node 24, Docker, and a DeepSeek API key. There is no installer yet, so expect to edit some config.</div>
+      <ol class="steps">
+        <li><strong>Clone and install</strong>
+<pre><code>git clone https://github.com/azs06/pi-term.git
+cd pi-term &amp;&amp; npm ci</code></pre></li>
+        <li><strong>Point <code>wrangler.jsonc</code> at your account:</strong> your domain, R2 bucket, container image, email sender and time zone. The <a href="https://github.com/azs06/pi-term#quick-start">README's table</a> lists each setting.</li>
+        <li><strong>Deploy and add secrets</strong>
+<pre><code>npm run image -- --force
+npx wrangler deploy
+npx wrangler secret put DEEPSEEK_API_KEY
+npx wrangler secret put ANTHROPIC_API_KEY   # optional: Claude models
+npx wrangler secret put OPENCODE_API_KEY    # optional: OpenCode Go models
+npx wrangler secret put GEMINI_API_KEY      # optional: Gemini models</code></pre></li>
+        <li><strong>Put Cloudflare Access in front</strong> with <code>scripts/setup-access.ts</code>, then open your domain and sign in. On a phone, use Add to Home Screen.</li>
+        <li><strong>Optional: pair a machine</strong>, then sign in with <code>pi</code> on it to use that login's models
+<pre><code>PI_TERM_URL=https://&lt;your domain&gt; ./runner/install.sh --pair
+pi   # then log in, for example with ChatGPT</code></pre></li>
+      </ol>
+      <p>The full guide, with deployment, security and every doc, is in the <a href="https://github.com/azs06/pi-term">GitHub repository</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>PiTerm is open source. Made by <a href="https://soikat.dev">Soikat</a>.</span>
+    <span><a href="https://github.com/azs06/pi-term">GitHub</a> · <a href="https://github.com/azs06/pi-term/tree/main/docs">Docs</a></span>
+  </div>
+</footer>
+</body>
+</html>
