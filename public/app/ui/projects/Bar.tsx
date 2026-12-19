@@ -9,6 +9,7 @@ import { Icon, ProjectGlyph } from "../common/Icon.tsx";
 import { MORE_ICON, REFRESH_ICON } from "../common/icons.ts";
 import { loadTree, refreshButton } from "./folders.ts";
 import { openProjectMenu } from "./menu.tsx";
+import { EXTERNAL_ICON, PrGlyph } from "./parts.tsx";
 
 /**
  * The coding session on screen, with its project, from the projects' last listing: a project's full list of sessions
@@ -123,28 +124,41 @@ export function useSettledSession(): { status: string; url?: string } {
 export function ChatStatus() {
 	const tab = useTab();
 	const shown = useShownSession();
-	const { status, url } = useSettledSession();
+	const { status } = useSettledSession();
 	if (tab !== "agent" || !shown) return null;
-	const { branch, pr } = shown.session;
+	const { branch, pr, prState } = shown.session;
+	const repo = shown.project.repo;
+	const prUrl = pr && repo ? `https://github.com/${repo}/pull/${pr}` : undefined;
+	const merged = prState === "merged";
+	const closed = prState === "closed";
+	const settled = status !== "" ? (merged ? "merged" : closed ? "closed" : "done") : undefined;
+	const tone = merged ? "merged" : closed ? "done" : "open";
+	const label = status || (pr ? `PR #${pr}` : "");
+	const pillInner = pr ? (
+		<>
+			<PrGlyph merged={merged} />
+			<span>{label}</span>
+		</>
+	) : null;
 	return (
-		<span id="chat-status" className="chat-status" title={`${shown.project.repo ?? shown.project.name}, on ${branch}`}>
+		<span id="chat-status" className="chat-status" data-settled={settled} title={`${repo ?? shown.project.name}, on ${branch}`}>
 			<span className="chat-status-branch">{branch}</span>
-			{status ? (
-				<>
-					{" · "}
-					{url ? (
-						<a href={url} target="_blank" rel="noopener noreferrer" title="Open the pull request on GitHub">
-							{status}
-						</a>
-					) : (
-						status
-					)}
-				</>
-			) : pr ? (
-				` · #${pr}`
-			) : (
-				""
-			)}
+			{pr &&
+				(prUrl ? (
+					<a
+						className={`chat-status-pr pr-${tone}`}
+						href={prUrl}
+						target="_blank"
+						rel="noopener noreferrer"
+						title={`${label}: opens on GitHub`}
+						aria-label={`${label} on GitHub (opens in a new tab)`}
+					>
+						{pillInner}
+						<Icon path={EXTERNAL_ICON} className="icon chat-status-pr-out" />
+					</a>
+				) : (
+					<span className={`chat-status-pr pr-${tone}`}>{pillInner}</span>
+				))}
 		</span>
 	);
 }

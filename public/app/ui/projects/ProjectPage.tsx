@@ -10,10 +10,10 @@ import { toast } from "../../lib/toast.ts";
 import { ago, MAIN_CONVERSATION, mainLabel, mainModel, projectHash, sessionHash, sessionModel, sessionModelOptions, sizeLabel } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
-import { useApp, useConv, useTab } from "../../store/hooks.ts";
+import { useApp, useConv, useShallow, useTab } from "../../store/hooks.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject, showTab } from "../../store/route.ts";
-import { GITHUB_ICON, Icon, StatusIcon } from "../common/Icon.tsx";
+import { GITHUB_ICON, Icon, StatusDot, StatusIcon } from "../common/Icon.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CLOSE_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SEND_ICON, VIEW_ICON } from "../common/icons.ts";
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
@@ -25,6 +25,7 @@ import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFil
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
+import { activeCountText, highestRunState, type LiveSessionCtx, liveProjectSessions, sessionRunTone, sessionRunWords } from "./sessionState.ts";
 import { ProjectIconPicker } from "./ProjectIconPicker.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
@@ -527,19 +528,42 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	const { data: git } = useQuery(gitQuery);
 	const { repo: clone, ghProject } = lastGitFor(project, git);
 	const prs = clone?.prs ?? ghProject?.prs ?? [];
+	const liveCtx: LiveSessionCtx = useApp(
+		useShallow((s) => ({
+			summaries: s.conv.summaries,
+			approvals: s.conv.approvals,
+			focusId: s.conv.focusId,
+			loadedFocus: s.session.loadedFocus,
+			busy: s.conv.busy,
+		})),
+	);
 	const sessions = full ?? project.sessions ?? [];
-	const ordered = orderSessions(sessions);
+	const ordered = liveProjectSessions(project.id, orderSessions(sessions), liveCtx);
+	const activeTone = highestRunState(ordered);
+	const activeText = activeCountText(ordered);
 	const shown = all ? ordered : ordered.slice(0, limit);
 	return (
 		<>
-			<CardHead title="Coding sessions" count={sessions.length ? String(sessions.length) : undefined} />
+			<CardHead
+				title="Coding sessions"
+				count={ordered.length ? String(ordered.length) : undefined}
+				badge={
+					activeTone && activeText ? (
+						<span className="session-live-pill" data-run={activeTone}>
+							<StatusDot tone={sessionRunTone(activeTone)} className="status-dot session-live-dot" />
+							<span>{activeText}</span>
+						</span>
+					) : undefined
+				}
+			/>
 			{!narrow && <NewSession project={project} />}
-			{sessions.length ? (
+			{ordered.length ? (
 				<ul className="session-list" aria-label={`Coding sessions in ${project.name}`}>
 					{shown.map((session) => {
 						const title = session.title || "Untitled session";
+						const run = session.run;
 						// An untitled one's branch, where the title can't tell it apart: under its title (a phone's row: in its place).
-						const branchUnder = !session.title;
+						const branchUnder = !session.title || run !== undefined;
 						const when = ago(session.updatedAt, now);
 						// What its open PR waits on ("checks passed", "changes requested"); nothing for a merged or closed one, whose
 						// state the PR's link says, or an open one with nothing to report yet.
@@ -547,30 +571,42 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 						const [tone, checks] = listed?.state === "open" ? prStatus(listed) : [];
 						const status = checks && checks !== "open" ? checks : "";
 						const check = tone ? prCheckTone(tone) : undefined;
+						const textBody = (
+							<>
+								{/* An untitled one: on a narrow screen, with no line for it under the title, its branch is its title. */}
+								<span className="session-title">
+									{session.title ? (
+										title
+									) : (
+										<>
+											<span className="session-untitled">{title}</span>
+											{/* Every session's branch starts pi/: a phone's one line keeps its room for the rest. */}
+											<span className="session-title-branch mono">{session.branch.replace(/^pi\//, "")}</span>
+										</>
+									)}
+								</span>
+								{branchUnder && <span className="session-branch mono">{session.branch}</span>}
+							</>
+						);
 						return (
-							<li key={session.conversationId} className="session-item">
+							<li key={session.conversationId} className="session-item" data-run={run}>
 								{/* The row opens the session's chat; its PR is a link of its own over it, to GitHub (not inside it: a link
 								    can't hold another). The row keeps the PR's place, so its title and age line up either way. */}
 								<a
 									className="session-row"
 									href={sessionHash(session.conversationId)}
-									title={`${title}: ${session.branch}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`}
-									aria-label={`${title}, branch ${session.branch}${session.pr ? (status ? `, ${status}` : "") : ", no PR yet"}, ${when}`}
+									title={`${title}: ${session.branch}${run ? ` · ${sessionRunWords(run)}` : ""}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`}
+									aria-label={`${title}${run ? `, ${sessionRunWords(run)}` : ""}, branch ${session.branch}${session.pr ? (status ? `, ${status}` : "") : ", no PR yet"}, ${when}`}
 								>
-									<span className="session-text">
-										{/* An untitled one: on a narrow screen, with no line for it under the title, its branch is its title. */}
-										<span className="session-title">
-											{session.title ? (
-												title
-											) : (
-												<>
-													<span className="session-untitled">{title}</span>
-													{/* Every session's branch starts pi/: a phone's one line keeps its room for the rest. */}
-													<span className="session-title-branch mono">{session.branch.replace(/^pi\//, "")}</span>
-												</>
-											)}
-										</span>
-										{branchUnder && <span className="session-branch mono">{session.branch}</span>}
+									<span className={run ? "session-text session-text-live" : "session-text"}>
+										{run ? (
+											<>
+												<StatusDot tone={sessionRunTone(run)} className="status-dot session-live-dot" />
+												<span className="session-text-body">{textBody}</span>
+											</>
+										) : (
+											textBody
+										)}
 									</span>
 									{/* A wide list's own column (CSS hides it narrower): what the open PR waits on. */}
 									<span className={`session-checks pr-${tone ?? "done"}`}>
@@ -581,7 +617,14 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 											</>
 										)}
 									</span>
-									<span className="session-when">{when}</span>
+									<span className="session-when">
+										{run && (
+											<span className="session-live-pill" data-run={run}>
+												{sessionRunWords(run)}
+											</span>
+										)}
+										<span className="session-when-time">{when}</span>
+									</span>
 								</a>
 								<SessionPr repo={project.repo} pr={session.pr} state={session.prState} />
 							</li>

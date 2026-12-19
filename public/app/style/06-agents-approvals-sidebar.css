@@ -1317,22 +1317,195 @@ a.setup-chip:hover {
 .project-rail-dot[data-tone="dirty"] {
 	background: var(--color-warning-solid);
 }
+.project-rail-dot[data-tone="working"] {
+	display: block;
+	background: var(--color-success-mark);
+	box-shadow: 0 0 0 2px var(--color-success-halo);
+}
+.project-rail-dot[data-tone="waiting"] {
+	display: block;
+	background: var(--color-warning-solid);
+	box-shadow: 0 0 0 2px var(--color-warning-halo);
+}
+.session-live-dot {
+	width: var(--size-6);
+	height: var(--size-6);
+	box-shadow: 0 0 0 2px var(--color-success-halo);
+}
+.session-live-dot[data-tone="turn"] {
+	box-shadow: 0 0 0 2px var(--color-warning-halo);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.project-rail-dot:is([data-tone="working"], [data-tone="waiting"]),
+	.session-live-dot {
+		animation: live-breathe var(--duration-pulse) var(--ease-loop) infinite;
+	}
+}
+.sidebar .projects-live-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding: 1px var(--space-1-5);
+	border-radius: var(--radius-full);
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
+	color: var(--color-success);
+	font: var(--type-badge);
+	font-variant-numeric: tabular-nums;
+	line-height: 1.2;
+}
+.sidebar .projects-live-badge[data-run="waiting"] {
+	background: var(--color-warning-bg);
+	border-color: var(--color-warning-border);
+	color: var(--color-warning);
+}
+.sidebar .projects-live-peek {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	margin-top: var(--space-1);
+}
+.sidebar .project-peek-link {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	padding: var(--space-1-5) var(--space-2);
+	border-radius: var(--radius-md);
+	background: var(--color-raised);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text);
+	text-decoration: none;
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard);
+}
+.sidebar .project-peek-link:hover {
+	background: var(--color-fill-hover);
+	border-color: var(--color-border-hover);
+}
+.sidebar .project-peek-link[data-run="waiting"] {
+	background: var(--color-warning-bg);
+	border-color: var(--color-warning-border);
+}
+.sidebar .project-peek-link[data-run="waiting"]:hover {
+	background: var(--color-warning-bg-hover);
+}
+.sidebar .project-peek-link[aria-current="page"] {
+	border-color: var(--color-border-hover);
+}
+.sidebar .project-peek-link > .session-live-dot {
+	margin-top: var(--space-1);
+}
+.sidebar .project-peek-body {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+	flex: 1;
+}
+.sidebar .project-peek-title {
+	font: var(--type-label-sm);
+	color: var(--color-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.sidebar .project-peek-sub {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+	min-width: 0;
+}
+.sidebar .project-peek-project {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.sidebar .project-peek-state {
+	color: var(--color-success);
+	font-weight: 600;
+	flex: none;
+}
+.sidebar .project-peek-state[data-run="waiting"] {
+	color: var(--color-warning);
+}
 .sidebar .project-sessions {
 	margin-left: var(--space-5);
 	padding-left: var(--space-1);
 	border-left: 1px solid var(--color-border);
 }
+.sidebar .project-sessions[data-live="working"] {
+	border-left-color: var(--color-success-border);
+}
+.sidebar .project-sessions[data-live="waiting"] {
+	border-left-color: var(--color-warning-border);
+}
 .sidebar :is(a.side-row.session-link, .project-file-link) {
 	padding-left: var(--space-2);
 	min-height: var(--size-30);
+}
+.sidebar a.side-row.session-link[data-run="working"] {
+	background: var(--color-success-bg);
+}
+.sidebar a.side-row.session-link[data-run="working"]:hover {
+	background: var(--color-success-bg-hover);
+}
+.sidebar a.side-row.session-link[data-run="waiting"] {
+	background: var(--color-warning-bg);
+}
+.sidebar a.side-row.session-link[data-run="waiting"]:hover {
+	background: var(--color-warning-bg-hover);
 }
 .sidebar :is(a.side-row.session-link, .project-file-link) .git-name {
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 }
+.sidebar a.side-row.session-link[data-run] .git-name {
+	color: var(--color-text);
+	font-weight: 500;
+}
 .sidebar a.side-row.session-link[aria-current="page"] .git-name,
 .sidebar :is(a.side-row.session-link, .project-file-link):hover .git-name {
 	color: var(--color-text);
+}
+.sidebar a.side-row.session-link:is([data-pr="merged"], [data-pr="closed"]) .git-name {
+	color: var(--color-text-faint);
+}
+.sidebar a.side-row.session-link:is([data-pr="merged"], [data-pr="closed"])[aria-current="page"] .git-name,
+.sidebar a.side-row.session-link:is([data-pr="merged"], [data-pr="closed"]):hover .git-name {
+	color: var(--color-text-muted);
+}
+.session-pr-meta {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-0-5);
+	font: var(--type-caption);
+	font-variant-numeric: tabular-nums;
+	flex: none;
+	white-space: nowrap;
+}
+.session-pr-meta .pr-icon {
+	width: var(--icon-size-xs);
+	height: var(--icon-size-xs);
+	flex: none;
+}
+.session-pr-meta.pr-merged {
+	color: var(--color-merged);
+}
+.session-pr-meta.pr-done {
+	color: var(--color-text-faint);
+}
+.session-run-label {
+	font: var(--type-caption);
+	font-weight: 600;
+	color: var(--color-success);
+	flex: none;
+	white-space: nowrap;
+}
+.session-run-label[data-run="waiting"] {
+	color: var(--color-warning);
 }
 .sidebar :is(.git, .runs) {
 	font: var(--type-small);
@@ -1608,7 +1781,7 @@ a.setup-chip:hover {
 		background: transparent;
 		border-color: transparent;
 	}
-	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .run-task) {
+	body:not([data-sidebar="open"]) .sidebar :is(.git-name, .project-where, .git-leader, .git-clean, .git-dirty, .project-open, .run-where, .run-time, .project-row-fold, .project-sessions, .projects-live-peek, .projects-live-badge, .run-task) {
 		display: none;
 	}
 	body:not([data-sidebar="open"]) .sidebar .project-rail-dot {

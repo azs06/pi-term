@@ -100,6 +100,12 @@ export type ConversationSummary = {
 		/** Its day so far (docs/threads.md §18.3): spend, the runs it started on its own, and whether it is over a limit. */
 		readonly today?: { readonly usd: number; readonly runs: number; readonly overLimit: boolean };
 	};
+	/** A coding session's row (kind "session", src/sessions/sessions.ts): which project, branch and PR it belongs to. */
+	readonly session?: {
+		readonly projectId: string;
+		readonly branch: string;
+		readonly pr?: number;
+	};
 };
 
 export type UserConversation = { readonly kind: "main" | ConversationKind; readonly agentId?: string };
@@ -540,6 +546,11 @@ export class Conversations {
 
 	liveAgents(): ConversationRow[] {
 		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind = 'agent' AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC").toArray().map(fromRow);
+	}
+
+	/** Most recently active coding sessions (for live busy/approval state in the `summaries` frame). */
+	liveSessions(limit = 50): ConversationRow[] {
+		return this.sql<Row>("SELECT * FROM pt_conversations WHERE kind = 'session' AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?", limit).toArray().map(fromRow);
 	}
 
 	/**

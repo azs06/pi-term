@@ -1471,4 +1471,24 @@ describe("session checkout preconditions and unfit machines", () => {
 			`/Users/test/pi-term-sessions/me/app/${id}-pi-track-localpath`,
 		]);
 	});
+
+	it("includes live coding sessions in summaries with their project and branch metadata", async () => {
+		const stub = agent("sessions-summaries-live");
+		const project = await addRepo(stub, "me/app");
+		faux.setResponses([fauxAssistantMessage("Done.")]);
+
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "Track summary" });
+		const id = started.body.session.conversationId as number;
+		const branch = started.body.session.branch as string;
+		await settle(stub);
+
+		const rows = await runInDurableObject(stub, (instance) => (instance as unknown as { summaries(): Promise<Array<{ id: number; kind: string; busy: boolean; session?: { projectId: string; branch: string } }>> }).summaries());
+		const row = rows.find((each) => each.id === id);
+		expect(row).toMatchObject({
+			id,
+			kind: "session",
+			busy: false,
+			session: { projectId: project.id, branch },
+		});
+	});
 });
