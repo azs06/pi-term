@@ -15,6 +15,7 @@ import { ChangesChip } from "./changes/ChangesChip.tsx";
 import { MachineChip } from "./machines/MachineChip.tsx";
 import { MachineSheet } from "./machines/MachineSheet.tsx";
 import { ConfirmDialog } from "./common/ConfirmDialog.tsx";
+import { ErrorCard } from "./common/ErrorCard.tsx";
 import { Guard } from "./common/Guard.tsx";
 import { MenuHost } from "./common/Menu.tsx";
 import { Tooltip } from "./common/Tooltip.tsx";
@@ -28,7 +29,7 @@ import { PageSkeleton } from "./pages/PageSkeleton.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
-import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewTitle } from "./sidebar/Bar.tsx";
+import { BarBrand, BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
@@ -91,10 +92,9 @@ function later(name: keyof Parts, tab?: Tab): ComponentType {
 			return (
 				<section className="page-view" aria-label={PART_NAMES[name]}>
 					{status === "failed" ? (
-						<div className="guard" role="alert">
-							<p>Couldn’t load {PART_NAMES[name]}.</p>
+						<ErrorCard title={`Couldn’t load ${PART_NAMES[name]}.`}>
 							<button type="button" className="ghost" onClick={loadParts}>Try again</button>
-						</div>
+						</ErrorCard>
 					) : (
 						<PageSkeleton layout="list" label={`Loading ${PART_NAMES[name]}`} />
 					)}
@@ -183,6 +183,7 @@ export function App() {
 						<SidebarToggle />
 						<PageBack />
 						<ChatBack />
+						<BarBrand />
 					</div>
 					<div className="bar-center">
 						<BarAgent compact={!wide} />

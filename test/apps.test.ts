@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { appsExtension } from "../src/apps/extension.ts";
 import { mainChatOnly } from "../src/conversations/deliver.ts";
 import appsWorker from "../apps/worker.ts";
-import { handleApps, handlePreviewApps, handlePublicApps } from "../src/apps/host.ts";
+import { errorPage, handleApps, handlePreviewApps, handlePublicApps } from "../src/apps/host.ts";
 import { appsRoute } from "../src/apps/routes.ts";
 import { createPreview, deleteApp, listApps, makeAppPublic, MAX_APP_ASSET_BYTES, MAX_APP_FILES, PREVIEW_MS, publishApp } from "../src/apps/store.ts";
 import { galleryRoute } from "../src/gallery.ts";
@@ -34,8 +34,23 @@ describe("hosted apps", () => {
 		expect((await get("/notes-view/style.css")).headers.get("content-type")).toBe("text/css; charset=utf-8");
 		expect((await get("/notes-view")).status).toBe(302);
 		expect((await get("/notes-view/missing.js")).status).toBe(404);
-		expect((await get("/nope/")).status).toBe(404);
-		expect(await (await get("/")).text()).toContain('<a href="/notes-view/">notes-view</a>');
+		const missing = await get("/nope/");
+		expect(missing.status).toBe(404);
+		// A PiTerm page that says why, not a bare heading.
+		const page = await missing.text();
+		expect(page).toContain("<h1>No such app</h1>");
+		expect(page).toContain("PiTerm</div>");
+		expect(page).toContain('<span class="status">404</span>');
+		const list = await (await get("/")).text();
+		expect(list).toContain('<a href="/notes-view/">notes-view</a>');
+		expect(list).toContain("PiTerm</div>");
+	});
+
+	it("escapes what an error page says", async () => {
+		const page = await errorPage("<b>x</b>", 404, `"quoted" & <i>`).text();
+		expect(page).toContain("<h1>&#60;b&#62;x&#60;/b&#62;</h1>");
+		expect(page).toContain("<p>&#34;quoted&#34; &#38; &#60;i&#62;</p>");
+		expect(page).not.toContain("<b>x</b>");
 	});
 
 	it("passes other requests to the app's worker, loaded with no bindings and no network", async () => {
@@ -175,7 +190,9 @@ describe("hosted apps", () => {
 		const access = { ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud" };
 		expect((await call("/gate/")).status).toBe(503);
 		expect((await call("/gate/", access)).status).toBe(401);
-		expect((await call("/", access)).status).toBe(401);
+		const refused = await call("/", access);
+		expect(refused.status).toBe(401);
+		expect(await refused.text()).toContain("<h1>Sign in to see your apps</h1>");
 		expect(await (await call(`/preview/gate/${preview.token}/`, access)).text()).toBe("<h1>gate</h1>");
 		expect(await (await call(`/preview/gate/${preview.token}/`)).text()).toBe("<h1>gate</h1>");
 		expect((await call("/p/gate/", access)).status).toBe(404);

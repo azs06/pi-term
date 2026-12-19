@@ -1,4 +1,4 @@
-import { type AppsEnv, handleApps, handlePreviewApps, handlePublicApps, isPreviewAppPath, isPublicAppPath } from "../src/apps/host.ts";
+import { type AppsEnv, errorPage, handleApps, handlePreviewApps, handlePublicApps, isPreviewAppPath, isPublicAppPath } from "../src/apps/host.ts";
 import { accessConfigured, authorizeClient } from "../src/auth.ts";
 
 /**
@@ -15,8 +15,8 @@ export default {
 		if (isPublicAppPath(pathname)) return handlePublicApps(request, env);
 		// The agent's previews (Access bypasses /preview): the browser tool can't sign in, so the unguessable link expiring is the lock.
 		if (isPreviewAppPath(pathname)) return handlePreviewApps(request, env);
-		if (!accessConfigured(env)) return new Response("PiTerm apps: set up Cloudflare Access for this host first (README, Apps)\n", { status: 503 });
-		if ((await authorizeClient(request, env)) === undefined) return new Response("unauthorized\n", { status: 401 });
+		if (!accessConfigured(env)) return errorPage("Apps aren't set up yet", 503, "Set up Cloudflare Access for this host first (README, Apps).");
+		if ((await authorizeClient(request, env)) === undefined) return errorPage("Sign in to see your apps", 401, "This host only serves apps to you, through Cloudflare Access.");
 		return handleApps(request, env);
 	},
 } satisfies ExportedHandler<Env>;

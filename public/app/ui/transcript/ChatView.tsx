@@ -8,6 +8,7 @@ import { loadEarlier } from "../../store/history.ts";
 import { useApp, useChatFailed, useChatLoading, useConv, useLiveConv, useShownAgent, useTab, useTranscriptIds } from "../../store/hooks.ts";
 import { useChatFace } from "../agents/BarAgent.tsx";
 import { useMainRun, useMainTile } from "../agents/main.ts";
+import { ErrorCard } from "../common/ErrorCard.tsx";
 import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
@@ -151,15 +152,14 @@ function Failed() {
 	const failed = useChatFailed();
 	if (!failed) return null;
 	return (
-		<div className="guard chat-failed" role="alert">
-			<p>This chat couldn't be loaded.</p>
+		<ErrorCard title="This chat couldn't be loaded." className="chat-failed">
 			<button type="button" className="ghost" onClick={retryChat}>
 				Try again
 			</button>
 			<button type="button" className="ghost" onClick={() => location.reload()}>
 				Reload
 			</button>
-		</div>
+		</ErrorCard>
 	);
 }
 

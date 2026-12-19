@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useRoute } from "../../store/route.ts";
+import { ErrorCard } from "./ErrorCard.tsx";
 
 type GuardProps = {
 	/** What the part is, as the line says it: "the chat", "the sidebar"… */
@@ -37,17 +38,14 @@ class Boundary extends Component<GuardProps & { resetKey: string }, { error?: Er
 		if (!error) return children;
 		if (quiet) return null;
 		return (
-			<div className={page ? "guard guard-page" : "guard"} role="alert">
-				<p>
-					Something went wrong showing {name}. <span className="guard-detail">{error.message}</span>
-				</p>
+			<ErrorCard title={`Something went wrong showing ${name}.`} detail={error.message || undefined} className={page ? "guard-page" : undefined}>
 				<button type="button" className="ghost" onClick={() => this.setState({ error: undefined })}>
 					Try again
 				</button>
 				<button type="button" className="ghost" onClick={() => location.reload()}>
 					Reload
 				</button>
-			</div>
+			</ErrorCard>
 		);
 	}
 }

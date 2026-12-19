@@ -75,7 +75,7 @@ export class RunnerTokens {
 	 */
 	async mint(runnerId: string, options: { name?: string; caps?: RunnerCaps } = {}): Promise<string> {
 		if (!validRunnerId(runnerId)) throw new Error("runner ids are lowercase letters, digits, and dashes");
-		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for pi-term's own machine`);
+		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for PiTerm's own machine`);
 		return (await this.store(runnerId, options))!;
 	}
 
@@ -86,13 +86,13 @@ export class RunnerTokens {
 	 */
 	async mintIf(runnerId: string, stamp: number | undefined, options: { name?: string; caps?: RunnerCaps } = {}): Promise<string | undefined> {
 		if (!validRunnerId(runnerId)) throw new Error("runner ids are lowercase letters, digits, and dashes");
-		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for pi-term's own machine`);
+		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for PiTerm's own machine`);
 		return this.store(runnerId, options, { stamp });
 	}
 
 	/** Mint a token for one of pi-term's own machines (the cloud machine, at each start). */
 	async mintReserved(runnerId: string): Promise<string> {
-		if (!RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is not one of pi-term's own machines`);
+		if (!RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is not one of PiTerm's own machines`);
 		return (await this.store(runnerId, {}))!;
 	}
 

@@ -106,7 +106,7 @@ describe("pairing a machine through the web", () => {
 		expect(await approve(stub, { code: claimed.code, name: "Box" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("preset") } });
 		expect(await approve(stub, { code: claimed.code, name: "Box", preset: "admin" })).toMatchObject({ status: 400 });
 		expect(await approve(stub, { code: claimed.code, name: " !! ", preset: "personal" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("name") } });
-		expect(await approve(stub, { code: claimed.code, name: "Cloud", preset: "personal" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("pi-term's own machine") } });
+		expect(await approve(stub, { code: claimed.code, name: "Cloud", preset: "personal" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("PiTerm's own machine") } });
 		expect(await approve(stub, { code: claimed.code, name: "Box", runnerId: "cloud", preset: "personal" })).toMatchObject({ status: 400 });
 		expect(await approve(stub, { code: claimed.code, name: "Box", runnerId: "Not An Id", preset: "personal" })).toMatchObject({ status: 400 });
 		expect(await approve(stub, { code: claimed.code, name: "Box", runnerId: "box-1", preset: "personal" })).toMatchObject({ status: 200, body: { runnerId: "box-1" } });

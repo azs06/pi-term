@@ -134,6 +134,97 @@
 	opacity: 0;
 	animation: skeleton-in var(--duration-moderate) var(--ease-decelerate) var(--delay-notice) forwards;
 }
+/* PiTerm's mark and name at the bar's start (sidebar/Bar.tsx BarBrand), as the sidebar's head shows them. */
+.bar-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: none;
+	margin-left: var(--space-2);
+	font: var(--type-title-3);
+	color: var(--color-text);
+	white-space: nowrap;
+}
+.bar-brand .brand-mark {
+	width: var(--size-24);
+	height: var(--size-24);
+}
+@media (min-width: 960px) {
+	body[data-sidebar="open"] .bar-brand,
+	body:not([data-sidebar="open"]) .bar-brand .brand-mark {
+		display: none;
+	}
+}
+@media (max-width: 719px) {
+	.bar-brand-name {
+		display: none;
+	}
+	.bar-brand {
+		margin-left: 0;
+	}
+}
+/* Not between a Back button and the title: PageBack renders only when it shows; ChatBack shows only in a thread. */
+.bar-start:has(> .page-back) > .bar-brand,
+body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
+	display: none;
+}
+/* A part that couldn't be shown (common/ErrorCard.tsx): PiTerm's mark, the sentence, the error in code type, the buttons. */
+.guard {
+	box-sizing: border-box;
+	width: calc(100% - 2 * var(--gutter));
+	max-width: var(--size-760);
+	margin: var(--space-2) auto;
+	padding: var(--space-3);
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: start;
+	gap: var(--space-2) var(--space-3);
+	font: var(--type-body);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-1);
+}
+/* In the chat's place (.panels > *), it keeps to its line rather than stretching over the chat's height. */
+.panels > .guard {
+	flex: none;
+}
+.guard .guard-mark {
+	grid-row: 1;
+	align-self: center;
+	width: var(--size-28);
+	height: var(--size-28);
+}
+.guard-title,
+.guard-detail,
+.guard-actions {
+	grid-column: 2;
+	margin: 0;
+}
+.guard-title {
+	font: var(--type-label);
+	align-self: center;
+}
+.guard-detail {
+	display: block;
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	background: var(--color-fill);
+	border-radius: var(--radius-md);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.guard-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--space-2);
+}
+.guard-page {
+	margin: auto;
+}
 .guard.chat-failed {
 	width: 100%;
 	max-width: var(--size-720);

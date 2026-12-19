@@ -14,7 +14,7 @@ import { SECTION_NAMES, usePluginLabel, useSettingsAt } from "../settings/where.
 import { chatSummary, summaryInputs } from "../../store/unread.ts";
 import { lastReply, markAgentUnread, MORE_ICON, PENCIL_ICON, PIN_ICON, TRASH_ICON, UNREAD_ICON } from "../agents/agents.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { Icon, projectIcon } from "../common/Icon.tsx";
+import { BrandMark, Icon, projectIcon } from "../common/Icon.tsx";
 import { ARTIFACTS_ICON, BACK_ICON, PLUS_ICON, PR_ICON } from "../common/icons.ts";
 import { drawerEls, PANEL_ICON, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
@@ -44,6 +44,20 @@ export function SidebarToggle() {
 		>
 			<Icon path={PANEL_ICON} size={20} />
 		</button>
+	);
+}
+
+/**
+ * PiTerm's mark and name at the bar's start, as the landing page's header has them. The stylesheet hides it where the
+ * docked sidebar already shows both (a wide screen with it open), the mark where the collapsed rail shows it, and the
+ * name on a phone, where the bar keeps its room for the chat.
+ */
+export function BarBrand() {
+	return (
+		<span className="bar-brand">
+			<BrandMark />
+			<span className="bar-brand-name">PiTerm</span>
+		</span>
 	);
 }
 
