@@ -39,11 +39,10 @@ const page = (body: string, status = 200) => new Response(body, { status, header
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /**
- * A page this host answers with instead of an app's file (no such app, a missing file, a method it won't serve): PiTerm's
- * mark and name over the reason, in a card, with the status set apart, rather than a bare heading. Self-contained (an
- * inline style and SVG only), as the host's policy allows, and in the reader's light or dark.
+ * A page of this host's own (its list of apps, or a reason it can't serve an app's file): PiTerm's mark and name over
+ * the content, in a card, in the reader's light or dark. Self-contained (an inline style and SVG), as HEADERS allows.
  */
-export function errorPage(title: string, status: number, hint?: string): Response {
+function brandedPage(title: string, content: string, status = 200): Response {
 	const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escape(title)} · PiTerm</title>
 <style>
 :root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--text:#101214;--muted:#5d6166;--line:#e3e3df;--fill:#f0f0ed;--tile:#232326;--glyph:#ececee;--accent:#6fcf97}
@@ -52,11 +51,17 @@ export function errorPage(title: string, status: number, hint?: string): Respons
 main{width:100%;max-width:440px;padding:28px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgb(0 0 0/.06)}
 .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px;letter-spacing:-.01em;margin-bottom:20px}.brand svg{width:28px;height:28px}
 h1{margin:0 0 6px;font-size:20px;line-height:1.3;letter-spacing:-.01em}p{margin:0;color:var(--muted)}
+ul{margin:12px 0 0;padding:0;list-style:none}li{padding:8px 0;border-top:1px solid var(--line)}li:first-child{border-top:0}a{color:inherit;font-weight:500}small{color:var(--muted);margin-left:6px}
 .status{display:inline-block;margin-top:18px;padding:2px 8px;border-radius:6px;background:var(--fill);color:var(--muted);font:12px/18px ui-monospace,SFMono-Regular,Menlo,monospace}
 </style>
-<main role="alert"><div class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--tile)"/><path d="M128 168H384M196 168V318M316 168V298Q316 336 352 336H364" fill="none" stroke="var(--glyph)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/><rect x="176" y="392" width="96" height="26" rx="6" fill="var(--accent)"/></svg>PiTerm</div>
-<h1>${escape(title)}</h1>${hint ? `<p>${escape(hint)}</p>` : ""}<span class="status">${status}</span></main></html>`;
+<main${status >= 400 ? ' role="alert"' : ""}><div class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--tile)"/><path d="M128 168H384M196 168V318M316 168V298Q316 336 352 336H364" fill="none" stroke="var(--glyph)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/><rect x="176" y="392" width="96" height="26" rx="6" fill="var(--accent)"/></svg>PiTerm</div>
+${content}</main></html>`;
 	return page(body, status);
+}
+
+/** Why this host answers instead of an app's file (no such app, a missing file, a method it won't serve), with its status. */
+export function errorPage(title: string, status: number, hint?: string): Response {
+	return brandedPage(title, `<h1>${escape(title)}</h1>${hint ? `<p>${escape(hint)}</p>` : ""}<span class="status">${status}</span>`, status);
 }
 
 export async function handleApps(request: Request, env: AppsEnv): Promise<Response> {
@@ -65,7 +70,7 @@ export async function handleApps(request: Request, env: AppsEnv): Promise<Respon
 	if (name === "") {
 		const apps = (await listApps(env.FILES)).filter((app) => servedHere(env, app) !== undefined);
 		const items = apps.map((a) => `<li><a href="/${a.name}/">${escape(a.name)}</a> <small>v${a.version} · ${new Date(a.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</small></li>`).join("");
-		return page(`<!doctype html><meta name="viewport" content="width=device-width"><title>PiTerm apps</title><h1>Apps</h1><ul>${items || "<li>No apps yet: ask your agent to build one.</li>"}</ul>`);
+		return brandedPage("Apps", `<h1>Apps</h1><ul>${items || "<li>No apps yet: ask your agent to build one.</li>"}</ul>`);
 	}
 	return serveApp(request, env, servedHere(env, await currentApp(env.FILES, name)), `/${name}/`, rest);
 }

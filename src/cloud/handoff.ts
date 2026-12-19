@@ -178,7 +178,7 @@ export function handoffScript({ home, dest, tmp = "/tmp", max = MAX_HANDOFF_FILE
 		`[ -n "$stage" ] && [ -z "$(ls "$stage" | grep -v -x README.md)" ] && { out nothing; stage_done=1; }`,
 		`if [ -n "$stage" ] && [ -z "\${stage_done:-}" ] && [ "$(du -sk "$stage" | cut -f1)" -gt "$TOTAL_KB" ]; then out failed "$DEST" "the hand-off comes to $(( $(du -sk "$stage" | cut -f1) / 1024 )) MB, over the $((TOTAL_KB / 1024)) MB one may write into the synced workspace"; stage_done=1; fi`,
 		`if [ -n "$stage" ] && [ -z "\${stage_done:-}" ]; then`,
-		`  { printf 'Not carried (never work, or kept elsewhere):\\n'; for p in .cache .go .local projects .tmp-repos; do [ -e "$CLOUD/$p" ] && printf '%s\\n' "$CLOUD/$p"; done; printf '%s\\n' "node_modules folders, files a repository's .gitignore ignores, pi-term's own files (.pi-term-*), processes that were running"; } > "$stage/SKIPPED.txt"`,
+		`  { printf 'Not carried (never work, or kept elsewhere):\\n'; for p in .cache .go .local projects .tmp-repos; do [ -e "$CLOUD/$p" ] && printf '%s\\n' "$CLOUD/$p"; done; printf '%s\\n' "node_modules folders, files a repository's .gitignore ignores, PiTerm's own files (.pi-term-*), processes that were running"; } > "$stage/SKIPPED.txt"`,
 		// Every file written, relative to the folder (their names are made safe above), so the caller can check that the
 		// workspace sync carried each of them.
 		`  mkdir -p "$(dirname "$DEST")" && rm -rf "$DEST.partial" && cp -R "$stage" "$DEST.partial" && rm -rf "$DEST" && mv "$DEST.partial" "$DEST" && { (cd "$DEST" && find . -type f) | while IFS= read -r f; do out wrote "\${f#./}"; done; out handoff "$DEST"; } || out failed "$DEST" "could not write the hand-off folder"`,

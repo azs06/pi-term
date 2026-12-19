@@ -29,7 +29,7 @@ import { PageSkeleton } from "./pages/PageSkeleton.tsx";
 import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
-import { BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewTitle } from "./sidebar/Bar.tsx";
+import { BarBrand, BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewTitle } from "./sidebar/Bar.tsx";
 import { ChatDeleteDialog } from "./sidebar/ChatDeleteDialog.tsx";
 import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
@@ -183,6 +183,7 @@ export function App() {
 						<SidebarToggle />
 						<PageBack />
 						<ChatBack />
+						<BarBrand />
 					</div>
 					<div className="bar-center">
 						<BarAgent compact={!wide} />

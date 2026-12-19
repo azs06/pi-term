@@ -4135,7 +4135,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	async githubToken(runnerId: string, runnerToken: string, run?: string, account?: string): Promise<{ token: string; ciGrants: CiRepository[]; branchRules: Record<string, string[]>; branchDefaults: string[]; gitPolicy: { autoGithubPush: boolean; protectDefaultBranch: boolean; allowTags: boolean; allowDeletes: boolean } } | { error: string; status: number }> {
 		if ((await this.tokens.verify(runnerId, runnerToken)) === undefined) return { error: "unauthorized runner", status: 403 }; // not 401: git would ask for a password
-		if (!this.tokens.caps(runnerId).github) return { error: "this machine is not allowed to use GitHub through pi-term (it is restricted)", status: 403 };
+		if (!this.tokens.caps(runnerId).github) return { error: "this machine is not allowed to use GitHub through PiTerm (it is restricted)", status: 403 };
 		if (this.github === undefined) return { error: "GitHub access is not set up (docs/github-app.md)", status: 503 };
 		try {
 			// The repository approvals of the run that pushes (its git key); with no live key, nobody's.
@@ -4246,7 +4246,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (typeof runnerId !== "string" || !validRunnerId(runnerId)) {
 				return Response.json({ error: "runnerId must be lowercase letters, digits, and dashes" }, { status: 400 });
 			}
-			if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is reserved for pi-term's own machine; choose another id` }, { status: 400 });
+			if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is reserved for PiTerm's own machine; choose another id` }, { status: 400 });
 			const caps = presetCaps(body.preset);
 			if (caps === null) return Response.json({ error: 'preset must be "personal" or "restricted"' }, { status: 400 });
 			if (body.name !== undefined && typeof body.name !== "string") return Response.json({ error: "name must be text" }, { status: 400 });
@@ -4449,7 +4449,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (name === "") return Response.json({ error: "give the machine a name" }, { status: 400 });
 		const runnerId = body.runnerId === undefined ? runnerIdFor(name) : body.runnerId;
 		if (typeof runnerId !== "string" || !validRunnerId(runnerId)) return Response.json({ error: "its id must be lowercase letters, digits and dashes; choose another name" }, { status: 400 });
-		if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is pi-term's own machine; choose another name` }, { status: 400 });
+		if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is PiTerm's own machine; choose another name` }, { status: 400 });
 		const paired = this.tokens.list().find((t) => t.runnerId === runnerId);
 		const replace = body.replace === true;
 		if (paired !== undefined && !replace) {
