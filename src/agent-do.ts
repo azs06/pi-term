@@ -1049,12 +1049,22 @@ function googleWithHelium(): ReturnType<typeof googleProvider> {
 	const models = provider.getModels();
 	if (models.some((each) => each.id === "gemini-helium")) return provider;
 	const hydrogen = models.find((each) => each.id === "gemini-4-hydrogen");
-	if (!hydrogen) return provider;
-	const helium = { ...hydrogen, id: "gemini-helium", name: "Gemini Helium" };
+	if (!hydrogen) {
+		console.error("Gemini Helium: the bundled pi-ai catalog no longer lists gemini-4-hydrogen, so Helium is not offered");
+		return provider;
+	}
+	// Helium's price and limits match Hydrogen's (Google's docs: $1.50 in / $7.50 out per million tokens, 1M context,
+	// 64K output, text and image input, thinking low through xhigh).
+	const helium = {
+		...hydrogen,
+		id: "gemini-helium",
+		name: "Gemini Helium",
+		cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+	};
 	return {
 		...provider,
 		getModels: () => [...provider.getModels(), helium],
-		getAllModels: () => [...(provider.getAllModels?.() ?? []), helium],
+		getAllModels: () => [...(provider.getAllModels?.() ?? provider.getModels()), helium],
 	};
 }
 
