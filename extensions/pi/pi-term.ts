@@ -2,7 +2,10 @@
  * pi-term from the pi coding agent: a pi extension (tracker rank 15) that links a local pi session with the always-on
  * agent. Install by linking it into pi's extensions folder:
  *
- *   ln -s ~/code/temp/pi-term/extensions/pi/pi-term.ts ~/.pi/agent/extensions/pi-term.ts
+ *   ln -s "$(git rev-parse --show-toplevel)/extensions/pi/pi-term.ts" ~/.pi/agent/extensions/pi-term.ts
+ *
+ * Set PI_TERM_URL to your Worker's address (e.g. https://pi.example.com) in the shell pi runs in: there is no default,
+ * and every command stops with a message until it is set.
  *
  *   /pt send <message>   ask the always-on agent something (its answer arrives in the app, on push, or Telegram)
  *   /pt note <text>      save a quick note to workspace/inbox.md (no model call)
@@ -21,8 +24,12 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 
-// No default: the extension talks only to the Worker PI_TERM_URL names.
-const baseUrl = process.env.PI_TERM_URL?.trim().replace(/\/$/, "") || undefined;
+/** The Worker PI_TERM_URL names, read at each use. No default: a fresh install must not talk to someone else's Worker. */
+function workerUrl(): string | undefined {
+	return process.env.PI_TERM_URL?.trim().replace(/\/$/, "") || undefined;
+}
+
+export const MISSING_URL = "PI_TERM_URL is not set: point it at your PiTerm Worker, e.g. https://pi.example.com";
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 
 export function authHeaders(): Record<string, string> {
@@ -34,6 +41,7 @@ export function authHeaders(): Record<string, string> {
 	} catch {
 		// No saved service token.
 	}
+	const baseUrl = workerUrl();
 	if (baseUrl !== undefined) {
 		try {
 			const token = execFileSync("cloudflared", ["access", "token", `-app=${baseUrl}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -50,7 +58,8 @@ export function authHeaders(): Record<string, string> {
 }
 
 async function call(path: string, body?: unknown): Promise<any> {
-	if (baseUrl === undefined) throw new Error("PI_TERM_URL is not set: point it at your PiTerm Worker, e.g. https://pi.example.com");
+	const baseUrl = workerUrl();
+	if (baseUrl === undefined) throw new Error(MISSING_URL);
 	const response = await fetch(`${baseUrl}${path}`, {
 		method: body === undefined ? "GET" : "POST",
 		headers: { ...authHeaders(), "user-agent": "pi-term-pi-extension", ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -94,6 +103,8 @@ export default function (pi: ExtensionAPI) {
 			const [sub = "", ...rest] = args.trim().split(/\s+/);
 			const text = args.trim().slice(sub.length).trim();
 			try {
+				// Before any model call or editor (handoff), so a missing address is said at once.
+				if (["send", "note", "handoff", "pull"].includes(sub) && workerUrl() === undefined) return ctx.ui.notify(`PiTerm: ${MISSING_URL}`, "error");
 				if (sub === "send" && text) {
 					await call("/submit", { text: `[From pi on ${hostname()}, in ${ctx.cwd}] ${text}` });
 					return ctx.ui.notify("Sent to PiTerm; its answer comes to the app.", "info");
