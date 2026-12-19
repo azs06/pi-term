@@ -1193,7 +1193,7 @@ function hasReadWriteGrant(folders: readonly { path: string; access: "read" | "r
 	return matches.filter((f) => normGrant(f.path).length === maxLen).some((f) => f.access === "read-write");
 }
 
-function LocalFolder({ project }: { project: Project }) {
+export function LocalFolder({ project }: { project: Project }) {
 	const runners = useConv((c) => c.runners);
 	const personal = ownMachines([...runners]).filter((r) => !r.restricted);
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
