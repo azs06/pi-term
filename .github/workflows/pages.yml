@@ -1,0 +1,52 @@
+# The public landing page (site/), served by GitHub Pages at piterm.soikat.dev. The images come from .github/assets,
+# the same ones the README shows, copied in at build time so the page and the README never drift.
+#
+# Needs, once, in the repo's Settings → Pages: Source "GitHub Actions", and Custom domain piterm.soikat.dev (with a
+# CNAME record for piterm pointing at azs06.github.io). Until Pages is on, the deploy job fails.
+name: Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - .github/assets/**
+      - .github/workflows/pages.yml
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/assets
+          cp -R site/. _site/
+          cp .github/assets/*.svg .github/assets/*.png _site/assets/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
