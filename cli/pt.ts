@@ -40,7 +40,13 @@ import { submissionOutcome } from "./outcome.ts";
 import { pairCode, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
+// No default: a fresh install must not talk to someone else's Worker. Point it at yours.
+const configuredUrl = process.env.PI_TERM_URL?.trim();
+if (!configuredUrl) {
+	console.error("PI_TERM_URL is not set. Point it at your PiTerm Worker, e.g. export PI_TERM_URL=https://pi.example.com");
+	process.exit(1);
+}
+const baseUrl = configuredUrl.replace(/\/$/, "");
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 
 const tty = process.stdout.isTTY;

@@ -21,7 +21,8 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 
-const baseUrl = (process.env.PI_TERM_URL ?? "https://pi.soikat.dev").replace(/\/$/, "");
+// No default: the extension talks only to the Worker PI_TERM_URL names.
+const baseUrl = process.env.PI_TERM_URL?.trim().replace(/\/$/, "") || undefined;
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 
 export function authHeaders(): Record<string, string> {
@@ -33,11 +34,13 @@ export function authHeaders(): Record<string, string> {
 	} catch {
 		// No saved service token.
 	}
-	try {
-		const token = execFileSync("cloudflared", ["access", "token", `-app=${baseUrl}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-		if (token.startsWith("ey")) return { "cf-access-token": token };
-	} catch {
-		// No cloudflared session.
+	if (baseUrl !== undefined) {
+		try {
+			const token = execFileSync("cloudflared", ["access", "token", `-app=${baseUrl}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+			if (token.startsWith("ey")) return { "cf-access-token": token };
+		} catch {
+			// No cloudflared session.
+		}
 	}
 	try {
 		return { authorization: `Bearer ${readFileSync(join(stateDir, "token"), "utf8").trim()}` };
@@ -47,6 +50,7 @@ export function authHeaders(): Record<string, string> {
 }
 
 async function call(path: string, body?: unknown): Promise<any> {
+	if (baseUrl === undefined) throw new Error("PI_TERM_URL is not set: point it at your PiTerm Worker, e.g. https://pi.example.com");
 	const response = await fetch(`${baseUrl}${path}`, {
 		method: body === undefined ? "GET" : "POST",
 		headers: { ...authHeaders(), "user-agent": "pi-term-pi-extension", ...(body === undefined ? {} : { "content-type": "application/json" }) },

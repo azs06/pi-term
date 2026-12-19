@@ -1,7 +1,7 @@
 {
   "name": "pi-term",
   "version": "1.0.0",
-  "description": "",
+  "description": "A personal AI agent that runs in your own Cloudflare account, built on pi-durable.",
   "scripts": {
     "build": "node scripts/build.ts",
     "image": "node scripts/runner-image.ts",
@@ -14,9 +14,17 @@
     "pt": "node cli/pt.ts",
     "visual": "node scripts/visual.ts"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "ai-agent",
+    "personal-assistant",
+    "cloudflare-workers",
+    "durable-objects",
+    "self-hosted",
+    "mcp",
+    "pi-agent"
+  ],
+  "author": "Md Atiquzzaman Soikat",
+  "license": "MIT",
   "type": "module",
   "private": true,
   "dependencies": {
