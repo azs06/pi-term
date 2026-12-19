@@ -34,7 +34,13 @@ describe("hosted apps", () => {
 		expect((await get("/notes-view/style.css")).headers.get("content-type")).toBe("text/css; charset=utf-8");
 		expect((await get("/notes-view")).status).toBe(302);
 		expect((await get("/notes-view/missing.js")).status).toBe(404);
-		expect((await get("/nope/")).status).toBe(404);
+		const missing = await get("/nope/");
+		expect(missing.status).toBe(404);
+		// A PiTerm page that says why, not a bare heading.
+		const page = await missing.text();
+		expect(page).toContain("<h1>No such app</h1>");
+		expect(page).toContain("PiTerm</div>");
+		expect(page).toContain('<span class="status">404</span>');
 		expect(await (await get("/")).text()).toContain('<a href="/notes-view/">notes-view</a>');
 	});
 

@@ -1297,7 +1297,11 @@ export function LocalFolder({ project }: { project: Project }) {
 									<input
 										type="text"
 										value={value}
-										onChange={(e) => setDrafts((prev) => ({ ...prev, [runner.runnerId]: e.currentTarget.value }))}
+										onChange={(e) => {
+											// Read now: React clears the event's currentTarget once the handler returns, before the updater runs.
+											const typed = e.currentTarget.value;
+											setDrafts((prev) => ({ ...prev, [runner.runnerId]: typed }));
+										}}
 										placeholder={`~/code/${project.name}`}
 										aria-label={`Local folder for ${project.name} on ${machineLabel([...runners], runner.runnerId)}`}
 										disabled={working}

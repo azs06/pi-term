@@ -38,6 +38,27 @@ const UNLISTED = { "x-robots-tag": "noindex, nofollow, noarchive" };
 const page = (body: string, status = 200) => new Response(body, { status, headers: { ...HEADERS, "content-type": "text/html; charset=utf-8" } });
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/**
+ * A page this host answers with instead of an app's file (no such app, a missing file, a method it won't serve): PiTerm's
+ * mark and name over the reason, in a card, with the status set apart, rather than a bare heading. Self-contained (an
+ * inline style and SVG only), as the host's policy allows, and in the reader's light or dark.
+ */
+export function errorPage(title: string, status: number, hint?: string): Response {
+	const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escape(title)} · PiTerm</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--text:#101214;--muted:#5d6166;--line:#e3e3df;--fill:#f0f0ed;--tile:#232326;--glyph:#ececee;--accent:#6fcf97}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1b1b1e;--text:#ececee;--muted:#a0a3a8;--line:#2c2c31;--fill:#232327}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif}
+main{width:100%;max-width:440px;padding:28px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgb(0 0 0/.06)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px;letter-spacing:-.01em;margin-bottom:20px}.brand svg{width:28px;height:28px}
+h1{margin:0 0 6px;font-size:20px;line-height:1.3;letter-spacing:-.01em}p{margin:0;color:var(--muted)}
+.status{display:inline-block;margin-top:18px;padding:2px 8px;border-radius:6px;background:var(--fill);color:var(--muted);font:12px/18px ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+<main role="alert"><div class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--tile)"/><path d="M128 168H384M196 168V318M316 168V298Q316 336 352 336H364" fill="none" stroke="var(--glyph)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/><rect x="176" y="392" width="96" height="26" rx="6" fill="var(--accent)"/></svg>PiTerm</div>
+<h1>${escape(title)}</h1>${hint ? `<p>${escape(hint)}</p>` : ""}<span class="status">${status}</span></main></html>`;
+	return page(body, status);
+}
+
 export async function handleApps(request: Request, env: AppsEnv): Promise<Response> {
 	const url = new URL(request.url);
 	const [, name = "", ...rest] = url.pathname.split("/");
@@ -77,21 +98,21 @@ async function serveAppFile(request: Request, env: AppsEnv, app: AppManifest | u
 	// A demo's worker asked for where no demo is now (deleted, unshared, its preview expired, or an app took the name):
 	// one that unregisters itself, so the browser's copy stops sending this base's requests anywhere.
 	if (rest.length === 1 && rest[0] === DEMO_WORKER && !app?.demo) return new Response(RETIRED_WORKER, { headers: { ...HEADERS, "content-type": "text/javascript; charset=utf-8" } });
-	if (app === undefined) return page("<h1>No such app</h1>", 404);
+	if (app === undefined) return errorPage("No such app", 404, "It may have been deleted, or its link has expired.");
 	const { name } = app;
 	if (rest.length === 0) return Response.redirect(`${new URL(request.url).origin}${base}`, 302);
 	if (app.demo) return serveDemoFile(request, env, app, base, rest);
 	const path = rest.join("/") || "index.html";
 	if (app.files.includes(path) && path !== "worker.js" && (request.method === "GET" || request.method === "HEAD")) {
 		const object = await env.FILES.get(fileKeyOf(app, path));
-		if (object === null) return page("<h1>Missing file</h1>", 404);
+		if (object === null) return errorPage("Missing file", 404, "The app lists this file, but it isn't in storage.");
 		const stored = object.httpMetadata?.contentType;
 		const contentType = stored && stored !== "application/octet-stream" ? stored : (appContentType(path) ?? contentTypeFor(path));
 		const baseHeaders = appContentType(path) === undefined ? ASSET_HEADERS : HEADERS;
 		return new Response(request.method === "HEAD" ? null : object.body, { headers: { ...baseHeaders, "content-type": contentType } });
 	}
-	if (!app.hasWorker) return page("<h1>Not found</h1>", 404);
-	if (env.LOADER === undefined) return page("<h1>This app's worker can't run here (no Worker Loader binding)</h1>", 501);
+	if (!app.hasWorker) return errorPage("Not found", 404, "This app has no page at this address.");
+	if (env.LOADER === undefined) return errorPage("This app's worker can't run here", 501, "The host has no Worker Loader binding.");
 	const worker = env.LOADER.get(`${name}@v${app.version}`, async () => {
 		const modules: Record<string, string> = {};
 		for (const file of app.files.filter((f) => /\.(m?js|json)$/.test(f))) {
@@ -251,10 +272,10 @@ export function demoBoot(base: string): string {
 const URL_ATTRIBUTES = ["href", "src", "action", "poster", "formaction", "data", "xlink:href"];
 
 async function serveDemoFile(request: Request, env: AppsEnv, app: AppManifest, base: string, rest: string[]): Promise<Response> {
-	if (request.method !== "GET" && request.method !== "HEAD") return page("<h1>A demo only answers GET</h1>", 405);
+	if (request.method !== "GET" && request.method !== "HEAD") return errorPage("A demo only answers GET", 405);
 	if (rest.length === 1 && rest[0] === DEMO_WORKER) return new Response(demoWorker(), { headers: { ...DEMO_HEADERS, "content-type": "text/javascript; charset=utf-8" } });
 	// No service worker of the demo's own: it would take the demo's worker's place, or, registered higher, other apps'.
-	if (request.headers.get("service-worker") === "script") return page("<h1>A demo can't install a service worker</h1>", 403);
+	if (request.headers.get("service-worker") === "script") return errorPage("A demo can't install a service worker", 403);
 	const files = new Set(app.files);
 	const found = demoPath(files, rest);
 	// A folder asked without its slash: the slash, so its page's relative links resolve as on the real site.
@@ -272,9 +293,9 @@ async function serveDemoFile(request: Request, env: AppsEnv, app: AppManifest, b
 		if (target !== undefined && to !== undefined) return Response.redirect(to, target.status);
 	}
 	const file = found ?? (files.has("404.html") ? "404.html" : undefined);
-	if (file === undefined) return page("<h1>Not found</h1>", 404);
+	if (file === undefined) return errorPage("Not found", 404, "This app has no page at this address.");
 	const object = await env.FILES.get(fileKeyOf(app, file));
-	if (object === null) return page("<h1>Missing file</h1>", 404);
+	if (object === null) return errorPage("Missing file", 404, "The app lists this file, but it isn't in storage.");
 	const type = object.httpMetadata?.contentType ?? appContentType(file) ?? "application/octet-stream";
 	const status = found === undefined ? 404 : 200;
 	const headers: Record<string, string> = { ...DEMO_HEADERS, "content-type": type };
