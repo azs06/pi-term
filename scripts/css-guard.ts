@@ -556,9 +556,8 @@ export async function runGuard(publicDir = join(dirname(fileURLToPath(import.met
 	const allow = [
 		{ selector: ".files-media-video", declaration: "background: #000" },
 		{ selector: ".viewer-body iframe", declaration: "background: #fff" },
-		// Roles redefined in place, each for what sits inside it: the changes tree on the canvas, a selected @ row's
+		// Roles redefined in place, each for what sits inside it: a selected @ row's
 		// muted words and marks on the selection, a checked switch's track and knob in the accent.
-		{ selector: ".repo-changes-box .changed-tree", declaration: "--color-surface: var(--color-canvas)" },
 		{ selector: '.mention-row[aria-selected="true"]', declaration: "--color-text-muted: var(--color-on-selected)" },
 		{ selector: '.mention-row[aria-selected="true"]', declaration: "--color-mark-edge: var(--color-mark-edge-selected)" },
 		{ selector: ".switch:checked", declaration: "--color-primary: var(--color-accent-solid)" },

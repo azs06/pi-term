@@ -76,7 +76,7 @@ export async function repoStatuses(
 	const repos: RepoStatus[] = [];
 	for (const folder of folders.slice(0, 32)) {
 		let output = "";
-		const command = `top=$(git rev-parse --show-toplevel 2>/dev/null) && echo "# toplevel $top" && echo "# origin $(git config --get remote.origin.url)" && git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal 2>/dev/null | head -n ${MAX_CHANGES + 20}`;
+		const command = `top=$(git rev-parse --show-toplevel 2>/dev/null) && echo "# toplevel $top" && echo "# origin $(git config --get remote.origin.url)" && git --no-optional-locks status --porcelain=v2 --branch --untracked-files=all 2>/dev/null | head -n ${MAX_CHANGES + 20}`;
 		const result = await env.exec(
 			command,
 			{

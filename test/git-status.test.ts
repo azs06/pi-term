@@ -138,5 +138,5 @@ it("reports the repos in the agent's folders on the connected machine, each once
 	expect(body.github).toMatchObject([{ repo: "me/other", prs: [{ number: 2 }] }]);
 	expect(body.repos[0].changes).toHaveLength(5);
 	expect(commands).toHaveLength(3);
-	expect(commands.every((c) => c.includes("--no-optional-locks"))).toBe(true);
+	expect(commands.every((c) => c.includes("--no-optional-locks") && c.includes("--untracked-files=all"))).toBe(true);
 });

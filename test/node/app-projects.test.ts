@@ -7,6 +7,7 @@ import { FOLDER_ICON, GITHUB_ICON, projectIcon } from "../../public/app/ui/commo
 import { PROJECT_ICON_PATHS } from "../../public/app/ui/common/icons.ts";
 import { updateProjectAppearance } from "../../public/app/ui/projects/ProjectIconPicker.tsx";
 import { activeCountText, allActiveProjectSessions, highestRunState, liveProjectSessions, sessionRun, sidebarSessionsFor } from "../../public/app/ui/projects/sessionState.ts";
+import { changeStats, filesRepoHash } from "../../public/app/ui/projects/parts.tsx";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
 import { fileFacts, isBinaryBytes, projectFileType, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
 
@@ -113,6 +114,21 @@ it("shows Markdown, CSV and TSV in the viewer by their names, since the server s
 
 it("reads a porcelain code as the tree's git status", () => {
 	expect(["?", "D", " D", "R", "AM", "A", "M", "UU"].map(treeStatus)).toEqual(["untracked", "deleted", "deleted", "renamed", "added", "added", "modified", "modified"]);
+	expect(
+		changeStats([
+			{ code: "?", path: "generated_images/a.png" },
+			{ code: "?", path: "generated_images/b.png" },
+			{ code: "M", path: "src/a.ts" },
+			{ code: "A", path: "src/b.ts" },
+			{ code: "D", path: "src/c.ts" },
+		]),
+	).toEqual([
+		{ kind: "modified", letter: "M", count: 1 },
+		{ kind: "added", letter: "A", count: 1 },
+		{ kind: "deleted", letter: "D", count: 1 },
+		{ kind: "untracked", letter: "U", count: 2 },
+	]);
+	expect(filesRepoHash("~/code/pi-term")).toBe("#files?repo=%7E%2Fcode%2Fpi-term");
 });
 
 it("says when an open file last changed and how big it is, only what its folder's listing gave", () => {

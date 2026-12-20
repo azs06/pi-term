@@ -4,8 +4,8 @@ import { goTo } from "../../store/route.ts";
 import { closeDrawer } from "../../store/persist.ts";
 import { type CheckTone, Icon, StatusIcon } from "../common/Icon.tsx";
 import { failed, refreshGit } from "./data.ts";
-import { ChangedTree } from "./trees.tsx";
-import type { Git, GithubRepo, Project, PullRequest, Repo } from "../../store/projects.ts";
+import { ChangedTree, treeStatus } from "./trees.tsx";
+import type { Change, Git, GithubRepo, Project, PullRequest, Repo } from "../../store/projects.ts";
 
 export { FOLDER_ICON, GITHUB_ICON, projectIcon, REPO_ICON } from "../common/Icon.tsx";
 export {
@@ -18,7 +18,7 @@ export {
 	TRASH_ICON,
 	UPLOAD_ICON,
 } from "../common/icons.ts";
-import { BRANCH_ICON, CHEVRON_DOWN_ICON as DOWN_ICON, EXTERNAL_ICON } from "../common/icons.ts";
+import { BRANCH_ICON, CHEVRON_DOWN_ICON as DOWN_ICON, CHEVRON_RIGHT_ICON as NEXT_ICON, EXTERNAL_ICON } from "../common/icons.ts";
 
 export type ProjectRowOf = { key: string; project?: Project; repo?: Repo; ghProject?: GithubRepo };
 
@@ -29,6 +29,33 @@ export function rowsOf(added: readonly Project[], git: Git | undefined): Project
 
 export function diffHash(repo: string, path: string): string {
 	return `#diff?${new URLSearchParams({ repo, path })}`;
+}
+
+export function filesRepoHash(repo: string): string {
+	return `#files?${new URLSearchParams({ repo })}`;
+}
+
+export type ChangeStat = { kind: "modified" | "added" | "renamed" | "deleted" | "untracked"; letter: string; count: number };
+
+const STAT_ORDER: readonly { kind: ChangeStat["kind"]; letter: string }[] = [
+	{ kind: "modified", letter: "M" },
+	{ kind: "added", letter: "A" },
+	{ kind: "renamed", letter: "R" },
+	{ kind: "deleted", letter: "D" },
+	{ kind: "untracked", letter: "U" },
+];
+
+/** Grouped compact git-status counts for a repo's changes strip (e.g. `1M`, `12U`). */
+export function changeStats(changes: readonly Change[]): ChangeStat[] {
+	const counts = new Map<ChangeStat["kind"], number>();
+	for (const change of changes) {
+		const kind = treeStatus(change.code);
+		counts.set(kind, (counts.get(kind) ?? 0) + 1);
+	}
+	return STAT_ORDER.flatMap(({ kind, letter }) => {
+		const count = counts.get(kind) ?? 0;
+		return count > 0 ? [{ kind, letter, count }] : [];
+	});
 }
 
 export function openCount(prs: readonly PullRequest[] = []): string {
@@ -129,6 +156,7 @@ export function RepoDetails({ repo, tree = true, machine, machineName, prs, sess
 	// The machine's name as the user gave it with several machines (GET /git's `name`); with one, the Mac.
 	const where = machine === "cloud" ? "Cloud" : machine ? (machineName ?? "Mac") : undefined;
 	const prList = prs ?? repo.prs ?? [];
+	const stats = inCard && repo.changes.length > 0 ? changeStats(repo.changes) : [];
 	return (
 		<>
 			{inCard ? (
@@ -147,21 +175,32 @@ export function RepoDetails({ repo, tree = true, machine, machineName, prs, sess
 							<span className="mono">{repo.branch ?? "detached"}</span>
 							{sync ? <span className="repo-sync mono">{sync}</span> : null}
 						</span>
-						<span className={repo.changes.length ? "repo-status-badge dirty" : "repo-status-badge clean"}>
-							{repo.changes.length ? `${count} changed` : "Clean"}
-						</span>
+						{repo.changes.length === 0 && <span className="repo-status-badge clean">Clean</span>}
 					</div>
-					{repo.changes.length > 0 && tree && (
-						<div className="repo-changes-box">
-							<ChangedTree
-								changes={repo.changes}
-								onPick={(path) => {
-									closeDrawer();
-									goTo(diffHash(repo.path, path));
-								}}
-							/>
-							{repo.more && <p className="git-more">… more not shown</p>}
-						</div>
+					{stats.length > 0 && (
+						<button
+							type="button"
+							className="repo-changes-link"
+							title={`View ${count} changed file${repo.changes.length === 1 && !repo.more ? "" : "s"} in Files`}
+							onClick={() => {
+								closeDrawer();
+								goTo(filesRepoHash(repo.path));
+							}}
+						>
+							<span className="repo-changes-stats mono">
+								{stats.map((stat) => (
+									<span key={stat.kind} className={`repo-stat repo-stat-${stat.kind}`}>
+										{stat.count}
+										{stat.letter}
+									</span>
+								))}
+								{repo.more && <span className="repo-stat-more">+</span>}
+							</span>
+							<span className="repo-changes-cta">
+								Files
+								<Icon path={NEXT_ICON} />
+							</span>
+						</button>
 					)}
 				</div>
 			) : (

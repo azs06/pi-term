@@ -1,13 +1,16 @@
 import { PageSkeleton } from "../pages/PageSkeleton.tsx";
 import { EmptyIllustration } from "../pages/EmptyIllustration.tsx";
+import { useQuery } from "@tanstack/react-query";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
-import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
 import { machineLabel, settingsHash, sizeLabel } from "../../state.js";
 import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
-import { goTo } from "../../store/route.ts";
+import { gitQuery } from "../../store/projects.ts";
+import { authHeaders, qk, queryClient } from "../../store/queries.ts";
+import { goTo, replaceUrl, useRoute } from "../../store/route.ts";
 import { FOLDER_ICON, Icon } from "../common/Icon.tsx";
 import {
 	BACK_ICON,
@@ -32,12 +35,17 @@ import {
 	type BrowseRoot,
 	codeLanguage,
 	countLines,
+	type FileGitChange,
+	type FileGitStatus,
+	type GitChangeIndex,
 	hasLoadedDescendantMatch,
+	indexRepoChanges,
 	matchesFileFilter,
 	mediaKind,
 	owningRoot,
 	parentDirOf,
 	relativeToRoot,
+	reposForBrowseMachine,
 	rootDisplayName,
 	rootKey,
 	splitBreadcrumbs,
@@ -52,32 +60,71 @@ import {
 	type FileFacts,
 	files,
 	filesPath,
+	focusRepoChanges,
 	loadTree,
 	machineFileUrl,
 	openFile,
 	openFolder,
 	type ReadmeState,
+	setChangedOnly,
+	setFileView,
 	setFilter,
 	toggleFolder,
 	treeList,
 } from "./folders.ts";
+import { diffNote, drawPatch } from "./patch.ts";
 import { fileFacts, textMode } from "./viewing.ts";
+
+type DiffAnswer = { diff?: string; cut?: boolean };
+
+async function fetchFileDiff(repo: string, path: string): Promise<DiffAnswer> {
+	const response = await fetch(`/git?${new URLSearchParams({ repo, path })}`, { headers: authHeaders() });
+	const result = (await response.json()) as DiffAnswer & { error?: string };
+	if (!response.ok) throw new Error(result.error ?? String(response.status));
+	return result;
+}
+
+const STATUS_LABELS: Record<FileGitStatus, string> = {
+	modified: "Modified",
+	added: "Added",
+	renamed: "Renamed",
+	deleted: "Deleted",
+	untracked: "Untracked",
+};
 
 export function FilesPanel() {
 	const tab = useTab();
+	const route = useRoute();
 	const state = useStore(files);
-	const { status, error, refreshError, machine, roots, listed, view, expanded, dirs, selection, path, facts, body, readme, filter } = state;
+	const { status, error, refreshError, machine, runnerId, roots, listed, view, expanded, dirs, selection, path, facts, body, readme, filter, changedOnly, fileView } = state;
+	const { data: git } = useQuery(gitQuery);
 	const mac = useApp((s) => (!s.session.connected ? "unknown" : s.conv.runners.find((runner) => runner.runnerId === "mac")?.online ? "online" : "offline"));
 	const shown = tab === "files";
 	const twoPanes = useMediaQuery(MEDIA.twoPanes);
 	const wideBar = useMediaQuery(MEDIA.wide);
 	const filterRef = useRef<HTMLInputElement>(null);
 
+	const gitRepos = useMemo(() => reposForBrowseMachine(git, machine, runnerId), [git, machine, runnerId]);
+	const gitIndex = useMemo(() => indexRepoChanges(roots, gitRepos), [roots, gitRepos]);
+
 	// Listed afresh each time Files opens: the agent may have written files since, and open folders reopen as they were.
 	useEffect(() => {
 		if (shown) void loadTree();
 	}, [shown]);
 	useShownAgain("files", () => void loadTree());
+
+	// Navigating here from a repo's changes strip (`#files?repo=…`) expands its changed paths and opens the first diff.
+	const repoParam = shown && route.name === "files" ? route.params.get("repo") : null;
+	useEffect(() => {
+		if (!repoParam || !listed || !roots.length || git === undefined) return;
+		focusRepoChanges(repoParam, gitRepos);
+		replaceUrl("#files");
+	}, [repoParam, listed, roots, git, gitRepos]);
+
+	// Clear changed-only filter if all changes were committed or cleaned away.
+	useEffect(() => {
+		if (changedOnly && gitIndex.total === 0) setChangedOnly(false);
+	}, [changedOnly, gitIndex.total]);
 
 	// Another machine (or none) serves the folders now: list again when Files is visible.
 	const macWas = useRef(mac);
@@ -110,9 +157,12 @@ export function FilesPanel() {
 
 	const visibleRoots = useMemo(() => {
 		const q = filter.trim();
-		if (!q) return roots;
-		return roots.filter((root) => subtreeMatches(rootKey(root), rootDisplayName(root, roots), root, dirs, q));
-	}, [roots, dirs, filter]);
+		return roots.filter((root) => {
+			if (changedOnly && !gitIndex.dirs.has(rootKey(root))) return false;
+			if (!q) return true;
+			return subtreeMatches(rootKey(root), rootDisplayName(root, roots), root, dirs, q);
+		});
+	}, [roots, dirs, filter, changedOnly, gitIndex]);
 
 	const badge =
 		refreshError || status === "error" ? (
@@ -161,7 +211,7 @@ export function FilesPanel() {
 						<aside className="files-rail" aria-label="File explorer">
 							<div className="files-rail-top">
 								{!wideBar && badge && <div className="files-mobile-machine">{badge}</div>}
-								<div className="files-search">
+								<div className={gitIndex.total > 0 ? "files-search has-changes" : "files-search"}>
 									<Icon path={SEARCH_ICON} className="icon files-search-icon" />
 									<label className="visually-hidden" htmlFor="files-filter">
 										Filter files
@@ -180,10 +230,26 @@ export function FilesPanel() {
 											}
 										}}
 									/>
-									{!filter && (
-										<span className="files-kbd" aria-hidden="true">
-											/
-										</span>
+									{gitIndex.total > 0 ? (
+										<button
+											type="button"
+											className={changedOnly ? "files-changed-toggle is-on" : "files-changed-toggle"}
+											aria-pressed={changedOnly}
+											title={changedOnly ? "Showing changed files only — click to show all" : `Filter to ${gitIndex.total}${gitIndex.more ? "+" : ""} changed files`}
+											onClick={() => setChangedOnly(!changedOnly)}
+										>
+											<span className="files-changed-dot" aria-hidden="true" />
+											<span>
+												{gitIndex.total}
+												{gitIndex.more ? "+" : ""}
+											</span>
+										</button>
+									) : (
+										!filter && (
+											<span className="files-kbd" aria-hidden="true">
+												/
+											</span>
+										)
 									)}
 								</div>
 							</div>
@@ -197,20 +263,39 @@ export function FilesPanel() {
 								}}
 							>
 								<div className="files-rail-label">
-									<span>Folders</span>
-									<span>{roots.length}</span>
+									<span>{changedOnly ? "Changed files" : "Folders"}</span>
+									<span>{changedOnly ? `${gitIndex.total}${gitIndex.more ? "+" : ""}` : roots.length}</span>
 								</div>
-								{visibleRoots.length === 0 && filter.trim() ? (
+								{visibleRoots.length === 0 && (filter.trim() || changedOnly) ? (
 									<div className="files-filter-empty">
-										<p>No loaded files match “{filter.trim()}”.</p>
-										<button type="button" className="text-button" onClick={() => setFilter("")}>
-											Clear filter
+										<p>{filter.trim() ? `No loaded files match “${filter.trim()}”.` : "No changed files in these folders."}</p>
+										<button
+											type="button"
+											className="text-button"
+											onClick={() => {
+												if (filter.trim()) setFilter("");
+												else setChangedOnly(false);
+											}}
+										>
+											{filter.trim() ? "Clear filter" : "Show all files"}
 										</button>
 									</div>
 								) : (
 									<ul className="files-tree-list">
 										{visibleRoots.map((root) => (
-											<RootNode key={rootKey(root)} root={root} roots={roots} expanded={expanded} dirs={dirs} selection={selection} filter={filter} twoPanes={twoPanes} />
+											<RootNode
+												key={rootKey(root)}
+												root={root}
+												roots={roots}
+												expanded={expanded}
+												dirs={dirs}
+												selection={selection}
+												filter={filter}
+												changedOnly={changedOnly}
+												preferDiff={fileView === "diff" || changedOnly}
+												gitIndex={gitIndex}
+												twoPanes={twoPanes}
+											/>
 										))}
 									</ul>
 								)}
@@ -231,9 +316,17 @@ export function FilesPanel() {
 
 						<section className="files-content" aria-label={selection?.kind === "file" ? "File" : "Folder"}>
 							{selection?.kind === "file" ? (
-								<FileReaderView key={path} path={selection.path} roots={roots} facts={facts} body={body} />
+								<FileReaderView
+									key={path}
+									path={selection.path}
+									roots={roots}
+									facts={facts}
+									body={body}
+									fileChange={gitIndex.files.get(trimSlash(selection.path))}
+									fileView={fileView}
+								/>
 							) : selection?.kind === "dir" ? (
-								<DirectoryView path={selection.path} roots={roots} dir={dirs[trimSlash(selection.path)]} readme={readme} />
+								<DirectoryView path={selection.path} roots={roots} dir={dirs[trimSlash(selection.path)]} readme={readme} gitIndex={gitIndex} />
 							) : null}
 						</section>
 					</div>
@@ -326,6 +419,9 @@ function RootNode({
 	dirs,
 	selection,
 	filter,
+	changedOnly,
+	preferDiff,
+	gitIndex,
 	twoPanes,
 }: {
 	root: BrowseRoot;
@@ -334,6 +430,9 @@ function RootNode({
 	dirs: Record<string, DirState>;
 	selection?: { kind: "dir" | "file"; path: string };
 	filter: string;
+	changedOnly: boolean;
+	preferDiff: boolean;
+	gitIndex: GitChangeIndex;
 	twoPanes: boolean;
 }) {
 	const key = rootKey(root);
@@ -342,9 +441,19 @@ function RootNode({
 	const autoOpenForMatch = query !== "" && hasLoadedDescendantMatch(key, root, dirs, query);
 	const isOpen = Boolean(expanded[key]) || autoOpenForMatch;
 	const isSelected = selection?.kind === "dir" && trimSlash(selection.path) === key;
+	const dirChange = gitIndex.dirs.get(key);
+	const allUntracked = dirChange !== undefined && dirChange.untracked === dirChange.total;
+	const nodeClass = [
+		"files-node",
+		"is-dir",
+		isSelected && "is-active",
+		allUntracked && "is-git-untracked",
+	]
+		.filter(Boolean)
+		.join(" ");
 	return (
 		<li>
-			<div className={isSelected ? "files-node is-dir is-active" : "files-node is-dir"}>
+			<div className={nodeClass}>
 				<button
 					type="button"
 					className="files-node-chev"
@@ -365,9 +474,24 @@ function RootNode({
 				>
 					<Icon path={FOLDER_ICON} className="icon files-node-icon" />
 					<span className="files-node-name">{name}</span>
+					{dirChange && <span className={`files-git-dot is-${dirChange.primary}`} title={`${dirChange.total} changed`} aria-hidden="true" />}
 				</button>
 			</div>
-			{isOpen && <DirChildren dirPath={key} root={root} depth={1} expanded={expanded} dirs={dirs} selection={selection} filter={filter} twoPanes={twoPanes} />}
+			{isOpen && (
+				<DirChildren
+					dirPath={key}
+					root={root}
+					depth={1}
+					expanded={expanded}
+					dirs={dirs}
+					selection={selection}
+					filter={filter}
+					changedOnly={changedOnly}
+					preferDiff={preferDiff}
+					gitIndex={gitIndex}
+					twoPanes={twoPanes}
+				/>
+			)}
 		</li>
 	);
 }
@@ -380,6 +504,9 @@ function DirChildren({
 	dirs,
 	selection,
 	filter,
+	changedOnly,
+	preferDiff,
+	gitIndex,
 	twoPanes,
 }: {
 	dirPath: string;
@@ -389,6 +516,9 @@ function DirChildren({
 	dirs: Record<string, DirState>;
 	selection?: { kind: "dir" | "file"; path: string };
 	filter: string;
+	changedOnly: boolean;
+	preferDiff: boolean;
+	gitIndex: GitChangeIndex;
 	twoPanes: boolean;
 }) {
 	const dir = dirs[trimSlash(dirPath)];
@@ -408,16 +538,20 @@ function DirChildren({
 		);
 	}
 	const query = filter.trim();
-	const visible = query
-		? dir.entries.filter((entry) =>
-				entry.kind === "directory"
-					? subtreeMatches(entry.path, entry.name, root, dirs, query)
-					: matchesFileFilter(entry.name, relativeToRoot(entry.path, root), query),
-			)
-		: dir.entries;
+	const visible = dir.entries.filter((entry) => {
+		const entryPath = trimSlash(entry.path);
+		if (changedOnly) {
+			const hasChange = entry.kind === "directory" ? gitIndex.dirs.has(entryPath) : gitIndex.files.has(entryPath);
+			if (!hasChange) return false;
+		}
+		if (!query) return true;
+		return entry.kind === "directory"
+			? subtreeMatches(entry.path, entry.name, root, dirs, query)
+			: matchesFileFilter(entry.name, relativeToRoot(entry.path, root), query);
+	});
 
 	if (visible.length === 0) {
-		if (query) return null;
+		if (query || changedOnly) return null;
 		return (
 			<p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>
 				Empty folder
@@ -433,9 +567,20 @@ function DirChildren({
 					const autoOpenForMatch = query !== "" && hasLoadedDescendantMatch(entryPath, root, dirs, query);
 					const isOpen = Boolean(expanded[entryPath]) || autoOpenForMatch;
 					const isSelected = selection?.kind === "dir" && trimSlash(selection.path) === entryPath;
+					const dirChange = gitIndex.dirs.get(entryPath);
+					const allUntracked = dirChange !== undefined && dirChange.untracked === dirChange.total;
+					const showCollapsedUntrackedCount = !isOpen && allUntracked && dirChange.total > 1;
+					const nodeClass = [
+						"files-node",
+						"is-dir",
+						isSelected && "is-active",
+						allUntracked && "is-git-untracked",
+					]
+						.filter(Boolean)
+						.join(" ");
 					return (
 						<li key={entryPath}>
-							<div className={isSelected ? "files-node is-dir is-active" : "files-node is-dir"} style={{ paddingLeft: `${depth * 14 + 6}px` }}>
+							<div className={nodeClass} style={{ paddingLeft: `${depth * 14 + 6}px` }}>
 								<button
 									type="button"
 									className="files-node-chev"
@@ -456,31 +601,68 @@ function DirChildren({
 								>
 									<Icon path={FOLDER_ICON} className="icon files-node-icon" />
 									<span className="files-node-name">{entry.name}</span>
+									{showCollapsedUntrackedCount ? (
+										<span className="files-git-tag is-untracked" aria-label={`${dirChange.total} untracked`}>
+											{dirChange.total}U
+										</span>
+									) : dirChange ? (
+										<span className={`files-git-dot is-${dirChange.primary}`} title={`${dirChange.total} changed`} aria-hidden="true" />
+									) : null}
 								</button>
 							</div>
-							{isOpen && <DirChildren dirPath={entryPath} root={root} depth={depth + 1} expanded={expanded} dirs={dirs} selection={selection} filter={filter} twoPanes={twoPanes} />}
+							{isOpen && (
+								<DirChildren
+									dirPath={entryPath}
+									root={root}
+									depth={depth + 1}
+									expanded={expanded}
+									dirs={dirs}
+									selection={selection}
+									filter={filter}
+									changedOnly={changedOnly}
+									preferDiff={preferDiff}
+									gitIndex={gitIndex}
+									twoPanes={twoPanes}
+								/>
+							)}
 						</li>
 					);
 				}
 				const isSelected = selection?.kind === "file" && trimSlash(selection.path) === entryPath;
 				const isMedia = mediaKind(entry.name) !== undefined;
+				const fileChange = gitIndex.files.get(entryPath);
+				const nodeClass = [
+					"files-node",
+					"is-file",
+					isSelected && "is-active",
+					fileChange && `is-git-${fileChange.status}`,
+				]
+					.filter(Boolean)
+					.join(" ");
 				return (
 					<li key={entryPath}>
-						<div className={isSelected ? "files-node is-file is-active" : "files-node is-file"} style={{ paddingLeft: `${depth * 14 + 24}px` }}>
+						<div className={nodeClass} style={{ paddingLeft: `${depth * 14 + 24}px` }}>
 							<button
 								type="button"
 								className="files-node-btn"
 								aria-current={isSelected ? "true" : undefined}
-								onClick={() => void openFile(entryPath, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: !twoPanes })}
+								onClick={() =>
+									void openFile(entryPath, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: !twoPanes, preferDiff: Boolean(fileChange && preferDiff) })
+								}
 							>
 								<Icon path={isMedia ? IMAGE_ICON : FILE_ICON} className="icon files-node-icon" />
 								<span className="files-node-name">{entry.name}</span>
+								{fileChange && (
+									<span className={`files-git-tag is-${fileChange.status}`} title={STATUS_LABELS[fileChange.status]} aria-label={STATUS_LABELS[fileChange.status]}>
+										{fileChange.letter}
+									</span>
+								)}
 							</button>
 						</div>
 					</li>
 				);
 			})}
-			{dir.more && !query && (
+			{dir.more && !query && !changedOnly && (
 				<li className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 24}px` }}>
 					… more not shown
 				</li>
@@ -494,11 +676,13 @@ function DirectoryView({
 	roots,
 	dir,
 	readme,
+	gitIndex,
 }: {
 	path: string;
 	roots: readonly BrowseRoot[];
 	dir?: DirState;
 	readme?: ReadmeState;
+	gitIndex: GitChangeIndex;
 }) {
 	const crumbs = useMemo(() => splitBreadcrumbs(path, roots), [path, roots]);
 	const parent = useMemo(() => parentDirOf(path, roots), [path, roots]);
@@ -635,7 +819,7 @@ function DirectoryView({
 							</thead>
 							<tbody>
 								{entries.map((entry) => (
-									<DirRow key={entry.path} entry={entry} />
+									<DirRow key={entry.path} entry={entry} gitIndex={gitIndex} />
 								))}
 							</tbody>
 						</table>
@@ -667,9 +851,12 @@ function DirectoryView({
 	);
 }
 
-function DirRow({ entry }: { entry: BrowseEntry }) {
+function DirRow({ entry, gitIndex }: { entry: BrowseEntry; gitIndex: GitChangeIndex }) {
 	const isDir = entry.kind === "directory";
 	const isMedia = !isDir && mediaKind(entry.name) !== undefined;
+	const entryPath = trimSlash(entry.path);
+	const fileChange = !isDir ? gitIndex.files.get(entryPath) : undefined;
+	const dirChange = isDir ? gitIndex.dirs.get(entryPath) : undefined;
 	const modified = entry.mtimeMs !== undefined ? when(entry.mtimeMs) : "—";
 	const size = !isDir && entry.size !== undefined ? sizeLabel(entry.size) : "—";
 	const open = () => {
@@ -681,7 +868,7 @@ function DirRow({ entry }: { entry: BrowseEntry }) {
 			<td>
 				<button
 					type="button"
-					className={isDir ? "files-dir-btn is-dir" : "files-dir-btn"}
+					className={[isDir ? "files-dir-btn is-dir" : "files-dir-btn", fileChange && `is-git-${fileChange.status}`].filter(Boolean).join(" ")}
 					onClick={(event) => {
 						event.stopPropagation();
 						open();
@@ -689,6 +876,13 @@ function DirRow({ entry }: { entry: BrowseEntry }) {
 				>
 					<Icon path={isDir ? FOLDER_ICON : isMedia ? IMAGE_ICON : FILE_ICON} className="icon files-node-icon" />
 					<span className="files-dir-label">{entry.name}</span>
+					{fileChange ? (
+						<span className={`files-git-tag is-${fileChange.status}`} title={STATUS_LABELS[fileChange.status]}>
+							{fileChange.letter}
+						</span>
+					) : dirChange ? (
+						<span className={`files-git-dot is-${dirChange.primary}`} title={`${dirChange.total} changed`} aria-hidden="true" />
+					) : null}
 				</button>
 			</td>
 			<td className="files-dir-meta">{modified}</td>
@@ -702,17 +896,22 @@ function FileReaderView({
 	roots,
 	facts,
 	body,
+	fileChange,
+	fileView,
 }: {
 	path: string;
 	roots: readonly BrowseRoot[];
 	facts: FileFacts | undefined;
 	body: FileBody;
+	fileChange?: FileGitChange;
+	fileView: "file" | "diff";
 }) {
 	const crumbs = useMemo(() => splitBreadcrumbs(path, roots), [path, roots]);
 	const mode = textMode(path);
 	const lang = useMemo(() => codeLanguage(path), [path]);
 	const [source, setSource] = useState(false);
 	const [wrap, setWrap] = useState(() => readCodeWrap(() => localStorage));
+	const showDiff = fileView === "diff" && fileChange !== undefined && body.kind !== "media";
 
 	const toggleWrap = () => {
 		const next = !wrap;
@@ -774,7 +973,12 @@ function FileReaderView({
 						</nav>
 					</div>
 					<div className="files-view-actions">
-						{body.kind === "text" && (mode === "markdown" || mode === "table") && (
+						{fileChange && body.kind !== "media" && (
+							<button type="button" className="action-pill" onClick={() => setFileView(showDiff ? "file" : "diff")}>
+								{showDiff ? "View full file" : "View diff"}
+							</button>
+						)}
+						{!showDiff && body.kind === "text" && (mode === "markdown" || mode === "table") && (
 							<div className="segmented files-mode-seg" role="group" aria-label={`Show ${crumbs.name} as`}>
 								<button type="button" aria-pressed={!source} onClick={() => setSource(false)}>
 									{mode === "markdown" ? "Rendered" : "Table"}
@@ -784,7 +988,7 @@ function FileReaderView({
 								</button>
 							</div>
 						)}
-						{isCodeLike && (
+						{!showDiff && isCodeLike && (
 							<button
 								type="button"
 								className="action-pill files-icon-pill"
@@ -807,6 +1011,7 @@ function FileReaderView({
 					</div>
 				</div>
 				<div className="files-facts-row">
+					{fileChange && <span className={`files-git-pill is-${fileChange.status}`}>{STATUS_LABELS[fileChange.status]}</span>}
 					{typeLabel && <span className="files-lang-tag">{typeLabel}</span>}
 					<p className="files-facts">
 						{[
@@ -820,11 +1025,59 @@ function FileReaderView({
 				</div>
 			</div>
 
-			<div id="files-body" className="files-body" data-kind={body.kind}>
-				<FileBodyView body={body} path={path} source={source} onSourceChange={setSource} wrap={wrap} />
+			<div id="files-body" className="files-body" data-kind={showDiff ? "diff" : body.kind}>
+				{showDiff ? (
+					<InlineDiffView repo={fileChange.repo} path={fileChange.relPath} />
+				) : (
+					<FileBodyView body={body} path={path} source={source} onSourceChange={setSource} wrap={wrap} />
+				)}
 			</div>
 		</>
 	);
+}
+
+function InlineDiffView({ repo, path }: { repo: string; path: string }) {
+	const host = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const el = host.current;
+		if (!el) return;
+		let clear = () => {};
+		let gone = false;
+		const message = (text: string) => {
+			clear();
+			clear = () => {};
+			el.replaceChildren(diffNote(text));
+		};
+		message("Loading diff…");
+		void (async () => {
+			try {
+				const result = await queryClient.fetchQuery({
+					queryKey: qk.gitDiff(repo, path),
+					queryFn: () => fetchFileDiff(repo, path),
+					staleTime: 0,
+					gcTime: 0,
+				});
+				if (gone) return;
+				if (!result.diff) return message("No diff against HEAD.");
+				const drawn = await drawPatch(el, result.diff, mediaQuery(MEDIA.wideDiff).matches, () => gone);
+				if (gone) {
+					drawn();
+					return;
+				}
+				clear();
+				clear = drawn;
+				if (result.cut) el.append(diffNote("The diff is longer; this is its start."));
+			} catch (error) {
+				if (!gone) message(`Can't show this diff: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		})();
+		return () => {
+			gone = true;
+			clear();
+			el.replaceChildren();
+		};
+	}, [repo, path]);
+	return <div className="files-diff-view" ref={host} />;
 }
 
 function FileBodyView({

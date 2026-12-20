@@ -6,18 +6,21 @@ import {
 	countLines,
 	findReadme,
 	hasLoadedDescendantMatch,
+	indexRepoChanges,
 	matchesFileFilter,
 	mediaKind,
 	owningRoot,
 	parentDirOf,
 	parentPathDisplay,
+	pickRepoChangeFocus,
 	relativeToRoot,
+	reposForBrowseMachine,
 	rootDisplayName,
 	rootKey,
 	splitBreadcrumbs,
 	subtreeMatches,
 } from "../../public/app/ui/projects/files.ts";
-import { backToFolders, files, loadDir, loadTree, openFile, openFolder, toggleFolder, treeList } from "../../public/app/ui/projects/folders.ts";
+import { backToFolders, files, focusRepoChanges, loadDir, loadTree, openFile, openFolder, toggleFolder, treeList } from "../../public/app/ui/projects/folders.ts";
 
 const roots: BrowseRoot[] = [
 	{ path: "~/code/pi-term", resolvedPath: "/Users/me/code/pi-term", access: "read-only", note: "your repo" },
@@ -130,6 +133,8 @@ function resetStore() {
 		body: { kind: "pick" },
 		readme: undefined,
 		filter: "",
+		changedOnly: false,
+		fileView: "file",
 	});
 	treeList.current = null;
 }
@@ -355,5 +360,119 @@ describe("folders store", () => {
 		expect(files.getState().view).toBe("tree");
 		expect(focusActive).toHaveBeenCalledTimes(1);
 		expect(focusFirst).not.toHaveBeenCalled();
+	});
+
+	it("indexes git changes across exact, nested, and subdirectory roots and plans focus", () => {
+		const mixedRoots: BrowseRoot[] = [
+			{ path: "~/code/pi-term", resolvedPath: "/Users/me/code/pi-term", access: "read-write" },
+			{ path: "~/workspace", resolvedPath: "/Users/me/workspace", access: "read-write" },
+			{ path: "~/monorepo/docs", resolvedPath: "/Users/me/monorepo/docs", access: "read-only" },
+		];
+		const repos = [
+			{
+				path: "~/code/pi-term",
+				changes: [
+					{ code: "?", path: "generated_images/a.png" },
+					{ code: "?", path: "generated_images/b.png" },
+					{ code: "M", path: "src/git-status.ts" },
+				],
+			},
+			{
+				path: "~/workspace/app",
+				changes: [{ code: "A", path: "index.ts" }],
+			},
+			{
+				path: "~/monorepo",
+				changes: [
+					{ code: "M", path: "docs/guide.md" },
+					{ code: "M", path: "outside/skip.ts" },
+				],
+			},
+		];
+
+		const index = indexRepoChanges(mixedRoots, repos);
+		expect(index.total).toBe(5);
+		expect(index.files.get("/Users/me/code/pi-term/src/git-status.ts")).toMatchObject({ status: "modified", letter: "M", repo: "~/code/pi-term", relPath: "src/git-status.ts" });
+		expect(index.files.get("/Users/me/code/pi-term/generated_images/a.png")).toMatchObject({ status: "untracked", letter: "U" });
+		expect(index.dirs.get("/Users/me/code/pi-term/generated_images")).toEqual({ total: 2, untracked: 2, primary: "untracked" });
+		expect(index.dirs.get("/Users/me/code/pi-term")).toEqual({ total: 3, untracked: 2, primary: "modified" });
+		expect(index.files.get("/Users/me/workspace/app/index.ts")).toMatchObject({ status: "added", letter: "A" });
+		expect(index.dirs.get("/Users/me/workspace")).toEqual({ total: 1, untracked: 0, primary: "added" });
+		expect(index.files.get("/Users/me/monorepo/docs/guide.md")).toMatchObject({ status: "modified", relPath: "docs/guide.md" });
+		expect(index.files.has("/Users/me/monorepo/outside/skip.ts")).toBe(false);
+
+		// Mixed tracked + untracked: expands tracked folder (`src`), keeps purely-untracked folder collapsed, picks tracked file.
+		const mixedPlan = pickRepoChangeFocus("~/code/pi-term", mixedRoots, repos);
+		expect(mixedPlan).toEqual({
+			targetDir: "/Users/me/code/pi-term",
+			expandDirs: ["/Users/me/code/pi-term", "/Users/me/code/pi-term/src"],
+			selectedFile: "/Users/me/code/pi-term/src/git-status.ts",
+		});
+
+		// Untracked-only repo: expands the first untracked folder so the user lands on a visible highlighted file.
+		const untrackedOnly = [{ path: "~/code/pi-term", changes: [{ code: "?", path: "generated_images/a.png" }, { code: "?", path: "generated_images/b.png" }] }];
+		expect(pickRepoChangeFocus("~/code/pi-term", mixedRoots, untrackedOnly)).toEqual({
+			targetDir: "/Users/me/code/pi-term",
+			expandDirs: ["/Users/me/code/pi-term", "/Users/me/code/pi-term/generated_images"],
+			selectedFile: "/Users/me/code/pi-term/generated_images/a.png",
+		});
+
+		const git = {
+			machine: "mac",
+			runnerId: "mac",
+			repos: [repos[0]!],
+			github: [],
+			others: [{ runnerId: "cloud", name: "Cloud", repos: [repos[1]!] }],
+		};
+		expect(reposForBrowseMachine(git, "mac", "mac")).toEqual([repos[0]]);
+		expect(reposForBrowseMachine(git, "cloud", "cloud")).toEqual([repos[1]]);
+		expect(reposForBrowseMachine(git, "other", "other")).toEqual([]);
+	});
+
+	it("focusRepoChanges collapses unrelated repo subdirs, expands changed ancestors, and opens the first diff", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: string) => {
+				const url = new URL(input, "https://pi.test");
+				const p = url.searchParams.get("path");
+				const read = url.searchParams.get("read");
+				if (read === "1") return new Response(JSON.stringify({ path: p, text: "export const x = 1;\n" }), { status: 200 });
+				return new Response(JSON.stringify({ path: p, more: false, entries: [] }), { status: 200 });
+			}),
+		);
+		files.setState({
+			status: "ready",
+			listed: true,
+			roots: [{ path: "~/code/pi-term", resolvedPath: "/Users/me/code/pi-term", access: "read-write" }],
+			expanded: {
+				"/Users/me/code/pi-term": true,
+				"/Users/me/code/pi-term/public": true,
+				"/Users/me/other": true,
+			},
+			filter: "old",
+			changedOnly: true,
+		});
+
+		const focused = focusRepoChanges("~/code/pi-term", [
+			{
+				path: "~/code/pi-term",
+				changes: [
+					{ code: "?", path: "generated_images/a.png" },
+					{ code: "M", path: "src/git-status.ts" },
+				],
+			},
+		]);
+		expect(focused).toBe(true);
+		const s = files.getState();
+		expect(s.expanded).toEqual({
+			"/Users/me/other": true,
+			"/Users/me/code/pi-term": true,
+			"/Users/me/code/pi-term/src": true,
+		});
+		expect(s.selection).toEqual({ kind: "file", path: "/Users/me/code/pi-term/src/git-status.ts" });
+		expect(s.fileView).toBe("diff");
+		expect(s.view).toBe("tree");
+		expect(s.filter).toBe("");
+		expect(s.changedOnly).toBe(false);
 	});
 });
