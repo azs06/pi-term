@@ -423,9 +423,9 @@ describe("live coding session status", () => {
 		expect(sessionRun(10, viewing)).toBe("working");
 	});
 
-	it("peeks only active sessions when folded, and sorts active sessions first when unfolded", () => {
+	it("hides all sessions when folded even if one is active, and sorts active sessions first when unfolded", () => {
 		const folded = sidebarSessionsFor(project, baseCtx, true, 3);
-		expect(folded.map((s) => [s.conversationId, s.run])).toEqual([[11, "working"]]);
+		expect(folded).toEqual([]);
 
 		const unfolded = sidebarSessionsFor(project, baseCtx, false, 3);
 		expect(unfolded.map((s) => [s.conversationId, s.run])).toEqual([

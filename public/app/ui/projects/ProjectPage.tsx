@@ -25,7 +25,7 @@ import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFil
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
-import { activeCountText, highestRunState, type LiveSessionCtx, liveProjectSessions, sessionRunTone, sessionRunWords } from "./sessionState.ts";
+import { type LiveSessionCtx, liveProjectSessions, sessionRunTone, sessionRunWords } from "./sessionState.ts";
 import { ProjectIconPicker } from "./ProjectIconPicker.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
@@ -539,23 +539,10 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 	);
 	const sessions = full ?? project.sessions ?? [];
 	const ordered = liveProjectSessions(project.id, orderSessions(sessions), liveCtx);
-	const activeTone = highestRunState(ordered);
-	const activeText = activeCountText(ordered);
 	const shown = all ? ordered : ordered.slice(0, limit);
 	return (
 		<>
-			<CardHead
-				title="Coding sessions"
-				count={ordered.length ? String(ordered.length) : undefined}
-				badge={
-					activeTone && activeText ? (
-						<span className="session-live-pill" data-run={activeTone}>
-							<StatusDot tone={sessionRunTone(activeTone)} className="status-dot session-live-dot" />
-							<span>{activeText}</span>
-						</span>
-					) : undefined
-				}
-			/>
+			<CardHead title="Coding sessions" count={ordered.length ? String(ordered.length) : undefined} />
 			{!narrow && <NewSession project={project} />}
 			{ordered.length ? (
 				<ul className="session-list" aria-label={`Coding sessions in ${project.name}`}>
@@ -598,16 +585,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 									title={`${title}: ${session.branch}${run ? ` · ${sessionRunWords(run)}` : ""}${session.pr ? `, PR #${session.pr}${session.prState ? ` ${session.prState}` : ""}` : ""}`}
 									aria-label={`${title}${run ? `, ${sessionRunWords(run)}` : ""}, branch ${session.branch}${session.pr ? (status ? `, ${status}` : "") : ", no PR yet"}, ${when}`}
 								>
-									<span className={run ? "session-text session-text-live" : "session-text"}>
-										{run ? (
-											<>
-												<StatusDot tone={sessionRunTone(run)} className="status-dot session-live-dot" />
-												<span className="session-text-body">{textBody}</span>
-											</>
-										) : (
-											textBody
-										)}
-									</span>
+									<span className="session-text">{textBody}</span>
 									{/* A wide list's own column (CSS hides it narrower): what the open PR waits on. */}
 									<span className={`session-checks pr-${tone ?? "done"}`}>
 										{status && (
@@ -619,8 +597,9 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 									</span>
 									<span className="session-when">
 										{run && (
-											<span className="session-live-pill" data-run={run}>
-												{sessionRunWords(run)}
+											<span className="session-run-status" data-run={run}>
+												<StatusDot tone={sessionRunTone(run)} className="status-dot session-live-dot" />
+												<span>{sessionRunWords(run)}</span>
 											</span>
 										)}
 										<span className="session-when-time">{when}</span>

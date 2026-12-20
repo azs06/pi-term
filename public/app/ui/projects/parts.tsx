@@ -257,13 +257,12 @@ export function ProjectButton({ run, disabled, children, ref, ...rest }: { run: 
 	);
 }
 
-export function CardHead({ title, count, badge, note, children }: { title: string; count?: string; badge?: ReactNode; note?: string; children?: ReactNode }) {
+export function CardHead({ title, count, note, children }: { title: string; count?: string; note?: string; children?: ReactNode }) {
 	return (
 		<div className="project-card-head">
 			<h2>
 				{title}
 				{count ? <span className="project-card-count">{count}</span> : null}
-				{badge}
 				{note ? <span className="project-card-note">{note}</span> : null}
 			</h2>
 			{children}
